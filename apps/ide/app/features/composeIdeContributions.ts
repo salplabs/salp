@@ -1,6 +1,6 @@
 import { createTextureHostContext, type TextureHostActions } from './texture/textureContracts'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { WorkspaceController } from '@salpland/ide-core/workspace'
+import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 /**
  * IDE composition root: the only apps/ide module (besides feature code
  * itself) that wires concrete studio feature packages into the shell.
@@ -8,7 +8,7 @@ import type { WorkspaceController } from '@salpland/ide-core/workspace'
  * Workbench activates synchronously with its full contribution.
  * Studio features register thin Open With / settings hosts immediately, then
  * demand-load per-feature contribution modules (editors + panels) so editor
- * presentations and `@salpland/editor-*` model graphs stay off the cold graph.
+ * presentations and `@salplabs/editor-*` model graphs stay off the cold graph.
  */
 import {
   IdeFeatureCatalog,

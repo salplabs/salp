@@ -6,8 +6,8 @@ use salp_project_config::keep::KeepList;
 use salp_project_config::{RuleSet, RuleSeverity};
 use salp_protocol::{LintCategory, LintDiagnostic, LintFix, LintSeverity, LintTextEdit};
 
+use salp_cache::hash_revision;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use camino::Utf8Path;
 use salp_analysis::WorkspaceSnapshot;
@@ -16,12 +16,14 @@ use salp_workspace::{classify_workspace_path_in, WorkspacePathKind};
 
 use crate::memo::LintMemo;
 use crate::text::TextMap;
-use crate::{content_hash, LanguageBackend, LintEnvironment, LintError, PathFilter};
+use crate::{LanguageBackend, LintEnvironment, LintError, PathFilter};
 
 /// Rule whose unconfigured findings lint reports as errors even when the
 /// editor softens them: an incomplete document is expected while typing, but
 /// a saved file that does not parse is broken.
 const SYNTAX_RULE: &str = "std/json/syntax";
+/// How often an edit may interrupt the lint of a session before it gives up.
+const BACKEND_ATTEMPTS: usize = 4;
 /// Project files nothing is known to use; a hint unless configured.
 pub(crate) const UNUSED_RULE: &str = "std/asset/unreferenced";
 
@@ -47,6 +49,9 @@ fn unused_diagnostics(files: Vec<salp_analysis::UnusedFile>, scripts: bool) -> V
 }
 
 pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnostic> {
+    if file.findings.is_empty() {
+        return Vec::new();
+    }
     let map = TextMap::new(&file.source);
     file.findings
         .iter()
@@ -64,12 +69,12 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
                 }
             };
             LintDiagnostic {
-                rule,
+                rule: rule.into_owned(),
                 category: LintCategory::Language,
                 severity,
                 path: Some(file.path.clone()),
                 message: diagnostic.message.clone(),
-                help,
+                help: help.map(Into::into),
                 range: Some(map.range(diagnostic.range.start, diagnostic.range.end)),
                 fixes: diagnostic
                     .fixes
@@ -95,7 +100,7 @@ pub(crate) fn convert(file: &FileFindings, rules: &RuleSet) -> Vec<LintDiagnosti
 
 pub(crate) struct CompilerConfigs {
     pub(crate) authored: BTreeSet<String>,
-    pub(crate) disk: BTreeMap<String, Option<Arc<str>>>,
+    pub(crate) disk: BTreeMap<String, Option<salp_revision::Revision>>,
 }
 
 pub(crate) async fn snapshot(
@@ -103,16 +108,27 @@ pub(crate) async fn snapshot(
     sources: &crate::Sources,
     environment: &LintEnvironment,
     config_source: &str,
-    texts: &BTreeMap<String, Option<Arc<str>>>,
+    texts: &BTreeMap<String, Option<salp_revision::Revision>>,
     assets: &[String],
     policy: (&RuleSet, &PathFilter),
 ) -> Result<(WorkspaceSnapshot, Vec<LintDiagnostic>, CompilerConfigs), LintError> {
     let (rules, filter) = policy;
     // Configurations and installed declarations usually live outside pack
     // roots. They affect both analysis and persisted diagnostic fingerprints.
-    let mut captured = salp_typescript::load_sources(fs, None)
-        .await
-        .map_err(|error| LintError::Language(error.to_string()))?;
+    // Discovery still applies host exclusions and follows imports. It reuses
+    // scripts lint already read. Overlays must not reach the on-disk compiler
+    // configuration captured below, and failed reads must surface.
+    let scripts = texts
+        .iter()
+        .filter(|(path, _)| salp_typescript::is_script(path) && !sources.is_overlay(path))
+        .filter_map(|(path, text)| Some((path.clone(), text.clone()?)))
+        .collect();
+    let (captured, languages) = futures_util::future::join(
+        salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts),
+        salp_workspace::ExtensionFiles::load(fs),
+    )
+    .await;
+    let mut captured = captured.map_err(|error| LintError::Language(error.to_string()))?;
     // Keep on-disk configs and potential extends targets distinct from
     // configs the acquisition step adds only to the analysis snapshot.
     let mut paths = salp_typescript::acquisition_configuration_paths(&captured);
@@ -126,10 +142,9 @@ pub(crate) async fn snapshot(
         .collect();
     for (path, source) in &sources.overlays {
         if salp_typescript::is_script(path) || path.ends_with(".json") || path.ends_with(".jsonc") {
-            captured.files.insert(path.clone(), Arc::clone(source));
+            captured.files.insert(path.clone(), source.clone().into());
         }
     }
-    let languages = salp_workspace::ExtensionFiles::load(fs).await;
     let config = salp_project_config::parse_project_config(config_source);
     let loaders = config
         .as_ref()
@@ -144,7 +159,7 @@ pub(crate) async fn snapshot(
             continue;
         }
         // A binary file is listed too: a loader may make names of it.
-        if let Some(text) = text.clone().or_else(|| own.then(|| Arc::from(""))) {
+        if let Some(text) = text.clone().or_else(|| own.then(|| "".into())) {
             captured.files.insert(path.clone(), text);
         }
     }
@@ -194,7 +209,7 @@ pub(crate) async fn snapshot(
     let authored = salp_typescript::configuration_paths(&captured);
     let mut files = captured.files;
     for path in assets {
-        files.entry(path.clone()).or_insert_with(|| Arc::from(""));
+        files.entry(path.clone()).or_insert_with(|| "".into());
     }
     Ok((
         WorkspaceSnapshot {
@@ -216,7 +231,7 @@ pub(crate) async fn snapshot(
 }
 
 pub(crate) struct LanguageRun<'a> {
-    pub(crate) memo: &'a mut LintMemo,
+    pub(crate) memo: Option<&'a mut LintMemo>,
     pub(crate) filter: &'a PathFilter,
     pub(crate) rules: &'a RuleSet,
     pub(crate) profile: &'a mut LintProfile,
@@ -227,7 +242,7 @@ impl LanguageRun<'_> {
     fn split(
         &mut self,
         files: &[(String, String)],
-        fingerprint: Option<u64>,
+        fingerprint: Option<crate::SweepFingerprint>,
     ) -> (Vec<LintDiagnostic>, Vec<String>) {
         let mut found = Vec::new();
         let mut misses = Vec::new();
@@ -235,7 +250,12 @@ impl LanguageRun<'_> {
             if !self.filter.matches(path) {
                 continue;
             }
-            match fingerprint.and_then(|fingerprint| self.memo.language(path, hash, fingerprint)) {
+            match self
+                .memo
+                .as_deref()
+                .zip(fingerprint)
+                .and_then(|(memo, fingerprint)| memo.language(path, hash, fingerprint))
+            {
                 Some(cached) => {
                     self.profile.cache_hits += 1;
                     found.extend(cached.iter().cloned());
@@ -252,14 +272,14 @@ impl LanguageRun<'_> {
     fn record(
         &mut self,
         analyzed: &[FileFindings],
-        fingerprint: Option<u64>,
-        key: impl Fn(&str, &str) -> String,
+        fingerprint: Option<crate::SweepFingerprint>,
+        key: impl Fn(&str, &salp_revision::Revision) -> String,
     ) -> Vec<LintDiagnostic> {
         let mut found = Vec::new();
         for file in analyzed {
             let diagnostics = convert(file, self.rules);
-            if let Some(fingerprint) = fingerprint {
-                self.memo.set_language(
+            if let Some((memo, fingerprint)) = self.memo.as_deref_mut().zip(fingerprint) {
+                memo.set_language(
                     &file.path,
                     key(&file.path, &file.source),
                     fingerprint,
@@ -274,92 +294,111 @@ impl LanguageRun<'_> {
     pub(crate) async fn with_backend(
         &mut self,
         backend: &mut dyn LanguageBackend,
-        mut originals: Option<&mut crate::fix::Originals>,
+        originals: Option<&mut crate::fix::Originals>,
     ) -> Result<Vec<LintDiagnostic>, LintError> {
-        let inventory = backend.inventory().await;
-        let (mut found, misses) = self.split(&inventory.files, inventory.fingerprint);
-        if let Some(originals) = originals.as_deref_mut() {
-            for (path, hash) in inventory.files {
-                originals.insert((LintCategory::Language, path), Some(hash));
+        // Cached and new findings of one report belong to one project state.
+        for _ in 0..BACKEND_ATTEMPTS {
+            self.profile.cache_hits = 0;
+            self.profile.cache_misses = 0;
+            let inventory = backend.inventory().await.map_err(LintError::Language)?;
+            let (mut found, misses) = self.split(&inventory.files, inventory.fingerprint);
+            if !misses.is_empty() {
+                let analyzed = backend.analyze(misses).await.map_err(LintError::Language)?;
+                let Some(analyzed) = analyzed else {
+                    continue;
+                };
+                found.extend(self.record(&analyzed, inventory.fingerprint, |_, source| {
+                    hash_revision(source)
+                }));
             }
-        }
-        if !misses.is_empty() {
-            let analyzed = backend.analyze(misses).await.map_err(LintError::Language)?;
-            // The session may have moved on since its inventory.
             if let Some(originals) = originals {
-                for file in &analyzed.files {
-                    originals.insert(
-                        (LintCategory::Language, file.path.clone()),
-                        Some(content_hash(&file.source)),
-                    );
+                for (path, hash) in inventory.files {
+                    originals.insert((LintCategory::Language, path), Some(hash));
                 }
             }
-            found.extend(
-                self.record(&analyzed.files, analyzed.fingerprint, |_, source| {
-                    content_hash(source)
-                }),
-            );
+            return Ok(found);
         }
-        Ok(found)
+        Err(LintError::Language(
+            "the project kept changing while it was checked; check again once edits settle".into(),
+        ))
     }
 
     pub(crate) fn standalone(
         &mut self,
         snapshot: WorkspaceSnapshot,
         languages: salp_analysis::Languages,
-        build: Option<Option<&[salp_analysis::EffectiveOutput]>>,
+        build: Option<Option<&salp_analysis::OutputList>>,
         config_source: &str,
-        authored_paths: &std::collections::BTreeSet<&str>,
+        authored: impl Fn(&str) -> bool,
     ) -> Result<Vec<LintDiagnostic>, LintError> {
         // The sweep fingerprint is a function of every file's content and the
         // config, so an unchanged project reuses the stored fingerprint and a
         // fully cached run never installs an analysis.
         // A changed language guest changes every finding of its files.
-        let project_hash = format!(
-            "{}:{:016x}:{}",
-            project_hash(config_source, &snapshot),
-            languages.fingerprint(),
-            build_hash(build)
-        );
-        let digests = output_digests(build);
-        let key = |path: &str, source: &str| {
-            let hash = content_hash(source);
-            match digests.get(path) {
-                Some(digests) => format!("{hash}:{}", digests.join(":")),
-                None => hash,
-            }
+        let digests = output_digests(build.filter(|_| self.memo.is_some()));
+        let key = |path: &str, hash: String| match digests.get(path) {
+            Some(digests) => format!("{hash}:{}", digests.join(":")),
+            None => hash,
         };
-        let files = snapshot
-            .files
-            .iter()
-            .filter(|file| authored_paths.contains(file.path.as_str()))
-            .filter(|file| !file.path.split('/').any(|part| part == "node_modules"))
-            .filter(|file| languages.supports(&file.path))
-            .map(|file| (file.path.clone(), key(&file.path, &file.source)))
-            .collect::<Vec<_>>();
-        let held = snapshot
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        let known = self.memo.fingerprint_for(&project_hash);
-        let (mut found, misses) = self.split(&files, known);
-        if misses.is_empty() && known.is_some() {
-            if let Some(unused) = self.memo.unused(&project_hash) {
-                let unused = unused.to_vec();
-                found.extend(self.configure_unused(unused));
-                return Ok(found);
+        let eligible = |path: &str| {
+            authored(path)
+                && !path.split('/').any(|part| part == "node_modules")
+                && languages.supports(path)
+        };
+        let mut files = Vec::new();
+        let mut known = None;
+        let mut project_hash = None;
+        let (found, misses) = if let Some(memo) = self.memo.as_deref() {
+            // One pass hashes each text once for the project and its own key.
+            let sources = project_hash_each(config_source, &snapshot, |path, hash| {
+                if eligible(path) {
+                    files.push((path.to_owned(), key(path, hash)));
+                }
+            });
+            let hash = format!(
+                "{sources}:{:016x}:{}",
+                languages.fingerprint(),
+                build_hash(build)
+            );
+            known = memo.fingerprint_for(&hash);
+            let (mut found, misses) = self.split(&files, known);
+            if misses.is_empty() && known.is_some() {
+                if let Some(unused) = self.memo.as_ref().and_then(|memo| memo.unused(&hash)) {
+                    found.extend(self.configure_unused(unused.to_vec()));
+                    return Ok(found);
+                }
             }
-        }
+            project_hash = Some(hash);
+            (found, misses)
+        } else {
+            // No memo to query or populate. Collect only paths, once.
+            let misses = snapshot
+                .files
+                .iter()
+                .filter(|file| self.filter.matches(&file.path) && eligible(&file.path))
+                .map(|file| file.path.clone())
+                .collect::<Vec<_>>();
+            self.profile.cache_misses += misses.len();
+            (Vec::new(), misses)
+        };
+        let held = build.map(|_| {
+            snapshot
+                .files
+                .iter()
+                .map(|file| file.path.clone())
+                .collect::<BTreeSet<_>>()
+        });
         let mut analysis = salp_analysis::ProjectDiagnostics::new(snapshot)
             .map_err(|error| LintError::Language(error.to_string()))?;
         analysis.set_languages(languages);
         if let Some(build) = build {
             analysis.set_build(build);
         }
-        let fingerprint = analysis.fingerprint();
-        if let Some(fingerprint) = fingerprint {
-            self.memo.set_fingerprint(project_hash.clone(), fingerprint);
+        let fingerprint = self.memo.as_ref().and_then(|_| analysis.fingerprint());
+        if let (Some(memo), Some(hash), Some(fingerprint)) =
+            (self.memo.as_deref_mut(), &project_hash, fingerprint)
+        {
+            memo.set_fingerprint(hash.clone(), fingerprint);
         }
         // A new fingerprint invalidates the hits counted above.
         let (found, misses) = if fingerprint == known {
@@ -371,12 +410,18 @@ impl LanguageRun<'_> {
         };
         let analyzed = analysis.analyze(&misses);
         let mut found = found;
-        found.extend(self.record(&analyzed, fingerprint, key));
+        found.extend(self.record(&analyzed, fingerprint, |path, source| {
+            key(path, hash_revision(source))
+        }));
         let (mut unused, scripts) = analysis.unused_files();
         // What a build generates is not a file someone could delete.
-        unused.retain(|file| held.contains(&file.path));
+        if let Some(held) = held {
+            unused.retain(|file| held.contains(&file.path));
+        }
         let unused = unused_diagnostics(unused, scripts);
-        self.memo.set_unused(project_hash, unused.clone());
+        if let Some((memo, hash)) = self.memo.as_deref_mut().zip(project_hash) {
+            memo.set_unused(hash, unused.clone());
+        }
         found.extend(self.configure_unused(unused));
         Ok(found)
     }
@@ -408,10 +453,14 @@ impl LanguageRun<'_> {
 /// Digests of the outputs a file's findings read besides its own text, by its
 /// path: what transforms made of it, and what holds it as a template.
 fn output_digests(
-    build: Option<Option<&[salp_analysis::EffectiveOutput]>>,
+    build: Option<Option<&salp_analysis::OutputList>>,
 ) -> BTreeMap<&str, Vec<String>> {
     let mut digests = BTreeMap::<&str, Vec<String>>::new();
-    for output in build.flatten().unwrap_or_default() {
+    for output in build
+        .flatten()
+        .into_iter()
+        .flat_map(|outputs| outputs.iter())
+    {
         let authored = output.authored.as_ref();
         let own = authored
             .is_some_and(|authored| *authored != output.text)
@@ -421,7 +470,7 @@ fn output_digests(
         if readers.peek().is_none() {
             continue;
         }
-        let digest = content_hash(&output.text);
+        let digest = hash_revision(&output.text);
         for path in readers {
             digests.entry(path).or_default().push(digest.clone());
         }
@@ -434,7 +483,7 @@ fn output_digests(
 
 /// What a build made, for [`project_hash`]: sources a build reads outside the
 /// snapshot, such as npm packages, change only this.
-fn build_hash(build: Option<Option<&[salp_analysis::EffectiveOutput]>>) -> String {
+fn build_hash(build: Option<Option<&salp_analysis::OutputList>>) -> String {
     let Some(outputs) = build else {
         return "unbuilt".into();
     };
@@ -443,16 +492,16 @@ fn build_hash(build: Option<Option<&[salp_analysis::EffectiveOutput]>>) -> Strin
     };
     let mut outputs = outputs.iter().collect::<Vec<_>>();
     outputs.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut parts = Vec::with_capacity(outputs.len() * 2);
+    let mut parts = salp_cache::Fingerprint::default();
     for output in outputs {
-        parts.push(output.path.as_bytes());
+        parts.bytes(output.path.as_bytes());
         // Untransformed text is in the snapshot already.
         let authored = output.authored.as_ref();
-        if authored.is_none_or(|authored| !Arc::ptr_eq(authored, &output.text)) {
-            parts.push(output.text.as_bytes());
+        if authored.is_none_or(|authored| !authored.same(&output.text)) {
+            parts.revision(&output.text);
         }
     }
-    salp_cache::fingerprint(parts)
+    parts.finish()
 }
 
 /// The finding for a project that does not build, unless one of `known`
@@ -505,12 +554,19 @@ pub(crate) fn build_failure(
     })
 }
 
-fn project_hash(config_source: &str, snapshot: &WorkspaceSnapshot) -> String {
-    let mut parts: Vec<Vec<u8>> = vec![config_source.as_bytes().to_vec()];
+/// Hash of the config and every file. `each` receives each file's own hash.
+fn project_hash_each(
+    config_source: &str,
+    snapshot: &WorkspaceSnapshot,
+    mut each: impl FnMut(&str, String),
+) -> String {
+    let mut parts = salp_cache::Fingerprint::default();
+    parts.bytes(config_source.as_bytes());
     for file in &snapshot.files {
-        parts.push(file.path.as_bytes().to_vec());
-        parts.push(content_hash(&file.source).into_bytes());
+        let hash = hash_revision(&file.source);
+        parts.bytes(file.path.as_bytes());
+        parts.bytes(hash.as_bytes());
+        each(&file.path, hash);
     }
-    let refs = parts.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    salp_cache::fingerprint(refs)
+    parts.finish()
 }

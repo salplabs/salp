@@ -1,10 +1,10 @@
-import { wordAt, type EditorView, type Update } from '@salpland/pegea'
+import { wordAt, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
-import { Popup } from './popup'
-import { offsetOf, positionOf } from './positions'
+import { Popup, type PopupPlaces } from './popup'
+import { offsetOf, textAt } from './positions'
 
 /** How long the pointer has to rest. */
 const REST = 300
@@ -48,173 +48,191 @@ export interface HoverSource {
   cancel?(): void
 }
 
+/** What the pointer moves over. */
+export interface HoverSurface extends PopupPlaces {
+  readonly canvas: HTMLElement
+  readonly scrollTop: number
+  readonly scrollLeft: number
+  /** What is under the pointer, or null if nobody could explain it. */
+  positionAt(event: PointerEvent): number | null
+  /** Called when what was explained may not be true any more. */
+  onChanged(listener: () => void): () => void
+}
+
+export function textSurface(view: EditorView): HoverSurface {
+  const { dom, canvas } = view
+  return {
+    dom,
+    canvas,
+    get scrollTop() {
+      return view.scrollTop
+    },
+    get scrollLeft() {
+      return view.scrollLeft
+    },
+    boxOf: position => view.boxOf(position),
+    onRendered: listener => view.onRendered(listener),
+    requestRender: () => view.requestRender(),
+    positionAt: event => textAt(view, event),
+    onChanged: listener =>
+      view.model.subscribe(({ changes }) => {
+        if (changes.length) listener()
+      })
+  }
+}
+
 /** Explains what the pointer rests on. */
 export class Hover {
-  private readonly popup: Popup
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private leaving: ReturnType<typeof setTimeout> | undefined
-  private scrollTop = 0
-  private scrollLeft = 0
-  private pointer: PointerEvent | undefined
+  readonly #popup: Popup
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #leaving: ReturnType<typeof setTimeout> | undefined
+  #scrollTop = 0
+  #scrollLeft = 0
+  #pointer: PointerEvent | undefined
   /** How far the pointer was from the popup. */
-  private distance = 0
-  private movedAt = 0
-  private from = 0
-  private to = 0
+  #distance = 0
+  #movedAt = 0
+  #from = 0
+  #to = 0
   /** Which question is current. Answers to others are not needed any more. */
-  private question = 0
-  private readonly abort = new AbortController()
-  private readonly unsubscribe: () => void
+  #question = 0
+  readonly #abort = new AbortController()
+  readonly #unsubscribe: () => void
 
   constructor(
-    private readonly view: EditorView,
+    private readonly view: HoverSurface,
     private readonly source: HoverSource
   ) {
-    this.popup = new Popup(view, 'salp-hover')
-    const options = { signal: this.abort.signal }
-    view.canvas.addEventListener('pointermove', this.moved, { ...options, passive: true })
-    view.canvas.addEventListener('pointerleave', this.left, options)
+    this.#popup = new Popup(view, 'salp-hover')
+    const options = { signal: this.#abort.signal }
+    view.canvas.addEventListener('pointermove', this.#moved, { ...options, passive: true })
+    view.canvas.addEventListener('pointerleave', this.#left, options)
     view.canvas.addEventListener('pointerdown', () => this.hide(), options)
-    this.popup.element.addEventListener('pointerenter', this.entered, options)
-    this.popup.element.addEventListener('pointerleave', this.left, options)
-    const cleanups = [
-      view.onRendered(this.rendered),
-      view.model.subscribe(({ changes }: Update) => {
-        if (changes.length) this.hide()
-      })
-    ]
-    this.unsubscribe = () => cleanups.forEach(cleanup => cleanup())
+    this.#popup.element.addEventListener('pointerenter', this.#entered, options)
+    this.#popup.element.addEventListener('pointerleave', this.#left, options)
+    const cleanups = [view.onRendered(this.#rendered), view.onChanged(() => this.hide())]
+    this.#unsubscribe = () => cleanups.forEach(cleanup => cleanup())
   }
 
   dispose(): void {
     this.hide()
-    this.abort.abort()
-    this.unsubscribe()
-    this.popup.dispose()
+    this.#abort.abort()
+    this.#unsubscribe()
+    this.#popup.dispose()
   }
 
   hide(): void {
-    this.question++
-    clearTimeout(this.timer)
-    clearTimeout(this.leaving)
-    this.timer = this.leaving = this.pointer = undefined
+    this.#entered()
     this.source.cancel?.()
-    this.popup.hide()
+    this.#popup.hide()
   }
 
   /** Explains a position without a pointer, for a command. */
   async showAt(position: number): Promise<void> {
     this.hide()
-    await this.ask(position)
+    await this.#ask(position)
   }
 
-  private readonly moved = (event: PointerEvent): void => {
+  readonly #moved = (event: PointerEvent): void => {
     if (event.pointerType === 'touch' || event.buttons) return
-    this.pointer = event
-    this.movedAt = event.timeStamp
-    if (this.popup.isShown) this.follow(event)
+    this.#pointer = event
+    this.#movedAt = event.timeStamp
+    if (this.#popup.isShown) this.#follow(event)
     // One timer for all moves. It checks how long ago the last one was.
-    this.timer ??= setTimeout(this.rested, REST)
+    this.#timer ??= setTimeout(this.#rested, REST)
   }
 
   /** Closes the popup, unless the pointer is on what it explains or on its way to it. */
-  private follow(event: PointerEvent): void {
-    const { left, right, top, bottom } = this.popup.element.getBoundingClientRect()
+  #follow(event: PointerEvent): void {
+    const { left, right, top, bottom } = this.#popup.element.getBoundingClientRect()
     const { clientX: x, clientY: y } = event
     const distance = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))
-    const isCloser = distance < this.distance
-    this.distance = distance
-    const position = this.textAt(event)
-    const isOver = position !== null && position >= this.from && position <= this.to
+    const isCloser = distance < this.#distance
+    this.#distance = distance
+    const position = this.view.positionAt(event)
+    const isOver = position !== null && position >= this.#from && position <= this.#to
     if (isOver || isCloser) {
-      clearTimeout(this.leaving)
-      this.leaving = undefined
+      clearTimeout(this.#leaving)
+      this.#leaving = undefined
     }
-    if (!isOver) this.leaving ??= setTimeout(this.gone, isCloser ? GRACE : JITTER)
+    if (!isOver) this.#leaving ??= setTimeout(this.#gone, isCloser ? GRACE : JITTER)
   }
 
   /** The pointer may rest on something else by now, which is explained next. */
-  private readonly gone = (): void => {
-    this.leaving = undefined
-    this.question++
-    this.popup.hide()
+  readonly #gone = (): void => {
+    this.#leaving = undefined
+    this.#question++
+    this.#popup.hide()
   }
 
-  /** The position in the text at a point, or null where there is none. */
-  private textAt({ clientX, clientY }: PointerEvent): number | null {
-    const { view } = this
-    const position = view.positionAt(clientX, clientY)
-    const box = view.boxOf(position)
-    const isText = box && clientX <= box.left + view.charWidth && clientY <= box.bottom
-    return isText && !view.gutterPartAt(clientX) ? position : null
+  /**
+   * Forgets the pointer and what it waits for. Whoever has reached the popup is done with the text
+   * that lies on the way to it.
+   */
+  readonly #entered = (): void => {
+    this.#question++
+    clearTimeout(this.#timer)
+    clearTimeout(this.#leaving)
+    this.#timer = this.#leaving = this.#pointer = undefined
+    this.#distance = 0
   }
 
-  /** Whoever has reached the popup is done with the text that lies on the way to it. */
-  private readonly entered = (): void => {
-    this.question++
-    clearTimeout(this.timer)
-    clearTimeout(this.leaving)
-    this.timer = this.leaving = this.pointer = undefined
-    this.distance = 0
-  }
-
-  private readonly left = (event: PointerEvent): void => {
+  readonly #left = (event: PointerEvent): void => {
     const to = event.relatedTarget as Node | null
-    if (this.popup.element.contains(to)) return
+    if (this.#popup.element.contains(to)) return
     if (this.view.canvas.contains(to)) return
-    if (!this.popup.isShown) return this.hide()
-    clearTimeout(this.timer)
-    this.timer = this.pointer = undefined
-    this.follow(event)
+    if (!this.#popup.isShown) return this.hide()
+    clearTimeout(this.#timer)
+    this.#timer = this.#pointer = undefined
+    this.#follow(event)
   }
 
   /** Other text is under the pointer now, although the pointer has not moved. */
-  private readonly rendered = (): void => {
-    const { pointer, timer, view } = this
-    if (view.scrollTop === this.scrollTop && view.scrollLeft === this.scrollLeft) return
-    this.scrollTop = view.scrollTop
-    this.scrollLeft = view.scrollLeft
-    if (!this.popup.isShown && timer === undefined && !pointer) return
+  readonly #rendered = (): void => {
+    const { view } = this
+    const pointer = this.#pointer
+    if (view.scrollTop === this.#scrollTop && view.scrollLeft === this.#scrollLeft) return
+    this.#scrollTop = view.scrollTop
+    this.#scrollLeft = view.scrollLeft
+    if (!this.#popup.isShown && this.#timer === undefined && !pointer) return
     this.hide()
     if (!pointer) return
-    this.pointer = pointer
-    this.movedAt = performance.now()
-    this.timer = setTimeout(this.rested, REST)
+    this.#pointer = pointer
+    this.#movedAt = performance.now()
+    this.#timer = setTimeout(this.#rested, REST)
   }
 
-  private readonly rested = (): void => {
-    this.timer = undefined
-    const { pointer } = this
+  readonly #rested = (): void => {
+    this.#timer = undefined
+    const pointer = this.#pointer
     if (!pointer) return
-    const left = REST - (performance.now() - this.movedAt)
+    const left = REST - (performance.now() - this.#movedAt)
     if (left > 1) {
-      this.timer = setTimeout(this.rested, left)
+      this.#timer = setTimeout(this.#rested, left)
       return
     }
-    const position = this.textAt(pointer)
-    if (this.popup.isShown && position !== null && position >= this.from && position <= this.to)
+    const position = this.view.positionAt(pointer)
+    if (this.#popup.isShown && position !== null && position >= this.#from && position <= this.#to)
       return
     this.hide()
-    this.pointer = pointer
-    if (position !== null) void this.ask(position)
+    this.#pointer = pointer
+    if (position !== null) void this.#ask(position)
   }
 
-  private async ask(position: number): Promise<void> {
-    const question = ++this.question
+  async #ask(position: number): Promise<void> {
+    const question = ++this.#question
     const found = await this.source.ask(position)
-    if (!found?.parts.length || question !== this.question) return
-    for (const part of found.parts) part.classList.add('salp-popup-text')
-    this.from = found.from
-    this.to = found.to
-    this.popup.element.replaceChildren(...found.parts)
-    this.distance = Infinity
-    this.popup.show(this.from, true)
+    if (!found?.parts.length || question !== this.#question) return
+    this.#from = found.from
+    this.#to = found.to
+    this.#distance = Infinity
+    this.#popup.explain(this.#from, true, ...found.parts)
   }
 }
 
 /** Joins what the server, its problems and the application say about a position. */
 export class ServerHover implements HoverSource {
-  private call: Call<'textDocument/hover'> | null = null
+  #call: Call<'textDocument/hover'> | null = null
 
   constructor(
     private readonly file: OpenDocument,
@@ -225,34 +243,30 @@ export class ServerHover implements HoverSource {
   ) {}
 
   cancel(): void {
-    this.call?.cancel()
-    this.call = null
+    this.#call?.cancel()
+    this.#call = null
   }
 
   async ask(position: number): Promise<Explanation | null> {
     const { text } = this.file.document
     const problems = this.diagnostics.at(position, position)
-    const call = (this.call = this.connection.capabilities?.hoverProvider
-      ? this.connection.request('textDocument/hover', {
-          textDocument: { uri: this.file.uri },
-          position: positionOf(text, position)
-        })
+    const call = (this.#call = this.connection.capabilities?.hoverProvider
+      ? this.connection.request('textDocument/hover', this.file.placeOf(position))
       : null)
-    const [answer, sections = []] = await Promise.all([
+    const [answer, sections = [], details] = await Promise.all([
       call?.orUndefined(),
-      this.host.sections?.(position)
+      this.host.sections?.(position),
+      problems.length ? import('./details') : undefined
     ])
-    if (call !== this.call) return null
-    this.call = null
+    if (call !== this.#call) return null
+    this.#call = null
     const own = await explainSections(sections, answer?.contents, content =>
       this.host.renderMarkup(content)
     )
     // What the application adds on top is about this moment. Problems come before the rest.
     const parts = own.elements
-    if (problems.length) {
-      const { renderProblem } = await import('./details')
-      for (const problem of problems) parts.push(renderProblem(this.host, this.hide, problem))
-    }
+    for (const problem of problems)
+      parts.push(details!.renderProblem(this.host, this.hide, problem))
     if (own.explanation) parts.push(own.explanation)
     const range = answer?.range
     const from = range ? offsetOf(text, range.start) : Infinity

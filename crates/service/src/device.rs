@@ -4,6 +4,7 @@
 //! one; `POST prepare` asks the app to export a newer build.
 
 use crate::debugger::lan_address;
+use crate::http_server::{accepted, listen, read_request, respond, Method};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -12,18 +13,13 @@ use salp_protocol::{
     DeviceBuildPhase, DeviceBuildUpdate, DeviceExport, DeviceFile, DeviceLinkStatus,
     DevicePageState, DeviceQr,
 };
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 /// Tried first, so a page left open finds the next server.
 const PREFERRED_PORT: u16 = 19151;
-const MAX_REQUEST_HEAD: usize = 8 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `state?after=` waits for a change before answering anyway.
 const LONG_POLL: Duration = Duration::from_secs(20);
-/// How long a device may take nothing of a response before it counts as gone.
-const STALLED: Duration = Duration::from_secs(30);
 /// Holds the token for the files the page loads from outside its address.
 const COOKIE: &str = "salp-device";
 
@@ -190,7 +186,8 @@ impl DeviceServer {
     }
 
     /// What the page shows now.
-    pub fn page_state(&self) -> DevicePageState {
+    #[cfg(test)]
+    fn page_state(&self) -> DevicePageState {
         self.shared.state()
     }
 
@@ -261,28 +258,6 @@ impl Drop for DeviceServer {
     }
 }
 
-/// Listen at `port`, or at any free one when it's taken.
-async fn listen(address: Ipv4Addr, port: u16) -> std::io::Result<TcpListener> {
-    // A server just stopped may hold the port a moment longer, and people
-    // keep the address they were given, so wait briefly before moving.
-    for _ in 0..10 {
-        if let Ok(listener) = TcpListener::bind((address, port)).await {
-            return Ok(listener);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    TcpListener::bind((address, 0)).await
-}
-
-/// The connection of `result`. A failed one, such as one closed before it was
-/// taken or while no more files can be opened, only makes the server wait a bit.
-async fn accepted<T>(result: std::io::Result<T>) -> Option<T> {
-    if result.is_err() {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    result.ok()
-}
-
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -321,13 +296,6 @@ fn qr(text: &str) -> Option<DeviceQr> {
     })
 }
 
-struct Request {
-    post: bool,
-    path: String,
-    /// The token the page's cookie holds.
-    cookie: Option<String>,
-}
-
 async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std::io::Result<()> {
     let Some(request) = read_request(&mut stream).await else {
         return Ok(());
@@ -346,10 +314,12 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
         // The page's scripts and styles live outside its address; its cookie
         // carries the token there.
         let cookie = request
-            .cookie
-            .as_deref()
+            .cookie(COOKIE)
             .is_some_and(|cookie| same(cookie, token));
-        let file = match (&shared.options.assets, cookie && !request.post) {
+        let file = match (
+            &shared.options.assets,
+            cookie && request.method == Method::Get,
+        ) {
             (Some(assets), true) if !path.contains("..") => {
                 let assets = assets.clone();
                 let path = path.to_owned();
@@ -374,8 +344,8 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
             }
         };
     }
-    match (request.post, segments.as_slice()) {
-        (false, [_]) => {
+    match (request.method, segments.as_slice()) {
+        (Method::Get, [_]) => {
             let location = format!("/{token}/");
             respond(
                 &mut stream,
@@ -386,7 +356,7 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
             )
             .await
         }
-        (false, [_, ""]) => {
+        (Method::Get, [_, ""]) => {
             let page = match &shared.options.assets {
                 Some(assets) => {
                     let assets = assets.clone();
@@ -408,7 +378,7 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
             )
             .await
         }
-        (false, [_, "state"]) => {
+        (Method::Get, [_, "state"]) => {
             let after = query
                 .split('&')
                 .find_map(|pair| pair.strip_prefix("after="))
@@ -423,11 +393,11 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
             }
             json(&mut stream, &shared.state()).await
         }
-        (true, [_, "prepare"]) => {
+        (Method::Post, [_, "prepare"]) => {
             shared.request();
             json(&mut stream, &shared.state()).await
         }
-        (false, [_, "version"]) => {
+        (Method::Get, [_, "version"]) => {
             let revision = lock(&shared.page)
                 .export
                 .as_ref()
@@ -442,7 +412,7 @@ async fn handle(mut stream: TcpStream, token: &str, shared: &Arc<Shared>) -> std
             )
             .await
         }
-        (false, [_, "files", index, wanted]) => {
+        (Method::Get, [_, "files", index, wanted]) => {
             let file = index.parse::<usize>().ok().and_then(|index| {
                 lock(&shared.page)
                     .export
@@ -499,89 +469,6 @@ fn same(given: &str, token: &str) -> bool {
             .zip(token.bytes())
             .fold(0u8, |difference, (a, b)| difference | (a ^ b))
             == 0
-}
-
-async fn read_request(stream: &mut TcpStream) -> Option<Request> {
-    tokio::time::timeout(REQUEST_TIMEOUT, parse_request(stream))
-        .await
-        .ok()
-        .flatten()
-}
-
-async fn parse_request(stream: &mut TcpStream) -> Option<Request> {
-    let mut head = Vec::new();
-    let mut buffer = [0u8; 1024];
-    let end = loop {
-        if let Some(end) = head.windows(4).position(|window| window == b"\r\n\r\n") {
-            break end;
-        }
-        let read = stream.read(&mut buffer).await.ok()?;
-        if read == 0 || head.len() + read > MAX_REQUEST_HEAD {
-            return None;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    };
-    // A body may have come along; its lines are no headers.
-    let text = String::from_utf8_lossy(&head[..end]);
-    let mut lines = text.split("\r\n");
-    let mut start = lines.next()?.split(' ');
-    let post = match start.next()? {
-        "GET" => false,
-        "POST" => true,
-        _ => return None,
-    };
-    let path = start.next()?.to_owned();
-    let mut cookie = None;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        if name.trim().eq_ignore_ascii_case("cookie") {
-            cookie = value
-                .split(';')
-                .filter_map(|pair| pair.trim().split_once('='))
-                .find(|(name, _)| *name == COOKIE)
-                .map(|(_, value)| value.to_owned());
-        }
-    }
-    Some(Request { post, path, cookie })
-}
-
-async fn respond(
-    stream: &mut TcpStream,
-    status: &str,
-    content_type: &str,
-    body: &[u8],
-    headers: &[(&str, &str)],
-) -> std::io::Result<()> {
-    let mut head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    head.push_str("\r\n");
-    write_moving(stream, head.as_bytes(), STALLED).await?;
-    write_moving(stream, body, STALLED).await?;
-    stream.shutdown().await
-}
-
-/// Write all of `bytes`, unless nothing of them moves for as long as `stalled`.
-async fn write_moving(
-    stream: &mut (impl AsyncWrite + Unpin),
-    mut bytes: &[u8],
-    stalled: Duration,
-) -> std::io::Result<()> {
-    while !bytes.is_empty() {
-        let written = tokio::time::timeout(stalled, stream.write(bytes)).await??;
-        if written == 0 {
-            return Err(std::io::ErrorKind::WriteZero.into());
-        }
-        bytes = &bytes[written..];
-    }
-    Ok(())
 }
 
 fn header_safe(name: &str) -> String {
@@ -679,6 +566,7 @@ setTimeout(poll, 3000);
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn server() -> DeviceServer {
         server_with(DeviceOptions::default()).await
@@ -894,16 +782,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_connection_only_makes_the_server_wait() {
-        let started = std::time::Instant::now();
-        assert_eq!(accepted(Ok(7)).await, Some(7));
-        assert!(started.elapsed() < Duration::from_millis(100));
-        let failed = std::io::Error::other("too many open files");
-        assert_eq!(accepted::<u8>(Err(failed)).await, None);
-        assert!(started.elapsed() >= Duration::from_millis(100));
-    }
-
-    #[tokio::test]
     async fn lines_of_a_body_are_no_headers() {
         let server = server_with(DeviceOptions {
             assets: Some(Arc::new(Bundle)),
@@ -952,28 +830,6 @@ mod tests {
         let mut response = Vec::new();
         let _ = late.read_to_end(&mut response).await;
         assert!(response.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_response_nobody_reads_ends() {
-        let stall = Duration::from_millis(400);
-        let (mut stream, mut device) = tokio::io::duplex(4);
-        let error = write_moving(&mut stream, &[1; 64], stall)
-            .await
-            .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-
-        // A slow one is fine as long as it goes on.
-        let mut read = [0; 4];
-        device.read_exact(&mut read).await.unwrap();
-        let reading = tokio::spawn(async move {
-            for _ in 0..10 {
-                tokio::time::sleep(stall / 8).await;
-                device.read_exact(&mut read).await.unwrap();
-            }
-        });
-        write_moving(&mut stream, &[2; 40], stall).await.unwrap();
-        reading.await.unwrap();
     }
 
     #[test]

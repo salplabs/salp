@@ -6,7 +6,7 @@ import {
   setTextureClipboard,
   type PixelRect,
   type TextureAdjustments
-} from '@salpland/editor-texture'
+} from '@salplabs/editor-texture'
 import {
   getCel,
   pixelView,
@@ -15,7 +15,7 @@ import {
   type PixelEdit,
   type SpriteChange,
   type SpriteDocument
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 
 type ImageCommandHost = {
   document(): SpriteDocument | null

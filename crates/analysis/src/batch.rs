@@ -5,15 +5,18 @@
 //! code path as the closed-file workspace sweep, so `salp check` and the editor
 //! report identical language findings with identical rule ids.
 
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 
-use crate::queries::{SalpDatabase, SourceFile};
+use crate::index_warmup::build_index;
+use crate::live_database::JobStop;
+use crate::queries::SourceFile;
 
 use crate::analysis::Analysis;
 use crate::documents::uri_path_string;
 use crate::findings::FileFindings;
-use crate::jobs::{run_project_batch_file, run_script_batch, JobContext, JobServices};
+use crate::jobs::{run_project_batch_file, run_script_batch, JobContext};
 use crate::workspace::WorkspaceSnapshot;
 use crate::AnalysisError;
 
@@ -31,7 +34,7 @@ impl std::fmt::Debug for ProjectDiagnostics {
 impl ProjectDiagnostics {
     /// A standalone analysis of `snapshot` for one-shot hosts such as the CLI.
     /// Retained language sessions lint through
-    /// [`crate::Analysis::prepare_lint`] instead, sharing their salsa
+    /// [`crate::Analysis::prepare_lint`] instead, sharing their
     /// database and open-buffer overlays.
     pub fn new(snapshot: WorkspaceSnapshot) -> Result<Self, AnalysisError> {
         let mut analysis = Analysis::try_new()?;
@@ -42,7 +45,7 @@ impl ProjectDiagnostics {
     /// Read the project as its build left it; see [`Project::set_build`].
     ///
     /// [`Project::set_build`]: crate::project::Project::set_build
-    pub fn set_build(&mut self, outputs: Option<&[salp_source::EffectiveOutput]>) {
+    pub fn set_build(&mut self, outputs: Option<&salp_source::OutputList>) {
         self.analysis.set_build(outputs);
     }
 
@@ -56,10 +59,10 @@ impl ProjectDiagnostics {
         project_files(&self.analysis)
     }
 
-    /// Changes whenever another file's edit, the rule configuration or the
-    /// validation settings can change any file's diagnostics. Together with a
-    /// file's own content this keys cached per-file results.
-    pub fn fingerprint(&self) -> Option<u64> {
+    /// Changes for a file whenever another file's edit, the rule configuration
+    /// or the validation settings can change its diagnostics. Together with
+    /// the file's own content this keys cached per-file results.
+    pub fn fingerprint(&self) -> Option<crate::SweepFingerprint> {
         self.analysis.project_sweep_fingerprint()
     }
 
@@ -69,7 +72,7 @@ impl ProjectDiagnostics {
     }
 
     /// Diagnostics for `paths`, in order. Native hosts spread files across
-    /// threads; each worker reads through its own database handle.
+    /// threads, which read one snapshot.
     pub fn analyze(&self, paths: &[String]) -> Vec<FileFindings> {
         analyze_paths(&self.analysis, paths)
     }
@@ -92,7 +95,7 @@ pub(crate) fn project_files(analysis: &Analysis) -> Vec<String> {
 }
 
 /// [`project_files`] with their committed text.
-pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, Arc<str>)> {
+pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, salp_revision::Revision)> {
     let Some(project) = analysis.project.as_ref() else {
         return Vec::new();
     };
@@ -103,83 +106,24 @@ pub(crate) fn project_sources(analysis: &Analysis) -> Vec<(String, Arc<str>)> {
                 && !salp_fs::layout::is_internal(path)
                 && analysis.is_supported_path(path)
         })
-        .map(|(path, file)| (path.to_owned(), Arc::clone(file.content(&analysis.db))))
+        .map(|(path, file)| (path.to_owned(), file.revision(&analysis.db).clone()))
         .collect()
 }
 
 /// Analyze project files as committed in `analysis` (open-document overlays
 /// included), on the calling thread's pool.
 pub(crate) fn analyze_paths(analysis: &Analysis, paths: &[String]) -> Vec<FileFindings> {
-    // A standalone analysis is never written while this runs, so its lease
-    // is never revoked.
+    // The caller's borrow keeps writes out while this runs.
     prepare(analysis, paths)
         .run()
-        .expect("an unshared analysis is never revoked")
-}
-
-/// Revocable access to an analysis' database for a pending lint.
-///
-/// Prepared lint jobs hold no database handle; a worker checks one out per
-/// file. Before the analysis writes its database it revokes every lease, so
-/// the write only waits for files already being analyzed, and salsa cancels
-/// those.
-pub(crate) struct LintLease {
-    db: Mutex<Option<SalpDatabase>>,
-    services: Arc<JobServices>,
-    revoked: Arc<AtomicBool>,
-}
-
-impl LintLease {
-    pub(crate) fn new(context: JobContext) -> Self {
-        let JobContext { db, services } = context;
-        Self {
-            db: Mutex::new(Some(db)),
-            services,
-            revoked: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(crate) fn revoke(&self) {
-        self.revoked
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.lock_db().take();
-    }
-
-    pub(crate) fn is_revoked(&self) -> bool {
-        self.revoked.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(crate) fn revoked_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.revoked)
-    }
-
-    pub(crate) fn services(&self) -> &Arc<JobServices> {
-        &self.services
-    }
-
-    pub(crate) fn checkout_db(&self) -> Option<SalpDatabase> {
-        self.lock_db().clone()
-    }
-
-    pub(crate) fn checkout(&self) -> Option<JobContext> {
-        Some(JobContext {
-            db: self.checkout_db()?,
-            services: Arc::clone(&self.services),
-        })
-    }
-
-    fn lock_db(&self) -> std::sync::MutexGuard<'_, Option<SalpDatabase>> {
-        self.db
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+        .expect("nothing supersedes a borrowed analysis")
 }
 
 struct PendingFile {
     path: String,
     db_path: String,
     uri: String,
-    source: Arc<str>,
+    source: salp_revision::Revision,
     file: SourceFile,
 }
 
@@ -188,7 +132,8 @@ struct PendingFile {
 /// [`LintJobs::run`] returns `None` when the analysis was edited meanwhile;
 /// prepare again against the new revision.
 pub struct LintJobs {
-    lease: Arc<LintLease>,
+    context: JobContext,
+    stop: JobStop,
     files: Vec<PendingFile>,
 }
 
@@ -202,7 +147,6 @@ impl std::fmt::Debug for LintJobs {
 
 /// Collect the files to analyze; cheap, so it can run on a session actor.
 pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
-    let lease = analysis.lease_for_lint();
     let files = paths
         .iter()
         .filter_map(|path| {
@@ -212,7 +156,7 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
             }
             let file = analysis.project_source_file(&uri)?;
             let db_path = file.path(&analysis.db).clone();
-            let source: Arc<str> = Arc::clone(file.content(&analysis.db));
+            let source = file.revision(&analysis.db).clone();
             Some(PendingFile {
                 path: path.clone(),
                 db_path,
@@ -222,7 +166,11 @@ pub(crate) fn prepare(analysis: &Analysis, paths: &[String]) -> LintJobs {
             })
         })
         .collect();
-    LintJobs { lease, files }
+    LintJobs {
+        context: JobContext::new(analysis, None, true),
+        stop: analysis.db.stop_on_write(),
+        files,
+    }
 }
 
 impl LintJobs {
@@ -235,22 +183,25 @@ impl LintJobs {
     }
 
     /// Analyze every file, spreading them across threads on native hosts.
-    /// `None` when the lease was revoked before all files finished.
-    pub fn run(self) -> Option<Vec<FileFindings>> {
-        let LintJobs { lease, files } = self;
-        run_files(&lease, files)
+    /// `None` when an edit outdated the run before all files finished.
+    pub fn run(mut self) -> Option<Vec<FileFindings>> {
+        let project_index = match self.context.workspace {
+            Some(workspace) => Some(build_index(&self.context.db, workspace, &self.stop)?),
+            None => None,
+        };
+        let files = std::mem::take(&mut self.files);
+        run_files(&self, project_index.as_ref(), files)
     }
 }
 
-/// One file's diagnostics using shared services and a pre-fetched project index,
-/// checking out `SalpDatabase` only for the short Salsa snapshot step.
+/// One file's diagnostics using shared services and a pre-fetched project index.
 fn finish_with(
-    lease: &LintLease,
+    jobs: &LintJobs,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     mcfunction_schema: &crate::mcfunction::McfunctionSchemaTable,
     pending: PendingFile,
 ) -> Option<FileFindings> {
-    if lease.is_revoked() {
+    if jobs.stop.is_set() {
         return None;
     }
     let PendingFile {
@@ -261,9 +212,8 @@ fn finish_with(
         file,
     } = pending;
     let findings = run_project_batch_file(
-        lease.services(),
-        || lease.checkout_db(),
-        lease.revoked_flag(),
+        &jobs.context,
+        &jobs.stop,
         project_index,
         Some(mcfunction_schema),
         &uri,
@@ -278,48 +228,26 @@ fn finish_with(
     })
 }
 
-fn fetch_project_index(
-    lease: &LintLease,
-) -> Option<Option<Arc<salp_bedrock::BedrockProjectIndex>>> {
-    let Some(workspace) = lease.services().workspace else {
-        return Some(None);
-    };
-    let db = lease.checkout_db()?;
-    let result = salsa::Cancelled::catch(std::panic::AssertUnwindSafe(|| {
-        Arc::clone(&crate::queries::project_index(&db, workspace).index)
-    }))
-    .ok()?;
-    drop(db);
-    Some(Some(result))
-}
-
 type IndexedPendingFile = (usize, PendingFile);
 
 /// Batch script files in one TypeScript worker round trip so pack
 /// workers never stall waiting behind the single-threaded script checker.
 fn finish_scripts(
-    lease: &LintLease,
+    jobs: &LintJobs,
     project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
     scripts: Vec<IndexedPendingFile>,
-    abort: Option<Arc<AtomicBool>>,
 ) -> Option<Vec<(usize, FileFindings)>> {
     if scripts.is_empty() {
         return Some(Vec::new());
     }
-    if lease.is_revoked() {
+    if jobs.stop.is_set() {
         return None;
     }
     let refs: Vec<(&str, &str)> = scripts
         .iter()
         .map(|(_, pending)| (pending.uri.as_str(), pending.source.as_ref()))
         .collect();
-    let findings_batch = run_script_batch(
-        lease.services(),
-        project_index,
-        &refs,
-        lease.revoked_flag(),
-        abort,
-    )?;
+    let findings_batch = run_script_batch(&jobs.context, project_index, &refs, &jobs.stop)?;
     Some(
         scripts
             .into_iter()
@@ -354,18 +282,18 @@ fn partition_scripts(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
-    use std::sync::atomic::Ordering;
-
+fn run_files(
+    jobs: &LintJobs,
+    project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
+    files: Vec<PendingFile>,
+) -> Option<Vec<FileFindings>> {
     let total = files.len();
-    let project_index = fetch_project_index(lease)?;
-    let mcfunction_schema = crate::mcfunction::McfunctionSchemaTable::for_catalog(
-        lease.services().mcfunction.catalog(),
-    );
+    let mcfunction_schema =
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
     if other_files.is_empty() {
-        let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
-        if lease.is_revoked() {
+        let mut results = finish_scripts(jobs, project_index, script_files)?;
+        if jobs.stop.is_set() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -375,14 +303,14 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
         .map_or(1, |count| count.get())
         .min(total.max(1));
     if threads <= 1 {
-        let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
+        let mut results = finish_scripts(jobs, project_index, script_files)?;
         for (index, file) in other_files {
             results.push((
                 index,
-                finish_with(lease, project_index.as_ref(), &mcfunction_schema, file)?,
+                finish_with(jobs, project_index, &mcfunction_schema, file)?,
             ));
         }
-        if lease.is_revoked() {
+        if jobs.stop.is_set() {
             return None;
         }
         results.sort_by_key(|(index, _)| *index);
@@ -390,12 +318,10 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
     }
     let queue = Mutex::new(other_files.into_iter());
     let results = Mutex::new(Vec::with_capacity(total));
-    let cancelled = Arc::new(AtomicBool::new(false));
     let mut script_files = Some(script_files);
     std::thread::scope(|scope| {
         let queue_ref = &queue;
         let results_ref = &results;
-        let project_index_ref = project_index.as_ref();
         let mcfunction_schema_ref = &mcfunction_schema;
         for worker in 0..threads {
             let worker_scripts = if worker == 0 {
@@ -403,38 +329,31 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
             } else {
                 None
             };
-            let cancelled = Arc::clone(&cancelled);
             scope.spawn(move || {
                 if let Some(scripts) = worker_scripts {
-                    match finish_scripts(
-                        lease,
-                        project_index_ref,
-                        scripts,
-                        Some(Arc::clone(&cancelled)),
-                    ) {
+                    match finish_scripts(jobs, project_index, scripts) {
                         Some(batch) => results_ref.lock().expect("lint results").extend(batch),
                         None => {
-                            cancelled.store(true, Ordering::Release);
+                            jobs.stop.cancel();
                             return;
                         }
                     }
                 }
                 loop {
-                    if cancelled.load(Ordering::Acquire) || lease.is_revoked() {
-                        cancelled.store(true, Ordering::Release);
+                    if jobs.stop.is_set() {
                         break;
                     }
                     let next = queue_ref.lock().expect("lint queue").next();
                     let Some((index, file)) = next else {
                         break;
                     };
-                    match finish_with(lease, project_index_ref, mcfunction_schema_ref, file) {
+                    match finish_with(jobs, project_index, mcfunction_schema_ref, file) {
                         Some(result) => results_ref
                             .lock()
                             .expect("lint results")
                             .push((index, result)),
                         None => {
-                            cancelled.store(true, Ordering::Release);
+                            jobs.stop.cancel();
                             break;
                         }
                     }
@@ -442,7 +361,7 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
             });
         }
     });
-    if cancelled.load(Ordering::Acquire) || lease.is_revoked() {
+    if jobs.stop.is_set() {
         return None;
     }
     let mut results = results.into_inner().expect("lint results");
@@ -451,20 +370,22 @@ fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindi
 }
 
 #[cfg(target_arch = "wasm32")]
-fn run_files(lease: &LintLease, files: Vec<PendingFile>) -> Option<Vec<FileFindings>> {
-    let project_index = fetch_project_index(lease)?;
-    let mcfunction_schema = crate::mcfunction::McfunctionSchemaTable::for_catalog(
-        lease.services().mcfunction.catalog(),
-    );
+fn run_files(
+    jobs: &LintJobs,
+    project_index: Option<&Arc<salp_bedrock::BedrockProjectIndex>>,
+    files: Vec<PendingFile>,
+) -> Option<Vec<FileFindings>> {
+    let mcfunction_schema =
+        crate::mcfunction::McfunctionSchemaTable::for_catalog(jobs.context.mcfunction.catalog());
     let (script_files, other_files) = partition_scripts(files);
-    let mut results = finish_scripts(lease, project_index.as_ref(), script_files, None)?;
+    let mut results = finish_scripts(jobs, project_index, script_files)?;
     for (index, file) in other_files {
         results.push((
             index,
-            finish_with(lease, project_index.as_ref(), &mcfunction_schema, file)?,
+            finish_with(jobs, project_index, &mcfunction_schema, file)?,
         ));
     }
-    if lease.is_revoked() {
+    if jobs.stop.is_set() {
         return None;
     }
     results.sort_by_key(|(index, _)| *index);
@@ -486,7 +407,7 @@ mod minecraft_samples_tests {
                 .map(|(path, source)| WorkspaceFileEntry {
                     bytes: None,
                     path: (*path).into(),
-                    source: Arc::from(*source),
+                    source: salp_revision::Revision::from(*source),
                 })
                 .collect(),
         }
@@ -532,19 +453,21 @@ mod minecraft_samples_tests {
             .project_source("behavior_packs/example/items/sword.json")
             .unwrap();
         analysis.open_document(uri.into(), "json".into(), 1, source.to_string(), false);
-        let model = analysis
-            .json_editor_model(uri, "/minecraft:item/components", false)
-            .unwrap();
-        assert_eq!(model["fileType"], "item", "{model}");
+        let pointers = ["/minecraft:item/components".into()];
+        let model = |analysis: &Analysis| {
+            analysis
+                .json_editor_models(uri, &pointers, false, false, None)
+                .models
+                .remove(0)
+                .unwrap()
+        };
+        assert_eq!(model(&analysis).file_type.as_deref(), Some("item"));
         analysis.apply_workspace_file_change(
             "config.json",
             Some(r#"{"name":"sample","packs":{"resourcePack":"behavior_packs/example"}}"#),
             None,
         );
-        let model = analysis
-            .json_editor_model(uri, "/minecraft:item/components", false)
-            .unwrap();
-        assert_eq!(model["fileType"], "clientItem", "{model}");
+        assert_eq!(model(&analysis).file_type.as_deref(), Some("clientItem"));
         let snapshot = analysis.document(uri).unwrap().ensure_analysis_with_db(
             &analysis.bedrock,
             Some(&analysis.db),
@@ -598,12 +521,12 @@ mod minecraft_samples_tests {
     }
 
     #[test]
-    fn revoking_lint_lease_mid_run_cancels_lint_and_unblocks_database_writes() {
+    fn an_edit_during_a_lint_supersedes_it_without_waiting_for_it() {
         let mut analysis = Analysis::try_new().unwrap();
         let files: Vec<WorkspaceFileEntry> = (0..64)
             .map(|i| WorkspaceFileEntry { bytes: None,
                 path: format!("BP/entities/e{i:03}.json"),
-                source: Arc::from(format!(
+                source: salp_revision::Revision::from(format!(
                     r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:e{i:03}"}},"components":{{"minecraft:health":{{"value":10}}}}}}}}"#
                 )),
             })
@@ -619,7 +542,7 @@ mod minecraft_samples_tests {
             .unwrap();
         let jobs = analysis.prepare_lint(&paths);
         let handle = std::thread::spawn(move || jobs.run());
-        // Writing to an open document revokes active lint leases and performs a Salsa write.
+        // The run reads a snapshot, so this write does not wait for it.
         analysis.open_document(
             "file:///revoke/BP/entities/e000.json".into(),
             "json".into(),
@@ -628,10 +551,10 @@ mod minecraft_samples_tests {
             true,
         );
         analysis.commit_project_now();
-        // The worker run either saw revocation and returned None, or completed before the write.
+        // It either noticed the write and returned None, or completed before.
         let _ = handle.join().expect("lint thread must not panic");
 
-        // Explicitly revoking before running must always return None.
+        // A write before the run always supersedes it.
         let jobs = analysis.prepare_lint(&paths);
         analysis.apply_workspace_file_change(
             "BP/entities/e001.json",

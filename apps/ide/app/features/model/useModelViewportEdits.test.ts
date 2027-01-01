@@ -11,7 +11,7 @@ import {
   serializeGeometryDocument,
   type AnimationDocument,
   type EditableBone
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelSidePanel } from './runtime/useModelSelectionState'
 import { makeBone } from '../../../test/modelBone'
 

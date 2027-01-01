@@ -1,15 +1,15 @@
 import { createSignal, onCleanup, type Accessor } from '@solidjs/signals'
-import type { AssetKind } from '@salpland/asset-source'
+import type { AssetKind } from '@salplabs/asset-source'
 import {
   identifierSlug,
   isTextFilePath,
   requestVanillaFeatureCatalog
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import type {
   FeatureCatalogEntry,
   FeatureGroup,
   OpenedProject
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
 import type { NotificationSink } from '~/utils/notifications'
@@ -17,16 +17,15 @@ import type { CaptureFileChangeNotifications } from '~/utils/projectOperation'
 import { useDialogTask } from '~/composables/useDialogTask'
 import type { useIdeDocuments } from '~/composables/useIdeDocuments'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
-import type { FeatureBase } from '~/shared/featurePlanning'
+import type {
+  CreatedFeature,
+  FeatureBase,
+  FeatureGenerator,
+  FeaturePlan,
+  FeatureVanillaSource
+} from '~/shared/featurePlanning'
 import type { FeatureThumbnails, Thumbnail } from '~/shared/preview/featureThumbnails'
-import {
-  createFeaturePlanner,
-  type CreatedFeature,
-  type FeatureGenerator,
-  type FeaturePlan,
-  type FeaturePlanner,
-  type FeatureVanillaSource
-} from './featurePlanner'
+import { createLateFeaturePlanner } from './lateFeaturePlanner'
 
 /** An Explorer duplicate; `name` is absent for kinds without a display name. */
 export type FeatureDuplicate = { identifier: string; name?: string; copyLinkedFiles: boolean }
@@ -89,7 +88,7 @@ export function useFeatureStudio(options: FeatureStudioOptions) {
     const project = options.workspace.currentProject()
     return identifierSlug(options.projectNamespace() || project?.name || 'project') || 'project'
   }
-  const planner: FeaturePlanner = createFeaturePlanner({
+  const planner = createLateFeaturePlanner({
     project: options.workspace.currentProject,
     documents: options.documents,
     packRoots: options.packRoots,

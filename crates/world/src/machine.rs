@@ -10,7 +10,7 @@ use crate::error::{Result, WorldError};
 const FILE: &str = "machine_v1.json";
 
 /// `machine_v1.json` in the device `state` area.
-pub fn machine_settings_path() -> Option<PathBuf> {
+pub(crate) fn machine_settings_path() -> Option<PathBuf> {
     salp_host::durable_device_dir(salp_protocol::StorageArea::State.path())
         .map(|state| state.join(FILE))
 }
@@ -23,7 +23,7 @@ pub fn read_machine_settings() -> MachineSettings {
         .unwrap_or_default()
 }
 
-pub fn read_machine_settings_at(path: &Path) -> MachineSettings {
+pub(crate) fn read_machine_settings_at(path: &Path) -> MachineSettings {
     std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -78,7 +78,7 @@ fn confine_com_mojang(folder: &Path) -> Result<()> {
     }
 }
 
-pub fn write_machine_settings_at(path: &Path, settings: &MachineSettings) -> Result<()> {
+pub(crate) fn write_machine_settings_at(path: &Path, settings: &MachineSettings) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| WorldError::from_io(parent, error))?;
     }

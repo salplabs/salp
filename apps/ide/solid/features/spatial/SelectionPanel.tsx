@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Button, InspectorSection, NumberScrubField, Select, VectorField } from '@salpland/ui'
+import { Button, InspectorSection, NumberScrubField, Select, VectorField } from '@salplabs/ui'
 import {
   blockKey,
   boxSize,
@@ -7,7 +7,7 @@ import {
   type StudioBlock
 } from '../../../app/features/voxel-studio/engine/studioTypes'
 import type { SpatialRuntime } from './useSpatialRuntime'
-import { readableName } from '@salpland/json-source'
+import { readableName } from '@salplabs/json-source'
 
 const DIRECTIONS: Record<string, Cell> = {
   'x+': { x: 1, y: 0, z: 0 },

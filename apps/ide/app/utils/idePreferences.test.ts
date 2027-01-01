@@ -33,6 +33,18 @@ describe('preference definitions', () => {
     restored.dispose()
   })
 
+  it('stores nothing for a preference that was reset', () => {
+    const storage = memoryStorage()
+    const store = createPreferenceStore(storage)
+    const { key, default: initial } = IDE_PREFERENCES.editorMinimap
+    store.update('editorMinimap', !initial)
+    expect(storage.values.has(key)).toBe(true)
+    store.reset('editorMinimap')
+    expect(store.values.editorMinimap()).toBe(initial)
+    expect(storage.values.has(key)).toBe(false)
+    store.dispose()
+  })
+
   it('persists the bounded editor panel cache capacity and accepts disabling it', async () => {
     const storage = memoryStorage()
     const store = createPreferenceStore(storage)
@@ -46,18 +58,6 @@ describe('preference definitions', () => {
     const restored = createPreferenceStore(storage)
     expect(restored.values.editorPanelCacheCapacity()).toBe(0)
     restored.dispose()
-  })
-
-  it('carries an old build method answer over to the profile Build tests with', () => {
-    const chosen = memoryStorage({ 'salp-ide-build-method': 'server' })
-    const store = createPreferenceStore(chosen)
-    expect(store.values.askBuildProfile()).toBe(false)
-    expect(store.values.defaultBuildProfile()).toBe('server')
-    expect(chosen.values.has('salp-ide-build-method')).toBe(false)
-
-    // Not answered yet: Build still asks.
-    const unanswered = memoryStorage({ 'salp-ide-build-method': 'ask' })
-    expect(createPreferenceStore(unanswered).values.askBuildProfile()).toBe(true)
   })
 
   it('normalizes stored and live values using the same constraints', async () => {

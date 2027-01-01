@@ -3,12 +3,12 @@
 use crate::error::AppError;
 use crate::lifecycle::CloseGuard;
 use salp_protocol::{ErrorCode, HostError, NativeUpdate, NativeUpdateProgress, UpdateChannel};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::ipc::Channel;
 use tauri::State;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const RELEASES: &str = "https://github.com/salpland/salp/releases";
+const RELEASES: &str = "https://github.com/salplabs/salp/releases";
 /// Progress messages are coalesced to one per this many downloaded bytes.
 const PROGRESS_STEP: u64 = 512 * 1024;
 
@@ -48,7 +48,7 @@ pub struct PendingUpdate(Mutex<PendingState>);
 struct PendingState {
     generation: u64,
     checked: Option<Checked>,
-    downloaded: Option<(String, Vec<u8>)>,
+    downloaded: Option<(String, Arc<Vec<u8>>)>,
 }
 
 impl PendingUpdate {
@@ -75,6 +75,45 @@ impl PendingUpdate {
         }
         state.checked = checked;
         Ok(())
+    }
+
+    async fn install(
+        &self,
+        guard: &CloseGuard,
+        install: impl FnOnce(Update, &[u8]) -> Result<(), AppError> + Send + 'static,
+    ) -> Result<(), AppError> {
+        let (update, version, bytes) = {
+            let mut state = self.lock();
+            let update = state
+                .checked
+                .as_ref()
+                .map(|checked| checked.update.clone())
+                .ok_or_else(|| AppError::from("No update is ready to install"))?;
+            match state.downloaded.take() {
+                Some((version, bytes)) if version == update.version => (update, version, bytes),
+                _ => return Err(AppError::from("The update has not finished downloading")),
+            }
+        };
+        guard.allow_exit(true);
+        // The Windows installer calls shutdown_services, which blocks on the async runtime.
+        let package = Arc::clone(&bytes);
+        let result = tauri::async_runtime::spawn_blocking(move || install(update, &package))
+            .await
+            .map_err(AppError::from_display)
+            .flatten();
+        if result.is_err() {
+            guard.allow_exit(false);
+            let mut state = self.lock();
+            if state.downloaded.is_none()
+                && state
+                    .checked
+                    .as_ref()
+                    .is_some_and(|checked| checked.update.version == version)
+            {
+                state.downloaded = Some((version, bytes));
+            }
+        }
+        result
     }
 }
 
@@ -307,7 +346,7 @@ pub async fn download_native_update(
         .as_ref()
         .is_some_and(|checked| checked.update.version == update.version)
     {
-        state.downloaded = Some((update.version, bytes));
+        state.downloaded = Some((update.version, Arc::new(bytes)));
         Ok(())
     } else {
         Err(AppError::from(
@@ -326,26 +365,11 @@ pub async fn install_native_update(
     pending: State<'_, PendingUpdate>,
     guard: State<'_, CloseGuard>,
 ) -> Result<(), AppError> {
-    let (update, bytes) = {
-        let mut state = pending.lock();
-        let update = state
-            .checked
-            .as_ref()
-            .map(|checked| checked.update.clone())
-            .ok_or_else(|| AppError::from("No update is ready to install"))?;
-        match state.downloaded.take() {
-            Some((version, bytes)) if version == update.version => (update, bytes),
-            _ => return Err(AppError::from("The update has not finished downloading")),
-        }
-    };
-    guard.allow_exit(true);
-    // `install` verifies the signature before replacing anything.
-    if let Err(error) = update.install(&bytes) {
-        guard.allow_exit(false);
-        // Keep the bytes so the user can retry without downloading again.
-        pending.lock().downloaded = Some((update.version, bytes));
-        return Err(AppError::from_display(error));
-    }
+    pending
+        .install(&guard, |update, bytes| {
+            update.install(bytes).map_err(AppError::from_display)
+        })
+        .await?;
     app.request_restart();
     Ok(())
 }
@@ -354,8 +378,7 @@ pub async fn install_native_update(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_late_nightly_check_cannot_replace_the_stable_selection() {
+    fn mock_updater() -> tauri_plugin_updater::Updater {
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().app.windows.clear();
         context
@@ -367,13 +390,54 @@ mod tests {
             .plugin(tauri_plugin_updater::Builder::new().build())
             .build(context)
             .unwrap();
-        let updater = app
-            .updater_builder()
+        app.updater_builder()
             .endpoints(vec!["https://example.invalid/latest.json".parse().unwrap()])
             .unwrap()
             .version_comparator(|_, _| true)
             .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn installer_can_wait_for_shutdown_and_retry_after_failure() {
+        let pending = PendingUpdate::default();
+        let guard = CloseGuard::default();
+        guard.set_ready(true);
+        let update = mock_updater()
+            .restore_update(serde_json::json!({
+                "version": "1.0.0",
+                "url": "https://example.invalid/update",
+                "signature": "fixture",
+            }))
+            .unwrap()
             .unwrap();
+        pending.lock().downloaded = Some((update.version.clone(), Arc::new(vec![42])));
+        pending.lock().checked = Some(Checked {
+            update,
+            channel: UpdateChannel::Stable,
+        });
+        let error = pending
+            .install(&guard, |_, _| {
+                tauri::async_runtime::block_on(async {});
+                Err(AppError::from("installer failed"))
+            })
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("installer failed"));
+        assert!(guard.should_guard());
+        pending
+            .install(&guard, |_, bytes| {
+                assert_eq!(bytes, [42]);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(!guard.should_guard());
+    }
+
+    #[test]
+    fn a_late_nightly_check_cannot_replace_the_stable_selection() {
+        let updater = mock_updater();
         let release = |channel, version: &str| Checked {
             channel,
             update: updater

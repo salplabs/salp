@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { Card, Icon, PanelList, PanelListRow, TreeActionButton } from '@salpland/ui'
+import { Card, Icon, PanelList, PanelListRow, TreeActionButton } from '@salplabs/ui'
 
 type ExampleFile = { id: string; label: string; path: string; icon: string; member: boolean }
 

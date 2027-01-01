@@ -10,14 +10,14 @@ You own the change until it is on `main`. "Babysit" includes the merge: don't st
 ## Steps
 
 1. **One PR per task.** Branch from the current `origin/main`. Several unrelated fixes get a PR each, one after the other, unless the user asks for a single PR.
-2. **Prove it.** For a bug, write a test that fails on `main` first. If you can't reproduce the bug, say so and don't fix something else instead. Then run the checks that `AGENTS.md` asks for. GitHub Actions are disabled, so nothing else runs them for you.
+2. **Prove it.** For a bug, write a test that fails on `main` first. If you can't reproduce the bug, say so and don't fix something else instead. Then run the checks it needs, as the [`check-before-push`](../check-before-push/SKILL.md) skill describes.
 3. **Open the PR** with a conventional title. Say what users noticed, the cause, the fix, what you tested, and what is left open. If speed matters there, add numbers from before and after.
-4. **Review the full diff** as a critical reviewer who didn't write it. If you can start agents, let a fresh one do it: give it the diff and the task, not your conclusions. Look for bugs, missed callers, tests that pass without the fix, and slower code.
-5. **Fix the findings** and any comments on the PR, then run the affected checks again. Review once more if the fixes changed more than details. Say in the PR which findings you left alone, and why.
+4. **Get the full diff reviewed** with the [`review`](../review/SKILL.md) skill. If you can't start agents, read it yourself as somebody who didn't write it. Look for bugs, missed callers, tests that pass without the fix, and slower code.
+5. **Fix the findings** and any comments on the PR, then run the affected checks again. Say in the PR which findings you left alone, and why.
 6. **Update the branch** if `main` moved, and run the checks of whatever the update touched again.
 7. **Squash merge into `main`** with a conventional message, and check that it arrived.
 8. **Clean up:** delete the branch on GitHub, then the worktree, as `AGENTS.md` describes.
-9. **Report briefly:** the PR, what changed for users, what the review found, and what is left open. List other bugs you came across, but don't fix them in this PR.
+9. **Report briefly:** the PR, what changed for users, what the review found, and what is left open. Bugs you find along the way are fixed in this PR if they are related, and otherwise in a separate PR.
 
 While you wait for something outside, such as a person's review, use a way to be notified. Don't poll in a loop.
 

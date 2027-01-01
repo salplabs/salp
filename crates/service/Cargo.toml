@@ -48,6 +48,7 @@ device = ["dep:qrcodegen", "dep:salp_world", "debugger"]
 vanilla = ["dep:salp_bedrock", "dep:salp_bedrock_formats", "dep:zip", "dep:sha2", "dep:serde"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_source = { workspace = true, optional = true }
 salp_host.workspace = true
 salp_bedrock_catalog.workspace = true
@@ -90,15 +91,18 @@ rayon = { workspace = true }
 same-file = "1.0.6"
 oxc_sourcemap = { version = "11.0.0", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4.81"
 wasm-bindgen = "0.2.131"
 js-sys = "0.3.108"
 
 [dev-dependencies]
-png.workspace = true
+salp_pipeline.workspace = true
+salp_image_codec.workspace = true
 salp_bundler = { workspace = true }
-salsa = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 salp_fs = { workspace = true, features = ["native", "test-support"] }
 tempfile = "3.27.0"

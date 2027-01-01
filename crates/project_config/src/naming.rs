@@ -82,7 +82,7 @@ pub enum TemplateUse {
 }
 
 /// Why `template` can't be used, for config errors.
-pub fn check_template(template: &str, usage: TemplateUse) -> Result<(), String> {
+pub(crate) fn check_template(template: &str, usage: TemplateUse) -> Result<(), String> {
     for part in parts(template) {
         match part {
             Part::Text(text) => {
@@ -100,9 +100,6 @@ pub fn check_template(template: &str, usage: TemplateUse) -> Result<(), String> 
                         c.escape_default()
                     ));
                 }
-            }
-            Part::Placeholder("packName") => {
-                return Err(format!("`{template}`: [packName] is now [pack]"));
             }
             Part::Placeholder(name) => match placeholder(name) {
                 Some(known) if known.archive_only() && usage == TemplateUse::PackFolder => {
@@ -137,7 +134,10 @@ const SEPARATORS: [char; 4] = ['-', '_', '.', ' '];
 
 /// Fill in `template`. A placeholder without a value drops the separators
 /// before it, or after it at the start of a name.
-pub fn render_template(template: &str, value: impl Fn(Placeholder) -> Option<String>) -> String {
+pub(crate) fn render_template(
+    template: &str,
+    value: impl Fn(Placeholder) -> Option<String>,
+) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut skip_separators = false;
     // Only trim template text after the last supplied value.
@@ -378,7 +378,6 @@ mod tests {
         assert!(check_template("[profile]/[project]_[packType]", PackFolder).is_ok());
         assert!(check_template("", PackFolder).is_ok());
         assert!(check_template("[world]-[version]", Archive).is_ok());
-        assert!(error("[packName]_dev", PackFolder).contains("is now [pack]"));
         assert!(error("[pack]_[version]", PackFolder).contains("only works in `fileName`"));
         assert!(error("[nope]", PackFolder).contains("unknown placeholder"));
         assert!(error("a/[pack]", Archive).contains("can't contain `/`"));

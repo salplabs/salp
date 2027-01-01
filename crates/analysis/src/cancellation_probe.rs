@@ -1,5 +1,6 @@
 //! Controlled phase-boundary cancellation, using the real diagnostic pipeline.
 use super::*;
+use crate::live_database::tests::cancelled_at_check;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
@@ -32,16 +33,13 @@ fn measure() {
         for cancelled in [false, true] {
             let version = iteration * 2 + i32::from(cancelled);
             analysis.open_document(uri.into(), "json".into(), version, source.clone(), true);
-            let flag = Arc::new(AtomicBool::new(false));
-            let job = analysis
-                .prepare_document_diagnostics(uri, flag.clone())
-                .unwrap();
-            CANCEL_AFTER_PREPARATION.with(|hook| hook.set(cancelled));
+            let job = analysis.prepare_document_diagnostics(uri).unwrap();
             let start = Instant::now();
-            let result = run_diagnostics(job);
+            // The first check comes before the preparation, the second after it.
+            let checks = if cancelled { 1 } else { usize::MAX };
+            let result = cancelled_at_check(checks, || run_diagnostics(job));
             let elapsed_ns = start.elapsed().as_nanos() as u64;
-            CANCEL_AFTER_PREPARATION.with(|hook| hook.set(false));
-            assert_eq!(flag.load(Ordering::Acquire), cancelled);
+            assert_eq!(result.findings.is_none(), cancelled);
             if !cancelled {
                 let hash = digest(&format!("{:?}", result.findings));
                 if let Some(previous) = &control_hash {
@@ -62,21 +60,18 @@ fn measure() {
 }
 
 #[test]
-fn superseded_diagnostics_skip_validation_after_preparation() {
+fn stopped_diagnostics_have_no_findings_wherever_they_stop() {
     let mut analysis = Analysis::try_new().unwrap();
     let uri = "file:///cancelled.molang";
     analysis.open_document(uri.into(), "molang".into(), 1, "???".into(), true);
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = analysis
-        .prepare_document_diagnostics(uri, cancelled.clone())
-        .unwrap();
-    CANCEL_AFTER_PREPARATION.with(|hook| hook.set(true));
-    let result = run_diagnostics(job);
-    CANCEL_AFTER_PREPARATION.with(|hook| hook.set(false));
-    assert!(cancelled.load(Ordering::Acquire));
-    assert!(result.findings.is_none());
-    let job = analysis
-        .prepare_document_diagnostics(uri, Arc::new(AtomicBool::new(false)))
-        .unwrap();
-    assert!(!run_diagnostics(job).findings.unwrap().is_empty());
+    let run = |checks| {
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
+        let stop = job.stop().clone();
+        let findings = cancelled_at_check(checks, || run_diagnostics(job)).findings;
+        assert_eq!(findings.is_none(), stop.is_cancelled(), "check {checks}");
+        findings
+    };
+    let checks = (0..).find(|&checks| run(checks).is_some()).unwrap();
+    assert!(checks > 1, "it stops between its stages");
+    assert!(!run(checks).unwrap().is_empty());
 }

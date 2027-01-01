@@ -1,5 +1,5 @@
 import type { ModelTexture as Texture } from './scene/imageCache'
-import { DoubleSide, FrontSide, Material } from '@salpland/scene'
+import { DoubleSide, FrontSide, Material } from '@salplabs/scene'
 export type EntityTextureBlendMode = 'cutout' | 'blend'
 
 export type EntityTextureTintLayers = {

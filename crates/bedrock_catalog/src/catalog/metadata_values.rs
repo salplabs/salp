@@ -2,6 +2,7 @@
 //! stored, and copied only by the sinks whose results must own them.
 
 use super::*;
+use crate::schema_ir::Array;
 
 /// A value or description a schema offers: a node of a chunk, or a member
 /// (or description) of a project reference set.
@@ -132,312 +133,72 @@ impl ValueIndex {
     }
 }
 
-/// A string of a [`CompletionValueOptions`] chunk, by where its text lies.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Span {
-    chunk: u32,
-    start: u32,
-    end: u32,
+/// The values of an `enum` with their descriptions, read where they are
+/// stored.
+#[derive(Clone, Copy)]
+pub(super) struct EnumValues<'s> {
+    pub(super) values: Array<'s>,
+    /// A description per value, if the schema has a list of them.
+    descriptions: Option<Array<'s>>,
+    /// The schema's own description, for values the list leaves out.
+    fallback: Option<Schema<'s>>,
 }
 
-/// A candidate's value: a string read from a chunk, or an owned value.
-#[derive(Debug, Clone)]
-pub(super) enum CandidateValue {
-    Text(Span),
-    Json { value: Value, display: Arc<str> },
-}
-
-/// A candidate's description: a string read from a chunk, or an owned one.
-#[derive(Debug, Clone)]
-pub(super) enum CandidateText {
-    Text(Span),
-    Owned(Arc<str>),
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct CompletionValueCandidate {
-    pub(super) value: CandidateValue,
-    pub(super) description: Option<CandidateText>,
-}
-
-/// Cached completion candidates, sorted by display. Strings stay in the
-/// chunks they were authored in, which this table keeps alive.
-#[derive(Debug, Default)]
-pub(super) struct CompletionValueOptions {
-    /// The bundle's chunks the items' strings are spans of.
-    pub(super) chunks: Vec<Arc<schema_ir::Chunk>>,
-    pub(super) items: Vec<CompletionValueCandidate>,
-}
-
-/// A stored candidate value: borrowed text, or owned JSON.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum CandidateValueRef<'a> {
-    Text(&'a str),
-    Json(&'a Value),
-}
-
-impl<'a> CandidateValueRef<'a> {
-    fn as_str(self) -> Option<&'a str> {
-        match self {
-            Self::Text(text) => Some(text),
-            Self::Json(value) => value.as_str(),
-        }
-    }
-
-    fn equals(self, other: MetadataValue<'_>) -> bool {
-        match self {
-            Self::Text(text) => other.as_str() == Some(text),
-            Self::Json(value) => other.equals_value(value),
-        }
-    }
-}
-
-impl CompletionValueOptions {
-    #[inline]
-    fn text(&self, at: Span) -> &str {
-        self.chunks[at.chunk as usize]
-            .strings()
-            .get(at.start as usize..at.end as usize)
-            .unwrap_or_default()
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    /// Every candidate's display, value and description, in display order.
-    pub(super) fn entries(
-        &self,
-    ) -> impl Iterator<Item = (&str, CandidateValueRef<'_>, Option<&str>)> + '_ {
-        let strings: smallvec::SmallVec<[&str; 4]> =
-            self.chunks.iter().map(|chunk| chunk.strings()).collect();
-        let text = move |at: Span| {
-            strings[at.chunk as usize]
-                .get(at.start as usize..at.end as usize)
-                .unwrap_or_default()
-        };
-        self.items.iter().map(move |candidate| {
-            let (display, value) = match &candidate.value {
-                CandidateValue::Text(at) => {
-                    let value = text(*at);
-                    (value, CandidateValueRef::Text(value))
-                }
-                CandidateValue::Json { value, display } => {
-                    (&**display, CandidateValueRef::Json(value))
-                }
-            };
-            let description = candidate
-                .description
-                .as_ref()
-                .map(|description| match description {
-                    CandidateText::Text(at) => text(*at),
-                    CandidateText::Owned(description) => description,
-                });
-            (display, value, description)
+impl<'s> EnumValues<'s> {
+    pub(super) fn of(schema: Schema<'s>) -> Option<Self> {
+        let array = |keyword| schema.get(keyword).and_then(Schema::as_array);
+        Some(Self {
+            values: array("enum")?,
+            descriptions: array("markdownEnumDescriptions").or_else(|| array("enumDescriptions")),
+            fallback: schema.get("description").filter(|node| node.is_string()),
         })
     }
 
+    /// The description of the value at `index` in authored order.
+    pub(super) fn description(self, index: usize) -> Option<Schema<'s>> {
+        self.descriptions
+            .and_then(|descriptions| descriptions.get(index))
+            .filter(|node| node.is_string())
+            .or(self.fallback)
+    }
+
+    /// The string at `position` in text order, of values with a sorted index.
     #[inline]
-    pub(super) fn value<'s>(
-        &'s self,
-        candidate: &'s CompletionValueCandidate,
-    ) -> CandidateValueRef<'s> {
-        match &candidate.value {
-            CandidateValue::Text(at) => CandidateValueRef::Text(self.text(*at)),
-            CandidateValue::Json { value, .. } => CandidateValueRef::Json(value),
-        }
+    pub(super) fn sorted_text(self, position: usize) -> Option<&'s str> {
+        self.values
+            .get(self.values.sorted_index(position)?)?
+            .as_str()
     }
 
-    #[inline]
-    pub(super) fn display<'s>(&'s self, candidate: &'s CompletionValueCandidate) -> &'s str {
-        match &candidate.value {
-            CandidateValue::Text(at) => self.text(*at),
-            CandidateValue::Json { display, .. } => display,
-        }
-    }
-}
-
-/// Builds [`CompletionValueOptions`]: string values and descriptions of the
-/// bundle's chunks, which live for the process anyway, are recorded where
-/// they are stored; everything else is copied, so a cached table never
-/// keeps a context's projection alive.
-pub(super) struct CompletionValueOptionsBuilder<'c> {
-    schemas: &'c EmbeddedSchemas,
-    options: CompletionValueOptions,
-    /// The `options.chunks` entry per chunk address seen, or `None` for a
-    /// chunk whose strings are copied.
-    slots: Vec<(usize, Option<u32>)>,
-    /// Deduplicates non-string values only, numbered densely in push order.
-    index: ValueIndex,
-    /// The `options.items` position of each value `index` numbers.
-    indexed_items: Vec<u32>,
-}
-
-impl<'c> CompletionValueOptionsBuilder<'c> {
-    pub(super) fn new(schemas: &'c EmbeddedSchemas) -> Self {
-        Self {
-            schemas,
-            options: CompletionValueOptions::default(),
-            slots: Vec::new(),
-            index: ValueIndex::default(),
-            indexed_items: Vec::new(),
-        }
+    /// Whether at least `count` different strings start with `text`, of values
+    /// with a sorted index.
+    pub(super) fn has_starts(self, text: &str, count: usize) -> bool {
+        let mut previous = None;
+        (self.values.sorted_start(text)..self.values.len())
+            .map_while(|at| self.sorted_text(at).filter(|name| name.starts_with(text)))
+            .filter(|name| previous.replace(*name) != Some(*name))
+            .nth(count - 1)
+            .is_some()
     }
 
-    /// `node`, a string of a bundled chunk, as a span of it.
-    fn span(&mut self, node: Schema<'_>) -> Option<Span> {
-        let (holder, range) = node.string_span()?;
-        let address = holder as *const schema_ir::Chunk as usize;
-        let chunk = match self.slots.iter().find(|(seen, _)| *seen == address) {
-            Some((_, slot)) => (*slot)?,
-            None => {
-                // Each chunk is looked up once, found or not.
-                let owned = holder
-                    .is_bundled()
-                    .then(|| self.schemas.own(node))
-                    .flatten();
-                let slot = owned.map(|owned| {
-                    debug_assert_eq!(Arc::as_ptr(owned.chunk()) as usize, address);
-                    self.options.chunks.push(Arc::clone(owned.chunk()));
-                    self.options.chunks.len() as u32 - 1
-                });
-                self.slots.push((address, slot));
-                slot?
-            }
+    /// The first description among the equal strings from `position` on.
+    pub(super) fn sorted_description(self, position: usize) -> Option<&'s str> {
+        let text = self.sorted_text(position)?;
+        (position..self.values.len())
+            .take_while(|&at| self.sorted_text(at) == Some(text))
+            .find_map(|at| self.description(self.values.sorted_index(at)?)?.as_str())
+    }
+
+    /// Whether both are the same nodes.
+    pub(super) fn same(self, other: Self) -> bool {
+        let ids = |values: Self| {
+            (
+                values.values.node().id(),
+                values.descriptions.map(|list| list.node().id()),
+                values.fallback.map(Schema::id),
+            )
         };
-        Some(Span {
-            chunk,
-            start: range.start,
-            end: range.end,
-        })
-    }
-
-    fn text(&mut self, text: MetadataValue<'_>) -> Option<CandidateText> {
-        if let MetadataValue::Node(node) = text {
-            if let Some(at) = self.span(node) {
-                return Some(CandidateText::Text(at));
-            }
-        }
-        text.as_str()
-            .map(|text| CandidateText::Owned(Arc::from(text)))
-    }
-
-    pub(super) fn push(
-        &mut self,
-        value: MetadataValue<'_>,
-        description: Option<MetadataValue<'_>>,
-    ) {
-        if value.as_str().is_some() {
-            // Strings are deduplicated by `finish`'s sort instead: equal
-            // strings display alike and end up adjacent. Large `enum`s are
-            // all strings, so they never touch the hash index.
-            self.push_new(value, description);
-            return;
-        }
-        let hash = value.hash();
-        let options = &self.options;
-        let indexed_items = &self.indexed_items;
-        let found = self
-            .index
-            .find(hash, |id| {
-                let item = &options.items[indexed_items[id] as usize];
-                options.value(item).equals(value)
-            })
-            .map(|id| indexed_items[id] as usize);
-        if let Some(index) = found {
-            if self.options.items[index].description.is_none() {
-                let description = description.and_then(|text| self.text(text));
-                self.options.items[index].description = description;
-            }
-            return;
-        }
-        self.index.insert(hash, self.indexed_items.len());
-        self.indexed_items.push(self.options.items.len() as u32);
-        self.push_new(value, description);
-    }
-
-    fn push_new(&mut self, value: MetadataValue<'_>, description: Option<MetadataValue<'_>>) {
-        let stored = match value {
-            MetadataValue::Node(node) => self.span(node).map(CandidateValue::Text),
-            MetadataValue::Text(_) => None,
-        }
-        .unwrap_or_else(|| {
-            let value = value.to_value();
-            CandidateValue::Json {
-                display: Arc::from(schema_completion_value_display(&value)),
-                value,
-            }
-        });
-        let description = description.and_then(|text| self.text(text));
-        self.options.items.push(CompletionValueCandidate {
-            value: stored,
-            description,
-        });
-    }
-
-    /// Sorts the candidates by display and drops repeated strings. The sort
-    /// is stable, so among equal displays the first pushed string is kept,
-    /// taking a later copy's description when it has none, as a lookup at
-    /// push time did. Schema `enum`s are usually sorted already, which the
-    /// sort detects as a single run.
-    pub(super) fn finish(self) -> CompletionValueOptions {
-        let mut options = self.options;
-        let mut items: Vec<Option<CompletionValueCandidate>> = std::mem::take(&mut options.items)
-            .into_iter()
-            .map(Some)
-            .collect();
-        // Resolve each display once; the sort and the run scan compare them
-        // many times.
-        let (order, merges) = {
-            let shown: Vec<(&str, bool)> = items
-                .iter()
-                .map(|item| {
-                    let item = item.as_ref().expect("every item is present");
-                    let is_string = options.value(item).as_str().is_some();
-                    (options.display(item), is_string)
-                })
-                .collect();
-            let mut order: Vec<u32> = (0..shown.len() as u32).collect();
-            if !shown.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
-                order.sort_by(|&left, &right| shown[left as usize].0.cmp(shown[right as usize].0));
-            }
-            // Each dropped string with the kept one of its run of equal
-            // displays.
-            let mut merges = Vec::new();
-            let mut run: Option<(&str, Option<u32>)> = None;
-            order.retain(|&at| {
-                let (display, is_string) = shown[at as usize];
-                let kept_string = match run {
-                    Some((shown, kept)) if shown == display => kept,
-                    _ => None,
-                };
-                if let (true, Some(kept)) = (is_string, kept_string) {
-                    merges.push((kept, at));
-                    return false;
-                }
-                run = Some((display, if is_string { Some(at) } else { kept_string }));
-                true
-            });
-            (order, merges)
-        };
-        for (kept, dropped) in merges {
-            if items[kept as usize]
-                .as_ref()
-                .is_some_and(|kept| kept.description.is_none())
-            {
-                let description = items[dropped as usize]
-                    .as_mut()
-                    .and_then(|dropped| dropped.description.take());
-                if let Some(kept) = items[kept as usize].as_mut() {
-                    kept.description = description;
-                }
-            }
-        }
-        options.items = order
-            .into_iter()
-            .map(|at| items[at as usize].take().expect("each item is kept once"))
-            .collect();
-        options
+        ids(self) == ids(other)
     }
 }
 
@@ -485,57 +246,5 @@ mod tests {
         }
         assert_eq!(MetadataValue::Node(items.get(1).unwrap()).display(), "1");
         assert!(node(5).displays_as(r#"{"x":1,"y":[true,null]}"#));
-    }
-
-    /// Strings dedupe in `finish`, other values at push; either way the first
-    /// pushed copy is kept and a later copy only fills a missing description.
-    #[test]
-    fn options_keep_the_first_copy_of_each_value_in_display_order() {
-        let schemas = EmbeddedSchemas::bundled().unwrap();
-        let nodes =
-            SchemaArc::from_value(&json!([1, "1", 1.0, {"x": 1, "y": 2}, {"y": 2, "x": 1}]));
-        let items = nodes.get().as_array().unwrap();
-        let node = |index| MetadataValue::Node(items.get(index).unwrap());
-        let text = MetadataValue::Text;
-        let mut builder = CompletionValueOptionsBuilder::new(&schemas);
-        builder.push(text("b"), None);
-        builder.push(text("a"), Some(text("first a")));
-        builder.push(node(0), None);
-        builder.push(text("b"), Some(text("b, described later")));
-        builder.push(node(1), Some(text("the string")));
-        builder.push(node(2), Some(text("1.0 stays apart")));
-        builder.push(text("a"), Some(text("second a")));
-        builder.push(node(3), None);
-        builder.push(node(4), Some(text("same object")));
-        builder.push(text("b"), Some(text("third b")));
-        let options = builder.finish();
-        let entries: Vec<_> = options
-            .entries()
-            .map(|(display, value, description)| {
-                let value = match value {
-                    CandidateValueRef::Text(text) => json!(text),
-                    CandidateValueRef::Json(value) => value.clone(),
-                };
-                (display.to_owned(), value, description.map(str::to_owned))
-            })
-            .collect();
-        let entry = |display: &str, value: Value, description: Option<&str>| {
-            (display.to_owned(), value, description.map(str::to_owned))
-        };
-        assert_eq!(
-            entries,
-            [
-                entry("1", json!(1), None),
-                entry("1", json!("1"), Some("the string")),
-                entry("1.0", json!(1.0), Some("1.0 stays apart")),
-                entry("a", json!("a"), Some("first a")),
-                entry("b", json!("b"), Some("b, described later")),
-                entry(
-                    r#"{"x":1,"y":2}"#,
-                    json!({"x": 1, "y": 2}),
-                    Some("same object")
-                ),
-            ]
-        );
     }
 }

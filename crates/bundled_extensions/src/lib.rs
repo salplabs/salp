@@ -76,20 +76,11 @@ pub fn is_loader(name: &str) -> bool {
 }
 
 /// The language contributions of the bundled extensions, with their extension ids.
-pub fn language_contributions() -> &'static [(String, LanguageContribution)] {
-    static CONTRIBUTIONS: LazyLock<Vec<(String, LanguageContribution)>> = LazyLock::new(|| {
-        manifests()
-            .iter()
-            .flat_map(|manifest| {
-                manifest
-                    .contributes
-                    .languages
-                    .iter()
-                    .map(|language| (manifest.id.clone(), language.clone()))
-            })
-            .collect()
-    });
-    &CONTRIBUTIONS
+fn language_contributions() -> impl Iterator<Item = (&'static str, &'static LanguageContribution)> {
+    manifests().iter().flat_map(|manifest| {
+        let languages = manifest.contributes.languages.iter();
+        languages.map(move |language| (manifest.id.as_str(), language))
+    })
 }
 
 /// Build loader names for a bundled language contribution.
@@ -108,12 +99,10 @@ pub fn language_loaders<'a>(
 
 /// Whether a bundled language reads `path`.
 pub fn is_language_path(path: &str) -> bool {
-    language_contributions()
-        .iter()
-        .any(|(_, language)| language.matches(path))
+    language_contributions().any(|(_, language)| language.matches(path))
 }
 
 #[cfg(feature = "languages")]
 mod languages;
 #[cfg(feature = "languages")]
-pub use languages::{language_for, languages};
+pub use languages::languages;

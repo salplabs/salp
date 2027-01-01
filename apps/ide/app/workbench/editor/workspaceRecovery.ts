@@ -3,7 +3,8 @@ import type { EditorGroup } from './ideGroups'
 import type { EditorRecoveryDraft, SerializedEditorTab } from './editorTabRecovery'
 import type { SerializedTabState } from './tabState'
 import type { SerializedTabGroup } from './tabGroups'
-import { createIndexedRecoveryStorage, uniqueRevision } from './indexedRecoveryStorage'
+import type { SourceText } from './sourceText'
+import { uniqueRevision } from './indexedRecoveryStorage'
 
 export type RecoveryDraft = EditorRecoveryDraft
 
@@ -12,14 +13,22 @@ export type WorkspaceRecoverySnapshot = {
   projectKey: string
   updatedAt: number
   groups: EditorGroup[]
-  /** Optional for backwards-compatible migration of older feature-tab layouts. */
-  tabGroups?: SerializedTabGroup[]
+  tabGroups: SerializedTabGroup[]
   focusedGroupId: string
   /** Media URLs are regenerated from the current project when restoring. */
   tabs: SerializedEditorTab[]
   documents: Array<{ id: string; path: string }>
   viewStates: Record<string, SerializedTabState>
   drafts: RecoveryDraft[]
+}
+
+/** A draft that is about to be stored. Its text is only read where it has changed. */
+export type CapturedDraft =
+  | RecoveryDraft
+  | (Omit<Extract<RecoveryDraft, { kind: 'text' }>, 'source'> & { source: string | SourceText })
+
+export type CapturedSnapshot = Omit<WorkspaceRecoverySnapshot, 'drafts'> & {
+  drafts: CapturedDraft[]
 }
 
 export type WorkspaceRecoveryStore = {
@@ -29,7 +38,7 @@ export type WorkspaceRecoveryStore = {
    * The matching load returns this result; any other load runs normally.
    */
   prefetch?(projectKey: string): void
-  save(snapshot: WorkspaceRecoverySnapshot): Promise<void>
+  save(snapshot: CapturedSnapshot): Promise<void>
   dispose?(): Promise<void>
 }
 
@@ -42,7 +51,7 @@ type RecoveryWriter = {
 type RecoveryRecord = {
   version: 2
   projectKey: string
-  writers: RecoveryWriter[]
+  writers: (Omit<RecoveryWriter, 'snapshot'> & { snapshot: CapturedSnapshot })[]
 }
 
 /** update must read, transform, and replace a record in one transaction. */
@@ -65,8 +74,6 @@ export type WorkspaceRecoveryStorage = {
   claimWriter?(writerId: string, claim: () => Promise<void>): Promise<boolean>
 }
 
-const LEGACY_WRITER = 'legacy-v1'
-
 function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRecoverySnapshot {
   if (!value || typeof value !== 'object') return false
   const snapshot = value as Partial<WorkspaceRecoverySnapshot>
@@ -78,20 +85,15 @@ function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRe
     Array.isArray(snapshot.drafts) &&
     Array.isArray(snapshot.tabs) &&
     Array.isArray(snapshot.groups) &&
-    (snapshot.tabGroups === undefined || Array.isArray(snapshot.tabGroups)) &&
+    Array.isArray(snapshot.tabGroups) &&
     Array.isArray(snapshot.documents) &&
     snapshot.viewStates !== null &&
     typeof snapshot.viewStates === 'object'
   )
 }
 
-export function readWriters(stored: unknown, projectKey: string): RecoveryWriter[] {
+function readWriters(stored: unknown, projectKey: string): RecoveryWriter[] {
   if (stored === undefined || stored === null) return []
-  if (validSnapshot(stored, projectKey)) {
-    // The exact contents are the legacy revision: a still-open older client
-    // must not be mistaken for the version this reader originally observed.
-    return [{ writerId: LEGACY_WRITER, revision: JSON.stringify(stored), snapshot: stored }]
-  }
   if (
     typeof stored === 'object' &&
     'version' in stored &&
@@ -136,7 +138,7 @@ function mergeSnapshots(writers: RecoveryWriter[]): WorkspaceRecoverySnapshot | 
 
 /** Each window publishes its own copy and only claims inactive, unchanged copies it loaded. */
 export function createWorkspaceRecoveryStore(
-  storage: WorkspaceRecoveryStorage = recoveryStorage(createIndexedRecoveryStorage(), readWriters)
+  storage: WorkspaceRecoveryStorage = recoveryStorage()
 ): WorkspaceRecoveryStore {
   const writerId = uniqueRevision()
   let retainedWriter: Promise<() => void | Promise<void>> | null = null
@@ -273,8 +275,6 @@ export function createWorkspaceRecoveryStore(
     }
   }
 }
-
-export { isRecoveryPath as validRecoveryPath } from './editorTabRecovery'
 
 export function sameRecoveryBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
   if (left === null || right === null || left.length !== right.length) return false

@@ -47,9 +47,12 @@ export async function inspect(directory, target) {
   const binary = target.startsWith('win32-') ? 'salp.exe' : 'salp'
   const native = [
     binary,
+    'LICENSE',
     `salp-bedrock-${pkg.version}.bin`,
     'bedrock-README.md',
-    'bedrock-LICENSE.bridge-core'
+    'bedrock-LICENSE',
+    'bedrock-LICENSE.bridge-core',
+    'bedrock-LICENSE-DOCS'
   ]
   assert.deepEqual(
     zip

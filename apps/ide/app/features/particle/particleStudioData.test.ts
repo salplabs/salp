@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import Ajv2020 from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
-import sprites from '../../../../../crates/bedrock/bedrock_data/studio/particle/sprites.json'
-import spritesSchema from '../../../../../crates/bedrock/bedrock_data/studio/particle/schemas/sprites.schema.json'
+import sprites from '@salplabs/data/bedrock/studio/particle/sprites.json'
+import spritesSchema from '@salplabs/data/bedrock/studio/particle/schemas/sprites.schema.json'
 import { PARTICLE_SPRITE_LAYOUT, PARTICLE_SPRITES } from './particleStudioData'
 
 const validate = new Ajv2020({ allErrors: true }).compile(spritesSchema)
@@ -21,7 +21,7 @@ describe('maintained Particle Studio sprites', () => {
     for (const sprite of PARTICLE_SPRITES) {
       const bytes = readFileSync(
         new URL(
-          `../../../../../crates/bedrock/bedrock_data/studio/particle/textures/${sprite.texture}`,
+          `../../../../../packages/data/source/bedrock/studio/particle/textures/${sprite.texture}`,
           import.meta.url
         )
       )

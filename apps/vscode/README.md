@@ -90,11 +90,16 @@ for a build in the workspace. Changing the setting restarts the server.
 The default looks for the bundled binary, then `salp` on PATH. An external
 CLI needs its matching Bedrock data.
 
+To work on [Salp's data](https://github.com/salplabs/data), run
+`salp data dev` and set `salp.dataPath` to the file it prints. After each
+save, the language server restarts with the new data.
+
 ## Development and packaging
 
-Use Node.js 26.12.1. From the repository root, run `cargo bedrock-data` and
-`cargo build --locked -p salp_cli`. Then run `pnpm install` and `pnpm build` in
-`apps/vscode`. Open that directory in VS Code and press F5. In development
+Use Node.js 26.12.1. On Windows, first run
+`node .github/scripts/fetch-crates.mjs` from the repository root. Then run
+`cargo bedrock-data` and `cargo build --locked -p salp_cli` there, and
+`pnpm install` and `pnpm build` in `apps/vscode`. Open that directory in VS Code and press F5. In development
 mode only, the extension also looks for workspace debug and release builds
 before searching PATH.
 

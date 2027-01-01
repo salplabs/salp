@@ -1,5 +1,5 @@
 import { createRoot, flush } from '@solidjs/signals'
-import type { GitStatus } from '@salpland/ide-runtime/protocol'
+import type { GitStatus } from '@salplabs/ide-runtime/protocol'
 import { expect, it } from 'vitest'
 import { useIdeGitStatus } from './useIdeGitStatus'
 

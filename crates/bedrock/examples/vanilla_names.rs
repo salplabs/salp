@@ -1,11 +1,11 @@
 //! `cargo vanilla-names <bedrock-samples>…`: adds the names Mojang's packs
 //! define to Salp's lists of vanilla names.
 //!
-//! `bedrock_data/vanillaLists.json` says what each list in
+//! `bedrock/vanillaLists.json` of the data says what each list in
 //! `schema/general/vanilla/` holds: `from` names lightning-cache keys, or the
 //! schema of a file path, and Salp's own project index reads them from the
 //! packs. `enum:Item` is an enum of the commands in the samples' metadata. `elsewhere` holds names no pack defines, by the source that has them.
-//! `definitions` names the keys `vanillaDefinitions.json` keeps per definition.
+//! `definitions` names the keys `bedrock/vanillaDefinitions.json` keeps per definition.
 //!
 //! Names are only added, because projects may target the versions that had
 //! them. A run that finds nothing new changes no file.
@@ -52,10 +52,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     if samples.is_empty() {
         return Err("usage: cargo vanilla-names <bedrock-samples>…".into());
     }
-    let data = salp_bedrock_data::checkout::source_directory();
+    let data = salp_bedrock_data::checkout::local_source_directory()?;
     let lists: VanillaLists =
-        serde_json::from_str(&fs::read_to_string(data.join("vanillaLists.json"))?)?;
-    let definitions_path = data.join("vanillaDefinitions.json");
+        serde_json::from_str(&fs::read_to_string(data.join("bedrock/vanillaLists.json"))?)?;
+    let definitions_path = data.join("bedrock/vanillaDefinitions.json");
     let mut definitions: Definitions =
         serde_json::from_str(&fs::read_to_string(&definitions_path)?)?;
     let mut names: BTreeMap<&str, Names> = lists
@@ -115,7 +115,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     for (list, names) in names {
         let (file, pointer) = list.split_once('#').unwrap_or((list, ""));
-        let path = data.join("schema/general/vanilla").join(file);
+        let path = data.join("bedrock/schema/general/vanilla").join(file);
         let source = fs::read_to_string(&path)?;
         let (updated, added) =
             add_names(&source, pointer, names).ok_or_else(|| format!("{list} is no list"))?;
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let updated = print_definitions(&definitions);
     if updated != fs::read_to_string(&definitions_path)? {
-        println!("vanillaDefinitions.json changed");
+        println!("bedrock/vanillaDefinitions.json changed");
         fs::write(&definitions_path, updated)?;
     }
     Ok(())

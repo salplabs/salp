@@ -1,5 +1,6 @@
 export { mapConcurrent } from './mapConcurrent'
 export { CoalescingTask } from './coalescingTask'
+export { untilAborted } from './untilAborted'
 export { createLatestValueQueue, type LatestValueQueue } from './latestValueQueue'
 export {
   IllegalPhaseTransition,

@@ -1,3 +1,4 @@
+import { suggestions } from '../../src/extensions/suggestions'
 import { codeLens } from '../../src/extensions/codeLens'
 import { checkTransfer } from './transfer'
 import { DiffView } from '../../src/extensions/diff'
@@ -24,7 +25,7 @@ async function check(gpu: boolean) {
   {
     const model = new EditorModel(new EditorDocument('hello\nworld'))
     const outer = new EditorView(document.getElementById('editor')!, model)
-    const preview = peek(outer, model.text, model.language, 0, 1, 2, async () => ({
+    const preview = peek(outer, model.text, model.language, 0, 'hello\n'.length, 2, async () => ({
       document: model.document,
       release() {},
       retainUnsaved() {}
@@ -32,6 +33,7 @@ async function check(gpu: boolean) {
     document.body.append(preview.element)
     try {
       const stop = gpu ? drawWithGpu(outer) : undefined
+      outer.flush()
       await preview.edit()
       const inner = preview.view!
       if (!!inner.renderer !== gpu || (gpu && inner.renderer === outer.renderer))
@@ -311,7 +313,130 @@ async function check(gpu: boolean) {
   }
   return errors
 }
-Object.assign(window, { check })
+/** Touch keeps the focused row in the page even when it is far outside the viewport. */
+async function checkSuggestion(gpu?: boolean) {
+  const errors: string[] = []
+  const line = 'text '.repeat(24) + '\n'
+  const model = new EditorModel(new EditorDocument(line.repeat(2000)))
+  const view = new EditorView(document.getElementById('editor')!, model)
+  const ghost = suggestions(
+    view,
+    async () => 'first\n' + 'second '.repeat(30),
+    () => false
+  )
+  try {
+    if (view.nativeSelection === (gpu !== undefined)) throw new Error('Unexpected pointer')
+    if (gpu) drawWithGpu(view)
+    view.flush()
+    if (!!view.renderer !== !!gpu) errors.push('suggestion renderer')
+    const at = line.length * 10
+    model.select(singleSelection(at))
+    view.focus()
+    await new Promise(resolve => setTimeout(resolve, 350))
+    for (const [left, top] of [
+      [0, 0],
+      [112, 90],
+      [40, 9120],
+      [144, 16450],
+      [0, 39]
+    ] as const) {
+      view.dom.scrollTo(left, top)
+      await new Promise(requestAnimationFrame)
+      view.flush()
+      const first = view.rows.all[view.plan.firstVisible]!
+      // A surface draws the numbers itself.
+      if (!gpu) {
+        const numbers = view.canvas.querySelector(
+          '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+        )!
+        const gap = numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top
+        if (parseInt(numbers.textContent!) !== first.line + 1 || Math.abs(gap) > 1)
+          errors.push('gutter at ' + top)
+      }
+      const block = view.blockLayer.querySelector('.salp-code-block')
+      if (top > 1000) {
+        if (block) errors.push('offscreen suggestion at ' + top)
+        continue
+      }
+      const anchor = view.boxOf(at)
+      if (!block || !anchor) {
+        errors.push('missing suggestion at ' + top)
+        continue
+      }
+      const rect = block.getBoundingClientRect()
+      if (Math.abs(rect.x - anchor.left) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
+        errors.push('detached suggestion at ' + top)
+      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-block'))
+        errors.push('suggestion covers gutter')
+      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.salp-code-block'))
+        errors.push('suggestion is cut off')
+    }
+  } finally {
+    ghost.dispose()
+    view.dispose()
+    model.dispose()
+  }
+  return errors
+}
+let peeked: { outer: EditorView; block: HTMLElement; preview: ReturnType<typeof peek> }
+
+/** Opens a preview between two lines, for the browser to scroll with a real wheel. */
+async function startPeek(gpu: boolean) {
+  const model = new EditorModel(new EditorDocument('[1, 2]\n'.repeat(1000), json))
+  const outer = new EditorView(document.getElementById('editor')!, model)
+  if (gpu) drawWithGpu(outer)
+  const preview = peek(outer, model.text, json, 500, model.text.lineStart(502), 7, async () => ({
+    document: model.document,
+    release() {},
+    retainUnsaved() {}
+  }))
+  const block = document.createElement('div')
+  block.append(preview.element)
+  outer.addBlocks([{ line: 3, isAbove: false, height: 140, render: () => block }])
+  outer.flush()
+  preview.element.focus()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  peeked = { outer, block, preview }
+  const { x, y } = preview.element.getBoundingClientRect()
+  return { x: x + 100, y: y + 70 }
+}
+const peekedLine = (y: number) => {
+  const { outer, preview } = peeked
+  const { left } = preview.element.getBoundingClientRect()
+  const text = document.elementFromPoint(left + 100, y)?.closest('[data-peek]')
+  return {
+    outer: outer.scrollTop,
+    inside: !!text,
+    top: preview.element.querySelector('.salp-code')!.scrollTop
+  }
+}
+async function endPeek() {
+  const { outer, preview } = peeked
+  const errors: string[] = []
+  const scroller = preview.element.querySelector('.salp-code')!
+  const top = scroller.scrollTop
+  // It leaves the page while it is far away, and comes back as it was.
+  outer.scrollToLine(900)
+  outer.focus()
+  outer.flush()
+  if (preview.element.isConnected) errors.push('peek stays')
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  outer.scrollToLine(0)
+  outer.flush()
+  await new Promise(requestAnimationFrame)
+  await new Promise(requestAnimationFrame)
+  if (scroller.scrollTop !== top) errors.push('peek lost its place ' + scroller.scrollTop)
+  await preview.edit()
+  const inner = preview.view!
+  if (scroller.scrollTop !== top || inner.options.readOnly) errors.push('peek moved to edit')
+  preview.close()
+  outer.dispose()
+  outer.model.dispose()
+  return errors
+}
+Object.assign(window, { check, checkSuggestion, startPeek, peekedLine, endPeek })
 
 function startDrag(gpu: boolean) {
   const model = new EditorModel(new EditorDocument('one two'))

@@ -220,7 +220,10 @@ fn json_members_after_project_edit(c: &mut Criterion) {
                         analysis.commit_project_now();
                         // The first request after an edit updates the index,
                         // whatever it asks.
-                        black_box(analysis.schema_values("general/reference/identifiers.json"));
+                        black_box(
+                            analysis
+                                .schema_values("bedrock/schema/general/reference/identifiers.json"),
+                        );
                         let started = Instant::now();
                         if let Some((uri, pointer, names)) = model {
                             let mut job = analysis
@@ -229,7 +232,7 @@ fn json_members_after_project_edit(c: &mut Criterion) {
                             assert!(job.run_next().expect("model"));
                             let model = job.models()[0].as_ref().expect("model");
                             let mut members = model.properties.iter();
-                            assert!(members.any(|member| member.values.len() >= names));
+                            assert!(members.any(|member| member.value_options.len() >= names));
                         } else {
                             let (items, _) = analysis
                                 .completion_items_at(&typed_uri, position, None, false)

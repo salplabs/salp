@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_analysis::{Analysis, SweepInputs};
+use salp_analysis::{Analysis, SweepInputs, WorkspaceChanges};
 use salp_fs::ProjectFs;
 use salp_project_config::{parse_project_config, ProjectConfig, RuleSet};
 use salp_protocol::{LintDiagnostic, LintRunRequest};
@@ -29,7 +29,7 @@ pub struct OverlayReport {
     pub affects_others: bool,
 }
 
-type Stamp = (u64, Option<u128>);
+type Stamp = (u64, Option<salp_fs::FileVersion>);
 
 pub struct OverlayLint {
     analysis: Analysis,
@@ -37,13 +37,13 @@ pub struct OverlayLint {
     extension_files: ExtensionFiles,
     loaders: ProjectLoaders,
     /// Text of every indexed project file; assets are empty.
-    base: BTreeMap<String, Arc<str>>,
+    base: BTreeMap<String, salp_revision::Revision>,
     /// What the project's directories hold at each path that can configure
     /// the compiler, also where the index does not look.
     compiler_configs: BTreeMap<String, Option<Vec<u8>>>,
     stamps: HashMap<String, Stamp>,
     /// Differences from `base` the analysis currently holds.
-    applied: BTreeMap<String, Option<Arc<str>>>,
+    applied: BTreeMap<String, Option<salp_revision::Revision>>,
     /// Findings of project files without any changes, filled as needed.
     baseline: HashMap<String, Vec<LintDiagnostic>>,
     base_inputs: Option<SweepInputs>,
@@ -107,7 +107,7 @@ impl OverlayLint {
         read_all(fs, &sources, &mut texts).await;
         texts.insert(
             crate::project::CONFIG_PATH.into(),
-            Some(Arc::from(&*config_source)),
+            Some(config_source.as_str().into()),
         );
         let rules = RuleSet::from_config(config.salp.check.rules.as_ref());
         let (snapshot, _, compiler_configs) = language::snapshot(
@@ -132,9 +132,9 @@ impl OverlayLint {
         let mut base = snapshot
             .files
             .iter()
-            .map(|file| (file.path.clone(), Arc::clone(&file.source)))
+            .map(|file| (file.path.clone(), file.source.clone()))
             .collect::<BTreeMap<_, _>>();
-        base.insert(crate::project::CONFIG_PATH.into(), Arc::from(config_source));
+        base.insert(crate::project::CONFIG_PATH.into(), config_source.into());
         let languages = salp_analysis::Languages::load(fs).await;
         let failed = |error: salp_analysis::AnalysisError| LintError::Language(error.to_string());
         let mut analysis = Analysis::try_new().map_err(failed)?;
@@ -196,7 +196,7 @@ impl OverlayLint {
             match self.classify(path) {
                 WorkspacePathKind::Text => {}
                 WorkspacePathKind::Asset if !self.base.contains_key(&key) => {
-                    changed.push((key.clone(), Some(Arc::from(""))));
+                    changed.push((key.clone(), Some("".into())));
                 }
                 WorkspacePathKind::Asset | WorkspacePathKind::Skip => {
                     live.insert(key);
@@ -217,7 +217,7 @@ impl OverlayLint {
         for (path, mut text) in stale {
             if text.is_none() && self.loaders.reads(Utf8Path::new(&path)) {
                 // Binary, but a loader still reads it.
-                text = Some(Arc::from(""));
+                text = Some("".into());
             }
             if self.base.get(&path) != text.as_ref() {
                 changed.push((path, text));
@@ -241,14 +241,16 @@ impl OverlayLint {
             return Ok(());
         }
         self.apply(BTreeMap::new());
+        let mut batch = WorkspaceChanges::default();
         for (path, text) in changed {
             self.analysis
-                .apply_workspace_file_change(&path, text.as_deref(), None);
+                .write_workspace_file(&mut batch, &path, text.clone(), None);
             match text {
                 Some(text) => self.base.insert(path, text),
                 None => self.base.remove(&path),
             };
         }
+        self.analysis.commit_workspace_changes(batch);
         self.baseline.clear();
         self.base_inputs = None;
         Ok(())
@@ -304,7 +306,7 @@ impl OverlayLint {
     fn overlay(
         &self,
         changes: impl IntoIterator<Item = (String, Option<Arc<[u8]>>)>,
-    ) -> BTreeMap<String, Option<Arc<str>>> {
+    ) -> BTreeMap<String, Option<salp_revision::Revision>> {
         changes
             .into_iter()
             .filter_map(|(path, bytes)| {
@@ -312,15 +314,13 @@ impl OverlayLint {
                     None => None,
                     Some(bytes) => match self.classify(Utf8Path::new(&path)) {
                         WorkspacePathKind::Text => match std::str::from_utf8(&bytes) {
-                            Ok(text) => Some(Arc::from(text)),
-                            Err(_) if self.loaders.reads(Utf8Path::new(&path)) => {
-                                Some(Arc::from(""))
-                            }
+                            Ok(text) => Some(text.into()),
+                            Err(_) if self.loaders.reads(Utf8Path::new(&path)) => Some("".into()),
                             Err(_) => return None,
                         },
-                        WorkspacePathKind::Asset => Some(Arc::from("")),
+                        WorkspacePathKind::Asset => Some("".into()),
                         WorkspacePathKind::Skip if path == crate::project::CONFIG_PATH => {
-                            Some(Arc::from(std::str::from_utf8(&bytes).ok()?))
+                            Some(std::str::from_utf8(&bytes).ok()?.into())
                         }
                         WorkspacePathKind::Skip => return None,
                     },
@@ -333,7 +333,7 @@ impl OverlayLint {
     /// The findings of `files`, or of every file, with `overlay` laid over the project.
     fn findings_with(
         &mut self,
-        overlay: BTreeMap<String, Option<Arc<str>>>,
+        overlay: BTreeMap<String, Option<salp_revision::Revision>>,
         files: Option<&[String]>,
     ) -> (Vec<String>, Vec<LintDiagnostic>) {
         self.apply(overlay);
@@ -417,21 +417,21 @@ impl OverlayLint {
     }
 
     /// Turn the changes the analysis holds into `overlay`.
-    fn apply(&mut self, overlay: BTreeMap<String, Option<Arc<str>>>) {
+    fn apply(&mut self, overlay: BTreeMap<String, Option<salp_revision::Revision>>) {
         let previous = std::mem::take(&mut self.applied);
+        let mut batch = WorkspaceChanges::default();
         for path in previous.keys().filter(|path| !overlay.contains_key(*path)) {
-            self.analysis.apply_workspace_file_change(
-                path,
-                self.base.get(path).map(|text| &**text),
-                None,
-            );
+            let text = self.base.get(path).cloned();
+            self.analysis
+                .write_workspace_file(&mut batch, path, text, None);
         }
         for (path, text) in &overlay {
             if previous.get(path) != Some(text) {
                 self.analysis
-                    .apply_workspace_file_change(path, text.as_deref(), None);
+                    .write_workspace_file(&mut batch, path, text.clone(), None);
             }
         }
+        self.analysis.commit_workspace_changes(batch);
         self.applied = overlay;
     }
 }
@@ -500,7 +500,7 @@ async fn stamps<'a>(
         .zip(found.into_iter().chain(std::iter::repeat(None)))
         .map(|(path, found)| {
             let stamp = found
-                .map(|meta| (meta.len, meta.modified_ns))
+                .map(|meta| (meta.len, meta.version()))
                 .unwrap_or_default();
             (path.into_string(), stamp)
         })
@@ -585,6 +585,30 @@ mod tests {
         let mut broken = recipe("[]");
         fs.write(Utf8Path::new(path), &broken).await.unwrap();
         lint.refresh(&fs).await.unwrap();
+        broken.push(b'\n');
+        assert_eq!(lint.check([change(path, broken)], None).introduced, []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refresh_reads_a_file_replaced_with_its_size_and_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        let config = br#"{"name":"moth","packs":{"behaviorPack":"BP"}}"#;
+        fs.write("config.json".into(), config).await.unwrap();
+        let path = "BP/items/lamp.json";
+        fs.write(path.into(), &recipe("16")).await.unwrap();
+        let mut lint = OverlayLint::open(&fs, LintEnvironment::default())
+            .await
+            .unwrap();
+        let file = dir.path().join(path);
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let mut broken = recipe("[]");
+        std::fs::write(&file, &broken).unwrap();
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(time).unwrap();
+        lint.refresh(&fs).await.unwrap();
+        // The problem is the project's own, so no change brings it.
         broken.push(b'\n');
         assert_eq!(lint.check([change(path, broken)], None).introduced, []);
     }

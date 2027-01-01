@@ -1,3 +1,4 @@
+import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { createTextureStudio } from './studio/createTextureStudio'
 import { describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,7 @@ import {
   textureSetMapPadding,
   type TextureResourceState
 } from './textureEditorResource'
+import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
@@ -170,6 +172,7 @@ describe('Texture Studio resource', () => {
     const { studio, stop } = createRoot(stop => ({
       stop,
       studio: createTextureStudio({
+        isShown: () => true,
         path: () => colorPath,
         context: () =>
           ({
@@ -258,6 +261,88 @@ describe('Texture Studio resource', () => {
         { ...state(2), imageData: unreadableImage, contentRevision: 5 }
       )
     ).toBe(false)
+  })
+
+  it('adopts a fresh studio strip once, protects ordinary inputs and reopens the encoded pixels', async () => {
+    const store = new EditorResourceRegistry()
+    const path = 'RP/textures/cow.tga'
+    let disk = await bytes(1)
+    const handle = acquireTextureResource(path, store, {
+      saveBytes: async (_, next) => {
+        disk = next.slice()
+        return true
+      }
+    })
+    try {
+      const resource = handle.resource
+      await resource.load(disk)
+      const before = resource.snapshot().value!.imageData
+      const painted = image(22)
+      const rect = { x: 0, y: 0, width: 1, height: 1 }
+      await resource.commit(new StudioSnapshot(painted, 1, before.data, rect), {
+        dirty: { fromRevision: 0, rect }
+      })
+      const adopted = resource.snapshot().value!.imageData as EditedImage
+      expect(adopted.data).toBe(painted.data)
+      expect(adopted[textureEdit]?.base.deref()).toBe(before.data)
+      expect(before.data[0]).toBe(1)
+      await resource.save()
+      const ordinary = state(33, 2)
+      await resource.commit(ordinary)
+      ordinary.imageData.data.fill(42)
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(33)
+      expect(adopted.data[0]).toBe(22)
+      await resource.load(disk)
+      expect(resource.snapshot().value!.imageData.data).toEqual(painted.data)
+    } finally {
+      handle.release()
+      store.clear()
+    }
+  })
+
+  it('drains a burst once on save while keeping each delta independently undoable', async () => {
+    const store = new EditorResourceRegistry()
+    const path = 'RP/textures/burst.tga'
+    const overlays: Uint8Array[] = []
+    let disk = await bytes(1)
+    const handle = acquireTextureResource(path, store, {
+      publishBinaryOverlay: (_, data) => {
+        overlays.push(data)
+      },
+      saveBytes: async (_, data) => {
+        disk = data.slice()
+        return true
+      }
+    })
+    try {
+      const resource = handle.resource
+      await resource.load(disk)
+      overlays.length = 0
+      const start = resource.snapshot().value!
+      const rect = { x: 0, y: 0, width: 1, height: 1 }
+      const first = new StudioDelta(start, [{ rect, pixels: Uint32Array.of(0xff00000b) }], 1)
+      const second = new StudioDelta(first, [{ rect, pixels: Uint32Array.of(0xff000016) }], 2)
+      const commits = [resource.commit(first), resource.commit(second)]
+      await resource.save()
+      expect(await Promise.all(commits)).toEqual([true, true])
+      expect(overlays).toHaveLength(1)
+      expect((await decodeImageBytes(path, disk)).data[0]).toBe(22)
+      expect(resource.history.undoSize).toBe(2)
+      // Publishing the tail must never flatten the intermediate revision.
+      expect(first.previous).toBe(start)
+      expect(second.previous).toBeUndefined()
+      expect(first.imageData.data[0]).toBe(11)
+      expect(start.imageData.data[0]).toBe(1)
+      await resource.undo()
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(11)
+      await resource.redo()
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(22)
+      await resource.load(disk)
+      expect(resource.snapshot().value!.imageData.data[0]).toBe(22)
+    } finally {
+      handle.release()
+      store.clear()
+    }
   })
 
   it('keeps pixels and content revisions in one chronological history', async () => {
@@ -395,6 +480,36 @@ describe('Texture Studio resource', () => {
     expect(texture.resource.dirty.value).toBe(true)
 
     alias.release()
+    texture.release()
+  })
+
+  it('keeps the document of a renamed flipbook file or texture set that it opened first', async () => {
+    const { resources, remapPath } = useIdeWorkspace()
+    const flipbookPath = 'RP/textures/flipbook_textures.json'
+    const setPath = 'RP/textures/stone.texture_set.json'
+    const saveText = vi.fn(async () => true)
+    const services = { readText: async () => '{}', saveText }
+    const texture = acquireTextureResource('RP/textures/stone.tga', resources, services)
+    const set = acquireTextureSetResource(setPath, resources, services)
+    texture.resource.setFlipbookDocument(flipbookPath)
+    for (const path of [flipbookPath, setPath]) {
+      const document = resources
+        .forPath(path)
+        .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document')!
+      await document.flush()
+      await document.commitSource('{"a":1}')
+      const moved = path.replace('textures/', 'textures/moved_')
+      remapPath(path, moved)
+      const editor = resources.acquire<DocumentResource<unknown>>(`document:json:${moved}`, () => {
+        throw new Error('The file has a document already.')
+      })
+      expect(editor.resource).toBe(document)
+      expect(document.sourcePaths).toEqual([moved])
+      expect(await document.save()).toBe(true)
+      expect(saveText).toHaveBeenLastCalledWith(moved, '{"a":1}')
+      editor.release()
+    }
+    set.release()
     texture.release()
   })
 
@@ -991,7 +1106,7 @@ describe('Texture Studio resource', () => {
       readText: async () => source,
       parseTextureSet: async value => textureSetFixture(value),
       publishOverlay: (_path, value) => {
-        overlays.push(value)
+        overlays.push(value.toString())
       },
       saveText,
       readBytes: async () => await bytes(1)

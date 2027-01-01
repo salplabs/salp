@@ -1,6 +1,6 @@
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'

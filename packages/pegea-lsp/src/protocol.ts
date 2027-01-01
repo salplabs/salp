@@ -2,13 +2,27 @@ import type * as lsp from 'vscode-languageserver-protocol'
 
 type At = lsp.TextDocumentPositionParams
 
+/**
+ * What a list offers. A plain array is one, too. A transport can send items that share most of
+ * what they say, and only make those that someone looks at.
+ */
+export interface CompletionItems {
+  readonly length: number
+  at(index: number): lsp.CompletionItem | undefined
+  readonly labels?: readonly string[]
+  /** What an item has besides its label, detail and text. The same object if others have it too. */
+  shapeAt?(index: number): lsp.CompletionItem
+  /** The texts to filter by, if they are not the labels. */
+  readonly names?: readonly string[]
+  /** Whether the items are in order, whatever their shapes say. */
+  readonly isSorted?: boolean
+}
+export type CompletionList = Omit<lsp.CompletionList, 'items'> & { items: CompletionItems }
+
 /** The requests that the client sends: what goes in, and what comes back. */
 export interface Requests {
   initialize: [lsp.InitializeParams, lsp.InitializeResult]
-  'textDocument/completion': [
-    lsp.CompletionParams,
-    lsp.CompletionItem[] | lsp.CompletionList | null
-  ]
+  'textDocument/completion': [lsp.CompletionParams, lsp.CompletionItem[] | CompletionList | null]
   'completionItem/resolve': [lsp.CompletionItem, lsp.CompletionItem]
   'textDocument/hover': [At, lsp.Hover | null]
   'textDocument/signatureHelp': [lsp.SignatureHelpParams, lsp.SignatureHelp | null]
@@ -41,7 +55,10 @@ export interface Requests {
     lsp.CallHierarchyOutgoingCallsParams,
     lsp.CallHierarchyOutgoingCall[] | null
   ]
-  'textDocument/semanticTokens/range': [lsp.SemanticTokensRangeParams, lsp.SemanticTokens | null]
+  'textDocument/semanticTokens/range': [
+    lsp.SemanticTokensRangeParams,
+    lsp.SemanticTokens | { data: Uint8Array | Uint16Array | Uint32Array } | null
+  ]
   'workspace/symbol': [lsp.WorkspaceSymbolParams, lsp.SymbolInformation[] | null]
   'workspace/willRenameFiles': [lsp.RenameFilesParams, lsp.WorkspaceEdit | null]
   'workspace/executeCommand': [lsp.ExecuteCommandParams, unknown]
@@ -62,7 +79,7 @@ export interface Notifications {
 }
 
 /** What the features here can do with an answer. */
-export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
+const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
   workspace: {
     symbol: { resolveSupport: { properties: [] } },
     workspaceEdit: {
@@ -124,3 +141,16 @@ export const CLIENT_CAPABILITIES: lsp.ClientCapabilities = {
   },
   window: { showMessage: {}, workDoneProgress: true }
 }
+
+/** What the server hears first. A host can send it before the code of the editors has loaded. */
+export const initializeParams = (
+  rootUri: string | null,
+  initializationOptions?: unknown,
+  name = 'salp'
+): lsp.InitializeParams => ({
+  processId: null,
+  clientInfo: { name },
+  rootUri,
+  capabilities: CLIENT_CAPABILITIES,
+  initializationOptions
+})

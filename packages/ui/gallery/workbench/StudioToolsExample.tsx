@@ -16,7 +16,7 @@ import {
   ViewportSlot,
   ViewportStatus,
   ViewportToolRail
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 export function StudioToolsExample() {
   const [section, setSection] = createSignal<string | null>('bones')

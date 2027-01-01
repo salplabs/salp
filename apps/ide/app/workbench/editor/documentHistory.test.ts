@@ -1,5 +1,5 @@
 import { createEffect } from '@solidjs/signals'
-import { EditorModel, singleSelection } from '@salpland/pegea'
+import { EditorModel, mainRange, singleSelection } from '@salplabs/pegea'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
 import { whenSettled } from '~/runtime/settled'
@@ -15,7 +15,7 @@ async function open(source: string, options = {}) {
     identity: 'a.json',
     initialSource: source,
     parse,
-    onOverlay: overlay => void overlays.push(overlay),
+    onOverlay: overlay => void overlays.push({ ...overlay, source: overlay.source.toString() }),
     ...options
   })
   await resource.flush()
@@ -141,6 +141,36 @@ describe('editing the text of a document directly', () => {
     finish()
     expect(await applied).toBe('conflict')
     expect(resource.snapshot()).toMatchObject({ source: '[12]', externalSourceText: '[7]' })
+    resource.dispose()
+  })
+
+  it('keeps typing while a reload waits for an undone edit to reach the project', async () => {
+    const { resource, model, type } = await open('[1]', {
+      onOverlay: vi.fn().mockImplementationOnce(() => type(2, '3'))
+    })
+    type(2, '2')
+    model.undo()
+    expect(await resource.applyExternal('[7]')).toBe('conflict')
+    expect(resource.snapshot()).toMatchObject({ source: '[13]', externalSourceText: '[7]' })
+    expect(model.undo()).toBe(true)
+    expect(resource.snapshot().source).toBe('[1]')
+    resource.dispose()
+  })
+
+  it('keeps the caret between the places that another program changed', async () => {
+    const { resource, model, type } = await open('[\n1,\n2,\n3\n]')
+    type(3, '0')
+    await resource.commitSource(resource.snapshot().source)
+    resource.markClean()
+    // In front of the 2.
+    model.select(singleSelection(6))
+    expect(await resource.applyExternal('[\n0,\n1,\n2,\n4\n]')).toBe('applied')
+    expect(mainRange(model.selection).head).toBe(8)
+    expect(model.text.slice(8, 9)).toBe('2')
+    expect(resource.snapshot()).toMatchObject({ dirty: false, parsed: [0, 1, 2, 4] })
+    // An undo would mix the text of the file with an older one.
+    expect(model.undo()).toBe(false)
+    expect(resource.history.canUndo).toBe(false)
     resource.dispose()
   })
 

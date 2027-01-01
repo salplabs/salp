@@ -11,8 +11,8 @@ import {
   parseGeometryDocument,
   parseAnimationDocument,
   serializeAnimationDocument
-} from '@salpland/editor-model'
-import { animationEditorDataPath, serializeAnimationEditorData } from '@salpland/editor-model'
+} from '@salplabs/editor-model'
+import { animationEditorDataPath, serializeAnimationEditorData } from '@salplabs/editor-model'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
@@ -67,21 +67,7 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
   const bind = (geometry = geometryPath, animation = animationPath) =>
     model.bindSources({
       geometryPath: geometry,
-      animationPath: animation,
-      parseGeometry: async source => {
-        try {
-          return parseGeometryDocument(JSON.parse(source))
-        } catch {
-          return null
-        }
-      },
-      parseAnimation: async source => {
-        try {
-          return await parseAnimationDocument(source)
-        } catch {
-          return null
-        }
-      }
+      animationPath: animation
     })
   bind()
   await model.snapshotSources().geometry!.flush()
@@ -303,9 +289,7 @@ describe('Model live resource ownership', () => {
     expect(nextModel).not.toBe(f.model)
     nextModel.bindSources({
       geometryPath,
-      animationPath: nextAnimationPath,
-      parseGeometry: async source => parseGeometryDocument(JSON.parse(source)),
-      parseAnimation: source => parseAnimationDocument(source)
+      animationPath: nextAnimationPath
     })
     await nextModel.snapshotSources().animation!.flush()
     expect(nextModel.snapshotSources().geometry).toBe(geometry)

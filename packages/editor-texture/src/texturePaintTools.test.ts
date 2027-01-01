@@ -7,7 +7,7 @@ import {
   PixelPerfectStroke,
   rasterizeShape
 } from './texturePaint'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 
 function grid(rows: string[]): ImageData {
   // '#' = opaque black, '.' = transparent, 'w' = opaque white, 'g' = near-white

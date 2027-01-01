@@ -1,7 +1,7 @@
 import type { SourcePosition } from '~/workbench/editor/editorRegistry'
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GuidedTourId } from '~/shared/guidedTours'
-import type { JigsawPreviewInput } from '@salpland/ide-runtime/protocol'
+import type { JigsawPreviewInput } from '@salplabs/ide-runtime/protocol'
 import { locationMouseNavigation } from '~/utils/locationHistory'
 import { preferenceSnapshot, subscribePreferences, updatePreference } from '~/utils/idePreferences'
 import { useUnusedFiles } from '~/composables/useUnusedFiles'
@@ -35,8 +35,8 @@ import {
   featureThumbnailDrawers,
   featureGenerators
 } from '~/features/composeIdeContributions'
-import { debuggerPath, provideScriptDebugger } from '~/workbench/debugger/scriptDebugger'
-import { scriptDebuggerActions } from '~/workbench/debugger/debuggerActions'
+import { scriptDebugging } from '#host/debugger'
+import { debuggerPath } from '~/workbench/debugger/scriptModules'
 import { IdeDocumentsKey, IdeActivationKey } from '~/workbench/editor/ideInjectionKeys'
 import { VoxelClipboardKey } from '~/shared/voxelClipboardModel'
 
@@ -49,7 +49,6 @@ import {
 } from '~/utils/ideNavigation'
 import { FeatureTabProjectKey, useFeatureTabProject } from '~/workbench/editor/featureTabProject'
 import { useExplorerFeatureGroups } from '~/workbench/editor/useExplorerFeatureGroups'
-import { useVanillaImport } from '~/composables/useVanillaImport'
 import { createExtensionTabs } from '../extensions/uiExtensionTabs'
 import { useExtensionProjectFiles } from '~/composables/useExtensionProjectFiles'
 import { useVanillaResources } from '~/composables/useVanillaResources'
@@ -57,7 +56,7 @@ import { SavedTabGroupsKey, useSavedTabGroups } from '~/workbench/editor/useSave
 import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups'
 import { viewMatchesEditor } from '~/workbench/editor/featureViewMembership'
 import { prepareSavedTabView, openTabGroupView } from '~/workbench/editor/savedTabViews'
-import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { FooterHint } from '~/workbench/panels/footerHints'
 import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
 import { createLocalCi } from '~/composables/localCi'
@@ -71,6 +70,8 @@ import { previewRelease } from '~/shared/preview/layeredFiles'
 import { createProjectLanguageOperations } from '~/composables/projectLanguageOperations'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
 import { createNativeCloseHandler } from '~/utils/nativeClose'
+import { publishOutsideChanges } from '~/utils/outsideChanges'
+import { reportSave } from '~/utils/reportSave'
 import { createOpenedFileStore, isOpenedFilePath } from '~/utils/openedFiles'
 import { useOpenedFileServices } from '~/composables/useOpenedFileServices'
 import { useIdeFileIntake } from '~/composables/useIdeFileIntake'
@@ -80,10 +81,10 @@ import {
   parseJsonc,
   parseMcstructure,
   parseIdeProjectConfig
-} from '@salpland/ide-runtime/browser'
-import { resolveWebProjectDirectoryHandle } from '@salpland/ide-runtime/browser/hub'
-import { isPageUnloading } from '@salpland/ide-runtime/lifecycle'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/browser'
+import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
+import { isPageUnloading } from '@salplabs/ide-runtime/lifecycle'
+import { writeClipboardText } from '@salplabs/ui'
 import {
   configuredWorldDirectories,
   DEFAULT_WORLD_DIRECTORY,
@@ -92,14 +93,9 @@ import {
   openExternalUri,
   type WorldEntry,
   requestFeatureView
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 
-import {
-  IDE_SIDEBAR_REGION_STORAGE_IDS,
-  canOpenSidebarPane,
-  isSidebarPaneId,
-  type SidebarPaneId
-} from '../utils/sidebarPanes'
+import { canOpenSidebarPane, isSidebarPaneId, type SidebarPaneId } from '../utils/sidebarPanes'
 import type { ContentPanelId } from '../composables/useIdePanels'
 import { useWindowChrome } from '../composables/useWindowChrome'
 import { useIdeFileOpeners } from '../composables/useIdeFileOpeners'
@@ -115,10 +111,8 @@ import { useGitChangesSource } from '~/composables/useGitChangesSource'
 import { useIdeSidebarLayout } from '../composables/useIdeSidebarLayout'
 import { useIdeSidebarHost } from '../composables/useIdeSidebarHost'
 import type { SidebarClipboardTarget } from '~/shared/sidebarHost'
-import { agentActions, draftTestActions } from '~/workbench/agent/agentActions'
-import { AgentControllerKey, createAgentController } from '~/workbench/agent/useAgentSidebar'
 import type { DraftTests } from '~/workbench/agent/agentSession'
-import { createIdeAgentWorkspace } from '~/workbench/agent/ideAgentWorkspace'
+import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
 import { useContentLogDiagnostics } from '../composables/useContentLogDiagnostics'
 import { useMinecraftSync } from '~/composables/useMinecraftSync'
 import { useExportStatus } from '~/composables/useExportStatus'
@@ -136,12 +130,12 @@ import {
   serverPin,
   withServerTarget
 } from '~/shared/buildProfiles'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import { isBdsActive, useBdsServer } from '../composables/useBdsServer'
 import { useProjectDiagnostics } from '../composables/useProjectDiagnostics'
 import { useProjectLint } from '../composables/useProjectLint'
 import { useIdePanelHost } from '../composables/useIdePanelHost'
-import { useIdeTextureCreation } from '~/features/texture/useIdeTextureCreation'
+import { createLatePart } from '~/runtime/latePart'
 import { useIdeVoxelCreation, type WorldCreateInput } from '~/composables/useIdeVoxelCreation'
 import { useIdeAppActions, type IdeEditorActionsHandle } from '../composables/useIdeAppActions'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '../utils/templateExport'
@@ -150,20 +144,20 @@ import { useIdeExtensions } from '../composables/useIdeExtensions'
 import { useBottomPanel } from '../composables/useBottomPanel'
 import { useTerminalSessions } from '../composables/useTerminalSessions'
 import type { BottomPanelDescriptor } from '../utils/bottomPanels'
-import { summarizeProblemPaths } from '../utils/problems'
 import { formatBundledNotices, loadBundledNotices } from '../utils/bundledNotices'
 import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { isContentEditableTarget, isUiInputTarget } from '../utils/keyboard'
 import { onKeybindChange, type IdeAction, type KeybindTarget } from '../utils/actions'
 import { createKeybindChords } from '../utils/keybindChords'
 import { editorKeybindTargets } from '~/workbench/codeEditor/editorKeymapMetadata'
-import type { TextureCreateDraft, TextureCreateInput } from '~/shared/assets/textureCreation'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
+import type { TextureCreateInput } from '~/shared/assets/textureCreation'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
 
 export function useIdeIndexPage() {
   async function revealNativePath(path: string): Promise<void> {
-    const native = await import('@salpland/ide-runtime/desktop')
+    const native = await import('@salplabs/ide-runtime/desktop')
     await native.revealNativePath(path)
   }
   const toast = useToast()
@@ -204,14 +198,6 @@ export function useIdeIndexPage() {
     native: createMemo(() => workspace.runtimeKind() === 'tauri')
   })
   const windowChromeStyle = windowChrome.style
-  const dashboardGroupStyle = {
-    position: 'relative',
-    inset: 'auto',
-    height: 'auto',
-    minHeight: '0',
-    flex: '1 1 auto',
-    overflow: 'hidden'
-  }
   const panels = useIdePanels({
     primarySide: () => idePrefs.defaultSidebarSide(),
     storage: persistentStorage
@@ -247,7 +233,7 @@ export function useIdeIndexPage() {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (workspace.runtimeKind() !== 'tauri' || !operation || operation.project.origin !== 'native')
       return
-    const native = await operation.run(() => import('@salpland/ide-runtime/desktop'))
+    const native = await operation.run(() => import('@salplabs/ide-runtime/desktop'))
     await operation.run(() => native.revealNativeProjectPath(operation.project.locationKey, path))
   }
   /** Bound once the file openers exist; they depend on the language service. */
@@ -262,18 +248,31 @@ export function useIdeIndexPage() {
       openDocumentationLocation(path, position, inTab),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,
+    onOutsideChanges: changes => {
+      const operation = captureProjectOperation(workspace.currentProject, documents)
+      if (!operation) return
+      publishOutsideChanges(changes, {
+        isCurrent: operation.isCurrent,
+        sources: operation.sources,
+        assets: previewServices.previewAssetStore(),
+        thumbnails: featureThumbnails,
+        openText: documents.getResource,
+        openTextPaths: () =>
+          documents.resources
+            .list()
+            .flatMap(resource => (resource.kind === 'document' && resource.sourcePaths) || [])
+            .filter(path => !isOpenedFilePath(path)),
+        readText: operation.fs.readText,
+        emitAssetChange,
+        markProjectIndexDirty
+      })
+    },
     ...createProjectLanguageOperations({
       project: workspace.project,
       documents,
       captureFileChangeNotifications: () => previewServices.captureFileChangeNotifications(),
       rename: input => applyExplorerMutation(input)
-    }),
-    async resolveDirectoryHandle(project) {
-      if (project.origin === 'native') {
-        return null
-      }
-      return resolveWebProjectDirectoryHandle(project)
-    }
+    })
   })
   const previewServices = useIdePreviewServices({
     workspace,
@@ -444,20 +443,12 @@ export function useIdeIndexPage() {
     defaultOpen: false
   })
   const buildPanel = bottomPanel
-  const {
-    sidebarCollapsed,
-    openSidebarPane,
-    toggleSidebarPane,
-    toggleSidebarRegion,
-    onSidebarCollapsedUpdate
-  } = useIdeSidebarLayout({
+  const { openSidebarPane, toggleSidebarPane, toggleSidebarRegion } = useIdeSidebarLayout({
     panels,
-    persistentStorage,
-    storageKey: region => `salp-ide-layout-sidebar-${IDE_SIDEBAR_REGION_STORAGE_IDS[region]}`,
     canOpen: id => canOpenSidebarPane(id as SidebarPaneId, !!workspace.project())
   })
   const editorRef = createSignal<IdeEditorActionsHandle | null>(null)
-  const scriptDebugger = provideScriptDebugger(
+  const scriptDebugger = scriptDebugging?.provide(
     createMemo(() => workspace.runtimeKind() === 'tauri'),
     workspace.project,
     async (path, line, column) => {
@@ -494,7 +485,7 @@ export function useIdeIndexPage() {
         const absolute = /^(?:\/|[a-zA-Z]:[\\/])/.test(path)
           ? path
           : `${operation.project.locationKey}/${path}`
-        const native = await operation.run(() => import('@salpland/ide-runtime/desktop'))
+        const native = await operation.run(() => import('@salplabs/ide-runtime/desktop'))
         await operation.run(() => native.revealNativePath(absolute))
       },
       build: async () => {
@@ -516,7 +507,7 @@ export function useIdeIndexPage() {
     if (bottomPanel.size() < 300) bottomPanel.setSize(300)
   }
   createEffect(
-    () => scriptDebugger.status(),
+    () => scriptDebugger?.status(),
     (_nativeNext, _nativePrevious) => {
       untrack(() => {
         const status = _nativeNext
@@ -627,25 +618,8 @@ export function useIdeIndexPage() {
     if (tab && tab.kind !== 'agent' && tab.path) return tab.path
     return rememberedFilePath[0]()
   })
-  const activeLanguage = createMemo(() =>
-    activeFilePath() ? (documents.getByPath(activeFilePath()!)?.language ?? null) : null
-  )
-  const activeFileLabel = createMemo(() =>
-    activeFilePath() && openedFiles.has(activeFilePath()!)
-      ? (activeFilePath()!.split('/').pop() ?? activeFilePath())
-      : activeFilePath()
-  )
   const hasProject = workspace.hasProject
-  /** Loose files shown by open tabs, including a composite editor's extra sources. */
-  const shownLooseFiles = createMemo(() => {
-    const shown = new Set<string>()
-    for (const tab of documents.tabs()) {
-      if (!('path' in tab)) continue
-      for (const path of [tab.path, ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])])
-        if (openedFiles.isLoose(path)) shown.add(path)
-    }
-    return shown
-  })
+  const shownLooseFiles = createMemo(() => openedFiles.shownBy(documents.tabs()))
   createEffect(shownLooseFiles, shown => openedFiles.retainShown(shown))
   const hasEditor = createMemo(() => hasProject() || shownLooseFiles().size > 0)
   const dirtyCount = createMemo(() => {
@@ -666,7 +640,7 @@ export function useIdeIndexPage() {
   function openGitDiff(diff: GitDiff, originalPath?: string | null) {
     if (!diff.path) return
     panels.showPanel('editor')
-    documents.openDiff({
+    fileOpeners.openDiff({
       path: diff.path,
       originalPath: diff.originalPath ?? originalPath,
       patch: diff.patch,
@@ -721,6 +695,7 @@ export function useIdeIndexPage() {
     // Later refreshes (menu open, focus) keep the last result instead of flickering to searching.
     if (worldDiscoveryScope?.project !== opened || worldDiscoveryScope.runtime !== runtime) {
       worldDiscoveryScope = { project: opened, runtime }
+      discoveredWorlds[1](() => [])
       templateWorlds[1](() => [])
       worldDiscovery[1](() => 'searching')
     }
@@ -753,7 +728,7 @@ export function useIdeIndexPage() {
       return
     }
     try {
-      const desktop = await import('@salpland/ide-runtime/desktop')
+      const desktop = await import('@salplabs/ide-runtime/desktop')
       // Installed Minecraft listing and configured project targets are independent.
       const [listing, targets] = await Promise.all([
         opened ? desktop.listNativeWorlds(opened.locationKey) : desktop.listNativeMinecraftWorlds(),
@@ -861,11 +836,10 @@ export function useIdeIndexPage() {
     hasUnsavedChanges: documents.hasUnsavedChanges,
     onDiscard: () => recovery.discard()
   })
+  /** Returns whether everything is saved. If not, the user knows why. */
+  const saveAll = () => reportSave(toast, () => editorRef[0]()?.saveAll())
   async function saveAllDirty(): Promise<void> {
-    if (dirtyCount() === 0) {
-      return
-    }
-    await editorRef[0]()?.saveAll()
+    if (dirtyGuard.hasDirty()) await saveAll()
   }
   async function withDirtyGuard(
     action: () => void | Promise<void>,
@@ -992,7 +966,7 @@ export function useIdeIndexPage() {
         const phase = _nativeNext
         const previous = _nativePrevious!
 
-        if (phase === 'success' && previous !== 'success') scriptDebugger.onBuildSucceeded()
+        if (phase === 'success' && previous !== 'success') scriptDebugger?.onBuildSucceeded()
       })
     },
     { defer: true }
@@ -1071,8 +1045,7 @@ export function useIdeIndexPage() {
       const operation = captureProjectOperation(workspace.currentProject, documents)
       if (!operation) return
       openConsole()
-      await editorRef[0]()?.saveAll()
-      if (!operation.isCurrent()) return
+      if (!(await saveAll()) || !operation.isCurrent()) return
       await build.runBuild()
     }
   })
@@ -1325,13 +1298,14 @@ export function useIdeIndexPage() {
     }
   )
   const projectDiagnostics = useProjectDiagnostics({
-    language: languageService.problems[0],
+    table: languageService.problemTable,
+    language: languageService.problemRevision,
     build: build.state[0],
     minecraft: contentLog.problems,
     lint: projectLint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
-  const problemSummaryByPath = createMemo(() => summarizeProblemPaths(projectDiagnostics.tallied()))
+  const problemSummaryByPath = projectDiagnostics.summary
   const webProjectRoot = (): Promise<FileSystemDirectoryHandle | null> => {
     const opened = workspace.project()
     if (!opened || opened.origin === 'native') return Promise.resolve(null)
@@ -1426,7 +1400,7 @@ export function useIdeIndexPage() {
     filesLoading: () => projectCommands.commandFilesLoading[0](),
     filesError: () => projectCommands.commandFilesError[0](),
     refreshFiles: projectCommands.collectCommandFiles,
-    isDirty: path => documents.hasDirtyResource(path),
+    isDirty: path => !!documents.resources.unsavedPaths[normalizeDocumentPath(path)],
     tabs: () => documents.tabs(),
     representedPaths: tab => documents.tabHost.representedPaths(tab),
     editors: fileOpeners.fileEditorChoices,
@@ -1630,20 +1604,32 @@ export function useIdeIndexPage() {
       })
     }
   )
-  const textureCreation = useIdeTextureCreation({
-    workspace,
-    documents,
-    publisher: {
-      captureFileChangeNotifications,
-      emitAssetChange,
-      scheduleWatchBuild: build.scheduleWatchBuild,
-      markProjectIndexDirty,
-      refreshGitStatus: refreshGitStatusQuietly
-    },
-    resourcePackRoot: () => packRoots[0]().resourcePack ?? 'RP',
-    openTexture: openTextureFile,
-    toast
+  const textureCreation = createLatePart(async () => {
+    const { useIdeTextureCreation } = await import('~/features/texture/useIdeTextureCreation')
+    return () =>
+      useIdeTextureCreation({
+        workspace,
+        documents,
+        publisher: {
+          captureFileChangeNotifications,
+          emitAssetChange,
+          scheduleWatchBuild: build.scheduleWatchBuild,
+          markProjectIndexDirty,
+          refreshGitStatus: refreshGitStatusQuietly
+        },
+        resourcePackRoot: () => packRoots[0]().resourcePack ?? 'RP',
+        openTexture: openTextureFile,
+        toast
+      })
   })
+  async function loadTextureCreation() {
+    try {
+      return await textureCreation.load()
+    } catch {
+      toast.add({ title: 'Could not load the creation of textures', color: 'error' })
+      return null
+    }
+  }
   const textureSetupOpen = createSignal(false)
   const textureSetupKind = createSignal<'animation' | 'texture-set'>('texture-set')
   const textureSetupPath = createSignal('')
@@ -1655,7 +1641,7 @@ export function useIdeIndexPage() {
     width: number
     height: number
   }) {
-    textureCreation.clearError()
+    textureCreation()?.clearError()
     textureSetupPath[1](() => payload.path)
     textureSetupKind[1](() => payload.kind)
     textureSetupWidth[1](() => payload.width)
@@ -1670,7 +1656,9 @@ export function useIdeIndexPage() {
   }) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createTextureSetForExistingTexture({
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createTextureSetForExistingTexture({
       texturePath: textureSetupPath[0](),
       width: textureSetupWidth[0](),
       height: textureSetupHeight[0](),
@@ -1687,7 +1675,9 @@ export function useIdeIndexPage() {
   }) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createAnimationForExistingTexture({
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createAnimationForExistingTexture({
       texturePath: textureSetupPath[0](),
       width: textureSetupWidth[0](),
       height: textureSetupHeight[0](),
@@ -1740,7 +1730,6 @@ export function useIdeIndexPage() {
     onRequestClose,
     onRequestCloseMany,
     cancelCloseConfirm,
-    onCloseConfirmOpenChange,
     saveAndCloseConfirm,
     discardAndCloseConfirm
   } = persistence
@@ -1914,13 +1903,37 @@ export function useIdeIndexPage() {
   async function editProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) throw new Error('No project is open.')
-    if (documents.getResource('config.json')?.dirty.value)
+    const path = 'config.json'
+    const resource = documents.getResource(path)
+    if (resource?.snapshot().dirty)
       throw new Error('config.json has unsaved changes. Save or revert them first.')
-    const source = await operation.readText('config.json')
+    const source = await operation.readText(path)
     const next = edit(source, await operation.run(() => parseJsonc(source)))
     if (next === source) return
-    if (!(await operation.run(() => projectDocuments.saveText('config.json', next))))
-      throw new Error('Could not save config.json.')
+    let saved: boolean
+    if (resource) {
+      const { revision } = resource.snapshot()
+      const isCurrent = () => {
+        const current = resource.snapshot()
+        return (
+          operation.isCurrent() &&
+          documents.getResource(path) === resource &&
+          current.revision === revision &&
+          !current.dirty &&
+          !current.sourceConflict &&
+          current.source === source
+        )
+      }
+      if (!(await resource.commit(next, { isCurrent })))
+        throw new Error('Could not update config.json. Check the open file and try again.')
+      // The commit publishes to the session before returning. Typing can already be ahead.
+      saved = await operation.run(() => resource.save({ revision: revision + 1, source: next }))
+    } else {
+      saved = await operation.run(() =>
+        persistence.onSave({ path, content: next, closedSource: source })
+      )
+    }
+    if (!saved) throw new Error('Could not save config.json.')
   }
   async function previewProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
@@ -1940,7 +1953,7 @@ export function useIdeIndexPage() {
     if (!bdsServer.eulaAccepted()) return
     await ensureDevelopmentProfile()
     if (!operation.isCurrent()) return
-    await editorRef[0]()?.saveAll()
+    if (!(await saveAll())) return
     await build.runBuild()
     if (!operation.isCurrent()) return
     await bdsServer.start()
@@ -2107,8 +2120,16 @@ export function useIdeIndexPage() {
     encodePng: imageDataToPngBytes,
     store: appThumbnailStore() ?? undefined
   })
+  // A checkout changes thousands of files at once. Shown thumbnails ask again once.
+  let changedAssets: string[] = []
   onCleanup(
-    previewServices.assetChanges.subscribe(change => featureThumbnails.invalidate([change.path]))
+    previewServices.assetChanges.subscribe(change => {
+      if (changedAssets.push(change.path) > 1) return
+      queueMicrotask(() => {
+        featureThumbnails.invalidate(changedAssets)
+        changedAssets = []
+      })
+    })
   )
   const featureStudio = useFeatureStudioWiring({
     workspace,
@@ -2135,23 +2156,27 @@ export function useIdeIndexPage() {
       `${languageService.indexRevision[0]()}:${previewServices.projectIndexRevision[0]()}`,
     created: () => explorerRevision[1](previous => previous + 1)
   })
-  const vanillaImport = useVanillaImport({
-    currentProject: workspace.currentProject,
-    documents,
-    packRoots: packRoots[0],
-    captureFileChangeNotifications,
-    emitAssetChange,
-    scheduleWatchBuild: build.scheduleWatchBuild,
-    markProjectIndexDirty,
-    refreshGitStatus: refreshGitStatusQuietly,
-    toast,
-    imported: paths => {
-      explorerRevision[1](previous => previous + 1)
-      if (paths[0]) sidebarHostApi.host.revealInExplorer(paths[0])
-    }
+  const vanillaImport = createLatePart(async () => {
+    const { useVanillaImport } = await import('~/composables/useVanillaImport')
+    return () =>
+      useVanillaImport({
+        currentProject: workspace.currentProject,
+        documents,
+        packRoots: packRoots[0],
+        captureFileChangeNotifications,
+        emitAssetChange,
+        scheduleWatchBuild: build.scheduleWatchBuild,
+        markProjectIndexDirty,
+        refreshGitStatus: refreshGitStatusQuietly,
+        toast,
+        imported: paths => {
+          explorerRevision[1](previous => previous + 1)
+          if (paths[0]) sidebarHostApi.host.revealInExplorer(paths[0])
+        }
+      })
   })
   const vanillaResources = useVanillaResources({
-    reviewFiles: vanillaImport.reviewFiles,
+    reviewFiles: async (version, paths) => (await vanillaImport.load()).reviewFiles(version, paths),
     currentProject: workspace.currentProject,
     documents,
     packRoots: packRoots[0],
@@ -2180,7 +2205,7 @@ export function useIdeIndexPage() {
     return fileOpeners.openExplorerFileFromEditor(payload)
   }
   async function openDiagnostic(
-    diagnostic: import('@salpland/ide-runtime/protocol').SalpDiagnostic
+    diagnostic: import('@salplabs/ide-runtime/protocol').SalpDiagnostic
   ) {
     return fileOpeners.openDiagnostic(diagnostic)
   }
@@ -2280,7 +2305,7 @@ export function useIdeIndexPage() {
       runCi: createLocalCi({
         capture: () => captureProjectOperation(workspace.currentProject, documents),
         request: async rootPath =>
-          (await import('@salpland/ide-runtime/local-ci')).runLocalCi(rootPath),
+          (await import('@salplabs/ide-runtime/local-ci')).runLocalCi(rootPath),
         dirtyCount,
         toast,
         openFile: (path, line = 0, column = 0) => openProblem(path, line + 1, column + 1),
@@ -2344,15 +2369,17 @@ export function useIdeIndexPage() {
       restart: () => void bdsServer.restart(),
       showOptions: openServerSettings
     },
-    debuggerActions: () =>
-      scriptDebuggerActions(
-        scriptDebugger,
-        async () => {
-          showDebugger()
-          if (scriptDebugger.status() === 'idle') await scriptDebugger.start()
-        },
-        { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
-      ),
+    debuggerActions:
+      scriptDebugger &&
+      (() =>
+        scriptDebugging!.actions(
+          scriptDebugger,
+          async () => {
+            showDebugger()
+            if (scriptDebugger.status() === 'idle') await scriptDebugger.start()
+          },
+          { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
+        )),
     newFile: () => sidebarHostApi.requestCreate('file'),
     findInFiles: () => sidebarHostApi.focusSearch({ seed: selectionSearchSeed() }),
     exportPackAction,
@@ -2444,7 +2471,7 @@ export function useIdeIndexPage() {
   }
   /** Auto save follows focus leaving the whole app, never in-app focus moves, so formatting never runs mid-edit. */
   const autoSaveOnBlur = () => {
-    if (preferenceSnapshot().autoSave === 'focusChange' && dirtyCount() > 0) void saveAllDirty()
+    if (preferenceSnapshot().autoSave === 'focusChange') void saveAllDirty()
   }
   const onLocationMouse = locationMouseNavigation(
     fileOpeners.navigation,
@@ -2477,7 +2504,7 @@ export function useIdeIndexPage() {
             installNativeUpdate,
             NATIVE_MENU_ACTION_EVENT,
             NATIVE_CLOSE_REQUESTED_EVENT
-          } = await import('@salpland/ide-runtime/desktop')
+          } = await import('@salplabs/ide-runtime/desktop')
           await ensureNativeProtocol([])
           const requestClose = createNativeCloseHandler({
             async flush() {
@@ -2589,7 +2616,7 @@ export function useIdeIndexPage() {
       stopNativeClose?.()
     }
     if (workspace.runtimeKind() === 'tauri' && !unloading) {
-      void import('@salpland/ide-runtime/desktop')
+      void import('@salplabs/ide-runtime/desktop')
         .then(({ setNativeCloseReady }) => setNativeCloseReady(false))
         .catch(() => undefined)
     }
@@ -2684,7 +2711,7 @@ export function useIdeIndexPage() {
     dirtyGuard.currentRequest()?.resolve(action)
   }
   function onOpenCreateTexture(target: TextureCreateDraft) {
-    textureCreation.clearError()
+    textureCreation()?.clearError()
     createTextureTarget[1](() => target)
     createTextureOpen[1](() => true)
   }
@@ -2698,7 +2725,7 @@ export function useIdeIndexPage() {
     if (!projectPath) return false
     const kind = input.generator === 'superflat' ? 'flat' : input.generator
     return voxelCreation.world.run(async () => {
-      const { nativeBdsServer } = await import('@salpland/ide-runtime/desktop')
+      const { nativeBdsServer } = await import('@salplabs/ide-runtime/desktop')
       await nativeBdsServer.createWorld(projectPath, input.name, kind)
       voxelCreation.world.setOpen(false)
       explorerRevision[1](previous => previous + 1)
@@ -2711,7 +2738,9 @@ export function useIdeIndexPage() {
   async function onCreateTexture(input: TextureCreateInput) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) return
-    const created = await textureCreation.createTexture(
+    const creation = await loadTextureCreation()
+    if (!creation || !operation.isCurrent()) return
+    const created = await creation.createTexture(
       input,
       projectNamespace[0](),
       workspace.project()?.name
@@ -2736,6 +2765,7 @@ export function useIdeIndexPage() {
     documents,
     behaviorRoot: () => packRoots[0]().behaviorPack ?? 'BP',
     worldRoots: () => worldRoots[0](),
+    editProjectConfig,
     refreshProjectContext,
     refreshWorldRoots: refreshConfiguredWorldRoots,
     publisher: {
@@ -2881,19 +2911,21 @@ export function useIdeIndexPage() {
     replace: (query, replacement, paths) => onProjectReplace(query, replacement, paths)
   })
   const sidebarHost = sidebarHostApi.host
-  const agentWorkspace = createIdeAgentWorkspace({
-    captureOperation: ownsRequest =>
-      captureProjectOperation(workspace.currentProject, documents, ownsRequest),
-    documents,
+  const { agent, actions: threadActions } = useIdeAgent({
+    ready: () => hasProject() && !initialRestore.pending(),
+    currentProject: workspace.currentProject,
     sidebarHost,
-    languageService,
-    listProjectFiles: opened => previewServices.listProjectFilesCached(opened),
-    findProjectMatches: projectCommands.findProjectMatches,
-    featurePlanner: featureStudio.planner
-  })
-  const agentController = createAgentController(
-    sidebarHost,
-    {
+    workspace: {
+      captureOperation: ownsRequest =>
+        captureProjectOperation(workspace.currentProject, documents, ownsRequest),
+      documents,
+      sidebarHost,
+      languageService,
+      listProjectFiles: opened => previewServices.listProjectFilesCached(opened),
+      findProjectMatches: projectCommands.findProjectMatches,
+      featurePlanner: featureStudio.planner
+    },
+    bridge: {
       openThreadTab(threadId, title) {
         panels.showPanel('editor')
         documents.openAgentThread({ threadId, title })
@@ -2909,15 +2941,9 @@ export function useIdeIndexPage() {
         documents.openAgentReview({ threadId, file })
       },
       drafts: draftTests
-    },
-    agentWorkspace
-  )
-  const threadCommands = agentActions(agentController)
-  createEffect(draftTestActions(agentController), tests => {
-    agentCommands[1]([...threadCommands, ...tests])
+    }
   })
-  setContext(AgentControllerKey, agentController)
-  onCleanup(() => agentController.stop())
+  createEffect(threadActions, actions => void agentCommands[1](actions))
   /** Panel tabs decorated with live counts and activity. */
   const panelTabs = createMemo<BottomPanelDescriptor[]>(() => {
     const { errors, warnings, infos } = projectDiagnostics.counts()
@@ -2971,7 +2997,7 @@ export function useIdeIndexPage() {
           }
         }
         case 'debugger': {
-          const debug = scriptDebugger.status()
+          const debug = scriptDebugger?.status() ?? 'idle'
           return {
             ...tab,
             status:
@@ -3054,13 +3080,9 @@ export function useIdeIndexPage() {
       get windowChromeStyle() {
         return windowChromeStyle()
       },
-      dashboardGroupStyle: dashboardGroupStyle,
       panels: panels,
       get mobileViewport() {
         return mobileViewport[0]()
-      },
-      set mobileViewport(value) {
-        runWithOwner(null, () => mobileViewport[1](() => value))
       },
       get hasProject() {
         return hasProject()
@@ -3118,7 +3140,7 @@ export function useIdeIndexPage() {
       set settingsSection(value) {
         runWithOwner(null, () => settingsSection[1](() => value))
       },
-      agent: agentController
+      agent
     },
     library: {
       workspace: workspace,
@@ -3131,9 +3153,6 @@ export function useIdeIndexPage() {
       },
       get createRequest() {
         return openCreateProjectRequest[0]()
-      },
-      set createRequest(value) {
-        runWithOwner(null, () => openCreateProjectRequest[1](() => value))
       },
       consumeCreateRequest: consumeCreateProjectRequest,
       create: handleCreateProject,
@@ -3153,13 +3172,6 @@ export function useIdeIndexPage() {
         return mobileSidebarPaneId()
       },
       host: sidebarHost,
-      get collapsed() {
-        return sidebarCollapsed[0]()
-      },
-      set collapsed(value) {
-        runWithOwner(null, () => sidebarCollapsed[1](() => value))
-      },
-      updateCollapsed: onSidebarCollapsedUpdate,
       get primaryItems() {
         return sidebarPrimaryItems()
       },
@@ -3213,12 +3225,6 @@ export function useIdeIndexPage() {
       revealPath: revealExplorerPath
     },
     status: {
-      get path() {
-        return activeFileLabel()
-      },
-      get language() {
-        return activeLanguage()
-      },
       get cursor() {
         return editorCursor[0]()
       },
@@ -3227,9 +3233,6 @@ export function useIdeIndexPage() {
       },
       get hints() {
         return footerHints[0]()
-      },
-      set hints(value) {
-        runWithOwner(null, () => footerHints[1](() => value))
       },
       setHints: onFooterHintsChange,
       get git() {
@@ -3245,7 +3248,7 @@ export function useIdeIndexPage() {
     },
     output: {
       host: panelHost,
-      debugger: scriptDebugger,
+      debugger: scriptDebugger ?? null,
       get tabs() {
         return panelTabs()
       },
@@ -3279,88 +3282,30 @@ export function useIdeIndexPage() {
       },
       refreshFeatureGroups: featureTabProject.refresh,
       openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
-      get packRoots() {
-        return projectCommands.packRoots[0]()
-      },
-      set packRoots(value) {
-        runWithOwner(null, () => projectCommands.packRoots[1](() => value))
-      },
       get projectNamespace() {
         return projectCommands.projectNamespace[0]()
       },
-      set projectNamespace(value) {
-        runWithOwner(null, () => projectCommands.projectNamespace[1](() => value))
-      },
       resolveProjectFileIcon: projectCommands.resolveProjectFileIcon,
-      refreshProjectContext: projectCommands.refreshProjectContext,
       get commandFiles() {
         return projectCommands.commandFiles[0]()
-      },
-      set commandFiles(value) {
-        runWithOwner(null, () => projectCommands.commandFiles[1](() => value))
       },
       get commandFilesLoading() {
         return projectCommands.commandFilesLoading[0]()
       },
-      set commandFilesLoading(value) {
-        runWithOwner(null, () => projectCommands.commandFilesLoading[1](() => value))
-      },
-      get commandFilesError() {
-        return projectCommands.commandFilesError[0]()
-      },
-      set commandFilesError(value) {
-        runWithOwner(null, () => projectCommands.commandFilesError[1](() => value))
-      },
-      collectCommandFiles: projectCommands.collectCommandFiles,
       get commandSymbols() {
         return projectCommands.commandSymbols[0]()
-      },
-      set commandSymbols(value) {
-        runWithOwner(null, () => projectCommands.commandSymbols[1](() => value))
       },
       get commandSymbolsLoading() {
         return projectCommands.commandSymbolsLoading[0]()
       },
-      set commandSymbolsLoading(value) {
-        runWithOwner(null, () => projectCommands.commandSymbolsLoading[1](() => value))
-      },
       get workspaceSymbols() {
         return projectCommands.workspaceSymbols[0]()
-      },
-      set workspaceSymbols(value) {
-        runWithOwner(null, () => projectCommands.workspaceSymbols[1](() => value))
       },
       get workspaceSymbolsLoading() {
         return projectCommands.workspaceSymbolsLoading[0]()
       },
-      set workspaceSymbolsLoading(value) {
-        runWithOwner(null, () => projectCommands.workspaceSymbolsLoading[1](() => value))
-      },
       searchWorkspaceSymbols: projectCommands.searchWorkspaceSymbols,
-      collectCommandSymbols: projectCommands.collectCommandSymbols,
       openCommandSymbol: projectCommands.openCommandSymbol,
-      get searchLoading() {
-        return projectCommands.searchLoading()
-      },
-      get searchError() {
-        return projectCommands.searchError()
-      },
-      get searchMatches() {
-        return projectCommands.searchMatches()
-      },
-      findProjectMatches: projectCommands.findProjectMatches,
-      onProjectSearch: projectCommands.onProjectSearch,
-      onProjectReplace: projectCommands.onProjectReplace,
-      get exportBusy() {
-        return projectCommands.exportBusy[0]()
-      },
-      set exportBusy(value) {
-        runWithOwner(null, () => projectCommands.exportBusy[1](() => value))
-      },
-      exportPackAction: projectCommands.exportPackAction,
-      exportTemplateAction: projectCommands.exportTemplateAction,
-      exportWorldAction: projectCommands.exportWorldAction,
-      importPackAction: projectCommands.importPackAction,
       get open() {
         return commandBarOpen[0]()
       },
@@ -3375,17 +3320,16 @@ export function useIdeIndexPage() {
       },
       openFile: openExplorerFile
     },
+    /** Loads once the project shows, or with its first use. */
+    laterParts: [textureCreation, vanillaImport],
     featureStudio: featureStudio.pane,
     texture: {
       get creating() {
-        return textureCreation.creating()
+        return textureCreation()?.creating() ?? false
       },
       get error() {
-        return textureCreation.error()
+        return textureCreation()?.error() ?? null
       },
-      createTexture: textureCreation.createTexture,
-      createTextureSetForExistingTexture: textureCreation.createTextureSetForExistingTexture,
-      createAnimationForExistingTexture: textureCreation.createAnimationForExistingTexture,
       get open() {
         return createTextureOpen[0]()
       },
@@ -3394,9 +3338,6 @@ export function useIdeIndexPage() {
       },
       get target() {
         return createTextureTarget[0]()
-      },
-      set target(value) {
-        runWithOwner(null, () => createTextureTarget[1](() => value))
       },
       get setupOpen() {
         return textureSetupOpen[0]()
@@ -3407,26 +3348,14 @@ export function useIdeIndexPage() {
       get setupKind() {
         return textureSetupKind[0]()
       },
-      set setupKind(value) {
-        runWithOwner(null, () => textureSetupKind[1](() => value))
-      },
       get setupPath() {
         return textureSetupPath[0]()
-      },
-      set setupPath(value) {
-        runWithOwner(null, () => textureSetupPath[1](() => value))
       },
       get setupWidth() {
         return textureSetupWidth[0]()
       },
-      set setupWidth(value) {
-        runWithOwner(null, () => textureSetupWidth[1](() => value))
-      },
       get setupHeight() {
         return textureSetupHeight[0]()
-      },
-      set setupHeight(value) {
-        runWithOwner(null, () => textureSetupHeight[1](() => value))
       },
       createSet: onCreateTextureSetForExisting,
       createAnimation: onCreateAnimationForExisting,
@@ -3439,7 +3368,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.structure.setOpen(value)
       },
-      setOpen: voxelCreation.structure.setOpen,
       get directory() {
         return voxelCreation.structure.directory()
       },
@@ -3452,8 +3380,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.structure.error()
       },
-      run: voxelCreation.structure.run,
-      show: voxelCreation.structure.show,
       create: voxelCreation.createStructure
     },
     jigsaw: {
@@ -3463,7 +3389,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.jigsaw.setOpen(value)
       },
-      setOpen: voxelCreation.jigsaw.setOpen,
       get directory() {
         return voxelCreation.jigsaw.directory()
       },
@@ -3473,8 +3398,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.jigsaw.error()
       },
-      run: voxelCreation.jigsaw.run,
-      show: voxelCreation.jigsaw.show,
       create: voxelCreation.createJigsaw
     },
     world: {
@@ -3484,7 +3407,6 @@ export function useIdeIndexPage() {
       set open(value) {
         voxelCreation.world.setOpen(value)
       },
-      setOpen: voxelCreation.world.setOpen,
       get directory() {
         return voxelCreation.world.directory()
       },
@@ -3497,8 +3419,6 @@ export function useIdeIndexPage() {
       get error() {
         return voxelCreation.world.error()
       },
-      run: voxelCreation.world.run,
-      show: voxelCreation.world.show,
       create: (input: WorldCreateInput) =>
         voxelCreation.world.target() === 'server'
           ? createServerWorld(input)
@@ -3543,9 +3463,6 @@ export function useIdeIndexPage() {
       get dirtyRequest() {
         return dirtyGuardRequest[0]()
       },
-      set dirtyRequest(value) {
-        runWithOwner(null, () => dirtyGuardRequest[1](() => value))
-      },
       resolveDirty: resolveDirtyGuard,
       currentDirtyRequest: dirtyGuard.currentRequest,
       get setupRequest() {
@@ -3556,20 +3473,11 @@ export function useIdeIndexPage() {
       get open() {
         return closeConfirmOpen[0]()
       },
-      set open(value) {
-        runWithOwner(null, () => closeConfirmOpen[1](() => value))
-      },
       get payload() {
         return closeConfirmPayload[0]()
       },
-      set payload(value) {
-        runWithOwner(null, () => closeConfirmPayload[1](() => value))
-      },
       get busy() {
         return closeConfirmBusy[0]()
-      },
-      set busy(value) {
-        runWithOwner(null, () => closeConfirmBusy[1](() => value))
       },
       get count() {
         return closeConfirmCount()
@@ -3577,11 +3485,7 @@ export function useIdeIndexPage() {
       get files() {
         return closeConfirmFiles[0]()
       },
-      set files(value) {
-        runWithOwner(null, () => closeConfirmFiles[1](() => value))
-      },
       cancel: cancelCloseConfirm,
-      updateOpen: onCloseConfirmOpenChange,
       save: saveAndCloseConfirm,
       discard: discardAndCloseConfirm
     },

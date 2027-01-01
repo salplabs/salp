@@ -8,14 +8,22 @@ import {
   Show,
   untrack
 } from 'solid-js'
-import { Button, Empty, LoadingState } from '@salpland/ui'
+import { Button, Empty, LoadingState } from '@salplabs/ui'
 import type { NativePane, NativeTextPane } from './nativePane'
+import { PaneStatus } from './PaneStatus'
 
 type EditorModule = Pick<
   typeof import('../../app/workbench/codeEditor/codeEditor'),
   'createCodeEditor'
 >
-const loadEditor = (): Promise<EditorModule> => import('../../app/workbench/codeEditor/codeEditor')
+let editorModule: EditorModule | undefined
+const loadEditor = (): EditorModule | Promise<EditorModule> =>
+  editorModule ??
+  import('../../app/workbench/codeEditor/codeEditor').then(module => (editorModule = module))
+
+/** Answers in a task of its own after the next frame. */
+const afterNextFrame = () =>
+  new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve)))
 
 /**
  * Solid owns the editor and its lifetime. The session only lends it documents, one after the other:
@@ -24,7 +32,7 @@ const loadEditor = (): Promise<EditorModule> => import('../../app/workbench/code
 export function NativeTextEditor(props: {
   pane: NativePane | null
   target: HTMLElement | undefined
-  load?: () => Promise<EditorModule>
+  load?: () => EditorModule | Promise<EditorModule>
 }) {
   if ('gpu' in navigator)
     void import('../../app/workbench/codeEditor/gpu').then(({ prepareGpu }) => prepareGpu())
@@ -33,27 +41,9 @@ export function NativeTextEditor(props: {
     if (type === 'text') return props.target
     return type === 'loading' && previous === props.target ? previous : undefined
   })
-  const failure = () => (props.pane?.type === 'error' ? props.pane : null)
   return (
     <>
-      <Show when={props.pane?.type === 'loading'}>
-        <LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />
-      </Show>
-      <Show when={failure()}>
-        {failure => (
-          <Empty
-            class="absolute inset-0"
-            tone="danger"
-            title="Could not open this editor"
-            description={failure().message}
-            actions={
-              failure().retry ? (
-                <Button label="Try again" size="sm" onClick={() => failure().retry?.()} />
-              ) : undefined
-            }
-          />
-        )}
-      </Show>
+      <PaneStatus pane={props.pane} />
       <Show when={outlet()} keyed>
         {target => (
           <TextRenderer target={target} pane={props.pane} load={props.load ?? loadEditor} />
@@ -67,13 +57,19 @@ export function NativeTextEditor(props: {
 function TextRenderer(props: {
   target: HTMLElement
   pane: NativePane | null
-  load: () => Promise<EditorModule>
+  load: () => EditorModule | Promise<EditorModule>
 }) {
   // Every answer is a new object, so a refreshed one also creates a view again that failed before,
   // although import() returns the same cached module.
-  const renderer = createMemo(() =>
-    props.load().then(({ createCodeEditor }) => ({ create: createCodeEditor }))
-  )
+  let loading = false
+  const renderer = createMemo(() => {
+    const module = props.load()
+    loading = module instanceof Promise
+    // A loaded module lets the frame with the empty editor go first, because a view takes a while
+    // to build. That is too short to say that something loads.
+    const ready = loading ? module : afterNextFrame().then(() => module)
+    return Promise.resolve(ready).then(({ createCodeEditor }) => ({ create: createCodeEditor }))
+  })
   return (
     <Errored
       fallback={cause => (
@@ -95,7 +91,11 @@ function TextRenderer(props: {
       )}
     >
       <Loading
-        fallback={<LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />}
+        fallback={
+          loading ? (
+            <LoadingState class="absolute inset-0" variant="fill" label="Loading editor…" />
+          ) : null
+        }
       >
         <Show when={renderer()} keyed>
           {ready => <TextRuntime target={props.target} pane={props.pane} create={ready.create} />}

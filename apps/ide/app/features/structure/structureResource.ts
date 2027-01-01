@@ -4,8 +4,8 @@ import {
   finishOwnershipClose,
   initialOwnership,
   ownershipAcceptsWork
-} from '@salpland/task-queue'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/task-queue'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type {
   JigsawGraph,
@@ -16,11 +16,10 @@ import type {
   McStructurePreview,
   McStructureSize,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
-import {
-  createProjectBinaryResource,
-  type BinaryResource
-} from '~/workbench/resources/editorResources'
+} from '@salplabs/ide-runtime/protocol'
+import { valueOf } from '@salplabs/json-source/tape'
+import { createProjectBinaryResource, sameBytes } from '~/workbench/resources/binaryResource'
+import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,
@@ -33,15 +32,15 @@ import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 export type StructurePreviewContext = {
   /** Project index revision: changes when the layered index becomes ready or reindexes. */
   revision?: () => number
-  vanillaVersion?: import('@salpland/protocol').VanillaVersion
+  vanillaVersion?: import('@salplabs/protocol').VanillaVersion
   readBytes: (path: string) => Promise<Uint8Array>
   assetStore?: PreviewAssetStore
   /** The namespace new identifiers of this project take. */
   projectNamespace?: () => string | null
   /** The layered index's world block library. */
-  requestWorldBlocks?: () => Promise<import('@salpland/ide-runtime/browser').WorldBlocks>
+  requestWorldBlocks?: () => Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
   /** Block texture tiles for a batch of references, decoded by the service. */
-  requestBlockTextures?: import('@salpland/ide-runtime/browser').RequestBlockTextures
+  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
 }
 
 type StructureResourceState = {
@@ -104,7 +103,8 @@ function clonePreview(preview: McStructurePreview): McStructurePreview {
 
 function cloneState(state: StructureResourceState): StructureResourceState {
   return {
-    bytes: new Uint8Array(state.bytes),
+    // The retained session owns edits. A save replaces this buffer in the current state.
+    bytes: state.bytes,
     preview: clonePreview(state.preview),
     contentRevision: state.contentRevision,
     diagnostics: state.diagnostics?.map(diagnostic => ({ ...diagnostic })),
@@ -112,10 +112,6 @@ function cloneState(state: StructureResourceState): StructureResourceState {
     // Assembly data is replaced wholesale on every reload, never mutated.
     jigsaw: state.jigsaw
   }
-}
-
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
 /** Coalesce a paint stroke into one overlay publication. */
@@ -173,6 +169,8 @@ type JigsawFileAccess = {
   resolvePath?: (path: string) => string
   readText: (path: string) => Promise<string>
   parseJsonc: (source: string) => Promise<unknown>
+  /** Read parsed JSON directly from an open document's shared tape, if the file is open. */
+  readOpenJson?: (path: string) => Promise<unknown | undefined>
 }
 
 let structureResourceSequence = 0
@@ -217,8 +215,8 @@ export function acquireStructureResource(
           const next = await services.openMcstructureSession!(new Uint8Array(bytes))
           try {
             const preview = await next.preview()
-            stagedSession = { bytes: new Uint8Array(bytes), session: next }
-            return { bytes: new Uint8Array(bytes), preview, contentRevision: 0 }
+            stagedSession = { bytes, session: next }
+            return { bytes, preview, contentRevision: 0 }
           } catch (error) {
             try {
               await next.close()
@@ -466,7 +464,7 @@ export function acquireStructureResource(
         if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
-          bytes: new Uint8Array(current.bytes),
+          bytes: current.bytes,
           preview,
           contentRevision: current.contentRevision + 1
         })
@@ -489,7 +487,7 @@ export function acquireStructureResource(
         if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
-          bytes: new Uint8Array(current.bytes),
+          bytes: current.bytes,
           preview,
           contentRevision: current.contentRevision + 1
         })
@@ -840,31 +838,29 @@ export function acquireJigsawPreviewResource(
           paths: readonly string[]
         }
       | undefined
-    Object.defineProperty(resource, 'navigationPaths', {
-      get() {
-        const assembly = resource.value.value?.jigsaw
-        if (
-          !navigation ||
-          navigation.assembly !== assembly ||
-          navigation.path !== path ||
-          navigation.generation !== pathGeneration
-        ) {
-          navigation = {
-            assembly,
-            path,
-            generation: pathGeneration,
-            paths: [
-              ...new Set(
-                [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
-                  resolvePath(normalizeDocumentPath(entry))
-                )
+    resource.navigationPaths = () => {
+      const assembly = resource.value.value?.jigsaw
+      if (
+        !navigation ||
+        navigation.assembly !== assembly ||
+        navigation.path !== path ||
+        navigation.generation !== pathGeneration
+      ) {
+        navigation = {
+          assembly,
+          path,
+          generation: pathGeneration,
+          paths: [
+            ...new Set(
+              [path, ...(assembly?.relatedPaths ?? [])].map(entry =>
+                resolvePath(normalizeDocumentPath(entry))
               )
-            ]
-          }
+            )
+          ]
         }
-        return navigation.paths
       }
-    })
+      return navigation.paths
+    }
     const load = resource.load
     resource.load = async bytes => {
       if (!active) return false
@@ -958,7 +954,15 @@ export function acquireJigsawPreviewResource(
       readText: target =>
         services.readText ? services.readText(resolvePath(target)) : unavailable('Reading files')(),
       parseJsonc: async source =>
-        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source)
+        services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source),
+      readOpenJson: async target => {
+        const doc = resources
+          .forPath(resolvePath(target))
+          .find((entry): entry is DocumentResource<unknown> => entry.kind === 'document')
+        if (!doc) return undefined
+        await doc.flush?.()
+        return doc.document.text.length ? valueOf(doc.document, doc.document) : {}
+      }
     }
     resource.applyEdits = async () => false
     resource.resize = async () => false

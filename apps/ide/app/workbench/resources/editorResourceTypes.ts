@@ -1,12 +1,13 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type {
   ResourceTransaction,
   ResourceTransactions,
   TransactionResource,
   WorkspaceProjectIdentity
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
-import type { Changes, EditorDocument } from '@salpland/pegea/document'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
@@ -15,7 +16,7 @@ import type {
   JigsawPreviewResult,
   McStructurePreview,
   McStructureSession
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 export type EditorResourceKind =
   | 'document'
@@ -34,7 +35,7 @@ export type ProjectResourceServices = {
   /** Subscribe to project file changes, including live text overlays. */
   subscribeProjectChanges?: (listener: (path: string) => void) => () => void
   previewEdit?: (path: string, document: Pick<DocumentResource<unknown>, 'snapshot'>) => void
-  publishOverlay?: (path: string, source: string, dirty: boolean) => void | Promise<void>
+  publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
   publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
   saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
   saveBytes?: (path: string, bytes: Uint8Array) => undefined | boolean | Promise<unknown>
@@ -76,7 +77,7 @@ export type EditorResourceBase<T> = {
   /** Canonical source paths represented by this resource for workspace queries. */
   readonly sourcePaths?: readonly string[]
   /** Files presented together by this editor, without acquiring save/history ownership. */
-  readonly navigationPaths?: readonly string[]
+  navigationPaths?(): readonly string[]
   /** Files whose drafts this resource owns too, but which another editor represents. */
   readonly heldPaths?: readonly string[]
   /** Admit a rename before disk effects; an optional reservation releases after remap or failure. */
@@ -172,6 +173,8 @@ export type DocumentResource<T> = Omit<
       readonly revision: number
       readonly source: string
       readonly text: EditorDocument['text']
+      /** The version of the document, which `base` is one of as well. */
+      readonly version: number
       readonly sourceEdit?: { base: number; from: number; to: number; added: number }
     }
     subscribeEdits?(listener: () => void): () => void
@@ -193,6 +196,8 @@ export type DocumentResource<T> = Omit<
     readonly parsed: ReadonlyPort<T | null>
     /** Whether anyone needs `parsed` and `sourceError`. Otherwise the text is not parsed. */
     useParsed?(isUsed: boolean): void
+    /** Call it after the file moved: another extension can mean another parser. */
+    pathChanged?(): void
     readonly sourceError: ReadonlyPort<string | null>
     readonly editError: ReadonlyPort<string | null>
     readonly sourceConflict: ReadonlyPort<boolean>
@@ -205,13 +210,21 @@ export type DocumentResource<T> = Omit<
     flushEdits(): Promise<void>
     flush(): Promise<void>
     load(source: string, resetHistory?: boolean): Promise<boolean>
-    applyExternal(source: string): Promise<'applied' | 'conflict' | 'ignored'>
+    applyExternal(
+      source: string,
+      isCurrent?: () => boolean
+    ): Promise<'applied' | 'conflict' | 'ignored'>
     resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean>
     commit(source: string, options?: DocumentCommitOptions): Promise<boolean>
     commitSource(source: string, options?: DocumentCommitOptions): Promise<boolean>
     /** Evaluate against the latest source inside this document's mutation queue. Null refuses an edit. */
     transform(
       update: (source: string, parsed: T | null) => string | null | Promise<string | null>,
+      options?: DocumentTransformOptions
+    ): Promise<boolean>
+    /** Apply small text changes evaluated against the live document inside its mutation queue. Null refuses an edit. */
+    edit(
+      collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
       options?: DocumentTransformOptions
     ): Promise<boolean>
     canStageSource(expectedRevision: number): boolean
@@ -247,7 +260,7 @@ export type DocumentResource<T> = Omit<
       baseline: string | null | undefined,
       disk: string | null | undefined
     ): Promise<boolean>
-    save(): Promise<boolean>
+    save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean>
     revert(): Promise<boolean>
   }
 
@@ -336,10 +349,12 @@ export type DocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   sourcePath?: string | (() => string)
-  parse: (source: string, signal?: AbortSignal) => Promise<T>
+  parse?: (source: string, signal?: AbortSignal) => Promise<T>
+  /** Read the parsed value incrementally from the document's shared structure. */
+  readValue?: (document: EditorDocument) => T
   historyLimit?: number
   onOverlay?: (
-    overlay: { source: string; dirty: boolean },
+    overlay: { source: DraftSource; dirty: boolean },
     isCurrent?: () => boolean
   ) => void | Promise<void>
   initialSource?: string
@@ -354,13 +369,16 @@ export type DocumentResourceOptions<T> = {
    * of a never-observed file instead of failing; otherwise it fails the revert.
    */
   optional?: boolean
+  /** An empty text is fine even where the format needs a value. So it is for `optional` files. */
+  allowEmpty?: boolean
 }
 
 export type ProjectDocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   path: () => string
-  parse: (source: string, signal?: AbortSignal) => Promise<T>
+  parse?: (source: string, signal?: AbortSignal) => Promise<T>
+  readValue?: (document: EditorDocument) => T
   initialSource?: string
   initialDirty?: boolean
   /** Load the canonical project source once when this resource is created. */
@@ -369,6 +387,8 @@ export type ProjectDocumentResourceOptions<T> = {
   revert?: () => Promise<string | undefined>
   /** The file may not exist yet; see `DocumentResourceOptions.optional`. */
   optional?: boolean
+  /** An empty text is fine; see `DocumentResourceOptions.allowEmpty`. */
+  allowEmpty?: boolean
   services?: Pick<
     ProjectResourceServices,
     'previewEdit' | 'publishOverlay' | 'saveText' | 'readExternalText'
@@ -408,6 +428,8 @@ export type BinaryResourceOptions<T> = {
   revert?: () => Promise<Uint8Array | undefined>
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
+  /** Coalesce expensive overlays while retaining each edit in history. */
+  overlayDelay?(value: T): number
 }
 
 export type ProjectBinaryResourceOptions<T> = Omit<

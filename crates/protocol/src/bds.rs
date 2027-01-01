@@ -18,17 +18,6 @@ wire_enum! {
     }
 }
 
-impl BdsWorldKind {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "normal" | "default" | "infinite" => Some(Self::Normal),
-            "flat" | "superflat" => Some(Self::Flat),
-            "void" => Some(Self::Void),
-            _ => None,
-        }
-    }
-}
-
 wire_enum! {
     #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
     #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -168,10 +157,8 @@ pub struct BdsStatus {
     pub eula_accepted: bool,
     /// The host OS blocks Salp from reaching the server, so devices cannot
     /// join (macOS Local Network privacy).
-    #[serde(default)]
     pub local_network_blocked: bool,
     /// Builds changed what only a restart loads, and wait for the user to agree.
-    #[serde(default)]
     pub needs_restart: bool,
     /// Project whose server is currently managed by this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,7 +178,6 @@ pub struct BdsStatus {
     pub edition: MinecraftEdition,
     /// A start found the server running another build than its profile pins
     /// and moves it there, still with the packs it had.
-    #[serde(default)]
     pub moving: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]

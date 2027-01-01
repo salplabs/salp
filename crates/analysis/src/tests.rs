@@ -1,19 +1,16 @@
 //! Tests for analysis computations independent of server scheduling.
-use crate::completion::{
-    completion_prefix, schema_properties, schema_property_replace_range, schema_value_snippet,
-};
+use crate::completion::{completion_prefix, schema_property_replace_range};
 use crate::diagnostics::append_embedded_molang_findings;
 use crate::documents::uri_path_string;
 use crate::queries::pointer_path;
 use crate::semantic_tokens::filter_semantic_tokens;
 use crate::LineIndex;
 use lsp_types::{Position, Range};
-use salp_bedrock_catalog::{BedrockCatalog, BedrockSchemaProperty};
+use salp_bedrock_catalog::BedrockCatalog;
 use salp_json::{JsonPathSegment, JsonSource, JsonSourceTokenKind};
 use salp_molang::MolangLanguageService;
 use salp_molang::{parse as parse_molang, ParsedEmbeddedMolang};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(super) fn test_files(files: &[(&str, &str)]) -> Vec<crate::WorkspaceFileEntry> {
     files
@@ -86,7 +83,10 @@ fn json_incompleteness_ignores_trailing_whitespace_and_comments() {
         ("[1, /* a */ // b\r\n", true),
     ] {
         assert_eq!(
-            crate::diagnostics::json_is_incomplete(source),
+            crate::diagnostics::json_is_incomplete(
+                source,
+                salp_json::JsonDocument::parse(source).trivia()
+            ),
             expected,
             "{source:?}"
         );
@@ -238,51 +238,6 @@ fn completion_paths_survive_mismatched_delimiters() {
 }
 
 #[test]
-fn schema_value_snippets_use_safe_json_starters() {
-    let object = BedrockSchemaProperty {
-        name: "value".into(),
-        title: None,
-        description: None,
-        markdown_description: None,
-        values: Vec::new(),
-        value_descriptions: BTreeMap::new(),
-        value_options: Vec::new(),
-        types: vec!["object".into(), "string".into()],
-        default: None,
-        default_snippets: Vec::new(),
-        deprecated: false,
-        do_not_suggest: false,
-        read_only: false,
-        required: false,
-        sort_text: None,
-        properties: Vec::new(),
-        items: None,
-        dynamic: None,
-        embedded_languages: Vec::new(),
-        reference: None,
-        constraints: Default::default(),
-        examples: Vec::new(),
-    };
-    // An open type still leaves a tab stop for the value.
-    assert_eq!(schema_value_snippet(&object), "${1}");
-    let nested = BedrockSchemaProperty {
-        default: Some(json!({"min": 1, "max": [2, 3]})),
-        types: vec!["object".into()],
-        ..object.clone()
-    };
-    assert_eq!(
-        schema_value_snippet(&nested),
-        "{\n\t\"min\": 1,\n\t\"max\": [\n\t\t2,\n\t\t3\n\t]\n}"
-    );
-    let string = BedrockSchemaProperty {
-        default: Some(json!("a}b")),
-        types: vec!["string".into()],
-        ..object
-    };
-    assert_eq!(schema_value_snippet(&string), "\"${1}\"");
-}
-
-#[test]
 fn root_fixes_do_not_discard_the_document_value() {
     let mut analysis = crate::Analysis::try_new().unwrap();
     let uri = "file:///workspace/value.json";
@@ -330,7 +285,7 @@ fn json_diagnostics_carry_the_pointer_of_their_value() {
         },
         crate::Finding {
             context: crate::FindingContext {
-                path: Some("/a/b/0".into()),
+                pointer: Some("/a/b/0".into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -356,34 +311,22 @@ fn json_diagnostics_carry_the_pointer_of_their_value() {
 
 #[test]
 fn semantic_jobs_keep_native_data_and_cancel_before_computation() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    };
     let mut analysis = crate::Analysis::try_new().unwrap();
     let uri = "file:///workspace/typed.molang";
     analysis.open_document(uri.into(), "molang".into(), 3, "v.x = 1;".into(), true);
     let expected: Box<[u32]> = analysis.semantic_token_data(uri, None);
     assert!(!expected.is_empty());
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = analysis
-        .prepare_semantic_tokens(uri, "native".into(), None, Arc::clone(&cancelled))
-        .unwrap();
+    let job = analysis.prepare_semantic_tokens(uri, None).unwrap();
     let result = crate::run_semantic_tokens(job);
     assert_eq!(result.version, 3);
     assert_eq!(result.tokens.as_deref(), Some(expected.as_ref()));
-    let job = analysis
-        .prepare_semantic_tokens(uri, "cancelled".into(), None, Arc::clone(&cancelled))
-        .unwrap();
-    cancelled.store(true, Ordering::Release);
-    assert!(result.cancelled.load(Ordering::Acquire));
+    let job = analysis.prepare_semantic_tokens(uri, None).unwrap();
+    job.stop().cancel();
     assert!(crate::run_semantic_tokens(job).tokens.is_none());
 }
 
 #[test]
 fn script_semantic_jobs_preserve_empty_native_token_contract() {
-    use std::sync::{atomic::AtomicBool, Arc};
-
     let mut analysis = crate::Analysis::try_new().unwrap();
     let uri = "file:///workspace/BP/scripts/main.ts";
     analysis.open_document(
@@ -395,14 +338,7 @@ fn script_semantic_jobs_preserve_empty_native_token_contract() {
     );
     for range in [None, Some(((0, 0), (1, 0)))] {
         assert!(analysis.semantic_token_data(uri, range).is_empty());
-        let job = analysis
-            .prepare_semantic_tokens(
-                uri,
-                "script".into(),
-                range,
-                Arc::new(AtomicBool::new(false)),
-            )
-            .unwrap();
+        let job = analysis.prepare_semantic_tokens(uri, range).unwrap();
         let result = crate::run_semantic_tokens(job);
         assert_eq!(result.version, 4);
         assert_eq!(result.tokens.as_deref(), Some([].as_slice()));
@@ -420,7 +356,7 @@ fn hover_property_paths_follow_the_document() {
     ] {
         let index = JsonSourceIndex::scan(source);
         let document = JsonDocument::parse(source);
-        for token in index.tokens() {
+        for token in index.tokens().iter() {
             if token.kind != JsonSourceTokenKind::String {
                 continue;
             }
@@ -774,55 +710,7 @@ fn versioned_molang_editor_requests_reach_wrapped_expression_strings() {
 }
 
 #[test]
-fn entity_component_schema_properties_use_shared_arcs() {
-    let catalog = BedrockCatalog::bundled().unwrap();
-    let path = [
-        JsonPathSegment::Property("minecraft:entity".into()),
-        JsonPathSegment::Property("components".into()),
-    ];
-    let instance = json!({
-        "format_version": "1.21.0",
-        "minecraft:entity": {
-            "description": { "identifier": "demo:entity" },
-            "components": {}
-        }
-    });
-    let instance_document = salp_json::JsonDocument::parse(instance.to_string());
-    let first = schema_properties(
-        &catalog,
-        "entity",
-        &path,
-        instance_document
-            .root()
-            .map(crate::documents::JsonInstance::Node),
-        None,
-    );
-    let second = schema_properties(
-        &catalog,
-        "entity",
-        &path,
-        instance_document
-            .root()
-            .map(crate::documents::JsonInstance::Node),
-        None,
-    );
-    assert!(
-        first.len() > 100,
-        "expected a large component catalog, got {}",
-        first.len()
-    );
-    assert_eq!(first.len(), second.len());
-    let reused = first
-        .iter()
-        .zip(second.iter())
-        .filter(|(left, right)| std::sync::Arc::ptr_eq(left, right))
-        .count();
-    assert!(
-        reused * 2 > first.len(),
-        "completion should reuse shallow property Arcs, reused={reused}/{}",
-        first.len()
-    );
-
+fn entity_components_offer_health() {
     let uri = "file:///workspace/BP/entities/components.json";
     let source = r#"{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"demo:entity"},"components":{}}}"#;
     let mut analysis = crate::Analysis::try_new().unwrap();
@@ -840,6 +728,57 @@ fn entity_component_schema_properties_use_shared_arcs() {
         items.iter().any(|item| item.label == "minecraft:health"),
         "{items:?}"
     );
+}
+
+/// A menu of properties has all that fit, so clients filter it while a name
+/// gets longer, and show what another request would have found, in its order.
+#[test]
+fn menus_of_properties_are_whole_and_narrow_like_new_requests() {
+    let uri = "file:///workspace/BP/entities/whole.json";
+    let mut analysis = crate::Analysis::try_new().unwrap();
+    let mut version = 0;
+    let mut menu = |typed: &str| {
+        let source = format!(
+            r#"{{"minecraft:entity":{{"description":{{"identifier":"demo:entity"}},"components":{{"minecraft:health":{{}},"{typed}"}}}}}}"#
+        );
+        version += 1;
+        analysis.open_document(uri.into(), "json".into(), version, source.clone(), false);
+        let offset = source.rfind('"').unwrap();
+        let position = LineIndex::new(&source).position(&source, offset);
+        let (items, is_incomplete) = analysis
+            .completion_items_at(uri, position, None, false)
+            .unwrap();
+        assert!(!is_incomplete, "{typed}");
+        let items = items.into_iter().map(|item| (item.sort_text, item.label));
+        items.collect::<Vec<_>>()
+    };
+    let all = menu("");
+    // Without a format version, there are the components of all.
+    assert!(all.len() > 400, "{}", all.len());
+    assert!(all.iter().all(|(_, name)| name != "minecraft:health"));
+    for word in [
+        "heal",
+        "minecraft:beh",
+        "beha",
+        "phys",
+        "nmr",
+        "rideable",
+        "zzz",
+    ] {
+        for length in 1..=word.len() {
+            let typed = &word[..length];
+            let mut kept: Vec<_> = (all.iter())
+                .filter_map(|(sort, name)| {
+                    let score = salp_json::fuzzy_completion_score(name, typed)?;
+                    Some((-score, sort.as_ref().unwrap_or(name), name))
+                })
+                .collect();
+            kept.sort();
+            let kept: Vec<_> = kept.into_iter().map(|(.., name)| name.clone()).collect();
+            let found: Vec<_> = menu(typed).into_iter().map(|(_, name)| name).collect();
+            assert_eq!(kept, found, "{typed}");
+        }
+    }
 }
 
 #[test]
@@ -927,7 +866,7 @@ fn closed_project_files_skip_open_vendored_and_unsupported_files_in_path_order()
         Some("BP/entities/open.json".into())
     );
     let job = analysis
-        .prepare_project_file_diagnostics("BP/functions/a.mcfunction", Default::default())
+        .prepare_project_file_diagnostics("BP/functions/a.mcfunction")
         .unwrap();
     assert_eq!(job.uri(), "file:///workspace/BP/functions/a.mcfunction");
 }
@@ -1065,13 +1004,13 @@ mod json_editor {
             .unwrap();
         assert!(item.documentation.is_none());
         let resolved = analysis.resolve_completion_item(
-            CompletionOrigin {
+            &CompletionOrigin {
                 uri: uri.into(),
                 version: 1,
                 position,
                 context: None,
-                index,
             },
+            index,
             item,
         );
         assert!(resolved.documentation.is_some());

@@ -1,5 +1,4 @@
-import { wg } from './shader'
-import { tryGpu } from './fallback'
+import { tryGpu, wg } from './fallback'
 import { glslFaceUv } from './blockUv'
 import type { Primitive, PrimitiveDraw } from './primitive'
 export const PAGE_WIDTH = 2048
@@ -39,6 +38,8 @@ export interface WorldPass {
   begin(frame: WorldFrame, atlas: WorldAtlas): void
   draw(page: number, bucket: DrawBucket, mode: number): number
   end(): void
+  /** Gives up memory that the next frame takes again, for a view that nobody sees. */
+  rest?(): void
   dispose(): void
 }
 /** Rotation-only view, projection, integer camera + clock, fractional camera

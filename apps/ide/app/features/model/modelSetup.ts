@@ -7,11 +7,12 @@
  * reason it does not fit; the studio writes them as one undo step.
  */
 import {
+  Jsonc,
   appendJsoncObjectProperty,
   childPointer,
   jsoncNodeValue,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import {
   appendDescriptionItem,
   descriptionValue,
@@ -264,16 +265,16 @@ function geometrySource(identifier: string, size = { width: 64, height: 64 }): s
 }
 
 /** The geometry an entity names as `default` (or first), if any. */
-function entityGeometryId(entityText: string): string | null {
-  const geometry = descriptionValue(entityText, ['geometry'])
+function entityGeometryId(entity: Jsonc): string | null {
+  const geometry = descriptionValue(entity, ['geometry'])
   if (!isObject(geometry)) return null
   const id = typeof geometry.default === 'string' ? geometry.default : Object.values(geometry)[0]
   return typeof id === 'string' && id.startsWith('geometry.') ? id : null
 }
 
 /** The entity's identifier, or null. */
-export function entityIdentifier(entityText: string): string | null {
-  const identifier = descriptionValue(entityText, ['identifier'])
+export function entityIdentifier(entity: Jsonc): string | null {
+  const identifier = descriptionValue(entity, ['identifier'])
   return typeof identifier === 'string' ? identifier : null
 }
 
@@ -287,8 +288,9 @@ export function geometrySetupPlan(
   geometryId?: string | null,
   exists: (path: string) => boolean = none
 ): (TemplateResult & { geometryPath: string; geometryId: string }) | { error: string } {
-  const named = entityGeometryId(entity.text)
-  const identifier = entityIdentifier(entity.text)
+  const source = new Jsonc(entity.text)
+  const named = entityGeometryId(source)
+  const identifier = entityIdentifier(source)
   const id = geometryId?.trim() || named || `geometry.${entityShortId(identifier ?? 'model')}`
   if (!/^geometry\.[a-z0-9_.]+$/i.test(id)) return { error: 'Use geometry.name for the model.' }
   const file = id
@@ -296,14 +298,14 @@ export function geometrySetupPlan(
     .replace(/\./g, '_')
     .toLowerCase()
   const geometryPath = freePath(`${pack}/models/entity/${file}.geo.json`, exists)
-  const linked = linkGeometryEdit(entity.text, id)
+  const linked = linkGeometryEdit(source, id)
   if ('error' in linked) return linked
   return {
     created: [{ path: geometryPath, text: geometrySource(id) }],
     edited:
-      linked.text === entity.text
+      linked.file === source
         ? []
-        : [{ path: entity.path, before: entity.text, after: linked.text }],
+        : [{ path: entity.path, before: entity.text, after: linked.file.source }],
     geometryPath,
     geometryId: id
   }
@@ -311,33 +313,33 @@ export function geometrySetupPlan(
 
 /** Name `geometryId` in the entity: as `default` when free, else after the geometry. */
 export function linkGeometryEdit(
-  entityText: string,
+  entity: Jsonc,
   geometryId: string
-): { text: string; key: string } | { error: string } {
-  const geometry = descriptionValue(entityText, ['geometry'])
+): { file: Jsonc; key: string } | { error: string } {
+  const geometry = descriptionValue(entity, ['geometry'])
   const names = isObject(geometry) ? geometry : {}
   const existing = Object.entries(names).find(([, id]) => id === geometryId)
-  if (existing) return { text: entityText, key: existing[0] }
+  if (existing) return { file: entity, key: existing[0] }
   let key = 'default' in names ? geometryShortName(geometryId) : 'default'
   for (let index = 2; key in names; index++) key = `${geometryShortName(geometryId)}_${index}`
-  const text = setDescriptionValue(entityText, ['geometry', key], geometryId)
-  return text ? { text, key } : { error: 'The entity file has no room for the geometry.' }
+  const file = setDescriptionValue(entity, ['geometry', key], geometryId)
+  return file ? { file, key } : { error: 'The entity file has no room for the geometry.' }
 }
 
 /** Name a texture in the entity: as `default` when free, else after its file. */
 export function linkTextureEdit(
-  entityText: string,
+  entity: Jsonc,
   reference: string
-): { text: string; key: string } | { error: string } {
-  const textures = descriptionValue(entityText, ['textures'])
+): { file: Jsonc; key: string } | { error: string } {
+  const textures = descriptionValue(entity, ['textures'])
   const names = isObject(textures) ? textures : {}
   const existing = Object.entries(names).find(([, value]) => value === reference)
-  if (existing) return { text: entityText, key: existing[0] }
+  if (existing) return { file: entity, key: existing[0] }
   const base = entityShortId(reference.split('/').pop() ?? 'texture')
   let key = 'default' in names ? base : 'default'
   for (let index = 2; key in names; index++) key = `${base}_${index}`
-  const text = setDescriptionValue(entityText, ['textures', key], reference)
-  return text ? { text, key } : { error: 'The entity file has no room for the texture.' }
+  const file = setDescriptionValue(entity, ['textures', key], reference)
+  return file ? { file, key } : { error: 'The entity file has no room for the texture.' }
 }
 
 /** A short name for an animation or controller: `controller.animation.pig.walk` → `walk`. */
@@ -350,36 +352,36 @@ function shortName(id: string): string {
  * name is taken) and, for a controller, run it from `scripts.animate`.
  */
 export function linkAnimationEdit(
-  entityText: string,
+  entity: Jsonc,
   id: string,
   options: { animate: boolean }
-): { text: string; name: string } | { error: string } {
-  const animations = descriptionValue(entityText, ['animations'])
+): { file: Jsonc; name: string } | { error: string } {
+  const animations = descriptionValue(entity, ['animations'])
   const names = isObject(animations) ? animations : {}
   const existing = Object.entries(names).find(([, value]) => value === id)
-  let text: string | null = entityText
+  let file: Jsonc | null = entity
   let name = existing?.[0] ?? shortName(id)
   if (!existing) {
     for (let index = 2; name in names; index++) name = `${shortName(id)}_${index}`
-    text = setDescriptionValue(text, ['animations', name], id)
+    file = setDescriptionValue(file, ['animations', name], id)
   }
-  if (text && options.animate) {
-    const scripts = descriptionValue(text, ['scripts', 'animate'])
+  if (file && options.animate) {
+    const scripts = descriptionValue(file, ['scripts', 'animate'])
     const runs =
       Array.isArray(scripts) &&
       scripts.some(entry => entry === name || (isObject(entry) && name in entry))
-    if (!runs) text = appendDescriptionItem(text, ['scripts', 'animate'], name)
+    if (!runs) file = appendDescriptionItem(file, ['scripts', 'animate'], name)
   }
-  return text ? { text, name } : { error: 'The entity file has no room for it.' }
+  return file ? { file, name } : { error: 'The entity file has no room for it.' }
 }
 
 /** Draw the entity with another render controller, after the ones it has. */
-export function linkRenderControllerEdit(entityText: string, id: string): string | null {
-  const current = descriptionValue(entityText, ['render_controllers'])
+export function linkRenderControllerEdit(entity: Jsonc, id: string): Jsonc | null {
+  const current = descriptionValue(entity, ['render_controllers'])
   const listed =
     Array.isArray(current) &&
     current.some(entry => entry === id || (isObject(entry) && id in entry))
-  return listed ? entityText : appendDescriptionItem(entityText, ['render_controllers'], id)
+  return listed ? entity : appendDescriptionItem(entity, ['render_controllers'], id)
 }
 
 export type NewPartKind = 'animation' | 'animationController' | 'renderController'
@@ -431,15 +433,16 @@ export function newPartPlan(
   existing: string | null,
   taken: (id: string) => boolean = () => false
 ): (TemplateResult & { id: string; path: string; name: string | null }) | { error: string } {
-  const identifier = entityIdentifier(entity.text)
+  const source = new Jsonc(entity.text)
+  const identifier = entityIdentifier(source)
   if (!identifier) return { error: 'Only client entities and attachables take this.' }
   const short = entityShortId(identifier)
   const collection = COLLECTIONS[kind]
   const path = newPartPath(kind, pack, short)
   const base = newPartBase(kind, short)
-  const inFile = existing === null ? {} : jsoncNodeValue(existing, `/${collection.key}`)
-  if (existing !== null && !isObject(inFile))
-    return { error: `${path} has no ${collection.key} to add to.` }
+  const file = existing === null ? null : new Jsonc(existing)
+  const inFile = file === null ? {} : jsoncNodeValue(file, `/${collection.key}`)
+  if (file && !isObject(inFile)) return { error: `${path} has no ${collection.key} to add to.` }
   let id = base
   for (let index = 2; taken(id) || (isObject(inFile) && id in inFile); index++)
     id = `${base}_${index}`
@@ -451,27 +454,27 @@ export function newPartPlan(
         : ownRenderController()
   const created: TemplateFile[] = []
   const edited: { path: string; before: string; after: string }[] = []
-  if (existing === null)
+  if (!file)
     created.push({
       path,
       text: json({ format_version: collection.format, [collection.key]: { [id]: value } })
     })
   else {
-    const after = appendJsoncObjectProperty(existing, childPointer('', collection.key), id, value)
+    const after = appendJsoncObjectProperty(file, childPointer('', collection.key), id, value)
     if (!after) return { error: `${path} has no room for ${id}.` }
-    edited.push({ path, before: existing, after })
+    edited.push({ path, before: file.source, after: after.source })
   }
-  let entityText: string | null
+  let linkedEntity: Jsonc | null
   let name: string | null = null
-  if (kind === 'renderController') entityText = linkRenderControllerEdit(entity.text, id)
+  if (kind === 'renderController') linkedEntity = linkRenderControllerEdit(source, id)
   else {
-    const linked = linkAnimationEdit(entity.text, id, { animate: kind === 'animationController' })
+    const linked = linkAnimationEdit(source, id, { animate: kind === 'animationController' })
     if ('error' in linked) return linked
-    entityText = linked.text
+    linkedEntity = linked.file
     name = linked.name
   }
-  if (!entityText) return { error: 'The entity file has no room for it.' }
-  edited.push({ path: entity.path, before: entity.text, after: entityText })
+  if (!linkedEntity) return { error: 'The entity file has no room for it.' }
+  edited.push({ path: entity.path, before: entity.text, after: linkedEntity.source })
   return { created, edited, id, path, name }
 }
 
@@ -501,7 +504,8 @@ export function terrainTextureEdit(
         texture_data: { [name]: { textures: reference } }
       })
     }
-  const data = jsoncNodeValue(existing, '/texture_data')
+  const file = new Jsonc(existing)
+  const data = jsoncNodeValue(file, '/texture_data')
   if (data !== undefined && !isObject(data))
     return { error: 'terrain_texture.json has no texture_data to add to.' }
   const entries = isObject(data) ? data : {}
@@ -511,12 +515,14 @@ export function terrainTextureEdit(
   if (same) return { text: existing, name: same[0] }
   let unique = name
   for (let index = 2; unique in entries; index++) unique = `${name}_${index}`
-  const text = isObject(data)
-    ? appendJsoncObjectProperty(existing, '/texture_data', unique, { textures: reference })
-    : appendJsoncObjectProperty(existing, '', 'texture_data', {
+  const next = isObject(data)
+    ? appendJsoncObjectProperty(file, '/texture_data', unique, { textures: reference })
+    : appendJsoncObjectProperty(file, '', 'texture_data', {
         [unique]: { textures: reference }
       })
-  return text ? { text, name: unique } : { error: 'terrain_texture.json has no room for it.' }
+  return next
+    ? { text: next.source, name: unique }
+    : { error: 'terrain_texture.json has no room for it.' }
 }
 
 export type BlockSetupOptions = SetupTaken & {
@@ -568,10 +574,12 @@ export function blockSetupPlan(options: BlockSetupOptions): BlockSetupPlan | { e
   }
   if (options.existingBlock) {
     const block = options.existingBlock
-    let text = linkBlockGeometryEdit(block.text, options.geometryId)
-    if (text !== null && textureName) text = blockTextureEdit(text, textureName)
-    if (text === null) return { error: 'This block has no components to draw a model with.' }
-    if (text !== block.text) edited.unshift({ path: block.path, before: block.text, after: text })
+    const source = new Jsonc(block.text)
+    let next = linkBlockGeometryEdit(source, options.geometryId)
+    if (next && textureName) next = blockTextureEdit(next, textureName)
+    if (!next) return { error: 'This block has no components to draw a model with.' }
+    if (next !== source)
+      edited.unshift({ path: block.path, before: block.text, after: next.source })
     return { created, edited, blockPath: block.path, texturePath }
   }
   const blockPath = freePath(`${options.behaviorPack}/blocks/${short}.block.json`, exists)
@@ -636,26 +644,26 @@ function blockGeometrySource(identifier: string): string {
 const BLOCK_COMPONENTS = '/minecraft:block/components'
 
 /** The geometry a block draws (`minecraft:geometry`, as a string or `{ identifier }`). */
-export function blockGeometryId(blockText: string): string | null {
-  const value = jsoncNodeValue(blockText, `${BLOCK_COMPONENTS}/minecraft:geometry`)
+export function blockGeometryId(block: Jsonc): string | null {
+  const value = jsoncNodeValue(block, `${BLOCK_COMPONENTS}/minecraft:geometry`)
   const id = isObject(value) ? value.identifier : value
   return typeof id === 'string' && id.startsWith('geometry.') ? id : null
 }
 
 /** Draw `geometryId` for the block (its `minecraft:geometry`); null when the file is no block. */
-export function linkBlockGeometryEdit(blockText: string, geometryId: string): string | null {
-  const components = jsoncNodeValue(blockText, BLOCK_COMPONENTS)
+export function linkBlockGeometryEdit(block: Jsonc, geometryId: string): Jsonc | null {
+  const components = jsoncNodeValue(block, BLOCK_COMPONENTS)
   if (!isObject(components)) return null
   const pointer = `${BLOCK_COMPONENTS}/minecraft:geometry`
   const current = components['minecraft:geometry']
   if (isObject(current))
     return current.identifier === geometryId
-      ? blockText
-      : replaceJsoncValue(blockText, `${pointer}/identifier`, geometryId)
-  if (current === geometryId) return blockText
+      ? block
+      : replaceJsoncValue(block, `${pointer}/identifier`, geometryId)
+  if (current === geometryId) return block
   return current === undefined
-    ? appendJsoncObjectProperty(blockText, BLOCK_COMPONENTS, 'minecraft:geometry', geometryId)
-    : replaceJsoncValue(blockText, pointer, geometryId)
+    ? appendJsoncObjectProperty(block, BLOCK_COMPONENTS, 'minecraft:geometry', geometryId)
+    : replaceJsoncValue(block, pointer, geometryId)
 }
 
 /**
@@ -668,10 +676,11 @@ export function blockGeometrySetupPlan(
   geometryId?: string | null,
   exists: (path: string) => boolean = none
 ): (TemplateResult & { geometryPath: string; geometryId: string }) | { error: string } {
-  const identifier = jsoncNodeValue(block.text, '/minecraft:block/description/identifier')
+  const source = new Jsonc(block.text)
+  const identifier = jsoncNodeValue(source, '/minecraft:block/description/identifier')
   const id =
     geometryId?.trim() ||
-    blockGeometryId(block.text) ||
+    blockGeometryId(source) ||
     `geometry.${entityShortId(typeof identifier === 'string' ? identifier : 'block')}`
   if (!/^geometry\.[a-z0-9_.]+$/i.test(id)) return { error: 'Use geometry.name for the model.' }
   const file = id
@@ -679,11 +688,11 @@ export function blockGeometrySetupPlan(
     .replace(/\./g, '_')
     .toLowerCase()
   const geometryPath = freePath(`${resourcePack}/models/blocks/${file}.geo.json`, exists)
-  const after = linkBlockGeometryEdit(block.text, id)
+  const after = linkBlockGeometryEdit(source, id)
   if (after === null) return { error: 'Only blocks with components take a geometry.' }
   return {
     created: [{ path: geometryPath, text: blockGeometrySource(id) }],
-    edited: after === block.text ? [] : [{ path: block.path, before: block.text, after }],
+    edited: after === source ? [] : [{ path: block.path, before: block.text, after: after.source }],
     geometryPath,
     geometryId: id
   }
@@ -694,23 +703,23 @@ export function blockGeometrySetupPlan(
  * per-face instances: `minecraft:material_instances` `*` gets the texture
  * (and `alpha_test` when it is new). Null when the file is no block.
  */
-export function blockTextureEdit(blockText: string, name: string): string | null {
-  const components = jsoncNodeValue(blockText, BLOCK_COMPONENTS)
+export function blockTextureEdit(block: Jsonc, name: string): Jsonc | null {
+  const components = jsoncNodeValue(block, BLOCK_COMPONENTS)
   if (!isObject(components)) return null
   const instances = components['minecraft:material_instances']
   const pointer = `${BLOCK_COMPONENTS}/minecraft:material_instances`
   if (!isObject(instances))
-    return appendJsoncObjectProperty(blockText, BLOCK_COMPONENTS, 'minecraft:material_instances', {
+    return appendJsoncObjectProperty(block, BLOCK_COMPONENTS, 'minecraft:material_instances', {
       '*': { texture: name, render_method: 'alpha_test' }
     })
   const all = instances['*']
   if (!isObject(all))
-    return appendJsoncObjectProperty(blockText, pointer, '*', {
+    return appendJsoncObjectProperty(block, pointer, '*', {
       texture: name,
       render_method: 'alpha_test'
     })
-  if (all.texture === name) return blockText
+  if (all.texture === name) return block
   return all.texture === undefined
-    ? appendJsoncObjectProperty(blockText, `${pointer}/*`, 'texture', name)
-    : replaceJsoncValue(blockText, `${pointer}/*/texture`, name)
+    ? appendJsoncObjectProperty(block, `${pointer}/*`, 'texture', name)
+    : replaceJsoncValue(block, `${pointer}/*/texture`, name)
 }

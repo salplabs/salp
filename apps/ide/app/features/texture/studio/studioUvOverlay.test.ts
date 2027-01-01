@@ -123,6 +123,23 @@ describe('the UVs over a texture', () => {
     expect(draws({ face: 'up', materialInstance: null })).toBe(true)
   })
 
+  it('leaves the files unparsed when a newer lookup took over', async () => {
+    const source = { ...context([pig]), parseJsonc: vi.fn((text: string) => JSON.parse(text)) }
+    const [overlay, dispose] = createRoot(end => [
+      createStudioUvOverlay({
+        path: () => 'RP/textures/entity/pig.png',
+        context: () => source,
+        size: () => ({ width: 16, height: 16 })
+      }),
+      end
+    ])
+    expect(await Promise.all([overlay.refresh(), overlay.refresh()])).toEqual([false, true])
+    flush()
+    expect(overlay.models().map(model => model.label)).toEqual(['pig'])
+    expect(source.parseJsonc).toHaveBeenCalledOnce()
+    dispose()
+  })
+
   it('names shared texels once and picks between models', async () => {
     const source = context(
       [pig, lamp, owner('clientEntity', 'RP/entity/ghost.json', 'geometry.ghost', null)],
@@ -140,6 +157,7 @@ describe('the UVs over a texture', () => {
     await overlay.refresh()
     flush()
     expect(overlay.models().map(model => model.label)).toEqual(['pig', 'lamp'])
+    expect(overlay.missing()).toEqual([])
     expect(overlay.labelAt(1, 1)).toBe('body north')
     expect(overlay.labelAt(15, 15)).toBeNull()
     overlay.pick(overlay.models()[1]!.id)
@@ -148,6 +166,22 @@ describe('the UVs over a texture', () => {
     overlay.setVisible(false)
     flush()
     expect(overlay.regions()).toEqual([])
+    dispose()
+  })
+
+  it('names the geometry it would outline while no file has it', async () => {
+    const ghost = owner('clientEntity', 'RP/entity/ghost.json', 'geometry.ghost', null)
+    const [overlay, dispose] = createRoot(end => [
+      createStudioUvOverlay({
+        path: () => 'RP/textures/entity/ghost.png',
+        context: () => context([ghost]),
+        size: () => ({ width: 16, height: 16 })
+      }),
+      end
+    ])
+    await overlay.refresh()
+    flush()
+    expect(overlay.missing()).toEqual([{ kind: 'geometry', name: 'geometry.ghost' }])
     dispose()
   })
 })

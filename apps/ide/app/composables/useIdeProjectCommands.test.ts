@@ -14,9 +14,9 @@ import {
   importProjectMcaddon,
   parseIdeProjectConfig,
   type SearchDocument
-} from '@salpland/ide-runtime/browser'
-import { resolveWebProjectDirectoryHandle } from '@salpland/ide-runtime/browser/hub'
-import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser'
+import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
+import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import { useIdeDocumentPersistence } from './useIdeDocumentPersistence'
 import { useIdeProjectCommands } from './useIdeProjectCommands'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
@@ -26,7 +26,7 @@ import { createIdeDocuments } from './useIdeDocuments'
 import { createToastQueue } from './useToast'
 import { createNotifications } from '../../solid/runtime/notifications'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   requestDocumentSymbols: vi.fn(async () => []),
   requestWorkspaceSymbols: vi.fn(async () => []),
   createProjectSearch: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock('@salpland/ide-runtime/browser', () => ({
   importProjectMcaddon: vi.fn(),
   parseIdeProjectConfig: vi.fn(async (source: string) => JSON.parse(source))
 }))
-vi.mock('@salpland/ide-runtime/browser/hub', () => ({
+vi.mock('@salplabs/ide-runtime/browser/hub', () => ({
   resolveWebProjectDirectoryHandle: vi.fn()
 }))
 vi.mock('~/utils/pickBrowserFile', () => ({ pickBrowserFile: vi.fn() }))
@@ -52,6 +52,7 @@ const ALLOCATION = {
 function exported(bytes: Uint8Array, format: ExportFormat = 'mcaddon', name = `demo.${format}`) {
   return {
     archives: [{ name, bytes }],
+    report: { archives: [], packs: [], largest: [], warnings: [] },
     format,
     version: ALLOCATION.identity.version,
     allocation: ALLOCATION
@@ -774,6 +775,7 @@ describe('saved-content project export', () => {
           { name: 'demo-resourcePack.mcpack', bytes: new Uint8Array([2]) }
         ],
         format: 'mcpack',
+        report: { archives: [], packs: [], largest: [], warnings: [] },
         version: ALLOCATION.identity.version,
         allocation: ALLOCATION
       }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Text } from '@salpland/pegea'
+import { Text } from '@salplabs/pegea'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { closeEditors, openEditor } from '../../../test/codeEditor'
 import { lineTarget } from './panels'
@@ -110,20 +110,6 @@ describe('dialogs', () => {
     await going
     expect(shown.selection()).toEqual([12])
   })
-})
-
-it('lets hints go by themselves, but not problems', async () => {
-  const shown = openEditor({ modelValue: '' })
-  shown.editor.panels.showMessage('Hint')
-  shown.editor.panels.showError(new Error('broken'), 'Could not format')
-  expect(shown.panels?.messages.map(({ message }) => message)).toEqual([
-    'Hint',
-    'Could not format: broken'
-  ])
-  await vi.advanceTimersByTimeAsync(10_000)
-  expect(shown.panels?.messages).toMatchObject([{ severity: 'error' }])
-  shown.editor.panels.dismissMessage(shown.panels!.messages[0]!.id)
-  expect(shown.panels?.messages).toEqual([])
 })
 
 it('limits replace to the opening selection until find closes', () => {

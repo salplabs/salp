@@ -1,23 +1,27 @@
 import {
   createEffect,
   createMemo,
+  createProjection,
   createSignal,
   getContext,
   mapArray,
   onCleanup
 } from '@solidjs/signals'
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
+import { createKeySet } from '@salplabs/ui/key-set'
 import type {
   SalpEditorGroupInput,
   useSalpEditorGroup
 } from '../../../app/workbench/editor/useSalpEditorGroup'
 import type { TabGroupSection } from '../../../app/workbench/editor/tabGroups'
 import type { CodeEditorSnapshot } from '../../../app/workbench/codeEditor/types'
+import { shallowEqual } from '~/utils/shallowEqual'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
-import { AgentControllerKey } from '~/workbench/agent/useAgentSidebar'
+import { AgentControllerKey } from '~/workbench/agent/agentKey'
 import type { NativePane } from '../../editor/nativePane'
 import { THREAD_TONES } from '../../agent/threadTone'
+import type { GroupBinding, GroupStudio } from './groupPanes'
 import { createFeatureMenu, type FeatureMenu } from './featureMenu'
 
 type Tab = SalpEditorGroupInput['tabs'][number]
@@ -57,9 +61,34 @@ export function createEditorGroup(
     }
 
   const agent = getContext(AgentControllerKey)
+  // All by id, so that a change reaches only the tabs that it is about.
+  const published = createProjection<Record<string, Tab>>(
+    draft => {
+      const tabs = new Map(props.tabs.map(tab => [tab.id, tab]))
+      for (const id in draft) if (!tabs.has(id)) delete draft[id]
+      for (const [id, tab] of tabs) draft[id] = tab
+    },
+    {},
+    { shallow: true }
+  )
+  const selected = createKeySet(() => {
+    const { activeTabId } = props.group
+    return activeTabId ? [activeTabId] : []
+  })
+  const tabsThat = (are: (tab: Tab) => boolean) =>
+    createKeySet(() =>
+      api
+        .groupTabs()
+        .filter(are)
+        .map(tab => tab.id)
+    )
+  const dirty = tabsThat(api.tabDirty)
+  const saving = tabsThat(tab => props.isSaving(api.tabDocumentId(tab)))
   /** Lives as long as its tab is in the strip, so a change reaches only what shows it. */
-  const createTab = (entry: () => Tab, id: string, record: () => TabGroupSection['group']) => {
-    const icon = createMemo(() => api.tabIcon(entry()))
+  const createTab = (current: () => Tab, id: string, record: () => TabGroupSection['group']) => {
+    // The strip holds the tabs themselves, which change in place. What they say is published.
+    const entry = createMemo(() => published[id] ?? current())
+    const icon = createMemo(() => api.tabIcon(entry()), { equals: shallowEqual })
     return {
       id,
       label: () => api.tabLabel(entry()),
@@ -67,15 +96,15 @@ export function createEditorGroup(
       title: () => entry().title,
       path: () => api.tabPath(entry()),
       icon: () => icon().name,
-      color: () => icon().style?.color,
+      color: () => icon().color,
       backIcon: () => api.tabBackIcon(entry())?.name,
       preview: () => !!entry().preview,
-      dirty: () => api.tabDirty(entry()),
-      saving: () => props.isSaving(api.tabDocumentId(entry())),
+      dirty: () => !!dirty[id],
+      saving: () => !!saving[id],
       /** What an agent thread needs. */
       status: createMemo(() => {
         const tab = entry()
-        const status = tab.kind === 'agent' && agent?.state.statuses[tab.threadId]
+        const status = tab.kind === 'agent' && agent?.()?.state.statuses[tab.threadId]
         return status
           ? {
               label: status.label,
@@ -84,7 +113,7 @@ export function createEditorGroup(
             }
           : null
       }),
-      selected: () => props.group.activeTabId === id,
+      selected: () => !!selected[id],
       menu: () => api.featureNavigation.available(entry()) || !!record(),
       collapsed: () => record()?.expanded === false,
       count: () => record()?.tabIds.length ?? 1
@@ -109,9 +138,9 @@ export function createEditorGroup(
         dirty: () => api.tabGroupDirty(record().tabIds),
         color: () => tabs()[0]?.color()
       }
-      return { id: section().key, group: () => (grouped() ? group : null), tabs }
+      return { id: section().id, group: () => (grouped() ? group : null), tabs }
     },
-    { keyed: section => section.key }
+    { keyed: section => section.id }
   )
 
   const registrations = createMemo(() => {
@@ -139,15 +168,18 @@ export function createEditorGroup(
     }
   })
   const [pane, showPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
+  const [studios, showStudios] = createSignal<readonly GroupStudio[]>([], { ownedWrite: true })
   const [code, showCode] = createSignal<EditorCode | null>(null, { ownedWrite: true })
   onCleanup(() => {
     showPane(null)
+    showStudios([])
     showCode(null)
   })
-  const binding: EditorPaneBinding = {
+  const binding: GroupBinding = {
     elements,
     showPane: value => void showPane(value),
-    showCode: value => void showCode(value)
+    showCode: value => void showCode(value),
+    showStudios: value => void showStudios(value)
   }
 
   return {
@@ -167,7 +199,10 @@ export function createEditorGroup(
       if (current.kind === 'file') return 'file'
       return registrations().hasAdapter(current.kind) ? 'feature' : 'unsupported'
     },
+    /** What its active tab opens in, such as `file` or `agent`. */
+    editor: () => api.activeTab()?.kind ?? null,
     pane,
+    studios,
     code,
     renderer: (id: string) => {
       registered()
@@ -200,6 +235,13 @@ export function createEditorGroup(
     menu: createFeatureMenu(props, api, tab, actions.selectTab) as FeatureMenu | null,
 
     toolbar: api.localActionGroups,
+    /** Its tab still loads, so the place of the toolbar that was there stays. */
+    keepsToolbar: () => {
+      // A studio has its own pane, and that of the group is empty meanwhile.
+      const studio = studios().find(studio => studio.isShown())
+      const shown = studio ? studio.pane() : pane()
+      return !!api.activeTab() && (!shown || shown.type === 'loading')
+    },
     controls: api.toolbarControls,
     actionContext: api.actionContext
   }

@@ -1,6 +1,11 @@
 import { it } from 'vite-plus/test'
 import { diffLines } from '../src/extensions/diff/lines'
 import { changesTo } from '../src/model/changes'
+import { deleteBackward, insertText } from '../src/model/commands'
+import { EditorDocument } from '../src/model/document'
+import { EditorModel } from '../src/model/editorModel'
+import { commentLines } from '../src/model/lineCommands'
+import { singleSelection } from '../src/model/selection'
 import { json } from '../src/language/json'
 import { LineLayout } from '../src/layout/lineLayout'
 import { MarkBuffer, MarkSet } from '../src/marks/markSet'
@@ -169,3 +174,81 @@ it.runIf(isEnabled)('overlapping delimiters and replacement snapshots', () => {
     1
   )
 })
+
+it.runIf(isEnabled)('one caret in a text', () => {
+  const entry = '  "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+  const start = Text.of(entry.repeat(1e6 / entry.length), json)
+  const middle = start.length >> 1
+  const typed = start.create('x')
+  const none = start.create('')
+  const keys: Record<string, (text: Text, index: number) => Text> = {
+    'type a word that never ends': (text, index) =>
+      text.replace(middle + index, middle + index, typed),
+    'type over what follows': (text, index) =>
+      text.replace(middle + index, middle + index + 1, typed),
+    'replace the last character': text => text.replace(middle, middle + 1, typed),
+    'type at one place': text => text.replace(middle, middle, typed),
+    'delete backward': (text, index) => text.replace(middle - index - 1, middle - index, none)
+  }
+  for (const [name, key] of Object.entries(keys)) {
+    let text = start
+    measure(`1 MB: ${name}`, index => (text = key(text, index)))
+  }
+})
+
+it.runIf(isEnabled)('many edits of a text', () => {
+  const entry = '  "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+  for (const [name, line] of [
+    ['1 MB', entry],
+    ['1 MB with comments', entry.replace('\n', ' // note\n')]
+  ] as const) {
+    const text = Text.of(line.repeat(1e6 / line.length), json)
+    const place = (step: number, length: number, insert: string) =>
+      Array.from({ length: Math.floor(text.length / step) }, (_, index) => {
+        const from = index * step + line.indexOf('entry')
+        return { from, to: from + length, insert: text.create(insert) }
+      })
+    const edits = {
+      'replace a word everywhere': place(line.length * 5, 5, 'item'),
+      'replace it with one as long': place(line.length * 5, 5, 'thing'),
+      'edit every 5,000 characters': place(5000, 0, 'x')
+    }
+    for (const [what, changes] of Object.entries(edits))
+      measure(`${name}: ${what}`, () => text.edit(changes), 1)
+  }
+})
+
+it.runIf(isEnabled)(
+  'edits at many places',
+  () => {
+    const line = '    "minecraft:thing": { "value": 1, "name": "entry", "on": true },\n'
+    const count = 10_000
+    const model = new EditorModel(new EditorDocument(line.repeat(count), json))
+    const time = (name: string, run: () => void) => {
+      const start = performance.now()
+      run()
+      const took = (performance.now() - start).toFixed(1)
+      console.log(`${`10,000 lines: ${name}`.padEnd(56)}${took.padStart(9)} ms`)
+    }
+    // The first round warms up.
+    for (let round = 0; round < 3; round++) {
+      model.select(singleSelection(0, model.text.length))
+      time('comment all', () => commentLines(model, 'toggle'))
+      time('undo', () => model.undo())
+      const ranges = Array.from({ length: count }, (_, index) => {
+        const at = index * line.length + 5
+        return { anchor: at, head: at }
+      })
+      model.select({ ranges, main: 0 })
+      time('50 keys with a caret on each', () => {
+        for (let key = 0; key < 50; key++) insertText(model, 'x')
+      })
+      time('undo', () => model.undo())
+      time('redo', () => model.redo())
+      time('delete backward', () => deleteBackward(model))
+      while (model.undo());
+    }
+    model.dispose()
+  },
+  60_000
+)

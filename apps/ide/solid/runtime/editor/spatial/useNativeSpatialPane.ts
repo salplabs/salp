@@ -7,16 +7,20 @@ import {
   untrack
 } from '@solidjs/signals'
 import { createNativePaneOwner } from '../nativePaneOwner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import { useIdePrefs } from '../../../../app/composables/useIdePrefs'
 import { VoxelClipboardKey } from '../../../../app/shared/voxelClipboardModel'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type { NativeFeaturePane } from '../../../editor/nativePane'
 import type { SpatialPaneModel, SpatialProps } from '../../../features/spatial/contracts'
+import type { CreateSpatialSource } from '../../../../app/features/voxel-studio/adapters/spatialSource'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
 
 /** Canonical resource admission; tools, sources and studio state belong to Solid. */
-export function useNativeSpatialPane(input: NativePaneAdapterInput) {
+export function useNativeSpatialPane(
+  input: NativePaneAdapterInput,
+  createSource: CreateSpatialSource
+) {
   const [pane, setPane] = createSignal<NativeFeaturePane | null>(null)
   const [handle, setHandle] = createSignal<EditorPaneHandle | null>(null)
   const clipboard = getContext(VoxelClipboardKey)
@@ -64,10 +68,11 @@ export function useNativeSpatialPane(input: NativePaneAdapterInput) {
       if (typeof fn === 'function') Reflect.apply(fn, undefined, [path])
     }
     const model: SpatialPaneModel = {
+      createSource,
       getSnapshot: () => untrack(snapshot),
       subscribe: lifetime.subscribe,
       commands: {
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         clipboard,
         isCurrent: current,
         persist(patch) {

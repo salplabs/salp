@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { changesFrom, Diagnostics, LspConnection, LspDocuments, type LspError } from '.'
 import { TestServer } from './testServer'
@@ -284,6 +284,50 @@ describe('LspDocuments', () => {
     expect(problems.next(0, 1)).toBeNull()
   })
 
+  it('stops moving diagnostic marks when the last user releases a file', async () => {
+    const { opened, documents, document, edit } = await open('abc')
+    const diagnostics = new Diagnostics(documents)
+    const { marks } = diagnostics.of(opened)
+    const apply = vi.spyOn(marks, 'apply')
+    const other = documents.acquire(opened.uri, opened.languageId, document)
+    documents.release(other)
+    edit([0, 0, 'x'])
+    expect(apply).toHaveBeenCalledOnce()
+    documents.release(opened)
+    const resumed = documents.acquire(opened.uri, opened.languageId, document)
+    const current = vi.spyOn(diagnostics.of(resumed).marks, 'apply')
+    edit([0, 0, 'y'])
+    expect(current).toHaveBeenCalledOnce()
+    expect(apply).toHaveBeenCalledOnce()
+    documents.release(resumed)
+  })
+
+  it('changes no marks when the same problems come again', async () => {
+    const { documents, opened, document, edit } = await open('one\ntwo')
+    const diagnostics = new Diagnostics(documents)
+    const { marks } = diagnostics.of(opened)
+    const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 1 } }
+    const receive = (message: string, severity: 1 | 2 = 1) => {
+      documents.flush()
+      const { version } = document
+      diagnostics.receive({
+        uri: opened.uri,
+        version,
+        diagnostics: [{ range, message, severity }]
+      })
+      return marks.version
+    }
+    const shown = receive('b')
+    edit([0, 0, 'x'])
+    expect(receive('other words')).toBe(shown)
+    expect(diagnostics.of(opened).at(0, document.text.length)[0]!.diagnostic.message).toBe(
+      'other words'
+    )
+    expect(receive('b', 2)).toBe(shown + 1)
+    edit([0, 0, '\n'])
+    expect(receive('b', 2)).toBe(shown + 2)
+  })
+
   it('maps diagnostics through reused slots that grow and shrink across full log rotations', async () => {
     const { opened, documents, document } = await open('abc')
     const diagnostics = new Diagnostics(documents)
@@ -337,6 +381,14 @@ describe('LspDocuments', () => {
     expect(opened.takeSent(undefined)).toBeNull()
     expect(oldest.text.toString()).toBe('21abc')
     expect(asked.text.toString()).toBe('abc')
+  })
+
+  it('rejects a range replaced by different text of the same length', async () => {
+    const { opened, edit } = await open('abcdef')
+    const asked = opened.snapshot()
+    edit([2, 3, 'X'])
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 4 } }
+    expect(changesFrom(opened, asked, [{ range, newText: 'BCD' }])).toBeNull()
   })
 
   it('keeps what was typed right behind the range of an edit', async () => {

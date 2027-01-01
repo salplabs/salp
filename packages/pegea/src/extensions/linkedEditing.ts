@@ -1,3 +1,4 @@
+import { register } from '../features/register'
 import type { Change } from '../model/changes'
 import type { Edit } from '../model/editorModel'
 import { mainRange, rangeFrom, rangeTo, singleSelection } from '../model/selection'
@@ -44,7 +45,7 @@ export function linkedEditing(starts: Int32Array, length: number, blocked: () =>
       if (
         outside() ||
         view.options.readOnly ||
-        view.input.composing ||
+        view.input.composed ||
         blocked() ||
         edit.changes.length !== 1 ||
         from < 0 ||
@@ -86,10 +87,10 @@ export function linkedEditing(starts: Int32Array, length: number, blocked: () =>
       if (model.extendEdit !== extend) return
       model.extendEdit = undefined
       unsubscribe()
-      view.keyHandlers.splice(view.keyHandlers.indexOf(key), 1)
+      forgetKey()
     }
     model.extendEdit = extend
-    view.keyHandlers.push(key)
+    const forgetKey = register(view.keyHandlers, key)
     return stop
   }
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createVoxelStudioActions } from './studioActions'
 import { resolveActionGroups, resolveActionValue } from '~/workbench/editor/editorActions'
-import { voxelStudioPanelState } from './studioPanels'
 
 describe('voxel studio actions', () => {
   it('exposes tools with focus-scoped, rebindable keys and live state', () => {
@@ -20,7 +19,7 @@ describe('voxel studio actions', () => {
     }
     const groups = createVoxelStudioActions(
       'structure',
-      { panels: voxelStudioPanelState(), tool: 'pencil', editable: true },
+      { tool: 'pencil', editable: true },
       pane as never
     )
     const tools = groups.find(group => group.id === 'structure.tools')!.actions
@@ -48,13 +47,9 @@ it('keeps voxel tool, camera, grid and layer toggles bound to the live pane stat
   let grid = true
   let layer = 'primary'
   let view = 'perspective'
-  const groups = createVoxelStudioActions(
-    'structure',
-    { panels: voxelStudioPanelState(), tool: 'select', editable: true },
-    {
-      capabilities: { voxel: { grid: () => grid, layer: () => layer, view: () => view } }
-    } as never
-  )
+  const groups = createVoxelStudioActions('structure', { tool: 'select', editable: true }, {
+    capabilities: { voxel: { grid: () => grid, layer: () => layer, view: () => view } }
+  } as never)
   const actions = groups.flatMap(group => group.actions)
   const camera = actions.find(action => action.id === 'structure.view')!
   const top = resolveActionGroups(camera)

@@ -5,13 +5,13 @@ import {
   FileView,
   HighlightText,
   MinecraftText,
-  SidebarEmptyState,
+  Empty,
   SidebarFilterInput,
   SidebarMediaRow,
   SortableItem,
   SortableList,
   type FileViewEntry
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 const ENTRIES: FileViewEntry[] = [
   { path: 'entities', name: 'entities', kind: 'directory' },
@@ -51,7 +51,7 @@ export function CollectionsExample() {
           <div class="space-y-px">
             <For
               each={worlds()}
-              fallback={<SidebarEmptyState icon="search-x" title="No matching worlds" />}
+              fallback={<Empty variant="sidebar" icon="search-x" title="No matching worlds" />}
             >
               {world => (
                 <div class="h-11">

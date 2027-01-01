@@ -3,15 +3,15 @@ import {
   copyParticlePreviewSettings,
   inferParticleDuration,
   type ParticlePreviewSettings
-} from '@salpland/editor-particle'
-import type { ParticleConfig, ParticleDocument } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import type { ParticleConfig, ParticleDocument } from '@salplabs/particle-renderer/core'
 import type {
   ParticleEffectTrace,
   ParticleLife,
   ParticlePath,
   ParticleTraceInput
-} from '@salpland/particle-renderer'
-import type { Object3D } from '@salpland/scene'
+} from '@salplabs/particle-renderer'
+import type { Object3D } from '@salplabs/scene'
 import { createParticleStageRun, type FiredEffect, type LocatorTrack } from './particleStageScene'
 
 /** Longest stretch of effect time to simulate ahead of the stage. */
@@ -26,6 +26,8 @@ export function particleTraceInput(options: {
   /** How another effect starts this one; without it, it runs by itself. */
   fired: FiredEffect | null
   duration: number
+  isCurrent(): boolean
+  follows?(id: number): boolean
 }): ParticleTraceInput {
   const { run, fired } = options
   const one = /^particle(_with_velocity)?$/i.exec(fired?.event.type ?? '')
@@ -34,6 +36,8 @@ export function particleTraceInput(options: {
     runtime: run.runtime,
     instance: run.instance(options.config, options.anchor, fired),
     duration: options.duration,
+    isCurrent: options.isCurrent,
+    follows: options.follows,
     ...(one ? { emitOne: { velocity: one[1] ? fired!.event.velocity : undefined } } : {})
   }
 }
@@ -49,6 +53,8 @@ export type ParticleTraces = {
    * live on or the emitter loops.
    */
   endsAt(): number | null
+  /** Whether the first run is over, so what is missing stays missing. */
+  settled(): boolean
 }
 
 /**
@@ -70,10 +76,9 @@ export function createParticleTraces(options: {
 }): ParticleTraces {
   const effect = createSignal<StageTrace | null>(null)
   const life = createSignal<ParticlePath | null>(null)
+  const settled = createSignal(false)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
-  /** The last run's cost; slow effects wait for a longer pause between edits. */
-  let cost = 0
 
   /** Every setting that changes the simulation; display settings are left out. */
   const simulated = () => {
@@ -103,47 +108,52 @@ export function createParticleTraces(options: {
     if (!source || !config || !source.particle_effect) {
       effect[1](null)
       life[1](null)
+      // Without a source, the effect is still being read.
+      settled[1](!!source)
       return
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
       import('~/shared/preview/scenePrimitives'),
-      import('@salpland/particle-renderer')
+      import('@salplabs/particle-renderer')
     ])
     if (token !== generation) return
     const locator = options.locator()
     const settings = untrack(() => copyParticlePreviewSettings(options.settings))
     const fired = options.fired?.() ?? null
-    const input = (duration: number) =>
+    const input = (duration: number, follows?: (id: number) => boolean) =>
       particleTraceInput({
         document: { path: options.path(), source },
         config,
         run: createParticleStageRun(settings, locator),
         anchor: new Group(),
         fired,
-        duration
+        duration,
+        isCurrent: () => token === generation,
+        follows
       })
-    const start = performance.now()
     try {
       const duration = Math.min(TRACE_LIMIT_SECONDS, inferParticleDuration(config) + 1)
-      const traced = await traceParticleEffect(input(duration))
+      const follows = (id: number) => (picked === null ? id < TYPICAL_AMONG : id === picked)
+      const { paths, ...traced } = await traceParticleEffect(input(duration, follows))
       if (token !== generation) return
-      const followed = traced.lives[picked ?? -1] ?? (picked === null ? typicalLife(traced) : null)
-      // A picked particle of a later loop is born after the trace ends.
-      const path = followed
-        ? await traceParticlePath(input(followed.bornAt + followed.lifetime + 1), followed.id)
-        : picked !== null
-          ? await traceParticlePath(input(TRACE_LIMIT_SECONDS * 3), picked)
-          : null
+      const id = picked ?? typicalLife(traced)?.id
+      let path = id === undefined ? null : (paths[id] ?? null)
+      // The trace can end before the particle does, or before a picked one of a later loop is born.
+      if (id !== undefined && (path?.diedAt ?? null) === null) {
+        const life = traced.lives[id]
+        const until = life ? life.bornAt + life.lifetime + 1 : TRACE_LIMIT_SECONDS * 3
+        path = await traceParticlePath(input(until), id)
+      }
       if (token !== generation) return
       effect[1]({ ...traced, movement: settings.movement })
       life[1](path)
+      settled[1](true)
     } catch {
       // The stage reports what is wrong with the effect; there is nothing to draw here.
       if (token !== generation) return
       effect[1](null)
       life[1](null)
-    } finally {
-      cost = performance.now() - start
+      settled[1](true)
     }
   }
 
@@ -158,13 +168,14 @@ export function createParticleTraces(options: {
       ] as const,
     ([, , picked]) => {
       if (timer) clearTimeout(timer)
-      timer = setTimeout(
-        () => {
-          timer = null
-          void untrack(() => run(picked))
-        },
-        Math.min(800, 60 + cost * 4)
-      )
+      // Stop the run for the version before.
+      generation++
+      // Edits wait for a pause. The studio opens with the first run.
+      const delay = untrack(settled[0]) ? 60 : 0
+      timer = setTimeout(() => {
+        timer = null
+        void untrack(() => run(picked))
+      }, delay)
     }
   )
   onCleanup(() => {
@@ -184,13 +195,16 @@ export function createParticleTraces(options: {
     return last
   }
 
-  return { effect: effect[0], life: life[0], endsAt }
+  return { effect: effect[0], life: life[0], endsAt, settled: settled[0] }
 }
+
+/** How many particles to choose the typical one from. */
+const TYPICAL_AMONG = 200
 
 /** The particle whose lifetime is closest to the middle: neither a stray nor a survivor. */
 function typicalLife(trace: ParticleEffectTrace): ParticleLife | null {
   const complete = trace.lives.filter(life => life.diedAt !== null)
-  const lives = (complete.length ? complete : trace.lives).slice(0, 200)
+  const lives = (complete.length ? complete : trace.lives).slice(0, TYPICAL_AMONG)
   if (!lives.length) return null
   const sorted = lives.map(life => life.lifetime).sort((left, right) => left - right)
   const middle = sorted[sorted.length >> 1]!

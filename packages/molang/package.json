@@ -1,8 +1,9 @@
 {
-  "name": "@salpland/molang",
+  "name": "@salplabs/molang",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
@@ -13,6 +14,9 @@
     "test": "node scripts/build-compiler.mjs && vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
     "typecheck": "node scripts/build-compiler.mjs && tsc --noEmit",
     "bench": "node scripts/build-compiler.mjs --release && vp test bench --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest"
+  },
+  "dependencies": {
+    "@salplabs/asset-source": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

@@ -1,6 +1,6 @@
 import { createMemo, createEffect, createSignal, Show } from 'solid-js'
-import { Empty, SidebarNotice, ToolbarButton } from '@salpland/ui'
-import { useOutput } from './OutputContext'
+import { Empty, SidebarNotice, ToolbarButton } from '@salplabs/ui'
+import { useDebugger } from './useDebugger'
 import { outputColumn } from './OutputParts'
 import { DebuggerSetup } from './DebuggerSetup'
 import { DebuggerInspection } from './DebuggerInspection'
@@ -10,7 +10,7 @@ import { DebuggerToolbar } from './DebuggerToolbar'
 const STEP_LIMIT = 500
 
 export function DebuggerOutput() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   const paused = () => debug.status() === 'paused'
   // A step runs for a moment and pauses again; the panel must not jump meanwhile.
   const [stepping, setStepping] = createSignal(false)
@@ -65,7 +65,7 @@ export function DebuggerOutput() {
   )
 }
 function ForWarnings() {
-  const { debugger: debug } = useOutput()
+  const debug = useDebugger()
   return (
     <Show when={debug.warnings().length}>
       <SidebarNotice tone="warning">{debug.warnings().join('\n')}</SidebarNotice>

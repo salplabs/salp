@@ -25,13 +25,13 @@ const EXCLUDED_DIRECTORIES = new Set([
   'gallery'
 ])
 
-/** Bundled UI extensions are app dependencies named `@salpland/extension-*`; scan where they are installed. */
+/** Bundled UI extensions are app dependencies named `@salplabs/extension-*`; scan where they are installed. */
 function extensionPackageDirectories(root) {
   const manifest = join(root, 'package.json')
   if (!existsSync(manifest)) return []
   const { dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8'))
   return Object.keys(dependencies)
-    .filter(name => name.startsWith('@salpland/extension-'))
+    .filter(name => name.startsWith('@salplabs/extension-'))
     .map(name => realpathSync(join(root, 'node_modules', name)))
 }
 
@@ -75,11 +75,15 @@ export function discoverSolidIcons(root) {
 
 /** Protocol metadata owners whose icon fields can arrive through a runtime request. */
 function metadataIconSources(root) {
-  const data = resolve(root, '../../crates/bedrock/bedrock_data')
+  const data = resolve(root, '../../packages/data/source')
   return [
-    ...['fileDefinition', 'packDefinitions.json', 'experimentalGameplay.json', 'studio'].map(path =>
-      join(data, path)
-    ),
+    ...[
+      'salp/fileDefinition',
+      'bedrock/fileDefinition',
+      'bedrock/packDefinitions.json',
+      'bedrock/experimentalGameplay.json',
+      'bedrock/studio'
+    ].map(path => join(data, path)),
     resolve(root, '../../crates/project/src/scaffold.rs')
   ]
 }
@@ -291,14 +295,15 @@ export function solidIcons({ root }) {
   const normalized = file => file.replaceAll('\\', '/')
   const relevant = file => {
     const path = normalized(file)
-    return (
-      SOURCE_EXTENSIONS.test(path) &&
-      !/\.(?:test|spec)\./.test(path) &&
-      !path.split('/').some(part => EXCLUDED_DIRECTORIES.has(part)) &&
-      sources.some(
-        directory => path === normalized(directory) || path.startsWith(`${normalized(directory)}/`)
-      )
-    )
+    if (!SOURCE_EXTENSIONS.test(path) || /\.(?:test|spec)\./.test(path)) return false
+    return sources.some(source => {
+      const directory = normalized(source)
+      if (path === directory) return true
+      if (!path.startsWith(`${directory}/`)) return false
+      // Only folders inside the source count: the checkout itself may be in `~/.cache`.
+      const inside = path.slice(directory.length + 1).split('/')
+      return !inside.some(part => EXCLUDED_DIRECTORIES.has(part))
+    })
   }
   return {
     name: 'salp-solid-icons',

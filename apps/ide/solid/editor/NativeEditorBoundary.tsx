@@ -1,6 +1,6 @@
 import { Errored, Loading } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button, Empty, LoadingState } from '@salpland/ui'
+import { Button, Empty, LoadingState } from '@salplabs/ui'
 /** A failed resource presentation must leave the workspace and other editors usable. */
 export function NativeEditorBoundary(props: { children: JSX.Element }) {
   return (

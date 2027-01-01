@@ -5,8 +5,10 @@ import {
   onCleanup,
   onSettled,
   runWithOwner,
-  untrack
+  untrack,
+  useContext
 } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
 import { useFooterHintBinding } from '../../../app/workbench/panels/useFooterHintBinding'
 import { useBiomeTintPreviewState } from '../biome'
@@ -83,21 +85,16 @@ function createModelRuntime(source: ModelPaneModel) {
   let disposed = false
   const current = () => !disposed && source.commands.isCurrent()
   const ports: ModelRuntime = {
+    isShown: useContext(ViewShown),
     resource: createMemo(() => publication().resource),
     viewState: createMemo(() => publication().viewState),
-    updateViewState: edit => {
-      if (current()) source.commands.updateViewState(edit)
-    },
-    panels: (descriptors, initial, options) => {
-      const view = source.commands.viewState()?.modelView as { layout?: unknown } | undefined
-      const restored = view?.layout ? initial : (source.commands.panelCache?.load() ?? initial)
-      return createEditorPanelLayout(
-        () => descriptors,
-        restored,
-        { ...options, cache: source.commands.panelCache },
-        restored
-      )
-    },
+    // The pane saves its last state while its tab is already in the background.
+    updateViewState: source.commands.updateViewState,
+    panels: (descriptors, options) =>
+      createEditorPanelLayout(() => descriptors, {
+        ...options,
+        memory: source.commands.panelMemory
+      }),
     footerHints: useFooterHintBinding,
     biomeTint: useBiomeTintPreviewState,
     preview: usePreviewResourceBinding
@@ -188,7 +185,8 @@ function createModelRuntime(source: ModelPaneModel) {
             ? untrack(() => Reflect.apply(command, value, args))
             : undefined
       }
-    return Object.defineProperties({}, entries) as T
+    // Without a prototype, as Chrome may never free a getter that is added to a plain object.
+    return Object.defineProperties(Object.create(null), entries) as T
   }
   const handle = api
     ? guard({
@@ -220,6 +218,9 @@ function createModelRuntime(source: ModelPaneModel) {
         reload: preview.exposed.reload,
         focusEditor: preview.exposed.focusSelection
       })
+  Object.assign(handle, {
+    persistTransientState: () => (disposed ? undefined : untrack(preview.persistSession))
+  })
   onSettled(() => {
     if (api) api.previewRef[1](preview.exposed)
     const disconnect = source.commands.connect(handle, api?.modelPanelLayout)

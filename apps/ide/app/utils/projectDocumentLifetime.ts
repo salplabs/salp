@@ -1,4 +1,4 @@
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { clearBedrockFileTypeCache } from './bedrockFileTypes'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 

@@ -11,6 +11,10 @@ import {
 } from 'vite-plus/test'
 import { mainRange, singleSelection, type Selection } from '../model/selection'
 import { createEditor, lineNumbers, stubPage } from '../testPage'
+import { EditorDocument } from '../model/document'
+import { EditorModel } from '../model/editorModel'
+import { json } from '../language/json'
+import { EditorView } from './editorView'
 import { BoxList, drawFrame, SurfacePainter } from './drawn'
 import type { Canvas, Surface } from './surface'
 
@@ -71,6 +75,18 @@ it('takes over from the DOM and gives back, without losing the place', () => {
   view.dispose()
 })
 
+it('sets a surface up once the view is on the page, where it has a font', () => {
+  const parent = document.createElement('div')
+  const view = new EditorView(parent, new EditorModel(new EditorDocument(TEXT, json)))
+  const { surface } = createSurface()
+  view.setSurface(surface)
+  expect(surface.configure).not.toHaveBeenCalled()
+  document.body.append(parent)
+  view.measure()
+  expect(surface.configure).toHaveBeenCalledOnce()
+  view.dispose()
+})
+
 it('leaves lines with joined letters to the DOM', () => {
   const { view, model, rows } = createEditor('{\n  "a": "مرحبا"\n}')
   const { surface, drawn } = createSurface()
@@ -108,6 +124,42 @@ it('edits the rows of touch devices, where WebKit may drop the one that an IME w
   expect(model.text.toString()).toBe('日本')
   expect(mainRange(model.selection).head).toBe(2)
   expect([...view.content.children].map(row => row.textContent)).toEqual(['日本'])
+  view.dispose()
+})
+
+it('ends composition in a row when another editor replaces its text', () => {
+  stubPage(400, 200, true)
+  onTestFinished(() => stubPage())
+  const { view, model } = createEditor('{"a":""}')
+  view.focus()
+  model.select(singleSelection(6))
+  view.flush()
+  const compose = (type: string, data = '') =>
+    view.content.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }))
+  const write = (data: string) => {
+    compose('compositionupdate', data)
+    const row = view.content.firstElementChild!
+    row.textContent = `{"a":"${data}"}`
+    getSelection()!.setPosition(row.firstChild, 6 + data.length)
+    view.content.dispatchEvent(new InputEvent('input', { isComposing: true, bubbles: true }))
+  }
+  compose('compositionstart')
+  write('k')
+  expect(model.text.toString()).toBe('{"a":"k"}')
+  model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
+  expect(view.input.composed).toBeUndefined()
+  write('か')
+  compose('compositionend', 'か')
+  expect(model.text.toString()).toBe('{"a":"b"}')
+  expect(view.content.firstElementChild!.textContent).toBe('{"a":"b"}')
+  compose('compositionstart')
+  write('い')
+  model.document.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n ') }] })
+  expect(view.input.composed).toEqual({ from: 8, to: 9 })
+  write('う')
+  compose('compositionend', 'う')
+  expect(model.text.toString()).toBe('\n {"a":"う"}')
+  expect(mainRange(model.selection).head).toBe(9)
   view.dispose()
 })
 
@@ -219,7 +271,7 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     }
   })
 
-  it('types at all carets, and follows after a pause', () => {
+  it('types at all carets, and follows a single key at once and a burst after it', () => {
     const { view, model, field, type, text } = open('ab\nab', {
       ranges: [
         { anchor: 1, head: 1 },
@@ -228,14 +280,16 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
       main: 1
     })
     expect([field.value, field.selectionStart]).toEqual(['ab', 1])
+    vi.advanceTimersByTime(PAUSE)
     type('x')
     view.flush()
+    expect([field.value, field.selectionStart]).toEqual(['axb', 2])
     vi.advanceTimersByTime(20)
     type('y')
     view.flush()
     expect(text()).toBe('axyb\naxyb')
     vi.advanceTimersByTime(40)
-    expect(field.value).toBe('ab')
+    expect(field.value).toBe('axb')
     vi.advanceTimersByTime(40)
     expect([field.value, field.selectionStart]).toEqual(['axyb', 3])
     model.select(singleSelection(6, 0))
@@ -277,6 +331,27 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     compose('compositionend', 'か')
     expect(text()).toBe('aאבか😀z')
     expect(mainRange(model.selection).head).toBe(4)
+    view.dispose()
+  })
+
+  it('ends composition when another editor replaces its text', () => {
+    const { view, field, model, change, compose, text } = open('{"a":""}', singleSelection(6))
+    compose('compositionstart')
+    compose('compositionupdate', 'k')
+    change(6, 6, 'k', 'insertCompositionText')
+    model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
+    expect.soft(view.input.composed).toBeUndefined()
+    expect.soft(field.value).toBe('{"a":"b"}')
+    compose('compositionupdate', 'か')
+    change(6, 7, 'か', 'insertCompositionText')
+    compose('compositionend', 'か')
+    expect(text()).toBe('{"a":"b"}')
+    expect(field.value).toBe(text())
+    compose('compositionstart')
+    compose('compositionupdate', 'い')
+    change(7, 7, 'い', 'insertCompositionText')
+    compose('compositionend', 'い')
+    expect(text()).toBe('{"a":"bい"}')
     view.dispose()
   })
 

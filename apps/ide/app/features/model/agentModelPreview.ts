@@ -1,4 +1,4 @@
-import type { EntityState, ISingleAnimation } from '@salpland/model-viewer/core'
+import type { EntityState, ISingleAnimation } from '@salplabs/model-viewer/core'
 import { scenarioFor } from './entityScenario'
 import { loadEntityState } from './entityStateSources'
 import { parseJsonc } from '~/workbench/agent/jsonc'

@@ -9,7 +9,7 @@ import type {
   NativeUpdateProgress,
   NativeVersionRequest,
   UpdateChannel
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { ensureNativeProtocol } from './nativeProtocol'
 import { nativeInvoke } from './nativeInvoke'
 

@@ -7,8 +7,8 @@ import {
   SidebarNotice,
   TreeActionButton,
   TreeRow
-} from '@salpland/ui'
-import type { GitHistoryEntry } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ui'
+import type { GitHistoryEntry } from '@salplabs/ide-runtime/protocol'
 import { formatRelativeTime } from '~/utils/relativeTime'
 import { PanelTree } from './PanelTree'
 import type { SourceControl } from '../runtime/panels/sourceControl'

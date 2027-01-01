@@ -7,8 +7,8 @@ import {
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { describe, expect, it, vi } from 'vitest'
-import type { AnimationDocument } from '@salpland/editor-model'
-import { captureOwnedOperation, WorkspaceController } from '@salpland/ide-core/workspace'
+import type { AnimationDocument } from '@salplabs/editor-model'
+import { captureOwnedOperation, WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { AnimationSoundPlayer } from './animationSounds'
 import { createEntityEffectSet, type EntityEffectSet } from './entityEffectSet'
 import {
@@ -34,7 +34,7 @@ function setup() {
     upsertAnimation: vi.fn(),
     removeAnimation: vi.fn(() => true),
     stopAnimation: vi.fn(),
-    setEffectLayer: vi.fn(),
+    setEffectLayer: vi.fn((_layer: string, _parts: { player?: unknown }) => true),
     listAnimationIds: () => ['walk']
   }
   const context = {
@@ -71,7 +71,7 @@ function setup() {
     props: { path: 'RP/entity/hero.json', context },
     storedModelView: {},
     modelResource: createShallowCell(null)[0],
-    document: createShallowCell<import('@salpland/editor-model').GeometryDocument | null>(null),
+    document: createShallowCell<import('@salplabs/editor-model').GeometryDocument | null>(null),
     loading: createCell<boolean>(false),
     sidePanel,
     tool: createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>(
@@ -173,9 +173,7 @@ describe('Animate audio binding', () => {
     try {
       state.binding.applyAnimationDocument(withSound('step'))
       await vi.waitFor(() => expect(state.viewer.setEffectLayer).toHaveBeenCalledOnce())
-      expect(state.binding.clips.animateStatus).toBe(
-        'Sound preview unavailable for: step (looked up in hero.json)'
-      )
+      expect(state.getEffects()!.missing()).toEqual([{ kind: 'sound', name: 'step' }])
       expect(state.context.readText).not.toHaveBeenCalledWith('Other/sounds/sound_definitions.json')
     } finally {
       state.dispose()
@@ -197,7 +195,7 @@ describe('Animate audio binding', () => {
     }
   })
 
-  it('clears the unavailable-sound status once an owner edit makes the alias resolve', async () => {
+  it('reports a sound as missing until an owner edit makes the alias resolve', async () => {
     const state = setup()
     let notify: ((change: { path: string; kind: 'unknown'; revision: number }) => void) | undefined
     Object.assign(state.context, {
@@ -209,9 +207,7 @@ describe('Animate audio binding', () => {
     try {
       state.binding.applyAnimationDocument(withSound('jump'))
       await vi.waitFor(() =>
-        expect(state.binding.clips.animateStatus).toBe(
-          'Sound preview unavailable for: jump (looked up in hero.json)'
-        )
+        expect(state.getEffects()?.missing()).toEqual([{ kind: 'sound', name: 'jump' }])
       )
       state.context.readText.mockImplementation(async (path: string) =>
         path.endsWith('sound_definitions.json')
@@ -221,7 +217,7 @@ describe('Animate audio binding', () => {
             })
       )
       notify!({ path: 'RP/entity/hero.json', kind: 'unknown', revision: 2 })
-      await vi.waitFor(() => expect(state.binding.clips.animateStatus).toBeNull())
+      await vi.waitFor(() => expect(state.getEffects()!.missing()).toEqual([]))
     } finally {
       state.dispose()
     }

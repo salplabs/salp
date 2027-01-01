@@ -1,6 +1,7 @@
 import { STATES, packFlow, type Flow } from '../text/flow'
 import type { Lexer } from '../text/lexer'
-import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
+import { BLOCK_SIZE, type BracketList } from '../text/reading'
+import { bytes, readBytes } from './bytes'
 
 /**
  * Tables have an entry for each byte. The bytes of characters that take several are all of class 0,
@@ -8,10 +9,6 @@ import { BLOCK_SIZE, setSum, type BracketList } from '../text/reading'
  */
 const CODES = 256
 const OTHER = 128
-
-/** A block of text as UTF-8, whose bytes are much faster to read than the characters of a string. */
-const bytes = new Uint8Array(BLOCK_SIZE * 3)
-const encoder = new TextEncoder()
 
 export interface TableOptions {
   /** The characters of each class but the first, which has all others. They have to be ASCII. */
@@ -72,33 +69,18 @@ export function createTableLexer({
     state: number,
     found?: BracketList
   ): number {
+    const codes = bytes
     let base = state * CODES
-    for (let at = from; at < to; at++) {
-      const char = text.charCodeAt(at)
-      const place = base + (char < CODES ? char : OTHER)
-      const event = events[place]!
-      // Most characters change nothing, so this branch is easy to predict.
-      if (event === 0) continue
-      if (event & 2) found?.add(at - from, event & 1)
-      base = (event >> 2) * CODES
+    for (let start = from; start < to; start += BLOCK_SIZE) {
+      const length = readBytes(text, start, Math.min(to, start + BLOCK_SIZE))
+      for (let at = 0; at < length; at++) {
+        const event = events[base + codes[at]!]!
+        // Most characters change nothing, so this branch is easy to predict.
+        if (event === 0) continue
+        if (event & 2) found?.add(start - from + at, event & 1)
+        base = (event >> 2) * CODES
+      }
     }
-    return base / CODES
-  }
-
-  function sumBrackets(block: string, state: number): number {
-    const { written } = encoder.encodeInto(block, bytes)
-    let base = state * CODES
-    let rise = 0
-    let lowest = 0
-    for (let at = 0; at < written; at++) {
-      const place = base + bytes[at]!
-      const event = events[place]!
-      if (event === 0) continue
-      base = (event >> 2) * CODES
-      if ((event & 3) === 2) rise++
-      else if ((event & 3) === 3 && --rise < lowest) lowest = rise
-    }
-    setSum(rise, lowest)
     return base / CODES
   }
 
@@ -109,6 +91,10 @@ export function createTableLexer({
   rows.forEach((row, i) => next.set(row, i * STATES))
   const resets = newline.every(state => state === newline[0])
   const positions = new Int32Array(lineCrossing.length)
+  /** What every marker contains, like the slash and star of comments. */
+  const shared = [...new Set(lineCrossing.join(''))].filter(char =>
+    lineCrossing.every(marker => marker.includes(char))
+  )
   // One bit per reachable state. A character can be skipped for every path
   // together when none of those states has a transition on it.
   function run(text: string, from: number, to: number): void {
@@ -152,7 +138,8 @@ export function createTableLexer({
     if (last && resets) ends.set(newline)
     else if (last) {
       let from = 0
-      positions.fill(-1)
+      // Every slash of a path looks like a comment at first. A text without a star has none at all.
+      positions.fill(shared.some(char => !text.includes(char)) ? last : -1)
       while (from < last) {
         // Keep the next occurrence of each marker, including absence, so that
         // many starts with no terminator cannot cause quadratic searches.
@@ -201,5 +188,5 @@ export function createTableLexer({
       findBrackets(text, from, to, state),
     scan
   }
-  return brackets ? { ...lexer, findBrackets, sumBrackets } : lexer
+  return brackets ? { ...lexer, findBrackets } : lexer
 }

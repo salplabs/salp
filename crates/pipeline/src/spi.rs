@@ -15,23 +15,6 @@ use crate::content::ModuleContent;
 use crate::error::PipelineError;
 use crate::registry::PluginRegistry;
 
-/// On-demand fingerprint lookup for script prepare cache validation.
-pub trait FingerprintLookup: Send + Sync {
-    fn fingerprint(&self, path: &Utf8Path) -> Option<&str>;
-}
-
-impl FingerprintLookup for BTreeMap<Utf8PathBuf, String> {
-    fn fingerprint(&self, path: &Utf8Path) -> Option<&str> {
-        self.get(path).map(String::as_str)
-    }
-}
-
-impl FingerprintLookup for salp_cache::ProjectInventory {
-    fn fingerprint(&self, path: &Utf8Path) -> Option<&str> {
-        self.get(path).map(|state| state.fingerprint.as_str())
-    }
-}
-
 /// Stable loader name used for config matching and registry dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LoaderId(pub String);
@@ -135,7 +118,7 @@ impl<'a> TransformCx<'a> {
         self.session.dependencies.get(name).cloned()
     }
 
-    pub fn omit_dependency(&mut self, name: &str) {
+    pub(crate) fn omit_dependency(&mut self, name: &str) {
         self.session.omitted_deps.insert(Utf8PathBuf::from(name));
     }
 
@@ -228,16 +211,11 @@ pub trait BuildPipeline: Send + Sync {
         _path: &Utf8Path,
         content: &ModuleContent,
         mode: BuildMode,
-    ) -> Arc<[u8]> {
+    ) -> salp_fs::SharedSource {
         crate::encode_content_shared(content, mode)
     }
 
     fn registry(&self) -> &PluginRegistry;
-
-    /// `(hits, misses)` of the script preparation cache, for build profiles.
-    fn script_cache_profile(&self) -> (usize, usize) {
-        (0, 0)
-    }
 
     fn prepare_load<'a>(
         &'a self,
@@ -258,6 +236,8 @@ pub struct PreparedLoad {
     /// Typed artifacts produced by compiler preparation.
     pub loaded: Option<LoadOutput>,
     pub imports: BTreeSet<Utf8PathBuf>,
+    /// Files that weren't there; one that appears changes what an import finds.
+    pub absent: BTreeSet<Utf8PathBuf>,
     /// Authored modules included in this load's bundle; suppress their separate outputs.
     pub bundled_sources: BTreeSet<Utf8PathBuf>,
     /// The pack manifest that left this script out because it declares no
@@ -295,11 +275,16 @@ pub use salp_fs::SourceLookup;
 
 /// Context passed to [`BuildPipeline::prepare_load`].
 pub struct PrepareContext<'a> {
-    pub fingerprints: &'a dyn FingerprintLookup,
     pub sources: Option<&'a dyn SourceLookup>,
     pub options: Option<&'a BTreeMap<String, serde_json::Value>>,
     pub mode: BuildMode,
     pub compiler: Option<&'a dyn salp_bundler::Compiler>,
+}
+
+impl Default for PrepareContext<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> PrepareContext<'a> {
@@ -318,9 +303,8 @@ impl<'a> PrepareContext<'a> {
         self.sources = sources;
         self
     }
-    pub fn new(fingerprints: &'a dyn FingerprintLookup) -> Self {
+    pub fn new() -> Self {
         Self {
-            fingerprints,
             compiler: None,
             sources: None,
             options: None,

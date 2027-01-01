@@ -1,4 +1,4 @@
-import { openJsonBuffer, type FormatSourceRequest } from '@salpland/protocol'
+import { openJsonBuffer, type FormatSourceRequest } from '@salplabs/protocol'
 import { detectRuntimeKind } from './runtimeKind'
 
 async function nativeRequest() {
@@ -14,7 +14,7 @@ async function nativeRequest() {
  * The response is the parser's arena buffer, not a serialized value: the
  * result is a lazy view that decodes members as they are read and otherwise
  * behaves like `JSON.parse` output. Clone or post it with `cloneJson` /
- * `jsonTransfer` from `@salpland/protocol` rather than `structuredClone`.
+ * `jsonTransfer` from `@salplabs/protocol` rather than `structuredClone`.
  */
 export async function parseJsonc(source: string): Promise<unknown> {
   if (detectRuntimeKind() === 'tauri') {

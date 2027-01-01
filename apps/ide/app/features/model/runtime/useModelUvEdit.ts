@@ -31,14 +31,14 @@ import {
   type UvTemplateOptions,
   type UvFaces,
   type Vec2
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   faceUvRegion,
   faceUvSize,
   type FaceUvRect,
   type FaceUvRegion
-} from '@salpland/model-viewer/core'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/model-viewer/core'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { CSSProperties } from './runtime'
 
 /** Default zoom in CSS pixels per geometry texel, sized for readable large UV maps. */

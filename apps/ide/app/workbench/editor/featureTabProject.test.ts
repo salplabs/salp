@@ -3,7 +3,7 @@ import { trackLifetimes } from '../../../test/lifetimes'
 import { createEffect, createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { testFeatureView } from '../../../test/featureView'
 import { useFeatureTabProject } from './featureTabProject'
 
@@ -288,4 +288,44 @@ it('does not invalidate missing-file readers for unchanged availability checks',
   await whenSettled()
   expect(reads).toBe(initial + 1)
   expect(f.project.isMissing('missing.png')).toBe(false)
+})
+
+it('reaches nobody with a new revision while no one asked for features', async () => {
+  const f = setup()
+  let reads = 0
+  f.scope.run(() =>
+    createEffect(
+      () => f.project.featuresAt('cow.json'),
+      () => void reads++
+    )
+  )
+  await whenSettled()
+  for (const revision of ['2', '3', '4']) {
+    f.setRevision(revision)
+    await whenSettled()
+  }
+  expect(reads).toBe(1)
+  await f.project.refresh()
+  expect(reads).toBe(2)
+})
+
+it('indexes the features once for each list, whoever asks and however often', async () => {
+  const f = setup()
+  await f.project.refresh()
+  const [cow] = f.project.groups[0]()
+  const { members } = cow!
+  let reads = 0
+  Object.defineProperty(cow, 'members', { get: () => (reads++, members) })
+  // Nothing on screen reads it in between, as between two menus.
+  for (let menu = 0; menu < 3; menu++) {
+    expect(f.project.featuresAt('shared.ts')).toEqual([cow])
+    await whenSettled()
+  }
+  expect(reads).toBe(1)
+  f.listGroups.mockResolvedValue(graph('pig'))
+  f.setRevision('2')
+  await whenSettled()
+  await f.project.refresh()
+  expect(f.project.featuresAt('cow.json')).toEqual([])
+  expect(f.project.featuresAt('shared.ts').map(({ label }) => label)).toEqual(['demo:pig'])
 })

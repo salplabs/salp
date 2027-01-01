@@ -1,4 +1,4 @@
-import { hasJsoncValue, replaceJsoncValue, uniqueKey } from '@salpland/json-source'
+import { Jsonc, hasJsoncValue, replaceJsoncValue, uniqueKey } from '@salplabs/json-source'
 
 const IDENTIFIER = '/particle_effect/description/identifier'
 
@@ -12,7 +12,8 @@ export function particleDuplicate(input: {
   pack: string
   files: readonly string[]
 }): { path: string; text: string; identifier: string } | null {
-  if (!input.identifier || !hasJsoncValue(input.text, IDENTIFIER)) return null
+  const source = new Jsonc(input.text)
+  if (!input.identifier || !hasJsoncValue(source, IDENTIFIER)) return null
   const folder =
     input.path.startsWith('__vanilla__/') || !input.path.includes('/')
       ? `${input.pack}/particles`
@@ -28,6 +29,6 @@ export function particleDuplicate(input: {
     attempt => `_${attempt + 1}`
   )
   const identifier = `${own}:${name}`
-  const text = replaceJsoncValue(input.text, IDENTIFIER, identifier)
-  return text === null ? null : { path: file(name), text, identifier }
+  const copy = replaceJsoncValue(source, IDENTIFIER, identifier)
+  return copy && { path: file(name), text: copy.source, identifier }
 }

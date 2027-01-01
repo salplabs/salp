@@ -6,7 +6,7 @@
 
 use lsp_types::{CompletionItem, CompletionItemKind};
 use salp_bedrock::BedrockProjectIndex;
-use serde_json::Value;
+use salp_json::JsonNode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::controller_lints::{entries, owners, picks, written, KINDS};
@@ -30,7 +30,7 @@ fn completes(label: &str, typed: &str) -> bool {
 /// path before the cursor (`Texture.sa`).
 pub(crate) fn complete_render_controller_names(
     items: &mut Vec<CompletionItem>,
-    root: &Value,
+    root: JsonNode<'_>,
     pointer: &str,
     index: Option<&BedrockProjectIndex>,
     typed: &str,
@@ -65,7 +65,7 @@ pub(crate) fn complete_render_controller_names(
     ) {
         if name.to_ascii_lowercase().starts_with("array.") {
             names.insert(
-                name.clone(),
+                name.to_owned(),
                 format!("This controller's {} array", kind.noun),
             );
         }

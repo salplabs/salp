@@ -1,4 +1,5 @@
-import { announce } from '@salpland/ui'
+import { fileRow } from './fileRow'
+import { announce } from '@salplabs/ui'
 import {
   isCaret,
   mainRange,
@@ -8,12 +9,13 @@ import {
   rangeTo,
   Text,
   type EditorDocument
-} from '@salpland/pegea'
-import { offsetOf, positionOf, type Rename } from '@salpland/pegea-lsp'
+} from '@salplabs/pegea'
+import { offsetOf, positionOf, type Rename } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
 import { summaryOf, type Texts } from '../lsp/workspaceEdits'
+import { showError, showMessage } from '~/utils/showMessage'
 import type { CodeEditor } from './codeEditor'
 import type { EditorListItem } from './panels'
 
@@ -77,7 +79,7 @@ export class LanguageCommands {
     try {
       await work()
     } catch (error) {
-      if (this.editor.features === features) this.editor.panels.showError(error, name)
+      if (this.editor.features === features) showError('code', name, error)
     }
   }
 
@@ -106,7 +108,7 @@ export class LanguageCommands {
   }
 
   goToDefinition(position = this.caret): Promise<void> {
-    const { features, panels, client, document } = this.editor
+    const { features, client, document } = this.editor
     if (!features || !client || !this.canFindDefinition) return Promise.resolve()
     this.closeDefinition()
     const request = (this.definition = new AbortController())
@@ -120,14 +122,15 @@ export class LanguageCommands {
       })
       let mounted = false
       try {
+        const preview = import('./definitionPeek')
+        // Only matters if there is something to show.
+        preview.catch(() => {})
         const locations = await client.findDefinition(features.file, position, signal)
         if (!current()) return
-        if (!locations.length) return panels.showMessage('No definition found.')
-        const target = await this.chooseLocation(locations, signal)
-        if (!target || !current()) return
-        const { showDefinition } = await import('./definitionPeek')
+        if (!locations.length) return showMessage('code', 'No definition found')
+        const { showDefinitions } = await preview
         if (current())
-          mounted = await showDefinition(this.editor, client, target, position, signal, current)
+          mounted = await showDefinitions(this.editor, client, locations, position, signal)
       } catch (error) {
         if (current()) throw error
       } finally {
@@ -137,25 +140,20 @@ export class LanguageCommands {
     })
   }
 
-  /** Diagnostic links still navigate directly. */
+  /** Diagnostic links navigate directly, and ask where to if there are several places. */
   readonly openLocations = async (locations: readonly lsp.Location[]): Promise<void> => {
-    const target = await this.chooseLocation(locations)
-    if (target) this.open(target.uri, target.range.start)
-  }
-
-  private async chooseLocation(locations: readonly lsp.Location[], signal?: AbortSignal) {
-    if (locations.length <= 1) return locations[0]
-    const root = this.root
-    const index = await this.editor.panels.choose(
-      {
+    let index: number | null = 0
+    if (locations.length > 1) {
+      const { root } = this
+      index = await this.editor.panels.choose({
         title: 'Go to definition',
         icon: 'file',
         emptyMessage: 'No definitions found.',
         items: locations.map(({ uri, range }) => fileRow(uri, root, range.start))
-      },
-      signal
-    )
-    return index === null ? undefined : locations[index]
+      })
+    }
+    const target = index === null ? undefined : locations[index]
+    if (target) this.open(target.uri, target.range.start)
   }
 
   private get root(): string {
@@ -269,7 +267,7 @@ export class LanguageCommands {
       const target = await features.commands.prepareRename(caret)
       if (!isCurrent()) return
       if (document.version !== version) return this.symbolChanged()
-      if (!target) return panels.showMessage('Rename is not available here', 'error')
+      if (!target) return showMessage('code', 'Rename is not available here', 'error')
       const place = new MarkSet()
       place.set([target.from], [target.to], [0])
       const untrack = document.track(place)
@@ -298,12 +296,12 @@ export class LanguageCommands {
       })
       if (!result || !isCurrent() || !(await this.confirm(result))) return
       if (!(await this.client!.edits.apply(result, texts)))
-        panels.showMessage('The rename could not be applied.', 'error')
+        showMessage('code', 'The rename could not be applied', 'error')
     })
   }
 
   private symbolChanged(): void {
-    this.editor.panels.showMessage('The symbol changed. Start the rename again.', 'error')
+    showMessage('code', 'The symbol changed', 'error', 'Start the rename again.')
   }
 
   /** Where a symbol is now, or -1 if it is not the same any more. */
@@ -368,7 +366,7 @@ export class LanguageCommands {
           run: () =>
             void this.run('The code action failed', async () => {
               if (!(await this.execute(action, texts)))
-                panels.showMessage('The code action could not be applied.', 'error')
+                showMessage('code', 'The code action could not be applied', 'error')
             })
         })),
         typeof message === 'object' ? message.value : message
@@ -418,7 +416,7 @@ export class LanguageCommands {
     return true
   }
 
-  private visitProblem({ from, to, diagnostic }: import('@salpland/pegea-lsp').Problem): void {
+  private visitProblem({ from, to, diagnostic }: import('@salplabs/pegea-lsp').Problem): void {
     this.editor.goTo(from, to)
     const { line, character } = positionOf(this.editor.model.text, from)
     const { message, severity = 1 } = diagnostic
@@ -495,42 +493,4 @@ function placeOf(document: EditorDocument, places: MarkSet, index: number): lsp.
   places.collect(0, text.length, found)
   const at = found.value.subarray(0, found.length).indexOf(index)
   return positionOf(text, at < 0 ? 0 : found.from[at]!)
-}
-
-function decodedPath(uri: string): string {
-  try {
-    return decodeURIComponent(uri.replace(/^file:\/\//, ''))
-  } catch {
-    return uri
-  }
-}
-
-/** Same name + directory split Quick Open uses; files outside the project keep a short tail. */
-export function fileParts(
-  uri: string,
-  root: string
-): { name: string; directory: string; path: string } {
-  const inside = root.length > 1 && uri.startsWith(root)
-  const relative = decodedPath(inside ? uri.slice(root.length) : uri)
-  const segments = relative.split('/').filter(Boolean)
-  const name = segments.pop() ?? uri
-  if (inside) return { name, directory: segments.join('/'), path: relative }
-  const directory = segments.slice(-2).join('/')
-  return {
-    name,
-    directory: directory && segments.length > 2 ? `…/${directory}` : directory,
-    path: relative
-  }
-}
-
-/** The file name over its directory, like in Quick Open, with the place behind it. */
-export function fileRow(uri: string, root: string, { line, character }: lsp.Position) {
-  const { name, directory, path } = fileParts(uri, root)
-  return {
-    title: name,
-    detail: directory || undefined,
-    location: `${line + 1}:${character + 1}`,
-    filePath: path,
-    icon: 'file'
-  }
 }

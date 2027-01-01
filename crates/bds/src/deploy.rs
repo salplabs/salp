@@ -37,11 +37,8 @@ pub struct DeployOutcome {
     pub needs_restart: bool,
 }
 
-/// The project's packs the latest builds published into `instance`: folders
-/// whose manifest carries one of the project's pack UUIDs (`authored`) or its
-/// `bds` channel UUID. Foreign packs and unreadable manifests are left alone,
-/// and of several folders with one UUID, such as a copy an older Salp left,
-/// the most recently written wins.
+/// Server builds publish only packs with the channel UUIDs from their receipt.
+/// If several folders have the same UUID, the most recently written wins.
 pub(crate) fn installed_packs(instance: &Instance, authored: &BTreeSet<String>) -> Installed {
     scan_packs(instance, authored).unwrap_or_else(|error| Installed {
         unreadable: vec![error.to_string()],
@@ -50,19 +47,17 @@ pub(crate) fn installed_packs(instance: &Instance, authored: &BTreeSet<String>) 
 }
 
 fn scan_packs(instance: &Instance, authored: &BTreeSet<String>) -> Result<Installed> {
-    // Builds give server packs UUIDs of the channel their receipt allocated.
-    let channel = server_channel(instance)?;
+    let Some(channel) = server_channel(instance)? else {
+        return Ok(Installed::default());
+    };
     let mut unreadable = Vec::new();
     let mut ours = BTreeMap::new();
     for uuid in authored {
-        ours.insert(uuid.to_ascii_lowercase(), uuid.clone());
-        if let Some(channel) = &channel {
-            match salp_export::export_identity::channel_uuid(uuid, channel) {
-                Ok(id) => {
-                    ours.insert(id, uuid.clone());
-                }
-                Err(error) => unreadable.push(error.to_string()),
+        match salp_export::export_identity::channel_uuid(uuid, &channel) {
+            Ok(id) => {
+                ours.insert(id, uuid.clone());
             }
+            Err(error) => unreadable.push(error.to_string()),
         }
     }
     let mut unidentified = BTreeSet::new();
@@ -123,14 +118,10 @@ fn scan_packs(instance: &Instance, authored: &BTreeSet<String>) -> Result<Instal
     }
     let replaced: BTreeSet<_> = found
         .iter()
-        .filter(|(pack, _)| !authored.contains(&pack.uuid))
         .map(|(pack, _)| ours[&pack.uuid].clone())
         .collect();
-    // Activating both copies would let an old authored folder stand in
-    // for a lost channel on the next scan.
-    found.retain(|(pack, _)| !replaced.contains(&pack.uuid));
     Ok(Installed {
-        channel: channel.map(|_| ours),
+        channel: ours,
         replaced,
         packs: found.into_iter().map(|(pack, _)| pack).collect(),
         unreadable,
@@ -143,13 +134,12 @@ fn scan_packs(instance: &Instance, authored: &BTreeSet<String>) -> Result<Instal
 #[derive(Default)]
 pub(crate) struct Installed {
     /// Identities from the build receipt remain known even if a manifest is unreadable.
-    channel: Option<BTreeMap<String, String>>,
+    channel: BTreeMap<String, String>,
     pub packs: Vec<PackOutput>,
     pub unreadable: Vec<String>,
     /// Authored IDs whose channel version is installed.
     replaced: BTreeSet<String>,
-    /// A receipt may be missing or may precede publication of a new channel.
-    /// In either case active packs on disk can look foreign.
+    /// A new receipt may precede publication, making active packs look foreign.
     unidentified: BTreeSet<String>,
 }
 
@@ -178,8 +168,7 @@ fn server_channel(instance: &Instance) -> Result<Option<String>> {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
-            // Only a legacy installation has neither file. A build saves
-            // the allocation ledger before publishing a channel receipt.
+            // Before the first server build there is no allocation ledger.
             let ledger = instance.state_dir().join(crate::targets::AUTHORITY);
             match ledger.symlink_metadata() {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -389,6 +378,9 @@ fn activate_packs(
         .into_iter()
         .map(|id| canonical_pack_id(&id))
         .collect();
+    if installed.channel.is_empty() && previous.is_empty() {
+        return Ok(false);
+    }
     let outputs = &installed.packs;
     let ids: BTreeSet<String> = outputs.iter().map(|pack| pack.uuid.clone()).collect();
     // A complete publication replaces every configured world pack, even
@@ -396,19 +388,12 @@ fn activate_packs(
     // invalidate those verified replacements.
     let complete = authored.is_subset(&installed.replaced);
     if !complete {
-        // A legacy installation may retain a retired pack's folder.
-        // Authored copies cannot prove a partial channel publication.
-        let legacy = installed.channel.is_none()
-            && authored.is_subset(&previous)
-            && authored.is_subset(&ids);
         let uncertain: Vec<_> = previous
             .difference(&ids)
             .filter(|id| {
-                if installed.unidentified.contains(*id) {
-                    !legacy
-                } else {
-                    !installed.replaced.contains(*id) && !installed.unreadable.is_empty()
-                }
+                installed.channel.is_empty()
+                    || installed.unidentified.contains(*id)
+                    || !installed.unreadable.is_empty()
             })
             .map(String::as_str)
             .collect();
@@ -443,7 +428,6 @@ fn activate_packs(
         }
     };
     // Both are read before either is written, so a damaged one changes nothing.
-    let incomplete = !installed.unreadable.is_empty() || !installed.unidentified.is_empty();
     let mut references = Vec::new();
     let mut unproven = Vec::new();
     for (file, select) in [
@@ -468,7 +452,7 @@ fn activate_packs(
             // which unknown IDs are active and what kind they belong to.
             let original = exported_ids
                 .get(&id)
-                .or_else(|| installed.channel.as_ref()?.get(&id))
+                .or_else(|| installed.channel.get(&id))
                 .unwrap_or(&id);
             // The previous channel may have used another random authority.
             // Until the entire publication is present, adding a pack of
@@ -476,8 +460,7 @@ fn activate_packs(
             let maybe_ours = !authored.contains(original)
                 && possible_channel_id(&id)
                 && outputs.iter().any(select);
-            if maybe_ours && (installed.channel.is_none() || (!complete && !previous.contains(&id)))
-            {
+            if maybe_ours && !complete && !previous.contains(&id) {
                 return Err(BdsError::InvalidInput(format!(
                     "WARNING: Kept active pack {id} in {} because Salp's records are missing or incomplete. Please build again for the server.",
                     world.display()
@@ -504,16 +487,7 @@ fn activate_packs(
             if authored.contains(original) {
                 // Pushing a world resets the managed list. Its original pack
                 // references still need protection on the first activation.
-                let stale_or_missing = || {
-                    !outputs.iter().any(|pack| {
-                        &pack.uuid == original
-                            && select(pack)
-                            && !newer(&entry["version"], &pack.version)
-                    })
-                };
-                if !installed.replaced.contains(original)
-                    && (installed.channel.is_some() || (incomplete && stale_or_missing()))
-                {
+                if !installed.replaced.contains(original) {
                     return Err(BdsError::InvalidInput(format!("Cannot safely replace world pack {id} with an incomplete server pack inventory")));
                 }
                 continue;
@@ -583,7 +557,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// [`super::activate`] where the warning doesn't matter.
@@ -622,7 +596,7 @@ mod tests {
 
     /// Packs as a build publishes them, with the server's channel identity
     /// and the receipt that names its channel.
-    fn publish(instance: &Instance, version: u32) {
+    pub(crate) fn publish(instance: &Instance, version: u32) {
         write(
             &instance.state_dir().join(crate::targets::RECEIPT),
             &serde_json::json!({"allocation": {
@@ -653,6 +627,28 @@ mod tests {
             &instance.resource_packs_dir().join("t_RP/manifest.json"),
             &channel(RP),
         );
+    }
+
+    #[test]
+    fn a_config_created_or_removed_later_is_noticed() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("project");
+        std::fs::create_dir(&dir).unwrap();
+        let missing = project_settings(&dir).unwrap_err().to_string();
+        assert!(missing.contains("no config.json"), "{missing}");
+        // One in a parent folder counts until the project has its own.
+        std::fs::write(
+            parent.path().join("config.json"),
+            r#"{"name":"parent","packs":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(project_settings(&dir).unwrap().1.len(), 0);
+        project(&dir);
+        let (experiments, authored) = project_settings(&dir).unwrap();
+        assert_eq!(experiments, ["upcomingCreatorFeatures"]);
+        assert_eq!(authored.len(), 2);
+        std::fs::remove_file(dir.join("config.json")).unwrap();
+        assert_eq!(project_settings(&dir).unwrap().1.len(), 0);
     }
 
     #[test]
@@ -785,6 +781,7 @@ mod tests {
         let text = std::fs::read_to_string(&receipt).unwrap();
         write(&receipt, &text.replace(&CHANNEL[4..], &"f".repeat(32)));
         assert!(activate(&instance, &world, &authored).is_err());
+        write(&instance.state_dir().join(crate::targets::AUTHORITY), "{}");
         std::fs::remove_file(receipt).unwrap();
         assert!(activate(&instance, &world, &authored).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), newer);
@@ -817,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pushed_pack_from_an_older_channel_cannot_gain_an_authored_copy() {
+    fn a_damaged_publication_cannot_activate_a_second_copy() {
         check_previous_channel(|instance, _| {
             write(
                 &instance.behavior_packs_dir().join("t_BP/manifest.json"),
@@ -901,9 +898,15 @@ mod tests {
         .unwrap();
         let reference = serde_json::json!([{"pack_id":previous, "version":[1,0,1]}]).to_string();
         write(&path, &reference);
-        write(&instance.behavior_packs_dir().join("old/manifest.json"), BP);
+        // A second behavior pack is ready to publish. The previous
+        // channel's reference may belong to either behavior pack.
+        write(
+            &instance.behavior_packs_dir().join("t_BP_2/manifest.json"),
+            &BP.replace("AAAAAAAA-0000-0000-0000-000000000001", &bds(3)),
+        );
         incomplete(&instance, &previous);
-        let (_, authored) = project_settings(dir.path()).unwrap();
+        let (_, mut authored) = project_settings(dir.path()).unwrap();
+        authored.insert("aaaaaaaa-0000-0000-0000-000000000003".into());
         let result = activate(&instance, &world, &authored);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), reference);
         let error = result.unwrap_err().to_string();
@@ -924,65 +927,30 @@ mod tests {
         // Said once, not after every build.
         assert!(!activate().unwrap());
         let refs = read_references(&path).unwrap();
-        assert_eq!(refs.len(), 2);
+        assert_eq!(refs.len(), 3);
         assert_eq!(refs[0]["pack_id"], previous);
         assert_eq!(refs[1]["pack_id"], bds(1));
+        assert_eq!(refs[2]["pack_id"], bds(3));
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         let named = format!("{previous} in world_behavior_packs.json");
         assert!(warnings[0].contains(&named), "{warnings:?}");
     }
 
     #[test]
-    fn pushed_references_distinguish_active_packs_from_unrelated_installs() {
+    fn a_lost_receipt_keeps_pushed_references_intact() {
         let dir = tempfile::tempdir().unwrap();
         let instance = Instance::new(dir.path().join("instance"));
         let world = instance.worlds_dir().join("World");
         let path = world.join("world_behavior_packs.json");
-        let bp = "aaaaaaaa-0000-0000-0000-000000000001";
-        let authored = BTreeSet::from([bp.to_owned()]);
+        let authored = BTreeSet::from(["aaaaaaaa-0000-0000-0000-000000000001".into()]);
+        let reference = serde_json::json!([{"pack_id":bds(1), "version":[2,0,0]}]).to_string();
+        write(&path, &reference);
         publish(&instance, 1);
+        write(&instance.state_dir().join(crate::targets::AUTHORITY), "{}");
         std::fs::remove_file(instance.state_dir().join(crate::targets::RECEIPT)).unwrap();
-        write(&instance.behavior_packs_dir().join("old/manifest.json"), BP);
-        let reference = |id: &str, version: u8| {
-            serde_json::json!([{"pack_id":id,"version":[version,0,0]}]).to_string()
-        };
-        write(&path, &reference(&bds(1), 2));
-        let warning = activate(&instance, &world, &authored)
-            .unwrap_err()
-            .to_string();
-        assert!(warning.contains(&bds(1)) && warning.contains("records are missing"));
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            reference(&bds(1), 2)
-        );
-
-        let channel = instance.behavior_packs_dir().join("t_BP");
-        write(&channel.join("manifest.json"), "{");
-        std::fs::remove_dir_all(instance.resource_packs_dir()).unwrap();
-        let warning = activate(&instance, &world, &authored)
-            .unwrap_err()
-            .to_string();
-        assert!(warning.contains(&bds(1)) && warning.contains("records are missing"));
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            reference(&bds(1), 2)
-        );
-        write(&path, &reference(bp, 2));
         assert!(activate(&instance, &world, &authored).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), reference(bp, 2));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), reference);
         assert!(!world.join(MANAGED_PACKS_FILE).exists());
-
-        std::fs::remove_dir_all(channel).unwrap();
-        write(
-            &instance.resource_packs_dir().join("foreign/manifest.json"),
-            &RP.replace("aaaaaaaa-0000-0000-0000", "aaaaaaaa-0000-5000-8000"),
-        );
-        write(&path, &reference(bp, 1));
-        activate(&instance, &world, &authored).unwrap();
-        assert_eq!(
-            read_json::<BTreeSet<String>>(&world.join(MANAGED_PACKS_FILE)).unwrap(),
-            authored
-        );
     }
 
     #[test]
@@ -1125,101 +1093,30 @@ mod tests {
     }
 
     #[test]
-    fn an_authored_installation_can_retire_a_pack_without_a_receipt() {
+    fn only_a_server_build_can_install_a_project_pack() {
         let dir = tempfile::tempdir().unwrap();
         project(dir.path());
         let instance = Instance::new(dir.path().join("instance"));
-        let world = instance.worlds_dir().join("World");
-        std::fs::create_dir_all(&world).unwrap();
-        write(
-            &instance.behavior_packs_dir().join("t_BP/manifest.json"),
-            BP,
-        );
-        write(
-            &instance.resource_packs_dir().join("t_RP/manifest.json"),
-            RP,
-        );
         let (_, authored) = project_settings(dir.path()).unwrap();
-        assert!(activate(&instance, &world, &authored).unwrap());
-        let remaining = BTreeSet::from(["aaaaaaaa-0000-0000-0000-000000000001".to_owned()]);
-        assert!(activate(&instance, &world, &remaining).unwrap());
-        assert_eq!(
-            read_json::<BTreeSet<String>>(&world.join(MANAGED_PACKS_FILE)).unwrap(),
-            remaining
-        );
-    }
-
-    #[test]
-    fn an_authored_version_five_uuid_can_be_retired_without_a_channel() {
-        let dir = tempfile::tempdir().unwrap();
-        project(dir.path());
-        let instance = Instance::new(dir.path().join("instance"));
         let world = instance.worlds_dir().join("World");
-        std::fs::create_dir_all(&world).unwrap();
-        let rp = RP.replace("aaaaaaaa-0000-0000-0000", "aaaaaaaa-0000-5000-8000");
-        write(&dir.path().join("RP/manifest.json"), &rp);
-        write(
-            &instance.behavior_packs_dir().join("t_BP/manifest.json"),
-            BP,
-        );
-        write(
-            &instance.resource_packs_dir().join("t_RP/manifest.json"),
-            &rp,
-        );
-        let (_, authored) = project_settings(dir.path()).unwrap();
-        assert!(activate(&instance, &world, &authored).unwrap());
-        let remaining = BTreeSet::from(["aaaaaaaa-0000-0000-0000-000000000001".to_owned()]);
-        assert!(activate(&instance, &world, &remaining).unwrap());
-        assert_eq!(
-            read_json::<BTreeSet<String>>(&world.join(MANAGED_PACKS_FILE)).unwrap(),
-            remaining
-        );
-    }
-
-    #[test]
-    fn an_upgrade_with_both_identities_keeps_channel_references_without_a_receipt() {
-        let dir = tempfile::tempdir().unwrap();
-        project(dir.path());
-        let instance = Instance::new(dir.path().join("instance"));
-        let world = instance.worlds_dir().join("World");
-        publish(&instance, 1);
-        write(&instance.behavior_packs_dir().join("old/manifest.json"), BP);
-        write(&instance.resource_packs_dir().join("old/manifest.json"), RP);
-        let (_, authored) = project_settings(dir.path()).unwrap();
-        // The build durably reserves the channel before writing the receipt.
-        write(
-            &instance.state_dir().join(crate::targets::AUTHORITY),
-            &serde_json::json!({"version":1,"authority":&CHANNEL[4..],"records":{}}).to_string(),
-        );
-        // Earlier releases recorded both identities in the same world.
-        let mut previous = authored.clone();
-        for (index, kind) in [(1, "behavior"), (2, "resource")] {
-            let channel_id = bds(index);
-            previous.insert(channel_id.clone());
-            let original = format!("aaaaaaaa-0000-0000-0000-00000000000{index}");
-            write(
-                &world.join(format!("world_{kind}_packs.json")),
-                &serde_json::json!([{"pack_id": original}, {"pack_id": channel_id}]).to_string(),
-            );
-        }
-        let managed = world.join(MANAGED_PACKS_FILE);
-        write(&managed, &serde_json::to_string(&previous).unwrap());
-        let receipt = instance.state_dir().join(crate::targets::RECEIPT);
-        write(&receipt, "{");
-        assert!(activate(&instance, &world, &authored).is_err());
-        std::fs::remove_file(receipt).unwrap();
-        assert!(activate(&instance, &world, &authored).is_err());
-        assert_eq!(read_json::<BTreeSet<String>>(&managed).unwrap(), previous);
-
-        std::fs::remove_file(instance.state_dir().join(crate::targets::AUTHORITY)).unwrap();
-        let warning = activate(&instance, &world, &authored)
-            .unwrap_err()
+        let path = world.join("world_behavior_packs.json");
+        let pushed = serde_json::json!([{"pack_id":authored.first().unwrap(),"version":[1,0,0]}])
             .to_string();
-        assert!(
-            warning.contains(&bds(1)) && warning.contains("records are missing"),
-            "{warning}"
+        write(&path, &pushed);
+        write(
+            &instance.behavior_packs_dir().join("copy/manifest.json"),
+            BP,
         );
-        assert_eq!(read_json::<BTreeSet<String>>(&managed).unwrap(), previous);
+        assert!(installed_packs(&instance, &authored).packs.is_empty());
+        assert!(!activate(&instance, &world, &authored).unwrap());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), pushed);
+        assert!(!world.join(MANAGED_PACKS_FILE).exists());
+
+        publish(&instance, 1);
+        std::fs::remove_dir_all(instance.behavior_packs_dir().join("t_BP")).unwrap();
+        let packs = installed_packs(&instance, &authored).packs;
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].uuid, bds(2));
     }
 
     #[test]
@@ -1275,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_copies_cannot_replace_channel_packs_when_the_receipt_is_lost() {
+    fn authored_copies_cannot_replace_channel_packs_when_the_receipt_is_lost() {
         check_pack_ids_preserved(|_, instance| {
             write(&instance.behavior_packs_dir().join("old/manifest.json"), BP);
             write(&instance.resource_packs_dir().join("old/manifest.json"), RP);

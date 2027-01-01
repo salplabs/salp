@@ -2,7 +2,7 @@
  * IDE tabs. File tabs are the default; image/audio/model/particle
  * previews and read-only Git diffs reuse the same group/tab infrastructure.
  */
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 
 /** Features extend this map from their own contract modules. */
 // Module augmentation requires an interface; feature contracts provide its members.
@@ -42,9 +42,6 @@ export type IdeTabGroupView = {
   selected: boolean
 }
 
-/** Compatibility with earlier persisted feature-tab layouts. */
-export type IdeTabFeatureSlot = IdeTabGroupView
-
 export interface IdeTabBase {
   readonly?: boolean
   id: string
@@ -53,8 +50,13 @@ export interface IdeTabBase {
   lifecycle?: EditorTabLifecycle
   /** Feature-owned chrome; generic groups preserve it when renaming or splitting. */
   presentation?: { icon: string; primary?: boolean; titlePrefix?: string }
-  /** Recovery-compatible member display metadata; TabGroups owns membership. */
-  featureSlot?: IdeTabFeatureSlot
+  /** TabGroups owns membership and projects it onto each member. */
+  featureSlot?: IdeTabGroupView
+  /**
+   * Reads the file again that could not be read when the tab came back, and says why if it still
+   * cannot. The tab has no session before that. A split copies the tab, so it is passed in.
+   */
+  readAgain?: (tab: IdeTab) => Promise<void>
   /** Preview tabs are replaced when another preview opens in the same group. */
   preview: boolean
 }

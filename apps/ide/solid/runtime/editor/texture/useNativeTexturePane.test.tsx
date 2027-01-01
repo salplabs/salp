@@ -40,14 +40,11 @@ it('retains native Texture panel layout when reopening the file with a fresh vie
     // The studio builds its layout from the pane's cache exactly like this.
     const layout = createRoot(stop => {
       dispose = stop
-      const cache = (adapter.pane()!.model as TexturePaneModel).commands.panelCache
-      const restored = cache?.load()
+      const memory = (adapter.pane()!.model as TexturePaneModel).commands.panelMemory
       return createEditorPanelLayout(
         () =>
           studioPanelDescriptors({ canAnimate: true, hasTextureSet: false, hasBiomeTint: true }),
-        restored,
-        { cache },
-        restored
+        { memory }
       )
     })
     return {

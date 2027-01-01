@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BuildStats } from '@salpland/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { BuildStats } from '@salplabs/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createLifetime } from '~/runtime/owner'
 import { settle } from '../../test/settle'
 import { useDeviceLink } from './useDeviceLink'
@@ -16,7 +16,7 @@ const native = vi.hoisted(() => ({
   failDeviceRequest: vi.fn(),
   listenDeviceRequests: vi.fn()
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => native)
+vi.mock('@salplabs/ide-runtime/desktop', () => native)
 
 const owners: ReturnType<typeof createLifetime>[] = []
 afterEach(() => {

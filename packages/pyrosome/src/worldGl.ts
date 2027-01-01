@@ -1,4 +1,5 @@
 import {
+  clearFrame,
   uploadRows,
   watchContext,
   atlasTexture,
@@ -140,8 +141,7 @@ export function glWorld(
   uv: string,
   lost?: (event: Event) => void
 ): WorldPass {
-  const gl = glSurface(canvas, true, 'high-performance')!
-  if (!gl) throw Error('WebGL2 unavailable')
+  const gl = glSurface(canvas, true, 'high-performance')
   const multiDraw = gl.getExtension('WEBGL_multi_draw') as {
     multiDrawElementsWEBGL(
       mode: number,
@@ -327,9 +327,7 @@ export function glWorld(
       sync(a)
       bind(1, origin)
       gl.enable(gl.CULL_FACE)
-      gl.depthMask(true)
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      clearFrame(gl, canvas)
     },
     draw(page, bucket, mode) {
       use(mode)

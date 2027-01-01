@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salplabs/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -25,14 +26,14 @@ function setup() {
     entity: () => ({ definition: { description: description(), controllers: {} } }),
     canWriteProject: () => true,
     itemTextureNames: vi.fn(async () => ['pig_egg', 'cow_egg']),
-    editEntity: vi.fn(async (change: (text: string) => string | null) => {
-      const next = change(text())
+    editEntity: vi.fn(async (change: (file: Jsonc) => Jsonc | null) => {
+      const next = editJsonc(text(), change)
       if (next === null) return 'does not fit'
       setText(next)
       return null
     })
   }
-  const selection = { setNotice: vi.fn() } as unknown as PartsSelection
+  const selection = { tell: vi.fn() } as unknown as PartsSelection
   render(() => (
     <ModelEntity preview={{ exposed } as unknown as ModelPreviewController} selection={selection} />
   ))

@@ -1,22 +1,6 @@
 //! JavaScript strings are UTF-16; Rust sources are UTF-8.
 
-/// The byte offset of a UTF-16 string offset in `source`. `None` past the end
-/// or inside a surrogate pair.
-pub fn utf16_to_byte_offset(source: &str, offset: usize) -> Option<usize> {
-    let mut units = 0;
-    for (index, ch) in source.char_indices() {
-        if units == offset {
-            return Some(index);
-        }
-        units += ch.len_utf16();
-        if units > offset {
-            return None;
-        }
-    }
-    (units == offset).then_some(source.len())
-}
-
-/// [`utf16_to_byte_offset`] for many offsets into one source: one pass to
+/// The byte offsets of the UTF-16 string offsets in one source: one pass to
 /// build, then a lookup per offset. An ASCII source needs no table.
 pub struct Utf16Offsets {
     len: usize,
@@ -56,7 +40,23 @@ impl Utf16Offsets {
 
 #[cfg(test)]
 mod tests {
-    use super::{utf16_to_byte_offset, Utf16Offsets};
+    use super::Utf16Offsets;
+
+    /// The byte offset of a UTF-16 string offset in `source`. `None` past the end
+    /// or inside a surrogate pair.
+    fn utf16_to_byte_offset(source: &str, offset: usize) -> Option<usize> {
+        let mut units = 0;
+        for (index, ch) in source.char_indices() {
+            if units == offset {
+                return Some(index);
+            }
+            units += ch.len_utf16();
+            if units > offset {
+                return None;
+            }
+        }
+        (units == offset).then_some(source.len())
+    }
 
     #[test]
     fn maps_utf16_offsets_to_char_boundaries() {

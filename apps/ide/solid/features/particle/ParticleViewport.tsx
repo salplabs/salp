@@ -2,20 +2,23 @@ import {
   Alert,
   Button,
   LoadingState,
-  TooltipArea,
   ViewportNotice,
   ViewportStatus,
   ViewportToolbar
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { JSX } from '@solidjs/web'
 import { Show } from 'solid-js'
+import type { MissingAsset } from '../../../app/shared/preview/missingAssets'
 import type { createParticlePreviewPanel } from '../../../app/features/particle/runtime/createParticlePreviewPanel'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 
 type ParticlePreview = ReturnType<typeof createParticlePreviewPanel>
 export function ParticleViewport(props: {
   preview: ParticlePreview
   editable?: boolean
   onTexture?(): void
+  /** What the rest of the stage could not find. */
+  missing?: readonly MissingAsset[]
   onDisplay?(key: 'showGrid' | 'showAxes' | 'showEmitterShape', value: boolean): void
   onFrame?(): void
   /** Bottom left: what is picked. */
@@ -34,6 +37,11 @@ export function ParticleViewport(props: {
     const alive = `${api.exposed.getParticlePlaybackState().particleCount} alive`
     return props.peak == null ? alive : `${alive} · peak ${props.peak}`
   }
+  const missing = () => [...api.missing[0](), ...(props.missing ?? [])]
+  const chooseTexture = () =>
+    props.onTexture && (
+      <Button label="Choose texture" size="xs" variant="soft" onClick={props.onTexture} />
+    )
   const noticeBottom = () => {
     if (props.bottomBar) return '5rem'
     // The selection readout is in the same corner.
@@ -103,30 +111,20 @@ export function ParticleViewport(props: {
           }
         />
       </Show>
-      <Show when={!api.loading[0]() && !api.error[0]() && api.status[0]()}>
+      <Show when={!api.loading[0]() && !api.error[0]()}>
         <div
-          class="@container pointer-events-none absolute left-2 right-36 z-30 flex"
+          class="pointer-events-none absolute left-2 right-36 z-30 flex flex-col items-start gap-1.5"
           style={{ bottom: noticeBottom() }}
         >
-          <ViewportNotice
-            icon="image-off"
-            tone="warning"
-            role="status"
-            class="max-w-[min(34rem,100%)]"
-            actions={
-              props.onTexture ? (
-                <Button label="Choose texture" size="xs" variant="soft" onClick={props.onTexture} />
-              ) : undefined
-            }
-          >
-            <TooltipArea
-              content={api.status[0]() ?? ''}
-              class="block truncate @lg:whitespace-normal"
-            >
-              <span class="font-medium">Texture issue</span>
-              <span class="hidden text-[var(--salp-text-muted)] @lg:inline">{` · ${api.status[0]()}`}</span>
-            </TooltipArea>
-          </ViewportNotice>
+          <MissingAssetsNotice
+            missing={missing()}
+            actions={api.missing[0]().length ? chooseTexture() : undefined}
+          />
+          <Show when={api.status[0]()}>
+            <ViewportNotice icon="image-off" tone="warning" role="status" actions={chooseTexture()}>
+              {api.status[0]()}
+            </ViewportNotice>
+          </Show>
         </div>
       </Show>
       {props.children}

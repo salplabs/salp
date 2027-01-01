@@ -1,5 +1,5 @@
 import { Show, untrack, Loading, Errored } from 'solid-js'
-import { LoadingState, Alert } from '@salpland/ui'
+import { LoadingState, Alert } from '@salplabs/ui'
 import type { TexturePaneModel } from './contracts'
 import { TextureReadOnlyPreview } from './TextureReadOnlyPreview'
 import { TextureStudio } from './studio/TextureStudio'

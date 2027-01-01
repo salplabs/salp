@@ -6,20 +6,21 @@
  * as the game draws it at rest (Model Studio's game view): the parts,
  * materials, texture layers and passes its render controllers pick.
  */
-import { type EntityScenario, type IGeoSchema } from '@salpland/model-viewer/core'
-import type { Object3D } from '@salpland/scene'
-import { ModelSurface } from '@salpland/model-viewer/scene'
-import type { EntityPassRequest, GeometryPass } from '@salpland/model-viewer'
-import type { ModelAssetOwner } from '@salpland/ide-runtime/protocol'
+import { type EntityScenario, type IGeoSchema } from '@salplabs/model-viewer/core'
+import type { Object3D } from '@salplabs/scene'
+import { ModelSurface } from '@salplabs/model-viewer/scene'
+import type { EntityPassRequest, GeometryPass } from '@salplabs/model-viewer'
+import type { ModelAssetOwner } from '@salplabs/ide-runtime/protocol'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 import { readTexture } from '~/shared/featureVisuals/renderFeatureVisual'
 import type { ThumbnailContext } from '~/shared/preview/featureThumbnails'
+import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import { agentGeometry } from './agentModelToolkit'
 import { entityQueries, type ScenarioQuery } from './entityScenario'
 import { ownerPreviewAssets } from './previewAssets'
 import { loadEntityState, restingTexturePath } from './entityStateSources'
 import { loadGeometryParents } from './geometryParents'
-import { geometryFormatVersion } from '@salpland/editor-model'
+import { geometryFormatVersion } from '@salplabs/editor-model'
 import { MAIN_TEXTURE, PreviewModel } from './previewModel'
 
 /** Model Studio's default perspective direction; Bedrock models face −Z. */
@@ -104,7 +105,8 @@ async function loadPass(
   context: ThumbnailContext,
   loaded: FeatureModel,
   pass: EntityPassRequest,
-  texture: (path: string) => Promise<string | null>
+  texture: (path: string) => Promise<string | null>,
+  missing: MissingAsset[]
 ): Promise<GeometryPass | null> {
   const [path] = await context
     .requestLightningFind({
@@ -128,7 +130,7 @@ async function loadPass(
     }
   })()
   if (!geometry) return null
-  const { base, layers } = await textureLayers(loaded, pass.textures, texture)
+  const { base, layers } = await textureLayers(loaded, pass.textures, texture, missing)
   // Without its base, an overlay would draw as the pass's body.
   if (!base) return null
   return {
@@ -148,14 +150,21 @@ async function loadPass(
 async function textureLayers(
   loaded: FeatureModel,
   references: readonly string[],
-  texture: (path: string) => Promise<string | null>
+  texture: (path: string) => Promise<string | null>,
+  missing: MissingAsset[]
 ): Promise<{ base: string | null; layers: string[] }> {
-  const [base = null, ...layers] = await Promise.all(
+  const urls = await Promise.all(
     references.map(reference => {
       const path = restingTexturePath(loaded.texturePaths, reference)
       return path ? texture(path) : null
     })
   )
+  references.forEach((reference, index) => {
+    if (!reference || urls[index]) return
+    const asset = missingTexture(reference)
+    if (!missing.some(entry => entry.name === asset.name)) missing.push(asset)
+  })
+  const [base = null, ...layers] = urls
   return { base, layers: layers.filter((url): url is string => !!url) }
 }
 
@@ -168,7 +177,12 @@ async function buildFeatureModel(
   context: ThumbnailContext,
   loaded: FeatureModel,
   decode: (path: string, bytes: Uint8Array) => Promise<ImageData>
-): Promise<{ model: PreviewModel; texture(path: string): Promise<string | null> } | null> {
+): Promise<{
+  model: PreviewModel
+  texture(path: string): Promise<string | null>
+  /** The texture it rests in, if there is none to draw. */
+  missing: MissingAsset[]
+} | null> {
   const textures = new Map<string, ImageData>()
   /** Decodes by path, shared by the layers and passes that read the same file. */
   const decoded = new Map<string, Promise<string | null>>()
@@ -212,12 +226,15 @@ async function buildFeatureModel(
     model.dispose()
     throw error
   }
-  return { model, texture }
+  const missing = loaded.texturePath && !main ? [missingTexture(loaded.texturePath)] : []
+  return { model, texture, missing }
 }
 
 /** A client entity or attachable to stand in another studio's scene, run by its clock. */
 export type StageEntity = {
   object: Object3D
+  /** What it needs to look as in the game and no file has. */
+  missing: readonly MissingAsset[]
   /** The queries it reads, for its scenario. */
   queries: readonly ScenarioQuery[]
   /** Locators effects can attach to, by name. */
@@ -238,6 +255,7 @@ export async function createStageEntity(input: {
   context: ThumbnailContext
   owner: ModelAssetOwner
   drawn: boolean
+  onMissing?(part: 'layers' | 'passes', missing: MissingAsset[]): void
   decode(path: string, bytes: Uint8Array): Promise<ImageData>
 }): Promise<StageEntity | null> {
   const { context } = input
@@ -258,18 +276,22 @@ export async function createStageEntity(input: {
   let passRequest = 0
   const applyLayers = async (references: string[]) => {
     const request = ++layerRequest
-    const picked = await textureLayers(loaded, references, texture)
+    const missing: MissingAsset[] = []
+    const picked = await textureLayers(loaded, references, texture, missing)
     if (disposed || request !== layerRequest) return
     if (picked.base) await model.setTexture(picked.base)
     if (disposed || request !== layerRequest) return
+    input.onMissing?.('layers', missing)
     await model.setTextureLayers(picked.layers)
   }
   const applyPasses = async (requested: EntityPassRequest[]) => {
     const request = ++passRequest
+    const missing: MissingAsset[] = []
     const passes = await Promise.all(
-      requested.map(pass => loadPass(context, loaded, pass, texture))
+      requested.map(pass => loadPass(context, loaded, pass, texture, missing))
     )
     if (disposed || request !== passRequest) return
+    input.onMissing?.('passes', missing)
     await model.setGeometryPasses(passes.filter(pass => !!pass))
   }
   const failed = () => {
@@ -277,6 +299,7 @@ export async function createStageEntity(input: {
   }
   return {
     object: model.getGroup(),
+    missing: built.missing,
     queries: entityQueries(loaded.state),
     locators: [
       ...new Set((loaded.geometry.bones ?? []).flatMap(bone => Object.keys(bone.locators ?? {})))
@@ -308,7 +331,7 @@ async function restingModel(
 ) {
   const built = await buildFeatureModel(context, loaded, decode)
   if (!built) return null
-  const { model, texture } = built
+  const { model, texture, missing } = built
   try {
     model.applyEntityState(loaded.state)
     // As the game draws it at rest: the texture layers and passes its render controllers pick.
@@ -320,13 +343,13 @@ async function restingModel(
       requested => (passes = requested)
     )
     const [picked, loadedPasses] = await Promise.all([
-      textureLayers(loaded, references, texture),
-      Promise.all(passes.map(pass => loadPass(context, loaded, pass, texture)))
+      textureLayers(loaded, references, texture, missing),
+      Promise.all(passes.map(pass => loadPass(context, loaded, pass, texture, missing)))
     ])
     if (picked.base) await model.setTexture(picked.base)
     await model.setTextureLayers(picked.layers)
     await model.setGeometryPasses(loadedPasses.filter(pass => !!pass))
-    return model
+    return { model, missing }
   } catch (error) {
     model.dispose()
     throw error
@@ -344,7 +367,7 @@ export async function renderFeatureModelPreview(input: {
   const { context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  const model = await restingModel(context, loaded, input.decode)
+  const model = (await restingModel(context, loaded, input.decode))?.model
   if (!model) return null
   try {
     const [frame] = await renderAgentFrames({
@@ -371,12 +394,13 @@ export async function mountFeatureModelView(input: {
   context: ThumbnailContext
   owner: ModelAssetOwner
   decode(path: string, bytes: Uint8Array): Promise<ImageData>
-}): Promise<{ dispose(): void } | null> {
+}): Promise<{ dispose(): void; missing: readonly MissingAsset[] } | null> {
   const { canvas, context } = input
   const loaded = await loadFeatureModel(context, input.owner)
   if (!loaded) return null
-  const model = await restingModel(context, loaded, input.decode)
-  if (!model) return null
+  const resting = await restingModel(context, loaded, input.decode)
+  if (!resting) return null
+  const { model, missing } = resting
   const surface = new ModelSurface(canvas, model)
   const resize = () =>
     surface.resize(
@@ -394,9 +418,10 @@ export async function mountFeatureModelView(input: {
     resize()
     await surface.open(window.devicePixelRatio < 2)
     observer.observe(canvas)
-    return { dispose }
-  } catch (error) {
+    return { dispose, missing }
+  } catch {
+    // The model is fine, and only this device can't show it. It can still be drawn as a picture.
     dispose()
-    throw error
+    return null
   }
 }

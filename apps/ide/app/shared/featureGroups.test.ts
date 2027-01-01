@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   createFeatureViewResolver,
   type FeatureViewPresentation
-} from '@salpland/ide-runtime/browser/shell'
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser/shell'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { testFeatureView } from '../../test/featureView'
-import { buildFeatureGroups } from './featureGroups'
+import { buildFeatureGroups, featuresAt, indexFeatures, memberGroupCounts } from './featureGroups'
 
 function entity(id: string): FeatureGroup {
   return {
@@ -56,6 +56,50 @@ describe('feature group catalog', () => {
         showFileName: false
       })
     }
+  })
+
+  it('sorts by category, then label, then seed, whatever order the features come in', () => {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    let seed = 5
+    const random = (count: number) => (seed = (seed * 48271) % 2147483647) % count
+    const kinds = ['Entities', 'entities', 'Items', 'Zoo', 'Äpfel']
+    const resolve = (kind: string): FeatureViewPresentation => ({ ...fallback, category: kind })
+    const groups = Array.from({ length: 600 }, (_, index): FeatureGroup => {
+      const path = `BP/${random(90)}/${index}.json`
+      const kind = kinds[random(kinds.length)]!
+      return {
+        seedPath: path,
+        seedIdentifier: `${random(2) ? 'demo' : 'Demo'}:thing_${random(40)}`,
+        members: [{ path, kind, role: 'seed', identifiers: [] }]
+      }
+    })
+    const features = buildFeatureGroups(groups, resolve)
+    expect(features).toHaveLength(600)
+    for (let index = 1; index < features.length; index++) {
+      const [a, b] = [features[index - 1]!, features[index]!]
+      expect(
+        collator.compare(a.category, b.category) ||
+          collator.compare(a.label, b.label) ||
+          collator.compare(a.seedPath!, b.seedPath!)
+      ).toBeLessThanOrEqual(0)
+    }
+  })
+
+  it('finds the features of a file and only looks at the views of the one that shows', () => {
+    let resolved = 0
+    const features = buildFeatureGroups([entity('fox'), entity('cow'), entity('pig')], (...of) => {
+      resolved++
+      return testFeatureView(...of)
+    })
+    // The category of the seeds, which are all of one kind.
+    expect(resolved).toBe(1)
+    const index = indexFeatures(features)
+    const labels = (path: string) => featuresAt(index, path).map(({ label }) => label)
+    expect(labels('RP/entity/cow.json')).toEqual(['demo:cow'])
+    expect(labels('RP/textures/shared.png')).toEqual(['demo:cow', 'demo:fox', 'demo:pig'])
+    expect(labels('RP/none.png')).toEqual([])
+    expect(features[0]!.memberViews.size).toBe(3)
+    expect(resolved).toBe(4)
   })
 
   it('keeps separate identifiers at the same seed path distinct', () => {
@@ -130,7 +174,7 @@ describe('feature group catalog', () => {
       folderLabel: 'Imported Files',
       showFileName: true
     })
-    expect(feature.memberGroupCounts.get(first.group)).toBe(2)
+    expect(memberGroupCounts(feature.memberViews).get(first.group)).toBe(2)
     expect(feature.members.find(member => member.path === 'shared/second.png')?.kind).toBe(
       'texture'
     )
@@ -156,7 +200,7 @@ describe('feature group catalog', () => {
     const behavior = feature.memberViews.get('BP/animations/behavior.animation.json')!
     const client = feature.memberViews.get('RP/animations/client.animation.json')!
     expect(behavior).toMatchObject({ group: client.group, folderLabel: 'Animations' })
-    expect(feature.memberGroupCounts.get(behavior.group)).toBe(2)
+    expect(memberGroupCounts(feature.memberViews).get(behavior.group)).toBe(2)
     expect(feature.members.slice(-2).map(member => member.kind)).toEqual([
       'animation',
       'clientAnimation'
@@ -210,8 +254,8 @@ describe('feature group catalog', () => {
       resolve({ ...gadget, label: 'Device', folderLabel: 'Devices' })
     )[0]!
     expect(renamed.key).toBe(original.key)
-    expect(renamed.memberGroupCounts).toEqual(original.memberGroupCounts)
-    expect(renamed.memberGroupCounts.get('gadget')).toBe(2)
+    expect(memberGroupCounts(renamed.memberViews)).toEqual(memberGroupCounts(original.memberViews))
+    expect(memberGroupCounts(renamed.memberViews).get('gadget')).toBe(2)
     expect(renamed.memberViews.get('custom/two.json')).toMatchObject({
       group: 'gadget',
       label: 'Device',
@@ -247,7 +291,7 @@ describe('feature group catalog', () => {
       ]
     }
     const feature = buildFeatureGroups([input], resolve)[0]!
-    expect([...feature.memberGroupCounts.entries()]).toEqual([
+    expect([...memberGroupCounts(feature.memberViews)]).toEqual([
       ['first', 2],
       ['second', 2]
     ])

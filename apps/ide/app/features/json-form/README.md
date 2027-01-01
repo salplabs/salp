@@ -1,45 +1,36 @@
 # Visual JSON editor
 
-A form for any JSON file: the **Visual Editor** tab (`json-form`), the form next to a card in the flow editor, texture sets, and the structured values of Particle Studio.
+Connects [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form/README.md) to the IDE. It is used for the **Visual Editor** tab (`json-form`), forms in the flow editor, texture sets, and structured values in Particle Studio. See the [user docs](../../../../site/content/docs/2.app/3.studios/8.visual-editor.md) for its features.
 
-Rows, controls and edits are in [`@salpland/editor-json-form`](../../../../../packages/editor-json-form/README.md). This folder connects them to the IDE.
+| File                 | Contents                                                        |
+| -------------------- | --------------------------------------------------------------- |
+| `jsonForm.ts`        | A form with schemas, code fields, menus and shortcuts           |
+| `jsonPane.ts`        | A Visual Editor tab with the state of its toolbars              |
+| `keptPane.ts`        | Keeps the forms of recently hidden tabs                         |
+| `formSchemas.ts`     | Requests editor models for visible groups and collects problems |
+| `formCode.ts`        | Molang and command fields                                       |
+| `transformerFile.ts` | The transformers in the comment at the top of a file            |
+| `buildSettings.ts`   | Conversion between these transformers and the build settings    |
+| `localText.ts`       | A document for values that aren't a file                        |
 
-| File                 | What it does                                                                   |
-| -------------------- | ------------------------------------------------------------------------------ |
-| `jsonForm.ts`        | A form with everything the IDE adds: schemas, code fields, menus, shortcuts    |
-| `jsonPane.ts`        | A Visual Editor tab: the form of a file and what the bars around it show       |
-| `keptPane.ts`        | Keeps the forms of tabs that were just hidden, to show them again at once      |
-| `formSchemas.ts`     | Asks the language server about the groups on the screen, and collects problems |
-| `formCode.ts`        | Molang and commands, in the text editor of the IDE within a row                |
-| `transformerFile.ts` | The transformers in the comment at the top of a file                           |
-| `localText.ts`       | A text for forms whose value isn't a file of its own                           |
-
-The Solid components in `solid/features/json-form` are the bars around a form. `JsonFormSurface` puts one on the page. `JsonValueForm` is a form for a single value.
-
-## Using it
-
-- **One tree with one column for all values.** The groups around the first row stay visible at the top. The line at the bottom says what the active setting does.
-- **Everything works from the keyboard.** Arrows move, typing replaces a value, `Enter` edits, `Tab` goes to the next value, `Mod+Enter` adds a setting, `F2` renames, `Alt` with arrows moves, `Mod+D` duplicates. In a form for a part of a file, `Left` or `Up` on its first row goes on to the group around it.
-- **Several settings at once.** Select them with `Shift` or `Mod`, or take the same setting everywhere in the file with `Mod+L`. What you type goes into all of them.
-- **Numbers** change by dragging, and they calculate: `20 * 1.5`.
-- **Search** also finds settings that the file doesn't have yet, to add them.
-- **Phones** show one group per page, with everything important at the bottom. Swipe a setting to the left to remove it, swipe to the right to go back, and hold it for its menu. JSON files open here by default on phones; the setting for default editors changes that.
-- **Going to the text editor** ends up at the active setting, or at the syntax error if there is one.
+`solid/features/json-form` contains the toolbars, `JsonFormSurface` mounts a form, and `JsonValueForm` is a form for a single value.
 
 ## Schemas and problems
 
-The language server resolves schemas and validates. The form shows what it answers, and never reads JSON Schema itself. To show more, extend the editor model in the Rust catalog.
+The language server resolves schemas and validates. To show more information in the form, extend the editor model in the Rust catalog.
 
-- `FormSchemas` asks one question at a time, about whatever is on the screen then. Schemas can depend on values, so it asks again after a pause in the edits.
-- The server names the shape of each answer and doesn't send one again that the IDE still has.
-- Problems are the ones published for the file. The server adds the JSON Pointer of the value (`data.pointer`) and fixes (`data.fixes`), which are buttons in the form.
+- `FormSchemas` sends one request at a time for the visible groups. Schemas can depend on values, so it repeats the request after a pause in editing.
+- Each response names its shape. The server omits shapes that the IDE already has.
+- Problems come from the published diagnostics, with the JSON Pointer of the value (`data.pointer`) and quick fixes (`data.fixes`).
 
 ## Rules
 
-- Nothing in Solid runs while somebody scrolls, types or drags. Bars listen to a `Cell` that only changes when what they show does.
-- The form never copies the file or parses it as a whole.
-- A hidden form does nothing. It catches up with the file when it's shown again.
-- `bench/limits.json` and the size test of the package are limits, not goals.
+- All actions must work with the keyboard. In a form for a part of a file, `Left` or `Up` on the first row moves to the enclosing group.
+- Switching to the text editor selects the active setting, or the syntax error if there is one.
+- **Build settings** shows the transformers in the comment at the top of the file, the form the remaining notes.
+- Scrolling, typing and dragging must not run Solid code. Toolbars read a `Cell` that changes only with their content.
+- The form must not copy or parse the whole file.
+- Hidden forms do no work and update when they are shown again.
 
 ```sh
 pnpm --dir packages/editor-json-form test

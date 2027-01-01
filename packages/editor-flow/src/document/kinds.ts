@@ -1,4 +1,4 @@
-import { rowBits } from '@salpland/catena/graph'
+import { rowBits } from '@salplabs/catena/graph'
 
 /** What cards are. */
 export const DEFAULTS = 0
@@ -32,8 +32,8 @@ export const PIN_NAMES = [
   'New response',
   'New trigger',
   'Event',
-  'Added groups',
-  'Removed groups',
+  'Add groups',
+  'Remove groups',
   'Steps'
 ]
 

@@ -3,14 +3,14 @@ import type {
   GeometryDocument,
   KeyframeClipboard,
   ModelClipboardPayload
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelResourceState } from '../modelEditorResource'
 import { MODEL_PANEL_DESCRIPTORS, type StudioFocus } from '../modelPanels'
 import { sharedModelClipboard } from './clipboard'
 import type { ModelRuntime } from './runtime'
 import type { ModelAnimationBinding } from './useModelAnimationBinding'
 import type { useModelPreviewPanel } from './useModelPreviewPanel'
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 import { storedRecord, useModelSelectionState } from './useModelSelectionState'
 import { DEFAULT_UV_PX_PER_TEXEL } from './useModelUvEdit'
 
@@ -91,7 +91,6 @@ export function createModelControllerState(bindings: Context) {
     getViewPersistExtras: () => ({
       texturePath: texturePath[0](),
       uvPxPerTexel: uvPxPerTexel[0](),
-      layout: modelPanelLayout.snapshot(),
       selectedAnimation: bindings.animation.clips.selectedAnimation,
       animateTime: bindings.animation.animateTime[0]()
     }),
@@ -104,7 +103,6 @@ export function createModelControllerState(bindings: Context) {
   })
   const {
     restoredSidePanel,
-    restoredPanelLayout,
     selectedGeometryIndex,
     selectedBoneName,
     selectedBoneGroup,
@@ -160,32 +158,22 @@ export function createModelControllerState(bindings: Context) {
     clearOutlinerVisibility
   } = selection
 
-  const modelPanelLayout = bindings.runtime.panels(
-    MODEL_PANEL_DESCRIPTORS,
-    {
-      ...restoredPanelLayout,
-      open: {
-        parts: true,
-        // Closed until Parts (or the scenario toggle) reveals it for a selection.
-        inspector: false,
-        dock: restoredSidePanel === 'animate'
-      }
+  const modelPanelLayout = bindings.runtime.panels(MODEL_PANEL_DESCRIPTORS, {
+    // The dock comes back with what it shows, the keys of a clip, unless it was closed.
+    restore: saved => {
+      const dock = restoredSidePanel === 'animate' && saved.open?.dock !== false
+      return { ...saved, open: { ...saved.open, dock } }
     },
-    {
-      onResizeEnd: () => bindings.persistModelEditLayout(),
-      // A clip's keys and a controller's states belong to what the inspector is on:
-      // the dock closes and comes back with it.
-      onTransition: ({ id, visible }) => {
-        const focus = untrack(readFocus)
-        if (id === 'inspector' && (focus === 'motion' || focus === 'behaviour'))
-          modelPanelLayout.setOpen('dock', visible)
-      },
-      onChange: () => {
-        bindings.persistModelEditLayout()
-        bindings.emitState()
-      }
-    }
-  )
+    // A clip's keys and a controller's states belong to what the inspector is on:
+    // the dock closes and comes back with it.
+    onTransition: ({ id, visible }) => {
+      const focus = untrack(readFocus)
+      if (id === 'inspector' && (focus === 'motion' || focus === 'behaviour'))
+        modelPanelLayout.setOpen('dock', visible)
+    },
+    // The tab bar shows whether Parts is collapsed.
+    onChange: () => bindings.emitState()
+  })
   /** What Parts has the artist working on; the inspector and the dock follow it. */
   const [readFocus, writeFocus] = ref<StudioFocus>(
     restoredSidePanel === 'animate' ? 'motion' : restoredSidePanel === 'texture' ? 'look' : 'model'

@@ -1,6 +1,6 @@
 import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { FEATURE_PINS_FILE } from './featurePins'

@@ -75,6 +75,37 @@ fn entities() -> Arc<WriteLog> {
 }
 
 #[tokio::test]
+async fn a_build_never_stamps_another_builds_output_as_its_own() {
+    let source = source(&[("BP/y.json", "{}")]);
+    let output = Arc::new(MemFs::new());
+    build(&source, &output, options()).await;
+
+    let y = Utf8Path::new("BP/y.json");
+    source
+        .write(Utf8Path::new("BP/x.json"), b"{}")
+        .await
+        .unwrap();
+    let pipeline = BuiltinPipeline::new();
+    let mut first =
+        ProjectBuildHost::open(source.clone(), output.clone(), &config(false), options())
+            .await
+            .unwrap();
+    let (_, permit) = first.prepare_build(&pipeline).await.unwrap();
+
+    // The first build already verified y and will only write x.
+    source.write(y, br#"{"other":true}"#).await.unwrap();
+    build(&source, &output, options()).await;
+    source.write(y, b"{}").await.unwrap();
+    first.commit_build(permit, &pipeline).await.unwrap();
+
+    build(&source, &output, options()).await;
+    assert_eq!(
+        output.read(Utf8Path::new("out/BP/y.json")).await.unwrap(),
+        b"{}"
+    );
+}
+
+#[tokio::test]
 async fn independent_one_shot_outputs_match_retained_graph_in_both_modes() {
     let files = [
         (

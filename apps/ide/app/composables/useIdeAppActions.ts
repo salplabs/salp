@@ -23,13 +23,15 @@ import {
   openMinecraftWorld,
   openDocumentationUrl,
   type WorldEntry
-} from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/browser/shell'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import type { HistoryController } from '~/workbench/editor/history'
 import type { FooterHint } from '~/workbench/panels/footerHints'
 import { controlsDialog } from '~/workbench/panels/controlsDialog'
+import { projectAttentionLabel, selectRecentProjects } from '~/utils/libraryCatalog'
 import { playableWorlds } from '~/utils/playableWorlds'
+import { reportSave } from '~/utils/reportSave'
 import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
 import { useIdeActions } from './useIdeActions'
 import {
@@ -52,8 +54,9 @@ import {
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import { featureKinds } from '~/shared/featurePlanning'
 import { GUIDED_TOURS, type GuidedTourId } from '~/shared/guidedTours'
-import type { MinecraftEdition, MinecraftInstall, ProfileSummary } from '@salpland/protocol'
+import type { MinecraftEdition, MinecraftInstall, ProfileSummary } from '@salplabs/protocol'
 import {
+  installPlace,
   minecraftInstall,
   type MinecraftSyncChoice,
   type MinecraftSyncTarget
@@ -77,7 +80,7 @@ export type IdeEditorActionsHandle = {
   saveActive: () => void | Promise<void>
   saveActiveWithoutFormatting?: () => void | Promise<void>
   saveAll: () => void | Promise<void>
-  revertActive?: () => void | Promise<boolean>
+  captureRevert?: () => (() => Promise<void>) | null
   canRevertActive?: () => boolean
   formatForSave?: (path: string) => Promise<boolean>
   closeFile: (id: string) => void
@@ -275,7 +278,7 @@ function minecraftSyncActions(
             choice(
               'auto',
               sync.edition() === 'preview' ? 'Minecraft Preview' : 'Minecraft',
-              found()?.comMojang ?? 'Not found on this computer'
+              installPlace(found())
             ),
             ...(sync.choice() === 'folder'
               ? [
@@ -366,6 +369,9 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     refreshProjectContext,
     settingsOpen
   } = options
+  const saving = async (save: () => void | Promise<void>) => {
+    await reportSave(toast, save)
+  }
 
   /** The profile Build uses, and whether it builds to `target`. */
   const currentProfile = () => findProfile(buildProfiles(), profile?.current() ?? 'dev')
@@ -547,18 +553,16 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
     editorRef()?.selectAll?.()
   }
 
-  function recentProjectActions(): IdeAction[] {
-    const entries = [...workspace.catalogProjects()]
-      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-      .slice(0, 5)
-    return entries.map(project => ({
+  function projectActions(favorites: boolean): IdeAction[] {
+    const entries = workspace.catalogProjects().filter(project => !!project.favorite === favorites)
+    return selectRecentProjects(entries, favorites ? Infinity : 5).map(project => ({
+      // Keep the command stable when a project moves between the menus.
       id: `file.openRecent:${project.id}`,
       title: project.name,
       category: 'File',
-      keywords: ['recent', 'project', project.locationKey],
-      run: () => {
-        openRecentProject(project.id)
-      }
+      description: projectAttentionLabel(project) ?? undefined,
+      keywords: [favorites ? 'favorite' : 'recent', 'project', project.locationKey],
+      run: () => openRecentProject(project.id)
     }))
   }
 
@@ -785,6 +789,37 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         submenu: () => {
           const editions = playedEditions()
           const worlds = playableWorlds(discoveredWorlds(), editions)
+          const actions: IdeAction[] = worlds.map(({ world, title }) => ({
+            id: `work.launchWorld:${world.path}`,
+            title,
+            category: 'Run',
+            icon: 'i-lucide-globe',
+            keywords: ['Minecraft', 'world', world.name],
+            run: () => {
+              void openMinecraftWorld(world.name, world.edition).catch(err => {
+                toast.add({
+                  title: `Could not launch ${title}`,
+                  description: err instanceof Error ? err.message : String(err),
+                  color: 'error'
+                })
+              })
+            }
+          }))
+          const firstOther = worlds.findIndex(({ world }) => !world.belongsToProject)
+          const visibleWorlds =
+            firstOther > 0
+              ? [
+                  ...actions.slice(0, firstOther),
+                  {
+                    id: 'work.otherWorlds',
+                    title: 'Show all worlds',
+                    category: 'Run',
+                    submenu: [
+                      { id: 'work.otherWorlds.entries', actions: actions.slice(firstOther) }
+                    ]
+                  }
+                ]
+              : actions
           return [
             {
               id: 'work.launch.targets',
@@ -810,27 +845,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
                     })
                   }
                 })),
-                ...(worlds.length > 0
-                  ? [
-                      { type: 'divider' as const },
-                      ...worlds.map(({ world, title }) => ({
-                        id: `work.launchWorld:${world.path}`,
-                        title,
-                        category: 'Run',
-                        icon: 'i-lucide-globe',
-                        keywords: ['Minecraft', 'world', world.name],
-                        run: () => {
-                          void openMinecraftWorld(world.name, world.edition).catch(err => {
-                            toast.add({
-                              title: `Could not launch ${title}`,
-                              description: err instanceof Error ? err.message : String(err),
-                              color: 'error'
-                            })
-                          })
-                        }
-                      }))
-                    ]
-                  : [])
+                ...(worlds.length > 0 ? [{ type: 'divider' as const }, ...visibleWorlds] : [])
               ],
               actions: []
             }
@@ -1010,6 +1025,15 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         run: () => openProjectCreation()
       },
       {
+        id: 'file.openFavorites',
+        title: 'Favorites',
+        category: 'File',
+        menuGroup: 'File',
+        menuSection: 'Open',
+        icon: 'i-lucide-star',
+        submenu: () => [{ id: 'file.favoriteProjects', actions: projectActions(true) }]
+      },
+      {
         id: 'file.openRecent',
         title: 'Open Recent',
         category: 'File',
@@ -1017,11 +1041,10 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         menuSection: 'Open',
         icon: 'i-lucide-history',
         submenu: () => [
+          { id: 'file.recentProjects', actions: projectActions(false) },
           {
-            id: 'file.recentProjects',
-            entries: [
-              ...recentProjectActions(),
-              ...(workspace.catalogProjects().length > 0 ? [{ type: 'divider' as const }] : []),
+            id: 'file.library',
+            actions: [
               {
                 id: 'file.manageProjects',
                 title: 'Project Library',
@@ -1029,8 +1052,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
                 icon: 'i-lucide-library',
                 run: showLibrary
               }
-            ],
-            actions: []
+            ]
           }
         ]
       },
@@ -1043,7 +1065,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save',
         defaultKeybind: { key: 's', primary: true },
         when: editorAvailable,
-        run: () => editorRef()?.saveActive()
+        run: () => saving(() => editorRef()?.saveActive())
       },
       {
         id: 'file.saveWithoutFormatting',
@@ -1054,7 +1076,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save',
         defaultKeybind: { key: 'k', primary: true, second: { key: 's' } },
         when: ctx => editorAvailable(ctx) && !!editorRef()?.saveActiveWithoutFormatting,
-        run: () => editorRef()?.saveActiveWithoutFormatting?.()
+        run: () => saving(() => editorRef()?.saveActiveWithoutFormatting?.())
       },
       {
         id: 'file.saveAll',
@@ -1065,7 +1087,7 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         icon: 'i-lucide-save-all',
         defaultKeybind: { key: 's', primary: true, shift: true },
         when: ctx => editorAvailable(ctx) && ctx.dirtyCount > 0,
-        run: () => editorRef()?.saveAll()
+        run: () => saving(() => editorRef()?.saveAll())
       },
       {
         id: 'file.revert',
@@ -1077,10 +1099,11 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         when: editorAvailable,
         disabled: () => !editorRef()?.canRevertActive?.(),
         run: () => {
+          // Another tab can be chosen before the answer arrives.
+          const revert = editorRef()?.captureRevert?.()
+          if (!revert) return
           void withDirtyGuard(
-            async () => {
-              await editorRef()?.revertActive?.()
-            },
+            revert,
             'Revert changes',
             'Discard unsaved changes in the active editor? This cannot be undone.',
             false

@@ -4,16 +4,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{normalize_slashes, FileId, PathKey, PathMapExt, ProjectFs};
+use salp_fs::{normalize_slashes, FileId, FsMetadata, PathKey, PathMapExt, ProjectFs};
 
+use crate::cache::BuildCache;
 use crate::queries::SourceCapture;
 
 use super::fingerprint::source_state_from_bytes;
 use super::session::BuildHost;
 use super::transaction::RebuildTransaction;
 use super::types::{
-    BuildError, BuildOptions, BuildPipeline, BuildStats, FingerprintLookup, LoadOutput,
-    PrepareContext,
+    BuildError, BuildOptions, BuildPipeline, BuildStats, LoadOutput, PrepareContext,
 };
 use crate::graph::{resolve_relative, ModuleContent, ModuleGraph, ModuleNode};
 use salp_project_config::builtins::BuiltinLoader;
@@ -28,7 +28,7 @@ pub(crate) struct InputFile {
     /// A source the filesystem shares with other readers; `owned` is then
     /// empty.
     shared: Option<salp_fs::SharedSource>,
-    pub(crate) modified_ns: Option<u128>,
+    pub(crate) metadata: FsMetadata,
 }
 
 impl InputFile {
@@ -42,7 +42,7 @@ impl InputFile {
 
     pub(crate) fn into_content(self) -> salp_workspace::SourceContent {
         match self.shared {
-            Some(source) => source.into(),
+            Some(source) => source,
             None => salp_workspace::SourceContent::from(self.owned),
         }
     }
@@ -74,9 +74,15 @@ pub(super) async fn build_exclusions(
     fs: &dyn ProjectFs,
     config: &ProjectConfig,
     options: &BuildOptions,
-) -> salp_workspace::SourceExclusions {
-    let roots = options.targets.resolve(config, |_| None).owned_roots();
-    salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await
+) -> Result<salp_workspace::SourceExclusions, BuildError> {
+    let targets = options.targets.resolve(config, |_| None);
+    // Before discovery, which would take the project's own files for outputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !options.evaluate_only {
+        super::output_guard::check_outputs(fs, config, &targets)?;
+    }
+    let roots = targets.owned_roots();
+    Ok(salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await)
 }
 
 pub async fn build_project(
@@ -120,6 +126,8 @@ pub async fn build_with_config(
                 .iter()
                 .zip(&disk.states)
                 .map(|(path, state)| (path.as_str(), state.fingerprint.as_str())),
+            disk.exclusions.ignore().rules_key(),
+            std::iter::empty(),
         )
     });
     if let (Some(key), Some(targets)) = (&stamp_key, &targets) {
@@ -153,10 +161,10 @@ pub async fn build_with_config(
         &mut capture,
         "local".into(),
         captured,
-        inner::BuildScope::OneShot,
+        inner::BuildSession::OneShot,
     )
     .await?;
-    if super::stamp::applies(&host.options, pipeline) {
+    if super::stamp::applies(&host.options, pipeline) && host.graph_is_pure(pipeline) {
         super::stamp::record(&host, pipeline, &stats, stamp_key.as_deref()).await;
     }
     Ok(stats)
@@ -227,16 +235,16 @@ pub(crate) async fn capture_build_snapshot(
     };
     let read_started = web_time::Instant::now();
     let reads = read_inputs(source_fs.clone(), &disk_files).await?;
-    let mut modified = Vec::with_capacity(files.len());
+    let mut metadata = Vec::with_capacity(files.len());
     let mut disk_sources = Vec::with_capacity(files.len());
     let mut reads = reads.into_iter();
     for (path, &overlaid) in files.iter().zip(&overlaid) {
         if overlaid {
-            modified.push(None);
+            metadata.push(None);
             continue;
         }
         let input = reads.next().expect("one read per disk file");
-        modified.push(input.modified_ns);
+        metadata.push(Some(input.metadata.clone()));
         disk_sources.push((PathKey::from(path), input.into_content()));
     }
     // Capture on-disk bytes under overlays concurrently so the store keeps both lanes.
@@ -264,7 +272,7 @@ pub(crate) async fn capture_build_snapshot(
     let mut kept = files
         .iter()
         .map(PathKey::from)
-        .zip(modified)
+        .zip(metadata)
         .collect::<Vec<_>>();
     if !kept.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         kept.sort_by(|left, right| left.0.cmp(&right.0));
@@ -272,10 +280,13 @@ pub(crate) async fn capture_build_snapshot(
     }
     let inventory = sources.shared_file_states();
     let inventory = inventory.as_map();
-    let mut previous = inventory.iter().peekable();
-    let mut effective = snapshot.sources().iter().peekable();
+    let mut previous = inventory
+        .iter()
+        .map(|(path, state)| (path.as_path_str(), state))
+        .peekable();
+    let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
-    for (path, modified_ns) in &kept {
+    for (path, metadata) in &kept {
         let Some(content) = advance_to(&mut effective, path) else {
             // A discovered path without content keeps whatever state it had.
             if let Some(file_state) = advance_to(&mut previous, path) {
@@ -287,10 +298,11 @@ pub(crate) async fn capture_build_snapshot(
         // Only attach filesystem metadata here; do not hash the same bytes twice.
         let mut file_state = advance_to(&mut previous, path)
             .cloned()
-            .unwrap_or_else(|| source_state_from_bytes(content.bytes(), *modified_ns, None));
-        file_state.modified_ns = *modified_ns;
+            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, None));
+        file_state.set_times(metadata.as_ref());
         states.push((path.clone(), file_state));
     }
+    drop(effective);
     // Overlay entries outside the build keep their state; other stale
     // entries drop out.
     for path in overlays.keys() {
@@ -308,9 +320,10 @@ pub(crate) async fn capture_build_snapshot(
 
 /// Value of `key` in a sorted map iterator advanced in key order.
 fn advance_to<'a, V>(
-    entries: &mut std::iter::Peekable<impl Iterator<Item = (&'a PathKey, &'a V)>>,
+    entries: &mut std::iter::Peekable<impl Iterator<Item = (&'a salp_fs::PathStr, &'a V)>>,
     key: &PathKey,
 ) -> Option<&'a V> {
+    let key = key.as_path_str();
     while entries.next_if(|(entry, _)| *entry < key).is_some() {}
     entries
         .next_if(|(entry, _)| *entry == key)
@@ -333,7 +346,7 @@ pub(crate) async fn build_with_config_state(
     let mode = options.mode;
     let (captured, cache) = futures_util::future::join(
         inner::capture_sources(source_fs.clone(), config, &options, pipeline, capture, None),
-        crate::cache::BuildCache::load(cache_fs.as_ref(), mode),
+        BuildCache::load(cache_fs.as_ref(), mode),
     )
     .await;
     let captured = captured?;
@@ -346,7 +359,7 @@ pub(crate) async fn build_with_config_state(
         capture,
         output_session_id,
         captured,
-        inner::BuildScope::Retained(cache),
+        inner::BuildSession::Retained(Box::new(cache)),
     )
     .await
 }
@@ -363,7 +376,7 @@ async fn build_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: inner::CapturedSources,
-    build_scope: inner::BuildScope,
+    session: inner::BuildSession,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let (_, mut host) = inner::prepare_captured(
         source_fs,
@@ -374,7 +387,7 @@ async fn build_captured(
         capture,
         output_session_id,
         captured,
-        build_scope,
+        session,
         None,
     )
     .await?;
@@ -418,7 +431,7 @@ pub(crate) fn load_inputs_parallel(
                         pipeline.registry(),
                         loader,
                         &input.path,
-                        input.bytes,
+                        salp_pipeline::TransformerSource::Bytes(input.bytes),
                         files,
                         &mut loaded,
                     )?;
@@ -431,7 +444,7 @@ pub(crate) fn load_inputs_parallel(
 
 /// Provenance is checked before selecting a pure query, including builtin-name overrides.
 pub(crate) fn query_load(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -457,11 +470,11 @@ pub(crate) fn query_builtin(
     .filter(|builtin| builtin.capabilities().query_owned)
 }
 
-/// Load `file`, authored or generated, through the memoized query of its
-/// pure builtin loader; `None` for a loader that runs on the host. `files` are
-/// the project files reading transformers get as arguments.
+/// Load `file`, authored or generated, through its pure builtin loader;
+/// `None` for a loader that runs on the host. `files` are the project files
+/// reading transformers get as arguments.
 pub(crate) fn query_load_file(
-    capture: &SourceCapture,
+    capture: &mut SourceCapture,
     registry: &salp_pipeline::PluginRegistry,
     loader: Option<&LoaderConfig>,
     path: &Utf8Path,
@@ -473,13 +486,14 @@ pub(crate) fn query_load_file(
         return Ok(None);
     };
     let options = capture.loader_options(loader);
-    let mut output = super::salsa_slice::query_file(capture, file, builtin, mode, options)?;
+    let revision = file.revision(capture.db());
+    let mut output = crate::queries::load_text(path, revision, builtin, mode, &options)?;
     if let Some(loader) = loader {
         finish_load(
             registry,
             loader,
             path,
-            file.content(capture.db()).as_bytes(),
+            salp_pipeline::TransformerSource::Text(revision),
             files,
             &mut output,
         )?;
@@ -494,7 +508,7 @@ pub(crate) fn finish_load(
     registry: &salp_pipeline::PluginRegistry,
     loader: &LoaderConfig,
     path: &Utf8Path,
-    source: &[u8],
+    source: salp_pipeline::TransformerSource<'_>,
     files: &salp_pipeline::TransformerReads<'_>,
     output: &mut LoadOutput,
 ) -> Result<(), BuildError> {
@@ -502,7 +516,9 @@ pub(crate) fn finish_load(
     // A document a transformer changes is written from its content, not
     // copied as authored.
     if !output.transformers.is_empty() {
-        if let salp_pipeline::ModuleContent::Document { passthrough, .. } = &mut output.content {
+        if let ModuleContent::Source { passthrough, .. }
+        | ModuleContent::Document { passthrough, .. } = &mut output.content
+        {
             *passthrough = false;
             output.passthrough = false;
         }
@@ -539,7 +555,7 @@ pub(crate) fn finish_load(
     Ok(())
 }
 
-/// Read `paths` with bounded concurrency; results are aligned with `paths`.
+/// Read the discovered `paths` in one batch; results are aligned with `paths`.
 pub(crate) async fn read_inputs(
     fs: Arc<dyn ProjectFs>,
     paths: &[Utf8PathBuf],
@@ -547,15 +563,15 @@ pub(crate) async fn read_inputs(
     // One batch: a native filesystem reads it on a few blocking threads
     // instead of a task per file.
     // Sources the workspace owner already holds are shared, not copied.
-    if let Some(reads) = fs.read_shared_sources(paths).await? {
+    if let Some(reads) = fs.read_listed_sources(paths).await? {
         return reads
             .into_iter()
             .map(|read| {
-                let (source, meta) = read?;
+                let (source, metadata) = read?;
                 Ok(InputFile {
                     owned: Vec::new(),
                     shared: Some(source),
-                    modified_ns: meta.modified_ns,
+                    metadata,
                 })
             })
             .collect();
@@ -566,11 +582,11 @@ pub(crate) async fn read_inputs(
         .await?
         .into_iter()
         .map(|read| {
-            let (bytes, meta) = read?;
+            let (bytes, metadata) = read?;
             Ok(InputFile {
                 owned: bytes,
                 shared: None,
-                modified_ns: meta.modified_ns,
+                metadata,
             })
         })
         .collect()
@@ -628,7 +644,6 @@ pub(crate) async fn process_virtual_inputs(
     loaders: &[PreparedLoader],
     pipeline: &dyn BuildPipeline,
     mode: BuildMode,
-    fingerprints: &dyn FingerprintLookup,
     files: &salp_pipeline::TransformerReads<'_>,
     graph: &mut ModuleGraph,
     virtual_backups: &mut BTreeMap<PathKey, ModuleNode>,
@@ -709,9 +724,9 @@ pub(crate) async fn process_virtual_inputs(
             )));
         }
 
-        // Generated text loads like authored text: through the memoized
-        // query of a pure builtin, from an input that keeps its identity,
-        // so an unchanged file reuses its parse and loaded result.
+        // Generated text loads like authored text: through a pure builtin,
+        // from an input that keeps its text, so an unchanged file is not
+        // parsed again.
         let text = std::str::from_utf8(&work.bytes)
             .ok()
             .filter(|_| query_builtin(pipeline.registry(), Some(loader)).is_some());
@@ -741,14 +756,14 @@ pub(crate) async fn process_virtual_inputs(
             continue;
         }
 
+        let mut context = PrepareContext::new().with_load(mode, loader.options.as_ref(), None);
+        let session;
+        if loader.name == "generator" {
+            session = crate::queries::ScriptSession::new(capture);
+            context = context.with_compiler(&session);
+        }
         let prepared = pipeline
-            .prepare_load(
-                source_fs,
-                &loader.name,
-                &path,
-                &work.bytes,
-                &PrepareContext::new(fingerprints).with_load(mode, loader.options.as_ref(), None),
-            )
+            .prepare_load(source_fs, &loader.name, &path, &work.bytes, &context)
             .await?;
         bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
         if let Some(manifest) = prepared.no_script_module.clone() {
@@ -766,7 +781,7 @@ pub(crate) async fn process_virtual_inputs(
             pipeline.registry(),
             loader,
             &path,
-            &work.bytes,
+            salp_pipeline::TransformerSource::Bytes(&work.bytes),
             files,
             &mut loaded,
         )?;
@@ -788,6 +803,7 @@ pub(crate) async fn process_virtual_inputs(
                 graph,
                 id,
                 &prepared.imports,
+                &prepared.absent,
                 source_fs,
                 capture,
                 txn.as_deref_mut(),
@@ -826,15 +842,19 @@ pub(crate) async fn process_virtual_inputs(
 /// enters the store, so a change to it reruns the importer. The one step for
 /// authored and generated scripts, in a build (`txn` unset) and a rebuild,
 /// where the transaction can roll the observation back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_script_imports(
     graph: &mut ModuleGraph,
     id: FileId,
     imports: &BTreeSet<Utf8PathBuf>,
+    absent: &BTreeSet<Utf8PathBuf>,
     source_fs: &dyn ProjectFs,
     capture: &mut SourceCapture,
     mut txn: Option<&mut RebuildTransaction>,
 ) -> Result<(), BuildError> {
-    graph.set_imports_at(id, imports.iter().map(PathKey::from).collect());
+    // An edge to a file that isn't there runs the script again once it is.
+    let edges = imports.iter().chain(absent);
+    graph.set_imports_at(id, edges.map(PathKey::from).collect());
     for dependency in imports {
         if graph.get(dependency).is_some() || !source_fs.exists(dependency).await? {
             continue;
@@ -844,24 +864,19 @@ pub(crate) async fn record_script_imports(
             path: dependency.clone(),
             source: salp_workspace::SourceContent::from(bytes.clone()),
         };
-        match txn.as_deref_mut() {
+        capture.at_this_revision(|capture| match txn.as_deref_mut() {
             // The source owner hashes the effective source, overlay
             // included; rollback restores it and the prior disk source.
             Some(txn) => txn.apply_sources(capture, [change]),
-            // A captured source whose own turn comes later. Adding it again
-            // would start a revision that outdates this build's outputs.
+            // A captured source whose own turn comes later.
             None if capture.has_effective_source(dependency) => {}
             // Mid-build discoveries enter the store for later captures.
             None => {
-                let state = super::fingerprint::source_state_from_bytes(
-                    &bytes,
-                    None,
-                    capture.file_states().get(dependency),
-                );
+                let state = super::fingerprint::source_state_from_bytes(&bytes, None);
                 capture.apply_source_changes([change]);
                 capture.set_file_state(dependency.clone(), state);
             }
-        }
+        });
         graph.insert(ModuleNode::script_dependency(dependency.clone(), &bytes));
     }
     Ok(())
@@ -932,15 +947,7 @@ pub(crate) fn insert_virtual_node(
 
 /// Whether `loaded` is what `prior` was loaded from, by `root` and `loader`.
 fn emits_same(prior: &ModuleNode, root: &Utf8Path, loader: &str, loaded: &LoadOutput) -> bool {
-    let same_content = match (&prior.source_content, &loaded.content) {
-        // A memoized load hands back the same document.
-        (
-            ModuleContent::Document { document: a, .. },
-            ModuleContent::Document { document: b, .. },
-        ) if Arc::ptr_eq(a, b) => true,
-        (a, b) => a.kind() == b.kind() && a.transformed_bytes() == b.transformed_bytes(),
-    };
-    same_content
+    prior.source_content.same_content(&loaded.content)
         && prior.generated_by.as_deref() == Some(root)
         && prior.loader == loader
         && prior.output_path == loaded.output_path
@@ -1186,6 +1193,7 @@ mod tests {
                     is_dir: false,
                     len: bytes.len() as u64,
                     modified_ns: Some(7),
+                    version: None,
                 };
                 Ok((bytes, metadata))
             })
@@ -1249,14 +1257,10 @@ mod tests {
                     .iter()
                     .map(|(path, state)| (path.as_str(), state))));
             let (capture, actual) = disk.materialize();
-            assert_eq!(actual.snapshot.sources(), expected.snapshot.sources());
+            assert!(actual.snapshot.entries().eq(expected.snapshot.entries()));
             assert_eq!(
                 capture.file_states().as_map(),
                 retained.file_states().as_map()
-            );
-            assert_eq!(
-                capture.inventory().is_some(),
-                retained.inventory().is_some()
             );
             assert!(capture
                 .files()
@@ -1281,7 +1285,7 @@ mod tests {
         assert_eq!(inputs.len(), 3);
         for (input, bytes) in inputs.iter().zip(["a", "bb", "ccc"]) {
             assert_eq!(input.bytes(), bytes.as_bytes());
-            assert_eq!(input.modified_ns, Some(7));
+            assert_eq!(input.metadata.modified_ns, Some(7));
         }
         assert_eq!(fs.combined.load(Ordering::SeqCst), 3);
         assert_eq!(fs.separate.load(Ordering::SeqCst), 0);

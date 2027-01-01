@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 
-import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salpland/ui'
+import { CHORD_SEPARATOR, keyboardCombo, keyboardKey } from '@salplabs/ui'
 import { isMacPlatform, normalizeKeyboardShortcut } from './keyboard'
 import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
 
@@ -66,7 +66,7 @@ type IdeActionCommon = {
   color?: IdeActionColor
   tooltip?: ActionValue<string>
   keywords?: string[]
-  /** Stable preference identity for commands whose internal IDs were migrated. */
+  /** Shortcut shared by commands in different editors. */
   keybindId?: string
   defaultKeybind?: ActionKeybind
   surfaces?: Partial<Record<IdeActionSurface, boolean>>
@@ -103,21 +103,7 @@ type IdeActionControl =
 export type IdeAction = IdeActionCommon & IdeActionControl
 
 export type IdeActionDivider = { type: 'divider' }
-/**
- * A search field in an editor's action bar (e.g. "Find a setting"). It is a
- * toolbar control only: menus and the command palette skip it.
- */
-export type IdeActionSearch = {
-  type: 'search'
-  id: string
-  label: string
-  placeholder?: string
-  value: ActionValue<string>
-  onInput: (value: string) => void
-  /** Escape or Enter inside the field. */
-  onKeydown?: (event: KeyboardEvent) => void
-}
-export type IdeActionEntry = IdeAction | IdeActionDivider | IdeActionSearch
+export type IdeActionEntry = IdeAction | IdeActionDivider
 
 export type IdeActionGroup = {
   id: string
@@ -539,7 +525,6 @@ function menuEntriesForGroups(
     const entries: MenuEntry[] = []
     for (const entry of groupEntries(group)) {
       if ('type' in entry) {
-        if (entry.type === 'search') continue
         if (entries.length > 0 && entries[entries.length - 1]?.type !== 'separator')
           entries.push({ type: 'separator' })
         continue
@@ -627,8 +612,12 @@ export function eventMatchesKeybind(
 
 const titleOrder = new Intl.Collator()
 
-function byTitle(left: IdeAction, right: IdeAction): number {
-  return titleOrder.compare(resolveActionValue(left.title, ''), resolveActionValue(right.title, ''))
+/** Resolves each title once, not once per comparison. */
+function sortedByTitle(actions: readonly IdeAction[]): IdeAction[] {
+  return actions
+    .map(action => ({ action, title: resolveActionValue(action.title, '') }))
+    .sort((left, right) => titleOrder.compare(left.title, right.title))
+    .map(entry => entry.action)
 }
 
 /** The commands of every source's actions, walked once per change of those actions. */
@@ -741,7 +730,7 @@ export function createActionRegistry() {
       seen.add(action.id)
       commands.push(action)
     })
-    return commands.sort(byTitle)
+    return sortedByTitle(commands)
   }
 
   function enabled(ctx: ActionContext): IdeAction[] {
@@ -779,7 +768,9 @@ export function createActionRegistry() {
 
   function match(query: string, ctx: ActionContext): ActionMatch[] {
     const q = query.trim().toLowerCase()
-    return enabled(ctx)
+    const actions = enabled(ctx)
+    if (!q) return actions.map(action => ({ action, score: 2 }))
+    return actions
       .filter(action =>
         [
           resolveActionValue(action.title, ''),
@@ -795,13 +786,7 @@ export function createActionRegistry() {
         action,
         score: resolveActionValue(action.title, '').toLowerCase().startsWith(q) ? 2 : 0
       }))
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          resolveActionValue(a.action.title, '').localeCompare(
-            resolveActionValue(b.action.title, '')
-          )
-      )
+      .sort((a, b) => b.score - a.score)
   }
 
   async function run(id: string, ctx: ActionContext): Promise<boolean> {
@@ -826,7 +811,7 @@ export function createActionRegistry() {
       if (!current.byId.has(action.id) && !found.some(other => other.id === action.id))
         found.push(action)
     })
-    return found.length > 1 ? found.sort(byTitle) : found
+    return found.length > 1 ? sortedByTitle(found) : found
   }
 
   /** The available actions that `pressed` runs, or whose chord it begins, for the chord tracker. */

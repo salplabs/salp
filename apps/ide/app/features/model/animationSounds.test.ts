@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { makeFsb } from '~/workbench/audio/fsbTestFixtures'
 import { describe, expect, it, vi } from 'vitest'
-import type { AnimationDocument } from '@salpland/editor-model'
+import type { AnimationDocument } from '@salplabs/editor-model'
 import {
   collectSoundEffectNames,
   createAnimationSoundPlayer,
@@ -215,6 +215,30 @@ describe('animation sound asset resolution', () => {
       ).unresolved
     ).toEqual(['step'])
     expect(context.requestLightningFind).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'only the game itself has',
+      `__vanilla__/stable/1.26.0/${'a'.repeat(40)}/resource_pack/`,
+      undefined
+    ],
+    ['no file has', 'RP/', { kind: 'sound', name: 'mob.pig.say' }]
+  ])('tells a sound that %s from the other', async (_, pack, missing) => {
+    const context = project(
+      {
+        'RP/entity/hero.json': {
+          'minecraft:client_entity': { description: { sound_effects: { say: 'mob.pig.say' } } }
+        },
+        [`${pack}sounds/sound_definitions.json`]: {
+          sound_definitions: { 'mob.pig.say': { sounds: ['sounds/mob/pig/say1'] } }
+        }
+      },
+      []
+    )
+    const result = await resolveSoundEffects(context, ['say'], ['RP/entity/hero.json'])
+    expect(result.unresolved).toEqual(['say'])
+    expect(result.missing.get('say')).toEqual(missing)
   })
 
   it.each(['unreadable', 'missing alias', 'missing root', 'invalid root'])(

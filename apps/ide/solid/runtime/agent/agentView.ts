@@ -1,18 +1,10 @@
-import {
-  createContext,
-  createMemo,
-  createProjection,
-  mapArray,
-  setContext,
-  untrack
-} from '@solidjs/signals'
+import { createMemo, createProjection, mapArray, untrack } from '@solidjs/signals'
 
-import type { AgentDependencies } from '../serviceContracts'
-import type { AgentEffort, AgentProviderId } from '@salpland/agent-host/protocol'
+import type { AgentEffort, AgentProviderId } from '@salplabs/agent-host/protocol'
 import type { AgentThread } from '../../../app/workbench/agent/threads'
 import type { AgentController } from '../../../app/workbench/agent/useAgentSidebar'
 import type { AgentMessageView, AgentReview } from '../../agent/contracts'
-import { sameContents } from '../../../app/workbench/agent/agentState'
+import { sameContents } from '~/utils/publication'
 import { openSignInPage } from '../../../app/workbench/agent/client'
 import { defaultModel } from '../../../app/workbench/agent/models'
 import { NEW_THREAD_KEY } from '../../../app/workbench/agent/useAgentSidebar'
@@ -23,8 +15,6 @@ import { createTranscript, onFirstRead, projectReview, projectSettings } from '.
 
 const NONE: never[] = []
 type Settings = { provider: AgentProviderId; model: string; effort: AgentEffort }
-
-export const AgentViewKey = createContext<AgentView | null>(null, 'agent-view')
 
 const settingsOf = (agent: AgentController, of: () => Settings) =>
   onFirstRead(() => {
@@ -177,8 +167,7 @@ export type AgentThreadView = ReturnType<typeof createThreadView>
  * What the agent's threads show. Everything else is read from the session's one Agent controller,
  * `agent`, and done by it.
  */
-export function createAgentView(page: AgentDependencies, reportError: (cause: unknown) => void) {
-  const { agent } = page.shell
+export function createAgentView(agent: AgentController, reportError: (cause: unknown) => void) {
   const { state } = agent
   const preferences = usePreferenceValues()
   const reviews = createMemo(
@@ -198,9 +187,13 @@ export function createAgentView(page: AgentDependencies, reportError: (cause: un
     (): ReadonlyMap<string, AgentThreadView> =>
       new Map(threads().map(thread => [thread.id, thread]))
   )
-  const threadOf = (id: string | null | undefined): AgentThreadView | undefined =>
-    id ? byId().get(id) : undefined
-  const titleOf = (id: string): string | undefined => threadOf(id)?.title
+  // Declared, not assigned: stored threads get their views while this is still being made.
+  function threadOf(id: string | null | undefined): AgentThreadView | undefined {
+    return id ? byId().get(id) : undefined
+  }
+  function titleOf(id: string): string | undefined {
+    return threadOf(id)?.title
+  }
   const providers = () => state.hostStatus?.providers ?? NONE
 
   /** Runs something of the agent and reports when it fails, unless its project is gone by then. */
@@ -216,7 +209,7 @@ export function createAgentView(page: AgentDependencies, reportError: (cause: un
   const asks = (thread: string, kind: 'approval' | 'question', request: string) =>
     agent.snapshot().runs[thread]?.[kind]?.requestId === request
 
-  const view = {
+  return {
     agent,
     state,
     run,
@@ -315,7 +308,5 @@ export function createAgentView(page: AgentDependencies, reportError: (cause: un
       )
     }
   }
-  setContext(AgentViewKey, view)
-  return view
 }
 export type AgentView = ReturnType<typeof createAgentView>

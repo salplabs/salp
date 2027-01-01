@@ -80,10 +80,14 @@ fn embedded_dash_keeps_the_module_name_and_debug_information() {
             include_str!("../dash.js"),
         )
         .unwrap();
-        let bytes = module.write(WriteOptions::default()).unwrap();
-        assert_eq!(
-            bytes.as_slice(),
-            crate::program::DASH,
+        // The build ships line numbers for stack traces, not the source text.
+        let with_positions = WriteOptions {
+            strip_source: true,
+            ..WriteOptions::default()
+        };
+        let bytes = module.write(with_positions).unwrap();
+        assert!(
+            bytes == crate::program::DASH,
             "Dash must retain source positions"
         );
         let embedded = crate::program::load_dash(ctx).unwrap();

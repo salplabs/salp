@@ -1,0 +1,10 @@
+[package]
+name = "salp_zstd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Decodes zstd frames of known size straight into their output"
+
+[dev-dependencies]
+zstd.workspace = true

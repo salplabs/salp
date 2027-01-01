@@ -56,14 +56,17 @@ fn only_the_bundle_compiler_compiles_bundle_artifacts() {
         let krate = package["name"].as_str().unwrap();
         for dependency in package["dependencies"].as_array().unwrap() {
             let name = dependency["name"].as_str().unwrap();
-            if name == BUNDLE_COMPILER {
+            if name == BUNDLE_COMPILER && krate != BUNDLE_COMPILER_USER {
                 findings.push(format!("{krate} must not depend on {BUNDLE_COMPILER}"));
             }
             for (owner, feature) in BUNDLE_COMPILE_FEATURES {
                 let enables = dependency["features"]
                     .as_array()
                     .is_some_and(|features| features.iter().any(|item| item == feature));
-                if name == *owner && enables && krate != BUNDLE_COMPILER {
+                // Only a crate's own tests see its dev-dependencies' features.
+                let shipped = dependency["kind"] != "dev";
+                let may_compile = [BUNDLE_COMPILER, FEATURE_ANCHOR].contains(&krate);
+                if name == *owner && enables && shipped && !may_compile {
                     findings.push(format!("{krate} must not enable {owner}/{feature}"));
                 }
             }
@@ -103,6 +106,7 @@ fn crate_sources_respect_owner_and_shell_boundaries() {
         .collect();
     let decode = |name: &str| Regex::new(&format!(r"\b{name}\s*::")).unwrap();
     let wire_query = Regex::new(r"\bLanguageQuery(?:Result)?\b").unwrap();
+    let foreign = Regex::new(r#"\bextern\s+""#).unwrap();
     let mut files = Vec::new();
     rust_files(&crates, &mut files);
     let mut findings = Vec::new();
@@ -144,6 +148,9 @@ fn crate_sources_respect_owner_and_shell_boundaries() {
                     findings.push(format!(
                         "{shown}:{number}: service wire query routing belongs in salp_service"
                     ));
+                }
+                if folder == "analysis" && foreign.is_match(line) {
+                    findings.push(format!("{shown}:{number}: system calls belong to a host"));
                 }
                 for (owner, pattern) in &owners {
                     if pattern.is_match(line) {
@@ -225,12 +232,8 @@ fn bedrock_resources_stay_external_to_rust_compilation() {
         let in_bedrock = shown.starts_with("crates/bedrock/");
         for capture in include.captures_iter(&fs::read_to_string(&path).unwrap()) {
             let target = &capture[1];
-            // The latest versions count without any data (see minecraft_versions.rs).
-            if target.ends_with("/bedrock_data/minecraftVersions.json") {
-                continue;
-            }
             if in_bedrock
-                || target.contains("bedrock_data")
+                || target.contains("packages/data/")
                 || (target.contains("OUT_DIR") && target.contains("bedrock"))
             {
                 findings.push(format!("{shown}: embeds {target}"));

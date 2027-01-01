@@ -7,12 +7,26 @@ license.workspace = true
 description = "Compiles the Bedrock bundle every host loads"
 publish = false
 
+[features]
+default = ["package"]
+# Write packed bundles with the `package_bedrock_data` binary. Without it, a
+# compile leaves the bundle unpacked, which is all `salp data` needs.
+package = ["dep:zstd"]
+
+[[bin]]
+name = "package_bedrock_data"
+required-features = ["package"]
+
 [dependencies]
 salp_bedrock = { workspace = true, features = ["compile"] }
 salp_bedrock_catalog = { workspace = true, features = ["compile"] }
 salp_bedrock_data.workspace = true
+salp_host.workspace = true
 salp_json.workspace = true
-zstd.workspace = true
+salp_mcfunction.workspace = true
+salp_protocol.workspace = true
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3.27.0"

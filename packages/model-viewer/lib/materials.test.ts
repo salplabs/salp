@@ -4,22 +4,20 @@ import { MaterialCatalog, NAMED_MATERIALS, type MaterialFacts } from './material
 const material = (name: string, facts: Partial<MaterialFacts> = {}): MaterialFacts => ({
   name,
   unknownParent: null,
-  defines: [],
-  states: [],
-  blendDst: 'OneMinusSrcAlpha',
+  looks: [],
   ...facts
 })
 
 describe('material catalog', () => {
-  it('reads how a resolved material draws from its defines, states and blending', () => {
+  it('reads how a resolved material draws from its looks', () => {
     const catalog = new MaterialCatalog([
       material('plain'),
-      material('cut', { defines: ['ALPHA_TEST', 'USE_EMISSIVE'], states: ['DisableCulling'] }),
-      material('glass', { states: ['Blending'], defines: ['ALPHA_TEST'] }),
-      material('glow', { states: ['Blending'], blendDst: 'One' }),
-      // Without the Blending state the factors do nothing.
-      material('unblended', { blendDst: 'One' }),
-      material('masked', { defines: ['MASKED_MULTITEXTURE', 'USE_COLOR_MASK', 'GLINT'] })
+      material('cut', { looks: ['cutout', 'glows', 'doubleSided'] }),
+      material('glass', { looks: ['cutout', 'blended'] }),
+      material('glow', { looks: ['blended', 'additive'] }),
+      // Without blending, how it blends does nothing.
+      material('unblended', { looks: ['additive'] }),
+      material('masked', { looks: ['layered', 'colorMask', 'glint'] })
     ])
     expect(catalog.traits('plain')).toEqual({
       blend: 'opaque',
@@ -48,7 +46,7 @@ describe('material catalog', () => {
     expect(NAMED_MATERIALS.traits('Armor_Leather').colorMask).toBe(true)
     // Only the parent is unknown: its guess, and what the material adds.
     const catalog = new MaterialCatalog([
-      material('mine', { unknownParent: 'new_alphablend', defines: ['USE_EMISSIVE'] })
+      material('mine', { unknownParent: 'new_alphablend', looks: ['glows'] })
     ])
     expect(catalog.traits('mine')).toMatchObject({ blend: 'blend', emissive: true })
   })

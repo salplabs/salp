@@ -45,7 +45,7 @@ pub struct ModuleNode {
     /// Its source path is synthetic and never a project file.
     pub finalized_by: Option<Arc<str>>,
     /// Resolved dependency paths (edges this module imports). Change them
-    /// through [`ModuleGraph::set_imports`] so the reverse index follows.
+    /// through `set_imports_at` so the reverse index follows.
     pub imports: BTreeSet<PathKey>,
 }
 
@@ -54,8 +54,10 @@ impl ModuleNode {
     /// shared contents, or equal bytes after a reload.
     pub(crate) fn same_source(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.contents, &other.contents)
-            || self.contents.source_content.transformed_bytes()
-                == other.contents.source_content.transformed_bytes()
+            || self
+                .contents
+                .source_content
+                .same_content(&other.contents.source_content)
     }
 }
 
@@ -91,6 +93,11 @@ impl ModuleNode {
 
     /// Reset transform output to the loader snapshot.
     pub(crate) fn reset_content_from_source(&mut self) {
+        // A fresh load may still hold the parse it made for the transform.
+        let held = &self.contents;
+        if held.content.shares_content_with(&held.source_content) {
+            return;
+        }
         let contents = Arc::make_mut(&mut self.contents);
         contents.content = contents.source_content.clone();
     }
@@ -115,12 +122,15 @@ impl ModuleNode {
         transformers: Vec<AppliedTransformer>,
         passthrough: bool,
     ) -> Self {
+        // Whoever reads `content` next, a transform or the encoder, replaces it
+        // and drops the parse.
+        let source_content = content.closed();
         Self {
             source_path,
             output_path,
             loader,
             contents: Arc::new(ModuleContents {
-                source_content: content.clone(),
+                source_content,
                 content,
             }),
             transformers,
@@ -168,6 +178,9 @@ pub struct ModuleGraph {
     /// Ids that lost a node or an edge since the last [`Self::reclaim`] and
     /// may no longer be referenced.
     vacated: Vec<FileId>,
+    /// Modules rebuilt since the last [`Self::take_changed_outputs`]; `None`
+    /// before the first, when all count as changed.
+    rebuilt: Option<BTreeSet<FileId>>,
 }
 
 /// Sources paired with `target` in a reverse index.
@@ -318,6 +331,19 @@ impl ModuleGraph {
         self.nodes.get_mut(id.index())?.as_mut()
     }
 
+    /// Drop the parses of modules that were written: their text stays. The
+    /// content is the same, so a rollback has nothing to restore.
+    pub(crate) fn close_documents(&mut self, ids: impl IntoIterator<Item = FileId>) {
+        for id in ids {
+            let node = self.nodes.get_mut(id.index()).and_then(Option::as_mut);
+            if let Some(node) =
+                node.filter(|node| matches!(node.content, ModuleContent::Document { .. }))
+            {
+                node.content = node.content.closed();
+            }
+        }
+    }
+
     pub(crate) fn live_ids(&self) -> impl Iterator<Item = FileId> + '_ {
         self.paths
             .ids()
@@ -386,7 +412,10 @@ impl ModuleGraph {
     }
 
     pub(crate) fn finish_rebuild(&mut self, rollback: bool) {
-        if let Some(journal) = self.journal.take().filter(|_| rollback) {
+        let Some(journal) = self.journal.take() else {
+            return;
+        };
+        if rollback {
             for (id, prior) in journal {
                 match prior {
                     Some(node) => {
@@ -399,7 +428,24 @@ impl ModuleGraph {
                     }
                 }
             }
+        } else if let Some(rebuilt) = &mut self.rebuilt {
+            rebuilt.extend(journal.into_keys());
         }
+    }
+
+    /// The modules rebuilt since the last call and all that read them, whether
+    /// they still exist or not. `None` when that is every module.
+    pub(crate) fn take_changed_outputs(&mut self) -> Option<BTreeSet<FileId>> {
+        let mut changed = self.rebuilt.replace(BTreeSet::new())?;
+        let mut pending = changed.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            let readers = self
+                .importers_of(id)
+                .chain(self.referencers_of(id))
+                .chain(self.children_of(id));
+            pending.extend(readers.filter(|&reader| changed.insert(reader)));
+        }
+        Some(changed)
     }
 
     /// Journal the first value of `id` in a retained rebuild. A path that was
@@ -412,7 +458,8 @@ impl ModuleGraph {
         }
     }
 
-    pub fn reference_modules(&self, target: &Utf8Path) -> BTreeSet<PathKey> {
+    #[cfg(test)]
+    fn reference_modules(&self, target: &Utf8Path) -> BTreeSet<PathKey> {
         self.paths
             .get(target.as_str())
             .into_iter()
@@ -422,7 +469,7 @@ impl ModuleGraph {
     }
 
     /// Modules that import `path`.
-    pub fn imported_by(&self, path: &Utf8Path) -> impl Iterator<Item = PathKey> + '_ {
+    pub(crate) fn imported_by(&self, path: &Utf8Path) -> impl Iterator<Item = PathKey> + '_ {
         self.paths
             .get(path.as_str())
             .into_iter()
@@ -431,7 +478,10 @@ impl ModuleGraph {
     }
 
     /// Modules whose `generated_by` points at `generator`.
-    pub fn generated_children(&self, generator: &Utf8Path) -> impl Iterator<Item = PathKey> + '_ {
+    pub(crate) fn generated_children(
+        &self,
+        generator: &Utf8Path,
+    ) -> impl Iterator<Item = PathKey> + '_ {
         self.paths
             .get(generator.as_str())
             .into_iter()
@@ -484,13 +534,6 @@ impl ModuleGraph {
         self.node_at_mut(id)
     }
 
-    /// Replace the imports of the module at `path` and its reverse edges.
-    pub fn set_imports(&mut self, path: &Utf8Path, imports: BTreeSet<PathKey>) {
-        if let Some(id) = self.id(path) {
-            self.set_imports_at(id, imports);
-        }
-    }
-
     pub(crate) fn set_imports_at(&mut self, id: FileId, imports: BTreeSet<PathKey>) {
         self.clear_import_refs_at(id);
         let targets = imports
@@ -503,18 +546,8 @@ impl ModuleGraph {
         self.index_imports(id, targets);
     }
 
-    /// Drop import reverse edges for `path` before its dependency set is recomputed.
-    /// Returns the import targets whose reverse edges were cleared so callers can
-    /// track dependency-only cleanup candidates without scanning the full graph.
-    pub fn clear_import_refs(&mut self, path: &Utf8Path) -> BTreeSet<PathKey> {
-        let Some(id) = self.id(path) else {
-            return BTreeSet::new();
-        };
-        let cleared = self.clear_import_refs_at(id);
-        cleared.into_iter().map(|id| self.paths.key(id)).collect()
-    }
-
-    /// [`Self::clear_import_refs`] by id, returning the cleared targets.
+    /// Drop the reverse edges of `id` before its imports are recomputed. Returns
+    /// their targets, which may now have no importer left.
     pub(crate) fn clear_import_refs_at(&mut self, id: FileId) -> Vec<FileId> {
         self.record_at(id);
         let cleared = self
@@ -530,29 +563,15 @@ impl ModuleGraph {
     }
 
     /// Resolve relative dependency args onto each module's `imports` set.
-    pub fn collect_dependencies(&mut self) {
+    pub(crate) fn collect_dependencies(&mut self) {
         let ids = self.live_ids().collect::<Vec<_>>();
         for id in ids {
             self.collect_dependencies_of(id);
         }
     }
 
-    /// Recompute imports only for the supplied nodes. Retained development
-    /// sessions use this after additions, removals, and replacements so
-    /// unrelated graph nodes keep their existing dependency sets.
-    pub fn collect_dependencies_for<I>(&mut self, paths: I)
-    where
-        I: IntoIterator,
-        I::Item: AsRef<Utf8Path>,
-    {
-        for path in paths {
-            if let Some(id) = self.id(path.as_ref()) {
-                self.collect_dependencies_of(id);
-            }
-        }
-    }
-
-    /// [`Self::collect_dependencies_for`] by id; ids without a module are skipped.
+    /// Recompute the imports of these modules only, so the others keep theirs
+    /// in a rebuild. Ids without a module are skipped.
     pub(crate) fn collect_dependencies_at(&mut self, ids: impl IntoIterator<Item = FileId>) {
         for id in ids {
             if self.node(id).is_some() {
@@ -868,7 +887,7 @@ mod tests {
         graph.insert(original);
         graph.collect_dependencies();
         graph.begin_rebuild();
-        graph.clear_import_refs(Utf8Path::new("consumer.json"));
+        graph.clear_import_refs_at(graph.id(Utf8Path::new("consumer.json")).unwrap());
         graph
             .get_mut(Utf8Path::new("consumer.json"))
             .unwrap()
@@ -1077,7 +1096,8 @@ mod tests {
             false,
         ));
 
-        graph.collect_dependencies_for(["leaf.json"]);
+        let leaf = graph.id(Utf8Path::new("leaf.json")).unwrap();
+        graph.collect_dependencies_at([leaf]);
         assert_eq!(
             graph
                 .imported_by(Utf8Path::new("base.json"))
@@ -1087,13 +1107,8 @@ mod tests {
                 .collect::<BTreeSet<_>>()
         );
         assert_eq!(graph.imported_by(Utf8Path::new("base.json")).count(), 1);
-        let cleared = graph.clear_import_refs(Utf8Path::new("leaf.json"));
-        assert_eq!(
-            cleared,
-            BTreeSet::from([PathKey::from("base.json")])
-                .into_iter()
-                .collect::<BTreeSet<_>>()
-        );
+        let cleared = graph.clear_import_refs_at(leaf);
+        assert_eq!(cleared, [graph.id(Utf8Path::new("base.json")).unwrap()]);
         assert!(graph
             .imported_by(Utf8Path::new("base.json"))
             .next()
@@ -1176,8 +1191,8 @@ mod tests {
                 false,
             ));
         }
-        g.set_imports(
-            Utf8Path::new("leaf.json"),
+        g.set_imports_at(
+            g.id(Utf8Path::new("leaf.json")).unwrap(),
             BTreeSet::from(["base.json".into()]),
         );
         // A huge unrelated component must not appear when scheduling a leaf.
@@ -1283,9 +1298,15 @@ mod tests {
         assert!(snapshot.imports.is_empty());
         assert!(!snapshot.omitted);
 
+        // Nor does resetting content no transform replaced.
         node.reset_content_from_source();
+        assert!(ModuleNode::contents_ptr_eq(&node, &snapshot));
+
+        node.content = ModuleContent::json(serde_json::json!(1));
         assert!(!ModuleNode::contents_ptr_eq(&node, &snapshot));
         assert_eq!(snapshot.content.to_json(), Some(Value::Null));
+        node.reset_content_from_source();
+        assert_eq!(node.content.to_json(), Some(Value::Null));
     }
 
     #[test]

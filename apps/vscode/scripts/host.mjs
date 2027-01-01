@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { runTests, downloadAndUnzipVSCode } from '@vscode/test-electron'
 import { host, inspect } from './artifact.mjs'
-import minecraft from '../../../crates/bedrock/bedrock_data/minecraftVersions.json' with { type: 'json' }
+import minecraft from '@salplabs/data/bedrock/minecraftVersions.json' with { type: 'json' }
 
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1')

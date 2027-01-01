@@ -1,5 +1,7 @@
 //! The authored schema documents, which only the bundle compiler (and tests
 //! checking it) read: hosts load the compiled IR instead.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::{
     namespaces,
@@ -27,11 +29,13 @@ struct Authored {
 /// expansion and with each reference's `check`: the compiler's process data
 /// holds the checkout's sources; test processes, whose installed bundle holds
 /// only the IR, read the checkout.
+#[inline]
 pub(crate) fn json_sources() -> &'static Documents {
     try_json_sources().unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// [`json_sources`], or what is wrong with the authored documents.
+#[inline]
 pub(crate) fn try_json_sources() -> Result<&'static Documents, String> {
     static SOURCES: OnceLock<Result<Documents, String>> = OnceLock::new();
     SOURCES
@@ -40,18 +44,14 @@ pub(crate) fn try_json_sources() -> Result<&'static Documents, String> {
         .map_err(Clone::clone)
 }
 
+#[inline]
 fn authored() -> Result<Authored, String> {
     let data =
         salp_bedrock_data::BedrockDataHandle::current().map_err(|error| error.to_string())?;
     let files: Documents = data
-        .files("schema/")
+        .folder_files("schema/")
         .map_err(|error| error.to_string())?
         .into_iter()
-        .filter(|file| {
-            file.path()
-                .extension()
-                .is_some_and(|extension| extension == "json")
-        })
         .map(|file| {
             (
                 file.path().to_string_lossy().into_owned(),
@@ -68,7 +68,8 @@ fn authored() -> Result<Authored, String> {
             names: ReferenceKinds::parse(&names)?,
         });
     }
-    let source = salp_bedrock_data::checkout::source_directory();
+    let source =
+        salp_bedrock_data::checkout::source_directory().map_err(|error| error.to_string())?;
     let sources = salp_bedrock_data::checkout::read_sources(&source)
         .map_err(|error| format!("{}: {error}", source.display()))?;
     let names = sources
@@ -77,13 +78,11 @@ fn authored() -> Result<Authored, String> {
     let names = ReferenceKinds::parse(&String::from_utf8_lossy(names))?;
     let documents = sources
         .into_iter()
-        .filter_map(|(path, bytes)| {
-            let key = path.strip_prefix("schema/")?.to_owned();
-            key.ends_with(".json").then(|| {
-                // As the bundle compiler minifies them.
-                let text = String::from_utf8_lossy(&bytes);
-                (key, Arc::from(salp_json::minify_json(&text).into_bytes()))
-            })
+        .filter(|(path, _)| salp_bedrock_data::in_folder(path, "schema/"))
+        .map(|(path, bytes)| {
+            // As the bundle compiler minifies them.
+            let text = String::from_utf8_lossy(&bytes);
+            (path, Arc::from(salp_json::minify_json(&text).into_bytes()))
         })
         .collect();
     Ok(Authored { documents, names })
@@ -110,11 +109,12 @@ pub(crate) fn check_collected_names(collects: impl Fn(&str, &str) -> bool) -> Re
 }
 
 /// A document's text as a value.
+#[inline]
 pub(crate) fn parse(key: &str, source: &[u8]) -> Result<Value, BedrockSchemaError> {
     let source = std::str::from_utf8(source)
-        .map_err(|error| BedrockSchemaError::Data(format!("schema/{key}: {error}")))?;
+        .map_err(|error| BedrockSchemaError::Data(format!("{key}: {error}")))?;
     Ok(salp_json::JsonDocument::parse_strict(source, None)
-        .map_err(|error| BedrockSchemaError::Data(format!("schema/{key}: {error}")))?
+        .map_err(|error| BedrockSchemaError::Data(format!("{key}: {error}")))?
         .root_value()
         .unwrap_or(Value::Null))
 }
@@ -122,13 +122,14 @@ pub(crate) fn parse(key: &str, source: &[u8]) -> Result<Value, BedrockSchemaErro
 /// Every document as the IR stores it, the changed ones written back as JSON
 /// text: `x-salp-namespace` expanded, which reads the documents as authored,
 /// and each reference's `check` set from the table.
+#[inline]
 fn expand(authored: &Authored) -> Result<Documents, BedrockSchemaError> {
     let Authored { documents, names } = authored;
     let mut expanded = documents.clone();
     let mut references = Resolver::new(names);
     for (key, source) in documents {
         let text = std::str::from_utf8(source)
-            .map_err(|error| BedrockSchemaError::Data(format!("schema/{key}: {error}")))?;
+            .map_err(|error| BedrockSchemaError::Data(format!("{key}: {error}")))?;
         let namespaces = namespaces::mentions_namespaces(text);
         let refers = Resolver::mentions(text);
         if !namespaces && !refers {
@@ -147,7 +148,7 @@ fn expand(authored: &Authored) -> Result<Documents, BedrockSchemaError> {
             references.resolve(&mut value, key);
         }
         let json = serde_json::to_string(&value)
-            .map_err(|error| BedrockSchemaError::Data(format!("schema/{key}: {error}")))?;
+            .map_err(|error| BedrockSchemaError::Data(format!("{key}: {error}")))?;
         expanded.insert(key.clone(), Arc::from(json.into_bytes()));
     }
     references.finish().map_err(BedrockSchemaError::Data)?;
@@ -156,6 +157,7 @@ fn expand(authored: &Authored) -> Result<Documents, BedrockSchemaError> {
 
 /// Objects projection rewrites in a context: those using a keyword that
 /// reads one.
+#[inline]
 fn dynamic(object: &Map<String, Value>) -> bool {
     CONTEXT_KEYWORDS.iter().any(|keyword| {
         crate::schema_keywords::reads_context(object, std::str::from_utf8(keyword).expect("ASCII"))
@@ -168,6 +170,7 @@ fn dynamic(object: &Map<String, Value>) -> bool {
 /// wherever it is shared; absolute, a reference node identifies its target.
 /// Only schema positions are rewritten, as the IR builder reads them: data
 /// such as `default` or snippet bodies keeps any `$ref` key it holds.
+#[inline]
 pub(crate) fn absolute_references(key: &str, schema: &mut Value) {
     use crate::schema_ir::{SCHEMA_KEYWORDS, SCHEMA_MAPS};
     match schema {
@@ -203,6 +206,7 @@ pub(crate) fn absolute_references(key: &str, schema: &mut Value) {
 }
 
 /// Every document key a `$ref` in `value` names.
+#[inline]
 fn references(key: &str, value: &Value, out: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
@@ -227,6 +231,7 @@ fn references(key: &str, value: &Value, out: &mut Vec<String>) {
 /// are the file definitions' `(id, schema document)`. Every document is
 /// projected in both modes first, so an unknown keyword fails the build
 /// rather than the first file that reaches it.
+#[inline]
 pub(crate) fn compile_ir(entries: &[(String, String)]) -> Result<Vec<(String, Vec<u8>)>, String> {
     // Validation forms list the bundled format versions; without them every
     // version range would project to `not: {}` and ship that way.
@@ -239,7 +244,7 @@ pub(crate) fn compile_ir(entries: &[(String, String)]) -> Result<Vec<(String, Ve
     for (key, source) in sources {
         let mut value = parse(key, source).map_err(|error| error.to_string())?;
         crate::schema_keywords::compose_requirements(&mut value)
-            .map_err(|error| format!("schema/{key}: {error}"))?;
+            .map_err(|error| format!("{key}: {error}"))?;
         absolute_references(key, &mut value);
         for validation in [false, true] {
             let mut projected = value.clone();
@@ -248,11 +253,11 @@ pub(crate) fn compile_ir(entries: &[(String, String)]) -> Result<Vec<(String, Ve
                 &crate::BedrockSchemaContext::default(),
                 validation,
             )
-            .map_err(|error| format!("schema/{key}: {error}"))?;
+            .map_err(|error| format!("{key}: {error}"))?;
         }
         let mut validation = value.clone();
         crate::schema_keywords::project_validation_static(&mut validation)
-            .map_err(|error| format!("schema/{key}: {error}"))?;
+            .map_err(|error| format!("{key}: {error}"))?;
         // Compiled even when unchanged: it marks fewer objects dynamic.
         values.push((key.as_str(), value, Some(validation)));
     }
@@ -276,18 +281,18 @@ pub(crate) fn compile_ir(entries: &[(String, String)]) -> Result<Vec<(String, Ve
     })
 }
 
-/// What `cargo bedrock-data` records about the bundled documents, read
-/// after expansion: an expanded document no longer follows the `$ref`s it
-/// consumed.
-pub(crate) fn compile_inventory() -> crate::compiled::SchemaInventory {
-    crate::compiled::SchemaInventory {
-        reach: super::schema_reach::SchemaReach::build(
-            json_sources()
-                .iter()
-                .map(|(key, bytes)| (key.as_str(), &bytes[..])),
+/// Which of the bundled documents reach which, read after expansion: an
+/// expanded document no longer follows the `$ref`s it consumed.
+#[inline]
+pub(super) fn reach() -> &'static super::schema_reach::SchemaReach {
+    static REACH: OnceLock<super::schema_reach::SchemaReach> = OnceLock::new();
+    REACH.get_or_init(|| {
+        let sources = json_sources().iter();
+        super::schema_reach::SchemaReach::build(
+            sources.map(|(key, bytes)| (key.as_str(), &bytes[..])),
             std::iter::empty(),
-        ),
-    }
+        )
+    })
 }
 
 #[test]

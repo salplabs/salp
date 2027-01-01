@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton, classes } from '@salpland/ui'
+import { Badge, ContextMenu, Divider, Icon, Tooltip, ToolbarButton, classes } from '@salplabs/ui'
 import type { WorkbenchHost, WorkbenchNavigationItem, WorkbenchState } from '../runtime/host'
 import { shellStyles as s } from './shell.styles'
 

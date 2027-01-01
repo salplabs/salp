@@ -1,5 +1,5 @@
 import { createSignal, createMemo, createStore, createEffect } from 'solid-js'
-import { createMcstructure } from '@salpland/ide-runtime/browser'
+import { createMcstructure } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_BLOCK_VERSION } from '../../../../app/utils/blockVersion'
 import type { EditorPanelLayoutModel } from '../../../../app/workbench/panels/createEditorPanelLayout'
 import type { StructureResource } from '../../../../app/features/structure/structureResource'

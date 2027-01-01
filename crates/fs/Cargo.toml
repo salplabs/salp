@@ -13,6 +13,7 @@ wasm = []
 test-support = []
 
 [dependencies]
+salp_revision.workspace = true
 salp_protocol = { workspace = true }
 camino = { workspace = true }
 thiserror = { workspace = true }

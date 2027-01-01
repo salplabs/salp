@@ -12,7 +12,7 @@ import type {
   VanillaStatus,
   VanillaVersion,
   VanillaDownloadProgress
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 export type {
   MinecraftEdition,
   StorageArea,
@@ -24,7 +24,7 @@ export type {
   VanillaStatus,
   VanillaVersion,
   VanillaDownloadProgress
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 type VanillaServiceRequest = Extract<Request, { domain: 'vanilla' | 'language' | 'storage' }>
 
@@ -66,34 +66,21 @@ export const vanillaQueries: LanguageQueryConnection = {
     ).result
 }
 
-/** How long a resolved newest revision is reused before asking the host again. */
-const LATEST_TTL_MS = 10 * 60 * 1000
-const catalogs = new Map<string, { expires: number; catalog: Promise<VanillaCatalog> }>()
-const installedCatalogs = new Map<string, Promise<VanillaCatalog>>()
-
 /**
  * Every pack file of one immutable `Mojang/bedrock-samples` revision. Paths are
  * canonical `behavior_pack/…` or `resource_pack/…`; one full release ZIP is
  * installed explicitly before content is read locally. This request never downloads.
  */
-export function requestVanillaCatalog(
-  options: VanillaCatalogOptions = {}
-): Promise<VanillaCatalog> {
-  const edition = options.edition ?? 'stable'
-  const version = options.version?.trim() || null
-  const key = `${edition}:${version ?? 'latest'}`
-  const cached = catalogs.get(key)
-  if (cached && cached.expires > Date.now()) return cached.catalog
-  const catalog = vanillaService({
-    domain: 'vanilla',
-    request: { type: 'catalog', edition, version }
-  }).then(servicePayload)
-  const entry = { expires: version ? Infinity : Date.now() + LATEST_TTL_MS, catalog }
-  catalog.catch(() => {
-    if (catalogs.get(key) === entry) catalogs.delete(key)
-  })
-  catalogs.set(key, entry)
-  return catalog
+export async function requestVanillaCatalog({
+  edition = 'stable',
+  version
+}: VanillaCatalogOptions = {}): Promise<VanillaCatalog> {
+  return servicePayload(
+    await vanillaService({
+      domain: 'vanilla',
+      request: { type: 'catalog', edition, version: version?.trim() || null }
+    })
+  )
 }
 
 /** The bases of a duplicable file type in a release, named from its language file. */
@@ -115,20 +102,13 @@ export async function requestVanillaFile(
     .bytes
 }
 
-export function requestInstalledVanillaCatalog(version: VanillaVersion): Promise<VanillaCatalog> {
-  const key = `${version.edition}:${version.version}:${version.revision}`
-  const existing = installedCatalogs.get(key)
-  if (existing) return existing
-  const catalog = vanillaService({
-    domain: 'vanilla',
-    request: { type: 'installedCatalog', ...version }
-  }).then(servicePayload)
-  installedCatalogs.set(key, catalog)
-  if (installedCatalogs.size > 4) installedCatalogs.delete(installedCatalogs.keys().next().value!)
-  catalog.catch(() => {
-    if (installedCatalogs.get(key) === catalog) installedCatalogs.delete(key)
-  })
-  return catalog
+/** The files of one release, while it is installed. */
+export async function requestInstalledVanillaCatalog(
+  version: VanillaVersion
+): Promise<VanillaCatalog> {
+  return servicePayload(
+    await vanillaService({ domain: 'vanilla', request: { type: 'installedCatalog', ...version } })
+  )
 }
 
 /**
@@ -141,7 +121,7 @@ export async function requestVanillaInstallArchive(
   contents: Uint8Array,
   onProgress?: (progress: VanillaDownloadProgress) => void
 ): Promise<VanillaCatalog> {
-  const catalog = servicePayload(
+  return servicePayload(
     await installing(
       null,
       () =>
@@ -152,9 +132,6 @@ export async function requestVanillaInstallArchive(
       onProgress
     )
   )
-  catalogs.clear()
-  installedCatalogs.clear()
-  return catalog
 }
 
 /**
@@ -198,8 +175,6 @@ export async function removeStorage(id: string, rootPath?: string): Promise<void
   const database = browserDatabaseOf(id)
   if (database) return clearBrowserDatabase(database)
   await vanillaService({ domain: 'storage', request: { type: 'remove', id, rootPath } })
-  catalogs.clear()
-  installedCatalogs.clear()
 }
 
 /** Published full archives; metadata only, never installs a release. */
@@ -259,7 +234,5 @@ export async function downloadVanillaRelease(
     () => vanillaService({ domain: 'vanilla', request: { type: 'download', edition, version } }),
     onProgress
   )
-  catalogs.clear()
-  installedCatalogs.clear()
   return servicePayload(result)
 }

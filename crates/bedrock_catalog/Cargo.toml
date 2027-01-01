@@ -8,10 +8,11 @@ description = "Stateless Bedrock file catalog, schema validation and completion"
 
 [features]
 # Compile the schema artifacts `cargo bedrock-data` writes into the bundle.
-# Only the bundle compiler enables it; runtime builds only decode them.
+# The bundle compiler enables it; the web build only decodes them.
 compile = []
 
 [dependencies]
+salp_revision.workspace = true
 camino.workspace = true
 salp_editor_types.workspace = true
 salp_bedrock_data.workspace = true

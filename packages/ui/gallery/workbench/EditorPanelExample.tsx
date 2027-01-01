@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from 'solid-js'
-import { Button, Card, EditorPanelHost, Input, Switch, ToolbarRow } from '@salpland/ui'
+import { Button, Card, EditorPanelHost, Input, Switch, ToolbarRow } from '@salplabs/ui'
 import {
   clampEditorPanelSize,
   cloneEditorPanelLayoutState,
@@ -9,7 +9,7 @@ import {
   type EditorPanelCommands,
   type EditorPanelDescriptor,
   type EditorPanelLayoutState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 
 const descriptors: readonly EditorPanelDescriptor[] = [
   {

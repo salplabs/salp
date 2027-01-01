@@ -1,10 +1,11 @@
-import { NONE } from '@salpland/json-source/tape'
-import { EditorDocument, singleSelection } from '@salpland/pegea/document'
+import { NONE } from '@salplabs/json-source/tape'
+import { EditorDocument, singleSelection } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { FormDocument, type FormOptions } from './formDocument'
 import { emptyFormSchema, type FormSchema } from './formSchema'
 import type { FormIssue } from './formValidation'
 import { ABSENT, PROBLEM } from './rows'
+import { StringMatches } from './textSearch'
 
 const SOURCE = `{
   // The file format
@@ -34,8 +35,9 @@ function lines(form: FormDocument): string[] {
   return Array.from({ length: form.rows.count }, (_, row) => {
     const indent = ' '.repeat(form.rows.depth[row]!)
     const kind = form.rows.kind[row]
-    if (kind === PROBLEM) return `${indent}! ${form.problems[form.rows.detail[row]!]!.message}`
-    return `${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`
+    const wrong = form.problemsOf(row).map(problem => `! ${form.problems[problem]!.message}`)
+    if (kind === PROBLEM) return indent + wrong[0]
+    return [`${indent}${kind === ABSENT ? '+' : ''}${form.label(row)}`, ...wrong].join(' ')
   })
 }
 
@@ -201,7 +203,7 @@ describe('schemas', () => {
 
   it('keeps small lists of numbers in one row', () => {
     const { form: view } = form({ size: [1, 2, 3] })
-    const three = { minItems: 3, maxItems: 3 }
+    const three = { min_items: 3, max_items: 3 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: three } }))
     expect(lines(view)).toEqual(['Size'])
   })
@@ -210,7 +212,7 @@ describe('schemas', () => {
 describe('following an edit', () => {
   it('turns a list into numbers of one row, and back', () => {
     const { form: view, document } = form('{"size": [1, 2]}', { open: ['', '/size'] })
-    const pair = { minItems: 2, maxItems: 2 }
+    const pair = { min_items: 2, max_items: 2 }
     setModel(view, '', schema({ size: { types: ['array'], constraints: pair } }))
     expect(view.rows.count).toBe(1)
     const write = (from: number, to: number, insert: string) =>
@@ -258,7 +260,7 @@ describe('following an edit', () => {
 })
 
 describe('problems', () => {
-  it('lists them below the row, and counts those in closed groups', () => {
+  it('leaves them to the row of their value, and counts those in closed groups', () => {
     const { form: view } = form()
     const issue = (message: string) => [{ message, severity: 'error' as const }]
     const health = '/minecraft:entity/components/minecraft:health'
@@ -268,13 +270,7 @@ describe('problems', () => {
         [`${health}/min`, issue('Missing')]
       ])
     )
-    expect(lines(view).slice(6, 11)).toEqual([
-      '  Health',
-      '  ! Missing',
-      '   Value',
-      '   ! Too low',
-      '   Max'
-    ])
+    expect(lines(view).slice(6, 9)).toEqual(['  Health ! Missing', '   Value ! Too low', '   Max'])
     expect(view.problemsInside(view.tape.find('/minecraft:entity'))).toBe(2)
     expect(view.tape.pointer(view.nextProblem())).toBe(health)
   })
@@ -428,12 +424,29 @@ describe('edits', () => {
     expect(JSON.parse(text(document)).e).toEqual([[1, 2]])
   })
 
+  it('gives numbers that share a row what is wrong with each of them', () => {
+    const { form: view } = form({ size: [1, 20, 30], b: 2 }, { open: [''] })
+    setModel(view, '', schema({ size: { constraints: { min_items: 3, max_items: 3 } } }))
+    const issue = (message: string) => [{ message, severity: 'warning' as const }]
+    view.setIssues(
+      new Map([
+        ['/size/1', issue('A')],
+        ['/size/2', issue('B')],
+        ['/b', [{ message: 'C', severity: 'error' as const }, ...issue('D')]]
+      ])
+    )
+    expect(lines(view)).toEqual(['Size ! A ! B', 'B ! C ! D'])
+    expect([0, 1].map(row => view.severityOf(row))).toEqual(['warning', 'error'])
+    const visited = [1, 2, 3].map(() => view.reveal(view.nextProblem()))
+    expect(visited).toEqual([0, 1, 0])
+  })
+
   it('goes on from a problem of the whole file to the next one', () => {
     const { form: view } = form({ a: 1, b: 2 })
     const issue = (message: string) => [{ message, severity: 'error' as const }]
     view.setIssues(
       new Map([
-        ['', issue('A')],
+        ['', [...issue('A'), ...issue('A2')]],
         ['/b', issue('B')]
       ])
     )
@@ -443,6 +456,15 @@ describe('edits', () => {
     expect(view.active).toBe(row(view, '/b'))
     view.reveal(view.nextProblem())
     expect(view.active).toBe(0)
+  })
+
+  it('goes on from a problem of the whole file below a comment', () => {
+    const { form: view } = form('// note\n{"a": 1, "b": 2}', { comments: true })
+    view.setIssues(
+      new Map(['', '/b'].map(at => [at, [{ message: 'Wrong', severity: 'error' as const }]]))
+    )
+    const visited = [1, 2, 3].map(() => view.reveal(view.nextProblem()))
+    expect(visited).toEqual([1, row(view, '/b'), 1])
   })
 
   it('never gives an answer to a value that came after the question', () => {
@@ -512,7 +534,7 @@ function columns({ rows, tape }: FormDocument) {
     rows.depth[row],
     rows.parent[row],
     rows.detail[row],
-    rows.schema[row]
+    rows.shape[row]?.schema ?? null
   ])
 }
 
@@ -531,7 +553,7 @@ const PART = {
 }
 
 describe('any order of edits', () => {
-  const pair = { types: ['array' as const], constraints: { minItems: 2, maxItems: 2 } }
+  const pair = { types: ['array' as const], constraints: { min_items: 2, max_items: 2 } }
   const inner = schema({ value: pair, max: { required: true }, a: pair, key_1: { required: true } })
   const outer = schema({ family: pair, key_2: { required: true }, key_3: {} })
   const kinds = [inner, outer, null]
@@ -609,7 +631,7 @@ describe('any order of edits', () => {
       }
       const { active } = view
       const changed = columns(view)
-      view.refresh()
+      view.relist()
       expect(changed).toEqual(columns(view))
       expect(view.active).toBe(active)
       if (!hasSchemas) {
@@ -628,7 +650,7 @@ describe('any order of edits', () => {
       if (view.active !== NONE) expect(view.active).toBeLessThan(view.rows.count)
       let selected = 0
       for (let at = 0; at < view.tape.count; at++) {
-        const id = view.tape.node(at)
+        const id = view['tags'].of(at)
         if (id === NONE) continue
         expect(view['entries'][id]).toBe(at)
         if (view.isMarked(at)) selected++
@@ -706,8 +728,8 @@ describe('a second look', () => {
     it.setIssues(new Map([issue('/list/0'), issue('/list/1')]))
     it.moveTo(it.tape.find('/list/0'), 2)
     expect(it.problems.map(({ message }) => message)).toEqual(['/list/1', '/list/0'])
-    const problem = row(it, '/list/2') + 1
-    it.fix(problem, it.fixesOf(problem)[0]!)
+    const [problem] = it.problemsOf(row(it, '/list/2'))
+    it.fix(problem!, it.fixesOf(problem!)[0]!)
     expect(read(document).list).toEqual(['worse', 'good', 'other'])
     expect(it.problems).toHaveLength(1)
   })
@@ -719,4 +741,236 @@ describe('a second look', () => {
     expect(it.paste('Cow')).toBe(true)
     expect(read(document)).toEqual({ name: 'Cow' })
   })
+})
+
+describe('replacing literal text in authored strings', () => {
+  const all = (matches: StringMatches) =>
+    Array.from({ length: matches.count }, (_, index) => matches.at(index)!)
+
+  it('finds hidden values and edits only their tokens in one undo step', () => {
+    const source = String.raw`{
+  // Bee
+  "Bee": 12, "a/b": { "~": ["B\u0065e\nBee", /* Bee */ "Bee", true, null] },
+  "other": "\u0061", "Bees": "bee"
+}`
+    const { form: view, document } = form(source)
+    view.setOpen(view.tape.find('/a~1b'), false)
+    view.setQuery('other')
+    const matches = new StringMatches(view, 'Bee')
+    expect(matches.occurrences).toBe(3)
+    expect(all(matches)).toEqual([
+      { pointer: '/a~1b/~0/0', value: 'Bee\nBee' },
+      { pointer: '/a~1b/~0/1', value: 'Bee' }
+    ])
+    expect(document.text.toString()).toBe(source)
+    expect(matches.replace('$&"')).toBe(true)
+    const edited = source
+      .replace(String.raw`"B\u0065e\nBee"`, () => String.raw`"$&\"\n$&\""`)
+      .replace(`"Bee", true`, () => String.raw`"$&\"", true`)
+    expect(document.text.toString()).toBe(edited)
+    undo(document)
+    expect(document.text.toString()).toBe(source)
+    redo(document)
+    expect(document.text.toString()).toBe(edited)
+  })
+
+  it('can change just one repeated value and refuses once the file has changed', () => {
+    const { form: view, document } = form(['a\nb', 'a\nb'])
+    const matches = new StringMatches(view, 'a\n')
+    expect(matches.replace('', 1)).toBe(true)
+    expect(JSON.parse(document.text.toString())).toEqual(['a\nb', 'b'])
+    expect(matches.isStale).toBe(true)
+    expect(matches.at(0)).toBeUndefined()
+    expect(matches.replace('')).toBe(false)
+  })
+
+  it('does nothing for empty, absent or unchanged matches, broken files and readonly forms', () => {
+    const { form: view } = form({ Bee: 2, name: 'bee' })
+    for (const find of ['', 'Bee', '2', '": "', '"', '{']) {
+      const matches = new StringMatches(view, find)
+      expect(matches.count).toBe(0)
+      expect(matches.replace('Fox')).toBe(false)
+    }
+    const matches = new StringMatches(view, 'bee')
+    expect(matches.replace('bee')).toBe(false)
+    view.isReadonly = true
+    expect(matches.replace('Fox')).toBe(false)
+    expect(new StringMatches(view, 'bee').count).toBe(0)
+    expect(new StringMatches(form('["bee",').form, 'bee').replace('Fox')).toBe(false)
+  })
+
+  it('finds what reading every string finds, across the pieces of an edited text', () => {
+    const words = ['ab', 'a"b', 'a\\b', 'aab', '\n', 'é', '😀', 'b', '']
+    let seed = 7
+    const next = (count: number) => (seed = (seed * 16_807) % 2_147_483_647) % count
+    const word = () => Array.from({ length: next(5) }, () => words[next(words.length)]).join('')
+    const { form: view, document } = form(Array.from({ length: 300 }, word))
+    for (let edit = 0; edit < 200; edit++) {
+      const at = view.tape.start(1 + next(300)) + 1
+      document.edit({ changes: [{ from: at, to: at, insert: document.text.create('ab') }] })
+    }
+    for (const find of [...words.slice(0, -1), 'aba', 'bab', 'b"a', 'ab'.repeat(20)]) {
+      const strings = view.tape.value(0) as string[]
+      const found = strings.flatMap((value, index) =>
+        value.includes(find) ? [{ pointer: `/${index}`, value }] : []
+      )
+      const matches = new StringMatches(view, find)
+      expect(all(matches)).toEqual(found)
+      expect(matches.occurrences).toBe(
+        found.reduce((sum, { value }) => sum + value.split(find).length - 1, 0)
+      )
+      const before = document.text.toString()
+      for (const replacement of ['', 'x"\\\n', find + find]) {
+        expect(new StringMatches(view, find).replace(replacement)).toBe(found.length > 0)
+        if (!found.length) continue
+        const expected = strings.map(value => value.replaceAll(find, () => replacement))
+        expect(JSON.parse(document.text.toString())).toEqual(expected)
+        expect(view.tape.value(0)).toEqual(expected)
+        undo(document)
+        expect(document.text.toString()).toBe(before)
+      }
+    }
+  })
+
+  it('makes one change for a value where the text and escapes cross the pieces of a file', () => {
+    // A new text comes in pieces of this size.
+    const size = 32_768
+    for (const inner of ['abababa', String.raw`ab\u0061bab`, String.raw`abab\n`, 'éab😀ab'])
+      for (let shift = 0; shift <= inner.length; shift++) {
+        const source = `["${'-'.repeat(size - shift - 2)}${inner}", /* ab */ "ab", {"ab": "ba"}]`
+        const { form: view, document } = form(source)
+        const values = view.tape.value(0) as [string, string, object]
+        const matches = new StringMatches(view, 'ab')
+        expect(matches.count).toBe(2)
+        expect(matches.occurrences).toBe(values[0].split('ab').length)
+        let count = 0
+        document.subscribe(({ changes }) => (count = changes.length))
+        expect(matches.replace('é"')).toBe(true)
+        expect(count).toBe(2)
+        expect(view.tape.value(0)).toEqual([values[0].replaceAll('ab', 'é"'), 'é"', { ab: 'ba' }])
+        expect(document.text.toString()).toContain('/* ab */')
+        undo(document)
+        expect(document.text.toString()).toBe(source)
+      }
+  })
+})
+
+it('finds literal punctuation across split text pieces after an edit', () => {
+  const { document, form: view } = form({
+    first: 'a'.repeat(50000) + 'b'.repeat(50000),
+    other: 'axb'
+  })
+  const at = view.tape.start(1) + 50001
+  document.edit({ changes: [{ from: at, to: at, insert: document.text.create('.') }] })
+  view.setQuery('A.B')
+  expect(lines(view)).toEqual(['First'])
+  undo(document)
+  expect(lines(view)).toEqual([])
+})
+
+it('updates issue text in place and keeps missing and escaped paths attached to their owner', () => {
+  const { form: view } = form({ 'a/b': { '~': 1 }, c: { d: 1 } })
+  const update = (message: string) =>
+    view.setIssues(
+      new Map([
+        ['/a~1b/~0/missing', [{ message, severity: 'error' as const }]],
+        ['/c/d', [{ message: 'second', severity: 'error' as const }]]
+      ])
+    )
+  update('first')
+  update('changed')
+  expect(view.problemEntry(0)).toBe(view.tape.find('/a~1b/~0'))
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.includes('!'))
+  ).toEqual(['~ ! changed', 'D ! second'])
+  view.setOpen(view.tape.find('/a~1b'), false)
+  expect(
+    lines(view)
+      .map(line => line.trim())
+      .filter(line => line.includes('!'))
+  ).toEqual(['D ! second'])
+})
+
+it('lists numbers in one row again although something is wrong with them', () => {
+  const { document, form: view } = form('{"a":[1,2,true],"b":0}', { open: ['', '/a'] })
+  setModel(view, '', schema({ a: { constraints: { min_items: 3, max_items: 3 } } }))
+  view.setIssues(new Map([['/a', [{ message: 'odd', severity: 'error' as const }]]]))
+  const write = (from: string, to: string) => {
+    const at = document.text.toString().indexOf(from)
+    document.edit({
+      changes: [{ from: at, to: at + from.length, insert: document.text.create(to) }]
+    })
+    const shown = lines(view)
+    view.relist()
+    expect(shown).toEqual(lines(view))
+    return shown.length
+  }
+  expect(lines(view)).toHaveLength(5)
+  expect(write('true', '3')).toBe(2)
+  expect(write('3', 'true')).toBe(5)
+})
+
+describe('the comment with the statements for a build', () => {
+  const BODY = '{\n  "a": 1,\n  // why\n  "b": 2\n}'
+  const FIELDS = ['A', '// why', 'B']
+  const commented = (head: string) => form(head + BODY, { comments: true })
+  const shown = (view: FormDocument) =>
+    lines(view).map((label, row) => (label.trim() === 'Comment' ? view.commentLine(row) : label))
+
+  it.each([
+    ['only statements', '/* @extend(./a.json) @omit */\n', []],
+    ['only statements on several lines', '/**\n * @extend(./a.json)\n * @omit\n */\n', []],
+    ['notes and statements', '/**\n * Mine.\n * @omit\n */\n', ['/**', '* Mine.', '*/']],
+    ['only notes', '/**\n * Mine.\n * Yours.\n */\n', ['/**', '* Mine.', '* Yours.', '*/']],
+    ['an ignore above', '/* salp-ignore a/b */\n/* @omit */\n', ['/* salp-ignore a/b */']],
+    // A build only reads the first one.
+    ['another one below', '/* Mine. */\n/* @omit */\n', ['/* Mine. */', '/* @omit */']]
+  ])('shows what else is in it: %s', (_, head, rows) => {
+    expect(shown(commented(head).form)).toEqual([...rows, ...FIELDS])
+  })
+
+  it('follows edits of it, and undo', () => {
+    const { form: view, document } = commented('/* @omit */\n')
+    const insert = (from: number, text: string) =>
+      document.edit({ changes: [{ from, to: from, insert: document.text.create(text) }] })
+    insert(3, 'Mine. ')
+    expect(shown(view)).toEqual(['/* Mine. */', ...FIELDS])
+    view.activate(0)
+    undo(document)
+    expect(shown(view)).toEqual(FIELDS)
+    expect(view.active).not.toBe(0)
+    insert(0, '// first\n')
+    expect(shown(view)).toEqual(['// first', '/* @omit */', ...FIELDS])
+  })
+
+  it.each(['/* @omit */\n', '/**\n * Mine.\n * @omit\n */\n'])(
+    'stays in the file while the settings below %j change',
+    head => {
+      const { form: view, document } = commented(head)
+      const before = shown(view)
+      const { length } = before
+      activate(view, '/a')
+      expect(view.duplicate()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      expect(view.rows.count).toBe(length + 1)
+      undo(document)
+      activate(view, '/a')
+      expect(view.move(1)).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      activate(view, '/a')
+      expect(view.remove()).toBe(true)
+      expect(document.text.toString().startsWith(head)).toBe(true)
+      undo(document)
+      expect(document.text.toString()).toBe(head + BODY)
+      expect(shown(view)).toEqual(before)
+      // The place of a comment further down is still its own.
+      const why = before.indexOf('// why')
+      view.activate(why)
+      view.edit({ kind: 'set', pointer: '/a', value: [1, 2, 3] } as never)
+      expect(view.commentLine(view.active)).toBe('// why')
+    }
+  )
 })

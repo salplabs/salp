@@ -15,6 +15,9 @@ import { Minimap } from './minimap'
 import type { Theme } from './scene'
 import { GraphView, type Host } from './view'
 
+const createGpuSurface = vi.hoisted(() => vi.fn())
+vi.mock('./gpu/gpuSurface', () => ({ createGpuSurface }))
+
 const IN = 1
 const OUT = 2
 let views: GraphView[] = []
@@ -41,8 +44,8 @@ function open(host: Partial<Host> = {}) {
   const card = (x: number, y: number, flags = 0, parent = NONE) => {
     const node = graph.addNode(0, flags, parent)
     graph.setRowCount(node, 2)
-    graph.setRow(graph.firstRow[node]!, 0, 0, rowBits(IN, OUT))
-    graph.setRow(graph.firstRow[node]! + 1, 0, 0, rowBits(0, OUT))
+    graph.setRow(graph.firstRow[node]!, rowBits(IN, OUT))
+    graph.setRow(graph.firstRow[node]! + 1, rowBits(0, OUT))
     graph.sizeNode(node, 200, flags & FRAME ? 400 : heightOf(2))
     graph.moveNode(node, x, y)
     return node
@@ -56,7 +59,8 @@ function open(host: Partial<Host> = {}) {
     moved: vi.fn(),
     menu: vi.fn()
   }
-  const view = new GraphView(graph, { ...calls, ...host })
+  const texts = { label: vi.fn((_row: number) => ''), detail: () => '' }
+  const view = new GraphView(graph, texts, { ...calls, ...host })
   views.push(view)
   document.body.append(view.element)
   view.measure()
@@ -81,7 +85,7 @@ function open(host: Partial<Host> = {}) {
     send('pointermove', ...to, more)
     send('pointerup', ...to, more)
   }
-  return { graph, view, card, calls, send, drag }
+  return { graph, view, texts, card, calls, send, drag }
 }
 
 it('connects two cards from either end, and offers a wire that ends on the canvas', () => {
@@ -103,6 +107,29 @@ it('connects two cards from either end, and offers a wire that ends on the canva
   expect(calls.dropWire).toHaveBeenCalledWith(out, 400, 400, expect.anything())
 })
 
+it('keeps the loose end of a wire at the pointer, except next to a pin', () => {
+  const { graph, view, card, calls, send } = open()
+  const frame = card(80, 60, FRAME)
+  const out = rightPin(graph.firstRow[card(90, 100, 0, frame)]!)
+  const other = card(500, 100)
+  const into = leftPin(graph.firstRow[other]!)
+  const { scene } = view
+  const end = () => view.element.querySelector('path')!.getAttribute('d')!.split(' ').slice(-2)
+  send('pointermove', 290, 115)
+  send('pointerdown', 290, 115)
+  // Inside of its own frame, whose pin is far to the left.
+  send('pointermove', 270, 300)
+  expect([scene.wireTarget, ...end()]).toEqual([NONE, '270', '300'])
+  send('pointermove', 600, 130)
+  expect([scene.wireTarget, scene.hoveredNode, ...end()]).toEqual([into, other, '600', '130'])
+  send('pointermove', 505, 118)
+  expect([scene.wireTarget, ...end()]).toEqual([into, `${graph.pinX(into)}`, `${graph.pinY(into)}`])
+  send('pointermove', 270, 300)
+  send('pointerup', 270, 300)
+  expect(calls.connect).not.toHaveBeenCalled()
+  expect(calls.dropWire).toHaveBeenCalledWith(out, 270, 300, expect.anything())
+})
+
 it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
   const { graph, card, calls, drag } = open()
   const [a, b, c] = [card(100, 100), card(500, 100), card(500, 400)]
@@ -118,6 +145,31 @@ it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
   drag([500, 115], [300, 600], { ctrlKey: true })
   expect(calls.disconnect).toHaveBeenCalledWith(wire)
   expect(calls.connect).not.toHaveBeenCalled()
+})
+
+it('shows no wire where the pointer was before while a pin is only pressed', () => {
+  const { graph, card, view, calls, send, drag } = open()
+  const [from, to] = [card(100, 100), card(600, 100)]
+  const wire = graph.connect(rightPin(graph.firstRow[from]!), leftPin(graph.firstRow[to]!))
+  drag([150, 110], [150, 510])
+  const path = () => {
+    view.draw()
+    return view.element.querySelector('svg path')!.getAttribute('d') ?? ''
+  }
+  const [x, y] = [600, graph.pinY(leftPin(graph.firstRow[to]!))]
+  send('pointerdown', x, y)
+  expect(path()).toBe('')
+  send('pointermove', x - 50, y + 60)
+  expect(path()).toMatch(new RegExp(` ${x - 50} ${y + 60}$`))
+  view.cancel()
+  // The end of a wire that is there stays on its pin until the pointer takes it along.
+  send('pointerdown', x, y, { metaKey: true })
+  expect(view.scene.movedWire).toBe(wire)
+  expect(path()).toMatch(new RegExp(` ${x} ${y}$`))
+  send('pointerup', x, y)
+  expect(calls.moveWire).not.toHaveBeenCalled()
+  expect(calls.connect).not.toHaveBeenCalled()
+  expect(path()).toBe('')
 })
 
 it('snaps cards to the grid unless Alt is held, and puts them back on cancel', () => {
@@ -273,15 +325,32 @@ it('adds to a selection with Shift, but not what is in a selected frame', () => 
   expect(isSelected(inside)).toBe(false)
 })
 
+it('moves the others by whole steps when Shift took the pressed card out of the selection', () => {
+  const { graph, card, drag } = open()
+  const [other, pressed] = [card(600, 100), card(100, 100)]
+  graph.setFlag(pressed, SELECTED, true)
+  graph.setFlag(other, SELECTED, true)
+  drag([150, 110], [187, 142], { shiftKey: true })
+  const place = (node: number) => [...graph.box.slice(node * 4, node * 4 + 2)]
+  expect([place(pressed), place(other)]).toEqual([
+    [100, 100],
+    [640, 140]
+  ])
+})
+
 it('stacks elements as the graph does, also those that come into view later', () => {
   const { graph, card, view } = open()
-  const frame = card(100, 100, FRAME)
-  const inside = card(1300, 200, 0, frame)
+  const first = card(100, 100)
+  const inside = card(1300, 200)
   const other = card(1350, 210)
   view.setTheme({ kinds: [], pins: [], wires: [], dashed: [] } as unknown as Theme)
-  graph.sizeNode(frame, 1600, 400)
+  graph.raise(first)
+  view.draw()
   view.draw()
   view.lookAt(600, 0)
+  view.draw()
+  graph.moveNode(first, 1360, 220)
+  view.draw()
   view.draw()
   const level = (node: number) => {
     const { box } = graph
@@ -291,14 +360,14 @@ it('stacks elements as the graph does, also those that come into view later', ()
       cards.find(({ style }) => style.transform.replace(' ', '') === place)!.style.zIndex
     )
   }
-  expect(level(frame)).toBeLessThan(level(inside))
   expect(level(inside)).toBeLessThan(level(other))
+  expect(level(other)).toBeLessThan(level(first))
 })
 
 it('shows on the small map how much of the graph is visible', () => {
   const { view, card } = open()
   card(0, 0)
-  const colors = { kinds: [], accent: '', border: '' } as unknown as Theme
+  const colors = { kinds: [], pins: [], wires: [], accent: '', border: '' } as unknown as Theme
   const map = new Minimap(view, colors)
   map.update()
   const frame = map.element.lastElementChild as HTMLElement
@@ -344,21 +413,94 @@ it('says where it is after the canvas was dragged, and undoes a rectangle with i
   expect(selected).toHaveBeenCalled()
 })
 
-it('builds only visible DOM rows and restores changed labels after zooming in', () => {
-  const { view, card, graph } = open()
-  const node = card(0, 0)
+it('has the colors of a new theme at once, so that a view transition fades to them', () => {
+  const drawn = vi.fn()
+  const { view } = open({ drawn })
+  view.draw()
+  drawn.mockClear()
   view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
-  const rows = () => view.element.querySelectorAll('.catena-card > div')
+  expect(drawn).toHaveBeenCalledOnce()
+})
+
+it('repeats the last frame as long as the surface asks, and says what is a change', async () => {
+  let frame: (() => void) | undefined
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+    frame = callback
+    return 1
+  })
+  const next = () => {
+    const callback = frame
+    frame = undefined
+    callback?.()
+  }
+  const { view } = open()
+  let left = 0
+  const draw = vi.fn((_scene: unknown, isRepeat: boolean) => {
+    if (!isRepeat) left = 3
+    return --left > 0
+  })
+  const element = document.createElement('div')
+  createGpuSurface.mockResolvedValue({ element, draw, resize() {}, dispose() {} })
+  await view.useGpu()
+  for (let index = 0; index < 5; index++) next()
+  draw.mockClear()
+  view.invalidate()
+  next()
+  next()
+  view.invalidate()
+  for (let index = 0; index < 5; index++) next()
+  expect(draw.mock.calls.map(([, isRepeat]) => isRepeat)).toEqual([false, true, false, true, true])
+  expect(frame).toBeUndefined()
+})
+
+it('has no elements for cards that are far away and writes their labels again after zooming in', () => {
+  const { view, card, graph, texts } = open()
+  const node = card(0, 0)
+  card(50_000, 50_000)
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  const shown = () =>
+    [...view.element.querySelectorAll<HTMLElement>('.catena-card')].filter(
+      ({ style }) => style.display !== 'none'
+    )
+  view.lookAt(0, 0, 1)
+  view.draw()
+  view.draw()
+  expect(shown()).toHaveLength(1)
   view.lookAt(0, 0, 0.1)
   view.draw()
-  expect(rows()).toHaveLength(1)
-  expect(rows()[0]!.childElementCount).toBe(0)
-  graph.setRow(graph.firstRow[node]! + 1, graph.strings.id('updated'), 0, rowBits(0, OUT))
+  expect(shown()).toHaveLength(0)
+  texts.label.mockReturnValue('updated')
+  graph.rewrite(node)
   view.draw()
   view.lookAt(0, 0, 1)
   view.draw()
-  expect(rows()).toHaveLength(2)
-  expect(rows()[1]!.textContent).toBe('updated')
+  expect(shown()).toHaveLength(1)
+  expect(shown()[0]!.childElementCount).toBe(2)
+  expect(shown()[0]!.lastElementChild!.textContent).toBe('updated')
+  // Nobody asks what is on a card that nobody sees.
+  expect(new Set(texts.label.mock.calls.map(([row]) => graph.nodeOfRow(row)))).toEqual(
+    new Set([node])
+  )
+})
+
+it('gives cards their elements over several frames, first those in the view', () => {
+  const { view, card } = open()
+  view.setTheme({ kinds: [], wires: [], pins: [], dashed: [] } as unknown as Theme)
+  // Beside the view, but close enough to be drawn.
+  for (let at = 0; at < 30; at++) card(-250, at * 20)
+  for (let at = 0; at < 30; at++) card(200, at * 20)
+  view.lookAt(0, 0, 1)
+  view.draw()
+  const shown = () => [...view.element.querySelectorAll<HTMLElement>('.catena-card')]
+  const counts: number[] = []
+  for (let frame = 0; frame < 8; frame++) {
+    view.draw()
+    counts.push(shown().length)
+    if (shown().length <= 30)
+      expect(shown().every(({ style }) => style.transform.includes('200px'))).toBe(true)
+  }
+  expect(counts[0]).toBeLessThan(30)
+  expect(counts.at(-1)).toBe(60)
 })
 
 it('keeps the DOM camera aligned through fractional pans, zoom and layer boundaries', () => {

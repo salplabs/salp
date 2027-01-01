@@ -1,5 +1,1 @@
-import type { WorkspaceRecoveryStorage } from '~/workbench/editor/workspaceRecovery'
-
-export function recoveryStorage(indexed: WorkspaceRecoveryStorage) {
-  return indexed
-}
+export { createIndexedRecoveryStorage as recoveryStorage } from '~/workbench/editor/indexedRecoveryStorage'

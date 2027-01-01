@@ -4,7 +4,7 @@ import type {
   MinecraftEdition,
   VanillaStatus,
   VanillaVersion
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createVanillaPacks, type VanillaPackSource } from './vanillaPacks'
 import type { VanillaSourceOptions } from '../vanillaSource'
 
@@ -474,5 +474,17 @@ describe('vanilla packs', () => {
     const test = harness()
     test.source.status.mockRejectedValueOnce(new Error('disk'))
     expect(await test.packs.ensure()).toEqual({ kind: 'error', message: 'disk' })
+  })
+
+  it('checks once more for a release after a failed check', async () => {
+    const release = entry('1.21.60')
+    const test = harness(undefined, [release])
+    test.source.status.mockRejectedValueOnce(new Error('disk'))
+    await test.packs.ensure()
+    const reads = await Promise.all([test.packs.installedRelease(), test.packs.installedRelease()])
+    expect(reads).toEqual([release, release])
+    expect(test.source.status).toHaveBeenCalledTimes(2)
+    expect(test.releaseChanged).toHaveBeenCalledOnce()
+    expect(test.state().status).toEqual({ kind: 'installed', version: release })
   })
 })

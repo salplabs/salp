@@ -3,7 +3,7 @@ import {
   buildOutlinerRows,
   type OutlinerElementRef,
   type OutlinerRow
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   IconButton,
   Input,
@@ -15,7 +15,7 @@ import {
   VirtualTree,
   type MenuItem,
   type VirtualTreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { ModelController } from './useModelRuntime'
 
 const reference = (row: OutlinerRow): OutlinerElementRef =>

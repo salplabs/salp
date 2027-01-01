@@ -13,7 +13,6 @@ struct Payload {
     map: Option<String>,
     output: String,
     omit: bool,
-    #[serde(default)]
     children: BTreeMap<String, String>,
 }
 #[allow(clippy::result_large_err)]
@@ -49,6 +48,12 @@ fn load_payload(payload: Payload) -> LoadOutput {
     }
     loaded
 }
+
+/// A folder can have the name of a script or manifest too.
+async fn is_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Result<bool, salp_fs::FsError> {
+    Ok(fs.exists(path).await? && !fs.is_dir(path).await?)
+}
+
 fn has_captured_source(path: &Utf8Path, ctx: &PrepareContext<'_>) -> bool {
     ctx.compiler.is_some_and(|c| c.has_source(path))
         || ctx
@@ -64,7 +69,7 @@ async fn read_text(
 ) -> Result<std::sync::Arc<str>, PipelineError> {
     if let Some(source) = ctx.compiler.and_then(|c| c.source(path)) {
         return match source {
-            salp_fs::SharedSource::Text(text) => Ok(text),
+            salp_fs::SharedSource::Text(text) => Ok(text.to_arc()),
             salp_fs::SharedSource::Binary(bytes) => std::str::from_utf8(&bytes)
                 .map(std::sync::Arc::from)
                 .map_err(|e| PipelineError::other(e.to_string())),
@@ -116,7 +121,7 @@ pub(crate) async fn prepare(
             if let Some(compiler) = ctx.compiler {
                 compiler.observe(path, &manifest_path, false);
             }
-            if !has_captured_source(&manifest_path, ctx) && !fs.exists(&manifest_path).await? {
+            if !has_captured_source(&manifest_path, ctx) && !is_file(fs, &manifest_path).await? {
                 continue;
             }
             found_manifest = true;
@@ -157,8 +162,7 @@ pub(crate) async fn prepare(
                         "{manifest_path}: invalid script entry `{entry}`"
                     )));
                 }
-                let entry = normalize_pack_path(entry);
-                let entry = directory.join(entry);
+                let entry = salp_fs::project_child(directory, &normalize_pack_path(entry));
                 if entry.extension() != Some("js") {
                     return Err(PipelineError::other(format!(
                         "{manifest_path}: script entry must end in .js"
@@ -175,12 +179,12 @@ pub(crate) async fn prepare(
                     entry.clone()
                 } else if captured_ts && path != entry && path != entry_ts {
                     // `path` matches neither candidate and `entry_ts` is already
-                    // captured, so the entry exists without an OS `fs.exists` probe.
+                    // captured, so the entry exists without a look at the disk.
                     entry_ts
-                } else if fs.exists(&entry).await? {
+                } else if is_file(fs, &entry).await? {
                     entry.clone()
                 } else {
-                    if !captured_ts && !fs.exists(&entry_ts).await? {
+                    if !captured_ts && !is_file(fs, &entry_ts).await? {
                         return Err(PipelineError::other(format!(
                             "{manifest_path}: missing script entry source `{entry_ts}`"
                         )));
@@ -318,19 +322,17 @@ fn payload(
 mod tests {
     use super::*;
     use salp_fs::MemFs;
-    use std::collections::BTreeMap;
     #[tokio::test]
     async fn minecraft_imports_remain_external() {
         let fs = MemFs::with_files([
         ("BP/manifest.json", br#"{"modules":[{"type":"script","entry":"scripts/main.js"}],"dependencies":[{"module_name":"@minecraft/server","version":"2.0.0"}]}"#.as_slice()),
         ("BP/scripts/main.ts", b"import {system} from '@minecraft/server'; system.run(() => {});".as_slice()),
     ]);
-        let fingerprints = BTreeMap::<Utf8PathBuf, String>::new();
         let prepared = prepare(
             &fs,
             Utf8Path::new("BP/scripts/main.ts"),
             &fs.read(Utf8Path::new("BP/scripts/main.ts")).await.unwrap(),
-            &PrepareContext::new(&fingerprints),
+            &PrepareContext::new(),
         )
         .await
         .unwrap();

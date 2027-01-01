@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { buildResolvedFlipbook } from '@salpland/editor-texture'
+import { buildResolvedFlipbook } from '@salplabs/editor-texture'
 import { textureMaterialPreview } from './materialPreview'
 import type { TextureMaterialSnapshot } from './contracts'
 

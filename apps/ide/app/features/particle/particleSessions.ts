@@ -10,8 +10,8 @@ export function createParticleEditSession(
 ): EditorSessionSetup {
   if (context.tab.kind !== 'particle-edit')
     throw new Error('Particle edit session factory received another tab kind.')
-  const { sourceResource, previewResource, parseJson } = createSessionTools(context)
-  const handle = sourceResource(context.tab.path, 'json', parseJson)
+  const { sourceResource, previewResource } = createSessionTools(context)
+  const handle = sourceResource(context.tab.path, 'json')
   return createSession(
     [handle, previewResource('particle', context.tab.path), acquireLinkedFiles(context)],
     context,
@@ -24,12 +24,9 @@ export function createParticlePreviewSession(
 ): EditorSessionSetup {
   if (context.tab.kind !== 'particle-preview')
     throw new Error('Particle preview session factory received another tab kind.')
-  const { sourceResource, previewResource, parseJson } = createSessionTools(context)
+  const { sourceResource, previewResource } = createSessionTools(context)
   return createSession(
-    [
-      sourceResource(context.tab.path, 'json', parseJson),
-      previewResource('particle', context.tab.path)
-    ],
+    [sourceResource(context.tab.path, 'json'), previewResource('particle', context.tab.path)],
     context,
     'particle'
   )

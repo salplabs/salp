@@ -1,4 +1,4 @@
-import { STORAGE_AREAS, type StorageEntry } from '@salpland/protocol'
+import { STORAGE_AREAS, type StorageEntry } from '@salplabs/protocol'
 import { transactionComplete } from './indexedDb'
 
 /** The browser database a storage entry id names, if it names one. */

@@ -2,6 +2,7 @@ import { defineConfig } from 'vite-plus'
 import solidV2 from 'eslint-plugin-solid/configs/v2'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import exceptions from './lint/exceptions.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -13,8 +14,8 @@ const vueFree = {
 }
 const hostRegistration = {
   group: [
-    '@salpland/ide-core',
-    '@salpland/ide-core/**',
+    '@salplabs/ide-core',
+    '@salplabs/ide-core/**',
     '~/**',
     '@/**',
     '**/apps/**',
@@ -23,9 +24,9 @@ const hostRegistration = {
   message: 'Editor models stay independent of host registration and the IDE application.'
 }
 const runtimeBarrel = {
-  name: '@salpland/ide-runtime',
+  name: '@salplabs/ide-runtime',
   message:
-    'Import wire DTOs from @salpland/protocol and transports from @salpland/ide-runtime/{browser,desktop,protocol,selection}.'
+    'Import wire DTOs from @salplabs/protocol and transports from @salplabs/ide-runtime/{browser,desktop,protocol,selection}.'
 }
 const restrictedImports = (patterns: object[], paths: object[] = []) => [
   'error',
@@ -95,6 +96,8 @@ export default defineConfig({
         rules: {
           'no-restricted-imports': restrictedImports([vueFree], [runtimeBarrel]),
           'salp/no-eager-desktop-import': 'error',
+          'salp/no-signal-tuple': 'error',
+          'salp/no-solid-in-app': 'error',
           'salp/no-state-copy': 'error'
         }
       },
@@ -102,6 +105,10 @@ export default defineConfig({
         // Tests inspect mocked desktop spies outside the production browser graph and copy state on purpose.
         files: ['apps/ide/app/**/*.test.{ts,tsx}', 'apps/ide/solid/**/*.test.{ts,tsx}'],
         rules: { 'salp/no-eager-desktop-import': 'off', 'salp/no-state-copy': 'off' }
+      },
+      {
+        files: ['apps/ide/app/**/*.{test,fixture}.{ts,tsx}', 'apps/ide/app/**/*Fixture{,s}.ts'],
+        rules: { 'salp/no-solid-in-app': 'off' }
       },
       {
         // Feature models may reach other feature models and libraries, never the application.
@@ -123,7 +130,7 @@ export default defineConfig({
           'no-restricted-imports': restrictedImports([
             hostRegistration,
             {
-              group: ['@salpland/ide-runtime', '@salpland/ide-runtime/**'],
+              group: ['@salplabs/ide-runtime', '@salplabs/ide-runtime/**'],
               message: hostRegistration.message
             }
           ])
@@ -158,7 +165,8 @@ export default defineConfig({
           'solid/components-return-once': 'error',
           'solid/no-unused-signal': 'error'
         }
-      }
+      },
+      ...Object.entries(exceptions).map(([rule, files]) => ({ files, rules: { [rule]: 'off' } }))
     ]
   },
   fmt: {
@@ -181,6 +189,7 @@ export default defineConfig({
       '**/.vite/**',
       '**/node_modules/**',
       'packages/salp-wasm/generated/**',
+      'packages/image-codec/src/generated/**',
       'packages/molang/src/generated/**',
       'packages/ide-runtime/src/generated/**',
       'packages/protocol/src/generated/**',

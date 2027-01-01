@@ -1,5 +1,7 @@
+import type { Pixels } from './material'
 import type { EntityImage, PixelRect } from './entity'
-import { connectGpu } from '@salpland/gpu'
+import { connectGpu } from '@salplabs/gpu'
+import { kept } from './pipeline'
 
 // Catena, Pegea and Pyrosome share the adapter and device. Fan out loss once
 // per device so disposed previews don't stay attached to its pending promise.
@@ -27,17 +29,14 @@ function observe(device: GPUDevice) {
 export function perDevice<T, V>(
   compile: (device: GPUDevice, format: GPUTextureFormat, variant: V) => Promise<T>
 ) {
-  const devices = new WeakMap<GPUDevice, Map<V, Promise<T>>>()
+  const programs = kept<Promise<T>, V>()
   return async (variant: V) => {
     const connection = await connectGpu()
     if (!connection) return null
     const { device, format } = connection
     observe(device)
-    let programs = devices.get(device)
-    if (!programs) devices.set(device, (programs = new Map()))
-    let pending = programs.get(variant)
-    if (!pending) programs.set(variant, (pending = compile(device, format, variant)))
-    return { device, format, programs: await pending }
+    const compiled = await programs(device, variant, () => compile(device, format, variant))
+    return { device, format, programs: compiled }
   }
 }
 
@@ -49,7 +48,13 @@ export function onLoss(device: GPUDevice, lost: () => void) {
   listeners.add(lost)
   return () => listeners.delete(lost)
 }
-export function paintTexture(device: GPUDevice, img: EntityImage, t: GPUTexture, rect?: PixelRect) {
+export function paintTexture(
+  device: GPUDevice,
+  img: EntityImage | Pixels,
+  t: GPUTexture,
+  rect?: PixelRect,
+  frame = -1
+) {
   if (!('data' in img)) {
     device.queue.copyExternalImageToTexture({ source: img }, { texture: t }, [
       img.width,
@@ -62,8 +67,11 @@ export function paintTexture(device: GPUDevice, img: EntityImage, t: GPUTexture,
   device.queue.writeTexture(
     { texture: t, origin: { x, y } },
     img.data as Uint8Array<ArrayBuffer>,
-    { offset: (y * img.width + x) * 4, bytesPerRow: img.width * 4 },
-    [(rect?.right ?? img.width) - x, (rect?.bottom ?? img.height) - y]
+    {
+      offset: ((y + (frame < 0 ? 0 : frame * img.width)) * img.width + x) * 4,
+      bytesPerRow: img.width * 4
+    },
+    [(rect?.right ?? img.width) - x, (rect?.bottom ?? (frame < 0 ? img.height : img.width)) - y]
   )
 }
 

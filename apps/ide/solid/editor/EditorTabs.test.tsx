@@ -7,7 +7,7 @@ import {
 } from '../../test/editorGroup'
 import { createSignal, createStore, flush, OBSERVE, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { TabsRoot } from '@salpland/ui'
+import { TabsRoot } from '@salplabs/ui'
 import { EditorTabs } from './EditorTabs'
 import { EditorToolbar } from './EditorToolbar'
 
@@ -256,4 +256,31 @@ it('keeps toolbar buttons and runs the current action without diagnostics', () =
   } finally {
     capture.stop()
   }
+})
+
+it('keeps the place of the toolbar while a tab loads', () => {
+  const [state, setState] = createSignal<GroupValues>({
+    ...group(),
+    kind: 'restoring',
+    keepsToolbar: true
+  })
+  const update = (patch: Partial<GroupValues>) => {
+    setState(state => ({ ...state, ...patch }))
+    flush()
+  }
+  const view = render(() => <EditorToolbar group={testEditorGroup(state)} />)
+  const bar = () => view.container.querySelector('[data-salp-editor-action-bar]')
+  const place = bar()
+  expect(place?.getAttribute('aria-busy')).toBe('true')
+  update({ kind: 'file' })
+  update({
+    keepsToolbar: false,
+    toolbar: [{ id: 'view', actions: [{ id: 'fit', title: 'Fit', run() {} }] }]
+  })
+  expect(bar()).toBe(place)
+  expect(place?.hasAttribute('aria-busy')).toBe(false)
+  update({ keepsToolbar: true, toolbar: [] })
+  expect(bar()).toBe(place)
+  update({ keepsToolbar: false })
+  expect(bar()).toBeNull()
 })

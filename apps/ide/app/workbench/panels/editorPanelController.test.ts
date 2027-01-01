@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createEditorPanelLayoutState,
   createEditorPanelActionGroup,
-  type EditorPanelDescriptor
+  type EditorPanelDescriptor,
+  type EditorPanelLayoutState
 } from './editorPanels'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
 
@@ -83,7 +84,7 @@ describe('editor panel controller', () => {
     const transitions = vi.fn()
     const persisted = vi.fn()
     const layout = scope.run(() =>
-      createEditorPanelLayout(() => panels, undefined, {
+      createEditorPanelLayout(() => panels, {
         onTransition: transitions,
         onChange: persisted
       })
@@ -140,7 +141,7 @@ describe('editor panel controller', () => {
     const scope = createLifetime()
     const completed = vi.fn()
     const layout = scope.run(() =>
-      createEditorPanelLayout(() => panels, undefined, { onResizeEnd: completed })
+      createEditorPanelLayout(() => panels, { onResizeEnd: completed })
     )
     layout.notifyResizeEnd()
     expect(completed).toHaveBeenCalledOnce()
@@ -177,8 +178,10 @@ describe('editor panel controller', () => {
     const definitions = createSignal(panels.filter(panel => panel.id !== 'timeline'))
     const layout = scope.run(() =>
       createEditorPanelLayout(definitions[0], {
-        sizes: { timeline: 375 },
-        open: { timeline: true, animate: true, texture: false }
+        restore: () => ({
+          sizes: { timeline: 375 },
+          open: { timeline: true, animate: true, texture: false }
+        })
       })
     )!
     definitions[1](() => panels)
@@ -187,6 +190,28 @@ describe('editor panel controller', () => {
     expect(layout.snapshot().sizes.timeline).toBe(375)
     expect(layout.isVisible('timeline')).toBe(true)
     scope.dispose()
+  })
+
+  it('shows the chosen panel on a phone once it is there, unless another was chosen', async () => {
+    const without = panels.filter(panel => panel.id !== 'timeline')
+    for (const [chosen, expected] of [
+      [null, 'timeline'],
+      ['preview', 'preview']
+    ] as const) {
+      const scope = createLifetime()
+      const definitions = createSignal(without)
+      let saved: Partial<EditorPanelLayoutState> | null = { activeMobileTab: 'timeline' }
+      const memory = { load: () => saved, save: (state: EditorPanelLayoutState) => (saved = state) }
+      const layout = scope.run(() => createEditorPanelLayout(definitions[0], { memory }))!
+      layout.refreshDescriptors()
+      expect(layout.snapshot().activeMobileTab).toBe('preview')
+      if (chosen) layout.activate(chosen)
+      definitions[1](() => panels)
+      await whenSettled()
+      layout.refreshDescriptors()
+      expect(layout.snapshot().activeMobileTab).toBe(expected)
+      scope.dispose()
+    }
   })
 
   it('isolates layout state across editors', () => {

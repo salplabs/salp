@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import {
-  editGraphKeyframe,
-  graphKeyframes,
-  graphValueRange,
-  setGraphKeyframeAxis
-} from './animationGraph'
+import { editGraphKeyframe, graphKeyframes, setGraphKeyframeAxis } from './animationGraph'
 import type { AnimationClip } from './animationEditor'
 
 const clip = (): AnimationClip => ({
@@ -44,14 +39,6 @@ describe('setGraphKeyframeAxis', () => {
     const source = clip()
     expect(setGraphKeyframeAxis(source, 'head', 'rotation', 0.5, 0, 99)).toBe(source)
     expect(setGraphKeyframeAxis(source, 'head', 'rotation', 1, 0, 99)).toBe(source)
-  })
-})
-
-describe('graphValueRange', () => {
-  it('pads ranges and handles flat or empty input', () => {
-    expect(graphValueRange([0, 10])).toEqual({ min: -1.2, max: 11.2 })
-    expect(graphValueRange([5, 5])).toEqual({ min: 4, max: 6 })
-    expect(graphValueRange([null])).toEqual({ min: -1, max: 1 })
   })
 })
 

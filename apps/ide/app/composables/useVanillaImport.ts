@@ -1,7 +1,7 @@
 import { createEffect, createSignal } from '@solidjs/signals'
-import { isTextFilePath } from '@salpland/ide-runtime/browser'
-import type { FeatureGroup, VanillaCatalog, VanillaVersion } from '@salpland/ide-runtime/protocol'
-import type { AssetKind } from '@salpland/asset-source'
+import { isTextFilePath } from '@salplabs/ide-runtime/browser'
+import type { FeatureGroup, VanillaCatalog, VanillaVersion } from '@salplabs/ide-runtime/protocol'
+import type { AssetKind } from '@salplabs/asset-source'
 import type { SidebarVanillaImport, SidebarVanillaImportSnapshot } from '~/shared/sidebarHost'
 import {
   planVanillaImport,
@@ -19,7 +19,7 @@ import {
 } from '~/shared/vanillaSource'
 import { taskProgress } from '~/shared/taskProgress'
 import { vanillaPacks, type VanillaPacks, type VanillaPacksStatus } from '~/shared/vanillaPacks'
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { applyAuthoredFeaturePlan, authoredPublishOptions } from '~/utils/authoredFeaturePlan'
 import { authoredCreateConflicts, createAuthoredPlanCapture } from '~/utils/authoredPlanCapture'
 import type { NotificationSink } from '~/utils/notifications'
@@ -39,7 +39,7 @@ export type VanillaImportSource = {
 }
 
 export type VanillaImportOptions = {
-  currentProject(): import('@salpland/ide-runtime/protocol').OpenedProject | null
+  currentProject(): import('@salplabs/ide-runtime/protocol').OpenedProject | null
   documents: IdeDocuments
   packRoots(): Record<string, string>
   captureFileChangeNotifications: CaptureFileChangeNotifications

@@ -32,7 +32,7 @@ fn prefix_json_ranges(index: &CommandDocument, catalog: &CommandCatalog) -> Vec<
             let arguments = next_completion_arguments(&path, catalog, &EmptySchemaProvider);
             if arguments
                 .iter()
-                .any(|argument| argument.argument_type == ArgumentType::JsonData)
+                .any(|argument| argument.argument_type() == ArgumentType::JsonData)
             {
                 ranges.push(base + token.start..base + token.end);
             }

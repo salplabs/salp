@@ -1,4 +1,4 @@
-import type { MinecraftEdition, WorldEntry } from '@salpland/protocol'
+import type { MinecraftEdition, WorldEntry } from '@salplabs/protocol'
 
 /**
  * The installed worlds of `editions` by the names players see. What else tells
@@ -22,5 +22,15 @@ export function playableWorlds(
       world,
       title: uses.get(title)! > 1 ? `${title} · ${world.name}` : title
     }))
-    .sort((left, right) => left.title.localeCompare(right.title))
+    .sort(
+      (left, right) =>
+        projectWorldOrder(left.world, right.world) || left.title.localeCompare(right.title)
+    )
+}
+
+export function projectWorldOrder(
+  left: Pick<WorldEntry, 'belongsToProject'>,
+  right: Pick<WorldEntry, 'belongsToProject'>
+) {
+  return Number(!!right.belongsToProject) - Number(!!left.belongsToProject)
 }

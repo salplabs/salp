@@ -1,12 +1,13 @@
 {
-  "name": "@salpland/catena",
+  "name": "@salplabs/catena",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./graph": "./src/graph.ts"
+    "./graph": "./src/graph.ts",
+    "./scene": "./src/scene.ts"
   },
   "scripts": {
     "bench:browser": "node bench/browser.mjs",
@@ -14,11 +15,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/columns": "workspace:*",
-    "@salpland/gpu": "workspace:*"
+    "@salplabs/columns": "workspace:*",
+    "@salplabs/gpu": "workspace:*"
   },
   "devDependencies": {
-    "@salpland/pegea": "workspace:*",
+    "@salplabs/pegea": "workspace:*",
     "@typescript/native": "npm:typescript@7.1.2",
     "jsdom": "31.3.0",
     "vite-plus": "catalog:vite-plus"

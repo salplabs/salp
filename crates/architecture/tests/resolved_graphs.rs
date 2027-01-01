@@ -5,17 +5,10 @@ use std::thread;
 
 use salp_architecture::*;
 
+/// The crates that ship with `package`. What only runs while building it does not.
 fn resolved(package: &str, features: Option<&str>, target: Option<&str>) -> BTreeSet<String> {
     let mut args = vec![
-        "tree",
-        "--locked",
-        "-p",
-        package,
-        "--edges",
-        "normal,build",
-        "--prefix",
-        "none",
-        "--format",
+        "tree", "--locked", "-p", package, "--edges", "normal", "--prefix", "none", "--format",
         "{p}",
     ];
     if let Some(features) = features {
@@ -140,9 +133,7 @@ fn feature_anchor_covers_every_workspace_feature() {
         for (package, features) in anchor {
             let name = package.split(' ').next().unwrap();
             for feature in workspace[&package].difference(&features) {
-                if !BUNDLE_COMPILE_FEATURES.contains(&(name, feature.as_str())) {
-                    findings.insert(format!("crates/dev_features misses {name}/{feature}"));
-                }
+                findings.insert(format!("crates/dev_features misses {name}/{feature}"));
             }
         }
     }

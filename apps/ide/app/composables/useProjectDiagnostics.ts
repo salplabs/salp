@@ -1,90 +1,60 @@
 import { createMemo, type Accessor } from '@solidjs/signals'
-import type { Diagnostic } from 'vscode-languageserver-protocol'
 import type { BuildState } from './useBuildSession'
-import { sameTallies, tallyProblems, type ProblemDiagnostic } from '~/utils/problems'
-
-const UNUSED_IGNORE_RULE = 'std/check/unused-ignore'
-
-/**
- * Lint findings without the unused ignores the language server reports too. Extension rules
- * judge ignores for missing extensions in every file they check, also ones it does not read.
- */
-function withoutReportedIgnores(
-  lint: readonly ProblemDiagnostic[],
-  language: readonly Diagnostic[] | undefined
-): readonly ProblemDiagnostic[] {
-  const reported = language?.filter(item => item.code === UNUSED_IGNORE_RULE)
-  if (!reported?.length) return lint
-  return lint.filter(
-    ({ code, range }) =>
-      code !== UNUSED_IGNORE_RULE ||
-      !reported.some(
-        item =>
-          item.range.start.line === range?.start.line &&
-          item.range.start.character === range.start.character
-      )
-  )
-}
+import type { ProblemDiagnostic } from '~/utils/problems'
+import { problemsOf, problemSummary, type ProblemTable } from '~/utils/problemTable'
 
 /**
  * Providers retain their own lifecycles; aggregation never clears another source.
  * Language diagnostics pass through as published: a problem without a `provider` is theirs.
  */
 export function useProjectDiagnostics(options: {
-  language: Accessor<ReadonlyMap<string, readonly Diagnostic[]>>
+  /** Where the language server's problems are already, and whether they are others now. */
+  table: ProblemTable
+  language: Accessor<unknown>
   build: Accessor<BuildState>
   minecraft: Accessor<ReadonlyMap<string, readonly ProblemDiagnostic[]>>
   /** Project setup and plugin rule findings from `salp check`. */
   lint?: Accessor<ReadonlyMap<string, readonly ProblemDiagnostic[]>>
   projectRoot: Accessor<string>
 }) {
-  const problems = createMemo(() => {
-    const result = new Map<string, readonly ProblemDiagnostic[]>()
-    const add = (path: string, diagnostics: readonly ProblemDiagnostic[]) => {
-      const existing = result.get(path)
-      result.set(path, existing ? [...existing, ...diagnostics] : diagnostics)
-    }
-    const language = options.language()
-    for (const [path, diagnostics] of language) add(path, diagnostics)
-    for (const [path, diagnostics] of options.lint?.() ?? [])
-      add(path, withoutReportedIgnores(diagnostics, language.get(path)))
-    for (const diagnostic of options.build().diagnostics) {
+  const built = createMemo(() => {
+    const result = new Map<string, ProblemDiagnostic[]>()
+    const { diagnostics, phase } = options.build()
+    const root = options.projectRoot().replace(/\\/g, '/').replace(/\/$/, '')
+    for (const diagnostic of diagnostics) {
       let path = (diagnostic.path ?? '').replace(/\\/g, '/')
-      const root = options.projectRoot().replace(/\\/g, '/').replace(/\/$/, '')
       if (root && path.startsWith(`${root}/`)) path = path.slice(root.length + 1)
       if (path.startsWith('/') || /^[A-Za-z]:\//.test(path) || path.split('/').includes('..'))
         path = ''
-      add(path, [
-        {
-          provider: 'build',
-          source: 'Build',
-          message: diagnostic.message,
-          severity: options.build().phase === 'error' ? 1 : 2,
-          ...(diagnostic.line
-            ? {
-                range: {
-                  start: { line: diagnostic.line - 1, character: (diagnostic.column ?? 1) - 1 },
-                  end: { line: diagnostic.line - 1, character: (diagnostic.column ?? 1) - 1 }
-                }
-              }
-            : {})
-        }
-      ])
-    }
-    for (const [path, diagnostics] of options.minecraft()) add(path, diagnostics)
-    return result
-  })
-  /** The problems as they were when a file last had more or fewer of them. */
-  const tallied = createMemo(problems, { equals: sameTallies })
-  const counts = createMemo(() => {
-    const result = { errors: 0, warnings: 0, infos: 0 }
-    for (const diagnostics of tallied().values()) {
-      const tally = tallyProblems(diagnostics)
-      result.errors += tally.errors
-      result.warnings += tally.warnings
-      result.infos += tally.infos
+      const problem: ProblemDiagnostic = {
+        provider: 'build',
+        source: 'Build',
+        message: diagnostic.message,
+        severity: phase === 'error' ? 1 : 2
+      }
+      if (diagnostic.line) {
+        const start = { line: diagnostic.line - 1, character: (diagnostic.column ?? 1) - 1 }
+        problem.range = { start, end: start }
+      }
+      const list = result.get(path)
+      if (list) list.push(problem)
+      else result.set(path, [problem])
     }
     return result
   })
-  return { problems, tallied, counts }
+  const { table } = options
+  const revision = createMemo(() => {
+    options.language()
+    const lint = options.lint?.()
+    if (lint) table.replace('lint', lint)
+    table.replace('build', built())
+    table.replace('minecraft', options.minecraft())
+    return table.revision
+  })
+  const tallyRevision = createMemo(() => (revision(), table.tallyRevision))
+  return {
+    problems: createMemo(() => (revision(), problemsOf(table))),
+    summary: createMemo(() => (tallyRevision(), problemSummary(table))),
+    counts: createMemo(() => (tallyRevision(), { ...table.totals }))
+  }
 }

@@ -1,6 +1,5 @@
 import type { ProfileSummary } from '~/shared/buildProfiles'
-import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { ProblemDiagnostic } from '~/utils/problems'
+import type { ProblemDiagnostic, ProjectProblems } from '~/utils/problems'
 import type {
   MinecraftEdition,
   BdsSettings,
@@ -8,7 +7,7 @@ import type {
   BdsVersions,
   LintDiagnostic,
   SalpDiagnostic
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { BdsLogEntry } from '~/composables/useBdsServer'
 import type { BuildState } from '~/composables/useBuildSession'
 import type {
@@ -28,10 +27,13 @@ export type PanelHost = {
   revealInExplorer(path: string): void
 
   readonly diagnostics: {
-    readonly problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>
+    readonly problems: ProjectProblems
     /** Stage the lint fix titled `title` for `diagnostic` as an unsaved edit. */
     applyLintFix(diagnostic: LintDiagnostic, title: string): void
     readonly contentLog: {
+      readonly otherPacks: ReadonlyMap<string, readonly ProblemDiagnostic[]>
+      readonly showOther: boolean
+      toggleOther(): void
       readonly rawText: string
       readonly paths: readonly string[]
       readonly path: string | null
@@ -110,7 +112,6 @@ export type PanelHost = {
     readonly status: LanguageServiceStatus
     readonly error: string | null
     readonly log: readonly LanguageServiceLogEntry[]
-    readonly problems: ReadonlyMap<string, readonly LspDiagnostic[]>
     readonly indexing: LanguageServiceIndexing | null
     restart(): void | Promise<void>
     copyReport(): void | Promise<void>

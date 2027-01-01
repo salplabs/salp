@@ -1,9 +1,10 @@
 //! The extension languages one analysis knows: the bundled ones and those
 //! the project's extensions contribute.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use salp_extension_host::{CompiledModules, ExtensionModule, LanguageDefinition};
+use salp_extension_host::{ExtensionModule, LanguageDefinition};
 use salp_fs::ProjectFs;
 use salp_workspace::ExtensionManifests;
 
@@ -12,13 +13,16 @@ use salp_workspace::ExtensionManifests;
 #[derive(Clone)]
 pub struct Languages {
     entries: Arc<[Arc<LanguageDefinition>]>,
-    /// Languages that failed to load, as `(manifest path, message)`.
-    errors: Arc<[(String, String)]>,
+    /// Why a manifest is invalid or a language failed to load. Each names its
+    /// file, in the words of a build.
+    errors: Arc<[String]>,
     /// Identifies the loaded guests, for caches of their results.
     fingerprint: u64,
     /// The ids of every installed extension, with or without a language.
     /// `None` until a project's extensions were listed.
     installed: Option<Arc<[String]>>,
+    /// The check rules of extensions; see [`Languages::rules`].
+    rules: Arc<[(String, Option<String>)]>,
 }
 
 impl Default for Languages {
@@ -40,10 +44,10 @@ impl std::fmt::Debug for Languages {
 }
 
 /// Two registries are equal when they hold the same languages and know the
-/// same installed extensions, even when loaded again.
+/// same installed extensions and rules, even when loaded again.
 impl PartialEq for Languages {
     fn eq(&self, other: &Self) -> bool {
-        self.same_languages(other) && self.installed == other.installed
+        self.same_languages(other) && self.installed == other.installed && self.rules == other.rules
     }
 }
 
@@ -66,6 +70,22 @@ impl Languages {
         self.installed.as_ref()
     }
 
+    /// The check rules that extensions have, sorted by their ids such as
+    /// `todo/no-todo`, with their descriptions.
+    pub(crate) fn rules(&self) -> &[(String, Option<String>)] {
+        &self.rules
+    }
+
+    /// What `rule`, a rule id or a group, reports, if it is known.
+    pub(crate) fn rule_description(&self, rule: &str) -> Option<Cow<'_, str>> {
+        let index = self.rules.binary_search_by(|(id, _)| id.as_str().cmp(rule));
+        let own = index.ok().and_then(|index| self.rules[index].1.as_deref());
+        match own.filter(|description| !description.trim().is_empty()) {
+            Some(description) => Some(description.into()),
+            None => crate::rules::rule_description(rule, self.installed.as_deref()),
+        }
+    }
+
     pub fn bundled() -> Self {
         Self {
             entries: salp_bundled_extensions::languages()
@@ -75,13 +95,14 @@ impl Languages {
             errors: Arc::from([]),
             fingerprint: 0,
             installed: None,
+            rules: Arc::from([]),
         }
     }
 
     /// The bundled languages and those of the project's extensions. Guests
     /// compile through the user cache; a language that fails to load is
     /// recorded in [`Languages::errors`] and left out.
-    pub async fn load(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub async fn load(fs: &dyn ProjectFs) -> Self {
         Self::load_reporting(fs, &mut |extension| {
             salp_extension_host::notify_compiling(extension)
         })
@@ -90,8 +111,8 @@ impl Languages {
 
     /// [`Languages::load`], calling `compiling` with an extension's id before
     /// its guest compiles instead of the process-wide observer.
-    pub async fn load_reporting(
-        fs: &(impl ProjectFs + ?Sized),
+    pub(crate) async fn load_reporting(
+        fs: &dyn ProjectFs,
         compiling: &mut (dyn FnMut(&str) + Send),
     ) -> Self {
         let manifests = ExtensionManifests::load(fs).await;
@@ -109,35 +130,28 @@ impl Languages {
         let mut entries = Vec::new();
         let mut errors = Vec::new();
         let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
-        let cache = CompiledModules::user();
         for captured in &manifests.entries {
-            // Invalid manifests are reported by the build and `salp check`.
-            let Some(manifest) = &captured.manifest else {
-                continue;
+            let manifest = match &captured.manifest {
+                Ok(Some(manifest)) => manifest,
+                Ok(None) => continue,
+                Err(error) => {
+                    errors.push(error.clone());
+                    continue;
+                }
             };
             for (contribution, path) in captured.languages() {
-                let module = match fs.read(&path).await {
-                    Ok(bytes) => {
+                let id = &manifest.id;
+                match ExtensionModule::load_file(fs, id, &path, || compiling(id)).await {
+                    Ok((module, bytes)) => {
                         let declared = serde_json::to_string(contribution).unwrap_or_default();
-                        (&manifest.id, &declared, &bytes).hash(&mut fingerprint);
-                        ExtensionModule::load_reporting(&manifest.id, &bytes, &cache, || {
-                            compiling(&manifest.id)
-                        })
-                        .await
-                        .map_err(|error| error.to_string())
+                        (id, &declared, &bytes).hash(&mut fingerprint);
+                        entries.push(Arc::new(LanguageDefinition {
+                            extension: id.clone(),
+                            contribution: contribution.clone(),
+                            module,
+                        }));
                     }
-                    Err(error) => Err(error.to_string()),
-                };
-                match module {
-                    Ok(module) => entries.push(Arc::new(LanguageDefinition {
-                        extension: manifest.id.clone(),
-                        contribution: contribution.clone(),
-                        module,
-                    })),
-                    Err(error) => errors.push((
-                        captured.path.to_string(),
-                        format!("language `{}`: {path}: {error}", contribution.id),
-                    )),
+                    Err(error) => errors.push(error),
                 }
             }
         }
@@ -153,6 +167,7 @@ impl Languages {
             errors: errors.into(),
             fingerprint,
             installed: manifests.installed().map(Into::into),
+            rules: manifests.rules().into(),
         }
     }
 
@@ -182,7 +197,7 @@ impl Languages {
         self.fingerprint
     }
 
-    pub fn errors(&self) -> &[(String, String)] {
+    pub fn errors(&self) -> &[String] {
         &self.errors
     }
 }
@@ -200,5 +215,29 @@ mod tests {
         assert!(loaded.same_languages(&Languages::bundled()));
         assert!(loaded.installed().unwrap().contains(&"yaml".to_owned()));
         assert_eq!(loaded, Languages::load(&fs).await);
+    }
+
+    /// Findings cached under the old fingerprint are the old guest's.
+    #[test]
+    fn a_rebuilt_guest_changes_the_fingerprint_of_findings() {
+        let mut analysis = crate::Analysis::try_new().unwrap();
+        analysis
+            .install_project(crate::WorkspaceSnapshot {
+                root_uri: "file:///salp/project".into(),
+                config_source: "{}".into(),
+                files: Vec::new(),
+                revision: 0,
+            })
+            .unwrap();
+        let mut fingerprint = |guest| {
+            analysis.set_languages(Languages {
+                fingerprint: guest,
+                ..Languages::bundled()
+            });
+            analysis.project_sweep_fingerprint().unwrap()
+        };
+        let old = fingerprint(1);
+        assert_ne!(old, fingerprint(2));
+        assert_eq!(old, fingerprint(1));
     }
 }

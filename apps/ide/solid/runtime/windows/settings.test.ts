@@ -5,8 +5,8 @@ import { resetPreference, updatePreference, usePreferenceValues } from '~/utils/
 import type { SettingsDependencies } from '../serviceContracts'
 import { createSettings } from './settings'
 
-import type { MachineSettings, MinecraftInstall } from '@salpland/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { MachineSettings, MinecraftInstall } from '@salplabs/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useMinecraftSync } from '~/composables/useMinecraftSync'
 
 const native = vi.hoisted(() => ({
@@ -15,7 +15,7 @@ const native = vi.hoisted(() => ({
   writeMachineSettings: vi.fn(),
   pickNativeMinecraftDirectory: vi.fn(async () => '/later')
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => native)
+vi.mock('@salplabs/ide-runtime/desktop', () => native)
 
 function fixture() {
   const scope = createLifetime()
@@ -132,6 +132,22 @@ it.each(['Settings', 'Run menu'])(
     }
   }
 )
+
+it('names the Blockintosh profile that Automatic builds into', async () => {
+  native.listMinecraftInstalls.mockResolvedValueOnce([
+    { edition: 'stable', launcher: 'blockintosh', profile: 'Survival', comMojang: '/com.mojang' }
+  ])
+  const { scope, model, minecraftSync } = fixture()
+  try {
+    await minecraftSync.loadInstalls()
+    await whenSettled()
+    const field = model.fields().find(row => row.id === 'machine.minecraft')
+    const automatic = field?.options?.find(option => option.value === 'auto')
+    expect(automatic?.description).toBe('Blockintosh profile “Survival”: /com.mojang')
+  } finally {
+    scope.dispose()
+  }
+})
 
 it('shows the active environment override beside a saved Off setting', async () => {
   native.listMinecraftInstalls.mockResolvedValueOnce([

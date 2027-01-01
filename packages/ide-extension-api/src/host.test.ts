@@ -51,6 +51,9 @@ function resourcePorts() {
       listPacks: async () => [{ id: 'installed', label: 'Vanilla' }],
       listFiles: async () => [],
       openFile: async () => {},
+      packsStatus: () => 'installed' as const,
+      PacksNotice: () => null,
+      importFiles: async () => {},
       importFile: async () => {}
     }
   }
@@ -137,8 +140,7 @@ describe('bundled extension ownership', () => {
       host.bind({
         showSidebar: () => true,
         resources: {
-          listPacks: async () => [],
-          listFiles: async () => [],
+          ...resourcePorts().resources,
           openFile: perform,
           importFile: perform,
           importFiles: perform
@@ -148,7 +150,7 @@ describe('bundled extension ownership', () => {
       const resources = f.context().resources
       const call = (signal: AbortSignal) =>
         method === 'importFiles'
-          ? resources.importFiles!('installed', ['file.json'], signal)
+          ? resources.importFiles('installed', ['file.json'], signal)
           : resources[method]('installed', 'file.json', signal)
       const controller = new AbortController()
       controller.abort()
@@ -176,8 +178,8 @@ describe('bundled extension ownership', () => {
         })
     )
     const resources = {
+      ...resourcePorts().resources,
       listPacks,
-      listFiles: vi.fn(async () => []),
       openFile: vi.fn(async () => {}),
       importFile: vi.fn(async () => {})
     }

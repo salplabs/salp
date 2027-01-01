@@ -44,11 +44,14 @@ pub fn accepts_workspace_change(path: &str, known: impl FnOnce() -> bool) -> boo
 /// How many pack files to read concurrently while building a snapshot.
 const SNAPSHOT_READ_CONCURRENCY: usize = 32;
 
+/// How many pack files a native host reads per batch.
+const NATIVE_READ_BATCH: usize = 256;
+
 /// One authored file in a native analysis input. Clones share immutable text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceFileEntry {
     pub path: String,
-    pub source: Arc<str>,
+    pub source: salp_revision::Revision,
     /// Bytes of a binary file the index reads (see
     /// [`salp_bedrock::indexes_binary_contents`]); its `source` is empty.
     pub bytes: Option<Arc<[u8]>>,
@@ -89,22 +92,23 @@ impl WorkspaceSnapshot {
         config_source: &str,
         snapshot: &SourceSnapshot,
     ) -> Self {
-        let mut files = Vec::with_capacity(snapshot.sources().len());
-        for (path, content) in snapshot.sources() {
-            match classify_workspace_path(path) {
+        let mut files = Vec::with_capacity(snapshot.len());
+        for (path, content) in snapshot.entries() {
+            let path = path.as_str();
+            match classify_workspace_path(path.into()) {
                 WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
                     bytes: None,
                     path: path.to_string(),
                     source: match content {
-                        SourceContent::Text(source) => Arc::clone(source),
-                        SourceContent::Binary(_) => Arc::from(""),
+                        SourceContent::Text(source) => source.clone(),
+                        SourceContent::Binary(_) => "".into(),
                     },
                 }),
                 WorkspacePathKind::Asset => files.push(WorkspaceFileEntry {
-                    bytes: salp_bedrock::indexes_binary_contents(path.as_str())
+                    bytes: salp_bedrock::indexes_binary_contents(path)
                         .then(|| content.shared_bytes()),
                     path: path.to_string(),
-                    source: Arc::from(""),
+                    source: "".into(),
                 }),
                 WorkspacePathKind::Skip => {}
             }
@@ -135,7 +139,7 @@ impl WorkspaceSnapshot {
             .iter()
             .map(|file| BedrockProjectFile {
                 path: file.path.clone(),
-                source: Arc::clone(&file.source),
+                source: file.source.clone(),
             })
             .collect()
     }
@@ -220,10 +224,10 @@ pub async fn capture_config_only(
 /// [`capture_config_only`] directly when they have no sources owner.
 pub async fn capture(
     sources: &WorkspaceSources,
-    fs: &(impl ProjectFs + ?Sized),
+    fs: &dyn ProjectFs,
     root_uri: &str,
     policy: CapturePolicy<'_>,
-    progress: impl Fn(usize, usize),
+    progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<WorkspaceSnapshot, WorkspaceError> {
     if matches!(policy.scope, CaptureScope::ConfigOnly) {
         return capture_config_only(fs, root_uri, policy.config_path).await;
@@ -299,7 +303,7 @@ pub async fn capture(
     for entry in &manifests.entries {
         match &entry.source {
             Ok(source) => {
-                files.insert(entry.path.to_string(), Arc::clone(source));
+                files.insert(entry.path.to_string(), source.clone());
             }
             Err(_) if best_effort => {}
             Err(error) => {
@@ -323,7 +327,7 @@ pub async fn capture(
                 if salp_bedrock::indexes_binary_contents(path.as_str()) {
                     binary_paths.push(path.clone());
                 }
-                files.insert(path.to_string(), Arc::from(""));
+                files.insert(path.to_string(), salp_revision::Revision::default());
             }
             // What the project's own loaders read, so that an edit or a
             // deletion shows that the last build is out of date.
@@ -333,24 +337,20 @@ pub async fn capture(
     }
     let total = text_paths.len();
     progress(0, total);
-    // Keep the bounded read window full as ordered results arrive, instead
-    // of waiting for the slowest read at each fixed batch boundary.
-    let mut reads = stream::iter(text_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
     let mut completed = 0;
-    while let Some((path, result)) = reads.next().await {
+    let mut record = |path: camino::Utf8PathBuf,
+                      result: Result<SourceContent, salp_fs::FsError>| {
         match result {
             Ok(SourceContent::Text(source)) => {
-                files.insert(path.to_string(), source);
+                files.insert(path.into_string(), source);
             }
-            Ok(SourceContent::Binary(_)) if loaders.reads(path) => {
-                files.insert(path.to_string(), Arc::from(""));
+            Ok(SourceContent::Binary(_)) if loaders.reads(&path) => {
+                files.insert(path.into_string(), salp_revision::Revision::default());
             }
             Ok(SourceContent::Binary(_)) if best_effort => {}
             Ok(SourceContent::Binary(_)) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: "source is not valid UTF-8".into(),
                 })
             }
@@ -359,7 +359,7 @@ pub async fn capture(
             Err(_) if best_effort => {}
             Err(error) => {
                 return Err(WorkspaceError::File {
-                    path: path.to_string(),
+                    path: path.into_string(),
                     message: error.to_string(),
                 })
             }
@@ -368,28 +368,64 @@ pub async fn capture(
         if completed % SNAPSHOT_READ_CONCURRENCY == 0 || completed == total {
             progress(completed, total);
         }
-    }
-    // Binary files the index reads keep their bytes; one that cannot be
-    // read stays a path stub, as every other asset is.
-    let mut binaries = std::collections::BTreeMap::new();
-    let mut reads = stream::iter(binary_paths.iter())
-        .map(|path| async move { (path, sources.read_shared(fs, path).await) })
-        .buffered(SNAPSHOT_READ_CONCURRENCY);
-    while let Some((path, result)) = reads.next().await {
-        if let Ok(content) = result {
-            binaries.insert(path.to_string(), content.shared_bytes());
+        Ok(())
+    };
+    // A native batch resolves parent folders once and takes a few blocking
+    // tasks instead of several per file. Other hosts keep a window of
+    // independent reads full, so one slow read holds up no batch.
+    let native = fs.native_root().is_some();
+    for batch in text_paths.chunks_mut(if native {
+        NATIVE_READ_BATCH
+    } else {
+        total.max(1)
+    }) {
+        if native {
+            // The error of a whole batch names no file. Read those again one
+            // by one, for the same errors in the same order.
+            // Without a configuration the walk above didn't follow links.
+            let results = match &parsed {
+                Ok(_) => sources.read_shared_listed(fs, batch).await,
+                Err(_) => sources.read_shared_batch(fs, batch).await,
+            };
+            if let Ok(results) = results {
+                for (path, result) in batch.iter_mut().zip(results) {
+                    record(std::mem::take(path), result.map(|(source, _)| source))?;
+                }
+                continue;
+            }
+        }
+        let mut reads = stream::iter(batch.iter_mut())
+            .map(|path| async move {
+                let result = sources.read_shared(fs, path).await;
+                (std::mem::take(path), result)
+            })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            record(path, result)?;
         }
     }
+    drop(text_paths);
+    // Binary files the index reads keep their bytes; one that cannot be
+    // read stays a path stub, as every other asset is.
+    let read_binaries = async {
+        let mut binaries = std::collections::BTreeMap::new();
+        let mut reads = stream::iter(binary_paths.iter())
+            .map(|path| async move { (path, sources.read_shared(fs, path).await) })
+            .buffered(SNAPSHOT_READ_CONCURRENCY);
+        while let Some((path, result)) = reads.next().await {
+            if let Ok(content) = result {
+                binaries.insert(path.to_string(), content.shared_bytes());
+            }
+        }
+        binaries
+    };
     // Captured config text governs both pack and dependency exclusions, even
     // when a native project uses a nonstandard config filename.
-    let scripts = salp_typescript::load_sources_with_captured(
-        fs,
-        None,
-        Some(&config_source),
-        best_effort,
-        &files,
-    )
-    .await;
+    // Pack reads above enforce the capture policy. An unreadable extra input
+    // outside the packs must not prevent the workspace from opening.
+    let scripts =
+        salp_typescript::load_sources_with_captured(fs, None, Some(&config_source), true, &files);
+    let (mut binaries, scripts) = future::join(read_binaries, scripts).await;
     let mut scripts = match scripts {
         Ok(scripts) => scripts,
         Err(_) if best_effort => salp_typescript::Sources {
@@ -446,28 +482,34 @@ pub fn relative_path_from_workspace_uri(root_uri: &str, file_uri: &str) -> Optio
 /// compares without ASCII case (a case-insensitive filesystem), and the
 /// path keeps the URI's spelling.
 pub(crate) fn relative_path_in(root_uri: &str, file_uri: &str, fold_case: bool) -> Option<String> {
-    let root = normalize_root_uri(root_uri);
-    let file = file_uri.to_owned();
-    if file == root || (fold_case && file.eq_ignore_ascii_case(&root)) {
-        return Some("".into());
+    let root = root_uri.trim_end_matches('/');
+    if file_uri == root || (fold_case && file_uri.eq_ignore_ascii_case(root)) {
+        return Some(String::new());
     }
 
-    let (root_unc, root_segs) = uri_path_segments(&root);
-    let (file_unc, file_segs) = uri_path_segments(&file);
-    if root_unc != file_unc || file_segs.len() < root_segs.len() {
+    // Compare one decoded segment at a time. Ordinary editor URIs borrow
+    // every segment and allocate only the final project-relative path.
+    let (root_unc, root_segments) = uri_path_segments(root);
+    let (file_unc, mut file_segments) = uri_path_segments(file_uri);
+    if root_unc != file_unc {
         return None;
     }
-    if root_segs
-        .iter()
-        .zip(file_segs.iter())
-        .enumerate()
-        .any(|(index, (a, b))| {
-            !(same_segment(index, a, b) || fold_case && a.eq_ignore_ascii_case(b))
-        })
-    {
-        return None;
+    for (index, expected) in root_segments.enumerate() {
+        let actual = file_segments.next()?;
+        if !(same_segment(index, &expected, &actual)
+            || fold_case && expected.eq_ignore_ascii_case(&actual))
+        {
+            return None;
+        }
     }
-    Some(file_segs[root_segs.len()..].join("/"))
+    let mut relative = String::with_capacity(file_uri.len().saturating_sub(root.len()));
+    for segment in file_segments {
+        if !relative.is_empty() {
+            relative.push('/');
+        }
+        relative.push_str(&segment);
+    }
+    Some(relative)
 }
 
 /// Editors spell a Windows drive letter in either case (`C:` and `c%3A`), so
@@ -487,18 +529,19 @@ pub(crate) fn normalize_root_uri(root_uri: &str) -> String {
     root_uri.trim_end_matches('/').to_owned()
 }
 
-fn uri_path_segments(uri: &str) -> (bool, Vec<String>) {
+fn uri_path_segments(uri: &str) -> (bool, impl Iterator<Item = std::borrow::Cow<'_, str>>) {
     let (unc, path) = match uri.strip_prefix("file://") {
         Some(path) => crate::documents::file_uri_components(path),
         None => (false, uri.strip_prefix("file:").unwrap_or(uri)),
     };
-    (
-        unc,
-        path.split('/')
-            .filter(|part| !part.is_empty())
-            .map(crate::documents::percent_decode)
-            .collect(),
-    )
+    let segments = path.split('/').filter(|part| !part.is_empty()).map(|part| {
+        if part.contains('%') {
+            std::borrow::Cow::Owned(crate::documents::percent_decode(part))
+        } else {
+            std::borrow::Cow::Borrowed(part)
+        }
+    });
+    (unc, segments)
 }
 
 fn encode_path_segment(value: &str) -> String {
@@ -598,7 +641,7 @@ mod tests {
                 &fs,
                 "file:///workspace",
                 CapturePolicy::packs(Utf8Path::new("config.json"), false),
-                |read, total| progress.lock().unwrap().push((read, total)),
+                &|read, total| progress.lock().unwrap().push((read, total)),
             ),
         )
         .await
@@ -610,6 +653,63 @@ mod tests {
             .windows(2)
             .all(|files| files[0].path < files[1].path));
         assert_eq!(*progress.lock().unwrap(), vec![(0, 33), (32, 33), (33, 33)]);
+    }
+
+    #[tokio::test]
+    async fn native_batches_match_the_portable_capture_across_boundaries() {
+        let config = br#"{"name":"probe","packs":{"behaviorPack":"BP"}}"#;
+        let files = std::iter::once(("config.json".to_owned(), config.to_vec()))
+            .chain((0..521).map(|i| {
+                (
+                    format!("BP/entities/é-{i:03}.json"),
+                    if i == 256 {
+                        vec![0xff]
+                    } else {
+                        format!(r#"{{"id":{i}}}"#).into_bytes()
+                    },
+                )
+            }))
+            .chain([
+                ("BP/structures/a.mcstructure".into(), vec![0xff, 0]),
+                ("BP/textures/b.png".into(), vec![0xff]),
+            ])
+            .collect::<Vec<_>>();
+        let virtual_fs = MemFs::with_files(files.iter().map(|(p, b)| (p, b)));
+        let root = std::env::temp_dir().join(format!(
+            "salp-batch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for (path, bytes) in &files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let native = salp_fs::NativeFs::new(&root);
+        let run = async |fs: &dyn ProjectFs, best_effort: bool| {
+            let progress = std::sync::Mutex::new(Vec::new());
+            let result = capture(
+                &WorkspaceSources::default(),
+                fs,
+                "file:///probe",
+                CapturePolicy::packs(Utf8Path::new("config.json"), best_effort),
+                &|done, total| progress.lock().unwrap().push((done, total)),
+            )
+            .await;
+            (
+                result.map_err(|e| e.to_string()),
+                progress.into_inner().unwrap(),
+            )
+        };
+        for best_effort in [false, true] {
+            let expected = run(&virtual_fs, best_effort).await;
+            assert_eq!(expected.0.is_ok(), best_effort);
+            assert_eq!(run(&native, best_effort).await, expected);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -635,7 +735,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -705,7 +805,7 @@ mod tests {
             fs.as_ref(),
             &crate::file_uri(&root),
             CapturePolicy::packs(Utf8Path::new("custom.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -743,7 +843,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -769,7 +869,7 @@ mod tests {
             &fs,
             "file:///workspace",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .is_err());
@@ -811,6 +911,24 @@ mod tests {
     }
 
     #[test]
+    fn relative_segments_preserve_decoded_slashes_and_the_editors_spelling() {
+        assert_eq!(
+            relative_path_in(
+                "file:///C:/Test%20Pack//",
+                "file://localhost/c%3A/test pack//BP/%61%2Fb%3F.json",
+                true
+            )
+            .as_deref(),
+            Some("BP/a/b?.json")
+        );
+        assert_eq!(
+            relative_path_in("file:///a/b", "file:///a%2Fb/c", false),
+            None
+        );
+        assert_eq!(relative_path_in("file:///a/b", "file:///a", false), None);
+    }
+
+    #[test]
     fn uri_aliases_of_one_file_resolve_to_one_relative_path() {
         let roots = [
             "file:///C:/projects/addon",
@@ -844,25 +962,25 @@ mod tests {
 
     #[test]
     fn native_snapshot_keeps_source_allocations() {
-        let text: Arc<str> = Arc::from("{\"minecraft:entity\":{}}");
-        let captured = salp_workspace::SourceSnapshot::new(
+        let text = salp_revision::Revision::from("{\"minecraft:entity\":{}}");
+        let captured = salp_workspace::SourceSnapshot::from_sorted(
             1,
             [(
                 salp_fs::PathKey::from("BP/entities/example.json"),
-                SourceContent::Text(Arc::clone(&text)),
+                SourceContent::Text(text.clone()),
             )]
-            .into(),
+            .into_iter(),
         );
         let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
         assert_eq!(seeded.revision, captured.revision);
-        assert!(Arc::ptr_eq(&seeded.files[0].source, &text));
-        assert!(Arc::ptr_eq(&seeded.bedrock_files()[0].source, &text));
-        assert!(Arc::ptr_eq(&seeded.into_bedrock_files()[0].source, &text));
+        assert!(seeded.files[0].source.same(&text));
+        assert!(seeded.bedrock_files()[0].source.same(&text));
+        assert!(seeded.into_bedrock_files()[0].source.same(&text));
     }
 
     #[test]
     fn normalization_keeps_revision_and_shared_sources() {
-        let text: Arc<str> = Arc::from("{\r\n  \"é🦀\": true\r\n}");
+        let text = salp_revision::Revision::from("{\r\n  \"é🦀\": true\r\n}");
         let snapshot = WorkspaceSnapshot {
             root_uri: "file:///workspace///".into(),
             config_source: "{\r\n  \"name\": \"é🦀\"\r\n}".into(),
@@ -870,12 +988,12 @@ mod tests {
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/z.json".into(),
-                    source: Arc::clone(&text),
+                    source: text.clone(),
                 },
                 WorkspaceFileEntry {
                     bytes: None,
                     path: "BP/a.json".into(),
-                    source: Arc::clone(&text),
+                    source: text.clone(),
                 },
             ],
             revision: 41,
@@ -885,14 +1003,11 @@ mod tests {
         assert_eq!(normalized.config_source, snapshot.config_source);
         assert_eq!(normalized.revision, 41);
         assert_eq!(normalized.files[0].path, "BP/a.json");
-        assert!(normalized
-            .files
-            .iter()
-            .all(|file| Arc::ptr_eq(&file.source, &text)));
+        assert!(normalized.files.iter().all(|file| file.source.same(&text)));
         assert!(normalized
             .into_bedrock_files()
             .iter()
-            .all(|file| Arc::ptr_eq(&file.source, &text)));
+            .all(|file| file.source.same(&text)));
     }
 
     #[tokio::test]
@@ -947,7 +1062,7 @@ mod tests {
             &fs,
             "file:///salp/workspace/demo",
             CapturePolicy::packs(Utf8Path::new("config.json"), false),
-            |_, _| {},
+            &|_, _| {},
         )
         .await
         .unwrap();
@@ -958,22 +1073,20 @@ mod tests {
             .find(|file| file.path == manifest.as_str())
             .unwrap();
         let saved = sources.snapshot(None);
-        assert!(Arc::ptr_eq(
-            &entry.source,
-            &saved.sources()[&salp_fs::PathKey::from(manifest)]
-                .shared_text()
-                .unwrap()
-        ));
+        assert!(entry
+            .source
+            .same(saved.content(manifest).unwrap().revision().unwrap()));
         let script = snapshot
             .files
             .iter()
             .find(|file| file.path == "BP/scripts/main.ts")
             .expect("pack script captured");
         assert!(
-            Arc::ptr_eq(
-                &script.source,
-                &saved.sources()[&salp_fs::PathKey::from("BP/scripts/main.ts")]
-                    .shared_text()
+            script.source.same(
+                saved
+                    .content(Utf8Path::new("BP/scripts/main.ts"))
+                    .unwrap()
+                    .revision()
                     .unwrap()
             ),
             "parallel script capture must preserve WorkspaceSources allocations for pack files"
@@ -1049,8 +1162,8 @@ mod tests {
                 "file://localhost/server/pack/BP/a.json",
                 Some(file),
             ),
-            ("file://C:/pack", "file://c%3A/pack/BP/a.json", Some(file)),
-            ("file://C:/pack", "file:///c%3A/pack/BP/a.json", Some(file)),
+            ("file:///C:/pack", "file://c%3A/pack/BP/a.json", None),
+            ("file:///C:/pack", "file:///c%3A/pack/BP/a.json", Some(file)),
         ] {
             assert_eq!(
                 relative_path_from_workspace_uri(root, uri).as_deref(),

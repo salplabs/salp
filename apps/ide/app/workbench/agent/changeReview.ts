@@ -1,4 +1,4 @@
-import type { GitTextureDiff } from '@salpland/ide-runtime/protocol'
+import type { GitTextureDiff } from '@salplabs/ide-runtime/protocol'
 import { mimeForImagePath } from '~/shared/image/imageCodec'
 import type { ChangeEntry } from './changeset'
 

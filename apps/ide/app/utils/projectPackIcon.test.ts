@@ -31,7 +31,8 @@ describe('readProjectPackIcon', () => {
   it('falls back to the next pack that has an icon', async () => {
     const icon = await readProjectPackIcon(
       memoryFs({
-        'config.json': '// comment\n{ "packs": { "resourcePack": "RP", "behaviorPack": "BP" } }',
+        'config.json':
+          '\uFEFF{\n// comment\n"packs": { "resourcePack": "RP", "behaviorPack": "BP" } }',
         'BP/pack_icon.png': new Uint8Array([1])
       })
     )

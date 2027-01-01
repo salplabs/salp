@@ -1,12 +1,15 @@
-import { GraphView, neighbour } from '@salpland/catena'
-import { NONE, SELECTED } from '@salpland/catena/graph'
-import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { GraphView, neighbour } from '@salplabs/catena'
+import { NONE, SELECTED } from '@salplabs/catena/graph'
+import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
+import { prepareGraphs } from '~/utils/graphPreparation'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import type {
   DialogueSource,
   SceneChange
 } from '../../../app/features/dialogue/runtime/dialogueSource'
 import { DialogueGraph } from './dialogueGraph'
+
+prepareGraphs()
 
 export class DialogueCanvas {
   readonly map: DialogueGraph
@@ -18,7 +21,7 @@ export class DialogueCanvas {
     private readonly choose: (index: number) => void
   ) {
     const map = (this.map = new DialogueGraph(file))
-    const view = (this.view = new GraphView(map.graph, {
+    const view = (this.view = new GraphView(map.graph, map, {
       legalTypes: () => 0,
       connect() {},
       selected: () => {
@@ -64,7 +67,7 @@ export class DialogueCanvas {
       graph.setFlag(node, SELECTED, true)
       this.view.element.setAttribute(
         'aria-label',
-        'Scene map, ' + graph.strings.text(graph.label[graph.firstRow[node]!]!)
+        'Scene map, ' + this.map.label(graph.firstRow[node]!)
       )
     }
     this.view.invalidate()

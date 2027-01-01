@@ -21,11 +21,11 @@ use std::{
 
 use rusty_leveldb::env::Env as _;
 
-use crate::snapshot_files::{changed_snapshot_files, read_source_file};
-use crate::{hash_file, Dimension, WorldFileHashes};
+use crate::snapshot_files::{changed_snapshot_files, load_snapshot_files};
+use crate::{Dimension, WorldFileHashes};
 use camino::Utf8Path;
 use rusty_leveldb::{LdbIterator as _, MemEnv};
-use salp_fs::{normalize_slashes, ProjectFs};
+use salp_fs::ProjectFs;
 
 use crate::{
     db_env::{open_database, OpenDatabase},
@@ -33,7 +33,7 @@ use crate::{
     PreviewColumnCache,
 };
 
-type SubChunkIndex = HashMap<(crate::keys::Dimension, i32, i32), Vec<i8>>;
+use crate::db_reads::SubChunkIndex;
 // The browser scene budget is shared with the WASM region-mesh cache.
 const PREVIEW_CACHE_BYTE_BUDGET: usize = 48 * 1024 * 1024;
 
@@ -95,7 +95,7 @@ impl WebWorldSnapshot {
         self.with_db(|db| {
             let mut iterator = db.db.new_iter().map_err(crate::db_reads::read_error)?;
             while iterator.advance() {
-                let Some((key, _)) = iterator.current() else {
+                let Some((key, bytes)) = iterator.current() else {
                     break;
                 };
                 let Ok(parsed) = crate::keys::ChunkKey::parse(&key) else {
@@ -109,8 +109,9 @@ impl WebWorldSnapshot {
                 let entries = index
                     .entry((parsed.dimension, parsed.x, parsed.z))
                     .or_default();
-                if !entries.contains(&sub_chunk_y) {
-                    entries.push(sub_chunk_y);
+                entries.mismatch |= crate::subchunk::check_height(&bytes, sub_chunk_y).is_err();
+                if !entries.heights.contains(&sub_chunk_y) {
+                    entries.heights.push(sub_chunk_y);
                 }
             }
             db.damage.check()
@@ -138,7 +139,7 @@ impl WebWorldSnapshot {
                     index
                         .get(&(dimension, *x, *z))
                         .into_iter()
-                        .flatten()
+                        .flat_map(|column| &column.heights)
                         .filter_map(move |sub_chunk_y| {
                             crate::keys::ChunkKey::build(
                                 *x,
@@ -178,10 +179,6 @@ impl WebWorldSnapshot {
         self.preview_cache.borrow_mut().get(dimension, x, z)
     }
 
-    pub fn has_cached_preview(&self, dimension: crate::keys::Dimension, x: i32, z: i32) -> bool {
-        self.preview_cache.borrow().contains(dimension, x, z)
-    }
-
     pub fn cache_preview(
         &self,
         dimension: crate::keys::Dimension,
@@ -201,9 +198,6 @@ impl WebWorldSnapshot {
         z: i32,
     ) -> Option<std::rc::Rc<crate::DecodedChunkColumn>> {
         self.decoded_column_cache.borrow_mut().get(dimension, x, z)
-    }
-    pub fn has_cached_decoded_column(&self, dimension: Dimension, x: i32, z: i32) -> bool {
-        self.decoded_column_cache.borrow().contains(dimension, x, z)
     }
     pub fn cache_decoded_column(
         &self,
@@ -230,11 +224,6 @@ impl WebWorldSnapshot {
             .invalidate_columns(dimension, columns);
     }
 
-    pub fn clear_preview_cache(&self) {
-        self.preview_cache.borrow_mut().clear();
-        self.decoded_column_cache.borrow_mut().clear();
-    }
-
     /// Add newly written sub-chunk keys to an already-built index. Most edits
     /// touch existing keys; keeping the index current avoids rescanning the
     /// complete database after every paint or undo operation.
@@ -255,9 +244,9 @@ impl WebWorldSnapshot {
                 .entry((parsed.dimension, parsed.x, parsed.z))
                 .or_default();
             if let Some(sub_chunk_y) = sub_chunk_y {
-                if !keys.contains(&sub_chunk_y) {
-                    keys.push(sub_chunk_y);
-                    keys.sort_unstable();
+                if !keys.heights.contains(&sub_chunk_y) {
+                    keys.heights.push(sub_chunk_y);
+                    keys.heights.sort_unstable();
                 }
             }
         }
@@ -273,12 +262,15 @@ impl WebWorldSnapshot {
             .filter(|((entry_dimension, _, _), _)| {
                 dimension.is_none_or(|wanted| entry_dimension.raw() == wanted)
             })
-            .map(|((_, x, z), keys)| ((*x, *z), keys.len() as u32))
+            .map(|((_, x, z), keys)| ((*x, *z), keys.heights.len() as u32))
             .collect())
     }
 
     /// Fetch one raw record by exact key.
     pub fn get_record(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if let Some(index) = self.index.borrow().as_ref() {
+            crate::db_reads::check_edit_column(index, key)?;
+        }
         self.with_db(|db| crate::db_reads::read_record(&mut db.db, &db.damage, key))
     }
 
@@ -320,24 +312,14 @@ pub async fn open_world_db_snapshot(
         }
         .into());
     }
-    let files = fs.walk_files(db_dir).await.map_err(WorldError::from)?;
     let env = std::rc::Rc::new(MemEnv::new());
     // The virtual dir name matches the source layout's final segment so
     // relative names line up with the FSA directory for write-back.
     let virtual_dir = PathBuf::from("db");
-    let mut originals = WorldFileHashes::new();
-    for path in files {
-        let relative = path
-            .strip_prefix(db_dir)
-            .map(|rest| normalize_slashes(rest.as_str()))
-            .unwrap_or_else(|_| path.file_name().unwrap_or_default().to_owned());
-        if relative.is_empty() || relative.split('/').any(|part| part == "..") {
-            continue;
-        }
-        let bytes = read_source_file(fs, &path).await?;
-        seed_file(&*env, &virtual_dir.join(&relative), &bytes)?;
-        originals.insert(relative, hash_file(&bytes));
-    }
+    let originals = load_snapshot_files(fs, db_dir, |relative, bytes| {
+        seed_file(&env, &virtual_dir.join(relative), bytes)
+    })
+    .await?;
     let mut snapshot = WebWorldSnapshot {
         env,
         db_dir: virtual_dir,

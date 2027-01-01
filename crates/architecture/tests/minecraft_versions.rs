@@ -8,47 +8,14 @@ use regex::Regex;
 use salp_architecture::*;
 use serde_json::Value;
 
-const DATA: &str = "crates/bedrock/bedrock_data";
+/// The data in use, linked by `cargo bedrock-data`.
+const DATA: &str = "packages/data/source/bedrock";
 
 fn data(file: &str) -> Value {
-    let text = fs::read_to_string(root().join(DATA).join(file)).unwrap();
+    let path = root().join(DATA).join(file);
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}. Run `cargo bedrock-data`", path.display()));
     serde_json::from_str(&text).unwrap()
-}
-
-fn numbers(version: &str) -> Vec<u32> {
-    version.split('.').map(|n| n.parse().unwrap()).collect()
-}
-
-#[test]
-fn the_latest_versions_match_the_format_versions() {
-    let latest = data("minecraftVersions.json");
-    let [stable, preview] = ["stable", "preview"].map(|name| latest[name].as_str().unwrap());
-    let formats = data("formatVersions.json");
-    assert_eq!(
-        formats.as_object().unwrap().len(),
-        1,
-        "formatVersions.json only lists versions; minecraftVersions.json names the latest"
-    );
-    let formats: Vec<&str> = formats["formatVersions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|version| version.as_str().unwrap())
-        .collect();
-    assert!(
-        formats.is_sorted_by(|left, right| numbers(left) < numbers(right)),
-        "formatVersions.json must list each version once, oldest first"
-    );
-    assert!(
-        formats.contains(&stable),
-        "formatVersions.json must list the stable version {stable}"
-    );
-    // Without a preview newer than the stable version, both are the same.
-    assert_eq!(
-        formats.last(),
-        Some(&preview),
-        "the preview version must be the last of formatVersions.json"
-    );
 }
 
 /// `text` without its inline unit-test modules, which may stand anywhere. Their

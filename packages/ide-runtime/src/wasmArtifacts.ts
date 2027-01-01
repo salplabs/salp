@@ -13,16 +13,16 @@ import {
 } from './durableAssetCache'
 import {
   installWasmShareReceiver,
-  loadDeferredModule,
   requestWorkspaceModule,
-  wasmFetchLock
+  wasmFetchLock,
+  wasmResponse
 } from './wasmModuleShare'
 import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability } from './protocol'
 /**
  * Lazy WASM artifact loaders (architecture Step 7 / Phase 2).
  *
  * Each loader imports an artifact-specific package export
- * (`@salpland/salp-wasm/workspace|world`). Combined main-thread loading is
+ * (`@salplabs/salp-wasm/workspace|world`). Combined main-thread loading is
  * banned: these must run inside a Worker (or Node/Vitest test harness).
  *
  * Bedrock catalog bytes are shared across workers via `bedrockDataShare`
@@ -32,8 +32,8 @@ import { assertProtocol, HostFailure, hostErrorFromUnknown, type HostCapability 
  * across page loads when running in the browser IDE.
  */
 
-type WorkspaceModule = typeof import('@salpland/salp-wasm/workspace')
-type WorldModule = typeof import('@salpland/salp-wasm/world')
+type WorkspaceModule = typeof import('@salplabs/salp-wasm/workspace')
+type WorldModule = typeof import('@salplabs/salp-wasm/world')
 type ArtifactKind = 'workspace' | 'world'
 
 /** What each engine must advertise before its worker uses it. */
@@ -71,7 +71,7 @@ export function assertWasmWorkerContext(label: string): void {
 }
 
 async function resolveWasmAssetUrl(kind: ArtifactKind): Promise<string> {
-  const urls = await import('@salpland/salp-wasm/wasm-urls')
+  const urls = await import('@salplabs/salp-wasm/wasm-urls')
   switch (kind) {
     case 'workspace':
       return urls.workspaceWasmUrl
@@ -85,7 +85,6 @@ type WasmArtifactModule = {
     module_or_path?: BufferSource | Response | URL | string | { module_or_path: WebAssembly.Module }
   ) => Promise<unknown>
   protocolInfo: () => unknown
-  provideDeferredModule?: (module: WebAssembly.Module) => void
   initializeBedrockDataAsync: (bytes: Uint8Array) => Promise<void>
 }
 
@@ -99,38 +98,24 @@ type WasmArtifactModule = {
  */
 async function instantiateArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Promise<void> {
   const shared = kind === 'workspace' ? await requestWorkspaceModule() : null
-  if (shared) {
-    await wasm.default({ module_or_path: shared.module })
-    provideDeferred(wasm, shared.deferred)
-    return
-  }
-  await loadOwnArtifact(kind, wasm)
-  if (kind === 'workspace') provideDeferred(wasm, loadDeferredModule())
-}
-
-/** Without them, the first call of a deferred function requests them itself. */
-function provideDeferred(
-  wasm: WasmArtifactModule,
-  deferred: Promise<WebAssembly.Module | null>
-): void {
-  void deferred.then(
-    module => module && wasm.provideDeferredModule?.(module),
-    () => {}
-  )
+  if (shared) await wasm.default({ module_or_path: shared })
+  else await loadOwnArtifact(kind, wasm)
 }
 
 async function loadOwnArtifact(kind: ArtifactKind, wasm: WasmArtifactModule): Promise<void> {
+  const url = await resolveWasmAssetUrl(kind)
   if (!shouldUseDurableAssetCache()) {
-    await wasm.default()
+    if (url.endsWith('.wasm.gz')) await wasm.default(wasmResponse(url, await fetch(url)))
+    else await wasm.default()
     return
   }
-  const url = await resolveWasmAssetUrl(kind)
   const lockName = wasmFetchLock(kind)
 
   const instantiateFromCache = async (forceNetwork: boolean): Promise<void> => {
     await consumeDurableAssetResponse({
+      waitForPersistence: true,
       consume: async response => {
-        await wasm.default(response)
+        await wasm.default(wasmResponse(url, response))
       },
       cacheName: WASM_ASSET_CACHE,
       url,
@@ -180,8 +165,8 @@ async function loadArtifact<T extends WasmArtifactModule>(
     throw new HostFailure({
       ...failure,
       message:
-        `Failed to load @salpland/salp-wasm/${kind} artifact (${failure.message}). ` +
-        'Run `pnpm package:wasm` to generate the split artifacts under packages/salp-wasm.'
+        `Failed to load @salplabs/salp-wasm/${kind} artifact (${failure.message}). ` +
+        'Run `pnpm package:wasm` to generate the artifacts under packages/salp-wasm.'
     })
   }
 }
@@ -210,11 +195,11 @@ function createArtifactLoader<T extends WasmArtifactModule>(
 
 const workspaceLoader = createArtifactLoader<WorkspaceModule>(
   'workspace',
-  () => import('@salpland/salp-wasm/workspace')
+  () => import('@salplabs/salp-wasm/workspace')
 )
 const worldLoader = createArtifactLoader<WorldModule>(
   'world',
-  () => import('@salpland/salp-wasm/world')
+  () => import('@salplabs/salp-wasm/world')
 )
 
 /**

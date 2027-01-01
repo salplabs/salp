@@ -71,6 +71,9 @@ export function defineMark(style: MarkStyle): number {
   if (STYLES.length === 1 << STYLE_BITS) throw new Error('Too many editor marks')
   return STYLES.push(style) - 1
 }
+/** Adds a look that is only a color in some place. It is also the value of a mark without data. */
+export const defineColorMark = (place: MarkStyle['place'], color: string, shape = SOLID): number =>
+  defineMark({ place, paint: paintOf(defineColor(color), shape) })
 export const markValue = (style: number, data: number): number => (data << STYLE_BITS) | style
 export const markData = (value: number): number => value >> STYLE_BITS
 export const markStyle = (value: number): MarkStyle => STYLES[value & ((1 << STYLE_BITS) - 1)]!

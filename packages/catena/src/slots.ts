@@ -1,4 +1,4 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 
 /** Slots that changed since they were last read. Adding one twice costs nothing. */
 export class SlotSet {

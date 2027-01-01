@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from 'vite-plus/test'
+import { StickyLines } from '../extensions/stickyLines'
 import { pasteFromClipboard } from '../features/clipboard'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
+import { insertText } from '../model/commands'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
+import { insertNewline } from '../model/newline'
 import { mainRange, singleSelection } from '../model/selection'
 import { createEditor, lineNumbers, rowTokens, stubPage } from '../testPage'
 import { EditorView } from './editorView'
@@ -90,7 +93,7 @@ describe('another document in the same view', () => {
     const next = modelOf('two')
     view.open(next)
     expect(field.value).toBe('')
-    expect(view.input.composing).toBe(false)
+    expect(view.input.composed).toBeUndefined()
     field.dispatchEvent(new Event('compositionend', { bubbles: true }))
     expect([model.text.toString(), next.text.toString()]).toEqual(['one', 'two'])
     view.dispose()
@@ -194,6 +197,32 @@ it('wraps lines and moves through their rows', () => {
   expect(model.text.lineAt(mainRange(model.selection).head)).toBe(0)
   moveByRows(view, -99, false, goals)
   expect(mainRange(model.selection).head).toBe(0)
+  view.dispose()
+})
+
+it('keeps the column beyond an emoji at the edge of a long line slice', () => {
+  const first = 'a'.repeat(5000)
+  const second = 'b'.repeat(3999) + '😀' + 'c'.repeat(2000)
+  const { model, view } = create(first + '\n' + second, { wraps: false })
+  model.select(singleSelection(first.length))
+  moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(first.length + 1 + 5000)
+  insertText(model, 'x')
+  expect(model.text.toString()).toBe(
+    first + '\n' + second.slice(0, 5000) + 'x' + second.slice(5000)
+  )
+  view.dispose()
+})
+
+it('counts tabs and wide characters across long row slices in both directions', () => {
+  const first = 'a'.repeat(3999) + '界\t' + 'a'.repeat(1000)
+  const second = 'b'.repeat(3999) + '😀\t' + 'c'.repeat(2000)
+  const { model, view } = create(first + '\n' + second, { wraps: false, tabSize: 4 })
+  model.select(singleSelection(first.length))
+  expect(moveByRows(view, 1, false)).toEqual([5004])
+  expect(mainRange(model.selection).head).toBe(first.length + 1 + 5002)
+  moveByRows(view, -1, false)
+  expect(mainRange(model.selection).head).toBe(first.length)
   view.dispose()
 })
 
@@ -343,6 +372,31 @@ it('shows white space, and the guide of the block around the caret', () => {
   expect(active.style.top).toBe('40px')
   expect(active.style.height).toBe('40px')
   expect(active.style.left).toBe('16px')
+})
+
+it.each([true, false])('reads far brackets bit by bit, with colors: %s', async bracketColors => {
+  // Equal texts share what is known about them, so each case has its own.
+  const row = `  "x": { "y": ${bracketColors} },\n`
+  const { model, view } = create(`{\n${row.repeat(200_000)}  "z": 1\n}`, { bracketColors })
+  const sticky = new StickyLines(view)
+  const shows = (part: string) =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-box')].some(box =>
+      box.style.cssText.includes(part)
+    )
+  view.focus()
+  model.select(singleSelection(model.text.length - 2))
+  view.reveal()
+  view.flush()
+  // Asking for no more than what is known already shows that nothing went through the whole text.
+  expect(model.text.readBrackets(0)).toBe(false)
+  expect(shows('guide-active')).toBe(false)
+  await vi.waitFor(() => {
+    view.flush()
+    expect(shows('guide-active')).toBe(true)
+  })
+  expect(model.text.readBrackets(0)).toBe(true)
+  sticky.dispose()
+  view.dispose()
 })
 
 it('is as high as its text without a gutter', () => {
@@ -566,6 +620,27 @@ it('adds rows in batches while it scrolls, and always has those on the screen', 
   view.dispose()
 })
 
+it('keeps the lines on the screen when others change above and below them', () => {
+  const { view, model } = create(
+    Array.from({ length: 200 }, (_, line) => `line ${line}`).join('\n')
+  )
+  view.dom.scrollTop = 1000
+  view.dom.dispatchEvent(new Event('scroll'))
+  view.flush()
+  expect(rowOf(view, 50)).toBe('line 50')
+  const added = (line: number, insert: string) => {
+    const at = model.text.lineStart(line)
+    return { from: at, to: at, insert: model.text.create(insert) }
+  }
+  const start = model.text.lineStart(20)
+  const removed = { from: start, to: model.text.lineStart(21), insert: model.text.create('') }
+  model.edit({ changes: [added(10, 'a\nb\nc\n'), removed, added(150, 'd\ne\nf\ng\n')] })
+  view.flush()
+  expect(view.scrollTop).toBe(1040)
+  expect(rowOf(view, 52)).toBe('line 50')
+  view.dispose()
+})
+
 it('reports explicit fold operations without announcing restoration or typing', () => {
   const onFold = vi.fn()
   const { view, model } = create('{\n  1\n}', { onFold })
@@ -660,6 +735,23 @@ it('keeps long wrapped lines indexed without splitting surrogate pairs', () => {
     expect(row.text).toMatch(/^ *😀*$/u)
     expect(view.segmentOf(0, row.from)).toBe(row.segment)
     if (row.segment) expect(row.firstColumn).toBe(2)
+  }
+  view.dispose()
+})
+
+it('plans only the rows on the screen after a long wrapped line is split', () => {
+  const { model, view } = create('word '.repeat(200_000), { wraps: true })
+  const middle = model.text.length >> 1
+  model.select(singleSelection(middle))
+  view.reveal()
+  view.flush()
+  const placed = vi.spyOn(view, 'segmentStart')
+  for (let count = 0; count < 3; count++) {
+    placed.mockClear()
+    insertNewline(model, view.indentation)
+    view.reveal()
+    view.flush()
+    expect(placed.mock.calls.length).toBeLessThan(1000)
   }
   view.dispose()
 })

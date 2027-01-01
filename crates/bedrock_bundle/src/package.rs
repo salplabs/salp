@@ -7,7 +7,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ATTRIBUTION: &[&str] = &["LICENSE.bridge-core", "README.md"];
+/// The data is MIT, and so are the parts of it from bridge-core. Texts from
+/// Microsoft's documentation are CC BY 4.0, which `LICENSE-DOCS` explains.
+const ATTRIBUTION: &[&str] = &[
+    "LICENSE",
+    "LICENSE.bridge-core",
+    "LICENSE-DOCS",
+    "README.md",
+];
+
+/// The frame of a bundle people download: level 19 in a 4 MB window. An 8 MB
+/// window saves 2 KB of a 413 KB bundle and doubles the decoder's buffer. The
+/// body checksum covers the frame, so it carries none of its own.
+pub(crate) fn packed(payload: &[u8]) -> Vec<u8> {
+    let mut compressor = zstd::bulk::Compressor::new(19).expect("zstd level 19");
+    for parameter in [
+        zstd::zstd_safe::CParameter::WindowLog(22),
+        zstd::zstd_safe::CParameter::ChecksumFlag(false),
+        zstd::zstd_safe::CParameter::ContentSizeFlag(true),
+    ] {
+        compressor
+            .set_parameter(parameter)
+            .expect("supported zstd parameter");
+    }
+    compressor.compress(payload).expect("compressing in memory")
+}
 
 /// The release bundle file name for `version`.
 pub fn bundle_name(version: &str) -> String {
@@ -37,7 +61,7 @@ pub fn package(
         out_dir,
         source,
         version,
-        &compile(source, version)?,
+        &compile(source, version, packed)?,
         options,
     )
 }
@@ -46,7 +70,7 @@ pub fn package(
 /// catches a compiler change the sources' stamp cannot see.
 pub fn check(out_dir: &Path, source: &Path, version: &str) -> io::Result<PathBuf> {
     let output = out_dir.join(bundle_name(version));
-    let current = compile(source, version)?;
+    let current = compile(source, version, packed)?;
     if fs::read(&output).ok() != Some(current.bytes) {
         return Err(io::Error::other(format!(
             "{} is not what the current compiler writes; run `cargo bedrock-data`",
@@ -76,7 +100,9 @@ fn write(
         }
     }
     for file in ATTRIBUTION {
-        fs::copy(source.join(file), out_dir.join(format!("bedrock-{file}")))?;
+        // Not a copy, which would be read-only like the download it comes from.
+        let text = fs::read(source.join(file))?;
+        write_atomically(&out_dir.join(format!("bedrock-{file}")), &text)?;
     }
     if options.web {
         write_atomically(
@@ -107,38 +133,31 @@ mod tests {
         checkout::{resource_paths, source_directory},
         BedrockData,
     };
-    use std::sync::{Arc, OnceLock};
+    use std::sync::OnceLock;
 
     const VERSION: &str = "0.0.0-test";
 
     /// The checkout compiled once: a process compiles one bundle.
     fn compiled() -> &'static Compiled {
         static COMPILED: OnceLock<Compiled> = OnceLock::new();
-        COMPILED.get_or_init(|| compile(&source_directory(), VERSION).unwrap())
+        COMPILED.get_or_init(|| compile(&source_directory().unwrap(), VERSION, packed).unwrap())
     }
 
     #[test]
     fn bundle_holds_every_source_and_the_compiled_artifacts() {
-        let source = source_directory();
+        let source = source_directory().unwrap();
         let paths = resource_paths(&source).unwrap();
         let mut unique = paths.clone();
         unique.dedup();
         assert_eq!(unique, paths, "paths are sorted and unique");
-        assert!(!paths.contains(&"schemaScript/general/uuid.json".to_owned()));
-        for required in [
-            "studio/voxel/blockModels.json",
-            "studio/voxel/specialModels.json",
-        ] {
-            assert!(paths.contains(&required.to_owned()), "{required}");
-        }
-        // The IDE consumes the feature view and the particle and feature studios at build time.
-        assert!(!paths.iter().any(|path| path == "featureView.json"));
+        assert!(paths.contains(&"bedrock/studio/voxel/blockModels.json".to_owned()));
+        // The IDE imports the particle and feature studios at build time.
         assert!(paths
             .iter()
-            .filter(|path| path.starts_with("studio/"))
-            .all(|path| path.starts_with("studio/voxel/")));
-        let data = BedrockData::from_versioned_bundle(Arc::from(compiled().bytes.clone()), VERSION)
-            .unwrap();
+            .filter(|path| path.contains("/studio/"))
+            .all(|path| path.starts_with("bedrock/studio/voxel/")));
+        let data =
+            BedrockData::from_versioned_bundle(compiled().bytes.clone().into(), VERSION).unwrap();
         // Sources ship minified, except those a pass's artifacts replace,
         // which ship not at all.
         let mut replaced = 0;
@@ -172,7 +191,7 @@ mod tests {
     fn packaging_keeps_unchanged_bundles_and_writes_web_modules() {
         let directory = tempfile::tempdir().unwrap();
         let out = directory.path();
-        let source = source_directory();
+        let source = source_directory().unwrap();
         let options = PackageOptions {
             web: true,
             stamp: true,
@@ -186,7 +205,13 @@ mod tests {
         assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), before);
         assert!(!out.join("salp-bedrock-0.0.0.bin").exists());
         assert!(!out.join("salp-bedrock-0.0.0.bin.stamp").exists());
-        assert!(out.join("bedrock-LICENSE.bridge-core").is_file());
+        for name in [
+            "bedrock-LICENSE",
+            "bedrock-LICENSE.bridge-core",
+            "bedrock-LICENSE-DOCS",
+        ] {
+            assert!(out.join(name).is_file(), "{name}");
+        }
         assert_eq!(
             fs::read_to_string(out.join("bedrock-data.js")).unwrap(),
             "export default new URL(\"./salp-bedrock-0.0.0-test.bin\", import.meta.url).href;\n"

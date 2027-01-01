@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import type { CiReport } from '@salpland/ide-runtime/browser'
+import type { CiReport } from '@salplabs/ide-runtime/browser'
 import { createLocalCi, localCiResult } from './localCi'
 
 const report = (overrides: Partial<CiReport> = {}): CiReport => ({

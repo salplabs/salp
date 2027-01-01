@@ -1,6 +1,6 @@
 /** @internal Particle spawn batching and shape sampling. */
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
-import type { MolangValue } from '@salpland/molang'
+import type { MolangValue } from '@salplabs/molang'
 import { cloneVariables } from '../particleEvaluation'
 import { identityMatrix, type ParticleState } from '../arena'
 import type { SeededRandom } from '../prng'
@@ -123,6 +123,10 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       const lifetime =
         host.staticLifetime ?? host.evaluateCompiledParticle(particle, host.compiledLifetime)
       particle.lifetime = Number.isFinite(lifetime) ? Math.max(0, lifetime) : 1
+      if (host.skipBirth(particle)) {
+        host.leaveParticleContext(particle, previousParticle)
+        continue
+      }
       host.updateParticleLifetimeSlot(particle)
       host.runCompiledParticleExpressions(particle, host.compiledParticleCreationExpressions)
       // Creation events are allowed to mutate emitter variables which are

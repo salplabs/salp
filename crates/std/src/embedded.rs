@@ -15,7 +15,10 @@ pub(super) fn encode(
     if mode != BuildMode::Production {
         return None;
     }
-    let root = content.read()?;
+    // Parsed once for the rules and the encoder.
+    let content = &content.opened();
+    let open = content.open_json()?;
+    let root = open.view();
     let path = salp_bedrock_catalog::PackRoots::project_path(path, packs);
     let rules = BedrockCatalog::formatting_languages(&path, Some(root), None)?;
     let paths = rules.automaton();
@@ -92,7 +95,7 @@ pub(super) fn script_rules(mode: BuildMode, minify: bool) -> &'static [salp_bund
     };
     RULES.get_or_init(|| {
         let mut rules = Vec::new();
-        let Ok(source) = data.text("fileDefinition/script.json") else {
+        let Ok(source) = data.text("bedrock/fileDefinition/script.json") else {
             return rules;
         };
         let doc = salp_json::JsonDocument::parse(source);

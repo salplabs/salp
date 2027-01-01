@@ -8,7 +8,7 @@ import {
   SegmentedControl,
   Select,
   Switch
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   setDescriptionValue,
   type DescriptionPath
@@ -147,7 +147,7 @@ export function ModelEntity(props: { preview: ModelPreviewController; selection:
   const set = (path: DescriptionPath, value: unknown) =>
     void exposed()
       .editEntity(text => setDescriptionValue(text, path, value))
-      .then(props.selection.setNotice)
+      .then(props.selection.tell)
 
   const egg = (): Json =>
     isObject(description().spawn_egg) ? (description().spawn_egg as Json) : {}

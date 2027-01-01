@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test'
-import type { Request } from '@salpland/protocol'
+import type { Request } from '@salplabs/protocol'
 import type { WorkerRpc } from './workerRpc'
 import { createWorkerServiceClient, type ServiceWorkerRequest } from './workerServiceTransport'
 

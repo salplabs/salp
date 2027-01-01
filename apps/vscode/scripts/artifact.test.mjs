@@ -77,8 +77,11 @@ test('publication instructions require the entire matching preview set', async (
       'out/licenses.md',
       'readme.md',
       ...manifest.contributes.grammars.map(g => g.path),
+      'bin/LICENSE',
       'bin/bedrock-README.md',
+      'bin/bedrock-LICENSE',
       'bin/bedrock-LICENSE.bridge-core',
+      'bin/bedrock-LICENSE-DOCS',
       `bin/salp-bedrock-${manifest.version}.bin`
     ])
       zip.file('extension/' + file.replace(/^\.\//, ''), 'fixture')

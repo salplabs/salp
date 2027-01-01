@@ -6,6 +6,7 @@ import { onTestFinished, test } from 'vite-plus/test'
 import {
   bindgenFlags,
   cargoProfile,
+  checkReleaseSize,
   fileHashes,
   isFresh,
   parseArgs,
@@ -77,4 +78,16 @@ test('development artifacts build incrementally while verified and shipped artif
   assert.equal(cargoProfile(parseArgs(['build', '--release'])), 'wasm-release')
   assert.equal(cargoProfile(parseArgs(['verify'])), 'wasm-release')
   assert.equal(cargoProfile(parseArgs(['package'])), 'wasm-release')
+})
+
+test('release limits count every request, even a second highly compressible file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'salp-wasm-size-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  assert.throws(() => checkReleaseSize(root, 'world'), /Expected world WASM/)
+  writeFileSync(join(root, 'world.wasm'), Buffer.alloc(4_000_000))
+  writeFileSync(join(root, 'unrelated.js'), 'glue')
+  checkReleaseSize(root, 'world')
+  writeFileSync(join(root, 'extra.wasm'), Buffer.alloc(4_000_000))
+  assert.throws(() => checkReleaseSize(root, 'world'), /Expected world WASM/)
+  checkReleaseSize(root, 'workspace')
 })

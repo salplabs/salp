@@ -1,76 +1,86 @@
 # Solid rules
 
-Rules for the app (`apps/ide`) and the components (`packages/ui`). The app uses Solid 2, which behaves differently from Solid 1.
+Rules for the app (`apps/ide`) and the component library (`packages/ui`), both written in Solid 2. For Solid itself, see `CHEATSHEET.md` in the installed `solid-js` package, its `solid-2.0` skill, and its `reactivity-diagnostics` skill for `[CODE]` warnings. Fix the cause of a warning instead of suppressing it.
 
-The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists every API and what changed from Solid 1, `skills/solid-2.0/SKILL.md` is a short introduction, and `skills/reactivity-diagnostics/SKILL.md` says how to fix each `[CODE]` warning. Coding agents get the last two as skills.
+Rules with a name in parentheses are enforced by a lint rule.
 
 ## State
 
-- **One owner per file.** Components show documents, undo history and saves; they never keep their own copy. Use `resource.read()` in JSX and `resource.snapshot()` in a command.
-- **Read signals where they are.** Give a component the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Don't add a layer that passes the same values on, and don't keep a plain copy that you publish as `{ ...draft }`: every reader updates for every field. Use one signal per value and `createStore` for a form. For state that starts over with a project, use `createSignal(() => (revision(), null))`.
-- **State is read, not published.** Where an object reads better than functions, such as for a row or the shell's `state`, write getters: `get title() { return thread().title }`. In the setup of a component or hook, don't copy it with `{ ...state }` and don't destructure it: the copy never updates (`salp/no-state-copy`).
-- **Call the service.** A model offers the service it shows (`ui.agent.stop(id)`) and has functions of its own only for what the service doesn't do. There is no list of command types to dispatch.
-- **Look up by id in a map.** When rows, tabs or threads find something by id, make one `createMemo(() => new Map(…))` where the list lives. `list().find(…)` in a component searches the whole list for each reader, each time the list changes.
-- **Test what a change reaches.** `followChanges` in `solid/testState.ts` names every value that a change updated, so a new panel can check that nothing else did.
-- **Keep list items the same object.** Make them with `mapArray` and a key, and give them getters, so that a change reaches one row and focus stays where it is.
-- **An effect runs again even if its value is the same.** When it resets something, such as a draft when a dialog opens, read the value through a memo: `createEffect(createMemo(() => props.state.open), …)`.
-- **Set the initial value when you create a signal or store.** Don't write to it later in the same setup.
-- **Effects have two parts**, `createEffect(compute, apply)`. Read every value in `compute`. If you return a whole store and read its fields in `apply`, the effect won't run when they change.
-- **Clean up in `onSettled`.** Return a cleanup function for every listener, timer and observer.
-- **Read a JSX slot once.** To check whether a slot is filled and also render it, use `children(() => props.children)`. Each read can create the content again.
-- **Load data with `createMemo(() => promise)`**, and show it inside `Loading` and `Errored`. Use `refresh` to try again. Give the memo a `loadingValue` if setup code reads it straight away.
-- **After an `await`, check that the project and file are still the same**, or use `CapturedOperation`. An answer for a closed file must never show up in the next one.
-- **Use `createOptimistic` only for state you can undo.** Never show a file as saved before it is.
-- Solid freezes objects in stores. Wrap class instances and other data you don't want tracked in `markRaw`.
-- **Publish long lists raw** (`markRaw`), and keep each item the same object until it changes. A store creates a signal for every field that someone reads.
-- Never hide a Solid warning. It points to a bug.
+- `app/` contains state and logic, `solid/` contains components. `app/` must not import `solid/` (`salp/no-solid-in-app`).
+- Each file has one document that owns its text, undo history and saves. Components read it with `resource.read()`, commands with `resource.snapshot()`. Change it with `edit`. Use `commit` only to replace the whole text.
+- Destructure signals where you create them: `const [busy, setBusy] = createSignal(false)` (`salp/no-signal-tuple`). Return the getter and commands such as `close()`. Return the setter only if another module has to write the value.
+- Pass components the model that owns the signals, such as `SourceControl`, and call `scm.busy()`. Use one signal per value, and `createStore` for forms. For state that resets with the project, use `createSignal(() => (revision(), null))`.
+- Solid applies writes later. If a command has to read a value right after it was written, keep it in a `Cell`, or in the `EditorGroupStore` for tabs.
+- If an object reads better than functions, such as for a row, use getters: `get title() { return thread().title }`. Don't spread or destructure it in setup code, because the copy doesn't update (`salp/no-state-copy`).
+- Models expose the service they show, such as `ui.agent.stop(id)`. Don't wrap its methods or add command types to dispatch.
+- For lookups by ID from many rows, create one `createMemo(() => new Map(…))` next to the list instead of calling `list().find(…)` in each row.
+- Create list items with `mapArray`, a key and getters, so that a change updates one row and keeps focus.
+- In `createEffect(compute, apply)`, read all values in `compute`. Fields read in `apply` aren't tracked.
+- Return a cleanup function from `onSettled` for listeners, timers and observers.
+- Use `children(() => props.children)` if you read a slot more than once. Each read can create its content again.
+- Load data with `createMemo(() => promise)` inside `Loading` and `Errored`, and retry with `refresh`. Set a `loadingValue` if setup code reads the memo immediately.
+- After an `await`, check that the project and file are still the same, or use `captureProjectOperation`.
+- Use `createOptimistic` only for state that can be rolled back. Don't show a file as saved before it is.
+- Publish long lists and class instances with `markRaw`. Stores create a signal for each field that is read and freeze their contents. Keep unchanged items identical.
+- Test which values a change updates with `followChanges` in `solid/testState.ts`.
 
 ## Loading
 
-- Studios load when someone opens one. `apps/ide/build/check_web_build.mjs` fails the build if one ends up in the startup code.
-- Show a loading state only where something is loading, not over the whole app.
+- Static imports of the workbench end up in the startup bundle, including re-exports through an `index.ts`. Import optional parts dynamically from their own module.
+- Studios are loaded when they are opened. `apps/ide/build/checkWebBuild.mjs` fails if one is part of the startup bundle.
+- Use `createLatePart` for services that startup doesn't need. It is null until loaded, and commands wait for `load()`.
+- Show a loading state only for the part that is loading.
+- Content that arrives late must not move visible content. Reserve its space or show both together.
 
 ## Components
 
-- Look in the gallery (`pnpm dev:ui`) before you build something new. If two places need the same thing, add it to `packages/ui` and the gallery.
-- `packages/ui` handles looks and interaction only. Commands, files and storage belong to the app.
-- Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
-- A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
-- Menus make their items when they open. Pass `groups` as an expression, not as a value from a memo that runs while the menu is closed.
-- The list of app actions (`useIdeAppActions`) is only made again when something it reads directly changes. Put state that changes often into the functions of an action, such as `disabled` or `pressed`.
-- In menus, pass icons by name (`iconName`). Icons created in an event handler don't work.
-- When you add your own ref to a trigger button, keep the one it already has: `[ownRef, attributes.ref]`. Otherwise the menu opens in the wrong place.
-- Put related menu buttons in a `MenuGroup`, so that hovering switches between open menus.
-- A dialog or menu gives focus back when it closes. Open the next one in `onAfterClose`.
+- Check the gallery (`pnpm dev:ui`) for an existing component first. If two places need a new one, add it to `packages/ui` and the gallery.
+- Features that every editor needs belong in the shared editor code, such as `defineEditorPanels` and `solid/editor`.
+- Show messages through the notification system, which code receives as a `NotificationSink`, usually named `toast`.
+- Use our dialogs, menus, popovers and tabs instead of those of ui-sdk. They open faster.
+- `packages/ui` contains presentation and interaction only. Commands, files and storage belong to the app.
+- Use `Tooltip` instead of the HTML `title` attribute. A tooltip names the action in one to three words, such as `Reset`. Put context in `label` or `aria-label`, keys in `shortcuts` and explanations in visible text.
+- Components that appear many times render one element. List their attributes and forward the rest with `applyRest` instead of `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, use `hintRef(props)` as the `ref` instead of a `Tooltip`.
+- Menus create their items when they open. Pass `groups` as an expression, not as the value of a memo that runs while the menu is closed.
+- Define getters in the object literal under a fixed name. Chrome leaks the first getter that is added to an object with other properties through `get [name]()` or `Object.defineProperty`.
+- `useIdeAppActions` recreates its list when a value it reads directly changes. Read frequently changing state inside the functions of an action, such as `disabled` or `pressed`.
+- Pass menu icons by name (`iconName`). Icons created in an event handler don't work.
+- When you add a ref to a trigger button, keep the existing one: `[ownRef, attributes.ref]`. The menu is positioned with it.
+- Wrap related menu buttons in a `MenuGroup` to switch between open menus on hover.
+- Dialogs and menus restore focus when they close. Open a following one in `onAfterClose`.
+- Call `claimFocus` before you focus something after an `await`, so that it doesn't take the focus from what the user is typing in.
 - Use `FilePicker` instead of a hidden `<input type="file">`.
-- Scroll lists with their own `scrollToItem`. The browser's `scrollIntoView` can scroll the whole page.
-- A `Tree` reuses its rows while it scrolls. What `renderRow` returns has to follow its context, and local state such as an open popover has to reset when the row shows another item.
-- A `Tree` needs `rowDisabled` as well as `disabled` on its `TreeRow`.
-- A tab or list must not call `onValueChange` because its items changed, only when the user picks one.
-- To stop an image from being dragged, write `draggable="false"`. The boolean `false` does nothing.
+- Scroll lists with their `scrollTo`. `scrollIntoView` can scroll the whole page.
+- `Tree` reuses rows while scrolling. The result of `renderRow` must follow its context, and local state must reset when the row shows another item. A `Tree` needs `rowDisabled` as well as `disabled` on its `TreeRow`.
+- Tabs and lists call `onValueChange` only for user input, not when their items change.
+- Use `draggable="false"` to make an image not draggable. The boolean has no effect.
 
 ## Styling
 
-- Join class names with `classes(...)` from `@salpland/ui`, not with a list or object in `class`. Solid splits those again each time it applies the attributes (`salp/no-class-list`).
-- Use Tailwind classes and the `--salp-*` colors. `packages/ui/src/styles.css` holds only theme values and animations. Don't import `@ui-sdk/core/web.css`.
-- Use the text sizes and corner radii listed in the [UI README](../packages/ui/README.md#sizes), not pixel values.
-- Hovered rows get a light fill and selected rows a subtle orange one. Selected text doesn't become bold or orange.
-- Show keyboard focus with the shared focus colors, not an outline or a glow.
-- Each group of editor tabs is its own floating `Surface`. Don't put several groups on one.
-- Labels are in sentence case. Don't use spaced-out capitals.
-- Prefer CSS for animations and respect `prefers-reduced-motion`. A command must never wait for an animation. Dragging and resizing follow the pointer without any animation.
+- In components with many instances, mark constant classes: `class={/*@static*/ styles.row}`. Other expressions create an effect.
+- There, don't put conditions into component props. `state={props.flat ? 'hidden' : props.state}` creates a memo on each read. Use a function: `state={state()}`.
+- Join class names with `classes(...)` from `@salplabs/ui` instead of passing a list or object to `class` (`salp/no-class-list`).
+- Use Tailwind classes and the `--salp-*` colors. `packages/ui/src/styles.css` contains only theme values and animations. Don't import `@ui-sdk/core/web.css`.
+- Use the text sizes and radii from the [UI README](../packages/ui/README.md#sizes).
+- Hovered rows have a light fill, selected rows a subtle orange one. Selected text keeps its weight and color.
+- Show keyboard focus with the shared focus colors, without outline or glow.
+- Each group of editor tabs is its own `Surface`.
+- Write labels in sentence case, without letter-spaced capitals.
+- Use CSS animations and respect `prefers-reduced-motion`. Commands don't wait for animations, and dragging and resizing aren't animated.
 
-## Check
+## Checks
 
 ```sh
 pnpm -C apps/ide typecheck
 pnpm -C apps/ide test <file>
-pnpm -C apps/ide test:solid-lint      # wrong use of Solid 2
+pnpm -C apps/ide test:solid-lint      # incorrect use of Solid 2
 pnpm -C apps/ide test:attribution     # slow or stuck async updates
+pnpm -C packages/ui test              # *.production.test.tsx use Solid's production build
 pnpm -C packages/ui check:architecture
 ```
 
-## Update Solid or ui-sdk
+## Updating Solid or ui-sdk
 
-- Solid's signals, renderer and compiler must have the same version, and `@ui-sdk/solid` must support it.
-- Update `@ui-sdk/core` and `@ui-sdk/solid` together. Then try pickers, menus inside dialogs, and tooltips in the gallery.
+- Solid's signals, renderer and compiler must have the same version, supported by `@ui-sdk/solid`.
+- `@solidjs/signals` is patched, see `patchedDependencies` in `pnpm-workspace.yaml`. Remove the patch once `solidOrder.production.test.tsx` passes without it.
+- Update `@ui-sdk/core` and `@ui-sdk/solid` together. Test pickers, menus inside dialogs, and tooltips in the gallery.

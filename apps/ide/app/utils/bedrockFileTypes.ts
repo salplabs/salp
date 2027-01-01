@@ -1,6 +1,6 @@
 import { createSignal, type Signal } from '@solidjs/signals'
 
-import { classifyBedrockFile } from '@salpland/ide-runtime/browser'
+import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 
 /** Bedrock file-type cache; each instance keeps its own maps and readers. */
@@ -53,6 +53,9 @@ export function createBedrockFileTypeCache() {
     return request
   }
 
+  /** What is known of a path already, without asking for it. */
+  const known = (path: string) => ids.get(normalizeAssetPath(path))
+
   function lookup(path: string): string | null {
     const pathKey = normalizeAssetPath(path)
     if (!ids.has(pathKey) && !pending.has(pathKey)) void resolve(path)
@@ -72,7 +75,7 @@ export function createBedrockFileTypeCache() {
     readers.clear()
   }
 
-  return { resolve, lookup, clear }
+  return { resolve, lookup, known, clear }
 }
 
 /** Default IDE cache; clear on project switch / activation teardown. */
@@ -89,6 +92,11 @@ export async function resolveBedrockFileType(path: string, source = ''): Promise
  */
 export function bedrockFileType(path: string): string | null {
   return defaultCache.lookup(path)
+}
+
+/** The type of a path if it was classified before, else `undefined`. Never starts a request. */
+export function knownBedrockFileType(path: string): string | null | undefined {
+  return defaultCache.known(path)
 }
 
 export function clearBedrockFileTypeCache() {

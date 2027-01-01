@@ -10,7 +10,6 @@ use salp_project::{
     scaffold_catalog, validate_project_name, validate_scaffold_options, ScaffoldError,
     ScaffoldFileSelection, ScaffoldOptions, ScaffoldPackType,
 };
-use salp_protocol::ProjectRequest;
 use thiserror::Error;
 
 use super::ui;
@@ -258,12 +257,10 @@ pub async fn run(
         .map_err(|path| miette::miette!("project path is not valid UTF-8: {}", path.display()))?;
     let service = CliHost::service();
     service
-        .request(ProjectRequest::scaffold(
-            salp_protocol::ProjectScaffoldRequest {
-                path: project_path.as_str().into(),
-                options: scaffold_request_from_options(&options)?,
-            },
-        ))
+        .scaffold(salp_protocol::ProjectScaffoldRequest {
+            path: project_path.as_str().into(),
+            options: scaffold_request_from_options(&options)?,
+        })
         .await
         .map_err(super::diagnostics::host_error_report)?;
 

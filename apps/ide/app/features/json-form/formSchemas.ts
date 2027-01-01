@@ -1,21 +1,22 @@
 import {
   isJsonEditorBudgetError,
   requestJsonEditorCompletionPage,
-  requestJsonEditorModels,
-  type JsonEditorModel,
-  type LanguageServerConnection
-} from '@salpland/ide-runtime/browser'
+  requestJsonEditorViews,
+  type JsonEditorView
+} from '@salplabs/ide-runtime/browser/json-editor'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
-  emptyFormSchema,
   formIssuesByPointer,
   formIssuesFromLsp,
   formSchemaFromEditorModel,
   type FormDocument,
-  type FormIssue,
   type FormOption,
-  type FormSchema
-} from '@salpland/editor-json-form'
-import { ARRAY, NONE, OBJECT, STRING } from '@salpland/json-source/tape'
+  type FormSchema,
+  type TransformerIssue
+} from '@salplabs/editor-json-form'
+import { ARRAY, NONE, OBJECT, STRING } from '@salplabs/json-source/tape'
+import type { Text } from '@salplabs/pegea/document'
+import type * as lsp from 'vscode-languageserver-protocol'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 
 export interface FormServer {
@@ -35,7 +36,13 @@ const MOST_GROUPS = 32
 const FIRST_RETRIES = [80, 160, 320, 640, 1200, 2400, 4000, 7000]
 const RETRIES = [80, 160, 240]
 
-type Answer = JsonEditorModel | null
+type Answer = JsonEditorView<FormSchema> | null
+
+function textIn(text: Text, { start, end }: lsp.Range): string {
+  const offsetOf = ({ line, character }: lsp.Position) =>
+    line < text.lines ? text.lineStart(line) + character : text.length
+  return text.slice(offsetOf(start), offsetOf(end))
+}
 
 /**
  * Asks the language server what the visible groups of a form can have, and what is wrong in them.
@@ -43,13 +50,13 @@ type Answer = JsonEditorModel | null
  */
 export class FormSchemas {
   /** Problems of the comment at the top, which is not a part of the JSON. */
-  transformerIssues: readonly (FormIssue & { transformer: string })[] = []
+  transformerIssues: readonly TransformerIssue[] = []
   onIssues: (() => void) | undefined
   /** There is no answer yet, and there may be one. */
   isWaiting = false
   onWaiting: ((isWaiting: boolean) => void) | undefined
 
-  private server: FormServer = {}
+  server: FormServer = {}
   private requests = new AbortController()
   private stops: (() => void)[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -133,7 +140,16 @@ export class FormSchemas {
 
   private readProblems(): void {
     const { client, uri } = this.server
-    const { issues, transformers } = formIssuesFromLsp(client!.problemsOf(uri!), this.placeOf)
+    const problems = client!.problemsOf(uri!)
+    if (!problems.length) {
+      // A server that has just started has not said anything yet. Until it does, no row should go
+      // away, because most come back a moment later.
+      const file = client!.documents.get(uri!)
+      if (!file || !client!.diagnostics.of(file).all) return
+    }
+    const { issues, transformers } = formIssuesFromLsp(problems, this.placeOf, range =>
+      textIn(this.form.document.text, range)
+    )
     this.transformerIssues = transformers
     this.form.setIssues(issues)
     this.onIssues?.()
@@ -247,40 +263,44 @@ export class FormSchemas {
         if (!this.timer && version !== form.document.version) this.askIn(EDIT_PAUSE_MS)
         return
       }
-    } else {
-      this.hasAnswer = true
-      this.wait(false)
-    }
+    } else this.hasAnswer = true
     this.attempt = 0
-    this.take(ids, answers, version)
+    this.take(ids, pointers, answers, version)
+    // Whoever waits can use the answer right away.
+    this.wait(false)
     this.answered = this.server
     // What has changed or come into view in the meantime is next.
     if (!this.timer) this.askIn(version === form.document.version ? 0 : EDIT_PAUSE_MS)
   }
 
-  private take(ids: readonly number[], answers: readonly Answer[], version: number): void {
-    const { form } = this
-    const models = answers.map((model, index): FormSchema | null => {
-      if (!model) return null
-      const schema = formSchemaFromEditorModel(model)
-      const entry = form.entryOf(ids[index]!)
-      return entry >= 0 && form.tape.kind(entry) === ARRAY ? listOf(schema) : schema
-    })
-    form.setModels(ids, models, version)
+  private take(
+    ids: readonly number[],
+    pointers: readonly string[],
+    answers: readonly Answer[],
+    version: number
+  ): void {
     // Without a client, nobody publishes problems, so they come with the root.
-    const root = answers.find(answer => answer?.pointer === '')
-    if (!this.server.client && root) form.setIssues(formIssuesByPointer(root.diagnostics ?? []))
+    const root = !this.server.client && answers[pointers.indexOf('')]
+    this.form.setModels(
+      ids,
+      answers.map(answer => answer && answer.view),
+      version,
+      root ? formIssuesByPointer(root.diagnostics ?? []) : undefined
+    )
   }
 
   /** The server has one budget for a question, so what is too much together may work in halves. */
   private async request(pointers: readonly string[], signal: AbortSignal): Promise<Answer[]> {
     const { connection, uri, client } = this.server
     try {
-      return await requestJsonEditorModels(connection!, uri!, pointers, signal, {
-        recursive: false,
-        skipValidation: !!client,
-        beforeIndexed: true
-      })
+      return await requestJsonEditorViews(
+        connection!,
+        uri!,
+        pointers,
+        formSchemaFromEditorModel,
+        signal,
+        { recursive: false, skipValidation: !!client, beforeIndexed: true }
+      )
     } catch (error) {
       if (signal.aborted || !isJsonEditorBudgetError(error)) throw error
       if (pointers.length === 1) return [null]
@@ -326,14 +346,4 @@ export class FormSchemas {
     this.disconnect()
     this.requests.abort()
   }
-}
-
-/** The server describes the items of a list, and a form wants the list around them. */
-const lists = new WeakMap<FormSchema, FormSchema>()
-
-function listOf(items: FormSchema): FormSchema | null {
-  if (!items.properties.length && !items.dynamic) return null
-  let list = lists.get(items)
-  if (!list) lists.set(items, (list = emptyFormSchema({ types: ['array'], items })))
-  return list
 }

@@ -1,6 +1,6 @@
-import { childPointer, hasJsoncValue, jsoncNodeValue, removeJsoncNode } from '@salpland/json-source'
+import { childPointer, isJsonObject } from '@salplabs/json-source'
+import type { EffectDraft } from './effectDraft'
 import { particleComponentPointer } from './recipe'
-import { setJsoncPath } from './jsonc'
 
 /** How the billboard samples its texture. */
 export type ParticleUvMode = 'full' | 'static' | 'animated'
@@ -18,7 +18,9 @@ export type ParticleTemplateRecipe = {
   curves?: Record<string, unknown>
 }
 
+const COMPONENTS = '/particle_effect/components'
 const UV = particleComponentPointer('particle_appearance_billboard', 'uv')
+const FLIPBOOK = childPointer(UV, 'flipbook')
 const TEXTURE = '/particle_effect/description/basic_render_parameters/texture'
 const MATERIAL = '/particle_effect/description/basic_render_parameters/material'
 
@@ -32,100 +34,95 @@ export function readParticleUvMode(source: unknown): ParticleUvMode {
   return 'flipbook' in billboard.uv ? 'animated' : 'static'
 }
 
-function removeChildren(source: string, pointer: string, names: readonly string[]) {
-  let result: string | null = source
-  for (const name of names) {
-    const child = childPointer(pointer, name)
-    if (!result || !hasJsoncValue(result, child)) continue
-    result = removeJsoncNode(result, child)
+function defaultFlipbook() {
+  return {
+    base_UV: [0, 0],
+    size_UV: [16, 16],
+    step_UV: [16, 0],
+    frames_per_second: 8,
+    max_frame: 1,
+    loop: true
   }
-  return result
 }
 
+/** Removes what the other UV mode samples with. */
+const unsetOtherMode = (draft: EffectDraft, mode: Exclude<ParticleUvMode, 'full'>) =>
+  mode === 'static'
+    ? draft.unset(FLIPBOOK)
+    : draft.unset(childPointer(UV, 'uv')) && draft.unset(childPointer(UV, 'uv_size'))
+
 /** Switch UV sampling; values shared between modes stay as authored. */
-export function applyParticleUvMode(source: string, mode: ParticleUvMode): string | null {
-  if (mode === 'full')
-    return removeChildren(source, particleComponentPointer('particle_appearance_billboard'), ['uv'])
-  let result = hasJsoncValue(source, UV) ? source : setJsoncPath(source, UV, {})
-  if (!result) return null
-  if (mode === 'static') return removeChildren(result, UV, ['flipbook'])
-  result = removeChildren(result, UV, ['uv', 'uv_size'])
-  if (!result) return null
-  const flipbook = childPointer(UV, 'flipbook')
-  return hasJsoncValue(result, flipbook)
-    ? result
-    : setJsoncPath(result, flipbook, {
-        base_UV: [0, 0],
-        size_UV: [16, 16],
-        step_UV: [16, 0],
-        frames_per_second: 8,
-        max_frame: 1,
-        loop: true
-      })
+export function setParticleUvMode(draft: EffectDraft, mode: ParticleUvMode): boolean {
+  if (mode === 'full') return draft.unset(UV)
+  if (!draft.has(UV) && !draft.set(UV, {})) return false
+  if (!unsetOtherMode(draft, mode)) return false
+  return mode === 'static' || draft.has(FLIPBOOK) || draft.set(FLIPBOOK, defaultFlipbook())
+}
+
+function spriteUvValue(
+  mode: Exclude<ParticleUvMode, 'full'>,
+  layout: ParticleSpriteLayout
+): { flipbook?: object; [setting: string]: unknown } {
+  const frames = mode === 'animated' ? layout.frameCount : 1
+  if (mode === 'static') {
+    return {
+      texture_width: layout.frameSize * frames,
+      texture_height: layout.frameSize,
+      uv: [0, 0],
+      uv_size: [layout.frameSize, layout.frameSize]
+    }
+  }
+  return {
+    texture_width: layout.frameSize * frames,
+    texture_height: layout.frameSize,
+    flipbook: {
+      base_UV: [0, 0],
+      size_UV: [layout.frameSize, layout.frameSize],
+      step_UV: [layout.frameSize, 0],
+      frames_per_second: layout.framesPerSecond,
+      max_frame: layout.frameCount,
+      loop: true,
+      stretch_to_lifetime: true
+    }
+  }
 }
 
 /**
  * Point the effect at a bundled sprite: texture reference and UVs only.
  * Size, tint, material and expressions stay as authored.
  */
-export function applyParticleSprite(
-  source: string,
+export function setParticleSprite(
+  draft: EffectDraft,
   texture: string,
   mode: Exclude<ParticleUvMode, 'full'>,
   layout: ParticleSpriteLayout
-): string | null {
-  const frames = mode === 'animated' ? layout.frameCount : 1
-  let result = applyParticleUvMode(source, mode)
-  const set = (pointer: string, value: unknown) => {
-    if (result) result = setJsoncPath(result, pointer, value)
-  }
-  set(childPointer(UV, 'texture_width'), layout.frameSize * frames)
-  set(childPointer(UV, 'texture_height'), layout.frameSize)
-  if (mode === 'static') {
-    set(childPointer(UV, 'uv'), [0, 0])
-    set(childPointer(UV, 'uv_size'), [layout.frameSize, layout.frameSize])
-  } else {
-    const flipbook = childPointer(UV, 'flipbook')
-    set(childPointer(flipbook, 'base_UV'), [0, 0])
-    set(childPointer(flipbook, 'size_UV'), [layout.frameSize, layout.frameSize])
-    set(childPointer(flipbook, 'step_UV'), [layout.frameSize, 0])
-    set(childPointer(flipbook, 'frames_per_second'), layout.framesPerSecond)
-    set(childPointer(flipbook, 'max_frame'), layout.frameCount)
-    set(childPointer(flipbook, 'loop'), true)
-    set(childPointer(flipbook, 'stretch_to_lifetime'), true)
-  }
-  set(TEXTURE, texture)
-  return result
+): boolean {
+  const { flipbook = {}, ...uv } = spriteUvValue(mode, layout)
+  const setAll = (pointer: string, values: object) =>
+    Object.entries(values).every(([key, value]) => draft.set(childPointer(pointer, key), value))
+  return (
+    unsetOtherMode(draft, mode) &&
+    setAll(UV, uv) &&
+    setAll(FLIPBOOK, flipbook) &&
+    draft.set(TEXTURE, texture)
+  )
 }
-
-const LIFETIME_EVENTS = ['emitter_lifetime_events', 'particle_lifetime_events'] as const
 
 /**
  * The effect's events stay when a template replaces its components, so the
  * components that trigger them come along: lifetime-event components as they
  * were, and collision events when the template also collides.
  */
-function keepEventTriggers(
-  source: string,
-  components: Record<string, unknown>
-): Record<string, unknown> {
-  for (const name of LIFETIME_EVENTS) {
-    const authored = jsoncNodeValue(source, particleComponentPointer(name))
-    if (authored !== undefined) components[`minecraft:${name}`] = authored
+function keepEventTriggers(draft: EffectDraft, components: Record<string, unknown>): void {
+  for (const name of ['emitter_lifetime_events', 'particle_lifetime_events']) {
+    const events = draft.read(particleComponentPointer(name))
+    if (events !== undefined) components[`minecraft:${name}`] = events
   }
-  const collision = components['minecraft:particle_motion_collision']
-  const events = jsoncNodeValue(
-    source,
-    particleComponentPointer('particle_motion_collision', 'events')
-  )
-  if (
-    events !== undefined &&
-    collision &&
-    typeof collision === 'object' &&
-    !Array.isArray(collision)
-  )
-    (collision as Record<string, unknown>).events = events
-  return components
+  const name = 'particle_motion_collision'
+  const collision = components[`minecraft:${name}`]
+  const events = draft.read(particleComponentPointer(name, 'events'))
+  if (events !== undefined && isJsonObject(collision))
+    components[`minecraft:${name}`] = { ...collision, events }
 }
 
 /**
@@ -134,23 +131,20 @@ function keepEventTriggers(
  * unrelated description data stay, so the effect remains the same file in game.
  */
 export function applyParticleTemplate(
-  source: string,
+  draft: EffectDraft,
   template: ParticleTemplateRecipe,
   texture: string,
   mode: Exclude<ParticleUvMode, 'full'>,
   layout: ParticleSpriteLayout
-): string | null {
-  let result: string | null = hasJsoncValue(source, '/format_version')
-    ? source
-    : setJsoncPath(source, '/format_version', '1.10.0')
-  if (result)
-    result = setJsoncPath(
-      result,
-      '/particle_effect/components',
-      keepEventTriggers(source, structuredClone(template.components))
-    )
-  if (result && template.curves)
-    result = setJsoncPath(result, '/particle_effect/curves', structuredClone(template.curves))
-  if (result) result = setJsoncPath(result, MATERIAL, template.material)
-  return result ? applyParticleSprite(result, texture, mode, layout) : null
+): boolean {
+  const components = { ...template.components }
+  keepEventTriggers(draft, components)
+  const isVersioned = draft.has('/format_version') || draft.set('/format_version', '1.10.0')
+  return (
+    isVersioned &&
+    draft.set(COMPONENTS, components) &&
+    (!template.curves || draft.set('/particle_effect/curves', template.curves)) &&
+    draft.set(MATERIAL, template.material) &&
+    setParticleSprite(draft, texture, mode, layout)
+  )
 }

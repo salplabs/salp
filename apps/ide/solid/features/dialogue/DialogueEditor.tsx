@@ -12,7 +12,7 @@ import {
   PanelHeading,
   Select,
   ToolbarButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { Errored, Loading, Show, createMemo, untrack } from 'solid-js'
 import {
   createDialogueStudio,
@@ -150,6 +150,7 @@ function DialogueContent(props: { model: CanonicalFeatureModel<DialogueStudioPro
         onOpenChange={open => {
           if (!open) api.plainTextRequest[1](null)
         }}
+        closesWithView
         title="Convert rich text to plain text?"
         description="Translations, selectors, scores and nested components will be replaced by their current preview text."
         footer={

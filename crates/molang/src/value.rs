@@ -24,7 +24,7 @@ impl MolangValue {
     }
 
     #[inline]
-    pub fn truthy(&self) -> bool {
+    pub(crate) fn truthy(&self) -> bool {
         self.number() != 0.0
     }
 }

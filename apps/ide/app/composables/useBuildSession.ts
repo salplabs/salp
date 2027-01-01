@@ -1,6 +1,6 @@
 import { taskProgress } from '~/shared/taskProgress'
 import { Accessor, createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
-import { HostFailure, hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { HostFailure, hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 import type {
   BuildStats,
@@ -8,8 +8,8 @@ import type {
   ProjectSession,
   SalpBuildMode,
   SalpDiagnostic
-} from '@salpland/ide-runtime/protocol'
-import { CoalescingTask } from '@salpland/task-queue'
+} from '@salplabs/ide-runtime/protocol'
+import { CoalescingTask } from '@salplabs/task-queue'
 import {
   beginBuilding,
   finishFailure,
@@ -30,6 +30,9 @@ export type BuildState = BuildStateSnapshot & {
 }
 
 export type BuildTrigger = 'manual' | 'watch'
+
+/** Saves closer together than this share one watch build. */
+const SAVES_TOGETHER_MS = 250
 
 function parseDiagnosticMessage(message: string): SalpDiagnostic {
   const match = message.match(/^(.+?):(\d+)(?::(\d+))?\s*[-—:]?\s*(.*)$/)
@@ -78,6 +81,7 @@ export function useBuildSession(options: {
   let acceptedWatch = false
   const watchEnabled = createSignal(false)
   let watchTimer: ReturnType<typeof setTimeout> | null = null
+  let lastSavedAt = -Infinity
   const control = createBuildSessionControl()
   let sourceRevision = 0
   let scheduler: CoalescingTask<void> | null = null
@@ -282,14 +286,18 @@ export function useBuildSession(options: {
       clearTimeout(watchTimer)
     }
     const generation = control.bumpWatch()
-    // Debounce after save so rapid Save All / multi-file writes coalesce.
+    // A save on its own builds at once. More of them right after it, as from
+    // Save All, wait until no other comes and share one build.
+    const savedAt = Date.now()
+    const delay = savedAt - lastSavedAt < SAVES_TOGETHER_MS ? SAVES_TOGETHER_MS : 0
+    lastSavedAt = savedAt
     watchTimer = setTimeout(() => {
       watchTimer = null
       if (!control.isWatchCurrent(generation) || !acceptedWatch) {
         return
       }
       void runBuild('watch')
-    }, 250)
+    }, delay)
   }
 
   function setWatchEnabled(enabled: boolean) {

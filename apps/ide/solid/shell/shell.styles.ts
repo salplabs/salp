@@ -23,6 +23,7 @@ export const shellStyles = {
   projectName: 'text-ui font-semibold tracking-[-.01em] max-md:text-xs',
   projectIcon:
     'salp-shell-project-icon grid size-5 flex-none place-items-center overflow-hidden rounded-md border border-[color-mix(in_oklab,var(--salp-accent)_18%,transparent)] bg-[color-mix(in_oklab,var(--salp-accent)_12%,transparent)] text-3xs text-(--salp-accent) max-md:hidden',
+  projectIconSpace: 'grid size-5 flex-none place-items-center max-md:size-auto',
   projectImage: 'size-full object-cover data-pixelated:[image-rendering:pixelated]',
   projectMonogram:
     'salp-shell-project-monogram grid size-full place-items-center text-white [background:radial-gradient(circle_at_30%_20%,oklch(.8_.12_var(--project-hue)/.9),transparent_60%),linear-gradient(135deg,oklch(.64_.17_var(--project-hue)),oklch(.46_.16_calc(var(--project-hue)_+_40)))] [text-shadow:0_1px_2px_rgb(0_0_0/.25)]',
@@ -65,7 +66,7 @@ export const shellStyles = {
   surface: `salp-shell-surface salp-shell-island relative ${column} flex-1`,
   editor: `salp-shell-surface salp-shell-editor relative ${column} flex-1`,
   outlet: 'salp-shell-outlet h-full min-h-0 min-w-0',
-  sidebarOutlet: 'flex flex-1 flex-col',
+  sidebarOutlet: 'relative isolate flex-1',
   actionsOutlet: 'flex h-auto! flex-none items-center',
   noticesOutlet: 'h-auto! flex-none',
   outputResizer: `salp-shell-output-resizer relative z-20 flex-none`,
@@ -88,7 +89,9 @@ export const shellStyles = {
   pendingChord: 'inline-flex flex-none items-center gap-1 whitespace-nowrap empty:hidden',
   statusLabel: 'inline-flex items-center gap-1 [&>.salp-icon]:size-3',
   git: 'salp-shell-git max-md:hidden',
-  cursor: 'salp-shell-cursor max-md:hidden',
+  // Its size does not follow the text, so that a key lays out nothing else.
+  cursor:
+    'salp-shell-cursor h-lh w-[calc(4.5em+var(--salp-digits)*1ch)] text-right whitespace-nowrap tabular-nums contain-strict max-md:hidden',
   serverStatus: 'salp-shell-server-status',
   connectMinecraft: 'salp-shell-connect-minecraft max-md:hidden',
   leaveWorld: 'salp-shell-leave-world max-md:hidden',
@@ -101,9 +104,8 @@ export const shellStyles = {
   statusDivider:
     'salp-shell-status-divider h-3 w-px flex-none bg-(--salp-divider-color) max-md:hidden',
   statusMuted: 'text-(--salp-text-muted)',
-  languageFull: 'max-xl:hidden',
-  problems: 'salp-shell-problems',
-  languageStatus: 'salp-shell-language-status',
+  problems: 'salp-shell-problems tabular-nums',
+  languageStatus: 'salp-shell-language-status tabular-nums',
   statusDot:
     'salp-shell-status-dot inline-block size-1.5 flex-none rounded-full bg-(--salp-text-muted) data-[tone=success]:bg-(--salp-success) data-[tone=error]:bg-(--salp-danger) data-[tone=warning]:bg-(--salp-warning)',
   mobileNavigation:

@@ -6,7 +6,6 @@ use lsp_types::{
 };
 use std::collections::{hash_map::DefaultHasher, BTreeMap};
 use std::hash::{Hash, Hasher};
-use std::sync::{atomic::AtomicBool, Arc};
 
 #[derive(Debug, Clone, Hash)]
 pub struct SemanticTextChange {
@@ -48,7 +47,7 @@ impl Analysis {
             uri,
             String::new(),
             0,
-            Arc::clone(file.content(&self.db)),
+            file.revision(&self.db).clone(),
             None,
             Some(crate::documents::DocumentInput {
                 file,
@@ -105,10 +104,9 @@ impl Analysis {
             ) {
                 return Ok(Vec::new());
             }
-            let cancelled = Arc::new(AtomicBool::new(false));
             let job = self
-                .prepare_document_diagnostics(uri, Arc::clone(&cancelled))
-                .or_else(|| self.prepare_project_diagnostics(uri, cancelled))
+                .prepare_document_diagnostics(uri)
+                .or_else(|| self.prepare_project_diagnostics(uri))
                 .ok_or("Diagnostics are unavailable for code actions.")?;
             let result = crate::run_diagnostics(job);
             let findings = result
@@ -304,7 +302,7 @@ impl Analysis {
                 .map(|document| document.text.to_string())
                 .or_else(|| {
                     self.project_source_file(&uri)
-                        .map(|file| file.content(&self.db).to_string())
+                        .map(|file| file.revision(&self.db).to_string())
                 });
             if expected_source.is_none() && !creates.contains(&path) {
                 return Err(format!("The retained source for {path} is unavailable."));
@@ -415,7 +413,6 @@ mod tests {
                 inputs: Vec::new(),
                 global: false,
             }],
-            &[],
         );
         analysis.commit_project_now();
         assert!(analysis
@@ -641,6 +638,43 @@ mod tests {
             });
             assert_eq!(edit.is_some(), name == "demo:pig", "{name}");
         }
+    }
+
+    #[test]
+    fn renaming_an_inherited_model_changes_its_half_of_the_key() {
+        let entity = |geometry: &str| {
+            format!(
+                r#"{{"format_version":"1.10.0","minecraft:client_entity":{{"description":{{"identifier":"demo:mob","geometry":{{"default":"{geometry}"}}}}}}}}"#
+            )
+        };
+        let king = r#"{"format_version":"1.8.0","geometry.king:geometry.knight":{"bones":[]}}"#;
+        let knight = r#"{"format_version":"1.8.0","geometry.knight":{"bones":[]}}"#;
+        let rename = |old: &str, new: &str| {
+            let source = entity(old);
+            let analysis = setup(&[
+                ("RP/entity/mob.json", &source),
+                ("RP/models/entity/king.json", king),
+                ("RP/models/entity/knight.json", knight),
+            ]);
+            let at = source.find(old).unwrap() as u32 + 2;
+            let plan = analysis
+                .semantic_rename_plan("file:///project/RP/entity/mob.json", (0, at), new)
+                .unwrap();
+            let changes = plan.changes.into_iter();
+            changes.map(|change| change.source).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rename("geometry.knight", "geometry.squire"),
+            [
+                entity("geometry.squire"),
+                king.replace("knight", "squire"),
+                knight.replace("knight", "squire"),
+            ]
+        );
+        assert_eq!(
+            rename("geometry.king", "geometry.queen"),
+            [entity("geometry.queen"), king.replace("king", "queen")]
+        );
     }
 
     #[test]

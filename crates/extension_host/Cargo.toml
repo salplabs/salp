@@ -11,14 +11,17 @@ description = "Runs Salp language extensions: linked Rust or WebAssembly guests"
 testing = []
 
 [dependencies]
+salp_revision.workspace = true
+camino.workspace = true
 salp_extension.workspace = true
+salp_fs.workspace = true
 salp_json.workspace = true
 salp_project_config.workspace = true
+sha2.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 salp_host.workspace = true
 salp_protocol.workspace = true
-sha2.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 

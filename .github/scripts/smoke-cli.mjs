@@ -76,8 +76,23 @@ async function smoke(archive) {
     await extractArchive(archive, extracted)
     const bundles = readdirSync(extracted).filter(name => /^salp-bedrock-.*\.bin$/.test(name))
     assert.equal(bundles.length, 1, JSON.stringify(bundles))
-    for (const name of [binary, 'LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-README.md'])
+    for (const name of [
+      binary,
+      'LICENSE',
+      'bedrock-LICENSE',
+      'bedrock-LICENSE.bridge-core',
+      'bedrock-LICENSE-DOCS',
+      'bedrock-README.md'
+    ])
       assert.equal(statSync(join(extracted, name)).isFile(), true, name)
+    const license = readFileSync(join(extracted, 'LICENSE'), 'utf8')
+    for (const notice of [
+      'cargo/oxc_formatter@',
+      'cargo/self_cell@',
+      'LICENSE.tsrs',
+      'NOTICE.tsrs'
+    ])
+      assert.ok(license.includes(notice), 'Missing CLI notice: ' + notice)
     const served = join(root, 'releases')
     mkdirSync(served)
     const servedArchive = join(served, basename(archive)),
@@ -214,7 +229,7 @@ async function smoke(archive) {
       )
       const changed = 'say salp-smoke-two\n'
       writeFileSync(source, changed.replaceAll('\n', '\r\n'))
-      const watched = join(project, 'target/dev/BP/functions/salp_smoke.mcfunction')
+      const watched = join(project, 'target/packs/BP/functions/salp_smoke.mcfunction')
       await waitFor(
         () =>
           existsSync(watched) && readFileSync(watched, 'utf8').replaceAll('\r\n', '\n') === changed,
@@ -228,7 +243,7 @@ async function smoke(archive) {
         log
       )
       writeFileSync(script, 'console.log("salp-smoke-recovered");\n')
-      const js = join(project, 'target/dev/BP/scripts/smoke.js')
+      const js = join(project, 'target/packs/BP/scripts/smoke.js')
       await waitFor(
         () => existsSync(js) && readFileSync(js, 'utf8').includes('salp-smoke-recovered'),
         child,
@@ -239,7 +254,7 @@ async function smoke(archive) {
       process.removeListener('SIGTERM', interrupt)
       await stopChild(child, 10000)
     }
-    await invoke(['bundle', '--output', 'target/smoke.mcaddon'], project)
+    await invoke(['export', '--output', 'target/smoke.mcaddon'], project)
     const addon = new AdmZip(join(project, 'target/smoke.mcaddon'))
     assert.equal(addon.test(), true, 'ZIP size/CRC validation')
     for (const name of ['BP/manifest.json', 'RP/manifest.json']) {
@@ -253,7 +268,7 @@ async function smoke(archive) {
     // `build` records which packs Salp owns, so cleaning keeps it.
     assert.deepEqual(readdirSync(join(project, 'salp/.local/cache')), ['build'])
     console.log(
-      `${version}: installer, data, create, check, build, QuickJS, TypeScript, watch recovery, bundle, clean passed`
+      `${version}: installer, data, create, check, build, QuickJS, TypeScript, watch recovery, export, clean passed`
     )
   } finally {
     rmSync(root, { recursive: true, force: true })

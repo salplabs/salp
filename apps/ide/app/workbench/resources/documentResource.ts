@@ -1,3 +1,6 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
+import { Strings } from '@salplabs/columns'
+import { SharedTape, Tape } from '@salplabs/json-source/tape'
 import {
   changesTo,
   EditorDocument,
@@ -5,8 +8,8 @@ import {
   singleSelection,
   type Changes,
   type LineEnding
-} from '@salpland/pegea/document'
-import { ResourceTransactions, type ResourceTransaction } from '@salpland/ide-core/workspace'
+} from '@salplabs/pegea/document'
+import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
 import {
   createMemo,
   createSignal,
@@ -35,6 +38,23 @@ const TYPING_PAUSE_MS = 200
 /** Everything around the editor learns about its edits after the frame that shows them. */
 const PUBLISH_DELAY_MS = 16
 
+type ChangesOf = (text: EditorDocument['text'], next: string) => Changes
+
+async function loadLineChanges(): Promise<ChangesOf> {
+  const { changesBetween } = await import('@salplabs/pegea/extensions/diff/lines')
+  return (text, next) => changesBetween(text, text.create(next))
+}
+
+function orderedChanges(changes: Changes): Changes {
+  for (let i = 1; i < changes.length; i++) {
+    const prev = changes[i - 1]!
+    const next = changes[i]!
+    if (prev.from > next.from || (prev.from === next.from && prev.to > next.to))
+      return [...changes].sort((a, b) => a.from - b.from || a.to - b.to)
+  }
+  return changes
+}
+
 /** Shared project-backed document adapter used by files and feature sessions. */
 export function createProjectDocumentResource<T>(
   options: ProjectDocumentResourceOptions<T>
@@ -45,10 +65,14 @@ export function createProjectDocumentResource<T>(
     readonly: () => options.readonly?.() || isReadonlyResourcePath(options.path()),
     sourcePath: options.path,
     parse: options.parse,
+    get readValue() {
+      return options.readValue
+    },
     initialSource: options.initialSource,
     initialDirty: options.initialDirty,
     initialRead: options.load,
     optional: options.optional,
+    allowEmpty: options.allowEmpty,
     onOverlay: ({ source, dirty }, isCurrent) => {
       if (isCurrent && !isCurrent()) return
       // Admission can precede a queued transform or strict parse by several
@@ -125,7 +149,7 @@ function createOwnedDocumentResource<T>(
   // Commands own this plain draft. Only immutable publications enter Solid's graph.
   // Positions shared by every change since the last preview frame. Prefix
   // and suffix lengths stay valid across arbitrarily many edits and undo.
-  let previewRevision = 0,
+  let previewVersion = 0,
     previewLength = document.text.length
   let prefix = Infinity,
     suffix = Infinity
@@ -217,9 +241,13 @@ function createOwnedDocumentResource<T>(
     }
   }
   /** Replaces the text. Views keep their place, because only the difference changes. */
-  function writeString(source: string, record?: (changes: Changes) => void): void {
+  function writeString(
+    source: string,
+    record?: (changes: Changes) => void,
+    changesOf: ChangesOf = changesTo
+  ): void {
     const { normalized, ending } = readSource(source)
-    const changes = changesTo(document.text, normalized)
+    const changes = changesOf(document.text, normalized)
     if (changes.length || ending !== draft.source.ending) record?.(changes)
     write(ending, () => document.apply(changes), source)
   }
@@ -246,7 +274,6 @@ function createOwnedDocumentResource<T>(
     draft.sourceError = null
     if (!lifecycle.failed) draft.editError = null
     for (const listener of [...editListeners]) listener()
-    transactionOwner.changed()
     isOverlayOutdated = true
     scheduleDeferredParse()
     publishTimer ??= setTimeout(publish, PUBLISH_DELAY_MS)
@@ -263,7 +290,7 @@ function createOwnedDocumentResource<T>(
   let activeParse: ParseRequest | null = null
   const parseRead = createMemo<ParseAnswer | null>(() => {
     const request = parseRequest()
-    if (!request) return null
+    if (!request || !options.parse) return null
     onCleanup(() => request.controller.abort())
     return options
       .parse(request.source, request.controller.signal)
@@ -366,12 +393,28 @@ function createOwnedDocumentResource<T>(
   /** Editors of the text alone have no use for the parsed value, so it is left out for them. */
   let isParsedUsed = true
   let isParsedOutdated = false
+  let parsedWith = options.readValue
 
-  async function parseDraft(): Promise<void> {
-    const { revision, source } = draft
-    const result = await parseSource(source.toString())
-    if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
-      return
+  function readSharedValue(
+    exactChanges?: Changes
+  ): { ok: true; value: T } | { ok: false; error: string } {
+    if (exactChanges) SharedTape.of(document).catchUpChanges(document, exactChanges)
+    try {
+      return { ok: true, value: options.readValue!(document) }
+    } catch (cause) {
+      return { ok: false, error: cause instanceof Error ? cause.message : String(cause) }
+    }
+  }
+
+  function validateSharedSource(sourceValue: string): { ok: true } | { ok: false; error: string } {
+    if ((options.optional || options.allowEmpty) && !sourceValue.length) return { ok: true }
+    const { normalized } = readSource(sourceValue)
+    const probe = new Tape(normalized, new Strings())
+    if (probe.isBroken || !probe.count) return { ok: false, error: 'This file is not valid JSON.' }
+    return { ok: true }
+  }
+
+  function applyParseResult(result: { ok: true; value: T } | { ok: false; error: string }): void {
     isParsedOutdated = false
     if (result.ok) {
       draft.parsed = result.value
@@ -385,11 +428,34 @@ function createOwnedDocumentResource<T>(
     publish()
   }
 
+  async function parseDraft(): Promise<void> {
+    if (options.readValue) {
+      if (!lifecycle.isDisposed()) applyParseResult(readSharedValue())
+      return
+    }
+    const { revision, source } = draft
+    const result = await parseSource(source.toString())
+    if (lifecycle.isDisposed() || draft.revision !== revision || (!result.ok && result.aborted))
+      return
+    applyParseResult(result)
+  }
+
   function useParsed(isUsed: boolean): void {
     if (isParsedUsed === isUsed) return
     isParsedUsed = isUsed
-    if (!isUsed || !isParsedOutdated || lifecycle.isDisposed()) return
-    // Nobody may see the value of an older text, so this looks like a file that is being opened.
+    if (isUsed && isParsedOutdated) parseAgain()
+  }
+
+  function pathChanged(): void {
+    if (options.readValue === parsedWith) return
+    parsedWith = options.readValue
+    isParsedOutdated = true
+    if (isParsedUsed) parseAgain()
+  }
+
+  function parseAgain(): void {
+    if (lifecycle.isDisposed()) return
+    // Nobody may see an outdated value, so this looks like a file that is being opened.
     draft.parsed = null
     draft.loading = true
     publish()
@@ -415,7 +481,7 @@ function createOwnedDocumentResource<T>(
           if (isOverlayOutdated) {
             isOverlayOutdated = false
             // A failure stays visible as the error of the resource, and the file stays unsaved.
-            await emitOverlay(draft.source.toString(), snapshot().dirty).catch(() => undefined)
+            await emitOverlay(draft.source, snapshot().dirty).catch(() => undefined)
           }
           if (isParsedUsed) await parseDraft()
           else isParsedOutdated = true
@@ -440,9 +506,9 @@ function createOwnedDocumentResource<T>(
     }, TYPING_PAUSE_MS)
   }
 
-  async function emitOverlay(sourceValue: string, dirtyValue: boolean): Promise<void> {
+  async function emitOverlay(source: DraftSource, dirtyValue: boolean): Promise<void> {
     await lifecycle.publish(isCurrent =>
-      options.onOverlay?.({ source: sourceValue, dirty: dirtyValue }, isCurrent)
+      options.onOverlay?.({ source, dirty: dirtyValue }, isCurrent)
     )
   }
 
@@ -458,42 +524,39 @@ function createOwnedDocumentResource<T>(
   async function loadNow(
     sourceValue: string,
     resetHistory = false,
-    isCurrent: () => boolean = () => true
+    isCurrent: () => boolean = () => true,
+    changesOf?: ChangesOf
   ): Promise<boolean> {
     if (lifecycle.isDisposed()) return false
+    const { revision } = draft
     // A previously accepted text debounce must not supersede this strict read
     // when its timer fires. Drain that source before starting the next query.
     if (deferredParseTail) await flushParse()
-    if (lifecycle.isDisposed()) return false
-    const { revision } = draft
-    isParsedOutdated = !isParsedUsed
-    const result = isParsedUsed
-      ? await parseSource(sourceValue)
-      : { ok: true as const, value: null }
-    // Someone who typed in the meantime must not lose it.
     if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
-    if (!result.ok) {
-      if (result.aborted) return false
-      // An external file is still the disk baseline while its JSON is incomplete.
-      if (resetHistory) observedDiskSource = sourceValue
-      writeString(sourceValue, absorb)
-      draft.sourceError = result.error
-      publish()
-      return false
-    }
+    const parsed = isParsedUsed && !options.readValue ? await parseSource(sourceValue) : undefined
+    if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
+    if (parsed && !parsed.ok && parsed.aborted) return false
 
-    replaceDraft(sourceValue, result.value, resetHistory ? sourceValue : undefined)
-    return true
+    isParsedOutdated = !isParsedUsed
+    writeString(sourceValue, resetHistory ? undefined : absorb, changesOf)
+    const result = parsed ?? (isParsedUsed ? readSharedValue() : { ok: true as const, value: null })
+    // An external replacement is the new baseline even if it cannot be parsed.
+    finishReplaceDraft(
+      result.ok ? result.value : draft.parsed,
+      resetHistory ? sourceValue : undefined,
+      result.ok ? null : result.error
+    )
+    return resetHistory || result.ok
   }
 
-  /**
-   * Replace the draft with a parsed source. Passing `baseline` also resets
-   * history and records it as the observed disk text (`null` = never on disk).
-   */
-  function replaceDraft(sourceValue: string, parsed: T | null, baseline?: string | null): void {
-    writeString(sourceValue, absorb)
+  /** A baseline resets history and records the disk text (null for a file never on disk). */
+  function finishReplaceDraft(
+    parsed: T | null,
+    baseline?: string | null,
+    error: string | null = null
+  ): void {
     draft.parsed = parsed
-    draft.sourceError = null
+    draft.sourceError = error
     draft.editError = null
     draft.sourceConflict = false
     draft.externalSourceText = null
@@ -501,8 +564,6 @@ function createOwnedDocumentResource<T>(
     if (baseline !== undefined) {
       draft.recovered = false
       history.reset()
-      transactionOwner.changed()
-      history.markClean()
       observedDiskSource = baseline
     }
     publish()
@@ -515,9 +576,10 @@ function createOwnedDocumentResource<T>(
   }
 
   async function applyExternalNow(
-    sourceValue: string
+    sourceValue: string,
+    isCurrent: () => boolean
   ): Promise<'applied' | 'conflict' | 'ignored'> {
-    if (lifecycle.isDisposed()) return 'ignored'
+    if (lifecycle.isDisposed() || !isCurrent()) return 'ignored'
     if (sourceValue === draft.source.toString()) {
       // A queued decision belongs to this conflict, not a future one.
       if (draft.sourceConflict) conflictGeneration++
@@ -526,6 +588,9 @@ function createOwnedDocumentResource<T>(
       observedDiskSource = sourceValue
       return 'ignored'
     }
+    // A program may change a file in several places. What is between them stays where it is.
+    const changesOf = document.text.length ? await loadLineChanges() : undefined
+    if (lifecycle.isDisposed() || !isCurrent()) return 'ignored'
     if (snapshot().dirty) {
       draft.sourceConflict = true
       draft.externalSourceText = sourceValue
@@ -533,10 +598,10 @@ function createOwnedDocumentResource<T>(
       return 'conflict'
     }
     const { revision } = draft
-    if (await loadNow(sourceValue, true)) return 'applied'
+    if (await loadNow(sourceValue, true, isCurrent, changesOf)) return 'applied'
     // Typing got in the way of the new version, so now the two are in conflict.
     if (!lifecycle.isDisposed() && draft.revision !== revision && snapshot().dirty)
-      return applyExternalNow(sourceValue)
+      return applyExternalNow(sourceValue, isCurrent)
     return 'ignored'
   }
 
@@ -554,13 +619,20 @@ function createOwnedDocumentResource<T>(
     return true
   }
 
+  /** `readValue` runs after the write. Without it, the parsed value belongs to an older text. */
   function writeSource(
     sourceValue: string | Changes,
     commitOptions: DocumentCommitOptions,
-    result: { ok: true; value: T | null } | { ok: false; error: string },
-    deferred: boolean
+    readValue?: () => { ok: true; value: T } | { ok: false; error: string }
   ): void {
-    const { addHistory = true, amend, historyGroup, selections, transaction } = commitOptions
+    const {
+      addHistory = true,
+      amend,
+      deferParse,
+      historyGroup,
+      selections,
+      transaction
+    } = commitOptions
     if (historyGroup === undefined) history.close()
     const record = (changes: Changes) => {
       if (!addHistory || (amend && history.dirty && history.position > 0)) absorb(changes)
@@ -577,14 +649,13 @@ function createOwnedDocumentResource<T>(
       write(draft.source.ending, () => document.apply(sourceValue))
     }
     if (!addHistory) history.close()
-    if (result.ok && !deferred) {
-      draft.parsed = result.value
-      isParsedOutdated = false
-    }
-    draft.sourceError = result.ok ? null : result.error
-    draft.editError = result.ok ? null : result.error
-    transactionOwner.changed()
-    if (deferred) scheduleDeferredParse()
+    const result = readValue?.()
+    if (result?.ok) draft.parsed = result.value
+    isParsedOutdated = !result
+    const error = result && !result.ok ? result.error : null
+    draft.sourceError = error
+    draft.editError = error
+    if (deferParse) scheduleDeferredParse()
     publish()
   }
 
@@ -616,17 +687,17 @@ function createOwnedDocumentResource<T>(
   ): boolean {
     if (!canStageSource(expectedRevision)) return false
     reloadIntent++
-    writeSource(next, { transaction }, { ok: true, value: draft.parsed }, true)
+    writeSource(next, { transaction, deferParse: true })
     return true
   }
 
   function publishSource(): Promise<void> {
-    const sourceValue = draft.source.toString()
+    const { source } = draft
     const changed = snapshot().dirty
     const version = draft.revision
     return enqueue(
       async () => {
-        if (version === draft.revision) await emitOverlay(sourceValue, changed)
+        if (version === draft.revision) await emitOverlay(source, changed)
       },
       undefined,
       false,
@@ -637,8 +708,8 @@ function createOwnedDocumentResource<T>(
     })
   }
 
-  async function commitNow(
-    sourceValue: string,
+  async function commitInput(
+    input: string | Changes,
     commitOptions: DocumentCommitOptions = {},
     allowInvalid = false
   ): Promise<boolean> {
@@ -646,23 +717,49 @@ function createOwnedDocumentResource<T>(
     const deferred = commitOptions.deferParse === true
     if (!deferred && deferredParseTail) await flushParse()
     if (lifecycle.isDisposed()) return false
+    const next = typeof input === 'string' ? input : orderedChanges(input)
+    if (options.readValue) {
+      if (typeof next === 'string' && !deferred && !allowInvalid) {
+        const valid = validateSharedSource(next)
+        if (!valid.ok) {
+          draft.editError = valid.error
+          publish()
+          return false
+        }
+      }
+      if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
+        return false
+      writeSource(
+        next,
+        commitOptions,
+        !deferred && isParsedUsed
+          ? () => readSharedValue(typeof next === 'string' ? undefined : next)
+          : undefined
+      )
+      await emitOverlay(draft.source, snapshot().dirty)
+      return true
+    }
     const { revision } = draft
-    const result = deferred
-      ? { ok: true as const, value: draft.parsed as T }
-      : await parseSource(sourceValue)
+    const needsParse = !deferred && (typeof next === 'string' || isParsedUsed)
+    const result = needsParse
+      ? await parseSource(
+          typeof next === 'string'
+            ? next
+            : new SourceText(document.text.edit(next), draft.source.ending).toString()
+        )
+      : undefined
     // An editor may have changed the text that this commit was made for.
     if (lifecycle.isDisposed() || draft.revision !== revision) return false
-    if (!result.ok && result.aborted) return false
-    if (!result.ok && !allowInvalid) {
+    if (result && !result.ok && result.aborted) return false
+    if (result && !result.ok && !allowInvalid) {
       draft.editError = result.error
       publish()
       return false
     }
     if (options.readonly?.() || (commitOptions.isCurrent && !commitOptions.isCurrent()))
       return false
-
-    writeSource(sourceValue, commitOptions, result, deferred)
-    await emitOverlay(sourceValue, snapshot().dirty)
+    writeSource(next, commitOptions, result && (() => result))
+    await emitOverlay(draft.source, snapshot().dirty)
     return true
   }
 
@@ -688,7 +785,6 @@ function createOwnedDocumentResource<T>(
       revision: draft.revision,
       selection: moved.selection ?? singleSelection(moved.landing)
     }
-    transactionOwner.changed()
     scheduleDeferredParse()
     publish()
   }
@@ -764,8 +860,14 @@ function createOwnedDocumentResource<T>(
     return enqueueSource(() => withLoading(() => loadNow(sourceValue, resetHistory)))
   }
 
-  function applyExternal(sourceValue: string): Promise<'applied' | 'conflict' | 'ignored'> {
-    return enqueue(() => withLoading(() => applyExternalNow(sourceValue)), 'ignored' as const)
+  function applyExternal(
+    sourceValue: string,
+    isCurrent: () => boolean = () => true
+  ): Promise<'applied' | 'conflict' | 'ignored'> {
+    return enqueue(
+      () => withLoading(() => applyExternalNow(sourceValue, isCurrent)),
+      'ignored' as const
+    )
   }
 
   function resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean> {
@@ -797,14 +899,14 @@ function createOwnedDocumentResource<T>(
     sourceValue: string,
     commitOptions: DocumentCommitOptions = {}
   ): Promise<boolean> {
-    return enqueueSource(() => commitNow(sourceValue, commitOptions), false, true)
+    return enqueueSource(() => commitInput(sourceValue, commitOptions), false, true)
   }
 
   function commitSource(
     sourceValue: string,
     commitOptions: DocumentCommitOptions = {}
   ): Promise<boolean> {
-    return enqueueSource(() => commitNow(sourceValue, commitOptions, true), false, true)
+    return enqueueSource(() => commitInput(sourceValue, commitOptions, true), false, true)
   }
 
   function transform(
@@ -835,7 +937,36 @@ function createOwnedDocumentResource<T>(
         )
         if (next === null || !isCurrent()) return false
         if (next === before) return true
-        return commitNow(next, { ...options, isCurrent }, options.allowInvalid === true)
+        return commitInput(next, { ...options, isCurrent }, options.allowInvalid === true)
+      },
+      false,
+      true
+    )
+  }
+
+  function edit(
+    collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
+    options: DocumentTransformOptions = {}
+  ): Promise<boolean> {
+    if (lifecycle.canAdmit()) reloadIntent++
+    const intent = sourceIntent
+    return enqueue(
+      async () => {
+        if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
+          return false
+        if (deferredParseTail) await flushParse()
+        if (lifecycle.isDisposed() || sourceIntent !== intent || options.isCurrent?.() === false)
+          return false
+        const beforeRevision = draft.revision
+        const isCurrent = () =>
+          !lifecycle.isDisposed() &&
+          sourceIntent === intent &&
+          draft.revision === beforeRevision &&
+          options.isCurrent?.() !== false
+        const changes = await lifecycle.prepare(() => collect(document))
+        if (changes === null || !isCurrent()) return false
+        if (!changes.length) return true
+        return commitInput(changes, { ...options, isCurrent }, options.allowInvalid === true)
       },
       false,
       true
@@ -891,10 +1022,14 @@ function createOwnedDocumentResource<T>(
    */
   async function clearAbsentDocument(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !isCurrent()) return false
-    replaceDraft('', null, null)
+    writeString('')
+    finishReplaceDraft(null, null)
     await emitOverlay('', false)
     return true
   }
+
+  /** The first read has failed, or is still to come. */
+  const isUnread = () => observedDiskSource === null && draft.revision === 0
 
   async function revertNow(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen() || !options.revert) return false
@@ -907,12 +1042,19 @@ function createOwnedDocumentResource<T>(
         ? clearAbsentDocument(isCurrent)
         : false
     }
+    // Nothing was announced yet that the project would have to take back.
+    if (isUnread()) return loadNow(source, true, isCurrent)
     return loadAndPublishClean(source, isCurrent)
   }
 
-  function save(): Promise<boolean> {
+  function save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean> {
     return lifecycle.enqueueSave(async () => {
       await lifecycle.flushMutations()
+      if (
+        expected &&
+        (draft.revision !== expected.revision || draft.source.toString() !== expected.source)
+      )
+        return false
       return saveNow()
     }, false)
   }
@@ -922,10 +1064,10 @@ function createOwnedDocumentResource<T>(
     sourceIntent++
     const intent = ++reloadIntent
     const isCurrent = () => reloadIntent === intent
-    return lifecycle.enqueueSave(
-      () => enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false),
-      false
-    )
+    const read = () =>
+      enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false)
+    // A read-only file can be read again, too. The queue of the saves would refuse it.
+    return isUnread() ? read() : lifecycle.enqueueSave(read, false)
   }
 
   const parsedPort = port('parsed')
@@ -940,17 +1082,19 @@ function createOwnedDocumentResource<T>(
         prefix === Infinity
           ? undefined
           : {
-              base: previewRevision,
+              base: previewVersion,
               from: prefix,
               to: previewLength - suffix,
               added: text.length - prefix - suffix
             }
-      previewRevision = revision
+      const { version } = document
+      previewVersion = version
       previewLength = text.length
       prefix = suffix = Infinity
       return {
         revision,
         text,
+        version,
         sourceEdit,
         get source() {
           return source.toString()
@@ -997,6 +1141,7 @@ function createOwnedDocumentResource<T>(
     flush: lifecycle.flush,
     flushEdits: lifecycle.flushEdits,
     useParsed,
+    pathChanged,
     hasPendingWork: lifecycle.hasPendingWork,
     hasPendingEdits: () => lifecycle.pendingEdits > 0,
     hasUnsavedChanges: () => lifecycle.pendingEdits > 0 || snapshot().dirty,
@@ -1008,6 +1153,7 @@ function createOwnedDocumentResource<T>(
     commit,
     commitSource,
     transform,
+    edit,
     createTransaction: (scope?: object) => transactionOwner.create(scope),
     setTransactionOwner: (owner: ResourceTransactions) => {
       transactionOwner = owner
@@ -1043,7 +1189,7 @@ function createOwnedDocumentResource<T>(
           await loadNow(baseline ?? '', true)
           if (lifecycle.isDisposed()) return false
           draft.recovered = true
-          if (!(await commitNow(draftSource, {}, true)) || lifecycle.isDisposed()) return false
+          if (!(await commitInput(draftSource, {}, true)) || lifecycle.isDisposed()) return false
           observedDiskSource = baseline ?? null
           // A draft of a file that never existed, which still does not, has no
           // newer project version; an unreadable file or unknown baseline does.

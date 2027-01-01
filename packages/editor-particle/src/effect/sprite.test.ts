@@ -1,8 +1,12 @@
-import { jsoncNodeValue } from '@salpland/json-source'
+import { onTexts } from '@salplabs/json-source/testing'
+import * as jsonSource from '@salplabs/json-source'
 import { describe, expect, it } from 'vite-plus/test'
-import { applyParticleEffectEdit } from './effectEdits'
+import * as effectEdits from './effectEdits'
 import { readParticleUvMode } from './sprite'
 import { particleEmitterSpans } from './timeline'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
+const { applyParticleEffectEdit } = onTexts(effectEdits)
 
 const LAYOUT = { frameSize: 8, frameCount: 8, framesPerSecond: 12 }
 const SOURCE = `{

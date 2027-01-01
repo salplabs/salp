@@ -7,6 +7,7 @@
  * the shape the edit expects.
  */
 import {
+  type Jsonc,
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
@@ -17,8 +18,8 @@ import {
   renameJsoncProperty,
   replaceJsoncValue,
   moveJsoncItem as moveItem
-} from '@salpland/json-source'
-import { isMolangExpressionObject } from '@salpland/molang/json'
+} from '@salplabs/json-source'
+import { isMolangExpressionObject } from '@salplabs/molang/json'
 import {
   arrayBoneRules,
   fieldLiteral,
@@ -182,16 +183,16 @@ const controllerPointer = (id: string) => childPointer('/render_controllers', id
 /** Edits of one render controller in a `.render_controllers.json` file. */
 export function renderControllerEdits(id: string) {
   const controller = controllerPointer(id)
-  const read = (source: string) => readRenderController(id, jsoncNodeValue(source, controller))
-  const exists = (source: string) => isObject(jsoncNodeValue(source, controller))
+  const read = (source: Jsonc) => readRenderController(id, jsoncNodeValue(source, controller))
+  const exists = (source: Jsonc) => isObject(jsoncNodeValue(source, controller))
   const arrayPointer = (group: RenderControllerArrayGroup, name: string) =>
     childPointer(childPointer(childPointer(controller, 'arrays'), group), name)
   const textures = childPointer(controller, 'textures')
 
   /** Change the controller only when it is in the file. */
   const on =
-    <Args extends unknown[]>(edit: (source: string, ...args: Args) => string | null) =>
-    (source: string, ...args: Args): string | null =>
+    <Args extends unknown[]>(edit: (source: Jsonc, ...args: Args) => Jsonc | null) =>
+    (source: Jsonc, ...args: Args): Jsonc | null =>
       exists(source) ? edit(source, ...args) : null
 
   return {
@@ -237,7 +238,7 @@ export function renderControllerEdits(id: string) {
         names.filter(name => sameName(name.trim(), from.trim())).length !== 1
       )
         return null
-      let next: string | null = renameJsoncProperty(source, arrayPointer(group, from), key)
+      let next: Jsonc | null = renameJsoncProperty(source, arrayPointer(group, from), key)
       if (!next) return null
       const previous = /^array\.(\w+)$/i.exec(from.trim())?.[1]
       if (!previous || sameName(from.trim(), key)) return next
@@ -353,7 +354,7 @@ export function arrayName(name: string): string | null {
  * Copy a render controller as `to` into the same file, after the others.
  * Null when `to` is taken or `from` is not in the file.
  */
-export function duplicateRenderController(source: string, from: string, to: string): string | null {
+export function duplicateRenderController(source: Jsonc, from: string, to: string): Jsonc | null {
   const value = jsoncNodeValue(source, controllerPointer(from))
   if (!isObject(value) || jsoncNodeValue(source, controllerPointer(to)) !== undefined) return null
   return appendJsoncObjectProperty(source, '/render_controllers', to, value)

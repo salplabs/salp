@@ -27,6 +27,13 @@ overrides:
   terser@5: 5.51.4
   '@vscode/vsce>minimatch': ^11.0.10
 
+# A computation that Solid moves behind its owner takes along what it owns and what reads it. Otherwise
+# the content of a `<Show>` in a `<For>` can run before the `<Show>` that removes it, and an error there
+# stops the whole app. Solid 2.0.7 has the first half (solidjs/solid#5831). The tests in
+# packages/ui/src/solidOrder.production.test.tsx tell whether a later release still needs the patch.
+patchedDependencies:
+  '@solidjs/signals@2.0.4': patches/@solidjs__signals@2.0.4.patch
+
 # Vite+ core carries its toolchain version; 8.4.5000 (Vite+ 1.12.0) bundles Vite 8.4.5 and Rolldown 1.5.1.
 peerDependencyRules:
   allowedVersions:

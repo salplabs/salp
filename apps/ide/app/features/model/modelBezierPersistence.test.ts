@@ -1,4 +1,4 @@
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { whenSettled } from '~/runtime/settled'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab } from '~/features/model/modelContracts'
@@ -11,7 +11,7 @@ import {
   setGraphInterpolation,
   serializeAnimationDocument,
   parseGeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { readAnimationEditorData } from './animationEditorData'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'
@@ -181,7 +181,22 @@ it('opens a real retained animation when its canonical curve sidecar is the miss
   }
 })
 
-it.each(['{broken', ' '])(
+it('opens an animation even if the retained curve file is from another version', async () => {
+  const f = await setup(false, true, false)
+  try {
+    await f.model.flush()
+    const sidecar = f.model.sourceDocument(animationEditorDataPath(animationPath))!
+    await sidecar.load('{"version":1,"curves":{}}', true)
+    await whenSettled()
+    const read = canonicalReader(f.resources, f.disk)
+    expect(await readAnimationEditorData(f.animation, animationPath, read)).toBe(f.animation)
+    expect(sidecar.snapshot().editError).toBeNull()
+  } finally {
+    f.resources.clear()
+  }
+})
+
+it.each(['{broken', ' ', '{}', '{"version":2}'])(
   'preserves errors from nonempty malformed retained curve metadata %j',
   async source => {
     const f = await setup(false, true, false)

@@ -2,13 +2,9 @@ import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { DebuggerRequest } from '@salpland/ide-runtime/protocol'
-import {
-  createScriptDebugger,
-  debuggerPath,
-  persistDebuggerSettings,
-  type SetupContext
-} from './scriptDebugger'
+import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
+import { createScriptDebugger, persistDebuggerSettings, type SetupContext } from './scriptDebugger'
+import { debuggerPath } from './scriptModules'
 
 afterEach(() => vi.useRealTimers())
 

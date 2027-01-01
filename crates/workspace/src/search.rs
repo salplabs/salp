@@ -103,7 +103,7 @@ pub fn find_in_documents(
 
 /// Search `(path, text)` pairs, such as the text of `salp_source::SourceFile`
 /// inputs.
-pub fn find_in_text_sources<'a>(
+pub(crate) fn find_in_text_sources<'a>(
     sources: impl IntoIterator<Item = (&'a str, &'a str)>,
     query: &SearchQuery,
 ) -> Result<Vec<SearchMatch>> {
@@ -115,8 +115,7 @@ impl crate::SourceSnapshot {
     pub fn find(&self, query: &SearchQuery) -> Result<Vec<SearchMatch>> {
         assert_search_revision(query, self.revision)?;
         find_in_sources(
-            self.sources()
-                .iter()
+            self.entries()
                 .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
             query,
         )
@@ -171,14 +170,15 @@ impl SearchMatcher {
         {
             use rayon::prelude::*;
             let found = sources
-                .par_iter()
-                .with_min_len(16)
+                .par_chunks(64)
                 // Threads that share a regex wait for each other's scratch space.
                 .map_init(
                     || self.pattern.clone(),
-                    |pattern, (path, source)| {
+                    |pattern, chunk| {
                         let mut matches = Vec::new();
-                        self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        for &(path, source) in chunk {
+                            self.find_in_source(pattern, path, source, &check, &mut matches)?;
+                        }
                         Ok(matches)
                     },
                 )
@@ -311,23 +311,6 @@ pub fn plan_source_replacements(
         query,
         replacement,
     )
-}
-
-impl crate::SourceSnapshot {
-    pub fn plan_replacements(
-        &self,
-        query: &SearchQuery,
-        replacement: &str,
-    ) -> Result<Vec<SourceReplacement>> {
-        assert_search_revision(query, self.revision)?;
-        plan_replacements_in_sources(
-            self.sources()
-                .iter()
-                .filter_map(|(path, source)| source.text().map(|text| (path.as_str(), text))),
-            query,
-            replacement,
-        )
-    }
 }
 
 fn plan_replacements_in_sources<'a>(
@@ -782,9 +765,6 @@ mod snapshot_search_tests {
         assert_eq!(snapshot.find(&query).unwrap().len(), 1);
         let live = workspace.snapshot(Some("editor"));
         assert!(live.find(&query).unwrap().is_empty());
-        let edits = snapshot.plan_replacements(&query, "replacement").unwrap();
-        assert_eq!(edits[0].before, "before");
-        assert_eq!(edits[0].after, "replacement");
         assert_eq!(live.source(Utf8Path::new("a.txt")), Some("after"));
     }
 }

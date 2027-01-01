@@ -35,7 +35,7 @@ pub(crate) fn split_attached_block_states<'a>(
             path.extend([identifier, ""]);
             next_completion_arguments(&path, catalog, schema)
                 .iter()
-                .any(|argument| argument.argument_type == ArgumentType::BlockState)
+                .any(|argument| argument.argument_type() == ArgumentType::BlockState)
         });
         if let Some(open) = split {
             normalized.push(Token {

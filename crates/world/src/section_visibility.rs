@@ -12,10 +12,10 @@
 
 /// Every face sees every other face: empty sections, and sections whose
 /// connectivity is unknown.
-pub const ALL_FACES_CONNECTED: u16 = (1 << 15) - 1;
+pub(crate) const ALL_FACES_CONNECTED: u16 = (1 << 15) - 1;
 
 /// Bit index of an unordered pair of distinct faces `0..6`.
-pub const fn face_pair_bit(a: usize, b: usize) -> u32 {
+pub(crate) const fn face_pair_bit(a: usize, b: usize) -> u32 {
     let (low, high) = if a < b { (a, b) } else { (b, a) };
     // Pairs (0,1)..(0,5) take bits 0..5, (1,2)..(1,5) the next four, ….
     (low * (11 - low) / 2 + high - low - 1) as u32
@@ -36,7 +36,7 @@ thread_local! {
 /// Connectivity of a `width × height × depth` section. `solid(x, z)` returns
 /// the occluding rows of column `(x, z)`, bit `y` for row `y`; `height` is at
 /// most 64.
-pub fn section_visibility(
+pub(crate) fn section_visibility(
     width: usize,
     height: usize,
     depth: usize,

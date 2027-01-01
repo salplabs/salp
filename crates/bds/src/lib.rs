@@ -22,19 +22,15 @@ mod worlds;
 
 pub use deploy::{DeployOutcome, PackOutput};
 pub use error::{BdsError, Result};
-pub use install::{
-    downloads, installed_versions, latest_version, parse_download_id, ServerDownload,
-    ServerPlatform,
-};
+pub use install::{downloads, parse_download_id, ServerDownload, ServerPlatform};
 pub use instance::Instance;
 pub use manager::{BdsManager, LogSink};
-pub use paths::{data_root, instance_root_for_project};
-pub use runtime::{host_runtime, lan_addresses};
+pub use paths::data_root;
+pub use runtime::host_runtime;
 pub use salp_protocol::{
     BdsDeployAction, BdsDeployResult, BdsDifficulty, BdsGameMode, BdsLogLine, BdsLogs,
     BdsRuntimeKind, BdsServerState, BdsSettings, BdsStatus, BdsVersions, BdsWorld, BdsWorldKind,
     BdsWorldOrigin, BdsWorldSource, BdsWorlds, MinecraftEdition, ReloadPolicy,
 };
-pub use settings::{eula_accepted, record_eula_acceptance, EULA_URL};
+pub use settings::{eula_accepted, EULA_URL};
 pub use targets::server_targets;
-pub use worlds::{list_world_sources, validate_world_name};

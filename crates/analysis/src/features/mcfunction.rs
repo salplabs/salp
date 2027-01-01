@@ -38,7 +38,7 @@ impl LanguageFeatures for Mcfunction {
         ) {
             // Inside an embedded JSON argument only JSON completion applies.
             let result = embedded_json_completion(analysis, request, &embedded, inner);
-            return (result.items, result.is_incomplete);
+            return (result.items.into_vec(), result.is_incomplete);
         }
         // standalone_command also supplies a current index while background
         // analysis is pending; the lightweight snapshot has no retained index.
@@ -47,8 +47,9 @@ impl LanguageFeatures for Mcfunction {
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),
         )
-        .with_document_index(index);
-        let items = if request.include_documentation {
+        .with_document_index(index)
+        .with_only_name(request.only_label);
+        let list = if request.include_documentation {
             service.completions_with_index_with_documentation(
                 text,
                 index,
@@ -58,7 +59,7 @@ impl LanguageFeatures for Mcfunction {
         } else {
             service.completions_with_index(text, index, request.position, &provider)
         };
-        (items, false)
+        (list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
@@ -170,7 +171,7 @@ impl LanguageFeatures for Mcfunction {
         _diagnostics: &[Diagnostic],
     ) -> Vec<CodeActionOrCommand> {
         let snapshot = document.effective_snapshot();
-        let formatted = snapshot.cached_formatting(4, true);
+        let formatted = snapshot.format_text(4, true);
         if formatted.as_str() == document.text.as_ref() {
             return Vec::new();
         }

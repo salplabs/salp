@@ -167,7 +167,7 @@ impl MathBuiltin {
     }
 
     /// Random functions depend on runtime RNG state even with constant arguments.
-    pub fn is_deterministic(self) -> bool {
+    pub(crate) fn is_deterministic(self) -> bool {
         !matches!(
             self,
             Self::Random | Self::RandomInteger | Self::DieRoll | Self::DieRollInteger

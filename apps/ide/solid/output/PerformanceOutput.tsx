@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
-import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salpland/ui'
+import { Button, Empty, Icon, MetricTable, Select, TimeSeriesChart, classes } from '@salplabs/ui'
 import { MinecraftCard, RejoinWorld } from './DebuggerConnection'
 import { PasscodeForm } from '../minecraft/MinecraftConnection'
 import type { Output } from '../runtime/output'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 import { OutputToolbarSlot } from './OutputToolbar'
 import { emptyData, isTable, tabs, createDecoder, type View } from './performance'
 
@@ -82,7 +83,8 @@ export function PerformanceOutput() {
     return states
   })
   let closed = false
-  const { debugger: debug, minecraft, performance: send, active, run } = useOutput()
+  const debug = useDebugger()
+  const { minecraft, performance: send, active, run } = useOutput()
   /** Minecraft on another device; while a debugger is attached, its game is shown. */
   const remote = () => !debug.sessionId() && debug.bindHost() === '0.0.0.0'
   /** The user asked for client diagnostics, so this says how that went. */
@@ -310,10 +312,6 @@ export function PerformanceOutput() {
                       </p>
                       <PasscodeForm onSubmit={passcode => run(() => minecraft.unlock(passcode))} />
                     </Show>
-                    <Show when={step() === 'updateRequired'}>
-                      Update the other Salp app or <code>salp dev</code> to move this world. You can
-                      also leave the world and reopen it once Performance is listening.
-                    </Show>
                     <Show when={step() === 'multiple'}>
                       Several Minecraft worlds are connected. Leave only the world you want to
                       measure open.
@@ -324,11 +322,12 @@ export function PerformanceOutput() {
                     <Show when={step() === 'rejoin'}>
                       <p>
                         The world on this computer is connected to another Salp window or{' '}
-                        <code>salp dev</code>. To move the connection here, everyone in that world
-                        will leave and rejoin.
-                        {remote()
-                          ? ' Then connect from the other device.'
-                          : ' Chart history starts when the world reconnects.'}
+                        <code>salp dev</code>
+                        {`. To move the connection here, everyone in that world will leave and rejoin. ${
+                          remote()
+                            ? 'Then connect from the other device.'
+                            : 'Chart history starts when the world reconnects.'
+                        }`}
                       </p>
                       <RejoinWorld onRejoin={accept} />
                     </Show>

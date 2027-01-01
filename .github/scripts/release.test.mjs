@@ -5,7 +5,7 @@ import { temporary } from './temporary.mjs'
 import { join } from 'node:path'
 import { test } from 'vite-plus/test'
 import { desktopAssets } from './package-desktop.mjs'
-import { CHANNEL_MARKER, channelNotes, prunedTags } from './publish-channel.mjs'
+import { CHANNEL_MARKER, channelNotes, prunedTags, publishChannel } from './publish-channel.mjs'
 import {
   checkTag,
   checksums,
@@ -51,7 +51,7 @@ test('release metadata rejects a mismatched tag and hashes the staged archives',
 test('updater manifest maps signed desktop assets to every updater target', () => {
   const root = temporary('salp-release-')
   assert.throws(
-    () => updaterManifest(root, { version: '1.2.3', repository: 'salpland/salp' }),
+    () => updaterManifest(root, { version: '1.2.3', repository: 'salplabs/salp' }),
     /No signed desktop bundles/
   )
   for (const name of [
@@ -66,7 +66,7 @@ test('updater manifest maps signed desktop assets to every updater target', () =
   writeFileSync(join(root, 'salp-ide-darwin-aarch64.dmg'), 'installer only')
   const manifest = updaterManifest(root, {
     version: '1.2.3',
-    repository: 'salpland/salp',
+    repository: 'salplabs/salp',
     pubDate: new Date('2026-01-02T03:04:05Z')
   })
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'latest.json'), 'utf8')), manifest)
@@ -82,7 +82,7 @@ test('updater manifest maps signed desktop assets to every updater target', () =
   ])
   assert.deepEqual(manifest.platforms['windows-x86_64'], {
     signature: 'sig:salp-ide-windows-x86_64-setup.exe',
-    url: 'https://github.com/salpland/salp/releases/download/v1.2.3/salp-ide-windows-x86_64-setup.exe'
+    url: 'https://github.com/salplabs/salp/releases/download/v1.2.3/salp-ide-windows-x86_64-setup.exe'
   })
 })
 
@@ -134,9 +134,9 @@ test('release tags map to update channels and prerelease versions', () => {
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {
-  const notes = channelNotes('nightly', 'v1.2.4-nightly.2', 'abc123')
+  const notes = channelNotes('nightly', 'v1.2.4-nightly.2', 'abc123', 'def456')
   assert.match(notes, /currently v1\.2\.4-nightly\.2/)
-  assert.ok(notes.endsWith(`${CHANNEL_MARKER}abc123.`))
+  assert.ok(notes.endsWith(`${CHANNEL_MARKER}abc123 with data commit def456.`))
   const tags = [
     'v1.2.4-nightly.3',
     'channel-nightly',
@@ -147,4 +147,30 @@ test('channel releases record their commit and prune only older nightlies', () =
   ]
   assert.deepEqual(prunedTags(tags, 'nightly', 2), ['v1.2.4-nightly.1'])
   assert.deepEqual(prunedTags(tags, 'nightly', 7), [])
+})
+
+test('nightlies mark a commit as delivered only after the manifest upload succeeds', () => {
+  const values = {
+    channel: 'nightly',
+    commit: 'abc',
+    data: 'def',
+    tag: 'v1.0.0-nightly.1',
+    directory: temporary('salp-channel-')
+  }
+  for (const existing of [false, true]) {
+    let notes = existing ? 'previous release' : undefined
+    let fail = true
+    const gh = (_, action, tag, ...args) => {
+      assert.equal(tag, 'channel-nightly')
+      if (action === 'view' && !notes) throw new Error('not found')
+      if (action === 'create') assert.equal(notes, undefined)
+      if (action === 'create' || action === 'edit') notes = args[args.indexOf('--notes') + 1]
+      if (action === 'upload' && fail) throw new Error('upload failed')
+    }
+    assert.throws(() => publishChannel(values, gh), /upload failed/)
+    assert.ok(!notes?.includes(CHANNEL_MARKER))
+    fail = false
+    publishChannel(values, gh)
+    assert.equal(notes, channelNotes('nightly', values.tag, 'abc', 'def'))
+  }
 })

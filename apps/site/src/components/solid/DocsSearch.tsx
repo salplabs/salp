@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onSettled } from 'solid-js'
-import { CommandPalette } from '@salpland/ui'
+import { CommandPalette } from '@salplabs/ui'
 import { SiteProvider } from './SiteProvider'
 
 type Entry = { title: string; href: string; section: string; description?: string }

@@ -6,7 +6,7 @@ import { expect, it } from 'vite-plus/test'
 import { Matcher } from './matching'
 
 /** A feature that does not fit has to become smaller, or load on demand like Markdown does. */
-const LARGEST_CLIENT_KB = 21.5
+const LARGEST_CLIENT_KB = 21
 /** For a key that filters every item of a long list. A whole key may take 1 ms. */
 const LONGEST_FILTER_MS = 0.7
 
@@ -22,7 +22,7 @@ it('downloads little', async () => {
         fileName: 'index'
       },
       minify: true,
-      rolldownOptions: { external: [/^@salpland\/pegea/, 'marked'] }
+      rolldownOptions: { external: [/^@salplabs\/pegea/, 'marked'] }
     }
   })
   const [{ output: chunks }] = output as unknown as [
@@ -121,8 +121,8 @@ async function consumer(source: string, format: 'es' | 'iife') {
 it('keeps headless helpers independent of the view and client', async () => {
   const chunk = await consumer(
     `
-    export { createSelection, rangeTo, mapPosition } from '@salpland/pegea'
-    export { offsetOf, positionOf } from '@salpland/pegea-lsp'
+    export { createSelection, rangeTo, mapPosition } from '@salplabs/pegea'
+    export { offsetOf, positionOf } from '@salplabs/pegea-lsp'
   `,
     'es'
   )
@@ -142,12 +142,12 @@ it('keeps headless helpers independent of the view and client', async () => {
 it('retains shared colors, mark styles and read-only commands without a browser', async () => {
   const chunk = await consumer(
     `
-    import '@salpland/pegea/extensions/selectionMatches'
+    import '@salplabs/pegea/extensions/selectionMatches'
     import './diagnostics'
     import './links'
     import './local'
     import './snippet'
-    import { defineColor, defineMark, editorCommands, runCommand } from '@salpland/pegea'
+    import { defineColor, defineMark, editorCommands, runCommand } from '@salplabs/pegea'
 
     const next = defineColor('test-color')
     export const missing = ['background', 'bracket-pair', 'error', 'hint', 'link',

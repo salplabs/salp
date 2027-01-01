@@ -1,10 +1,15 @@
+import { parseNumber } from './number-text'
+
 /**
- * Evaluates typed arithmetic for studio number fields (`16/2+1`, `-(4*0.5)`, `2^3`).
+ * Evaluates typed arithmetic for number fields (`16/2+1`, `-(4*0.5)`, `2^3`).
  * Returns null for anything that is not a finite arithmetic expression; it never evaluates code.
  */
 export function evaluateNumberExpression(source: string): number | null {
-  const text = source.trim().replace(/,/g, '.')
-  if (!text) return null
+  const plain = parseNumber(source)
+  if (plain !== undefined) return plain
+  const text = source
+    .trim()
+    .replace(/[\d.,'’]+(?:e[+-]?\d+)?/gi, part => String(parseNumber(part) ?? part))
   let index = 0
   const peek = () => text[index]
   const skip = () => {

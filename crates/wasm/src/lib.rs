@@ -5,6 +5,9 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 mod fsa;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod handles;
+
 #[cfg(target_arch = "wasm32")]
 pub use fsa::FsaFs;
 
@@ -18,7 +21,7 @@ pub use dispatch::{
 /// Report Rust panics before the trap. A panic aborts as `unreachable` on
 /// wasm32, which otherwise reaches the page without its message or location.
 /// Every worker that loads a salp_wasm artifact defines `salpReportPanic`
-/// (`reportWorkerPanics` in `@salpland/ide-runtime`) so the page fails its
+/// (`reportWorkerPanics` in `@salplabs/ide-runtime`) so the page fails its
 /// pending requests at once instead of waiting for their deadlines.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
@@ -48,8 +51,8 @@ fn diagnostic(error: impl std::fmt::Display) -> JsValue {
 
 /// Install the external resource before constructing any artifact services.
 #[wasm_bindgen(js_name = initializeBedrockData)]
-pub fn initialize_bedrock_data_js(bytes: &[u8]) -> Result<(), JsValue> {
-    let data = salp_bedrock_data::BedrockData::from_bundle(std::sync::Arc::from(bytes))
+pub fn initialize_bedrock_data_js(bytes: Box<[u8]>) -> Result<(), JsValue> {
+    let data = salp_bedrock_data::BedrockData::from_bundle(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     salp_bedrock_data::initialize_bedrock_data(data).map_err(|e| JsValue::from_str(&e.to_string()))
 }
@@ -58,7 +61,7 @@ pub fn initialize_bedrock_data_js(bytes: &[u8]) -> Result<(), JsValue> {
 /// Hosts without Web Crypto still verify the complete bundle in Rust.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = initializeBedrockDataAsync)]
-pub async fn initialize_bedrock_data_async(bytes: Vec<u8>) -> Result<(), JsValue> {
+pub async fn initialize_bedrock_data_async(bytes: Box<[u8]>) -> Result<(), JsValue> {
     async fn browser_digest(body: &[u8]) -> Option<[u8; 32]> {
         use js_sys::{Reflect, Uint8Array};
         use wasm_bindgen_futures::JsFuture;
@@ -72,9 +75,8 @@ pub async fn initialize_bedrock_data_async(bytes: Vec<u8>) -> Result<(), JsValue
         let result = JsFuture::from(hash).await.ok()?;
         Uint8Array::new(&result).to_vec().try_into().ok()
     }
-    let data =
-        salp_bedrock_data::BedrockData::from_bundle_with_sha256(bytes.into(), browser_digest)
-            .await
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let data = salp_bedrock_data::BedrockData::from_bundle_with_sha256(bytes, browser_digest)
+        .await
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
     salp_bedrock_data::initialize_bedrock_data(data).map_err(|e| JsValue::from_str(&e.to_string()))
 }

@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import { packedToHex, packHex, type PackedColor } from '@salpland/editor-texture/sprite'
+import { packedToHex, packHex, type PackedColor } from '@salplabs/editor-texture/sprite'
 
 const MAX_RECENT_COLORS = 16
 const STORAGE_KEY = 'salp.texture.recentColors'

@@ -2,7 +2,7 @@ import {
   captureOwnedOperation,
   isOperationRetired,
   type CapturedOperation
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import {
   createEffect,
   createMemo,
@@ -18,13 +18,13 @@ import {
   parseAnimationDocument,
   toViewerAnimationClips,
   type AnimationDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { readAnimationEditorData } from '../animationEditorData'
 import { collectParticleEffectNames, resolveParticleOwnerPaths } from '../animationEffects'
 import { collectSoundEffectNames } from '../animationSounds'
-import type { EffectNames, EffectOwners, EntityEffectSet } from '../entityEffectSet'
+import type { EntityEffectSet } from '../entityEffectSet'
 import type {
   ModelAnimationBindingProps,
   ModelAnimationPreviewViewer
@@ -140,41 +140,8 @@ export function createAnimationDiscovery(bindings: Context) {
     if (!disposed && bindings.sidePanel[0]() === 'animate') bindings.animateStatus[1](message)
   }
 
-  /**
-   * The set resolves names again when an owner, particle or sound file
-   * changes. Keep the status it last reported in step, unless something else
-   * has written the status since.
-   */
-  let effectWatch: {
-    set: EntityEffectSet
-    names: EffectNames
-    status: string | null
-    off: () => void
-  } | null = null
-  function watchEffectStatus(set: EntityEffectSet, names: EffectNames, status: string | null) {
-    if (effectWatch?.set !== set) {
-      effectWatch?.off()
-      const off = set.onResolved(() => {
-        const watch = effectWatch
-        if (!watch || disposed || bindings.animateStatus[0]() !== watch.status) return
-        const unresolved = set.unresolved(watch.names)
-        const next = effectStatus(unresolved, set.owners())
-        if (next === watch.status) return
-        watch.status = next
-        bindings.animateStatus[1](next)
-        bindings.emitState()
-      })
-      effectWatch = { set, names, status, off }
-      return
-    }
-    effectWatch.names = names
-    effectWatch.status = status
-  }
-
   onCleanup(() => {
     disposed = true
-    effectWatch?.off()
-    effectWatch = null
     for (const operation of operations.values()) operation.dispose()
     operations.clear()
   })
@@ -230,9 +197,6 @@ export function createAnimationDiscovery(bindings: Context) {
         return
       }
       if (!isCurrent()) return
-      let unresolvedParticleEffects: string[] = []
-      let unresolvedSoundEffects: string[] = []
-      let effectNames: EffectNames | null = null
       const effects = context ? bindings.effects() : null
       if (context && effects) {
         // The entity's owner names the effects; without one, the document's owners do.
@@ -252,18 +216,13 @@ export function createAnimationDiscovery(bindings: Context) {
           // An earlier document's owners must not come back if the entity loses its owner.
           void effects.setOwners('document', null)
         }
-        const names = {
+        await effects.require('document', {
           particles: collectParticleEffectNames(doc),
           sounds: collectSoundEffectNames(doc)
-        }
-        await effects.require('document', names)
+        })
         if (!isCurrent()) return
         // The player outlives this request, so its errors report only while Animate shows.
         effects.attach(viewer, 'editor', { onSoundError: reportSoundError })
-        effectNames = names
-        const unresolved = effects.unresolved(names)
-        unresolvedParticleEffects = unresolved.particles
-        unresolvedSoundEffects = unresolved.sounds
       }
 
       let id = bindings.selectedAnimation[0]()
@@ -283,12 +242,7 @@ export function createAnimationDiscovery(bindings: Context) {
         return
       }
 
-      const status = effectStatus(
-        { particles: unresolvedParticleEffects, sounds: unresolvedSoundEffects },
-        effects?.owners() ?? { paths: [] }
-      )
-      bindings.animateStatus[1](status)
-      if (effects && effectNames) watchEffectStatus(effects, effectNames, status)
+      bindings.animateStatus[1](null)
       const clip = doc.animations[id]
       const inferred = clip ? inferredAnimationLength(clip) : 0
       const viewerLength = viewer.getAnimationState?.()?.length ?? 0
@@ -518,40 +472,4 @@ export function createAnimationDiscovery(bindings: Context) {
     onPreviewModelReady,
     preloadAnimationData
   }
-}
-
-/**
- * The Animate status naming the effects that resolved to nothing, if any,
- * and the owner files their short names were looked up in.
- */
-function effectStatus(
-  unresolved: { particles: readonly string[]; sounds: readonly string[] },
-  owners: EffectOwners
-): string | null {
-  // Sounds keep to the seed's own aliases when it is one of the owners.
-  const soundOwners =
-    owners.seed && owners.paths.includes(owners.seed) ? [owners.seed] : owners.paths
-  return (
-    [
-      unresolved.particles.length
-        ? `Particle preview unavailable for: ${unresolved.particles.join(', ')}${lookedUpIn(owners.paths)}`
-        : '',
-      unresolved.sounds.length
-        ? `Sound preview unavailable for: ${unresolved.sounds.join(', ')}${lookedUpIn(soundOwners)}`
-        : ''
-    ]
-      .filter(Boolean)
-      .join(' · ') || null
-  )
-}
-
-/** " (looked up in a.json and b.json)", naming at most two owner files. */
-function lookedUpIn(paths: readonly string[]): string {
-  const files = paths.map(path => path.slice(path.lastIndexOf('/') + 1))
-  if (files.length === 0) return ''
-  const named =
-    files.length > 2
-      ? `${files.slice(0, 2).join(', ')} and ${files.length - 2} more`
-      : files.join(' and ')
-  return ` (looked up in ${named})`
 }

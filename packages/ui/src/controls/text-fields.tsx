@@ -1,11 +1,16 @@
-import { createEffect, createSignal, createUniqueId, Show, useContext } from 'solid-js'
+import { createEffect, createUniqueId, merge, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button as UiButton } from '@ui-sdk/solid/button'
-import { Input as UiInput } from '@ui-sdk/solid/input'
-import { Textarea as UiTextarea } from '@ui-sdk/solid/textarea'
+import { classes } from '../classes'
+import { applyRest, ownProps } from '../rest'
 import { Icon, Spinner } from '../primitives'
 import { controlStyles as c } from '../controls.styles'
-import { FieldContext, resolveControlSlots, type ControlChrome } from './shared'
+import {
+  ControlMessages,
+  describedBy,
+  FieldContext,
+  resolveControlSlots,
+  type ControlChrome
+} from './shared'
 
 export type InputProps = ControlChrome & {
   value: string
@@ -36,57 +41,35 @@ export type InputProps = ControlChrome & {
   >
 }
 
-type ShellProps = ControlChrome & {
+type ShellProps = {
+  control: ControlChrome & { loading?: boolean }
   controlId: string
   invalid: boolean
-  loading?: boolean
+  disabled?: boolean
+  readOnly?: boolean
   children: JSX.Element
 }
 
 /** Labels and describes the control synchronously, so any control inside is named at once. */
 function TextFieldShell(props: ShellProps) {
+  const control = untrack(() => props.control)
   return (
     <div
-      class={`${c.textField} ${props.class ?? ''}`}
-      data-size={props.size ?? 'md'}
+      class={classes(c.textField, control.class)}
+      data-size={control.size ?? 'md'}
       data-invalid={props.invalid ? '' : undefined}
       data-disabled={props.disabled ? '' : undefined}
       data-readonly={props.readOnly ? '' : undefined}
-      data-loading={props.loading ? '' : undefined}
+      data-loading={control.loading ? '' : undefined}
     >
-      <Show when={props.label}>
+      <Show when={control.label}>
         <label class={c.label} for={props.controlId}>
-          {props.label}
+          {control.label}
         </label>
       </Show>
       {props.children}
-      <Show when={props.description}>
-        <p class={c.description} id={`${props.controlId}-description`}>
-          {props.description}
-        </p>
-      </Show>
-      <Show when={props.error}>
-        <p class={c.error} id={`${props.controlId}-error`}>
-          {props.error}
-        </p>
-      </Show>
+      <ControlMessages id={props.controlId} control={control} />
     </div>
-  )
-}
-
-function describedBy(
-  id: string,
-  props: { description?: JSX.Element; error?: JSX.Element },
-  ...more: unknown[]
-) {
-  return (
-    [
-      ...more.filter(value => typeof value === 'string'),
-      props.description ? `${id}-description` : '',
-      props.error ? `${id}-error` : ''
-    ]
-      .filter(Boolean)
-      .join(' ') || undefined
   )
 }
 
@@ -101,6 +84,27 @@ function Loading(props: { size?: ControlChrome['size']; label?: string }) {
   )
 }
 
+const OWN_INPUT = ownProps('class', 'aria-label', 'aria-describedby')
+
+/** Reports typing, and puts the value back when the owner didn't take what was typed. */
+function followTyping(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  props: { readonly value: string; onValueChange: (value: string) => void },
+  locked: () => boolean | undefined
+) {
+  input.addEventListener('input', event => {
+    // Synthetic input events reach read-only and disabled fields too.
+    if (!untrack(locked)) untrack(() => props.onValueChange(input.value))
+    // Text that an input method composes isn't final yet.
+    if ((event as InputEvent).isComposing) return
+    // After Solid has applied what the owner made of it.
+    queueMicrotask(() => {
+      const value = untrack(() => props.value)
+      if (input.value !== value) input.value = value
+    })
+  })
+}
+
 export function Input(source: InputProps) {
   const props = resolveControlSlots(source)
   const field = useContext(FieldContext)
@@ -109,17 +113,41 @@ export function Input(source: InputProps) {
   const disabled = () => props.disabled ?? field?.disabled
   const readOnly = () => props.readOnly ?? field?.readonly
   const invalid = () => !!(props.invalid || props.error || field?.['aria-invalid'])
-  let input: HTMLInputElement | undefined
   const canClear = () => !!(props.clearable && props.value && !disabled() && !readOnly())
   const hasTrailing = () => !!(props.trailing || props.loading || canClear())
+  const own = () => props.inputProps
+  const input = (
+    <input
+      ref={element => props.inputRef?.(element)}
+      id={id()}
+      class={classes(c.input, own()?.class)}
+      type={props.type ?? 'text'}
+      name={props.name}
+      value={props.value}
+      placeholder={props.placeholder}
+      disabled={disabled()}
+      readonly={readOnly()}
+      required={props.required ?? field?.required}
+      aria-label={props.ariaLabel ?? own()?.['aria-label']}
+      aria-describedby={describedBy(
+        id(),
+        props,
+        field?.['aria-describedby'],
+        own()?.['aria-describedby']
+      )}
+      aria-invalid={invalid() ? 'true' : undefined}
+      aria-busy={props.loading ? 'true' : undefined}
+    />
+  ) as HTMLInputElement
+  followTyping(input, props, () => disabled() || readOnly())
+  if ('inputProps' in props) applyRest(input, merge(own), OWN_INPUT)
   return (
     <TextFieldShell
-      {...props}
+      control={props}
       controlId={id()}
       disabled={disabled()}
       readOnly={readOnly()}
       invalid={invalid()}
-      loading={props.loading}
     >
       <div
         class={c.frame}
@@ -131,58 +159,26 @@ export function Input(source: InputProps) {
             {props.leading}
           </span>
         </Show>
-        <UiInput
-          {...(props.inputProps as Omit<
-            NonNullable<InputProps['inputProps']>,
-            'style' | 'defaultValue'
-          >)}
-          style={props.inputProps?.style || undefined}
-          id={id()}
-          aria-describedby={describedBy(
-            id(),
-            props,
-            field?.['aria-describedby'],
-            props.inputProps?.['aria-describedby']
-          )}
-          ref={(element: HTMLInputElement) => {
-            input = element
-            props.inputRef?.(element)
-          }}
-          class={`${c.input} ${props.inputProps?.class ?? ''}`}
-          type={props.type ?? 'text'}
-          placeholder={props.placeholder}
-          aria-label={props.ariaLabel ?? props.inputProps?.['aria-label']}
-          value={props.value}
-          onValueChange={(value, details) => {
-            // Synthetic input events reach read-only and disabled fields too.
-            if (disabled() || readOnly()) return details.cancel()
-            props.onValueChange(value)
-          }}
-          name={props.name}
-          disabled={disabled()}
-          readonly={readOnly()}
-          required={props.required ?? field?.required}
-          aria-invalid={invalid() ? 'true' : undefined}
-          aria-busy={props.loading ? 'true' : undefined}
-        />
+        {input}
         <Show when={hasTrailing()}>
           <span class={c.trailing}>
             <Show when={props.loading}>
               <Loading size={props.size} label={props.loadingLabel} />
             </Show>
             <Show when={canClear()}>
-              <UiButton
+              <button
+                type="button"
                 class={c.clear}
                 aria-label={props.clearLabel ?? 'Clear input'}
                 onPointerDown={event => event.preventDefault()}
                 onClick={() => {
                   props.onValueChange('')
                   props.onClear?.()
-                  input?.focus({ preventScroll: true })
+                  input.focus({ preventScroll: true })
                 }}
               >
                 <Icon name="x" />
-              </UiButton>
+              </button>
             </Show>
             {props.trailing}
           </span>
@@ -191,9 +187,6 @@ export function Input(source: InputProps) {
     </TextFieldShell>
   )
 }
-
-export const TextField = Input
-export type TextFieldProps = InputProps
 
 export type TextareaProps = ControlChrome & {
   /** Plain composes into an existing surface without adding a nested field frame. */
@@ -223,21 +216,42 @@ export function Textarea(source: TextareaProps) {
   const disabled = () => props.disabled ?? field?.disabled
   const readOnly = () => props.readOnly ?? field?.readonly
   const invalid = () => !!(props.invalid || props.error || field?.['aria-invalid'])
-  const [element, setElement] = createSignal<HTMLTextAreaElement | undefined>(undefined, {
-    ownedWrite: true
-  })
-  // Captured before the first resize, once ui-sdk has applied the caller's style.
+  const own = () => props.inputProps
+  const input = (
+    <textarea
+      ref={element => props.inputRef?.(element)}
+      id={id()}
+      class={classes(props.appearance === 'plain' ? c.textareaPlain : c.textarea, own()?.class)}
+      name={props.name}
+      value={props.value}
+      placeholder={props.placeholder}
+      rows={props.rows ?? 3}
+      disabled={disabled()}
+      readonly={readOnly()}
+      required={props.required ?? field?.required}
+      aria-label={props.ariaLabel ?? own()?.['aria-label']}
+      aria-describedby={describedBy(
+        id(),
+        props,
+        field?.['aria-describedby'],
+        own()?.['aria-describedby']
+      )}
+      aria-invalid={invalid() ? 'true' : undefined}
+      aria-busy={props.loading ? 'true' : undefined}
+    />
+  ) as HTMLTextAreaElement
+  followTyping(input, props, () => disabled() || readOnly())
+  if ('inputProps' in props) applyRest(input, merge(own), OWN_INPUT)
+  // Captured before the first resize, once the caller's style is applied.
   let original: { height: string; overflow: string } | undefined
   createEffect(
     () => ({
       value: props.value,
       resize: props.autoResize,
       rows: props.rows,
-      maxRows: props.maxRows,
-      input: element()
+      maxRows: props.maxRows
     }),
-    ({ resize, rows, maxRows, input }) => {
-      if (!input) return
+    ({ resize, rows, maxRows }) => {
       original ??= { height: input.style.height, overflow: input.style.overflowY }
       if (!resize) {
         input.style.height = original.height
@@ -266,12 +280,11 @@ export function Textarea(source: TextareaProps) {
   )
   return (
     <TextFieldShell
-      {...props}
+      control={props}
       controlId={id()}
       disabled={disabled()}
       readOnly={readOnly()}
       invalid={invalid()}
-      loading={props.loading}
     >
       <div
         class={props.appearance === 'plain' ? c.textareaPlainFrame : c.textareaFrame}
@@ -284,39 +297,7 @@ export function Textarea(source: TextareaProps) {
             {props.leading}
           </span>
         </Show>
-        <UiTextarea
-          {...(props.inputProps as Omit<
-            NonNullable<TextareaProps['inputProps']>,
-            'style' | 'defaultValue' | 'onSubmit'
-          >)}
-          style={props.inputProps?.style || undefined}
-          id={id()}
-          aria-describedby={describedBy(
-            id(),
-            props,
-            field?.['aria-describedby'],
-            props.inputProps?.['aria-describedby']
-          )}
-          ref={(input: HTMLTextAreaElement) => {
-            setElement(input)
-            props.inputRef?.(input)
-          }}
-          class={`${props.appearance === 'plain' ? c.textareaPlain : c.textarea} ${props.inputProps?.class ?? ''}`}
-          placeholder={props.placeholder}
-          rows={props.rows ?? 3}
-          aria-label={props.ariaLabel ?? props.inputProps?.['aria-label']}
-          value={props.value}
-          onValueChange={(value, details) => {
-            if (disabled() || readOnly()) return details.cancel()
-            props.onValueChange(value)
-          }}
-          name={props.name}
-          disabled={disabled()}
-          readonly={readOnly()}
-          required={props.required ?? field?.required}
-          aria-invalid={invalid() ? 'true' : undefined}
-          aria-busy={props.loading ? 'true' : undefined}
-        />
+        {input}
         <Show when={props.trailing || props.loading}>
           <span class={c.trailing}>
             <Show when={props.loading}>

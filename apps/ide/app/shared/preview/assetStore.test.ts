@@ -1,10 +1,8 @@
-import { readFileSync } from 'node:fs'
-import { initSync } from '@jsquash/png/codec/pkg/squoosh_png.js'
 import * as imageCodec from '~/shared/image/imageCodec'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { encodeTga } from '@lunapaint/tga-codec'
-import { AssetChangeBus } from '@salpland/asset-source'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { encodeImage } from '@salplabs/image-codec'
+import { AssetChangeBus } from '@salplabs/asset-source'
 import {
   PreviewAssetStore,
   assetPathsMatch,
@@ -20,9 +18,7 @@ import {
 const sources = new WorkspaceSources()
 const texturePath = 'RP/textures/particle/atlas.png'
 
-beforeAll(() => {
-  initSync(readFileSync('node_modules/@jsquash/png/codec/pkg/squoosh_png_bg.wasm'))
-})
+const pixel = { data: Uint8ClampedArray.of(255, 0, 0, 255), width: 1, height: 1 }
 
 afterEach(() => {
   sources.clear()
@@ -196,14 +192,9 @@ describe('preview asset store', () => {
   })
 
   it('converts TGA documents through the shared preview codec', async () => {
-    const encoded = await encodeTga({
-      data: new Uint8Array([255, 0, 0, 255]),
-      width: 1,
-      height: 1
-    })
     const store = new PreviewAssetStore(context())
     try {
-      sources.setDocument('RP/textures/entity/wolf.tga', new Uint8Array(encoded.data))
+      sources.setDocument('RP/textures/entity/wolf.tga', encodeImage('tga', pixel))
 
       const asset = await store.resolveAsset('RP/textures/entity/wolf')
       expect(asset?.resolvedPath).toBe('RP/textures/entity/wolf.tga')
@@ -282,7 +273,6 @@ describe('preview asset store', () => {
   })
 
   it('revokes a URL whose delayed texture conversion finishes after disposal', async () => {
-    const encoded = await encodeTga({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 })
     const convert = imageCodec.imageBytesToPreviewUrl
     let finishConversion!: () => void
     const conversion = vi
@@ -297,7 +287,7 @@ describe('preview asset store', () => {
     const create = vi.spyOn(URL, 'createObjectURL')
     const store = new PreviewAssetStore(context())
     try {
-      sources.setDocument('RP/textures/held.tga', new Uint8Array(encoded.data))
+      sources.setDocument('RP/textures/held.tga', encodeImage('tga', pixel))
       const pending = store.resolveAsset('RP/textures/held.tga')
       await vi.waitFor(() => expect(finishConversion).toBeDefined())
       store.dispose()

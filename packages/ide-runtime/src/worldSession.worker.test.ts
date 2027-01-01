@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { serviceWorker } from './test/serviceWorker'
-import type { Request, WorldRequest } from '@salpland/protocol'
+import type { Request, WorldRequest } from '@salplabs/protocol'
 import { framedDispatch, frameCall } from './test/serviceFixtures'
 const artifacts = vi.hoisted(() => ({ loadWorldWasm: vi.fn() }))
 const decode = vi.hoisted(() => ({ chunks: vi.fn(), regions: vi.fn() }))

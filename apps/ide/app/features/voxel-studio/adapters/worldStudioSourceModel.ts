@@ -2,22 +2,23 @@ import { createLifetime, type Lifetime } from '~/runtime/owner'
 import { createEffect } from '@solidjs/signals'
 import { createSignal, createMemo, untrack, refresh, until, onCleanup } from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
-import { isCancellation } from '@salpland/ide-runtime/protocol'
-import { mapConcurrent } from '@salpland/task-queue'
+import { isCancellation } from '@salplabs/ide-runtime/protocol'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   MAX_WORLD_EDITS_PER_REQUEST,
   MAX_WORLD_OCCUPANCY_RADIUS,
   WORLD_CHUNK_AXIS,
   WORLD_RENDER_REGION_AXIS,
   WORLD_RENDER_SECTION_HEIGHT
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import type {
   McStructureBlock,
   WorldBlockEditInput,
   WorldDimension,
   WorldRegionMesh,
   WorldRegionOutcome
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
+import { worldVoxelData } from '~/features/world/worldDraft'
 import type { WorldLoadEpoch, WorldPreviewResource } from '~/features/world/worldResource'
 import {
   createPackedWorldPickTable,
@@ -82,7 +83,12 @@ const READ_VOLUME = 1_500_000
 /** Column reads and section refreshes in flight for one edit. */
 const EDIT_CONCURRENCY = 8
 
-type HistoryEntry = { dimension: WorldDimension; forward: StudioEdit[]; inverse: StudioEdit[] }
+type HistoryEntry = {
+  dimension: WorldDimension
+  forward: StudioEdit[]
+  inverse: StudioEdit[]
+  operation?: 'move'
+}
 type EditContext = {
   resource: WorldPreviewResource
   dimension: WorldDimension
@@ -108,6 +114,11 @@ function meshBytes(mesh: WorldRegionMesh): number {
     (mesh.modelInstances?.runs.byteLength ?? 0) +
     (mesh.modelInstances?.cells.byteLength ?? 0)
   )
+}
+
+function historyBlock(block: WorldBlockEditInput['block']): StudioBlock | null {
+  if (!block || (block.name === 'minecraft:air' && !block.paletteNbt)) return null
+  return cloneBlock(block as StudioBlock)
 }
 
 /** Clones each distinct block object once; the edits of one call share the copies. */
@@ -986,10 +997,7 @@ function createWorldStudioSourceController(
         x: edit.x,
         y: edit.y,
         z: edit.z,
-        block:
-          edit.block && !isAirBlock(edit.block as StudioBlock)
-            ? cloneBlock(edit.block as StudioBlock)
-            : null,
+        block: historyBlock(edit.block),
         voxelData: edit.voxelData ?? {}
       })
       undoStack.push({
@@ -1053,13 +1061,11 @@ function createWorldStudioSourceController(
         [max.x, max.y, max.z],
         dimension
       )
-      const palette = read.palette.map(block =>
-        isAirBlock(block as StudioBlock) ? null : cloneBlock(block as StudioBlock)
-      )
+      const palette = read.palette.map(historyBlock)
       for (const index of members) {
         const edit = edits[index]!
         const offset = ((edit.x - min.x) * size.y + (edit.y - min.y)) * size.z + (edit.z - min.z)
-        const voxelData = read.voxelData?.[offset]
+        const voxelData = worldVoxelData(read, offset)
         result[index] = {
           x: edit.x,
           y: edit.y,
@@ -1091,15 +1097,16 @@ function createWorldStudioSourceController(
   async function write(
     edits: StudioEdit[],
     context: EditContext,
-    staged?: (accepted: number) => void
+    rollback: StudioEdit[] | undefined,
+    staged: (accepted: number) => void
   ): Promise<number> {
     const { resource, dimension } = context
     if (!edits.length) return 0
     let changed = 0
     let failure: PartialVoxelEditError | undefined
     const clone = sharedCloneBlock()
-    for (let start = 0; start < edits.length; start += EDIT_BATCH) {
-      const batch: WorldBlockEditInput[] = edits.slice(start, start + EDIT_BATCH).map(edit =>
+    const writeBatch = (cells: StudioEdit[], start: number) => {
+      const batch: WorldBlockEditInput[] = cells.slice(start, start + EDIT_BATCH).map(edit =>
         edit.block
           ? {
               x: edit.x,
@@ -1116,13 +1123,35 @@ function createWorldStudioSourceController(
               ...(edit.voxelData ? { voxelData: edit.voxelData } : {})
             }
       )
+      return resource.applyEdits(batch, dimension)
+    }
+    const counts: number[] = []
+    for (let start = 0; start < edits.length; start += EDIT_BATCH) {
       try {
-        const summary = await resource.applyEdits(batch, dimension)
+        const summary = await writeBatch(edits, start)
         changed += summary.voxelsChanged
+        if (rollback) counts.push(summary.voxelsChanged)
       } catch (cause) {
         if (!changed) throw cause
+        let reason = cause
+        if (rollback) {
+          // Restore from the end so even a failed rollback leaves an undoable prefix.
+          while (start > 0) {
+            try {
+              await writeBatch(rollback, start - EDIT_BATCH)
+            } catch (error) {
+              reason = new Error(`The move failed and could not be fully restored. ${error}`, {
+                cause
+              })
+              break
+            }
+            start -= EDIT_BATCH
+            changed -= counts.pop()!
+          }
+          if (!changed) throw cause
+        }
         edits = edits.slice(0, start)
-        failure = new PartialVoxelEditError(changed, cause)
+        failure = new PartialVoxelEditError(changed, reason)
         break
       }
     }
@@ -1131,7 +1160,7 @@ function createWorldStudioSourceController(
       return changed
     }
     // A mesh request cannot roll back a write the session has already accepted.
-    if (changed) staged?.(edits.length)
+    if (changed) staged(edits.length)
     // A successful refresh elsewhere must not hide an earlier failed section.
     staleSections = sectionsForCells(edits, staleSections)
     try {
@@ -1181,7 +1210,7 @@ function createWorldStudioSourceController(
     register(active, context.generation)
   }
 
-  async function apply(edits: StudioEdit[]): Promise<number> {
+  async function apply(edits: StudioEdit[], operation?: 'move'): Promise<number> {
     const context = editContext()
     if (!context || !edits.length) return 0
     const previous = await previousBlocks(edits, context)
@@ -1198,16 +1227,39 @@ function createWorldStudioSourceController(
         before.voxelData?.positionData &&
         before.block?.name !== edit.block?.name
       ) {
-        const { entities } = before.voxelData
-        forward.push({ ...edit, voxelData: entities ? { entities } : {} })
+        const { entities, secondaryBlock } = before.voxelData
+        forward.push({
+          ...edit,
+          voxelData: {
+            ...(entities ? { entities } : {}),
+            ...(secondaryBlock ? { secondaryBlock } : {})
+          }
+        })
       } else if (edit.voxelData !== undefined || !sameBlock(before.block, edit.block)) {
         forward.push(edit)
       } else continue
       inverse.push(before)
     }
-    const changed = await write(forward, context, accepted => {
+    if (forward.length > EDIT_BATCH) {
+      // Rust allocates identities for one request. Keep every transformed actor
+      // in the first request, including on redo, without copying the selection.
+      let actors = 0
+      for (let i = 0; i < forward.length; i++) {
+        const data = forward[i]!.voxelData
+        if (!data?.transform || !data.entities?.length) continue
+        if (actors === EDIT_BATCH)
+          throw new Error('Too many cells contain entities to paste their links together.')
+        for (const cells of [forward, inverse]) {
+          const earlier = cells[actors]!
+          cells[actors] = cells[i]!
+          cells[i] = earlier
+        }
+        actors++
+      }
+    }
+    const changed = await write(forward, context, operation && inverse, accepted => {
       forward.length = inverse.length = accepted
-      undoStack.push({ dimension: context.dimension, forward, inverse })
+      undoStack.push({ dimension: context.dimension, forward, inverse, operation })
       if (undoStack.length > 128) undoStack.shift()
       redoStack.length = 0
       notifyHistory()
@@ -1225,11 +1277,14 @@ function createWorldStudioSourceController(
     if (!context || !entry || entry.dimension !== context.dimension) return false
     from.pop()
     try {
-      await write(direction === 'undo' ? entry.inverse : entry.forward, context, accepted => {
+      const undo = direction === 'undo'
+      const rollback = entry.operation && (undo ? entry.forward : entry.inverse)
+      await write(undo ? entry.inverse : entry.forward, context, rollback, accepted => {
         if (accepted === entry.forward.length) return
         // Only the prefix crossed the history cursor. Leave the suffix for retry.
         to.push({
           dimension: entry.dimension,
+          operation: entry.operation,
           forward: entry.forward.splice(0, accepted),
           inverse: entry.inverse.splice(0, accepted)
         })
@@ -1257,7 +1312,7 @@ function createWorldStudioSourceController(
     const cells: Array<
       Cell & {
         block: StudioBlock
-        voxelData?: import('@salpland/ide-runtime/protocol').VoxelCellData
+        voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
       }
     > = []
     if (!resource || size.x * size.y * size.z > READ_VOLUME) {
@@ -1280,7 +1335,7 @@ function createWorldStudioSourceController(
       for (let y = box.min.y; y <= box.max.y; y++) {
         for (let z = box.min.z; z <= box.max.z; z++) {
           const block = palette[read.indices[offset] ?? 0]
-          const voxelData = read.voxelData?.[offset]
+          const voxelData = worldVoxelData(read, offset)
           offset++
           cells.push({
             x,

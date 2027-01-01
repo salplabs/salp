@@ -1,5 +1,6 @@
 use super::*;
 use salp_fs::MemFs;
+use salp_revision::Revision;
 
 #[tokio::test]
 async fn destructuring_assignments_preserve_authored_keys() {
@@ -1178,7 +1179,7 @@ impl CountingCompiler {
         &self,
         fs: &MemFs,
         entry: &Utf8Path,
-        sources: &BTreeMap<Utf8PathBuf, Arc<str>>,
+        sources: &BTreeMap<Utf8PathBuf, Revision>,
         changed: Option<&[Utf8PathBuf]>,
         options: &BundleOptions,
     ) -> Bundle {
@@ -1217,7 +1218,7 @@ impl CountingCompiler {
 impl Compiler for CountingCompiler {
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -1229,7 +1230,7 @@ impl Compiler for CountingCompiler {
             .fetch_add(items.len(), std::sync::atomic::Ordering::Relaxed);
         items
             .iter()
-            .map(|(path, source, _)| options.compile(path, source, external).map(Arc::new))
+            .map(|(path, source)| options.compile(path, source, external).map(Arc::new))
             .collect()
     }
 
@@ -1269,13 +1270,13 @@ impl Compiler for CountingCompiler {
 struct ScopedCompiler<'a> {
     inner: &'a CountingCompiler,
     changed: Option<&'a [Utf8PathBuf]>,
-    sources: &'a BTreeMap<Utf8PathBuf, Arc<str>>,
+    sources: &'a BTreeMap<Utf8PathBuf, Revision>,
 }
 
 impl Compiler for ScopedCompiler<'_> {
     fn compile_batch(
         &self,
-        items: &[(&Utf8Path, &Arc<str>, bool)],
+        items: &[(&Utf8Path, &Revision)],
         external: &BTreeSet<String>,
         options: ModuleOptions,
     ) -> CompiledBatch {
@@ -1297,7 +1298,7 @@ impl Compiler for ScopedCompiler<'_> {
     fn source(&self, path: &Utf8Path) -> Option<SharedSource> {
         self.sources
             .get(path)
-            .map(|text| SharedSource::Text(Arc::clone(text)))
+            .map(|text| SharedSource::Text(text.clone()))
     }
 
     fn source_paths_under(&self, root: &Utf8Path) -> Vec<Utf8PathBuf> {
@@ -1367,7 +1368,7 @@ async fn unmapped_bundles_keep_code_and_skip_module_maps() {
             let mut input = graph.to_bundle_input(&options, None).unwrap();
             let mapped = emit_bundle(&input).unwrap();
             input.options.source_map = SourceMapMode::Off;
-            assert!(link_inputs(&input).iter().all(|i| i.module.map.is_empty()));
+            assert!(input.modules.iter().all(|m| m.for_output(&input.options).map.is_empty()));
             assert!(native_chunk_inputs(&input).iter().all(|i| i.module.map.is_empty()));
             assert_eq!(emit_bundle(&input).unwrap(), off);
             fn body(code: &str) -> &str {
@@ -1387,22 +1388,22 @@ async fn unmapped_bundles_keep_code_and_skip_module_maps() {
 #[tokio::test]
 async fn incremental_entry_graph_recompiles_only_edited_script_and_matches_cold_build() {
     let fs = MemFs::new();
-    let mut sources: BTreeMap<Utf8PathBuf, Arc<str>> = BTreeMap::from([
+    let mut sources: BTreeMap<Utf8PathBuf, Revision> = BTreeMap::from([
         (
             "BP/scripts/main.ts".into(),
-            Arc::from("import { a } from './a.js'; import { b } from './b.js'; export function check() { return [a(), b()]; }"),
+            Revision::from("import { a } from './a.js'; import { b } from './b.js'; export function check() { return [a(), b()]; }"),
         ),
         (
             "BP/scripts/a.ts".into(),
-            Arc::from("import { shared } from './shared.js'; export function a() { return shared + 1; }"),
+            Revision::from("import { shared } from './shared.js'; export function a() { return shared + 1; }"),
         ),
         (
             "BP/scripts/b.ts".into(),
-            Arc::from("import { shared } from './shared.js'; export function b() { return shared + 2; }"),
+            Revision::from("import { shared } from './shared.js'; export function b() { return shared + 2; }"),
         ),
         (
             "BP/scripts/shared.ts".into(),
-            Arc::from("export const shared: number = 10;"),
+            Revision::from("export const shared: number = 10;"),
         ),
     ]);
     for (p, s) in &sources {
@@ -1425,8 +1426,8 @@ async fn incremental_entry_graph_recompiles_only_edited_script_and_matches_cold_
 
     // Body-only edit to one leaf script compiles ONLY that 1 module and
     // matches a fresh cold build byte-for-byte.
-    let edited = Arc::from("export const shared: number = 20;");
-    sources.insert("BP/scripts/shared.ts".into(), Arc::clone(&edited));
+    let edited = Revision::from("export const shared: number = 20;");
+    sources.insert("BP/scripts/shared.ts".into(), edited.clone());
     fs.write(Utf8Path::new("BP/scripts/shared.ts"), edited.as_bytes())
         .await
         .unwrap();
@@ -1443,12 +1444,12 @@ async fn incremental_entry_graph_recompiles_only_edited_script_and_matches_cold_
 
     // Adding a new import compiles only the edited importer and the new target,
     // without recompiling untouched peers `a.ts` or `main.ts`.
-    let extra = Arc::from("export const extra: number = 5;");
-    let b_with_extra = Arc::from(
+    let extra = Revision::from("export const extra: number = 5;");
+    let b_with_extra = Revision::from(
         "import { shared } from './shared.js'; import { extra } from './extra.js'; export function b() { return shared + extra; }",
     );
-    sources.insert("BP/scripts/extra.ts".into(), Arc::clone(&extra));
-    sources.insert("BP/scripts/b.ts".into(), Arc::clone(&b_with_extra));
+    sources.insert("BP/scripts/extra.ts".into(), extra.clone());
+    sources.insert("BP/scripts/b.ts".into(), b_with_extra.clone());
     fs.write(Utf8Path::new("BP/scripts/extra.ts"), extra.as_bytes())
         .await
         .unwrap();
@@ -1473,10 +1474,10 @@ async fn incremental_entry_graph_recompiles_only_edited_script_and_matches_cold_
 
     // Removing the import prunes `extra.ts` from bundled_sources and observations
     // without recompiling untouched peers.
-    let b_plain = Arc::from(
+    let b_plain = Revision::from(
         "import { shared } from './shared.js'; export function b() { return shared + 2; }",
     );
-    sources.insert("BP/scripts/b.ts".into(), Arc::clone(&b_plain));
+    sources.insert("BP/scripts/b.ts".into(), b_plain.clone());
     fs.write(Utf8Path::new("BP/scripts/b.ts"), b_plain.as_bytes())
         .await
         .unwrap();
@@ -1500,14 +1501,14 @@ async fn incremental_entry_graph_recompiles_only_edited_script_and_matches_cold_
 #[tokio::test]
 async fn incremental_native_graph_recompiles_only_the_edited_script() {
     let fs = MemFs::new();
-    let mut sources: BTreeMap<Utf8PathBuf, Arc<str>> = BTreeMap::from([
+    let mut sources: BTreeMap<Utf8PathBuf, Revision> = BTreeMap::from([
         (
             "main.ts".into(),
-            Arc::from("import data from './data.json'; import { a } from './a.js'; import { b } from './b.js'; export function check() { return [data.value, a(), b()]; }"),
+            Revision::from("import data from './data.json'; import { a } from './a.js'; import { b } from './b.js'; export function check() { return [data.value, a(), b()]; }"),
         ),
-        ("a.ts".into(), Arc::from("export function a() { return 1; }")),
-        ("b.ts".into(), Arc::from("export function b() { return 2; }")),
-        ("data.json".into(), Arc::from(r#"{"value":7}"#)),
+        ("a.ts".into(), Revision::from("export function a() { return 1; }")),
+        ("b.ts".into(), Revision::from("export function b() { return 2; }")),
+        ("data.json".into(), Revision::from(r#"{"value":7}"#)),
     ]);
     for (path, source) in &sources {
         fs.write(path, source.as_bytes()).await.unwrap();
@@ -1526,7 +1527,7 @@ async fn incremental_native_graph_recompiles_only_the_edited_script() {
     );
     compiler.take_compiles();
 
-    let edited: Arc<str> = Arc::from("export function a() { return 3; }");
+    let edited = Revision::from("export function a() { return 3; }");
     fs.write(Utf8Path::new("a.ts"), edited.as_bytes())
         .await
         .unwrap();
@@ -1549,20 +1550,20 @@ async fn incremental_native_graph_recompiles_only_the_edited_script() {
 #[tokio::test]
 async fn incremental_entry_graph_tracks_resolution_shadowing_and_glob_changes() {
     let fs = MemFs::new();
-    let mut sources: BTreeMap<Utf8PathBuf, Arc<str>> = BTreeMap::from([
+    let mut sources: BTreeMap<Utf8PathBuf, Revision> = BTreeMap::from([
         (
             "main.ts".into(),
-            Arc::from(
+            Revision::from(
                 "import { val } from './target.js'; const items = import.meta.globEager('./items/*.ts'); export function check() { return [val, Object.keys(items).sort()]; }",
             ),
         ),
         (
             "target.ts".into(),
-            Arc::from("export const val = 'from-ts';"),
+            Revision::from("export const val = 'from-ts';"),
         ),
         (
             "items/one.ts".into(),
-            Arc::from("export const n = 1;"),
+            Revision::from("export const n = 1;"),
         ),
     ]);
     for (p, s) in &sources {
@@ -1582,8 +1583,8 @@ async fn incremental_entry_graph_tracks_resolution_shadowing_and_glob_changes() 
     );
 
     // Editing an existing glob-matched file only recompiles that file (not main.ts).
-    let one_v2 = Arc::from("export const n = 2;");
-    sources.insert("items/one.ts".into(), Arc::clone(&one_v2));
+    let one_v2 = Revision::from("export const n = 2;");
+    sources.insert("items/one.ts".into(), one_v2.clone());
     fs.write(Utf8Path::new("items/one.ts"), one_v2.as_bytes())
         .await
         .unwrap();
@@ -1600,8 +1601,8 @@ async fn incremental_entry_graph_tracks_resolution_shadowing_and_glob_changes() 
     );
 
     // Adding a new file matching the glob re-expands main.ts without recompiling target.ts or one.ts.
-    let two = Arc::from("export const n = 3;");
-    sources.insert("items/two.ts".into(), Arc::clone(&two));
+    let two = Revision::from("export const n = 3;");
+    sources.insert("items/two.ts".into(), two.clone());
     fs.write(Utf8Path::new("items/two.ts"), two.as_bytes())
         .await
         .unwrap();
@@ -1622,8 +1623,8 @@ async fn incremental_entry_graph_tracks_resolution_shadowing_and_glob_changes() 
     );
 
     // Creating `target.js` shadows `target.ts` via extension alias resolution.
-    let target_js = Arc::from("export const val = 'from-js';");
-    sources.insert("target.js".into(), Arc::clone(&target_js));
+    let target_js = Revision::from("export const val = 'from-js';");
+    sources.insert("target.js".into(), target_js.clone());
     fs.write(Utf8Path::new("target.js"), target_js.as_bytes())
         .await
         .unwrap();
@@ -1745,12 +1746,12 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
     struct ScopedFlat<'a> {
         compiler: &'a FlatCacheCompiler,
         changed: Option<&'a [Utf8PathBuf]>,
-        sources: &'a BTreeMap<Utf8PathBuf, Arc<str>>,
+        sources: &'a BTreeMap<Utf8PathBuf, Revision>,
     }
     impl Compiler for ScopedFlat<'_> {
         fn compile_batch(
             &self,
-            items: &[(&Utf8Path, &Arc<str>, bool)],
+            items: &[(&Utf8Path, &Revision)],
             external: &BTreeSet<String>,
             options: ModuleOptions,
         ) -> CompiledBatch {
@@ -1769,7 +1770,7 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
         fn source(&self, path: &Utf8Path) -> Option<SharedSource> {
             self.sources
                 .get(path)
-                .map(|t| SharedSource::Text(Arc::clone(t)))
+                .map(|t| SharedSource::Text(t.clone()))
         }
         fn entry_graph(&self, entry: &Utf8Path) -> Option<Arc<EntryGraph>> {
             self.compiler.inner.entry_graph(entry)
@@ -1817,20 +1818,20 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
     }
 
     let fs = MemFs::new();
-    let mut sources: BTreeMap<Utf8PathBuf, Arc<str>> = BTreeMap::from([
+    let mut sources: BTreeMap<Utf8PathBuf, Revision> = BTreeMap::from([
         (
             "main.ts".into(),
-            Arc::from("import { a } from './a.js'; import { b } from './b.js'; export function check() { return a() + b(); }"),
+            Revision::from("import { a } from './a.js'; import { b } from './b.js'; export function check() { return a() + b(); }"),
         ),
         (
             "a.ts".into(),
-            Arc::from("import { base } from './base.js'; export function a() { return base + 1; }"),
+            Revision::from("import { base } from './base.js'; export function a() { return base + 1; }"),
         ),
         (
             "b.ts".into(),
-            Arc::from("import { base } from './base.js'; export function b() { return base + 2; }"),
+            Revision::from("import { base } from './base.js'; export function b() { return base + 2; }"),
         ),
-        ("base.ts".into(), Arc::from("export const base: number = 10;")),
+        ("base.ts".into(), Revision::from("export const base: number = 10;")),
     ]);
     for (p, s) in &sources {
         fs.write(p, s.as_bytes()).await.unwrap();
@@ -1860,8 +1861,8 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
     assert_eq!(run(&initial), serde_json::json!(23));
 
     // Body-only edit to `base.ts` compiles ONLY 1 and links ONLY 1 module!
-    let base_v2 = Arc::from("export const base: number = 50;");
-    sources.insert("base.ts".into(), Arc::clone(&base_v2));
+    let base_v2 = Revision::from("export const base: number = 50;");
+    sources.insert("base.ts".into(), base_v2.clone());
     fs.write(Utf8Path::new("base.ts"), base_v2.as_bytes())
         .await
         .unwrap();
@@ -1892,8 +1893,8 @@ async fn flat_link_cache_relinks_only_edited_module_and_revalidates_exports() {
     );
 
     // Removing an export from `base.ts` invalidates the fast path and reports the error.
-    let base_broken = Arc::from("export const renamed: number = 50;");
-    sources.insert("base.ts".into(), Arc::clone(&base_broken));
+    let base_broken = Revision::from("export const renamed: number = 50;");
+    sources.insert("base.ts".into(), base_broken.clone());
     fs.write(Utf8Path::new("base.ts"), base_broken.as_bytes())
         .await
         .unwrap();
@@ -2233,6 +2234,10 @@ async fn invalid_modules_are_refused_with_their_place() {
         ("function a() {\n  import b from './a'; return b }", "2:3: "),
         ("{ export const a = 1; }", "1:3: "),
         ("const a = class { b() { export { a }; } };", "1:25: "),
+        ("const a = null;\nusing b = a;", "2:1: "),
+        ("const a = null; await using b = a;", "1:17: "),
+        ("function a() { using b = null; }", "1:16: "),
+        ("for (using a of []) { }", "1:6: "),
     ];
     let typescript = [
         ("class A { constructor(@b c: any) {} }", "1:23: "),

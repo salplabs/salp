@@ -1,11 +1,8 @@
-import { createEffect, omit } from 'solid-js'
-import type { JSX } from '@solidjs/web'
-import { Toggle } from '@ui-sdk/solid/toggle'
+import { createEffect } from 'solid-js'
 import { callEvent } from './events'
 import { useIsTooltipTrigger } from './overlays/tooltip-trigger'
 import {
   buttonElement,
-  ButtonFrame,
   LOOK_PROPS,
   type ButtonKind,
   type ButtonProps,
@@ -14,7 +11,7 @@ import {
 } from './primitives'
 import { ownProps } from './rest'
 import * as toggleStyles from './toggle-button.styles'
-import { useInToolbar } from './toolbar-context'
+import { joinToolbar, useInToolbar } from './toolbar-context'
 import { classes } from './classes'
 
 export type ToggleActiveAppearance = 'primary' | 'neutral'
@@ -63,10 +60,10 @@ function iconColor(props: ToggleButtonProps) {
 
 /** The one element behind every toggle. A press requests a change; the host owns the state. */
 export function toggleElement(props: ToggleButtonProps, kind?: ButtonKind) {
-  if (useInToolbar()) return toolbarToggle(props, kind)
   const element = buttonElement(props, {
     variant: 'ghost',
-    focusable: useIsTooltipTrigger(),
+    focusable: useIsTooltipTrigger() || useInToolbar(),
+    attach: joinToolbar,
     ...kind,
     class: classes(TOGGLE, kind?.class),
     own: TOGGLE_PROPS,
@@ -92,49 +89,6 @@ export function toggleElement(props: ToggleButtonProps, kind?: ButtonKind) {
     color => element.style.setProperty('--salp-toggle-icon-color', color)
   )
   return element
-}
-
-/** Below a toolbar, which owns the tab stop, ui-sdk's toggle joins its arrow keys. */
-function toolbarToggle(props: ToggleButtonProps, kind?: ButtonKind) {
-  const rest = omit(
-    props,
-    ...(STATE_PROPS as (keyof ToggleButtonProps)[]),
-    'label',
-    'aria-label',
-    'tone',
-    'variant',
-    'class',
-    'style'
-  )
-  return (
-    <Toggle
-      {...(rest as Omit<typeof rest, 'type' | 'value'>)}
-      pressed={props.pressed}
-      onPressedChange={pressed => props.onPressedChange(pressed)}
-      disabled={Boolean(
-        props.disabled || props.loading || String(props['aria-disabled']) === 'true'
-      )}
-      onClick={props.onClick as JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>}
-      render={attributes => (
-        <ButtonFrame
-          {...(attributes as ButtonProps)}
-          {...(kind?.attach && { ref: [attributes.ref, kind.attach] as never })}
-          label={kind?.iconOnly ? undefined : props.label}
-          aria-label={kind?.iconOnly ? props.label : props['aria-label']}
-          class={classes(TOGGLE, kind?.class, props.class)}
-          style={
-            typeof props.style === 'string'
-              ? `--salp-toggle-icon-color:${iconColor(props)};${props.style}`
-              : { '--salp-toggle-icon-color': iconColor(props), ...props.style }
-          }
-          active={props.pressed}
-          tone={props.tone ?? pressedTone(props)}
-          data-active-appearance={props.activeAppearance ?? 'primary'}
-          variant={props.variant ?? 'ghost'}
-        />
-      )}
-    />
-  )
 }
 
 /** A press requests a change; the host owns the pressed state. Joins a surrounding toolbar. */

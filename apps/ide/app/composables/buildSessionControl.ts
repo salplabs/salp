@@ -1,4 +1,4 @@
-import { createGenerationGate } from '@salpland/task-queue'
+import { createGenerationGate } from '@salplabs/task-queue'
 
 /**
  * Explicit generation bumps for build-session invalidation.

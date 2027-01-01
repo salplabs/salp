@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadVanillaModelFixture } from '~/features/shared/vanillaModelFixture'
 
-import { hasPreviewableGeometry } from '@salpland/editor-model'
-import type { ModelAssetOwner, ModelAssets } from '@salpland/ide-runtime/protocol'
+import { hasPreviewableGeometry } from '@salplabs/editor-model'
+import type { ModelAssetOwner, ModelAssets } from '@salplabs/ide-runtime/protocol'
 import {
   resolveAnimationAssets,
   resolveBuiltinBlockPreviewAssets,
@@ -13,7 +13,7 @@ import {
 import type { ModelAssetQuery } from './previewAssets'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   classifyBedrockFile: vi.fn(async (path: string) => {
     const value = normalizeAssetPath(path)
     if (value.includes('/models/') && value.endsWith('.json')) return 'geometry'
@@ -430,6 +430,7 @@ describe('resolveGroupedPreviewAssets', () => {
     await expect(resolveGroupedPreviewAssets(query, cow.path)).resolves.toEqual({
       seedPath: cow.path,
       seedKind: 'clientEntity',
+      missing: [],
       owners: [
         {
           clientEntityPath: cow.path,
@@ -520,6 +521,44 @@ describe('resolveGroupedPreviewAssets', () => {
 
     const assets = await resolveGroupedPreviewAssets(query, 'BP/entities/cow.json')
     expect(assets?.owners.map(entry => entry.clientEntityPath)).toEqual(['vanilla/cow.entity.json'])
+  })
+
+  it('names the geometries of an owner that no pack has', async () => {
+    const skeleton = owner('RP/entity/jungle_skeleton.entity.json', {
+      geometries: [
+        { identifier: 'geometry.skeleton.stray', path: null },
+        { identifier: 'minecraft:geometry.full_block', path: null },
+        { identifier: 'geometry.hat', path: 'RP/models/entity/hat.geo.json' }
+      ]
+    })
+    const path = 'BP/entities/jungle_skeleton.json'
+    const query = mockQuery({ assets: { [path]: { owners: [skeleton] } } })
+
+    const assets = await resolveGroupedPreviewAssets(query, path)
+    expect(assets?.geometries.map(entry => entry.geometryId)).toEqual(['geometry.hat'])
+    expect(assets?.missing).toEqual([{ kind: 'geometry', name: 'geometry.skeleton.stray' }])
+  })
+
+  it('names the missing geometry of an owner that has no other', async () => {
+    const skeleton = owner('RP/entity/jungle_skeleton.entity.json', {
+      geometries: [{ identifier: 'geometry.skeleton.stray', path: null }]
+    })
+    const query = mockQuery({ assets: { [skeleton.path]: { owners: [skeleton] } } })
+
+    await expect(resolveGroupedPreviewAssets(query, skeleton.path)).resolves.toMatchObject({
+      geometries: [],
+      missing: [{ kind: 'geometry', name: 'geometry.skeleton.stray' }]
+    })
+  })
+
+  it('names the entity that no client entity draws', async () => {
+    const path = 'BP/entities/purple_turtle.json'
+    const query = mockQuery({ assets: { [path]: { seedIdentifiers: ['demo:red_turtle'] } } })
+
+    await expect(resolveGroupedPreviewAssets(query, path)).resolves.toMatchObject({
+      geometries: [],
+      missing: [{ kind: 'clientEntity', name: 'demo:red_turtle' }]
+    })
   })
 })
 

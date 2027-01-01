@@ -2,10 +2,9 @@ import {
   dynamicEntryStarter,
   requestJsonEditorCompletionPage,
   requestJsonEditorModel,
-  requestSchemaReferencePlaces,
-  type JsonEditorModel,
-  type LanguageServerConnection
-} from '@salpland/ide-runtime/browser'
+  requestSchemaReferencePlaces
+} from '@salplabs/ide-runtime/browser/json-editor'
+import type { JsonEditorModel, LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import {
   eventSlots,
   flowComponentCatalog,
@@ -14,8 +13,8 @@ import {
   propertyStarter,
   type EventSlot,
   type FlowEventResponseCatalogEntry
-} from '@salpland/editor-flow'
-import type { EditorDocument } from '@salpland/pegea/document'
+} from '@salplabs/editor-flow'
+import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 import {
   syncHeadlessLspDocument,

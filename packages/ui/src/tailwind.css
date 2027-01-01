@@ -101,6 +101,11 @@
   --color-green-950: #052e16;
 }
 
+/* Adds to Tailwind's own utility. */
+@utility outline-none {
+  --salp-focus-ring: none;
+}
+
 /* Each unhovered scope hides only its own descendants. Keep open and pressed
    actions visible, and leave controls with their own transition list alone. */
 @utility salp-hover-actions {

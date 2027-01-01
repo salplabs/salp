@@ -1,6 +1,6 @@
 import { eventSlots } from './slots'
-import { leftPin, NONE, rightPin } from '@salpland/catena/graph'
-import { EditorDocument, type Changes } from '@salpland/pegea/document'
+import { leftPin, NONE, rightPin } from '@salplabs/catena/graph'
+import { EditorDocument, type Changes } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { type EventSlot, FlowActions, type Question } from './actions'
 import { FlowDocument } from './flowDocument'
@@ -19,7 +19,7 @@ function open(entity: string) {
           : flow.cardOf(card, false)
     return graph.firstRow[node]! + row
   }
-  const nodeAt = (pointer: string) => flow.tape.node(flow.tape.find(pointer))
+  const nodeAt = (pointer: string) => flow.cards.of(flow.tape.find(pointer))
   /** Applies changes, checks that undoing them restores every character, and returns the new text. */
   const apply = (changes: Changes | Question | null) => {
     if (!changes || !Array.isArray(changes)) throw new Error('There are no changes')
@@ -215,6 +215,18 @@ describe('changing', () => {
     expect(actions.rename(node, 'a:two')).toBeNull()
   })
 
+  it('refuses a move or copy that would put two timers in one group', () => {
+    const { actions, flow, nodeAt } = open(
+      ENTITY.replace('"minecraft:is_baby": {}', '"minecraft:timer": { "time": 8 }')
+    )
+    const timers = [
+      nodeAt('/minecraft:entity/components/minecraft:timer'),
+      nodeAt('/minecraft:entity/component_groups/a:x/minecraft:timer')
+    ]
+    expect(actions.moveComponents(timers, flow.cardOf('a:y', true))).toBeNull()
+    expect(actions.copy(timers)).toBeNull()
+  })
+
   it('moves a component to another group with its comments', () => {
     const { actions, apply, flow, nodeAt } = open(ENTITY)
     const after = apply(
@@ -296,7 +308,7 @@ describe('editing on a card', () => {
     const { graph } = flow
     const first = graph.firstRow[node]!
     for (let row = first; row < first + graph.rowCount[node]!; row++)
-      if (graph.strings.text(graph.label[row]!) === label) return row
+      if (flow.label(row) === label) return row
     throw new Error(`There is no ${label}`)
   }
 
@@ -327,6 +339,37 @@ describe('editing on a card', () => {
     expect(apply(actions.setValue(pin(steps, 1), 4))).toContain('"weight": 4')
     const others = nodeAt('/minecraft:entity/events/a:three/sequence')
     expect(actions.valueOf(pin(others, 1))).toBeNull()
+  })
+
+  it('adds a step with what it does', () => {
+    const { actions, flow, nodeAt, pin, apply } = open(
+      ENTITY.replace('"a:one": {}', '"a:one": { "randomize": [{ "weight": 30 }] }')
+    )
+    const steps = nodeAt('/minecraft:entity/events/a:one/randomize')
+    const added = (value: number) =>
+      (flow.tape.value(flow.entryOf(steps)) as unknown[])[value] as object
+    apply(actions.addStep(steps, actions.responseTo(leftPin(pin('a:two')), false)))
+    expect(added(1)).toEqual({ weight: 1, trigger: 'a:two' })
+    apply(actions.addStep(steps, actions.responseTo(leftPin(pin('a:x')), true)))
+    expect(added(2)).toEqual({ weight: 1, remove: { component_groups: ['a:x'] } })
+    apply(actions.addStep(steps))
+    expect(added(3)).toEqual({ weight: 1 })
+  })
+
+  it('keeps the card of a list that has lost its last step', () => {
+    const { actions, flow, nodeAt, pin, apply } = open(
+      ENTITY.replace('"a:one": {}', '"a:one": { "first_valid": [{}] }')
+    )
+    const pointer = '/minecraft:entity/events/a:one/first_valid'
+    const steps = nodeAt(pointer)
+    expect(apply(actions.removeEntries([flow.entryOfRow(pin(steps, 1))]))).toContain(
+      '"first_valid": []'
+    )
+    expect(nodeAt(pointer)).toBe(steps)
+    expect(flow.detail(pin('a:one', 1))).toBe('0 steps')
+    expect(apply(actions.addStep(steps, { trigger: 'a:two' }))).toMatch(
+      /"first_valid": \[\s*\{\s*"trigger": "a:two"\s*\}\s*\]/
+    )
   })
 
   it('has a wire remove what it added', () => {

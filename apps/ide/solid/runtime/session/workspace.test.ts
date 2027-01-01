@@ -1,31 +1,40 @@
+import { render } from '@solidjs/testing-library'
+import { createComponent } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import { createEffect, createSignal } from '@solidjs/signals'
+import { createEffect, createRoot, createSignal, mapArray } from '@solidjs/signals'
 import '../../../test/installIdeComposition'
 
 const flushPromises = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-import { singleSelection, Text } from '@salpland/pegea'
+import { singleSelection, Text } from '@salplabs/pegea'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
+import { restoreLayoutOf, restoreSelectionOf } from './restorePlan'
 import { createWorkbenchWorkspace } from './workspace'
+import { NativeTextEditor } from '../../editor/NativeTextEditor'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
+import { followChanges } from '../../testState'
 import { rangeGeometry } from '../../../test/rangeGeometry'
 import { dragOnto } from '~/workbench/editor/dndTesting'
 import type { EditorGroup } from '../editor/group'
+import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
+import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 
 // Catalog classification and layout geometry are separate boundaries from this
 // resource/session test. JSDOM supplies neither Workers nor Range rectangles.
 vi.mock('~/utils/bedrockFileTypes', () => ({
   bedrockFileType: () => null,
+  knownBedrockFileType: () => null,
   resolveBedrockFileType: async () => null,
   clearBedrockFileTypeCache: () => {}
 }))
 const geometry = rangeGeometry()
 beforeEach(geometry.install)
 
+const project = { id: 'one', name: 'One' }
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -44,14 +53,15 @@ async function bindStrip(group: EditorGroup, tabIds: readonly string[]) {
     tab.dataset.tabId = id
     tab.getBoundingClientRect = () => new DOMRect(0, 0, 100, 30)
   }
+  const pane = document.body.appendChild(document.createElement('div'))
   const unbind = group.bind({
     tabs,
     insertLine: strip.appendChild(document.createElement('span')),
     content: document.body.appendChild(document.createElement('div')),
-    pane: document.body.appendChild(document.createElement('div'))
+    pane
   })
   await whenSettled()
-  return { tab: (id: string) => strip.querySelector(`[data-tab-id="${id}"]`)!, unbind }
+  return { pane, tab: (id: string) => strip.querySelector(`[data-tab-id="${id}"]`)!, unbind }
 }
 
 async function setup() {
@@ -65,7 +75,12 @@ async function setup() {
       saveText = vi.fn(async () => true)
     const editor = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
     const owner = {}
-    installFeatureTabProject(documents, () => owner)
+    const revision = createSignal(1)
+    installFeatureTabProject(
+      documents,
+      () => owner,
+      () => String(revision[0]())
+    )
     const page = {
       editorRef: editor,
       shell: {},
@@ -81,7 +96,8 @@ async function setup() {
         idePrefs: {
           formatOnSaveJson: createSignal(false)[0],
           formatOnSaveJsonc: createSignal(false)[0],
-          formatOnSaveMcfunction: createSignal(false)[0]
+          formatOnSaveMcfunction: createSignal(false)[0],
+          formatOnSaveScript: createSignal(false)[0]
         },
         language: {
           client: createSignal(null),
@@ -111,7 +127,18 @@ async function setup() {
     const workspace = createWorkbenchWorkspace(page)
     const group = (id = documents.focusedGroupId()) =>
       workspace.groups().find(group => group.id === id)!
-    return { documents, first, second, workspace, group, close, closeMany, saveText, editor }
+    return {
+      documents,
+      revision,
+      first,
+      second,
+      workspace,
+      group,
+      close,
+      closeMany,
+      saveText,
+      editor
+    }
   })!
   const wrapper = { unmount: () => scope.dispose() }
   cleanups.push(
@@ -122,7 +149,300 @@ async function setup() {
   return { ...fixture, wrapper }
 }
 
+/** Opens files the way the explorer does. */
+function openersFor(
+  documents: ReturnType<typeof useIdeWorkspace>,
+  editor: Parameters<typeof useIdeFileOpeners>[0]['editor'] = () => null
+) {
+  return useIdeFileOpeners({
+    workspace: createTestProjectWorkspace({
+      id: 'project',
+      fs: { readText: async (path: string) => `text of ${path}` }
+    }) as never,
+    documents: documents as never,
+    panels: { showPanel: vi.fn() } as never,
+    languageService: { connection: createSignal(null) } as never,
+    modelPreviewContext: () => null,
+    textureContext: () => null,
+    requestFeatureGroup: async () => ({}),
+    editor
+  })
+}
+
 describe('the editor workspace', () => {
+  it('builds the pane and the toolbar once for a file that was never open', async () => {
+    const { documents, group } = await setup()
+    // Text of a model has a button for the studio.
+    documents.open({ path: 'RP/models/one.geo.json', content: '{}', preview: false })
+    await bindStrip(group(), [])
+    const panes: (string | undefined)[] = []
+    const toolbars: number[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    watching.run(() => {
+      createEffect(group().pane, pane => void panes.push(pane?.type))
+      createEffect(group().toolbar, groups => void toolbars.push(groups.length))
+    })
+    await flushPromises()
+    panes.length = toolbars.length = 0
+    await openersFor(documents).openExplorerFile('RP/models/two.geo.json', {
+      forceText: true,
+      preserveFocus: true
+    })
+    await flushPromises()
+    expect(documents.groupStore.getActiveTab()?.path).toBe('RP/models/two.geo.json')
+    expect(panes).toEqual(['text'])
+    expect(toolbars).toEqual([1])
+  })
+
+  it('goes to a diff without a loading state in between', async () => {
+    const { documents, group } = await setup()
+    await bindStrip(group(), [])
+    const panes: (string | undefined)[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    watching.run(() => createEffect(group().pane, pane => void panes.push(pane?.type)))
+    await flushPromises()
+    panes.length = 0
+    openersFor(documents).openDiff({ path: 'one.txt', patch: '@@ -1 +1 @@\n-1\n+2', staged: false })
+    await flushPromises()
+    expect(documents.groupStore.getActiveTab()?.kind).toBe('diff')
+    expect(panes).not.toContain('loading')
+    expect(panes.length).toBeGreaterThan(0)
+  })
+
+  it('shows no error in a group that is new, or that opens its first file', async () => {
+    const { documents, first, second, group } = await setup()
+    const panes: (string | undefined)[] = []
+    const watching = createLifetime()
+    cleanups.push(() => watching.dispose())
+    const watch = (id: string) =>
+      watching.run(() => createEffect(group(id).pane, pane => void panes.push(pane?.type)))
+    await bindStrip(group(), [])
+    documents.splitRight()
+    await whenSettled()
+    const beside = documents.focusedGroupId()
+    watch(beside)
+    await bindStrip(group(beside), [])
+    await flushPromises()
+    expect(panes).toContain('text')
+    expect(panes).not.toContain('error')
+
+    documents.closeTab(first.id)
+    documents.closeTab(second.id)
+    await flushPromises()
+    panes.length = 0
+    const last = documents.focusedGroupId()
+    if (last !== beside) watch(last)
+    await openersFor(documents).openExplorerFile('three.txt', { preserveFocus: true })
+    await flushPromises()
+    expect(panes).toContain('text')
+    expect(panes).not.toContain('error')
+  })
+
+  it('gives a new group its file, line and focus also if they come before its editor', async () => {
+    const { documents, group, editor } = await setup()
+    documents.splitRight()
+    await whenSettled()
+    const beside = group()
+    const { pane: target } = await bindStrip(beside, [])
+    // No frame comes, as in a hidden window.
+    const frames: FrameRequestCallback[] = []
+    const held = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation(callback => frames.push(callback))
+    const view = render(() =>
+      createComponent(NativeTextEditor, {
+        get pane() {
+          return beside.pane()
+        },
+        target,
+        load: () => ({ createCodeEditor })
+      })
+    )
+    cleanups.push(view.unmount)
+    await openersFor(documents, editor[0]).openExplorerFile('three.txt')
+    await editor[0]()!.revealPath('three.txt', 1, 6)
+    await flushPromises()
+    expect(beside.pane()).toMatchObject({ type: 'text' })
+    expect(target.querySelector('.salp-code')).toBeNull()
+
+    held.mockRestore()
+    for (const frame of frames) frame(performance.now())
+    await vi.waitFor(() => expect(target.contains(document.activeElement)).toBe(true))
+    expect(target.querySelectorAll('.salp-code')).toHaveLength(1)
+    await vi.waitFor(() => expect(target.textContent).toContain('text of three.txt'))
+    expect(beside.code()?.detail()).toBe('Ln 1, Col 6')
+  })
+
+  it('updates only the two tabs that a selection changes', async () => {
+    const { documents, first, second, group } = await setup()
+    const third = documents.open({ path: 'three.txt', content: '3', preview: false }).tab
+    documents.setActiveTab(documents.focusedGroupId(), first.id)
+    await whenSettled()
+    const changed = await followChanges(
+      Object.fromEntries(
+        group()
+          .sections()
+          .flatMap(section => section.tabs())
+          .map(tab => [
+            tab.path(),
+            {
+              get selected() {
+                return tab.selected()
+              },
+              get dirty() {
+                return tab.dirty()
+              },
+              get label() {
+                return tab.label()
+              },
+              get preview() {
+                return tab.preview()
+              }
+            }
+          ])
+      )
+    )
+    const strip = await followChanges({ sections: group().sections })
+    expect(
+      await strip(() => documents.setActiveTab(documents.focusedGroupId(), second.id))
+    ).toEqual([])
+    expect(
+      await changed(() => documents.setActiveTab(documents.focusedGroupId(), third.id))
+    ).toEqual(['two.txt.selected', 'three.txt.selected'])
+    expect(await changed(() => documents.unpinTab(third.id))).toEqual(['three.txt.preview'])
+  })
+
+  it('reaches only the tabs that a selection, a new file or an edit is about, however many there are', async () => {
+    const { documents, group } = await setup()
+    const open = (path: string) => documents.open({ path, content: '1', preview: false }).tab
+    const tabs = Array.from({ length: 20 }, (_, index) => open(`more/${index}.txt`))
+    const pane = documents.focusedGroupId()
+    documents.setActiveTab(pane, tabs[3]!.id)
+    await whenSettled()
+    // Reads each tab in one place, as an element with several attributes does.
+    let reached: string[] = []
+    const stop = createRoot(dispose => {
+      createEffect(
+        mapArray(
+          () =>
+            group()
+              .sections()
+              .flatMap(section => section.tabs()),
+          tab => {
+            createEffect(
+              () => [
+                tab().selected(),
+                tab().dirty(),
+                tab().label(),
+                tab().kind(),
+                tab().path(),
+                tab().icon(),
+                tab().backIcon(),
+                tab().preview(),
+                tab().count()
+              ],
+              () => void reached.push(tab().title())
+            )
+          },
+          { keyed: tab => tab.id }
+        ),
+        () => {}
+      )
+      return dispose
+    })
+    cleanups.push(stop)
+    const reach = async (change: () => unknown) => {
+      await whenSettled()
+      reached = []
+      await change()
+      await whenSettled()
+      return reached.sort()
+    }
+    expect(await reach(() => documents.setActiveTab(pane, tabs[7]!.id))).toEqual(['3.txt', '7.txt'])
+    expect(await reach(() => open('new.txt'))).toEqual(['7.txt', 'new.txt'])
+    expect(await reach(() => documents.getResource(tabs[5]!.path)!.commitSource('2'))).toEqual([
+      '5.txt'
+    ])
+  })
+
+  it('looks up as many paths for a new file with 20 open files as with two', async () => {
+    const { documents } = await setup()
+    const lookups = vi.spyOn(documents.tabHost.resources, 'forPath')
+    const open = async (path: string) => {
+      lookups.mockClear()
+      documents.open({ path, content: '1', preview: false })
+      await whenSettled()
+      expect(documents.dirtyCount()).toBe(0)
+      return lookups.mock.calls.length
+    }
+    const few = await open('few.txt')
+    for (let index = 0; index < 20; index++) await open(`more/${index}.txt`)
+    expect(await open('many.txt')).toBe(few)
+  })
+
+  it('tells only the tab that a menu is about', async () => {
+    const { first, second, group } = await setup()
+    const { menu } = group()
+    const changed = await followChanges({
+      first: () => menu!.shownFor(first.id)?.open,
+      second: () => menu!.shownFor(second.id)?.open,
+      groupOfFirst: () => menu!.shownFor(first.id, true)?.open
+    })
+    expect(await changed(() => menu!.show(first.id))).toEqual(['first'])
+    expect((await changed(() => menu!.show(second.id))).sort()).toEqual(['first', 'second'])
+  })
+
+  it('saves only the selection when another tab is selected', async () => {
+    const { documents, first, second, workspace } = await setup()
+    const saved = await followChanges({
+      layout: () => restoreLayoutOf(project, workspace),
+      selection: () => restoreSelectionOf(project, workspace)
+    })
+    const select = (id: string) => () => documents.setActiveTab(documents.focusedGroupId(), id)
+    await saved(select(first.id))
+    expect(await saved(select(second.id))).toEqual(['selection'])
+    expect(await saved(() => documents.pinTab(second.id))).not.toContain('selection')
+  })
+
+  it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
+    const { documents, revision, first, workspace, group } = await setup()
+    const [tab, other] = group()
+      .sections()
+      .flatMap(section => section.tabs())
+    const changed = await followChanges({
+      typed: {
+        get icon() {
+          return tab!.icon()
+        },
+        get label() {
+          return tab!.label()
+        },
+        get dirty() {
+          return tab!.dirty()
+        }
+      },
+      other: {
+        get icon() {
+          return other!.icon()
+        },
+        get dirty() {
+          return other!.dirty()
+        }
+      },
+      layout: () => restoreLayoutOf(project, workspace),
+      selection: () => restoreSelectionOf(project, workspace)
+    })
+    const type = (text: string) => async () => {
+      await documents.getResource(first.path)!.commitSource(text)
+      // The language server reads every version.
+      revision[1](count => count + 1)
+    }
+    expect(await changed(type('{"on":1}'))).toEqual(['typed.dirty'])
+    expect(await changed(type('{"o":1}'))).toEqual([])
+  })
+
   it('keeps controlled split layouts in the canonical ratio owner and persists only a committed one', async () => {
     const fixture = await setup()
     const { workspace } = fixture

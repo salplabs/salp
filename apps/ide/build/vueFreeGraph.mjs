@@ -34,7 +34,7 @@ export function developmentFrontendModules(moduleIds) {
       return (
         /(?:^|\/)packages\/(?:ui\/gallery|example-ui-extension)(?:\/|$)/.test(path) ||
         /(?:^|\/)apps\/ide\/solid\/(?:ComponentWorkbench\.|workbench\/)/.test(path) ||
-        /^@salpland\/example-ui-extension(?:\/|$)/.test(path)
+        /^@salplabs\/example-ui-extension(?:\/|$)/.test(path)
       )
     })
     .sort()

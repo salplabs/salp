@@ -2,7 +2,7 @@ mod support;
 use std::sync::Arc;
 use support::options;
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::{MemFs, ProjectFs};
 use salp_project::{BuildError, BuildOptions, ProjectBuildHost};
 use salp_project_config::parse_project_config;
@@ -223,8 +223,8 @@ impl ProjectFs for UnsavedFs {
         Box::pin(async move {
             // Only the caches themselves; the note about a publication is
             // saved before any output changes.
-            let cache = path.as_str().contains("cache/build/debug.json")
-                || path.as_str().contains("cache/build/production.json");
+            let cache = path.as_str().contains("cache/build/debug.outputs")
+                || path.as_str().contains("cache/build/production.outputs");
             if cache && self.failing.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(salp_fs::FsError::Other("disk full".into()));
             }
@@ -333,6 +333,31 @@ async fn a_build_killed_before_it_saves_leaves_a_pack_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_build_to_another_folder_keeps_what_a_killed_build_left() {
+    let source = UnsavedFs::project();
+    let output = Arc::new(MemFs::default());
+    let (config, pipeline) = (config(), BuiltinPipeline::new());
+    let build = |folder: &'static str| {
+        let options = BuildOptions {
+            targets: salp_project_config::TargetPlan::folder(folder),
+            ..options()
+        };
+        ProjectBuildHost::start(source.clone(), output.clone(), &config, options, &pipeline)
+    };
+    source.fail_saves(true);
+    build("out").await.unwrap();
+    source.fail_saves(false);
+    // One session saves twice.
+    let (_, mut session) = build("other").await.unwrap();
+    rename_pack(source.as_ref(), &mut session, "renamed").await;
+    session.flush_cache().await;
+    build("out").await.unwrap();
+    // By now every pack is in the saved cache.
+    let note = Utf8Path::new("salp/.local/cache/build/production_publishing.json");
+    assert!(!source.exists(note).await.unwrap());
+}
+
+#[tokio::test]
 async fn an_update_of_salp_after_a_killed_build_knows_the_pack() {
     let pipeline = BuiltinPipeline::new();
     let source = UnsavedFs::project();
@@ -424,8 +449,8 @@ async fn both_modes_know_the_manifests_the_other_one_published() {
     }
 }
 
-/// An output disk whose next manifest write ends after the old text was cut to
-/// the new length, as when Salp is killed there.
+/// An output disk whose next manifest write ends after the old text was cut or
+/// extended to the new length, as when Salp is killed there.
 #[derive(Default)]
 struct CutFs {
     inner: MemFs,
@@ -443,8 +468,10 @@ impl ProjectFs for CutFs {
             if !cut {
                 return self.inner.write(path, bytes).await;
             }
-            let old = self.inner.read(path).await?;
-            self.inner.write(path, &old[..bytes.len()]).await?;
+            let mut old = self.inner.read(path).await?;
+            old.truncate(bytes.len());
+            old.extend(&bytes[old.len()..]);
+            self.inner.write(path, &old).await?;
             // The process is gone: nothing puts the old text back.
             self.cut.notify_one();
             std::future::pending().await
@@ -460,7 +487,12 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
     let manifest = Utf8Path::new("BP/manifest.json");
     // The second time the other mode wrote the longer text, and this one's own
     // cache already has the shorter one.
-    for other_mode in [false, true] {
+    let long = "a much longer name";
+    for (other_mode, first, second) in [
+        (false, long, "short"),
+        (true, long, "short"),
+        (false, "short", long),
+    ] {
         let source = source();
         let output = Arc::new(CutFs::default());
         let build = |mode, name: &'static str| {
@@ -476,19 +508,19 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
                 Ok::<_, BuildError>(())
             }
         };
-        let long = if other_mode {
-            build(BuildMode::Production, "short").await.unwrap();
+        let mode = if other_mode {
+            build(BuildMode::Production, second).await.unwrap();
             BuildMode::Debug
         } else {
             BuildMode::Production
         };
-        build(long, "a much longer name").await.unwrap();
+        build(mode, first).await.unwrap();
 
         output
             .cutting
             .store(true, std::sync::atomic::Ordering::SeqCst);
         tokio::select! {
-            _ = build(BuildMode::Production, "short") => panic!("nothing was cut"),
+            _ = build(BuildMode::Production, second) => panic!("nothing was cut"),
             () = output.cut.notified() => {}
         }
         output
@@ -498,9 +530,9 @@ async fn a_manifest_cut_off_by_a_killed_build_is_still_known() {
         let cut = output.read(built).await.unwrap();
         assert!(serde_json::from_slice::<serde_json::Value>(&cut).is_err());
 
-        build(BuildMode::Production, "short").await.unwrap();
+        build(BuildMode::Production, second).await.unwrap();
         let text = output.read(built).await.unwrap();
-        assert!(String::from_utf8(text).unwrap().contains("short"));
+        assert!(String::from_utf8(text).unwrap().contains(second));
     }
 }
 
@@ -561,4 +593,61 @@ async fn withdrawing_a_prepared_addition_does_not_remove_an_unpublished_path() {
     let stats = session.build(&pipeline).await.unwrap();
     assert_eq!(output.read(destination).await.unwrap(), b"unrelated file");
     assert_eq!(stats.files_pruned, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_output_folder_that_became_a_link_to_the_sources_is_refused() {
+    use std::os::unix::fs::symlink;
+    let pipeline = BuiltinPipeline::new();
+    for (link, name) in [
+        (".", "project"),
+        ("BP", "pack"),
+        ("worlds/Lobby", "world"),
+        // The output of `BP/BP/entity.json` would be `BP/entity.json` itself.
+        ("..", "parent"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("BP");
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        let sources = [
+            ("BP/manifest.json", "{}"),
+            ("BP/entity.json", r#"{"value":1}"#),
+            ("BP/BP/entity.json", r#"{"value":3}"#),
+            ("worlds/Lobby/BP/entity.json", "world"),
+        ];
+        for (path, text) in sources {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let open = || async {
+            let source = Arc::new(salp_fs::NativeFs::new(root));
+            let output = salp_fs::NativeFs::new(root).for_outputs(["out".into()]);
+            ProjectBuildHost::open(source, Arc::new(output), &config(), options())
+                .await
+                .unwrap()
+        };
+        let mut session = open().await;
+        session.build(&pipeline).await.unwrap();
+
+        // The open session only looks at the folder again when it publishes.
+        std::fs::write(root.join("BP/entity.json"), r#"{"value":2}"#).unwrap();
+        let changed = [Utf8PathBuf::from("BP/entity.json")];
+        std::fs::rename(root.join("out"), root.join("elsewhere")).unwrap();
+        symlink(link, root.join("out")).unwrap();
+        let error = session.rebuild(&changed, &pipeline).await.err().unwrap();
+        assert!(error.to_string().contains("own files"), "{name}: {error}");
+        // Another session finds the link before it looks for sources.
+        let error = open().await.build(&pipeline).await.err().unwrap();
+        assert!(error.to_string().contains("own files"), "{name}: {error}");
+        assert_eq!(read("BP/manifest.json"), "{}", "{name}");
+        assert_eq!(read("BP/entity.json"), r#"{"value":2}"#, "{name}");
+        assert_eq!(read("worlds/Lobby/BP/entity.json"), "world", "{name}");
+
+        // A link to a folder that holds only outputs is fine.
+        std::fs::remove_file(root.join("out")).unwrap();
+        symlink("elsewhere", root.join("out")).unwrap();
+        open().await.build(&pipeline).await.unwrap();
+        assert!(read("elsewhere/BP/entity.json").contains('2'), "{name}");
+    }
 }

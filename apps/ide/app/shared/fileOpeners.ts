@@ -1,5 +1,5 @@
-import type { FileOpenerContribution, FileOpenRequest, FileOpenTarget } from '@salpland/ide-core'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { FileOpenerContribution, FileOpenRequest, FileOpenTarget } from '@salplabs/ide-core'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeAction } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
@@ -36,6 +36,8 @@ export type FileOpenerHost = {
 }
 
 export type FileOpenerDefinition = FileOpenerContribution<FileOpenerHost> & {
+  /** Whether it opens the text that the host reads, so that the read can start at once. */
+  readsText?: boolean
   /** View kinds this opener admits, used for explicit per-editor group membership. */
   editorKinds?: readonly string[]
   /** Optional feature-owned distinction between view variants sharing one kind. */

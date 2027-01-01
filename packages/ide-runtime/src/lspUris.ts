@@ -54,6 +54,11 @@ export function relativePathFromWorkspaceUri(rootUri: string, fileUri: string): 
   if (file === root) {
     return ''
   }
+  // Nearly every file is plainly below the root. The server names one with each key.
+  if (file.startsWith(root) && file[root.length] === '/') {
+    const path = file.slice(root.length + 1)
+    if (path && !/%|\\|\/(?:\/|$)|^\//.test(path)) return path
+  }
 
   const rootParts = splitUriPath(root)
   const fileParts = splitUriPath(file)

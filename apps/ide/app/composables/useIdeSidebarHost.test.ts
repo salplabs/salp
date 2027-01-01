@@ -1,7 +1,7 @@
 import { createEffect, createMemo, flush } from '@solidjs/signals'
 import { whenSettled as settled } from '~/runtime/settled'
 import { expect, it, vi } from 'vitest'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createExplorer } from '../../solid/runtime/explorer'
 import { createLifetime } from '~/runtime/owner'

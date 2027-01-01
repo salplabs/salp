@@ -2,7 +2,7 @@ import { render, fireEvent } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { createUiExtensionHost, type UiExtensionHost } from '@salpland/ide-extension-api'
+import { createUiExtensionHost, type UiExtensionHost } from '@salplabs/ide-extension-api'
 import { bundledUiExtensions } from '../../app/extensions/bundledUi'
 import { createVanillaPacks } from '~/shared/vanillaPacks/vanillaPacks'
 import { withVanillaPacks } from '../vanillaPacks/extensionResources'
@@ -21,6 +21,7 @@ async function mountSidebar(host: UiExtensionHost) {
 it('browses installed files through public extension APIs and opens them using the host', async () => {
   const host = createUiExtensionHost()
   const resources = {
+    ...packResources(),
     listPacks: vi.fn(async () => [{ id: 'installed', label: 'Vanilla 1.26.60.5' }]),
     listFiles: vi.fn(async () => [{ path: 'resource_pack/entity/bee.entity.json' }]),
     openFile: vi.fn(async () => {}),
@@ -111,6 +112,9 @@ function packResources(installed: Array<{ id: string; label: string }> = []) {
     listPacks: async () => installed.map(entry => ({ id: entry.id, label: entry.label })),
     listFiles: async () => [],
     openFile: async () => {},
+    packsStatus: () => 'installed' as const,
+    PacksNotice: () => null,
+    importFiles: async () => {},
     importFile: async () => {}
   }
 }

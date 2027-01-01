@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
-import { Button, CommandPalette, Dialog, Field, Input } from '@salpland/ui'
+import { Button, CommandPalette, Dialog, Field, Input } from '@salplabs/ui'
 import type { SidebarFeatureGroups } from '~/shared/sidebarHost'
 import type { Explorer } from '../runtime/explorer'
 import { DeleteDialog } from './DeleteDialog'
@@ -25,7 +25,7 @@ export function ExplorerDialogs(props: { explorer: Explorer } & ReturnFocus) {
         pending={props.explorer.pending()}
         returnFocus={props.returnFocus}
       />
-      <Show when={props.explorer.vanillaImport}>
+      <Show when={props.explorer.vanillaImport?.()}>
         {vanilla => <VanillaImportDialog vanilla={vanilla()} returnFocus={props.returnFocus} />}
       </Show>
       <Show when={props.explorer.duplicateFeature}>

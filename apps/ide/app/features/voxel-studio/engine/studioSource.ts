@@ -61,12 +61,12 @@ export type VoxelStudioSource = {
     Array<
       Cell & {
         block: StudioBlock
-        voxelData?: import('@salpland/ide-runtime/protocol').VoxelCellData
+        voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
       }
     >
   >
   /** Apply edits as one undoable step. Returns the number of changed blocks. */
-  apply: (edits: StudioEdit[]) => Promise<number>
+  apply: (edits: StudioEdit[], operation?: 'move') => Promise<number>
   undo: () => Promise<boolean>
   redo: () => Promise<boolean>
   canUndo: () => boolean

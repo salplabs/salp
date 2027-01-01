@@ -67,7 +67,9 @@ fn installer_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(any(unix, test))]
 const BEGIN: &str = "__SALP_PATH_BEGIN__";
+#[cfg(any(unix, test))]
 const END: &str = "__SALP_PATH_END__";
 
 /// Profile scripts may print banners, so the value is fenced by markers.
@@ -100,6 +102,7 @@ async fn login_shell_path() -> Option<String> {
     None
 }
 
+#[cfg(any(unix, test))]
 fn extract_path(output: &str) -> Option<String> {
     let start = output.find(BEGIN)? + BEGIN.len();
     let end = start + output[start..].find(END)?;

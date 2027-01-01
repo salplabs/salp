@@ -52,10 +52,23 @@ where
     }
 }
 
+/// Only an automatic poll may yield to later commands or be skipped when
+/// its receiver disappears. Explicit requests and mutations stay FIFO.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    Ordered,
+    #[cfg(feature = "language")]
+    Background,
+}
+
+/// Bound both lookahead and the number of commands that can pass a poll.
+#[cfg(feature = "language")]
+const MAX_OVERTAKES: usize = 4;
+
 /// Handle to state owned by a worker. Dropping every handle stops the worker
 /// after its queued jobs finish.
 pub(crate) struct Actor<S> {
-    jobs: mpsc::UnboundedSender<Job<S>>,
+    jobs: mpsc::UnboundedSender<(Turn, Job<S>)>,
 }
 
 impl<S> Clone for Actor<S> {
@@ -85,7 +98,7 @@ impl<S: 'static> Actor<S> {
         T: MaybeSend + 'static,
         F: FnOnce() -> LocalBoxFuture<'static, Result<(S, T), HostError>> + MaybeSend + 'static,
     {
-        let (jobs, mut queue) = mpsc::unbounded::<Job<S>>();
+        let (jobs, mut queue) = mpsc::unbounded::<(Turn, Job<S>)>();
         let (ready, opened) = oneshot::channel();
         host.spawn_worker(
             name,
@@ -101,8 +114,28 @@ impl<S: 'static> Actor<S> {
                             return;
                         }
                     };
-                    while let Some(job) = queue.next().await {
-                        job(&mut state).await;
+                    while let Some((turn, job)) = queue.next().await {
+                        match turn {
+                            Turn::Ordered => job(&mut state).await,
+                            #[cfg(feature = "language")]
+                            Turn::Background => {
+                                // A poll starts no readers until queued edits have had
+                                // a turn to supersede them. Never wait for more input.
+                                // Normally there is only one outstanding poll.
+                                let mut later = Vec::new();
+                                for _ in 0..MAX_OVERTAKES {
+                                    match queue.try_recv() {
+                                        Ok((Turn::Ordered, command)) => command(&mut state).await,
+                                        Ok((Turn::Background, poll)) => later.push(poll),
+                                        Err(_) => break,
+                                    }
+                                }
+                                job(&mut state).await;
+                                for poll in later {
+                                    poll(&mut state).await;
+                                }
+                            }
+                        }
                     }
                 })
             }),
@@ -119,53 +152,49 @@ impl<S: 'static> Actor<S> {
         R: MaybeSend + 'static,
         F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, R> + MaybeSend + 'static,
     {
-        self.enqueue(f)?
+        self.call_as(Turn::Ordered, f).await
+    }
+
+    pub(crate) async fn call_as<R, F>(&self, turn: Turn, f: F) -> Result<R, HostError>
+    where
+        R: MaybeSend + 'static,
+        F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, R> + MaybeSend + 'static,
+    {
+        self.enqueue(turn, f)?
             .await
             .map_err(|_| closed("session worker stopped"))
     }
 
-    /// Like [`Self::call`], but fail when the worker does not answer in time.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "language"))]
-    pub(crate) async fn call_within<R, F>(
-        &self,
-        timeout: std::time::Duration,
-        f: F,
-    ) -> Result<Option<R>, HostError>
-    where
-        R: Send + 'static,
-        F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, R> + Send + 'static,
-    {
-        match tokio::time::timeout(timeout, self.enqueue(f)?).await {
-            Ok(reply) => reply
-                .map(Some)
-                .map_err(|_| closed("session worker stopped")),
-            Err(_) => Ok(None),
-        }
-    }
-
     /// Queue `f` without waiting for it: background work the caller never
-    /// joins (speculative evaluation).
-    #[cfg(all(feature = "build", feature = "language"))]
+    /// joins, including cleanup from a dropped worker.
+    #[cfg(feature = "language")]
     pub(crate) fn detach<F>(&self, f: F) -> Result<(), HostError>
     where
         F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, ()> + MaybeSend + 'static,
     {
-        self.enqueue(f).map(drop)
+        self.enqueue(Turn::Ordered, f).map(drop)
     }
 
-    fn enqueue<R, F>(&self, f: F) -> Result<oneshot::Receiver<R>, HostError>
+    fn enqueue<R, F>(&self, turn: Turn, f: F) -> Result<oneshot::Receiver<R>, HostError>
     where
         R: MaybeSend + 'static,
         F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, R> + MaybeSend + 'static,
     {
         let (reply, receiver) = oneshot::channel();
         self.jobs
-            .unbounded_send(job(move |state: &mut S| {
-                let pending = f(state);
-                Box::pin(async move {
-                    let _ = reply.send(pending.await);
-                })
-            }))
+            .unbounded_send((
+                turn,
+                job(move |state: &mut S| {
+                    #[cfg(feature = "language")]
+                    if turn == Turn::Background && reply.is_canceled() {
+                        return Box::pin(async {});
+                    }
+                    let pending = f(state);
+                    Box::pin(async move {
+                        let _ = reply.send(pending.await);
+                    })
+                }),
+            ))
             .map_err(|_| closed("session worker stopped"))?;
         Ok(receiver)
     }
@@ -209,5 +238,83 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error.message, "bad project");
+    }
+
+    #[cfg(feature = "language")]
+    #[tokio::test]
+    async fn a_burst_can_pass_a_poll_but_commands_and_pollers_each_stay_fifo() {
+        let host = MemHost::new(&[]);
+        let (actor, ()) = Actor::<Vec<usize>>::spawn(&host, "ordering", || {
+            Box::pin(async { Ok((Vec::new(), ())) })
+        })
+        .await
+        .unwrap();
+        let (release, gate) = oneshot::channel();
+        let barrier = actor
+            .enqueue(Turn::Ordered, move |_| {
+                Box::pin(async move { gate.await.unwrap() })
+            })
+            .unwrap();
+        let mut replies = Vec::new();
+        for n in 0..=2 * MAX_OVERTAKES {
+            let turn = if n < 2 {
+                Turn::Background
+            } else {
+                Turn::Ordered
+            };
+            replies.push(
+                actor
+                    .enqueue(turn, move |state| Box::pin(async move { state.push(n) }))
+                    .unwrap(),
+            );
+        }
+        release.send(()).unwrap();
+        barrier.await.unwrap();
+        for reply in replies {
+            reply.await.unwrap();
+        }
+        let order = actor
+            .call(|state| Box::pin(async move { std::mem::take(state) }))
+            .await
+            .unwrap();
+        assert_eq!(order, [2, 3, 4, 0, 1, 5, 6, 7, 8]);
+    }
+
+    #[cfg(feature = "language")]
+    #[tokio::test]
+    async fn abandoned_polls_do_not_drain_results_but_detached_commands_still_run() {
+        let host = MemHost::new(&[]);
+        let (actor, ()) =
+            Actor::<Vec<u8>>::spawn(&host, "cancel", || Box::pin(async { Ok((vec![1], ())) }))
+                .await
+                .unwrap();
+        let (release, gate) = oneshot::channel();
+        let barrier = actor
+            .enqueue(Turn::Ordered, move |_| {
+                Box::pin(async move { gate.await.unwrap() })
+            })
+            .unwrap();
+        drop(
+            actor
+                .enqueue(Turn::Background, |state| {
+                    Box::pin(async move { state.clear() })
+                })
+                .unwrap(),
+        );
+        drop(
+            actor
+                .enqueue(Turn::Ordered, |state| {
+                    Box::pin(async move { state.push(2) })
+                })
+                .unwrap(),
+        );
+        let next = actor
+            .enqueue(Turn::Background, |state| {
+                Box::pin(async move { std::mem::take(state) })
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        barrier.await.unwrap();
+        assert_eq!(next.await.unwrap(), [1, 2]);
     }
 }

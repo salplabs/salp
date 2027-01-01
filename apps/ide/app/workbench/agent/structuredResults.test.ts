@@ -53,7 +53,7 @@ it('preserves typed facts through transcript events, storage restoration and out
   expect(thread.messages[0]?.data).toEqual(data)
 })
 
-it('never interprets English output as a typed diagnostic verdict, including legacy and incomplete results', () => {
+it('never interprets English output as a typed diagnostic verdict when check data is missing or incomplete', () => {
   const tool = {
     type: 'tool' as const,
     name: 'ReadLints',
@@ -62,7 +62,7 @@ it('never interprets English output as a typed diagnostic verdict, including leg
   }
   expect(toOutcomeParts([tool])[0]).toMatchObject({
     ok: null,
-    summary: expect.stringContaining('legacy')
+    summary: 'Not checked'
   })
   expect(
     toOutcomeParts([
@@ -194,7 +194,7 @@ it('titles and icons tool rows by what they did', () => {
   expect(activityLine([parts[1]!])).toBe('Rendering bee.geo.json')
 })
 
-it('keeps thread rows readable for plans, created textures and old CreateTexture rows', () => {
+it('keeps thread rows readable for plans and created textures', () => {
   expect(
     toOutcomeParts([tool('ApplySemanticPlan', 'plan-7f3a', { status: 'running' })])
   ).toMatchObject([{ type: 'change', path: null, title: 'Applying a rename or fix' }])
@@ -216,9 +216,6 @@ it('keeps thread rows readable for plans, created textures and old CreateTexture
   ).toMatchObject([{ type: 'change', path: 'RP/my textures/a.json' }])
   expect(toOutcomeParts([tool('edit', 'Edited files')])).toMatchObject([
     { type: 'change', path: null, title: 'Edited files' }
-  ])
-  expect(toOutcomeParts([tool('CreateTexture', 'RP/textures/old.png')])).toMatchObject([
-    { type: 'change', action: 'created' }
   ])
 })
 

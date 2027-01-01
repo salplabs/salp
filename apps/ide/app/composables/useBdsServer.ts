@@ -1,15 +1,15 @@
 import { Accessor, createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
 
-import { SerialQueue } from '@salpland/task-queue'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type {
   MinecraftEdition,
   BdsServerState,
   BdsSettings,
   BdsStatus,
   BdsVersions
-} from '@salpland/ide-runtime/protocol'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { NotificationSink } from '~/utils/notifications'
 
 const LOG_LIMIT = 2_000
@@ -96,7 +96,7 @@ export function useBdsServer(options: {
     return project && project.origin === 'native' && options.native() ? project.locationKey : null
   }
   const projectPath = () => untrack(trackedProjectPath)
-  const client = async () => (await import('@salpland/ide-runtime/desktop')).nativeBdsServer
+  const client = async () => (await import('@salplabs/ide-runtime/desktop')).nativeBdsServer
 
   function appendLines(lines: { seq: number; text: string }[]) {
     if (!lines.length) return

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { VanillaVersion, WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { VanillaVersion, WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import {
   requestBlockTextures as requestReleaseTextures,
   type BlockTextureBatch,
   type BlockTextureTiles
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import {
   BLOCK_TEXTURE_TILE,
   createBlockTextureStore,
@@ -19,7 +19,7 @@ import { decodeImageBytes } from '~/shared/image/imageCodec'
 const MISSING = 0xffffffff
 const release: VanillaVersion = { edition: 'stable', version: '1.21.0', revision: 'a'.repeat(40) }
 
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   MISSING_BLOCK_TEXTURE: 0xffffffff,
   UNDECODED_BLOCK_TEXTURE: 0xfffffffe,
   vanillaQueries: { ready: Promise.resolve(), query: vi.fn() },
@@ -296,4 +296,36 @@ describe('turned texels', () => {
     expect(reds(turnTexels(texels, 2, 2))).toEqual([3, 2, 1, 0])
     expect(reds(turnTexels(texels, 2, 3))).toEqual([1, 3, 0, 2])
   })
+})
+
+it.each([
+  ['minecraft:stone_that_is_not', { kind: 'block', name: 'minecraft:stone_that_is_not' }],
+  ['minecraft:air_like', { kind: 'block', name: 'minecraft:air_like' }],
+  ['demo:gone', { kind: 'block', name: 'demo:gone' }],
+  ['demo:lamp', { kind: 'texture', name: 'textures/blocks/lamp' }],
+  ['demo:unlisted', { kind: 'texture', name: 'unlisted' }],
+  ['demo:plain', null]
+])('says what keeps a face of %s from being drawn', (name, missing) => {
+  const project = (identifier: string, texture: string | null = null) => ({
+    identifier,
+    texture,
+    faceTextures: {},
+    source: 'pack' as const,
+    supported: true
+  })
+  const textures = createBlockTextureStore({
+    context: () => null,
+    library: () => ({
+      ...library,
+      blocks: {
+        ...library.blocks,
+        'demo:lamp': project('demo:lamp', 'lamp'),
+        'demo:unlisted': project('demo:unlisted', 'unlisted'),
+        'demo:plain': project('demo:plain')
+      },
+      textures: { ...library.textures, lamp: 'textures/blocks/lamp' }
+    }),
+    libraryReady: () => null
+  })
+  expect(textures.missing(block(name), 'north')).toEqual(missing)
 })

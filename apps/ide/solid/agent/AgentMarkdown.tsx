@@ -11,7 +11,7 @@ import {
 } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Lexer, type Token, type Tokens, type TokensList } from 'marked'
-import { Button, createCopyFeedback, ToolbarToggleButton, classes, whileShown } from '@salpland/ui'
+import { Button, createCopyFeedback, ToolbarToggleButton, classes, whileShown } from '@salplabs/ui'
 import { browserStorage, readStored, writeStored } from '../../app/utils/persistentStorage'
 import { projectPath } from '../../app/workbench/agent/projectPaths'
 

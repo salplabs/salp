@@ -1,4 +1,4 @@
-import type { ExportAllocation } from '@salpland/protocol'
+import type { ExportAllocation } from '@salplabs/protocol'
 const KEY = 'salp.export-authority.v1'
 const LIMIT = 1024 * 1024
 type Result<T> = {

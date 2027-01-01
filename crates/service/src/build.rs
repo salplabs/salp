@@ -14,13 +14,16 @@ use salp_project_config::{
     TargetResolver, DEV_PROFILE, RELEASE_PROFILE,
 };
 use salp_protocol::{
-    BuildOptions as BuildOptionsDto, BuildRequest, BuildResponse, BuildSessionId,
-    BuildSessionOpened, BuildStats, CommitPermit, ErrorCode, HostError, SessionChange, SourceDelta,
+    BuildOptions as BuildOptionsDto, BuildRequest, BuildResponse, BuildRunRequest, BuildSessionId,
+    BuildSessionOpenRequest, BuildSessionOpened, BuildStats, CommitPermit, ErrorCode,
+    ExportRequest, ExportResult, HostError, SessionChange, SourceDelta,
 };
 use salp_std::{BuiltinPipeline, PluginRegistry};
 use uuid::Uuid;
 
 use crate::error::{self, closed, invalid};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::follow::{excluded_roots, Follower};
 use crate::host::{AdmittedProject, Host};
 use crate::runtime::Actor;
 use crate::session_registry::{Lease, SessionRegistry};
@@ -32,7 +35,7 @@ mod publication;
 mod watch;
 use dash::{DashBuild, Overlays};
 pub use export::{
-    build_exports, export_contents, export_report, mcpack_files, publish_archives, resolve_export,
+    build_exports, export_contents, export_report, publish_archives, resolve_export,
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
@@ -133,6 +136,17 @@ impl BuildSession {
             ));
         }
         let owner = self.session.output_session_id().to_owned();
+        #[cfg(not(target_arch = "wasm32"))]
+        let read_again = changes
+            .iter()
+            .filter(|change| match change {
+                BuildChange::Directory(_) => true,
+                // The compiler of a bridge. project reads its files later.
+                BuildChange::Upsert(_) => self.dash.is_none(),
+                _ => false,
+            })
+            .map(|change| salp_fs::PathKey::from(change.path()))
+            .collect::<Vec<_>>();
         let (changes, compiled_later) = match &mut self.dash {
             Some(dash) => dash.apply(changes, self.sources.as_ref()),
             None => (changes, Vec::new()),
@@ -142,6 +156,10 @@ impl BuildSession {
             .apply_workspace_changes(&changes, self.sources.as_ref(), &owner)
             .await
             .map_err(error::build)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        for path in &read_again {
+            self.keep_held_reports(path);
+        }
         if self.dash.is_some() {
             self.sources.set_overlays(&owner, self.overlays());
             delta.changed.extend(compiled_later);
@@ -152,6 +170,27 @@ impl BuildSession {
         Ok(SourceDelta::from(delta))
     }
 
+    /// Forget the reports of the file or files at `path` that the session, which
+    /// just read them again, holds other contents of: they changed in between.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_held_reports(&mut self, path: &salp_fs::PathKey) {
+        if let Some(reported) = &mut self.reported {
+            // The packs of a bridge. project are read by its compiler instead.
+            let session = self.dash.is_none().then_some(&self.session);
+            reported.keep_held(path, |path| session?.saved_source(path));
+        }
+    }
+
+    /// [`Self::keep_held_reports`] of all files if a build read them since.
+    /// Done late, as a session that starts over reads them while it builds.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_reports(&mut self) {
+        let reported = self.reported.as_mut();
+        if reported.is_some_and(|reported| std::mem::take(&mut reported.unchecked)) {
+            self.keep_held_reports(&salp_fs::PathKey::from(""));
+        }
+    }
+
     /// Tell the session what the watcher saw, except what it knows already.
     #[cfg(not(target_arch = "wasm32"))]
     async fn take_in(
@@ -159,13 +198,25 @@ impl BuildSession {
         paths: Vec<crate::WatchedPath>,
         fs: &dyn salp_fs::ProjectFs,
     ) -> Result<SourceDelta, HostError> {
+        self.check_reports();
         // The root stands for lost events, which the next build makes
         // up for. A large build into the project causes them too, so
         // they are no reason to build by themselves.
         if paths.iter().any(|changed| changed.path.as_str().is_empty()) {
             self.reread = true;
-            let paths = paths.into_iter().map(|changed| changed.path.into_string());
-            let changed: Vec<_> = paths.filter(|path| !path.is_empty()).collect();
+            let mut changed = Vec::new();
+            for event in paths {
+                if event.path.as_str().is_empty() {
+                    continue;
+                }
+                // The editor's own save can arrive in such a batch too.
+                if let Some(reported) = &self.reported {
+                    if reported.confirms_save(&event, fs).await {
+                        continue;
+                    }
+                }
+                changed.push(event.path.into_string());
+            }
             if !changed.is_empty() {
                 self.unread = true;
                 self.publication.mark_graph_stale();
@@ -207,7 +258,7 @@ impl BuildSession {
     /// Folders of the project at `root` the watcher ignores.
     #[cfg(not(target_arch = "wasm32"))]
     fn unwatched(&self, root: &str) -> Vec<camino::Utf8PathBuf> {
-        watch::excluded_roots(root, self.session.config(), self.session.output_roots())
+        excluded_roots(root, self.session.config(), self.session.output_roots())
     }
 
     /// `stats` with the warnings of every stage.
@@ -234,7 +285,7 @@ impl BuildSession {
         Ok(published.then_some(ticket))
     }
 
-    fn publish_effective_outputs(&self, ticket: Option<u64>) {
+    fn publish_effective_outputs(&mut self, ticket: Option<u64>) {
         let Some(ticket) = ticket else {
             return;
         };
@@ -246,11 +297,13 @@ impl BuildSession {
         {
             return;
         }
-        let (outputs, documents) = self.session.effective_outputs(
+        let outputs = self.session.effective_outputs(
             salp_std::BuildPipeline::registry(&self.pipeline).has_project_global_hooks(),
         );
         let outputs = match &self.dash {
-            Some(dash) => dash.effective_outputs(outputs, |path| self.sources.saved_text(path)),
+            Some(dash) => dash
+                .effective_outputs(&outputs, |path| self.sources.saved_revision(path))
+                .into(),
             None => outputs,
         };
         self.artifacts.publish_outputs(
@@ -260,7 +313,6 @@ impl BuildSession {
                 editor: None,
             },
             outputs,
-            &documents,
         );
     }
 }
@@ -290,12 +342,12 @@ struct SessionHandles {
     options: Mutex<BuildOptionsDto>,
     saved_source: Option<SavedSessionSource>,
     #[cfg(not(target_arch = "wasm32"))]
-    watch: Mutex<Option<watch::SessionWatch>>,
+    watch: Mutex<Option<Follower>>,
 }
 
 impl SessionHandles {
     #[cfg(not(target_arch = "wasm32"))]
-    fn watch(&self) -> std::sync::MutexGuard<'_, Option<watch::SessionWatch>> {
+    fn watch(&self) -> std::sync::MutexGuard<'_, Option<Follower>> {
         self.watch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -396,6 +448,42 @@ async fn load_pipeline(
     Ok(BuiltinPipeline::with_plugins(plugins).with_cancellation(Arc::clone(cancel)))
 }
 
+impl<H: Host> crate::Service<H> {
+    pub async fn open_build(
+        &self,
+        req: BuildSessionOpenRequest,
+    ) -> Result<BuildSessionId, HostError> {
+        self.state
+            .builds
+            .open_session(&self.host, req.path, req.config_path, req.options)
+            .await
+    }
+
+    pub async fn run_build(&self, req: BuildRunRequest) -> Result<BuildStats, HostError> {
+        self.state.builds.run(&self.host, req).await
+    }
+
+    pub async fn flush_build(&self, id: &BuildSessionId) -> Result<(), HostError> {
+        self.state.builds.flush_session(id).await
+    }
+
+    pub async fn apply_build_changes(
+        &self,
+        id: &BuildSessionId,
+        changes: Vec<SessionChange>,
+    ) -> Result<SourceDelta, HostError> {
+        self.state.builds.apply_changes(id, changes).await
+    }
+
+    pub async fn dispose_build(&self, id: &BuildSessionId) -> Result<(), HostError> {
+        self.state.builds.dispose_session(id).await
+    }
+
+    pub async fn export(&self, req: ExportRequest) -> Result<ExportResult, HostError> {
+        self.state.builds.export(&self.host, req).await
+    }
+}
+
 impl BuildSessions {
     pub(crate) fn with_sources(
         sources: Arc<crate::workspace_sources::WorkspaceRoots>,
@@ -414,15 +502,7 @@ impl BuildSessions {
         request: BuildRequest,
     ) -> Result<BuildResponse, HostError> {
         match request {
-            BuildRequest::Export(req) => {
-                let session = match &req.session_id {
-                    Some(session_id) => Some(self.export_sources(session_id).await?),
-                    None => None,
-                };
-                export::export(host, req, session)
-                    .await
-                    .map(BuildResponse::Exported)
-            }
+            BuildRequest::Export(req) => self.export(host, req).await.map(BuildResponse::Exported),
             BuildRequest::DependencyGraph(req) => self
                 .dependency_graph(&req.session_id)
                 .await
@@ -465,12 +545,7 @@ impl BuildSessions {
                 self.dispose_session(&req.session_id).await?;
                 Ok(BuildResponse::Empty)
             }
-            BuildRequest::BuildSession(req) => {
-                self.refresh_for_run(host, &req).await?;
-                self.build_session(&req.session_id)
-                    .await
-                    .map(BuildResponse::Stats)
-            }
+            BuildRequest::BuildSession(req) => self.run(host, req).await.map(BuildResponse::Stats),
             BuildRequest::PrepareSession(req) => {
                 self.refresh_for_run(host, &req).await?;
                 let (stats, permit) = self.prepare_session(&req.session_id).await?;
@@ -501,6 +576,23 @@ impl BuildSessions {
                 .await
                 .map(BuildResponse::Stats),
         }
+    }
+
+    async fn export<H: Host>(
+        &self,
+        host: &H,
+        req: ExportRequest,
+    ) -> Result<ExportResult, HostError> {
+        let session = match &req.session_id {
+            Some(session_id) => Some(self.export_sources(session_id).await?),
+            None => None,
+        };
+        export::export(host, req, session).await
+    }
+
+    async fn run<H: Host>(&self, host: &H, req: BuildRunRequest) -> Result<BuildStats, HostError> {
+        self.refresh_for_run(host, &req).await?;
+        self.build_session(&req.session_id).await
     }
 
     fn lookup(
@@ -575,7 +667,6 @@ impl BuildSessions {
                     .await
                     .map_err(error::build)?;
                 session.set_output_session_id(id.to_string());
-                session.share_artifacts(Arc::clone(&artifacts));
                 // Editor sessions (saved-only) serve the dependency graph and
                 // effective outputs, which a build skipped by metadata leaves empty.
                 if saved_only {
@@ -720,7 +811,7 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(reported) = entry.reported.as_mut().filter(|_| reread) {
-                        *reported = watch::Reported::default();
+                        reported.unchecked = true;
                     }
                     // Loaded first, so extensions that don't load leave the session as it was.
                     let pipeline = if full {
@@ -743,7 +834,6 @@ impl BuildSessions {
                             .reopen_saved_sources(source_fs, output_fs, &config, options, overlays)
                             .await
                             .map_err(error::build)?;
-                        entry.session.share_artifacts(Arc::clone(&entry.artifacts));
                         entry.dash = dash;
                         if let Some(pipeline) = pipeline {
                             entry.pipeline = pipeline;
@@ -824,7 +914,7 @@ impl BuildSessions {
         actor
             .call(move |entry| {
                 Box::pin(async move {
-                    let operation = handles;
+                    let _operation = handles;
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
@@ -850,9 +940,11 @@ impl BuildSessions {
                         .collect::<Result<Vec<_>, _>>()
                         .map_err(invalid)?;
                     #[cfg(not(target_arch = "wasm32"))]
+                    entry.check_reports();
+                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(reported) = &mut entry.reported {
                         for change in &changes {
-                            let fs = operation.admitted.source_fs.as_ref();
+                            let fs = _operation.admitted.source_fs.as_ref();
                             reported.note(change, fs, &entry.sources).await;
                         }
                     }
@@ -881,6 +973,7 @@ impl BuildSessions {
             return Err(HostError::unsupported("Drafts cannot be followed"));
         }
         let actor = handles.actor.clone();
+        let roots = Arc::clone(&self.sources);
         actor
             .call(move |entry| {
                 Box::pin(async move {
@@ -888,7 +981,8 @@ impl BuildSessions {
                     entry.reported = None;
                     if enabled {
                         let root = handles.admitted.root_path();
-                        let watch = watch::SessionWatch::start(root, entry.unwatched(root))?;
+                        let excluded = entry.unwatched(root);
+                        let watch = roots.follow(&handles.admitted.source_id, root, excluded)?;
                         *handles.watch() = Some(watch);
                         entry.reported = Some(watch::Reported::default());
                         // Whatever happened before went unseen.
@@ -909,7 +1003,7 @@ impl BuildSessions {
             .lookup(session_id)?
             .watch()
             .as_ref()
-            .map(watch::SessionWatch::next)
+            .map(Follower::next)
             .ok_or_else(|| invalid("The build session is not watched"))?;
         let paths = next.await.ok_or_else(|| closed_session(session_id))?;
         let handles = self.lookup(session_id)?;
@@ -1060,12 +1154,12 @@ impl BuildSessions {
         actor
             .call(move |entry| {
                 Box::pin(async move {
-                    let operation = handles;
+                    let _operation = handles;
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    operation.ignore_outputs(entry);
+                    _operation.ignore_outputs(entry);
                     let (_stats, permit) = entry.prepare().await?;
                     if entry.closed {
                         entry.publication.cancel_permit();
@@ -1094,12 +1188,12 @@ impl BuildSessions {
         actor
             .call(move |entry| {
                 Box::pin(async move {
-                    let operation = handles;
+                    let _operation = handles;
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    operation.ignore_outputs(entry);
+                    _operation.ignore_outputs(entry);
                     let (stats, permit) = entry.prepare().await?;
                     Ok((entry.report(stats), permit))
                 })
@@ -1537,52 +1631,41 @@ mod tests {
             ),
             ("BP/readme.txt", "saved text"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(
-                salp_protocol::BuildSessionOpenRequest {
-                    path: "/project".into(),
-                    config_path: None,
-                    options: BuildOptionsDto {
-                        mode: Some(salp_protocol::BuildMode::Debug),
-                        ..Default::default()
-                    },
+        let id = service
+            .open_build(salp_protocol::BuildSessionOpenRequest {
+                path: "/project".into(),
+                config_path: None,
+                options: BuildOptionsDto {
+                    mode: Some(salp_protocol::BuildMode::Debug),
+                    ..Default::default()
                 },
-            ))
+            })
             .await
             .unwrap();
-        let id = opened.session_id;
         let session = || salp_protocol::BuildRunRequest::from(id.clone());
+        service.run_build(session()).await.unwrap();
         service
-            .request(BuildRequest::build_session(session()))
+            .apply_build_changes(
+                &id,
+                vec![SessionChange::Entry {
+                    path: "BP/readme.txt".into(),
+                    kind: Some(ChangeKind::Overlay),
+                    source: Some("unsaved text".into()),
+                    bytes: None,
+                }],
+            )
             .await
             .unwrap();
         service
-            .request(BuildRequest::apply_changes(
-                salp_protocol::BuildSessionChangesRequest {
-                    session_id: id.clone(),
-                    changes: vec![SessionChange::Entry {
-                        path: "BP/readme.txt".into(),
-                        kind: Some(ChangeKind::Overlay),
-                        source: Some("unsaved text".into()),
-                        bytes: None,
-                    }],
-                },
-            ))
-            .await
-            .unwrap();
-        service
-            .request(BuildRequest::set_mode(
+            .handle(Request::Build(BuildRequest::SetMode(
                 salp_protocol::BuildSessionModeRequest {
                     session_id: id.clone(),
                     mode: salp_protocol::BuildMode::Production,
                 },
-            ))
+            )))
             .await
             .unwrap();
-        service
-            .request(BuildRequest::build_session(session()))
-            .await
-            .unwrap();
+        service.run_build(session()).await.unwrap();
 
         let fs = service.host().admit_project("/project").unwrap().source_fs;
         let read = |path: &'static str| {
@@ -1596,14 +1679,7 @@ mod tests {
         // The overlay outlives the switch: the session kept its sources.
         assert_eq!(read("target/release/BP/readme.txt").await, "unsaved text");
         assert_eq!(read("target/packs/BP/readme.txt").await, "saved text");
-        service
-            .request(BuildRequest::dispose_session(
-                salp_protocol::BuildSessionRequest {
-                    session_id: id.clone(),
-                },
-            ))
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
     }
 
     #[tokio::test]
@@ -1615,27 +1691,21 @@ mod tests {
             ),
             ("BP/readme.txt", "saved text"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(
-                salp_protocol::BuildSessionOpenRequest {
-                    path: "/project".into(),
-                    config_path: None,
-                    options: BuildOptionsDto::default(),
-                },
-            ))
+        let id = service
+            .open_build(salp_protocol::BuildSessionOpenRequest {
+                path: "/project".into(),
+                config_path: None,
+                options: BuildOptionsDto::default(),
+            })
             .await
             .unwrap();
-        let id = opened.session_id;
         let session = || salp_protocol::BuildRunRequest::from(id.clone());
         let fs = service.host().admit_project("/project").unwrap().source_fs;
         let exists = |path: &'static str| {
             let fs = Arc::clone(&fs);
             async move { fs.exists(camino::Utf8Path::new(path)).await.unwrap() }
         };
-        service
-            .request(BuildRequest::build_session(session()))
-            .await
-            .unwrap();
+        service.run_build(session()).await.unwrap();
         assert!(exists("target/packs/BP/readme.txt").await);
         for (profile, targets, expected) in [
             (
@@ -1650,33 +1720,30 @@ mod tests {
             ),
         ] {
             service
-                .request(BuildRequest::set_profile(
+                .handle(Request::Build(BuildRequest::SetProfile(
                     salp_protocol::BuildSessionProfileRequest {
                         session_id: id.clone(),
                         profile: profile.map(Into::into),
                         targets,
                         overwrite: None,
                     },
-                ))
+                )))
                 .await
                 .unwrap();
-            service
-                .request(BuildRequest::build_session(session()))
-                .await
-                .unwrap();
+            service.run_build(session()).await.unwrap();
             for path in expected {
                 assert!(exists(path).await, "{path}");
             }
         }
         let error = service
-            .request(BuildRequest::set_profile(
+            .handle(Request::Build(BuildRequest::SetProfile(
                 salp_protocol::BuildSessionProfileRequest {
                     session_id: id.clone(),
                     profile: Some("missing".into()),
                     targets: None,
                     overwrite: None,
                 },
-            ))
+            )))
             .await
             .unwrap_err();
         assert!(
@@ -1701,38 +1768,33 @@ mod tests {
             ("BP/manifest.json", r#"{"header":{"name":"ours"}}"#),
             ("target/packs/BP/manifest.json", "someone else's"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(
-                salp_protocol::BuildSessionOpenRequest {
-                    path: "/project".into(),
-                    config_path: None,
-                    options: BuildOptionsDto::default(),
-                },
-            ))
+        let id = service
+            .open_build(salp_protocol::BuildSessionOpenRequest {
+                path: "/project".into(),
+                config_path: None,
+                options: BuildOptionsDto::default(),
+            })
             .await
             .unwrap();
-        let id = opened.session_id;
         let build = || {
-            service.request(BuildRequest::build_session(
-                salp_protocol::BuildRunRequest {
-                    session_id: id.clone(),
-                    tracked: None,
-                    full: Some(full),
-                },
-            ))
+            service.run_build(salp_protocol::BuildRunRequest {
+                session_id: id.clone(),
+                tracked: None,
+                full: Some(full),
+            })
         };
         let error = build().await.unwrap_err();
         assert_eq!(error.code, salp_protocol::ErrorCode::UnmanagedPack);
         assert_eq!(error.overwrite.as_deref(), Some("behavior@minecraft"));
         service
-            .request(BuildRequest::set_profile(
+            .handle(Request::Build(BuildRequest::SetProfile(
                 salp_protocol::BuildSessionProfileRequest {
                     session_id: id.clone(),
                     profile: None,
                     targets: None,
                     overwrite: error.overwrite.clone().map(|rule| vec![rule]),
                 },
-            ))
+            )))
             .await
             .unwrap();
         build().await.unwrap();
@@ -1745,12 +1807,7 @@ mod tests {
         .await
         .unwrap();
         service
-            .request(BuildRequest::apply_changes(
-                salp_protocol::BuildSessionChangesRequest {
-                    session_id: id.clone(),
-                    changes: vec![SessionChange::Path("BP/manifest.json".into())],
-                },
-            ))
+            .apply_build_changes(&id, vec![SessionChange::Path("BP/manifest.json".into())])
             .await
             .unwrap();
         let error = build().await.unwrap_err();
@@ -1768,21 +1825,18 @@ mod tests {
             ("BP/texture.png", "saved pixels"),
             ("NewBP/readme.txt", "new pack saved text"),
         ]));
-        let opened = service
-            .request(BuildRequest::open_session(
-                salp_protocol::BuildSessionOpenRequest {
-                    path: "/project".into(),
-                    config_path: None,
-                    options: BuildOptionsDto {
-                        mode: Some(salp_protocol::BuildMode::Production),
-                        saved_only: Some(true),
-                        ..Default::default()
-                    },
+        let id = service
+            .open_build(salp_protocol::BuildSessionOpenRequest {
+                path: "/project".into(),
+                config_path: None,
+                options: BuildOptionsDto {
+                    mode: Some(salp_protocol::BuildMode::Production),
+                    saved_only: Some(true),
+                    ..Default::default()
                 },
-            ))
+            })
             .await
             .unwrap();
-        let id = opened.session_id;
         let sources = service
             .state
             .builds
@@ -1801,62 +1855,63 @@ mod tests {
             )]),
         );
         let delta = service
-            .request(BuildRequest::apply_changes(
-                salp_protocol::BuildSessionChangesRequest {
-                    session_id: id.clone(),
-                    changes: vec![
-                        SessionChange::Entry {
-                            path: "BP/readme.txt".into(),
-                            kind: Some(ChangeKind::Overlay),
-                            source: Some("unsaved text".into()),
-                            bytes: None,
-                        },
-                        SessionChange::Entry {
-                            path: "BP/texture.png".into(),
-                            kind: Some(ChangeKind::BinaryOverlay),
-                            source: None,
-                            bytes: Some(vec![7, 8]),
-                        },
-                        SessionChange::Entry {
-                            path: "config.json".into(),
-                            kind: Some(ChangeKind::Overlay),
-                            source: Some("invalid unsaved config".into()),
-                            bytes: None,
-                        },
-                    ],
-                },
-            ))
+            .apply_build_changes(
+                &id,
+                vec![
+                    SessionChange::Entry {
+                        path: "BP/readme.txt".into(),
+                        kind: Some(ChangeKind::Overlay),
+                        source: Some("unsaved text".into()),
+                        bytes: None,
+                    },
+                    SessionChange::Entry {
+                        path: "BP/texture.png".into(),
+                        kind: Some(ChangeKind::BinaryOverlay),
+                        source: None,
+                        bytes: Some(vec![7, 8]),
+                    },
+                    SessionChange::Entry {
+                        path: "config.json".into(),
+                        kind: Some(ChangeKind::Overlay),
+                        source: Some("invalid unsaved config".into()),
+                        bytes: None,
+                    },
+                ],
+            )
             .await
             .unwrap();
         assert!(delta.changed.is_empty());
         assert_eq!(delta.revision, 0);
-        let (_, permit) = service
-            .request(BuildRequest::prepare_session(id.clone().into()))
+        let Response::Build(BuildResponse::Prepared { permit, .. }) = service
+            .handle(Request::Build(BuildRequest::PrepareSession(
+                id.clone().into(),
+            )))
             .await
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("expected prepared build")
+        };
         let initial_revision = permit.revision;
         // Draft changes while prepared leave the saved-source permit valid.
         service
-            .request(BuildRequest::apply_changes(
-                salp_protocol::BuildSessionChangesRequest {
-                    session_id: id.clone(),
-                    changes: vec![SessionChange::Entry {
-                        path: "BP/readme.txt".into(),
-                        kind: Some(ChangeKind::Overlay),
-                        source: Some("another draft".into()),
-                        bytes: None,
-                    }],
-                },
-            ))
+            .apply_build_changes(
+                &id,
+                vec![SessionChange::Entry {
+                    path: "BP/readme.txt".into(),
+                    kind: Some(ChangeKind::Overlay),
+                    source: Some("another draft".into()),
+                    bytes: None,
+                }],
+            )
             .await
             .unwrap();
         service
-            .request(BuildRequest::commit_session(
+            .handle(Request::Build(BuildRequest::CommitSession(
                 salp_protocol::BuildCommitRequest {
                     session_id: id.clone(),
                     permit,
                 },
-            ))
+            )))
             .await
             .unwrap();
         let fs = service.host().admit_project("/project").unwrap().source_fs;
@@ -1880,10 +1935,7 @@ mod tests {
         );
 
         fs.write(camino::Utf8Path::new("config.json"), br#"{"name":"Demo","packs":{"behavior":"NewBP"},"salp":{"profiles":{"release":{"target":"custom"}}}}"#).await.unwrap();
-        let reconfigured = service
-            .request(BuildRequest::build_session(id.clone().into()))
-            .await
-            .unwrap();
+        let reconfigured = service.run_build(id.clone().into()).await.unwrap();
         assert!(reconfigured.input_revision > initial_revision);
         assert_eq!(
             fs.read_to_string(camino::Utf8Path::new("custom/NewBP/readme.txt"))
@@ -1896,22 +1948,14 @@ mod tests {
         fs.write(camino::Utf8Path::new("NewBP/readme.txt"), b"later save")
             .await
             .unwrap();
-        service
-            .request(BuildRequest::build_session(id.clone().into()))
-            .await
-            .unwrap();
+        service.run_build(id.clone().into()).await.unwrap();
         assert_eq!(
             fs.read_to_string(camino::Utf8Path::new("custom/NewBP/readme.txt"))
                 .await
                 .unwrap(),
             "later save"
         );
-        service
-            .request(BuildRequest::dispose_session(
-                salp_protocol::BuildSessionRequest { session_id: id },
-            ))
-            .await
-            .unwrap();
+        service.dispose_build(&id).await.unwrap();
         assert_eq!(
             sources
                 .snapshot(Some("language-test"))
@@ -1969,7 +2013,7 @@ mod tests {
             .iter()
             .find(|output| output.path == "BP/entities/child.json")
             .expect("the transformed file is an effective output");
-        assert!(child.text.contains("demo:base"), "{}", child.text);
+        assert!(child.text.contains("demo:base"), "{}", child.text.as_ref());
         assert!(child.text.contains("minecraft:health"));
         assert!(child
             .authored

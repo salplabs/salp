@@ -12,9 +12,11 @@
 //! recorded [`JsonIssue`]s whether a document is acceptable to them.
 
 pub mod buffer;
+mod change;
 mod edited;
 mod js;
 mod parse;
+mod path;
 mod projection;
 mod reparse;
 mod serde_impl;
@@ -24,14 +26,16 @@ pub use salp_syntax::decode_string_literal;
 mod view;
 mod write;
 
+pub use change::{ChangedValue, DocumentChange, Within};
 pub use edited::{write_quoted, DocRef, EditSource, EditedValue, Member, Members, PatchedObject};
+pub use path::{JsonPath, JsonPathPart, ValueWalk};
 pub use projection::{DocumentBuilder, ProjectionError};
-pub use reparse::{Reparsed, TextChange};
+pub use salp_syntax::{TextChange, TextChanges};
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use salp_syntax::{Idx, Issue, IssueKind, Severity, Span, Trivia};
 
@@ -40,6 +44,7 @@ pub use serde_impl::{from_node, from_str, JsonDeError, JsonReadError};
 /// The tokens of `source` that start before `limit`, lexed as a parse with
 /// tokens records them.
 pub use parse::for_each_token;
+pub(crate) use parse::lex_revision;
 
 pub(crate) fn lex_tokens(source: &str, limit: usize) -> Vec<crate::source::JsonSourceToken> {
     parse::Parser::lex_tokens(source, limit)
@@ -280,26 +285,86 @@ pub type JsonIssue = Issue<JsonIssueKind>;
 
 /// A parsed JSONC document. Owns its source, so it can be retained behind an
 /// `Arc` in snapshots and query caches without borrowing.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct JsonDocument {
-    source: Arc<str>,
+    source: salp_revision::Revision,
     /// Values came from a language parser; spans address authored source,
     /// while scalar spellings live in the decoded-text pool.
     projected: bool,
+    arena: Arc<Arena>,
+    /// Comments and issues have public absolute spans, so an edit that moves
+    /// them replaces this small part and still shares the arena. `None` when
+    /// the document has neither.
+    notes: Option<Arc<Notes>>,
+    shift: salp_syntax::SuffixShift,
+}
+
+impl Node {
+    /// [`Self::shifted`] without a branch, for loops over many names.
+    #[inline]
+    fn shifted_key(mut self, shift: salp_syntax::SuffixShift) -> Self {
+        self.start = shift.offset(self.start);
+        self.end = shift.offset(self.end);
+        self
+    }
+
+    #[inline]
+    fn shifted(mut self, shift: salp_syntax::SuffixShift) -> Self {
+        if !shift.is_identity() {
+            self.start = shift.offset(self.start);
+            self.end = shift.offset(self.end);
+        }
+        self
+    }
+}
+
+impl PartialEq for JsonDocument {
+    fn eq(&self, other: &Self) -> bool {
+        if self.projected != other.projected
+            || self.source != other.source
+            || self.notes != other.notes
+        {
+            return false;
+        }
+        if self.shift == other.shift {
+            return self.arena == other.arena;
+        }
+        self.records().eq(other.records()) && self.escaped_strings() == other.escaped_strings()
+    }
+}
+
+/// Syntax is independent of the source allocation. A run of typing in
+/// a plain string or name shares all three buffers. Read spans through
+/// `raw` or `records` so they include the document's current suffix shift.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Arena {
     nodes: Vec<Node>,
     /// Decoded text of escaped strings, addressed by `escapes`.
     strings: String,
     escapes: Vec<Span>,
+}
+
+/// What a parse found beside the values, with spans in the current source.
+#[derive(Default, PartialEq, Eq)]
+struct Notes {
     trivia: Trivia,
     issues: Vec<JsonIssue>,
+}
+
+impl Notes {
+    /// Clean documents without comments, the usual case, allocate nothing.
+    fn shared(trivia: Trivia, issues: Vec<JsonIssue>) -> Option<Arc<Self>> {
+        (!trivia.comments().is_empty() || !issues.is_empty())
+            .then(|| Arc::new(Self { trivia, issues }))
+    }
 }
 
 impl std::fmt::Debug for JsonDocument {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JsonDocument")
             .field("len", &self.source.len())
-            .field("nodes", &self.nodes.len())
-            .field("issues", &self.issues)
+            .field("nodes", &self.arena.nodes.len())
+            .field("issues", &self.issues())
             .finish_non_exhaustive()
     }
 }
@@ -308,8 +373,22 @@ impl JsonDocument {
     pub fn is_projected(&self) -> bool {
         self.projected
     }
-    pub fn parse(source: impl Into<Arc<str>>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         parse::Parser::parse(source.into(), None)
+    }
+
+    /// Whole texts parsed by this process, for tests that a text is parsed
+    /// once. Counted in debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn parses() -> usize {
+        parse::PARSES.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Leave what the parse found in the text, for whoever holds it.
+    fn noted(self) -> Self {
+        self.source.set_json_syntax(self.is_strict());
+        self
     }
 
     /// The kind of `text` when it is exactly one valid scalar literal
@@ -322,7 +401,7 @@ impl JsonDocument {
     /// Parse Bedrock-strict JSON (comments allowed), or the first syntax
     /// error as a diagnostic naming `path`.
     pub fn parse_strict(
-        source: impl Into<Arc<str>>,
+        source: impl Into<salp_revision::Revision>,
         path: Option<&str>,
     ) -> Result<Self, crate::JsonParseError> {
         let document = Self::parse(source);
@@ -334,7 +413,7 @@ impl JsonDocument {
 
     /// Parse tolerant JSONC: strict, except trailing commas pass.
     pub fn parse_tolerant(
-        source: impl Into<Arc<str>>,
+        source: impl Into<salp_revision::Revision>,
         path: Option<&str>,
     ) -> Result<Self, crate::JsonParseError> {
         let document = Self::parse(source);
@@ -347,7 +426,7 @@ impl JsonDocument {
 
     /// Parse while also recording the editor token stream, including comments.
     pub fn parse_with_tokens(
-        source: impl Into<Arc<str>>,
+        source: impl Into<salp_revision::Revision>,
     ) -> (Self, Vec<crate::source::JsonSourceToken>) {
         let mut tokens = Vec::new();
         let document = parse::Parser::parse(source.into(), Some(&mut tokens));
@@ -359,47 +438,56 @@ impl JsonDocument {
         &self.source
     }
 
-    #[inline]
-    pub fn shared_source(&self) -> &Arc<str> {
+    pub fn revision(&self) -> &salp_revision::Revision {
         &self.source
     }
 
     /// The top-level value, absent only for an empty or comment-only source.
     #[inline]
     pub fn root(&self) -> Option<JsonNode<'_>> {
-        (!self.nodes.is_empty()).then(|| JsonNode::new(self, NodeId::ROOT))
+        (!self.arena.nodes.is_empty()).then(|| JsonNode::new(self, NodeId::ROOT))
     }
 
     #[inline]
     pub fn node(&self, id: NodeId) -> JsonNode<'_> {
-        assert!(id.index() < self.nodes.len(), "node {id:?} out of bounds");
+        assert!(
+            id.index() < self.arena.nodes.len(),
+            "node {id:?} out of bounds"
+        );
         JsonNode::new(self, id)
     }
 
     /// Every node in source order: a member's name is followed by its
     /// value, a container by its contents.
     pub fn nodes(&self) -> impl Iterator<Item = JsonNode<'_>> + '_ {
-        (0..self.nodes.len() as u32).map(move |id| JsonNode::new(self, NodeId(id)))
+        (0..self.arena.nodes.len() as u32).map(move |id| JsonNode::new(self, NodeId(id)))
     }
 
     #[inline]
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.arena.nodes.len()
     }
 
     #[inline]
     pub fn trivia(&self) -> &Trivia {
-        &self.trivia
+        static NONE: LazyLock<Trivia> = LazyLock::new(Trivia::default);
+        match &self.notes {
+            Some(notes) => &notes.trivia,
+            None => &NONE,
+        }
     }
 
     #[inline]
     pub fn issues(&self) -> &[JsonIssue] {
-        &self.issues
+        match &self.notes {
+            Some(notes) => &notes.issues,
+            None => &[],
+        }
     }
 
     /// Bedrock-strict JSON: no recovered syntax problem at all.
     pub fn is_strict(&self) -> bool {
-        self.issues
+        self.issues()
             .iter()
             .all(|issue| issue.kind == JsonIssueKind::DuplicateKey)
     }
@@ -407,7 +495,7 @@ impl JsonDocument {
     /// Tolerant JSONC: strict except for trailing commas. Project
     /// indexing accepts these, while validation reports them.
     pub fn is_tolerant(&self) -> bool {
-        self.issues.iter().all(|issue| {
+        self.issues().iter().all(|issue| {
             matches!(
                 issue.kind,
                 JsonIssueKind::DuplicateKey | JsonIssueKind::TrailingComma
@@ -417,7 +505,7 @@ impl JsonDocument {
 
     /// The first issue that makes the document non-strict.
     pub fn first_error(&self) -> Option<&JsonIssue> {
-        self.issues
+        self.issues()
             .iter()
             .find(|issue| issue.kind != JsonIssueKind::DuplicateKey)
     }
@@ -425,57 +513,89 @@ impl JsonDocument {
     /// Every visible object key in the document, in source order, including
     /// repeats across objects. Validators prune schemas to these names.
     pub fn keys(&self) -> impl Iterator<Item = &str> + '_ {
-        self.nodes
+        let arena = &self.arena;
+        let text = move |node: &Node| self.text_of(node.shifted_key(self.shift));
+        // A flat object has a visible key at every other record.
+        let nodes = &arena.nodes[..];
+        let (pairs, general) = match nodes.split_first() {
+            Some((root, rest))
+                if root.kind() == JsonKind::Object && root.count() as usize * 2 == rest.len() =>
+            {
+                (rest, &[][..])
+            }
+            _ => (&[][..], nodes),
+        };
+        pairs
+            .as_chunks::<2>()
+            .0
             .iter()
-            .filter(|node| node.kind() == JsonKind::Key && !node.has(SHADOWED))
-            .map(|&node| self.text_of(node))
+            .map(move |pair| text(&pair[0]))
+            .chain(
+                general
+                    .iter()
+                    .filter(|node| node.kind() == JsonKind::Key && !node.has(SHADOWED))
+                    .map(text),
+            )
     }
 
     /// The node records as little-endian bytes, four `u32`s per node, for
     /// zero-copy transfer to a JavaScript reader. On little-endian targets
-    /// (every target Salp ships) this borrows the buffer directly.
+    /// (every target Salp ships) this borrows unshifted buffers directly.
     pub fn node_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         #[cfg(target_endian = "little")]
-        {
+        if self.shift.is_identity() {
             // SAFETY: `Node` is `repr(C)` with four `u32` fields and no
             // padding; any byte pattern is a valid `u8`.
-            std::borrow::Cow::Borrowed(unsafe {
+            return std::borrow::Cow::Borrowed(unsafe {
                 std::slice::from_raw_parts(
-                    self.nodes.as_ptr().cast::<u8>(),
-                    std::mem::size_of_val(self.nodes.as_slice()),
+                    self.arena.nodes.as_ptr().cast::<u8>(),
+                    std::mem::size_of_val(self.arena.nodes.as_slice()),
                 )
-            })
+            });
         }
-        #[cfg(not(target_endian = "little"))]
-        {
-            std::borrow::Cow::Owned(
-                self.nodes
-                    .iter()
-                    .flat_map(|node| {
-                        [node.start, node.end, node.data, node.info]
-                            .into_iter()
-                            .flat_map(u32::to_le_bytes)
-                    })
-                    .collect(),
-            )
-        }
+        std::borrow::Cow::Owned(
+            self.records()
+                .flat_map(|node| {
+                    [node.start, node.end, node.data, node.info]
+                        .into_iter()
+                        .flat_map(u32::to_le_bytes)
+                })
+                .collect(),
+        )
     }
 
     /// Decoded text of escaped strings and their spans in it; an escaped
     /// string node's `data` field indexes the span list.
     pub fn escaped_strings(&self) -> (&str, &[Span]) {
-        (&self.strings, &self.escapes)
+        (&self.arena.strings, &self.arena.escapes)
     }
 
     #[inline]
     pub(crate) fn raw(&self, id: NodeId) -> Node {
-        self.nodes[id.index()]
+        self.arena.nodes[id.index()].shifted(self.shift)
+    }
+
+    fn records(&self) -> impl Iterator<Item = Node> + '_ {
+        self.arena
+            .nodes
+            .iter()
+            .map(|&node| node.shifted(self.shift))
+    }
+
+    /// Whether every child of container `id` takes a fixed number of nodes:
+    /// one in an array, two in an object. Then none has descendants and, in
+    /// an object, none lacks a value.
+    #[inline]
+    pub(crate) fn is_flat(&self, id: u32) -> bool {
+        let node = self.arena.nodes[id as usize];
+        let width = 1 + u32::from(node.kind() == JsonKind::Object);
+        node.is_container() && node.data - id - 1 == node.count() * width
     }
 
     /// Index just past `id`'s subtree.
     #[inline]
     pub(crate) fn subtree_end(&self, id: u32) -> u32 {
-        let node = self.nodes[id as usize];
+        let node = self.arena.nodes[id as usize];
         if node.is_container() {
             node.data
         } else {
@@ -483,18 +603,37 @@ impl JsonDocument {
         }
     }
 
+    fn matches_text(&self, node: Node, text: &str) -> bool {
+        if node.has(ESCAPED) {
+            return self.text_of(node) == text;
+        }
+        let range = string_range(node);
+        range.len() == text.len() && self.source.matches_at(range.start, text)
+    }
+
     /// Decoded text of a string or key node.
     #[inline]
     pub(crate) fn text_of(&self, node: Node) -> &str {
-        node_text(&self.source, &self.strings, &self.escapes, node)
+        if let Some(source) = self.source.contiguous() {
+            return node_text(source, &self.arena.strings, &self.arena.escapes, node);
+        }
+        if node.has(ESCAPED) {
+            self.arena.escapes[node.data as usize].text(&self.arena.strings)
+        } else {
+            self.source.slice(string_range(node))
+        }
     }
 }
 
 /// Whether string or key nodes `a` of `left` and `b` of `right` read alike.
 #[inline(always)]
 pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: Node) -> bool {
-    if a.has(ESCAPED | INCOMPLETE) || b.has(ESCAPED | INCOMPLETE) {
-        return left.text_of(a) == right.text_of(b);
+    if a.has(ESCAPED | INCOMPLETE)
+        || b.has(ESCAPED | INCOMPLETE)
+        || left.source.contiguous().is_none()
+        || right.source.contiguous().is_none()
+    {
+        return compare_decoded(left, a, right, b);
     }
     let len = a.end - a.start;
     len == b.end - b.start
@@ -505,6 +644,21 @@ pub(crate) fn same_text(left: &JsonDocument, a: Node, right: &JsonDocument, b: N
             b.start as usize,
             len as usize,
         )
+}
+
+// Keep the split and escaped cases out of each inlined comparison. Borrow
+// whichever side already has a contiguous string, even across a piece boundary.
+#[inline(never)]
+fn compare_decoded(left: &JsonDocument, a: Node, right: &JsonDocument, b: Node) -> bool {
+    if a.has(ESCAPED) || left.source.contiguous().is_some() {
+        return right.matches_text(b, left.text_of(a));
+    }
+    if b.has(ESCAPED) || right.source.contiguous().is_some() {
+        return left.matches_text(a, right.text_of(b));
+    }
+    left.source
+        .read(string_range(a), |text| right.matches_text(b, text))
+        .expect("parsed string range")
 }
 
 /// Whether `len` bytes of `a` from `i` on and of `b` from `j` on are equal.
@@ -532,6 +686,13 @@ pub(crate) fn same_bytes(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> 
     a[i..i + len] == b[j..j + len]
 }
 
+#[inline]
+fn string_range(node: Node) -> std::ops::Range<usize> {
+    let start = node.start as usize + 1;
+    let end = node.end as usize - usize::from(!node.has(INCOMPLETE));
+    start..end.max(start)
+}
+
 /// Decoded text of a string or key node, readable during parsing too.
 #[inline]
 pub(crate) fn node_text<'a>(
@@ -543,13 +704,7 @@ pub(crate) fn node_text<'a>(
     if node.has(ESCAPED) {
         escapes[node.data as usize].text(strings)
     } else {
-        let start = node.start as usize + 1;
-        let end = if node.has(INCOMPLETE) {
-            node.end as usize
-        } else {
-            node.end as usize - 1
-        };
-        let end = end.max(start);
+        let std::ops::Range { start, end } = string_range(node);
         debug_assert!(source.is_char_boundary(start) && source.is_char_boundary(end));
         // SAFETY: the lexer ends a string beside an ASCII quote, a line break
         // or the end of the source, so both offsets are character boundaries

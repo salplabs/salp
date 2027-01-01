@@ -9,10 +9,14 @@ import {
 } from '@solidjs/signals'
 
 import { resolveFileIcon } from '~/utils/packAppearance'
-import type { FeatureGroupView } from '~/shared/featureGroups'
+import { memberGroupCounts, type FeatureGroupView } from '~/shared/featureGroups'
 import { baseName } from '~/utils/fileTree'
-import { viewRepresentsPath, viewMatchesEditor } from './featureViewMembership'
-import { sameDocumentPath } from './documentIdentity'
+import {
+  representedViewPaths,
+  viewRepresentsPath,
+  viewMatchesEditor
+} from './featureViewMembership'
+import { normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { FeatureTabProjectKey } from './featureTabProject'
 import { tabGroupMemberPath, TabGroupsKey } from './tabGroups'
 import type { IdeTab } from './ideTabs'
@@ -53,7 +57,11 @@ export function useFeatureTabNavigation(options: {
       .read()
       .groups.find(group => group.tabIds.includes(id))
   const readGroupKey = (id: string) =>
-    readGroupForTab(id)?.featureKey ?? new Map(state?.().read().contexts ?? []).get(id)?.key ?? null
+    readGroupForTab(id)?.featureKey ??
+    state?.()
+      .read()
+      .contexts?.find(context => context.id === id)?.key ??
+    null
   const openTabId = createMemo(() => readPopup().tabId)
   const choosingGroup = createMemo(() => readPopup().choosingGroup)
   const browsingFeatures = createMemo(() => readPopup().browsingFeatures)
@@ -71,16 +79,14 @@ export function useFeatureTabNavigation(options: {
   const commandTab = () => currentTabs().find(item => item.id === popup.tabId) ?? null
   const commandCandidates = () => {
     const active = commandTab()
-    return popup.browsingFeatures && active && available(active)
-      ? features().filter(feature => feature.paths.some(path => represents(active, path)))
-      : []
+    return popup.browsingFeatures && active && available(active) ? featuresOf(active) : []
   }
   const commandSelected = () => {
     const active = commandTab()
     if (!popup.browsingFeatures || !active) return undefined
     const candidates = commandCandidates()
     return (
-      features().find(feature => feature.key === popup.featureKey) ??
+      featuresByKey().get(popup.featureKey ?? '') ??
       anchored(active) ??
       (candidates.length === 1 ? candidates[0] : undefined)
     )
@@ -88,6 +94,20 @@ export function useFeatureTabNavigation(options: {
   const path = (item: IdeTab) => tabGroupMemberPath(item)
   const represents = (item: IdeTab, memberPath: string) =>
     viewRepresentsPath(item, memberPath, project?.representedPaths)
+  /** Every path that a view stands for, in the form that `sameDocumentPath` compares. */
+  const pathsOf = (item: IdeTab) =>
+    new Set(representedViewPaths(item, project?.representedPaths).map(normalizeDocumentPath))
+  /** The views that stand for each path, in the order of `items`. */
+  const viewsByPath = (items: readonly IdeTab[]) => {
+    const views = new Map<string, IdeTab[]>()
+    for (const item of items)
+      for (const path of pathsOf(item)) {
+        const list = views.get(path)
+        if (list) list.push(item)
+        else views.set(path, [item])
+      }
+    return views
+  }
   const matchesView = (item: IdeTab, id: string, memberPath: string) =>
     item.id === id && (path(item) === memberPath || represents(item, memberPath))
   const sameTab = (left: IdeTab | null, right: IdeTab | null) => !!left && !!right && left === right
@@ -95,22 +115,31 @@ export function useFeatureTabNavigation(options: {
   const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
   const features = createMemo(() => project?.groups[0]() ?? [])
+  const featuresByKey = createMemo(() => new Map(features().map(feature => [feature.key, feature])))
+  const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {
+    const found = new Set<FeatureGroupView>()
+    for (const path of pathsOf(item))
+      for (const feature of project?.featuresAt(path) ?? []) found.add(feature)
+    return found.size > 1 ? features().filter(feature => found.has(feature)) : [...found]
+  }
   const candidates = createMemo(() =>
-    browsingFeatures() && tab() && available(tab()!)
-      ? features().filter(feature => feature.paths.some(path => represents(tab()!, path)))
-      : []
+    browsingFeatures() && tab() && available(tab()!) ? featuresOf(tab()!) : []
   )
-  const anchored = (item: IdeTab): FeatureGroupView | undefined =>
-    available(item)
-      ? features().find(feature => feature.key === state?.().groupKey(item.id))
-      : undefined
-  const selected = createMemo(() =>
-    browsingFeatures() && tab()
-      ? (features().find(feature => feature.key === openingFeatureKey()) ??
-        features().find(feature => feature.key === readGroupKey(tab()!.id)) ??
-        (candidates().length === 1 ? candidates()[0] : undefined))
-      : undefined
-  )
+  const anchored = (item: IdeTab): FeatureGroupView | undefined => {
+    const key = available(item) ? state?.().groupKey(item.id) : null
+    return featuresByKey().get(key ?? '')
+  }
+  const selected = createMemo(() => {
+    const active = browsingFeatures() && tab()
+    if (!active) return undefined
+    const opening = openingFeatureKey()
+    const anchor = readGroupKey(active.id)
+    return (
+      featuresByKey().get(opening ?? '') ??
+      featuresByKey().get(anchor ?? '') ??
+      (candidates().length === 1 ? candidates()[0] : undefined)
+    )
+  })
   const selectedGroupId = createMemo(() =>
     choosingGroup() && candidates().length > 1 ? null : (selected()?.key ?? null)
   )
@@ -120,11 +149,11 @@ export function useFeatureTabNavigation(options: {
   function appearance(item: IdeTab) {
     if (!available(item)) return undefined
     const memberPath = path(item)
-    const member =
-      anchored(item)?.members.find(entry => sameDocumentPath(entry.path, memberPath)) ??
-      features()
-        .flatMap(feature => feature.members)
-        .find(entry => sameDocumentPath(entry.path, memberPath))
+    const named = (feature: FeatureGroupView | undefined) =>
+      feature?.members.find(entry => sameDocumentPath(entry.path, memberPath))
+    let member = named(anchored(item))
+    for (const feature of project?.featuresAt(normalizeDocumentPath(memberPath)) ?? [])
+      member ??= named(feature)
     if (!member) return undefined
     const resolved = icon(memberPath, member.kind)
     return resolved.fileTypeId ? resolved : undefined
@@ -137,11 +166,13 @@ export function useFeatureTabNavigation(options: {
       .sort((a, b) => Number(local.has(b.id)) - Number(local.has(a.id)))
       .find(item => available(item) && represents(item, memberPath))
   }
-  function editors(memberPath: string): FeatureTabEditorChoice[] {
+  function openedHere(memberPath: string): IdeTab[] {
     const active = tab()
     const record = active && state?.().groupForTab(active.id)
     const ids = new Set(record?.tabIds ?? (active ? [active.id] : []))
-    const local = options.tabs().filter(item => ids.has(item.id) && represents(item, memberPath))
+    return options.tabs().filter(item => ids.has(item.id) && represents(item, memberPath))
+  }
+  function editors(memberPath: string, local = openedHere(memberPath)): FeatureTabEditorChoice[] {
     return (project?.editors?.(memberPath) ?? []).map(editor => ({
       ...editor,
       added: local.some(item => viewMatchesEditor(item, editor))
@@ -174,12 +205,19 @@ export function useFeatureTabNavigation(options: {
     const opened = record?.tabIds.flatMap(
       id => options.tabs().find(item => item.id === id) ?? []
     ) ?? [active]
-    const copies = (memberPath: string) =>
-      opened.filter(item => represents(item, memberPath)).length
+    const openedViews = viewsByPath(opened)
+    const openedAt = (memberPath: string) =>
+      openedViews.get(normalizeDocumentPath(memberPath)) ?? []
+    const local = new Set(opened.map(item => item.id))
+    const allViews = viewsByPath(
+      workspaceTabs()
+        .filter(available)
+        .sort((a, b) => Number(local.has(b.id)) - Number(local.has(a.id)))
+    )
+    const featurePaths = new Set(feature?.paths.map(normalizeDocumentPath))
     const additional = opened.filter(
       item =>
-        !feature?.paths.some(memberPath => sameDocumentPath(memberPath, path(item))) ||
-        copies(path(item)) > 1
+        !featurePaths.has(normalizeDocumentPath(path(item))) || openedAt(path(item)).length > 1
     )
     const openTabs: FeatureTabMenuSection[] = additional.length
       ? [
@@ -204,7 +242,7 @@ export function useFeatureTabNavigation(options: {
                 dirty: dirty(memberPath),
                 current: item.id === currentTab?.id,
                 added: true,
-                editors: editors(memberPath)
+                editors: editors(memberPath, openedAt(memberPath))
               }
             })
           }
@@ -228,21 +266,24 @@ export function useFeatureTabNavigation(options: {
               dirty: dirty(path(active)),
               current: active.id === currentTab?.id,
               added: true,
-              editors: editors(path(active))
+              editors: editors(path(active), openedAt(path(active)))
             }
           ]
         }
       ]
     }
     const result = new Map<string, FeatureTabMenuSection>()
+    const { memberViews } = feature
+    const counts = memberGroupCounts(memberViews)
     for (const member of feature.members) {
       // Distinct open views of one source remain explicit canonical choices under Open Tabs.
-      if (copies(member.path) > 1) continue
-      const view = feature.memberViews.get(member.path)!
+      const views = openedAt(member.path)
+      if (views.length > 1) continue
+      const view = memberViews.get(member.path)!
       const fileIcon = icon(member.path, member.kind)
-      const repeated = (feature.memberGroupCounts.get(view.group) ?? 0) > 1
-      const retained = opened.find(item => represents(item, member.path))
-      const existing = openedView(member.path)
+      const repeated = (counts.get(view.group) ?? 0) > 1
+      const retained = views[0]
+      const existing = allViews.get(normalizeDocumentPath(member.path))?.[0]
       const section = result.get(view.group) ?? {
         id: view.group,
         label: repeated ? view.folderLabel : '',
@@ -270,7 +311,7 @@ export function useFeatureTabNavigation(options: {
           retained.id === currentTab?.id &&
           sameDocumentPath(member.path, currentPath),
         added: !!retained,
-        editors: editors(member.path)
+        editors: editors(member.path, views)
       })
       result.set(view.group, section)
     }
@@ -307,18 +348,12 @@ export function useFeatureTabNavigation(options: {
     switchRequest++
     updatePopup(next => {
       next.switchingTabId = null
-    })
-    updatePopup(next => {
       next.batchAdding = false
     })
     pendingAdditions = Promise.resolve()
     updatePopup(next => {
       next.tabId = null
-    })
-    updatePopup(next => {
       next.featureKey = null
-    })
-    updatePopup(next => {
       next.error = null
     })
   }
@@ -331,22 +366,14 @@ export function useFeatureTabNavigation(options: {
     switchRequest++
     updatePopup(next => {
       next.switchingTabId = null
-    })
-    updatePopup(next => {
       next.batchAdding = false
     })
     pendingAdditions = Promise.resolve()
     const generation = scopeGeneration
     updatePopup(next => {
       next.browsingFeatures = browseFeatures
-    })
-    updatePopup(next => {
       next.featureKey = null
-    })
-    updatePopup(next => {
       next.tabId = item.id
-    })
-    updatePopup(next => {
       next.error = null
     })
     // Explicit feature membership is the saved browsing context. A shared loose
@@ -459,11 +486,7 @@ export function useFeatureTabNavigation(options: {
         : openedView(memberPath, active, true)
     updatePopup(next => {
       next.switchingTabId = active.id
-    })
-    updatePopup(next => {
       next.batchAdding = keepOpen
-    })
-    updatePopup(next => {
       next.error = null
     })
     try {
@@ -492,8 +515,6 @@ export function useFeatureTabNavigation(options: {
       if (request === switchRequest) {
         updatePopup(next => {
           next.switchingTabId = null
-        })
-        updatePopup(next => {
           next.batchAdding = false
         })
       }

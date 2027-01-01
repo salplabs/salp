@@ -11,7 +11,7 @@ import {
   LogViewport,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   foldWork,
   formatElapsed,

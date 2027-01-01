@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Icon, TagsInput } from '@salpland/ui'
+import { Icon, TagsInput } from '@salplabs/ui'
 import type { Search } from '../runtime/panels/search'
 
 const tokens = (value: string) =>

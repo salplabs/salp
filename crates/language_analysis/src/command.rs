@@ -8,6 +8,7 @@
 
 use std::num::NonZeroU32;
 use std::ops::Range;
+#[cfg(test)]
 use std::sync::Arc;
 
 use salp_syntax::{Idx, Issue, IssueKind, Span};
@@ -131,7 +132,7 @@ pub type SyntaxIssue = Issue<CommandIssue>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandAst {
-    source: Arc<str>,
+    source: salp_revision::Revision,
     nodes: NodeArena,
     issues: Vec<SyntaxIssue>,
 }
@@ -358,62 +359,53 @@ impl CommandAst {
     /// the edited line. Lines parse independently, so a change that adds or
     /// removes no line break replaces that line's subtree; later nodes shift
     /// their ids and spans. `None` asks for a full parse.
-    pub fn reparse(&self, source: Arc<str>, change: salp_syntax::TextChange) -> Option<Self> {
-        let (start, old_end, new_end) = (
-            change.start as usize,
-            change.old_end as usize,
-            change.new_end as usize,
-        );
-        let breaks = |text: &str| text.bytes().any(|byte| byte == b'\n' || byte == b'\r');
-        if breaks(self.source.get(start..old_end)?) || breaks(source.get(start..new_end)?) {
+    pub fn reparse(
+        &self,
+        source: impl Into<salp_revision::Revision>,
+        change: salp_syntax::TextChange,
+    ) -> Option<Self> {
+        let source = source.into();
+        if change.start as usize > self.source.len() {
             return None;
         }
-        let line = self.line_at(start);
+        let line = self.line_at(change.start as usize);
         let old = *self.node(line);
-        if start < old.span.start as usize || old_end > old.span.end as usize {
+        if old.span.start != 0 && old.span.start as usize == source.len() {
+            // A final line break starts no new line.
             return None;
         }
-        let line_start = old.span.start as usize;
-        // What the change leaves at the line's end may be part of its break.
-        let raw = source.get(line_start..)?.split_inclusive('\n').next();
-        if raw.is_none() && line_start > 0 {
-            // A line break at the end of the file starts no line.
-            return None;
-        }
-        let line_end = line_start + without_break(raw.unwrap_or_default()).len();
-
-        let first = line.index();
-        let last = old.past as usize;
-        let mut parser = Parser::resume(&source, &self.nodes, first);
-        let issues = self
-            .issues
-            .partition_point(|issue| issue.span.start < old.span.start);
-        parser.issues.extend_from_slice(&self.issues[..issues]);
-        parser.line(line_start..line_end);
-
-        let delta = change.new_end.wrapping_sub(change.old_end);
-        let shift =
-            |span: Span| Span::new(span.start.wrapping_add(delta), span.end.wrapping_add(delta));
-        let node_delta = (parser.node_count() as u32).wrapping_sub(old.past);
-        parser.append(&self.nodes, last, |node| SyntaxNode {
-            span: shift(node.span),
-            parent: node.parent.map(|parent| match parent {
-                NodeId::ROOT => parent,
-                _ => parent.shifted(node_delta),
-            }),
-            past: node.past.wrapping_add(node_delta),
-            kind: node.kind,
-        });
-        // Issues of the edited line lie within its span (an empty one at its
-        // end included); later lines start past its line break.
-        let later = issues
-            + self.issues[issues..].partition_point(|issue| issue.span.start <= old.span.end);
-        parser.issues.extend(
-            self.issues[later..]
-                .iter()
-                .map(|issue| Issue::new(issue.kind, shift(issue.span))),
-        );
-        let (nodes, issues) = parser.finish();
+        let (nodes, issues) =
+            crate::edited_line(&self.source, &source, old.span, change, |text, shift| {
+                let first = line.index();
+                let last = old.past as usize;
+                let mut parser = Parser::resume(text, &self.nodes, first);
+                let issues = self
+                    .issues
+                    .partition_point(|issue| issue.span.start < old.span.start);
+                parser.issues.extend_from_slice(&self.issues[..issues]);
+                parser.replacement_line(old.span.start);
+                let node_delta = (parser.node_count() as u32).wrapping_sub(old.past);
+                parser.append(&self.nodes, last, |node| SyntaxNode {
+                    span: shift.suffix(node.span),
+                    parent: node.parent.map(|parent| match parent {
+                        NodeId::ROOT => parent,
+                        _ => parent.shifted(node_delta),
+                    }),
+                    past: node.past.wrapping_add(node_delta),
+                    kind: node.kind,
+                });
+                // Issues of the edited line lie within its span (an empty one at its
+                // end included); later lines start past its line break.
+                let later = issues
+                    + self.issues[issues..]
+                        .partition_point(|issue| issue.span.start <= old.span.end);
+                parser.issues.extend(
+                    self.issues[later..]
+                        .iter()
+                        .map(|issue| Issue::new(issue.kind, shift.suffix(issue.span))),
+                );
+                parser.finish_at(source.len())
+            })?;
         Some(Self {
             source,
             nodes,
@@ -430,7 +422,7 @@ impl CommandAst {
         id
     }
 
-    pub fn parse(source: impl Into<Arc<str>>) -> Self {
+    pub fn parse(source: impl Into<salp_revision::Revision>) -> Self {
         let source = source.into();
         let mut parser = Parser::new(&source);
         let mut offset = 0;
@@ -452,8 +444,8 @@ impl CommandAst {
     pub fn source(&self) -> &str {
         &self.source
     }
-    pub fn shared_source(&self) -> Arc<str> {
-        Arc::clone(&self.source)
+    pub fn revision(&self) -> &salp_revision::Revision {
+        &self.source
     }
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
@@ -485,7 +477,11 @@ impl CommandAst {
     pub fn children(&self, parent: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.children(parent)
     }
-    pub fn command_tokens(&self, command: Option<NodeId>, base: usize) -> CommandTokens<'_, '_> {
+    pub(crate) fn command_tokens(
+        &self,
+        command: Option<NodeId>,
+        base: usize,
+    ) -> CommandTokens<'_, '_> {
         CommandTokens::new(&self.source, &self.nodes, command, base)
     }
     pub fn child(&self, parent: NodeId, kind: SyntaxKind) -> Option<NodeId> {
@@ -498,19 +494,6 @@ impl CommandAst {
             .flatten()
             .enumerate()
             .map(move |(index, node)| (NodeId::new(root.index() + index), node))
-    }
-    pub fn deepest_at(&self, offset: usize) -> Option<NodeId> {
-        if offset > self.source.len() {
-            return None;
-        }
-        let mut current = self.root();
-        while let Some(child) = self.children(current).find(|id| {
-            let range = self.node(*id).range();
-            range.start <= offset && offset <= range.end
-        }) {
-            current = child;
-        }
-        Some(current)
     }
 }
 
@@ -603,7 +586,6 @@ mod tests {
         let source = "execute positioned 1 2 3 run tellraw @e[name=\"😀\"] {\"rawtext\":[{\"text\":\"x\\\"y\"}]}";
         for end in (0..=source.len()).filter(|&offset| source.is_char_boundary(offset)) {
             let ast = CommandAst::parse(&source[..end]);
-            assert!(ast.deepest_at(end).is_some());
             for (_, node) in ast.nodes() {
                 assert!(node.range().end <= end);
                 assert!(node.range().start <= node.range().end);

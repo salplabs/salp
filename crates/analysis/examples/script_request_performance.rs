@@ -7,7 +7,6 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 
 struct MeasuredAllocator;
@@ -187,24 +186,24 @@ pub(crate) fn main() {
         WorkspaceFileEntry {
             bytes: None,
             path: "tsconfig.json".into(),
-            source: Arc::from(
+            source: salp_revision::Revision::from(
                 r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"resolveJsonModule":true,"skipLibCheck":true,"noEmit":true},"include":["BP/scripts/**/*.ts"]}"#,
             ),
         },
         WorkspaceFileEntry {
             bytes: None,
             path: "BP/scripts/main.ts".into(),
-            source: Arc::from(main),
+            source: salp_revision::Revision::from(main),
         },
         WorkspaceFileEntry {
             bytes: None,
             path: "BP/scripts/helper.ts".into(),
-            source: Arc::from(helper),
+            source: salp_revision::Revision::from(helper),
         },
         WorkspaceFileEntry {
             bytes: None,
             path: "BP/config/player.json".into(),
-            source: Arc::from(r#"{"health":20}"#),
+            source: salp_revision::Revision::from(r#"{"health":20}"#),
         },
     ];
     let sweeps = std::env::args().any(|arg| arg == "--turns");
@@ -214,13 +213,13 @@ pub(crate) fn main() {
         .collect::<String>();
     for index in 0..scripts - 2 {
         files.push(WorkspaceFileEntry { bytes: None, path: format!("BP/scripts/module{index:05}.ts"),
-            source: Arc::from(format!("export function fixture{index}(value: number): number {{ return value + {index}; }}\n{mistakes}")) });
+            source: salp_revision::Revision::from(format!("export function fixture{index}(value: number): number {{ return value + {index}; }}\n{mistakes}")) });
     }
     for index in 0..json_files {
         files.push(WorkspaceFileEntry {
             bytes: None,
             path: format!("BP/entities/entity{index:05}.json"),
-            source: Arc::from(format!(
+            source: salp_revision::Revision::from(format!(
                 r#"{{"fixture":{index},"padding":"{}"}}"#,
                 "x".repeat(padding)
             )),
@@ -344,9 +343,7 @@ pub(crate) fn main() {
                         format!("{main}const bad: string = 42;"),
                         true,
                     );
-                    let job = analysis
-                        .prepare_document_diagnostics(&uri, Arc::new(AtomicBool::new(false)))
-                        .unwrap();
+                    let job = analysis.prepare_document_diagnostics(&uri).unwrap();
                     let result = salp_analysis::run_diagnostics(job);
                     let found = result.findings.unwrap();
                     assert!(found.iter().any(|f| f.code.as_deref() == Some("2322")));

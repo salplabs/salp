@@ -1,8 +1,9 @@
+import { editJsonc, type Jsonc } from '@salplabs/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { NAMED_MATERIALS } from '@salpland/model-viewer/core'
+import { NAMED_MATERIALS } from '@salplabs/model-viewer/core'
 import { ModelMaterial } from './ModelMaterial'
 import type { PartsSelection } from './ModelParts'
 import type { ModelPreviewController } from './useModelRuntime'
@@ -18,15 +19,15 @@ it('edits the material a short name stands for and says how it draws', async () 
     canWriteProject: () => true,
     materialTraits: async (name: string) => NAMED_MATERIALS.traits(name),
     materialNames: async () => ['entity_alphablend', 'entity_alphatest', 'ghost'],
-    editEntity: async (change: (text: string) => string | null) => {
-      setText(change(text())!)
+    editEntity: async (change: (file: Jsonc) => Jsonc | null) => {
+      setText(editJsonc(text(), change)!)
       return null
     }
   }
   render(() => (
     <ModelMaterial
       preview={{ exposed } as unknown as ModelPreviewController}
-      selection={{ setNotice: vi.fn() } as unknown as PartsSelection}
+      selection={{ tell: vi.fn() } as unknown as PartsSelection}
       name="default"
     />
   ))

@@ -2,16 +2,16 @@ import {
   sanitizeToolData,
   type ToolResultData,
   type ToolResultImage
-} from '@salpland/agent-host/toolResults'
+} from '@salplabs/agent-host/toolResults'
 import type { PersistentStorage } from '~/utils/persistentStorage'
 import { readStored, writeStored } from '~/utils/persistentStorage'
-import { AGENT_ACCESS } from '@salpland/agent-host/protocol'
+import { AGENT_ACCESS } from '@salplabs/agent-host/protocol'
 import type {
   AgentAccess,
   AgentEffort,
   AgentProviderId,
   AgentWriting
-} from '@salpland/agent-host/protocol'
+} from '@salplabs/agent-host/protocol'
 import { defaultEffort, defaultModel } from './models'
 
 export type AgentFileSummary = {
@@ -263,8 +263,6 @@ function sanitizeMessage(value: unknown): AgentTranscriptMessage | null {
     role !== 'files'
   )
     return null
-  // Older hosts announced admission as a status row; the live activity indicator already covers it.
-  if (role === 'status' && message.text === 'Starting agent…') return null
   return {
     id: message.id,
     role,

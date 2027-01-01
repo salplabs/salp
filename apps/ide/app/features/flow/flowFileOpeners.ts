@@ -18,6 +18,7 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
       keywords: ['flow', 'entity', 'component', 'event', 'graph']
     },
     supports: ({ fileType }) => fileType === 'entity',
+    readsText: true,
     open: (request, host) =>
       openSourceDocument(
         host,

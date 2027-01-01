@@ -74,6 +74,8 @@ impl PartialEq for JigsawTemplate {
     }
 }
 
+impl Eq for JigsawTemplate {}
+
 impl JigsawTemplate {
     pub fn new(path: &str, bytes: Option<Arc<[u8]>>) -> Self {
         Self {
@@ -165,7 +167,7 @@ pub fn assemble_project_jigsaw_preview(
         .into_iter()
         .map(|file| BedrockProjectFile {
             path: crate::jigsaw::normalize_path(&file.path),
-            source: Arc::from(file.source),
+            source: file.source.into(),
         })
         .collect::<Vec<_>>();
     for structure in &structures {
@@ -173,7 +175,7 @@ pub fn assemble_project_jigsaw_preview(
         if !bedrock_files.iter().any(|file| file.path == path) {
             bedrock_files.push(BedrockProjectFile {
                 path,
-                source: Arc::from(""),
+                source: "".into(),
             });
         }
     }
@@ -196,7 +198,7 @@ pub fn assemble_project_jigsaw_preview(
 
 /// Assemble `source_path` from a pack the project index holds: its jigsaw
 /// view and its templates, in [`JigsawPackIndex::structure_files`] order.
-pub fn assemble_indexed_jigsaw_preview(
+pub(crate) fn assemble_indexed_jigsaw_preview(
     pack: &JigsawPackIndex,
     templates: &[Arc<JigsawTemplate>],
     source_path: &str,

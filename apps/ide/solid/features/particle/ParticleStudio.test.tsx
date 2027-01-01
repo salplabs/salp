@@ -1,5 +1,6 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
-import { OBSERVE, flush } from 'solid-js'
+import { createSignal, OBSERVE, flush } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createParticleEditorActions } from '../../../app/features/particle/particleActions'
@@ -9,16 +10,29 @@ import {
   createPreviewResource
 } from '../../../app/workbench/resources/editorResources'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { opens } from '../studio/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
+const orbits = vi.hoisted(() => [] as import('@salplabs/model-viewer/orbit').ViewportOrbit[])
+vi.mock('@salplabs/model-viewer/orbit', async original => {
+  const { ViewportOrbit } = await original<typeof import('@salplabs/model-viewer/orbit')>()
+  return {
+    ViewportOrbit: class extends ViewportOrbit {
+      constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
+        super(...args)
+        orbits.push(this)
+      }
+    }
+  }
+})
 vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'dispose')
-  return { openParticleViewport: async () => new Renderer() }
+  return { openParticleViewport: vi.fn(async () => new Renderer()) }
 })
 vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
-  const { Vector3 } = await import('@salpland/scene')
+  const { Vector3 } = await import('@salplabs/scene')
   return {
     OrbitControls: class {
       target = new Vector3()
@@ -28,9 +42,9 @@ vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer', async original => {
+vi.mock('@salplabs/particle-renderer', async original => {
   // The traces behind the Timeline run the real simulator; only the stage is faked.
-  const real = await original<typeof import('@salpland/particle-renderer')>()
+  const real = await original<typeof import('@salplabs/particle-renderer')>()
   return {
     ...real,
     ParticleRuntime: class {
@@ -59,6 +73,7 @@ vi.mock('@salpland/particle-renderer', async original => {
       async play() {}
       pause() {}
       setCamera() {}
+      advance() {}
       dispose() {}
     }
   }
@@ -334,6 +349,50 @@ it('keeps the movement control while the keyboard is in it', async () => {
   expect(bar()).toBeNull()
 })
 
+it.each([
+  ['opens with the value of a restored draft', source.replace(':5', ':7'), '7/s'],
+  ['opens a restored draft that is broken', '{"particle_effect": ', 'Unexpected end of JSON input']
+])('%s', async (_, draft, shown) => {
+  const f = await fixture()
+  // While only its text is in use, nobody parses the document.
+  f.resource.useParsed!(false)
+  await f.resource.restoreDraft(draft, source, source)
+  f.resource.useParsed!(true)
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
+  expect(view.container.textContent).toContain(shown)
+})
+
+it('stands still while it waits behind another tab', async () => {
+  const f = await fixture()
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+  const [isShown, show] = createSignal(true)
+  const view = render(() => (
+    <ViewShown value={isShown}>
+      <ParticleEditor model={f.model()} />
+    </ViewShown>
+  ))
+  cleanups.push(view.unmount)
+  /** Whether the stage goes on by itself. At rest it may draw a few frames more. */
+  const plays = () => {
+    for (let round = 0; round < 10; round++)
+      for (const frame of frames.splice(0)) frame(performance.now())
+    return frames.length > 0
+  }
+  await vi.waitFor(() => {
+    flush()
+    expect(plays()).toBe(true)
+  })
+  show(false)
+  flush()
+  expect(plays()).toBe(false)
+  show(true)
+  flush()
+  expect(plays()).toBe(true)
+})
+
 it('plays from the stage while the Timeline is closed', async () => {
   const { f, view } = await mounted()
   const { panels } = f.adapter.handle() as unknown as {
@@ -456,7 +515,7 @@ it('lists what fires the effect, leads back to Model Studio and duplicates a sha
   expect(view.getByText(/^2 entities use this effect/)).toBeTruthy()
   expect(view.getByText('No clip or controller fires it.')).toBeTruthy()
   const user = view.getByRole('button', { name: 'demo:imp' })
-  fireEvent.pointerOver(user, { pointerType: 'mouse' })
+  fireEvent.pointerOver(user, { pointerType: 'mouse', clientX: 8 })
   const hint = await within(document.body).findByRole('tooltip')
   expect(hint.textContent).toBe('RP/entity/imp.json')
   fireEvent.click(user)
@@ -676,4 +735,84 @@ it('opens unattached, or on the entity another studio opened it from', async () 
   fireEvent.click(view.getByRole('button', { name: /^Scenario/ }))
   flush()
   expect(view.getByText('demo:imp')).toBeTruthy()
+})
+
+it('keeps the camera when its tab comes back', async () => {
+  const f = await fixture()
+  const open = async () => {
+    orbits.length = 0
+    const view = render(() => <ParticleEditor model={f.model()} />)
+    cleanups.push(view.unmount)
+    await vi.waitFor(() => {
+      flush()
+      expect(view.getByRole('region', { name: 'Recipe' })).toBeTruthy()
+      expect(orbits).toHaveLength(1)
+    })
+    // The effect is traced and framed a little later.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await settle(f)
+    return { view, orbit: orbits[0]! }
+  }
+  const camera = ({ object, target }: (typeof orbits)[number]) => [
+    ...object.position.toArray(),
+    ...target.toArray()
+  ]
+  const first = await open()
+  const framed = camera(first.orbit)
+  first.orbit.object.position.set(300, 200, 100)
+  first.orbit.target.set(7, 8, 9)
+  first.orbit.update()
+  const left = camera(first.orbit)
+  expect(left).not.toEqual(framed)
+  first.view.unmount()
+
+  const second = await open()
+  camera(second.orbit).forEach((value, index) => expect(value).toBeCloseTo(left[index]!, 5))
+  second.view.unmount()
+
+  // The entity it was framed with is gone meanwhile.
+  const viewState = f.session[0]()!.viewState as {
+    framed: { shown: string | null; entity: string | null }
+    previewSettings: { entity: unknown }
+  }
+  const entity = { path: 'RP/entity/gone.json', identifier: 'demo:gone', locator: null }
+  viewState.framed = { ...viewState.framed, shown: entity.path, entity: entity.path }
+  viewState.previewSettings = { ...viewState.previewSettings, entity }
+  const third = await open()
+  camera(third.orbit).forEach((value, index) => expect(value).toBeCloseTo(left[index]!, 5))
+  // It no longer waits for that entity, so the next one is framed.
+  third.view.unmount()
+  expect(viewState.framed).toMatchObject({ shown: null, entity: entity.path })
+})
+
+it.each([
+  ['a file that is not JSON', '{ "particle_effect": ', {}],
+  ['a file without an effect', '[]', {}],
+  ['no project', source, { props: { context: null } }],
+  ['a project that is still indexed', source, { context: { indexReady: () => false } }],
+  [
+    'files that cannot be read',
+    source,
+    {
+      context: {
+        readText: () => Promise.reject(new Error('gone')),
+        requestLightningCacheData: () => Promise.reject(new Error('gone'))
+      }
+    }
+  ]
+])('opens with %s', async (_what, initialSource, extra) => {
+  const f = await fixture(initialSource, extra)
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
+})
+
+it('opens when the stage cannot start', async () => {
+  const { openParticleViewport } =
+    await import('../../../app/features/particle/runtime/particleViewport')
+  vi.mocked(openParticleViewport).mockRejectedValueOnce(new Error('no graphics card'))
+  const f = await fixture()
+  const view = render(() => <ParticleEditor model={f.model()} />)
+  cleanups.push(view.unmount)
+  await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
 })

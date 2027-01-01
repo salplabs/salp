@@ -210,18 +210,13 @@ async fn stateless_language_routes_work_without_indexing_engines() {
         ))
         .await
         .expect("vanilla block models without a project session");
-    let Response::Language(salp_protocol::LanguageResponse::BlockModels {
-        geometries,
-        templates,
-    }) = models
-    else {
+    let Response::Language(salp_protocol::LanguageResponse::BlockModels { models }) = models else {
         panic!("expected block models");
     };
-    let geometries: serde_json::Value = serde_json::from_str(geometries.0.get()).unwrap();
-    let templates: serde_json::Value = serde_json::from_str(templates.0.get()).unwrap();
-    assert!(geometries.get("lantern").is_some());
-    assert!(geometries.get("minecraft:geometry.cross").is_some());
-    assert!(templates.get("anvil").is_some());
+    let models: serde_json::Value = serde_json::from_str(models.0.get()).unwrap();
+    assert!(models.get("lantern").is_some());
+    assert!(models.get("minecraft:geometry.cross").is_some());
+    assert!(models.get("anvil").is_some());
 
     let presentation = service
         .handle(Request::Language(

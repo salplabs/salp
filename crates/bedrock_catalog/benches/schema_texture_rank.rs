@@ -107,7 +107,7 @@ fn schema_texture_rank(c: &mut Criterion) {
     let path = texture_path();
     let instance = texture_instance();
 
-    // Warm production APIs once before Criterion iters (metadata cache + path tables).
+    // Warm production APIs once before Criterion iters (projections + path tables).
     for (prefix, limit) in [
         ("", 512usize),
         ("textures/", 512),

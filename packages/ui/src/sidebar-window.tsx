@@ -40,7 +40,11 @@ export type SidebarWindowProps = Omit<WindowProps, 'children' | 'bodyPadding'> &
 export function SidebarWindow(props: SidebarWindowProps) {
   const [localQuery, setLocalQuery] = createSignal('')
   const [collapsed, setCollapsed] = createSignal(false)
-  const [closed, setClosed] = createSignal<string[]>([])
+  const closedAtStart = () =>
+    props.elements
+      .filter(entry => entry.type === 'category' && entry.open === false)
+      .map(entry => entry.id)
+  const [closed, setClosed] = createSignal(untrack(closedAtStart))
   const controlled = () => !!props.onQueryChange
   const query = () => (controlled() ? (props.query ?? '') : localQuery())
   const setQuery = (value: string) =>
@@ -51,17 +55,11 @@ export function SidebarWindow(props: SidebarWindowProps) {
   let search: HTMLInputElement | undefined
   createEffect(
     () => props.open,
-    open => {
-      if (open) {
+    (open, wasOpen) => {
+      if (open && !wasOpen) {
         setLocalQuery('')
         setCollapsed(false)
-        setClosed(
-          untrack(() =>
-            props.elements
-              .filter(entry => entry.type === 'category' && entry.open === false)
-              .map(entry => entry.id)
-          )
-        )
+        setClosed(untrack(closedAtStart))
       }
     }
   )

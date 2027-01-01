@@ -1,4 +1,4 @@
-import type { FeatureGroup, FeatureGroupMember } from '@salpland/ide-extension-api'
+import type { FeatureGroup, FeatureGroupMember } from '@salplabs/ide-extension-api'
 
 /**
  * Where the files of a feature go: in columns by how many steps they are from the file that was

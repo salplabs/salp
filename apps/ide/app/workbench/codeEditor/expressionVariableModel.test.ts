@@ -1,4 +1,4 @@
-import { Text } from '@salpland/pegea'
+import { Text } from '@salplabs/pegea'
 import { expect, it } from 'vitest'
 import { variablesAt } from './expressionVariableModel'
 

@@ -1,11 +1,13 @@
-import { createMemo, createSignal, untrack } from '@solidjs/signals'
-import { extractPalette, flipbookIntervalMs } from '@salpland/editor-texture'
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
+import { extractPalette, flipbookIntervalMs } from '@salplabs/editor-texture'
 import {
   DEFAULT_TOOL_SETTINGS,
+  changeBounds,
   getCel,
   packHex,
   packRgba,
   Selection,
+  SpriteViews,
   ToolSession,
   type PackedColor,
   type Sprite,
@@ -18,10 +20,10 @@ import {
   type ToolHost,
   type ToolId,
   type ToolSettings
-} from '@salpland/editor-texture/sprite'
-import type { PixelRect, TgaViewMode } from '@salpland/editor-texture'
+} from '@salplabs/editor-texture/sprite'
+import type { PixelRect, TgaViewMode } from '@salplabs/editor-texture'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { FlipbookEntry } from '@salpland/editor-texture/flipbook-file'
+import type { FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
 import { createStudioDocument } from './studioDocument'
 import { createStudioBiomeTint } from './studioBiomeTint'
@@ -42,6 +44,8 @@ type TextureStudioOptions = {
   /** The colorable TGA layer this tab showed last. */
   tgaView?: TgaViewMode
   previewUpdated(objectUrl: string): void
+  /** Whether the studio shows. Behind another tab its frames stand still. */
+  isShown: Accessor<boolean>
 }
 
 /** Studio shortcuts, Aseprite-compatible where Aseprite has one. */
@@ -57,19 +61,6 @@ export const STUDIO_TOOL_KEYS: Readonly<Record<string, ToolId>> = {
   q: 'lasso',
   w: 'wand',
   v: 'move'
-}
-
-/** Old Texture Studio tool names, still used by IDE commands and agents. */
-const LEGACY_TOOLS: Readonly<Record<string, ToolId>> = {
-  brush: 'pencil',
-  bucket: 'bucket',
-  pipette: 'pick',
-  eraser: 'eraser',
-  select: 'marquee',
-  wand: 'wand',
-  line: 'line',
-  rectangle: 'rectangle',
-  ellipse: 'ellipse'
 }
 
 /** Tools whose strokes paint with the pressed button's color, so it becomes a recent color. */
@@ -165,19 +156,13 @@ export function createTextureStudio(options: TextureStudioOptions) {
     { dirty: undefined },
     { equals: false }
   )
-  /**
-   * What the renderer has not drawn yet. Requests in one batch merge, so an
-   * overlay-only redraw (a selection change) cannot hide pixels changed just
-   * before it, as a cancelled stroke followed by a deselect would.
-   */
-  let pendingDirty: PixelRect | null | undefined = undefined
+  const views = new SpriteViews()
   function setRedraw(next: StudioRedraw) {
-    pendingDirty = mergeDirty(pendingDirty, next.dirty)
-    setRedrawSignal({ dirty: pendingDirty })
+    views.redraw(next.dirty)
+    setRedrawSignal(next)
   }
   /** A color filter preview is open, for the dialog to close when something else ends it. */
   const [filtering, setFiltering] = createSignal(false)
-  let playTimer: ReturnType<typeof setTimeout> | undefined
 
   const palettes = createStudioPalettes({
     store: () => options.context()?.paletteStore ?? null,
@@ -229,13 +214,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     previewUpdated: options.previewUpdated,
     replaced: next => {
       const image = next.cels.values().next().value?.image
-      const colors = image
-        ? extractPalette(
-            { data: image.toRgba(), width: image.width, height: image.height } as ImageData,
-            64,
-            65_536
-          )
-        : []
+      const colors = image ? extractPalette(image, 64, 65_536) : []
       // A new or near-empty texture starts from a general-purpose ramp palette.
       setTextureColors(
         (colors.length > 1 ? colors : STARTER_PALETTE).flatMap(hex => packHex(hex) ?? [])
@@ -253,7 +232,12 @@ export function createTextureStudio(options: TextureStudioOptions) {
     settle: () => settle()
   })
 
-  function publish(next: Sprite, dirty: PixelRect | null | undefined, live = false) {
+  function publish(
+    next: Sprite,
+    dirty: PixelRect | null | undefined,
+    live = false,
+    change?: SpriteChange
+  ) {
     // Keep the active layer and frame valid after structural changes.
     if (!next.layers.some(layer => layer.id === untrack(layerId)))
       setLayerId(next.layers.at(-1)!.id)
@@ -264,12 +248,15 @@ export function createTextureStudio(options: TextureStudioOptions) {
       setSelection(null)
     // A gesture in progress only redraws its pixels; views of the sprite (layer and
     // frame thumbnails) recomposite once it commits, not on every pointer move.
-    if (!live || next !== untrack(sprite)) setSprite(next)
+    if (!live || next !== untrack(sprite)) {
+      views.publish(next !== untrack(sprite) ? undefined : dirty, change)
+      setSprite(next)
+    }
     setRedraw({ dirty })
   }
 
   function afterChange(change: SpriteChange) {
-    publish(change.sprite, change.structure ? undefined : unionOf(change))
+    publish(change.sprite, changeBounds(change), false, change)
   }
 
   const host: ToolHost = {
@@ -547,24 +534,26 @@ export function createTextureStudio(options: TextureStudioOptions) {
     setRedraw({ dirty: undefined })
   }
 
-  function play(next: boolean) {
-    clearTimeout(playTimer)
-    setPlaying(next)
-    if (!next) return
-    const tick = () => {
-      stepFrame(1)
-      playTimer = setTimeout(
-        tick,
-        flipbookIntervalMs(untrack(studioDocument.flipbook)?.entry.ticks_per_frame)
-      )
+  // Hidden, it waits on its frame and is still playing.
+  createEffect(
+    () => playing() && options.isShown(),
+    runs => {
+      if (!runs) return
+      let timer: ReturnType<typeof setTimeout>
+      const wait = () => {
+        const { ticks_per_frame } = untrack(studioDocument.flipbook)?.entry ?? {}
+        timer = setTimeout(() => {
+          stepFrame(1)
+          wait()
+        }, flipbookIntervalMs(ticks_per_frame))
+      }
+      wait()
+      return () => clearTimeout(timer)
     }
-    playTimer = setTimeout(
-      tick,
-      flipbookIntervalMs(untrack(studioDocument.flipbook)?.entry.ticks_per_frame)
-    )
-  }
+  )
 
-  const layers = createMemo(() => [...(sprite()?.layers ?? [])].reverse())
+  const orderedLayers = createMemo(() => sprite()?.layers)
+  const layers = createMemo(() => [...(orderedLayers() ?? [])].reverse())
   const frames = createMemo(() => sprite()?.frames ?? [])
   const activeLayer = createMemo(
     () => sprite()?.layers.find(layer => layer.id === layerId()) ?? null
@@ -608,12 +597,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     playing,
     sprite,
     redraw,
-    /** Take what must be redrawn since the last take; the renderer calls it as it draws. */
-    takeRedraw(): PixelRect | null | undefined {
-      const dirty = pendingDirty
-      pendingDirty = null
-      return dirty
-    },
+    views,
     layers,
     frames,
     activeLayer,
@@ -632,12 +616,11 @@ export function createTextureStudio(options: TextureStudioOptions) {
     flipbook: studioDocument.flipbook,
     document: studioDocument.document,
     commands: {
-      setTool(next: ToolId | string) {
-        const resolved = (LEGACY_TOOLS[next] ?? next) as ToolId
+      setTool(next: ToolId) {
         // A shortcut pressed mid-drag keeps what the drag drew, as a release would.
         const button = tools.button
         if (button) committed(tools.up(), button)
-        setToolSignal(resolved)
+        setToolSignal(next)
       },
       /** Discard the press in progress (Escape) and redraw what it had painted. */
       cancelGesture() {
@@ -680,12 +663,12 @@ export function createTextureStudio(options: TextureStudioOptions) {
         setLayerId(id)
       },
       selectFrame(id: string) {
-        play(false)
+        setPlaying(false)
         setFrameId(id)
         setRedraw({ dirty: undefined })
       },
       stepFrame,
-      play,
+      play: (next: boolean) => void setPlaying(next),
       edit,
       previewLayer,
       commitLayer,
@@ -814,7 +797,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
     /** Whether a color filter preview is open; undo, redo and outside changes end it. */
     filtering,
     dispose() {
-      clearTimeout(playTimer)
       // A retained document must not keep an open gesture, or the next mount cannot begin one.
       settle()
       recent.dispose()
@@ -826,31 +808,3 @@ export function createTextureStudio(options: TextureStudioOptions) {
 }
 
 export type TextureStudio = ReturnType<typeof createTextureStudio>
-
-/** `undefined` redraws everything, `null` only overlays, a rect those pixels. */
-function mergeDirty(
-  left: PixelRect | null | undefined,
-  right: PixelRect | null | undefined
-): PixelRect | null | undefined {
-  if (left === undefined || right === undefined) return undefined
-  if (!left) return right
-  if (!right) return left
-  return unionRect(left, right)
-}
-
-function unionRect(left: PixelRect, right: PixelRect): PixelRect {
-  const x = Math.min(left.x, right.x)
-  const y = Math.min(left.y, right.y)
-  return {
-    x,
-    y,
-    width: Math.max(left.x + left.width, right.x + right.width) - x,
-    height: Math.max(left.y + left.height, right.y + right.height) - y
-  }
-}
-
-function unionOf(change: SpriteChange): PixelRect | null {
-  let rect: PixelRect | null = null
-  for (const { bounds } of change.pixels) rect = rect ? unionRect(rect, bounds) : { ...bounds }
-  return rect
-}

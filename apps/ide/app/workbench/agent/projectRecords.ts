@@ -40,16 +40,11 @@ export function createProjectRecords(database: string, storeName: string) {
     },
 
     /** Visit every record under a key prefix; `visit` may delete through the cursor. */
-    scan(
-      store: IDBObjectStore,
-      prefix: string,
-      visit: (cursor: IDBCursorWithValue) => void,
-      done?: () => void
-    ) {
+    scan(store: IDBObjectStore, prefix: string, visit: (cursor: IDBCursorWithValue) => void) {
       const request = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
       request.onsuccess = () => {
         const cursor = request.result
-        if (!cursor) return done?.()
+        if (!cursor) return
         visit(cursor)
         cursor.continue()
       }

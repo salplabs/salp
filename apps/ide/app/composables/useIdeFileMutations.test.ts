@@ -1,15 +1,18 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { configuredWorldDirectories, trashProjectPath } from '@salpland/ide-runtime/browser/shell'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
-import { WorkspaceController } from '@salpland/ide-core/workspace'
+import { configuredWorldDirectories } from '@salplabs/ide-runtime/browser/shell'
+import { trashProjectPath } from '@salplabs/ide-runtime/browser/trash'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { useIdeFileMutations } from './useIdeFileMutations'
 import type { useIdeDocuments } from './useIdeDocuments'
 
-vi.mock('@salpland/ide-runtime/browser/shell', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/shell')>()),
-  configuredWorldDirectories: vi.fn(async () => ['worlds']),
+vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/shell')>()),
+  configuredWorldDirectories: vi.fn(async () => ['worlds'])
+}))
+vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
   trashProjectPath: vi.fn(async (fs: { remove(path: string): Promise<void> }, path: string) =>
     fs.remove(path)
   )
@@ -46,13 +49,15 @@ function fixture() {
   } as unknown as ReturnType<typeof useIdeDocuments>
   const notifyWorkspaceFileChange = vi.fn(async (_path: string, _source: string | null) => {})
   const markProjectIndexDirty = vi.fn()
-  const updateFileReferences = vi.fn(async (_from: string, _to: string) => {})
+  const updateReferences = vi.fn(async () => true)
+  const updateFileReferences = vi.fn(async (_from: string, _to: string) => updateReferences)
   const toast = { add: vi.fn() }
   const operations = useIdeFileMutations({
     workspace: project,
     documents,
     build: { scheduleWatchBuild: vi.fn() },
-    captureFileChangeNotifications: () => (path, source) => notifyWorkspaceFileChange(path, source),
+    captureFileChangeNotifications: () => (path, source) =>
+      notifyWorkspaceFileChange(path, source?.toString() ?? null),
     updateFileReferences,
     markProjectIndexDirty,
     refreshGitStatusQuietly: vi.fn(),
@@ -70,6 +75,7 @@ function fixture() {
     close,
     notifyWorkspaceFileChange,
     updateFileReferences,
+    updateReferences,
     toast,
     markProjectIndexDirty
   }
@@ -166,14 +172,22 @@ describe('shared file mutations', () => {
     )
   })
 
-  it('updates the files naming a renamed file before it moves', async () => {
+  it('finds the files naming a renamed file before it moves, and updates them after', async () => {
     const f = fixture()
     await f.applyUserMutation({ kind: 'rename', path: 'RP/old.png', to: 'RP/new.png' })
     expect(f.updateFileReferences).toHaveBeenCalledWith('RP/old.png', 'RP/new.png')
     expect(f.updateFileReferences.mock.invocationCallOrder[0]).toBeLessThan(
       f.rename.mock.invocationCallOrder[0]!
     )
+    expect(f.remapPath.mock.invocationCallOrder[0]).toBeLessThan(
+      f.updateReferences.mock.invocationCallOrder[0]!
+    )
     expect(f.toast.add).not.toHaveBeenCalled()
+    f.updateReferences.mockResolvedValue(false)
+    await f.applyUserMutation({ kind: 'rename', path: 'RP/old.png', to: 'RP/new.png' })
+    expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'References were not updated' })
+    )
   })
 
   it('still renames, and says so, when references cannot be updated', async () => {
@@ -186,10 +200,41 @@ describe('shared file mutations', () => {
     )
   })
 
+  it('reports a rejected reference edit separately from a successful move', async () => {
+    const f = fixture()
+    f.updateReferences.mockRejectedValueOnce(new Error('File changed'))
+    await f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+    expect(f.remapPath).toHaveBeenCalledWith('old.ts', 'new.ts')
+    expect(f.toast.add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'References were not updated', description: 'File changed' })
+    )
+  })
+
+  it('leaves the files naming it alone when the file could not move', async () => {
+    const f = fixture()
+    const refused = new Error('Destination is occupied')
+    f.rename.mockRejectedValue(refused)
+    await expect(
+      f.applyUserMutation({ kind: 'rename', path: 'RP/old.png', to: 'RP/new.png' })
+    ).rejects.toBe(refused)
+    expect(f.updateReferences).not.toHaveBeenCalled()
+    expect(f.toast.add).not.toHaveBeenCalled()
+  })
+
+  it('updates the references when the file moved and only the workspace update failed', async () => {
+    const f = fixture()
+    f.applyChanges.mockRejectedValueOnce(new Error('index unavailable'))
+    await expect(
+      f.applyUserMutation({ kind: 'rename', path: 'BP/old.json', to: 'BP/new.json' })
+    ).rejects.toThrow('Filesystem rename succeeded')
+    expect(f.updateReferences).toHaveBeenCalledOnce()
+  })
+
   it('does not rename in a project opened while references were updated', async () => {
     const f = fixture()
     f.updateFileReferences.mockImplementationOnce(async () => {
       f.project.select(() => ({ ...f.project.currentProject()! }))
+      return f.updateReferences
     })
     await expect(
       f.applyUserMutation({ kind: 'rename', path: 'RP/old.png', to: 'RP/new.png' })

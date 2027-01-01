@@ -2,7 +2,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { createSignal, flush, OBSERVE, type Accessor } from 'solid-js'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import type { GitPublishPlan, GitStatus } from '@salpland/ide-runtime/protocol'
+import type { GitPublishPlan, GitStatus } from '@salplabs/ide-runtime/protocol'
 import { createPublish } from '../runtime/panels/publish'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { SourceControl } from '../runtime/panels/sourceControl'
@@ -12,18 +12,21 @@ import type { Panels } from '../runtime/panels'
 import { createThreadSummary, type AgentThreads } from '../runtime/panels/agentThreads'
 import type { ExtensionRow } from '../runtime/panels/extensions'
 import type { SearchRow } from '../runtime/panels/search'
-import type { WorldRow } from '../runtime/panels/worlds'
+import type { WorldRow, Worlds } from '../runtime/panels/worlds'
 import { testModel } from '../testState'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
-import { lazyPanel, NativePanels, preloadNativePanels } from './NativePanels'
+import { lazyPanel, NativePanels, preloadPanel } from './NativePanels'
 import { ScmBranchPicker } from './ScmBranchPicker'
 import type { NativePanelId } from './contracts'
+import { latePart } from '../../test/latePart'
 
 vi.mock('../runtime/agent/projection', async original => ({
   ...(await original<object>()),
   projectReview: () => ({ title: 'Cow', verification: { label: 'No new problems' } })
 }))
-beforeAll(preloadNativePanels)
+beforeAll(async () => {
+  await Promise.all(['search', 'sourceControl', 'agent', 'worlds', 'extensions'].map(preloadPanel))
+})
 
 const base = { revision: 1, loading: false, error: null }
 const status: GitStatus = {
@@ -55,8 +58,8 @@ const node = (patch: Partial<AgentThread> = {}, level = 0, children = 0) => ({
   level,
   children
 })
-type Status = Panels['agent']['state']['statuses'][string]
-type Run = Panels['agent']['state']['runs'][string]
+type Status = AgentThreads['state']['statuses'][string]
+type Run = AgentThreads['state']['runs'][string]
 
 /** What the panels show, as plain values. */
 const initial = () => ({
@@ -99,7 +102,7 @@ const initial = () => ({
       snoozed: [],
       archived: [],
       done: [node()]
-    } as ReturnType<Panels['agent']['sections']>,
+    } as ReturnType<AgentThreads['sections']>,
     changes: {} as Record<string, TurnChangeset>,
     state: {
       description: 'Codex',
@@ -207,6 +210,8 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
     rowMenu: vi.fn(() => [])
   } satisfies Partial<SourceControl> as unknown as SourceControl
   const agent = {
+    nativeAgent: true,
+    state: { reviewLoading: false },
     requestSummon: vi.fn(),
     newThread: vi.fn(),
     openThread: vi.fn(),
@@ -237,36 +242,40 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
       },
       ['settings']
     ),
-    agent: testModel<Panels['agent']>(
-      () => state().agent,
-      {
-        agent,
-        run: (work: () => unknown) => void work(),
-        expand: vi.fn(),
-        expanded: () => true,
-        summary: (thread: Accessor<AgentThread>) =>
-          createThreadSummary(
-            {
-              get state() {
-                return state().agent.state as unknown as AgentThreads['state']
+    agent: latePart(
+      testModel<AgentThreads>(
+        () => state().agent,
+        {
+          agent,
+          run: (work: () => unknown) => void work(),
+          expand: vi.fn(),
+          expanded: () => true,
+          summary: (thread: Accessor<AgentThread>) =>
+            createThreadSummary(
+              {
+                get state() {
+                  return state().agent.state as unknown as AgentThreads['state']
+                },
+                changesOf: id => state().agent.changes[id],
+                titleOf: () => undefined
               },
-              changesOf: id => state().agent.changes[id],
-              titleOf: () => undefined
-            },
-            thread
-          ),
-        rowMenu: menu()
-      },
-      ['state']
+              thread
+            ),
+          rowMenu: menu()
+        },
+        ['state']
+      )
     ),
-    worlds: testModel<Panels['worlds']>(() => state().worlds, {
-      act: vi.fn(),
-      create: vi.fn(),
-      openServer: vi.fn(),
-      setFilter: vi.fn(),
-      preview: () => undefined,
-      rowMenu: menu()
-    }),
+    worlds: latePart(
+      testModel<Worlds>(() => state().worlds, {
+        act: vi.fn(),
+        create: vi.fn(),
+        openServer: vi.fn(),
+        setFilter: vi.fn(),
+        preview: () => undefined,
+        rowMenu: menu()
+      })
+    ),
     extensions: testModel<Panels['extensions']>(() => state().extensions, {
       enable: vi.fn(),
       rowMenu: menu()
@@ -312,6 +321,17 @@ describe('lazy panels', () => {
     await waitFor(() => expect(view.getByText('ready')).toBeDefined())
     view.unmount()
   })
+  it.each(['agent', 'worlds'] as const)('offers to load %s again after a failure', pane => {
+    const show = vi.fn()
+    const failed = Object.assign(() => null, { error: () => 'offline', show })
+    const view = render(() => (
+      <NativePanels pane={pane} panels={{ [pane]: failed } as unknown as Panels} />
+    ))
+    expect(view.getByText('offline')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    expect(show).toHaveBeenCalledOnce()
+    view.unmount()
+  })
 })
 
 describe('native activity panels', () => {
@@ -342,14 +362,14 @@ describe('native activity panels', () => {
     fireEvent.click(section)
     flush()
     fireEvent.click(view.getByRole('button', { name: 'Open Server Panel' }))
-    expect(test.panels.worlds.openServer).toHaveBeenCalledOnce()
+    expect(test.panels.worlds().openServer).toHaveBeenCalledOnce()
     fireEvent.click(section)
     flush()
     expect(section.getAttribute('aria-expanded')).toBe('false')
     test.focus({ pane: 'worlds', section: 'server', serial: 1 })
     flush()
     expect(section.getAttribute('aria-expanded')).toBe('true')
-    expect(test.panels.worlds.setFilter).toHaveBeenCalledWith('')
+    expect(test.panels.worlds().setFilter).toHaveBeenCalledWith('')
     finish(test)
     localStorage.removeItem('salp.sidebar.worlds.open')
   })
@@ -717,7 +737,7 @@ describe('native activity panels', () => {
     const child = test.view.getByRole('treeitem', { name: /^Started thread/ })
     expect(child.getAttribute('aria-level')).toBe('2')
     fireEvent.click(test.view.getByRole('button', { name: 'Hide threads of My thread' }))
-    expect(test.panels.agent.expand).toHaveBeenCalledExactlyOnceWith('one', false)
+    expect(test.panels.agent().expand).toHaveBeenCalledExactlyOnceWith('one', false)
     expect(test.agent.openThread).not.toHaveBeenCalled()
     finish(test)
   })
@@ -797,7 +817,7 @@ describe('native activity panels', () => {
     expect(desktop.view.getByText('Minecraft worlds folder not found')).toBeDefined()
     expect(desktop.view.getByText(/SALP_COM_MOJANG_PATH/)).toBeDefined()
     fireEvent.click(desktop.view.getByRole('button', { name: 'New World' }))
-    expect(desktop.panels.worlds.create).toHaveBeenCalledOnce()
+    expect(desktop.panels.worlds().create).toHaveBeenCalledOnce()
     expect(
       desktop.view.queryByText('Syncing with Minecraft is available in Salp Desktop.')
     ).toBeNull()
@@ -880,11 +900,11 @@ describe('native activity panels', () => {
     const test = mount('worlds')
     fireEvent.click(test.view.getByRole('button', { name: 'Open' }))
     fireEvent.click(test.view.getByRole('button', { name: 'Export .mcworld' }))
-    expect(test.panels.worlds.act).toHaveBeenCalledWith(
+    expect(test.panels.worlds().act).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'project:World' }),
       'open'
     )
-    expect(test.panels.worlds.act).toHaveBeenCalledWith(
+    expect(test.panels.worlds().act).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'project:World' }),
       'export'
     )
@@ -977,7 +997,7 @@ it('keeps restored filters editable on small or read-only Agent and World lists'
   expect(
     (worlds.view.getByRole('textbox', { name: 'Filter worlds' }) as HTMLInputElement).value
   ).toBe('remembered world')
-  expect(worlds.panels.worlds.act).not.toHaveBeenCalled()
-  expect(worlds.panels.worlds.create).not.toHaveBeenCalled()
+  expect(worlds.panels.worlds().act).not.toHaveBeenCalled()
+  expect(worlds.panels.worlds().create).not.toHaveBeenCalled()
   finish(worlds)
 })

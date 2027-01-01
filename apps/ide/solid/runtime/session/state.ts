@@ -1,13 +1,16 @@
 import { createEffect, createMemo, onCleanup, type Accessor } from '@solidjs/signals'
+import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import { menuGroups } from '../../shell/menuItems'
+import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchRestoreSnapshot, WorkbenchState } from '../hostContracts'
 import {
   editorHasTabs,
-  loadRestorePlan,
   planHasTabs,
-  restorePlanFromEditor,
+  restoreLayoutOf,
+  restoreSelectionOf,
   restoringEditor,
-  saveRestorePlan
+  saveRestoreLayout,
+  saveRestoreSelection
 } from './restorePlan'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
 import { displayKeybindParts, resolveKeybind, trackKeybinds } from '~/utils/actions'
@@ -23,7 +26,8 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
  * work or makes a new object, so moving the caret reaches the caret position and nothing else.
  */
 export function createSessionState(context: SessionContext): WorkbenchState {
-  const { page, commandBar, explorer, workflows, panels, editorWorkspace, safely } = context
+  const { page, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
+    context
   const { shell, library, sidebar, editor, status, output } = page
   const project = createMemo(() => library.workspace.project())
   const projectInfo = createMemo(() => {
@@ -33,7 +37,6 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   // The initial workspace restore is the only restore the shell renders in place;
   // later project switches keep their own loading states.
   const restorePhase = createMemo(() => shell.restorePhase ?? 'idle')
-  const savedPlan = loadRestorePlan(shell.initialProjectId ?? null)
   const restoringPlan = createMemo(() => {
     if (restorePhase() === 'idle' || !savedPlan) return null
     const opened = project()
@@ -53,6 +56,11 @@ export function createSessionState(context: SessionContext): WorkbenchState {
           : null
     }
   })
+  /** Sidebars keep their place while their project opens, so that the editor stays where it is. */
+  const restoringPane = (region: ShellRegionId) =>
+    restoringPlan() && !project() && !shell.mobileViewport
+      ? shell.panels.regionPanes()[region]
+      : null
   const placeholder = createMemo(() => {
     const plan = restoringPlan()
     return planHasTabs(plan) ? restoringEditor(plan!) : null
@@ -110,10 +118,10 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     regions: {
       get left() {
-        return sidebar.desktopPane
+        return sidebar.desktopPane ?? restoringPane('left')
       },
       get right() {
-        return sidebar.secondaryPane
+        return sidebar.secondaryPane ?? restoringPane('right')
       }
     },
     get mobilePane() {
@@ -164,7 +172,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     agent: {
       get running() {
-        return shell.agent.running()
+        return shell.agent()?.running() ?? false
       }
     },
     get shortcuts() {
@@ -236,6 +244,9 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       get languageStatus() {
         return language.status[0]()
       },
+      get languageBusy() {
+        return language.busy()
+      },
       get languageError() {
         return language.error[0]()
       },
@@ -297,21 +308,28 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       return context.notices
     }
   }
-  persistRestorePlan(() => {
-    // A project switch shows the new project before its own tabs restore.
+  /** The project whose layout the user sees. A switch shows the new one before its own tabs restore. */
+  const settledProject = createMemo(() => {
     const isSettled = !library.workspace.loading() && (library.recovery?.ready[0]() ?? true)
-    const opened = restorePhase() === 'idle' && isSettled ? projectInfo() : null
-    return opened ? restorePlanFromEditor(opened, editorWorkspace()) : null
+    return restorePhase() === 'idle' && isSettled ? projectInfo() : null
   })
+  const whileSettled =
+    <Part>(read: (project: { id: string; name: string }, editor: EditorWorkspace | null) => Part) =>
+    () => {
+      const project = settledProject()
+      return project && read(project, editorWorkspace())
+    }
+  persist(whileSettled(restoreLayoutOf), saveRestoreLayout)
+  persist(whileSettled(restoreSelectionOf), saveRestoreSelection)
   return state
 }
 
-/** Keeps the restoring placeholder in step with the layout the user last saw. */
-function persistRestorePlan(plan: Accessor<ReturnType<typeof restorePlanFromEditor> | null>) {
+/** Keeps a part of the restoring placeholder in step with what the user last saw. */
+function persist<Part>(read: Accessor<Part | null>, save: (part: Part) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
-  createEffect(plan, value => {
+  createEffect(read, part => {
     clearTimeout(timer)
-    if (value) timer = setTimeout(() => saveRestorePlan(value), RESTORE_PLAN_SAVE_DELAY_MS)
+    if (part) timer = setTimeout(() => save(part), RESTORE_PLAN_SAVE_DELAY_MS)
   })
 }

@@ -1,7 +1,14 @@
 import { spriteTextures } from './spriteTextures'
 import { glPrimitives } from './primitive'
 import { glGround } from './ground'
-import { watchContext, glSurface, linkProgram, glTexture, paintTexture } from './program'
+import {
+  clearFrame,
+  watchContext,
+  tryGlSurface,
+  linkProgram,
+  glTexture,
+  paintTexture
+} from './program'
 import {
   BILLBOARD_FIELDS,
   SpriteStream,
@@ -24,7 +31,7 @@ export function createGlSurface(
     canvas.width = width
     canvas.height = height
   }
-  const gl = glSurface(canvas)
+  const gl = tryGlSurface(canvas)
   if (!gl) return null
   const body = spriteShader(false)
   const vertex = `    uniform mat4 transform;
@@ -70,9 +77,7 @@ export function createGlSurface(
         gl.activeTexture(gl.TEXTURE0)
         return
       }
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.depthMask(true)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      clearFrame(gl, canvas)
     },
     end() {},
     batch(image, _capacity, mode) {

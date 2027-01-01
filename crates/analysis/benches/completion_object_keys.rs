@@ -42,7 +42,7 @@ fn collect_owned_from_index(
 
 fn collect_borrowed_from_index<'a>(
     index: &'a JsonSourceIndex,
-    source: &str,
+    source: &'a str,
     offset: usize,
 ) -> HashSet<&'a str> {
     index.object_keys_at_offset_str(source, offset)

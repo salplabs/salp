@@ -1,8 +1,8 @@
-import { joinProjectPath, normalizeProjectPath } from '@salpland/ide-runtime/browser'
+import { joinProjectPath, normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { textureReferenceForPath } from '~/shared/assets/textureCreation'
 import { PARTICLE_SPRITE_LAYOUT, type ParticleStudioSprite } from './particleStudioData'
 import { decodeImageBytes, imageDataToPngBytes } from '~/shared/image/imageCodec'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 
 const FRAME = PARTICLE_SPRITE_LAYOUT.frameSize
 const ATLAS_WIDTH = FRAME * PARTICLE_SPRITE_LAYOUT.frameCount

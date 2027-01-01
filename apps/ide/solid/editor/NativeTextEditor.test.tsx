@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { singleSelection, Text } from '@salpland/pegea'
+import { singleSelection, Text } from '@salplabs/pegea'
 import { describe, expect, it, vi } from 'vitest'
 import { createCodeEditor } from '../../app/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost, CodeEditorOptions } from '../../app/workbench/codeEditor/types'
@@ -135,6 +135,30 @@ describe('Solid text editor lifetime', () => {
       view.unmount()
     }
   })
+  it('leaves its place visible for a studio, also when that one has to load first', async () => {
+    const bridge = channel()
+    const target = document.createElement('div')
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={async () => module} />
+    ))
+    const connect = vi.fn(() => () => {})
+    const text = { type: 'text' as const, key: 'file', connect, options: { input: () => ({}) } }
+    const studio = { type: 'feature', connectionId: Symbol() } as unknown as NativePane
+    const loading = { type: 'loading' } as unknown as NativePane
+    try {
+      for (const next of [[studio], [loading, studio]]) {
+        connect.mockClear()
+        bridge.publish({ ...text, connectionId: Symbol() })
+        await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+        next.forEach(bridge.publish)
+        expect(target.querySelector('.salp-code')).toBeNull()
+        expect(target.style.visibility).toBe('')
+      }
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('rebinds the view when its outlet changes and clears a retired file failure', async () => {
     const bridge = channel()
     const first = document.createElement('div'),
@@ -182,6 +206,8 @@ describe('Solid text editor lifetime', () => {
   it('renders native loading and failure boundaries and retries the same async module read', async () => {
     const bridge = channel(),
       target = document.createElement('div')
+    // An editor that is not on the page is not measured, and draws nothing.
+    document.body.append(target)
     let resolve!: (value: typeof module) => void
     const load = vi
       .fn()
@@ -214,7 +240,38 @@ describe('Solid text editor lifetime', () => {
       resolve(module)
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
       expect(view.queryByText('Renderer offline')).toBeNull()
-      expect(target.querySelector('.salp-code')?.textContent).toContain('retained source')
+      // The text is drawn with the next frame.
+      await vi.waitFor(() =>
+        expect(target.querySelector('.salp-code')?.textContent).toContain('retained source')
+      )
+    } finally {
+      view.unmount()
+      target.remove()
+    }
+  })
+
+  it('builds the view after the next frame, and says nothing, if the module is there', async () => {
+    const bridge = channel(),
+      target = document.createElement('div')
+    const connect = vi.fn(() => () => {})
+    const view = render(() => (
+      <NativeTextEditor pane={bridge.pane()} target={target} load={() => module} />
+    ))
+    try {
+      bridge.publish({
+        type: 'text',
+        key: 'loaded',
+        connectionId: Symbol(),
+        connect,
+        options: { input: () => ({ modelValue: 'loaded source' }) }
+      })
+      expect(view.queryByRole('status')).toBeNull()
+      const built = await new Promise<number>(resolve =>
+        requestAnimationFrame(() => resolve(connect.mock.calls.length))
+      )
+      expect(built).toBe(0)
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      expect(view.queryByRole('status')).toBeNull()
     } finally {
       view.unmount()
     }
@@ -328,6 +385,8 @@ describe('Solid text editor lifetime', () => {
   it('loads once while same-attachment options change and mounts the newest answer', async () => {
     const bridge = channel(),
       target = document.createElement('div')
+    // An editor that is not on the page is not measured, and draws nothing.
+    document.body.append(target)
     let resolve!: (value: typeof module) => void
     const load = vi.fn(
       () =>
@@ -351,16 +410,22 @@ describe('Solid text editor lifetime', () => {
       expect(load).toHaveBeenCalledOnce()
       resolve(module)
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
-      expect(target.querySelector('.salp-code')?.textContent).toContain('new options')
+      // The text is drawn with the next frame.
+      await vi.waitFor(() =>
+        expect(target.querySelector('.salp-code')?.textContent).toContain('new options')
+      )
       expect(target.querySelector('.salp-code')?.textContent).not.toContain('old options')
     } finally {
       view.unmount()
+      target.remove()
     }
   })
 
   it('cleans a failed imperative mount and retries it under the same document attachment', async () => {
     const bridge = channel(),
       target = document.createElement('div')
+    // An editor that is not on the page is not measured, and draws nothing.
+    document.body.append(target)
     let first = true
     const disposed = vi.fn(),
       connect = vi.fn(() => () => {})
@@ -392,9 +457,13 @@ describe('Solid text editor lifetime', () => {
       expect(connect).not.toHaveBeenCalled()
       fireEvent.click(view.getByRole('button', { name: 'Try again' }))
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
-      expect(target.querySelector('.salp-code')?.textContent).toContain('unchanged')
+      // The text is drawn with the next frame.
+      await vi.waitFor(() =>
+        expect(target.querySelector('.salp-code')?.textContent).toContain('unchanged')
+      )
     } finally {
       view.unmount()
+      target.remove()
     }
   })
 

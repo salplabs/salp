@@ -1,3 +1,4 @@
+import { Jsonc } from '@salplabs/json-source'
 import {
   createEffect,
   createMemo,
@@ -19,9 +20,9 @@ import {
   Select,
   Textarea,
   ToolbarButton
-} from '@salpland/ui'
-import { controllerEdits, type ControllerState } from '@salpland/editor-model'
-import type { TransitionInspection } from '@salpland/model-viewer/core'
+} from '@salplabs/ui'
+import { controllerEdits, type ControllerState } from '@salplabs/editor-model'
+import type { TransitionInspection } from '@salplabs/model-viewer/core'
 import { ControllerCanvas, type Positions } from '../../../app/features/model/controllerCanvas'
 import { createControllerInspection } from './controllerInspection'
 import type { ModelPreviewController } from './useModelRuntime'
@@ -75,7 +76,7 @@ export function ModelLogic(props: {
   const [controllerId, setControllerId] = createSignal<string | null>(null)
   const current = () => props.controller ?? controllerId() ?? controllerIds()[0] ?? null
   const [path, setPath] = createSignal<string | null>(null)
-  const [source, setSource] = createSignal<string | null>(null)
+  const [source, setSource] = createSignal<Jsonc | null>(null)
   const [writeError, setWriteError] = createSignal<string | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [selected, setSelected] = createSignal<string | null>(null)
@@ -83,9 +84,9 @@ export function ModelLogic(props: {
   const live = createControllerInspection(exposed, current)
   const edits = createMemo(() => (current() ? controllerEdits(ROOT, current()!) : null))
   const graph = createMemo(() => {
-    const text = source()
+    const file = source()
     const edit = edits()
-    return text && edit ? edit.read(text) : null
+    return file && edit ? edit.read(file) : null
   })
 
   const readLayouts = (text: string): Layouts => {
@@ -112,12 +113,17 @@ export function ModelLogic(props: {
   // reopen while the write is pending, including before a rollback.
   const [order, setOrder] = createSignal<TransitionOrder>()
   const [transitionRevision, resetTransitions] = createSignal(0)
-  function showFile(text: string) {
+  function showFile(file: Jsonc) {
     const before = untrack(source)
     const name = untrack(selected)
-    if (before && text !== before && name && !untrack(edits)?.sameTransitions(before, text, name))
+    if (
+      before &&
+      file.source !== before.source &&
+      name &&
+      !untrack(edits)?.sameTransitions(before, file, name)
+    )
       resetTransitions(value => value + 1)
-    setSource(text)
+    setSource(file)
   }
 
   // The controller's file, read again whenever the entity reloads (an undo, an edit elsewhere).
@@ -145,7 +151,7 @@ export function ModelLogic(props: {
           const text = await exposed().readProjectText(file)
           if (!alive) return
           setPath(file)
-          showFile(text)
+          showFile(new Jsonc(text))
           setError(null)
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
@@ -159,7 +165,7 @@ export function ModelLogic(props: {
 
   /** Apply an edit to the controller file, save it and run the entity again. */
   const apply = async (
-    edit: (controller: Edits, text: string) => string | null,
+    edit: (controller: Edits, text: Jsonc) => Jsonc | null,
     transition?: TransitionEdit & { from: string }
   ) => {
     const file = path()
@@ -180,19 +186,20 @@ export function ModelLogic(props: {
     setSource(preview)
     const visible = () => file === path() && id === current() && source() === preview
     let applied = preview
-    let original = before
+    let original = before.source
     try {
       // An earlier queued edit or another editor may have changed the file.
       await exposed().writeProjectText(file, text => {
-        if (text === before) return preview
+        if (text === before.source) return preview.source
+        const now = new Jsonc(text)
         original = text
         // A queued undo can put a different transition at the same index.
-        if (transition && !controller.sameTransitions(before, text, transition.from))
+        if (transition && !controller.sameTransitions(before, now, transition.from))
           throw new Error('The transition changed before it could be edited.')
-        const next = edit(controller, text)
+        const next = edit(controller, now)
         if (next === null) throw new Error('That change does not fit the controller as it is now.')
         applied = next
-        return next
+        return next.source
       })
     } catch (cause) {
       if (file === path() && id === current())
@@ -203,10 +210,10 @@ export function ModelLogic(props: {
         .readProjectText(file)
         .catch(() => original)
       if (!visible()) return
-      if (saved === before) {
+      if (saved === before.source) {
         if (transition?.order) reorder(transition.order.before)
-        setSource(saved)
-      } else showFile(saved)
+        setSource(before)
+      } else showFile(new Jsonc(saved))
       return
     }
     if (!visible()) return
@@ -361,7 +368,7 @@ function StateInspector(props: {
   transitionRevision: number
   order?: TransitionOrder
   onEdit: (
-    edit: (edits: Edits, text: string, state: string) => string | null,
+    edit: (edits: Edits, text: Jsonc, state: string) => Jsonc | null,
     transition?: TransitionEdit
   ) => void
   onRenamed: (name: string) => void
@@ -475,7 +482,7 @@ function StateInspector(props: {
           {(_key, index) => {
             const transition = () => props.state.transitions[index()]!
             function edit(
-              change: (edits: Edits, text: string, state: string, at: number) => string | null,
+              change: (edits: Edits, text: Jsonc, state: string, at: number) => Jsonc | null,
               order?: TransitionEdit['order']
             ) {
               const at = index()

@@ -10,7 +10,7 @@ import {
   Switch,
   VirtualTree,
   prefersReducedMotion
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
 import type { SidebarVanillaImport } from '~/shared/sidebarHost'
 import type { VanillaImportEntry } from '~/shared/vanillaImport'

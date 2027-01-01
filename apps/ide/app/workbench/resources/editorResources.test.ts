@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 import {
-  createBinaryResource,
   createDocumentResource,
   createProjectDocumentResource,
-  createProjectBinaryResource,
   createPreviewResource,
   createReadonlyResource,
   type ProjectResourceServices
@@ -192,7 +191,7 @@ describe('editor resources', () => {
           saved.push(resource.source.value)
         },
         onOverlay: overlay => {
-          overlays.push(overlay)
+          overlays.push({ ...overlay, source: overlay.source.toString() })
         }
       })
       await resource.restoreDraft(draft, baseline, disk)
@@ -426,7 +425,7 @@ describe('editor resources', () => {
       parse: async (source: string) => JSON.parse(source),
       revert: async () => diskText,
       onOverlay: overlay => {
-        textOverlays.push(overlay)
+        textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
     await text.load(diskText, true)
@@ -468,7 +467,7 @@ describe('editor resources', () => {
       revert: async () => undefined,
       optional: true,
       onOverlay: overlay => {
-        overlays.push(overlay)
+        overlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
     await optional.commitSource('[{"flipbook_texture":"textures/items/pick"}]')
@@ -522,7 +521,7 @@ describe('editor resources', () => {
       identity: 'document:conflict.json',
       parse: async (source: string) => JSON.parse(source),
       onOverlay: overlay => {
-        textOverlays.push(overlay)
+        textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
     await text.load('{"value":1}', true)
@@ -604,7 +603,7 @@ describe('editor resources', () => {
       identity: 'document:test.json',
       parse: async source => Number(source),
       onOverlay: overlay => {
-        overlays.push(overlay)
+        overlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
 
@@ -1445,7 +1444,7 @@ describe('document source transformations', () => {
           return source
         },
         onOverlay: ({ source }) => {
-          published.push(source)
+          published.push(source.toString())
         }
       })
       await resource.flush()

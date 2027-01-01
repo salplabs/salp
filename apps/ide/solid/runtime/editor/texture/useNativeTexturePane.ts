@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, getOwner, onCleanup, untrack } from 'solid-js'
 import { createNativePaneOwner } from '../nativePaneOwner'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type { ImageEditPanelProps } from '../../../../app/features/texture/texturePane'
 import type {
@@ -38,6 +38,7 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
         path: String(input.props().path ?? session.tab.path)
       } as ImageEditPanelProps
     }))
+    let handlers = untrack(input.props)
     let previous: unknown[] | undefined
     lifetime.run(() =>
       createEffect(
@@ -93,9 +94,10 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
             }
           }
           observed.push(props.context?.revision?.(), props.context?.paletteStore?.palettes[0]())
-          return { observed, props }
+          return { observed, props, incoming }
         },
-        ({ observed, props }) => {
+        ({ observed, props, incoming }) => {
+          handlers = incoming
           if (
             previous?.length === observed.length &&
             observed.every((value, index) => Object.is(value, previous![index]))
@@ -111,8 +113,12 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
       getSnapshot: () => snapshot,
       subscribe: lifetime.subscribe,
       commands: {
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         resource,
+        viewState: () => session.viewState,
+        updateViewState: edit => {
+          if (lifetime.active) session.updateViewState?.(edit)
+        },
         isCurrent: current,
         emit(event, ...args) {
           if (!current()) return
@@ -122,7 +128,7 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
             'open-path': 'onOpenPath',
             'state-change': 'onStateChange'
           }[event]
-          const callback = input.props()[name]
+          const callback = handlers[name]
           if (typeof callback === 'function') Reflect.apply(callback, undefined, args)
         },
         connect: lifetime.connect
@@ -136,7 +142,11 @@ export function useNativeTexturePane(input: NativePaneAdapterInput) {
       model
     })
     close = () => {
-      lifetime.dispose()
+      try {
+        void lifetime.persistTransientState()
+      } finally {
+        lifetime.dispose()
+      }
     }
     return () => {
       close?.()

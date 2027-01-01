@@ -305,7 +305,20 @@ fn texture_queries_are_extensionless_and_reuse_project_context() {
     let context = catalog.validation_context(first);
     let mut values = Vec::new();
     for prefix in ["textures/items/pearl", "textures/entity/cow"] {
-        values.extend(catalog.resolve_schema("/data/packages/minecraftBedrock/schema/general/reference/paths.json#/definitions/texture_paths", Some(&context)).and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)).unwrap().options.into_iter().map(|option| option.value));
+        values.extend(
+            catalog
+                .resolve_schema(
+                    "/data/bedrock/schema/general/reference/paths.json#/definitions/texture_paths",
+                    Some(&context),
+                )
+                .and_then(|schema| {
+                    schema.value_completions(&[], None::<&serde_json::Value>, prefix, 16)
+                })
+                .unwrap()
+                .options
+                .into_iter()
+                .map(|option| option.value),
+        );
     }
 
     assert!(values.iter().any(|value| value == "textures/items/pearl"));
@@ -928,7 +941,10 @@ fn translation_lookups_match_a_merged_key_map() {
     let mut merged = BTreeMap::<String, Vec<BedrockTranslation>>::new();
     for file in &files {
         if file.path.to_ascii_lowercase().ends_with(".lang") {
-            let contribution = file_contribution(file, None);
+            let contribution = file_contribution(
+                &file.path,
+                std::sync::Arc::new(crate::LangDocument::parse(file.source.clone())),
+            );
             for entry in contribution
                 .translations
                 .iter()
@@ -1265,27 +1281,7 @@ fn schema_path_references_open_the_named_project_file() {
 }
 
 #[test]
-fn serialized_sources_restore_the_existing_lightning_index_and_pack_roots() {
-    let index = crate::ProjectIndexSession::from_files(Default::default(),vec![BedrockProjectFile {path:"custom/behavior/entities/demo.json".into(),source:r#"{"format_version":"1.26.50","minecraft:entity":{"description":{"identifier":"demo:restored"},"components":{}}}"#.into()}],PackRoots {behavior_pack:Some("custom/behavior".into()),..Default::default()});
-    let stored = serde_json::to_value(&index).unwrap();
-    assert!(stored.get("identifiers").is_none());
-    let restored: crate::ProjectIndexSession = serde_json::from_value(stored).unwrap();
-    assert_eq!(
-        restored.pack_roots().behavior_pack.as_deref(),
-        Some("custom/behavior")
-    );
-    assert_eq!(
-        restored.schema_context().reference_values(&IndexQuery {
-            kind: "entity".into(),
-            key: "identifier".into(),
-            ..Default::default()
-        }),
-        vec!["demo:restored"]
-    );
-}
-
-#[test]
-fn salsa_input_changes_match_a_fresh_snapshot() {
+fn session_changes_match_a_fresh_snapshot() {
     let settings = BedrockProjectSettings {
         namespace: Some("demo".into()),
         target_version: Some("1.21.0".into()),
@@ -2129,6 +2125,75 @@ fn entity_and_attachable_materials_link_their_material_files() {
 }
 
 #[test]
+fn a_geometry_that_inherits_is_named_before_the_colon() {
+    let index = crate::ProjectIndexSession::from_files(
+        Default::default(),
+        vec![
+            BedrockProjectFile {
+                path: "RP/entity/king.entity.json".into(),
+                source: r#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:king","geometry":{"default":"geometry.king"}}}}"#.into(),
+            },
+            BedrockProjectFile {
+                path: "RP/models/entity/king.json".into(),
+                source: r#"{"format_version":"1.8.0","geometry.king:geometry.knight":{"bones":[]}}"#.into(),
+            },
+            BedrockProjectFile {
+                path: "RP/models/entity/knight.json".into(),
+                source: r#"{"format_version":"1.8.0","geometry.knight":{"bones":[]}}"#.into(),
+            },
+        ],
+        salp_bedrock_catalog::PackRoots {
+            resource_pack: Some("RP".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        index.lightning_cache_data_for("geometry", None, Some("identifier")),
+        BTreeMap::from([(
+            "identifier".into(),
+            vec!["geometry.king".into(), "geometry.knight".into()]
+        )]),
+    );
+    let entity = "RP/entity/king.entity.json";
+    let used = "/minecraft:client_entity/description/geometry/default";
+    let declared = "/geometry.king:geometry.knight";
+    assert_eq!(
+        index
+            .definition_paths_for(entity, used)
+            .iter()
+            .map(|target| (target.path.as_str(), target.pointer.as_deref()))
+            .collect::<Vec<_>>(),
+        [("RP/models/entity/king.json", Some(declared))]
+    );
+    // References and rename see the use and the name half of the key.
+    let symbol = index
+        .typed_symbol_at(entity, used)
+        .expect("geometries are typed symbols");
+    assert_eq!(
+        index.typed_occurrences(&symbol),
+        [
+            (entity.to_owned(), used.to_owned()),
+            ("RP/models/entity/king.json".to_owned(), declared.to_owned()),
+        ]
+    );
+    // The base is in use through the model that inherits it.
+    let knight = crate::TypedSymbol {
+        value: "geometry.knight".into(),
+        ..symbol
+    };
+    assert_eq!(
+        index.typed_occurrences(&knight),
+        [
+            ("RP/models/entity/king.json".to_owned(), declared.to_owned()),
+            (
+                "RP/models/entity/knight.json".to_owned(),
+                "/geometry.knight".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
 fn unwrapped_material_files_declare_their_materials_to_particles() {
     let index = crate::ProjectIndexSession::from_files(
         Default::default(),
@@ -2473,6 +2538,116 @@ fn incremental_updates_match_fresh_build_across_all_indexed_queries() {
         ),
     );
     assert_full_parity("block state domain edit", &session);
+
+    // 8. Random edits, additions, removals and renames
+    let mut seed = 0x2545_f491_u32;
+    let mut next = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    for step in 0..120 {
+        let entity = format!("BP/entities/{}.json", ["alpha", "beta", "gamma"][next(3)]);
+        let (path, source) = match next(6) {
+            0 | 1 => {
+                let source = entity_src(
+                    ["demo:alpha", "demo:beta", "demo:alpha_v2"][next(3)],
+                    next(3) as u32,
+                    ["demo:go", "demo:spark"][next(2)],
+                );
+                // The same facts at other places, or none while it is broken.
+                let source = match next(4) {
+                    0 => format!("\n\n{source}"),
+                    1 => source[..source.len() - 1 - next(source.len() / 2)].to_owned(),
+                    _ => source,
+                };
+                (entity, Some(source))
+            }
+            2 => (
+                "BP/scripts/main.ts".to_owned(),
+                Some(format!(
+                    "blockComponentRegistry.registerCustomComponent('demo:{}', {{}});\nentity.triggerEvent('demo:{}');\n",
+                    ["glow", "dim"][next(2)],
+                    ["go", "gone"][next(2)],
+                )),
+            ),
+            3 => (
+                "RP/texts/en_US.lang".to_owned(),
+                Some(format!(
+                    "entity.demo:{}.name=A\ndemo.unused.tip=Unused\n",
+                    ["alpha", "beta"][next(2)]
+                )),
+            ),
+            4 => (entity, None),
+            _ => {
+                let held = session.file(&entity).map(|file| file.source.to_string());
+                session.apply_file_change(&*entity, None);
+                let to = format!("BP/entities/{}.json", ["moved", "aaa"][next(2)]);
+                (to, held)
+            }
+        };
+        session.apply_file_change(path, source.map(Into::into));
+        assert_full_parity(&format!("random step {step}"), &session);
+    }
+}
+
+#[test]
+fn schema_contexts_outlive_edits_that_name_nothing_else() {
+    let entity = |name: &str, event: &str| {
+        format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"{name}"}},"components":{{"minecraft:type_family":{{"family":["mob"]}}}},"events":{{"{event}":{{}}}}}}}}"#
+        )
+    };
+    let file = |path: &str, source: String| BedrockProjectFile {
+        path: path.into(),
+        source: source.into(),
+    };
+    let mut session = crate::ProjectIndexSession::from_files(
+        Default::default(),
+        vec![
+            file("BP/entities/a.json", entity("demo:a", "demo:go")),
+            file("BP/entities/b.json", entity("demo:b", "demo:stop")),
+        ],
+        Default::default(),
+    );
+    let query = |key: &str| IndexQuery {
+        kind: "entity".into(),
+        key: key.into(),
+        ..Default::default()
+    };
+    let names = |session: &crate::ProjectIndexSession, key: &str| {
+        session
+            .schema_context()
+            .shared_reference_values(&query(key))
+    };
+    let context = session.schema_context();
+    let identifiers = names(&session, "identifier");
+    let events = names(&session, "event");
+    assert_eq!(events.to_vec(), ["demo:go", "demo:stop"]);
+
+    // Everything moves, and nothing is named differently.
+    let moved = format!("\n\n{}", entity("demo:a", "demo:go"));
+    session.apply_file_change("BP/entities/a.json", Some(moved.into()));
+    assert!(Arc::ptr_eq(&context, &session.schema_context()));
+
+    // Only the names of the renamed event change.
+    session.apply_file_change(
+        "BP/entities/a.json",
+        Some(entity("demo:a", "demo:went").into()),
+    );
+    assert!(!Arc::ptr_eq(&context, &session.schema_context()));
+    assert_eq!(
+        names(&session, "event").to_vec(),
+        ["demo:stop", "demo:went"]
+    );
+    assert_eq!(
+        names(&session, "identifier").files_epoch(),
+        identifiers.files_epoch()
+    );
+    // The held context still answers for its own revision.
+    let held = context.shared_reference_values(&query("event"));
+    assert_eq!(held.epoch(), events.epoch());
 }
 
 #[test]

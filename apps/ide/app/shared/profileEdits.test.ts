@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ProfileSummary } from '@salpland/protocol'
+import type { ProfileSummary } from '@salplabs/protocol'
 import { BUILT_IN_PROFILES } from './buildProfiles'
 import {
   descendantsOf,

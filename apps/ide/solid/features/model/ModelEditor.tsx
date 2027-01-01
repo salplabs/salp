@@ -1,4 +1,4 @@
-import type { ContributedFileOpenOptions } from '@salpland/ide-core'
+import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import {
   createEffect,
   createMemo,
@@ -22,15 +22,18 @@ import {
   PlaybackStateBadge,
   playbackState,
   TransportControls
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { ModelPaneModel } from './contracts'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useModelRuntime } from './useModelRuntime'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 import { ModelViewport } from './ModelViewport'
 import { ModelAnimationDialogs } from './ModelAnimationDialogs'
 import { ModelCodeContext } from './ModelCodeContext'
 import { ModelTimeline } from './ModelTimeline'
 import { ModelLogic } from './ModelLogic'
 import { ModelPlay } from './ModelPlay'
+import { showMessage } from '../../../app/utils/showMessage'
 import {
   ModelParts,
   ModelPartsAdd,
@@ -78,13 +81,21 @@ function ModelEditorContent(props: { model: ModelPaneModel }) {
     </Loading>
   )
 }
+/** Parts lists the bones of the model and the parts of the entity that shows it. */
+function isReady({ api, preview }: ReturnType<typeof useModelRuntime>) {
+  if (!api || preview.error[0]()) return true
+  if (api.loading[0]() || preview.loading[0]()) return false
+  return preview.exposed.entityResolved() || !preview.exposed.projectIndexReady()
+}
 export function ModelStudioView(props: { studio: ReturnType<typeof useModelRuntime> }) {
   return (
     <Show
       when={!props.studio.props.readonly}
       fallback={<ModelViewport api={null} preview={props.studio.preview} />}
     >
-      <ModelEditableView studio={props.studio} />
+      <StudioOpening label="Loading Model Studio" ready={isReady(props.studio)}>
+        <ModelEditableView studio={props.studio} />
+      </StudioOpening>
     </Show>
   )
 }
@@ -109,7 +120,6 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
   const [look, setLook] = createSignal<LookItem | null>(null)
   const [controller, setController] = createSignal<string | null>(null)
   const [effect, setEffect] = createSignal<EffectItem | null>(null)
-  const [notice, setNotice] = createSignal<string | null>(null)
   const setup = createSetupCardState()
   const selection = {
     look,
@@ -118,8 +128,9 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
     setController: (id: string | null) => setController(() => id),
     effect,
     setEffect: (item: EffectItem | null) => setEffect(() => item),
-    notice,
-    setNotice: (message: string | null) => setNotice(() => message)
+    tell: (message: string | null) => {
+      if (message) showMessage('model', message, 'warning')
+    }
   }
   const focus = () => api.studioFocus[0]()
   const openFile = (path: string, openerId: string, options?: ContributedFileOpenOptions) =>
@@ -152,9 +163,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
   // An undo or redo the studio refused (a file changed elsewhere) says why.
   createEffect(
     () => studio.preview.exposed.fileEditNotice(),
-    message => {
-      if (message) setNotice(() => message)
-    }
+    message => selection.tell(message)
   )
   // Picking a part puts the inspector back on it.
   createEffect(
@@ -351,7 +360,8 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
                     when={!api.missingGeometry[0]()}
                     fallback={
                       <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
-                        <div class="w-full max-w-sm">
+                        <div class="flex w-full max-w-sm flex-col gap-2">
+                          <MissingAssetsNotice missing={api.missingAssets[0]()} />
                           <ModelGeometrySetupCard api={api} preview={studio.preview} />
                         </div>
                       </div>

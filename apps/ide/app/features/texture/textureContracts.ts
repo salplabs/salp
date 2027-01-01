@@ -1,6 +1,7 @@
-import type { WorkspaceController } from '@salpland/ide-core/workspace'
+import type { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { TgaViewMode } from '@salpland/editor-texture'
+import type { ToolId } from '@salplabs/editor-texture/sprite'
+import type { TgaViewMode } from '@salplabs/editor-texture'
 import {
   createTabId,
   titleFromPath,
@@ -80,7 +81,7 @@ export function reuseTextureTab(tab: IdeTextureTab, input: IdeTextureTabInput): 
 }
 
 export type TextureEditorCapabilities = {
-  setTool?: (tool: string) => void
+  setTool?: (tool: ToolId) => void
   openAdjustmentDialog?: (kind: 'hue' | 'saturation' | 'brightness' | 'contrast') => void
   openResizeCanvasDialog?: () => void
   flip?: (axis: 'horizontal' | 'vertical') => void
@@ -111,7 +112,7 @@ declare module '~/workbench/editor/editorRegistry' {
   }
 }
 
-declare module '@salpland/ide-core' {
+declare module '@salplabs/ide-core' {
   interface ContributedFileOpenOptions {
     textureSetPath?: string | null
   }

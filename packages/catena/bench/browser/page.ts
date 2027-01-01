@@ -6,9 +6,11 @@ import {
   heightOf,
   leftPin,
   NONE,
+  prepareGraph,
   rightPin,
   rowBits,
   SELECTED,
+  type Texts,
   type Theme
 } from '../../src/index'
 
@@ -32,6 +34,18 @@ const TRIGGER = 1
 const GROUP = 2
 
 let graph: Graph
+/** What the header of a card says, by its number. Other rows say what they are. */
+let names: string[] = []
+const texts: Texts = {
+  label: row => {
+    const index = graph.indexOfRow(row)
+    return index ? `Property ${index}` : names[graph.nodeOfRow(row)]!
+  },
+  detail: row => {
+    const index = graph.indexOfRow(row)
+    return index ? `value ${(graph.nodeOfRow(row) * 7 + index) % 50}` : ''
+  }
+}
 let view: GraphView
 let cards: number[] = []
 let map: Minimap | undefined
@@ -61,15 +75,10 @@ function addCard(
   const node = graph.addNode(kind, 0, parent)
   graph.setRowCount(node, rows)
   const first = graph.firstRow[node]!
-  const { strings } = graph
-  graph.setRow(first, strings.id(name), 0, rowBits(TRIGGER, TRIGGER))
+  names[node] = name
+  graph.setRow(first, rowBits(TRIGGER, TRIGGER))
   for (let row = 1; row < rows; row++)
-    graph.setRow(
-      first + row,
-      strings.id(`Property ${row}`),
-      strings.id(`value ${(node * 7 + row) % 50}`),
-      rowBits(0, row % 2 ? TRIGGER : GROUP)
-    )
+    graph.setRow(first + row, rowBits(0, row % 2 ? TRIGGER : GROUP))
   graph.sizeNode(node, 240, heightOf(rows))
   graph.moveNode(node, x, y)
   cards.push(node)
@@ -117,8 +126,9 @@ const actions: Record<string, (frame: number) => void> = {
     view.invalidate()
   },
   rename: frame => {
-    const row = graph.firstRow[cards[(frame * 37) % cards.length]!]!
-    graph.setRow(row, graph.strings.id(`event ${frame % 90}`), 0, rowBits(TRIGGER, TRIGGER))
+    const node = cards[(frame * 37) % cards.length]!
+    names[node] = `event ${frame % 90}`
+    graph.rewrite(node)
     view.invalidate()
   }
 }
@@ -126,9 +136,12 @@ const actions: Record<string, (frame: number) => void> = {
 const bench = {
   isReady: true,
   nextFrame,
+  /** What an app does when it has loaded the code of its editor. */
+  prepare: (usesGpu: boolean) => prepareGraph(theme.font, usesGpu),
   async open(count: number, usesGpu: boolean): Promise<void> {
     graph = new Graph()
     cards = []
+    names = []
     const columns = Math.ceil(Math.sqrt(count / 2))
     const frames = Math.ceil(count / 30)
     for (let index = 0; index < frames; index++) {
@@ -136,12 +149,8 @@ const bench = {
       const y = index * 420
       const frame = graph.addNode(2, FRAME)
       graph.setRowCount(frame, 1)
-      graph.setRow(
-        graph.firstRow[frame]!,
-        graph.strings.id(`demo:group_${index}`),
-        0,
-        rowBits(GROUP, TRIGGER)
-      )
+      names[frame] = `demo:group_${index}`
+      graph.setRow(graph.firstRow[frame]!, rowBits(GROUP, TRIGGER))
       graph.moveNode(frame, x, y)
       graph.sizeNode(frame, 280, 380)
       for (let row = 0; row < 4; row++)
@@ -169,7 +178,7 @@ const bench = {
       const type = graph.pinType(rightPin(row))
       if (type) graph.connect(rightPin(row), leftPin(graph.firstRow[to]!), index % 4)
     }
-    view = new GraphView(graph, {
+    view = new GraphView(graph, texts, {
       legalTypes: () => 1 << TRIGGER,
       connect() {},
       drawn() {
@@ -289,6 +298,7 @@ const bench = {
     map = undefined
     view.dispose()
     cards = []
+    names = []
     // Whatever is still in memory now is a leak.
     graph = undefined as unknown as Graph
     view = undefined as unknown as GraphView

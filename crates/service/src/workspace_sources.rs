@@ -6,7 +6,15 @@ use salp_workspace::WorkspaceSources;
 
 /// Weak entries, keyed by the host-admitted source identity, live with open consumers.
 #[derive(Default)]
-pub(crate) struct WorkspaceRoots(Mutex<BTreeMap<String, Weak<WorkspaceSources>>>);
+pub(crate) struct WorkspaceRoots {
+    sources: Mutex<BTreeMap<String, Weak<WorkspaceSources>>>,
+    /// The one watcher of each project that something follows.
+    #[cfg(all(
+        any(feature = "build", feature = "language"),
+        not(target_arch = "wasm32")
+    ))]
+    watched: Mutex<BTreeMap<String, Weak<crate::follow::WatchedProject>>>,
+}
 
 /// The parse store the build and language engines of one root share, by the
 /// same identity and lifetime rule as its sources.
@@ -30,7 +38,7 @@ impl ArtifactRoots {
 
 impl WorkspaceRoots {
     pub(crate) fn get(&self, key: &str) -> Result<Arc<WorkspaceSources>, HostError> {
-        let mut roots = self.0.lock().map_err(crate::error::internal)?;
+        let mut roots = self.sources.lock().map_err(crate::error::internal)?;
         roots.retain(|_, owner| owner.strong_count() != 0);
         if let Some(sources) = roots.get(key).and_then(Weak::upgrade) {
             return Ok(sources);
@@ -38,6 +46,45 @@ impl WorkspaceRoots {
         let sources = Arc::new(WorkspaceSources::default());
         roots.insert(key.to_owned(), Arc::downgrade(&sources));
         Ok(sources)
+    }
+
+    /// The sources of a project something has open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn find(&self, key: &str) -> Option<Arc<WorkspaceSources>> {
+        self.sources.lock().ok()?.get(key)?.upgrade()
+    }
+
+    /// Follow the files of the project in the folder `root`, except for the
+    /// `excluded` folders.
+    #[cfg(all(
+        any(feature = "build", feature = "language"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn follow(
+        &self,
+        key: &str,
+        root: &str,
+        excluded: Vec<camino::Utf8PathBuf>,
+    ) -> Result<crate::follow::Follower, HostError> {
+        let mut watched = self.watched.lock().map_err(crate::error::internal)?;
+        watched.retain(|_, project| project.strong_count() != 0);
+        let project = match watched.get(key).and_then(Weak::upgrade) {
+            Some(project) => project,
+            None => {
+                let started = crate::follow::WatchedProject::start(root, &self.get(key)?)?;
+                let project = Arc::new(started);
+                watched.insert(key.to_owned(), Arc::downgrade(&project));
+                project
+            }
+        };
+        Ok(crate::follow::Follower::new(project, excluded))
+    }
+}
+
+#[cfg(test)]
+impl WorkspaceRoots {
+    pub(crate) fn len(&self) -> usize {
+        self.sources.lock().unwrap().len()
     }
 }
 
@@ -89,8 +136,8 @@ mod tests {
         )
         .unwrap();
         first.set_config(config.clone());
-        assert!(second.snapshot(None).sources().is_empty());
-        assert!(second.snapshot(Some("editor")).sources().is_empty());
+        assert!(second.snapshot(None).is_empty());
+        assert!(second.snapshot(Some("editor")).is_empty());
         assert!(second.config().is_none());
 
         second.set_saved(path.into(), Some(SourceContent::from("second saved")));
@@ -128,8 +175,8 @@ mod tests {
         drop(retained);
         assert!(weak.upgrade().is_none());
         let reopened = roots.get("browser-project").unwrap();
-        assert!(reopened.snapshot(None).sources().is_empty());
-        assert!(reopened.snapshot(Some("editor")).sources().is_empty());
+        assert!(reopened.snapshot(None).is_empty());
+        assert!(reopened.snapshot(Some("editor")).is_empty());
         assert!(reopened.config().is_none());
     }
 }

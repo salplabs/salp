@@ -1,10 +1,11 @@
 {
-  "name": "@salpland/model-viewer",
+  "name": "@salplabs/model-viewer",
   "version": "0.7.7",
   "private": true,
   "description": "Bedrock model compilation, editing and Pyrosome rendering",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "main": "./lib/main.ts",
   "imports": {
     "#geometry-compiler": {
@@ -27,12 +28,13 @@
     "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest"
   },
   "dependencies": {
-    "@salpland/molang": "workspace:*",
-    "@salpland/particle-renderer": "workspace:*",
-    "@salpland/pyrosome": "workspace:*",
-    "@salpland/scene": "workspace:*"
+    "@salplabs/molang": "workspace:*",
+    "@salplabs/particle-renderer": "workspace:*",
+    "@salplabs/pyrosome": "workspace:*",
+    "@salplabs/scene": "workspace:*"
   },
   "devDependencies": {
+    "@salplabs/data": "workspace:*",
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@7.1.2",
     "vite": "catalog:vite-plus",

@@ -1,6 +1,6 @@
-import { mapConcurrent, SerialQueue } from '@salpland/task-queue'
-import type { AssetChange } from '@salpland/asset-source'
-import { worldMatrix, type WorldTransform as Camera } from '@salpland/pyrosome/spatial'
+import { mapConcurrent, SerialQueue } from '@salplabs/task-queue'
+import type { AssetChange } from '@salplabs/asset-source'
+import { worldMatrix, type WorldTransform as Camera } from '@salplabs/pyrosome/spatial'
 import { visitEventRecords } from './config'
 import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
@@ -275,9 +275,10 @@ export class ParticleRuntime {
   }
 
   /** Set the frame camera and simulate in one pass. A separate setCamera() call
-   * would reorient, sort and upload every live particle immediately before simulation. */
-  advance(deltaSeconds: number, frameCamera?: Camera) {
-    if (this.#disposed) return
+   * would reorient, sort and upload every live particle immediately before simulation.
+   * Says whether time was enough for a step, without which all particles stay where they are. */
+  advance(deltaSeconds: number, frameCamera?: Camera): boolean {
+    if (this.#disposed) return false
     if (frameCamera) this.#camera = frameCamera
     const fixedStep = this.getFixedStep()
     const maxSubSteps = this.#options.maxSubSteps ?? 8
@@ -324,6 +325,7 @@ export class ParticleRuntime {
     // example while paused or while orbit controls move the camera).
     if (this.#camera && steps === 0) this.#updateFacingRotation(this.#camera)
     else if (this.#camera && hasClockedEffects) this.#updateClockedFacingRotation(this.#camera)
+    return steps > 0
   }
 
   /**
@@ -422,11 +424,6 @@ export class ParticleRuntime {
       simulatedTime: target,
       accumulator: 0
     })
-  }
-
-  /** Current requested position of a host clock, if it has been advanced. */
-  getClockTime(clock: ParticleClock): number | undefined {
-    return this.#clockStates.get(clock)?.time
   }
 
   #linkChildEffect(parent: ParticleEffectInstance, child: ParticleEffectInstance, start: number) {

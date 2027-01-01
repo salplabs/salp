@@ -1,5 +1,6 @@
 import { createSignal } from '@solidjs/signals'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import type { Changes, EditorDocument } from '@salplabs/pegea/document'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   hasUnsavedResourceChanges,
   resourceHistory,
@@ -7,7 +8,7 @@ import {
   type HistoryDirection,
   type ResourceTransaction,
   type TransactionResource
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import type {
   EditorServices,
   EditorSession,
@@ -62,11 +63,17 @@ function sameContent(left: CreatedContent, right: CreatedContent): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index])
 }
 
-type LinkedTextEdit = {
-  path: string
-  /** The new text for the file as it is now, unsaved edits included. */
-  update: (source: string) => string
-}
+type LinkedTextEdit =
+  | {
+      path: string
+      /** The new text for the file as it is now, unsaved edits included. */
+      update: (source: string) => string
+    }
+  | {
+      path: string
+      /** Small text changes evaluated directly against the live document. */
+      edit: (document: EditorDocument) => Changes | null
+    }
 
 /**
  * The project files a studio changes besides the one its tab shows. Each is
@@ -75,7 +82,7 @@ type LinkedTextEdit = {
  * with this tab.
  */
 export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
-  const { acquire, sourceResource, readExternalText, parseJson } = createSessionTools(context)
+  const { acquire, sourceResource, readExternalText } = createSessionTools(context)
   const identity = `${LINKED_FILES}${context.tab.id}`
   return acquire(identity, () => {
     let linked: { path: string; handle: EditorResourceHandle<Member> }[] = []
@@ -303,14 +310,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
             throw cause
           }
         }
-        return sourceResource(
-          path,
-          json ? 'json' : 'text',
-          json ? source => (optional && !source ? null : parseJson(source)) : undefined,
-          load,
-          load,
-          optional
-        )
+        return sourceResource(path, json ? 'json' : 'text', { load, revert: load, optional })
       })
     }
 
@@ -336,17 +336,33 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
     ): Promise<ResourceTransaction | null> {
       const readonly = edits.find(({ path }) => isReadonlyResourcePath(path))
       if (readonly) throw new Error(`${readonly.path} is read only.`)
-      const targets = edits.map(({ path, update }) => ({ path, update, resource: open(path) }))
+      const targets = edits.map(entry => ({ entry, resource: open(entry.path) }))
       await Promise.all(targets.map(({ resource }) => resource.flush?.()))
-      const changes = targets.flatMap(({ path, update, resource }) => {
-        const { source, dirty, sourceConflict, editError } = resource.snapshot()
+      const changes: Array<{
+        resource: Document
+        source: string | Changes
+        before?: string
+        revision?: number
+      }> = []
+      for (const { entry, resource } of targets) {
+        const snapshot = resource.snapshot()
+        const { dirty, sourceConflict, editError } = snapshot
         if (resource.observedDisk() === null && !dirty)
-          throw new Error(editError ?? `${path} could not be read.`)
+          throw new Error(editError ?? `${entry.path} could not be read.`)
         if (sourceConflict)
-          throw new Error(`${path} also changed on disk. Resolve the conflict before editing it.`)
-        const next = update(source)
-        return next === source ? [] : [{ resource, before: source, source: next }]
-      })
+          throw new Error(
+            `${entry.path} also changed on disk. Resolve the conflict before editing it.`
+          )
+        if ('edit' in entry) {
+          const next = entry.edit(resource.document)
+          if (next && next.length)
+            changes.push({ resource, revision: snapshot.revision, source: next })
+        } else {
+          const { source } = snapshot
+          const next = entry.update(source)
+          if (next !== source) changes.push({ resource, before: source, source: next })
+        }
+      }
       if (!changes.length) return null
       const transaction = changes[0]!.resource.createTransaction()
       if (label) transaction.label = label

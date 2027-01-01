@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onSettled } from 'solid-js'
-import { createThemeScope } from '@salpland/ui/theme'
+import { createThemeScope } from '@salplabs/ui/theme'
 import colors from 'tailwindcss/colors'
 
 export const ACCENT_PALETTES = [

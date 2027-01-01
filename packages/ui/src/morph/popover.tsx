@@ -1,7 +1,6 @@
 import { createEffect, createSignal, merge, omit, onSettled, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Popover, type PopoverProps } from '../overlays/popover'
-import { waitForMorphPosition } from './position'
 import type { OverlayTrigger } from '../overlays/types'
 import { overlayStyles } from '../overlays.styles'
 import { callEvent } from '../events'
@@ -34,19 +33,8 @@ export type MorphPopoverProps = Omit<PopoverProps, 'children' | 'variant' | 'ini
 export function MorphPopover(props: MorphPopoverProps) {
   const [present, setPresent] = createSignal(false)
   let trigger: HTMLElement | undefined
-  const [positioned, setPositioned] = createSignal(false)
-  let cancelPosition: (() => void) | undefined
-  let requestedOpen = false
   let disposed = false
   let surface: HTMLElement | undefined
-  const prepare = (element: HTMLElement) => {
-    surface = element
-    cancelPosition?.()
-    queueMicrotask(() => {
-      if (!disposed && requestedOpen && element.isConnected)
-        cancelPosition = waitForMorphPosition(element, () => setPositioned(true))
-    })
-  }
   const renderTrigger: OverlayTrigger = attributes => {
     const connected = merge(attributes, {
       ref: [
@@ -114,34 +102,26 @@ export function MorphPopover(props: MorphPopoverProps) {
   createEffect(
     () => props.open,
     open => {
-      requestedOpen = open
       if (open) setPresent(true)
-      else {
-        cancelPosition?.()
-        // A loading popover without a pill can have no surface left to finish folding.
-        if (!surface?.isConnected) setPresent(false)
-      }
+      // A loading popover without a pill can have no surface left to finish folding.
+      else if (!surface?.isConnected) setPresent(false)
     }
   )
   onSettled(() => () => {
     disposed = true
-    cancelPosition?.()
   })
   return (
     <Popover
       {...rest}
-      onAfterClose={() => {
-        setPositioned(false)
-        props.onAfterClose?.()
-      }}
       renderTrigger={renderTrigger}
       variant="bare"
       open={present()}
       initialFocus={() => untrack(() => (props.loading ? undefined : props.initialFocus?.()))}
     >
       <MorphSurface
-        ready={positioned()}
-        ref={prepare}
+        ref={element => {
+          surface = element
+        }}
         visible={props.open}
         expanded={props.open && !props.loading}
         preset="panel"

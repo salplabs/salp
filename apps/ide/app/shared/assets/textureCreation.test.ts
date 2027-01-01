@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { textureCreateTargetForDirectory, textureCreateTargetForPath } from './textureCreateTarget'
 import {
   appendAtlasTextureSource,
   createBlankTextureBytes,
@@ -8,8 +9,6 @@ import {
   normalizeTextureCreateInput,
   textureSetPathsForExistingTexture,
   textureCreateLocation,
-  textureCreateTargetForDirectory,
-  textureCreateTargetForPath,
   textureReferenceForPath
 } from './textureCreation'
 import { decodeImageBytes } from '~/shared/image/imageCodec'

@@ -1,5 +1,6 @@
-//! Project versioned block metadata into the shared command catalog.
-//! Pass one release=path/to/mojang-blocks.json argument per engine release.
+//! `cargo vanilla-block-states <release>=<mojang-blocks.json>…`: writes
+//! `bedrock/language/vanillaBlockStates.json` of the data, the states of each
+//! vanilla block by engine release. It replaces the table, so pass every release.
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, error::Error, fs};
@@ -46,8 +47,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if inputs.is_empty() {
         return Err("usage: cargo vanilla-block-states <release>=<mojang-blocks.json> …".into());
     }
+    let data = salp_bedrock_data::checkout::local_source_directory()?;
     fs::write(
-        salp_bedrock_data::checkout::source_directory().join("language/vanillaBlockStates.json"),
+        data.join("bedrock/language/vanillaBlockStates.json"),
         project(inputs)?,
     )?;
     Ok(())

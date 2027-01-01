@@ -4,7 +4,6 @@ export { TOKEN_ROLES, TokenRuns, type TokenRole } from './language/tokens'
 export { plainText } from './language/language'
 export {
   addInverse,
-  applyChanges,
   changesTo,
   invertChanges,
   mapPosition,
@@ -43,6 +42,7 @@ export type { BlockContent, BlockHandle } from './view/blocks'
 export { LabelSet, type Label } from './view/labels'
 export {
   defineColor,
+  defineColorMark,
   defineMark,
   markData,
   markValue,

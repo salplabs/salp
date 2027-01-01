@@ -1,4 +1,4 @@
-import { appendJsoncArrayItem, jsoncNodeValue, setJsoncPath } from '@salpland/json-source'
+import { Jsonc, appendJsoncArrayItem, jsoncNodeValue, setJsoncPath } from '@salplabs/json-source'
 
 export const CONFIG_PATH = 'config.json'
 const KEEP = '/salp/check/usedElsewhere'
@@ -20,12 +20,13 @@ export function keepPattern(path: string): string {
  * pattern could re-keep; Keep as Used is offered for those only.
  */
 export function withKept(config: string, pattern: string): string | null {
-  const kept = jsoncNodeValue(config, KEEP)
+  const file = new Jsonc(config)
+  const kept = jsoncNodeValue(file, KEEP)
   if (!Array.isArray(kept))
-    return setJsoncPath(config, ['salp', 'check', 'usedElsewhere'], [pattern])
+    return setJsoncPath(file, ['salp', 'check', 'usedElsewhere'], [pattern]).source
   const negated = kept.findLastIndex(entry => typeof entry === 'string' && entry.startsWith('!'))
   if (kept.lastIndexOf(pattern) > negated) return null
-  const next = appendJsoncArrayItem(config, KEEP, pattern)
+  const next = appendJsoncArrayItem(file, KEEP, pattern)
   if (next === null) throw new Error('Could not add to salp.check.usedElsewhere in config.json.')
-  return next
+  return next.source
 }

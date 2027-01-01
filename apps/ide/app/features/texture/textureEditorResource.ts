@@ -1,4 +1,7 @@
-import { escapePointerSegment, replaceJsoncValue } from '@salpland/json-source'
+import { encodeTextureFile } from './textureEncode'
+import { StudioDelta } from './model/texturePixels'
+import { escapePointerSegment } from '@salplabs/json-source'
+import { changesFor, SharedTape, valueOf } from '@salplabs/json-source/tape'
 import {
   createMemo,
   createSignal,
@@ -12,17 +15,14 @@ import {
 import { createLifetime } from '~/runtime/owner'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
-import {
-  createProjectBinaryResource,
-  createProjectDocumentResource,
-  type BinaryResource,
-  type DocumentResource
-} from '~/workbench/resources/editorResources'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
+import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type {
   EditorResourceHandle,
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
-import type { resourceHistory, TransactionResource } from '@salpland/ide-core/workspace'
+import type { resourceHistory, TransactionResource } from '@salplabs/ide-core/workspace'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { createPixelPatchHistory } from './pixelHistory'
 import {
@@ -32,17 +32,13 @@ import {
   type ResolvedFlipbook,
   resizeCanvasImageData,
   type ResizeCanvasAnchor
-} from '@salpland/editor-texture'
+} from '@salplabs/editor-texture'
 
-import { layerFilePathFor } from '@salpland/editor-texture/sprite'
-import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
+import { layerFilePathFor } from '@salplabs/editor-texture/sprite'
+import { decodeImageBytes } from '~/shared/image/imageCodec'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'
-import {
-  cloneTextureResourceState,
-  sameTextureContent,
-  textureSetMapPadding
-} from './textureResourceValues'
+import { receiveTexture, sameTextureContent, textureSetMapPadding } from './textureResourceValues'
 
 /** Shared flipbook session state for a texture-set's primary color source. */
 export type TextureSetAnimationState = {
@@ -154,6 +150,7 @@ export type TextureSetResource = Omit<
   readonly selectLayer: (name: string) => Promise<boolean>
   readonly updateTextureSetLayer: (name: string, value: unknown) => Promise<boolean>
   readonly errorForLayer: (name: string) => string | null
+  readonly materialForLayer: (name: string) => ImageData | StudioDelta | null
   readonly imageDataForLayer: (name: string) => ImageData | null
   /**
    * Resize every map together. `replace` supplies one map's resized pixels and
@@ -254,29 +251,10 @@ export function acquireTextureSetResource(
     // Use one canonical JSON identity for the texture-set source. This lets
     // either opener create the resource first without splitting edits between
     // two document working copies.
-    const documentIdentity = `document:json:${normalizeDocumentPath(path)}`
-    const sourceHandle = store.acquire(documentIdentity, () =>
-      createProjectDocumentResource<unknown>({
-        identity: documentIdentity,
-        path: () => path,
-        // Initial hydration must come from project storage. `readText` may
-        // resolve through this same shared document and can therefore expose
-        // its empty initial source while the canonical load is still starting.
-        // Existing shared documents are reused by the registry, so dirty source
-        // content remains authoritative once it already exists.
-        load: () =>
-          services.readExternalText?.(path) ??
-          services.readText?.(path) ??
-          Promise.resolve(undefined),
-        parse: async source =>
-          services.parseTextureSet
-            ? await services.parseTextureSet(source)
-            : services.parseJsonc
-              ? await services.parseJsonc(source)
-              : JSON.parse(source),
-        services
-      })
-    ) as EditorResourceHandle<DocumentResource<unknown>>
+    const sourceHandle = createSessionTools({ resources: store, services }).sourceResource(
+      path,
+      'json'
+    )
 
     const draft = {
       textureSetDocument: null as TextureSetDocument | null,
@@ -451,9 +429,7 @@ export function acquireTextureSetResource(
         try {
           const parsed = services.parseTextureSet
             ? await services.parseTextureSet(input.source)
-            : services.parseJsonc
-              ? await services.parseJsonc(input.source)
-              : JSON.parse(input.source)
+            : valueOf(sourceHandle.resource.document, sourceHandle.resource.document)
           const document = normalizeParsedDocument(parsed)
           const paths = new Map<string, string>()
           if (document) {
@@ -705,12 +681,12 @@ export function acquireTextureSetResource(
         sameTextureSetValue(currentLayer.value, normalizedValue)
       )
         return true
-      const committed = await sourceHandle.resource.transform(source =>
-        replaceJsoncValue(
-          source,
-          '/minecraft:texture_set/' + escapePointerSegment(name),
-          normalizedValue
-        )
+      const committed = await sourceHandle.resource.edit(doc =>
+        changesFor(SharedTape.tapeOf(doc), {
+          kind: 'set',
+          pointer: '/minecraft:texture_set/' + escapePointerSegment(name),
+          value: normalizedValue
+        })
       )
       if (committed) await refreshDocument()
       return committed
@@ -734,6 +710,10 @@ export function acquireTextureSetResource(
     const layerNamesRead = createMemo(() =>
       references(read().textureSetDocument).map(layer => layer.name)
     )
+    function layerState(name: string) {
+      const mapPath = draft.mapPaths.get(name) ?? (name === 'color' ? primaryTexturePath : null)
+      return mapPath ? textures.get(mapPath)?.resource.snapshot().value : null
+    }
     const resource = {
       ...collection,
       get sourcePaths() {
@@ -867,11 +847,10 @@ export function acquireTextureSetResource(
         const layer = draft.textureSetDocument?.layers[name]
         return layer?.kind === 'reference' ? `Could not find texture map ${layer.value}.` : null
       },
-      imageDataForLayer: (name: string) => {
-        const mapPath = draft.mapPaths.get(name) ?? (name === 'color' ? primaryTexturePath : null)
-        return mapPath
-          ? (textures.get(mapPath)?.resource.snapshot().value?.imageData ?? null)
-          : null
+      imageDataForLayer: (name: string) => layerState(name)?.imageData ?? null,
+      materialForLayer: (name: string) => {
+        const state = layerState(name)
+        return state instanceof StudioDelta ? state : (state?.imageData ?? null)
       },
       resizeAllLayers
     } satisfies TextureSetResource
@@ -896,7 +875,7 @@ export function acquireTextureResource(
     const flipbook = createFlipbookOwner(store, services)
     const flipbookDocument = flipbook.document
     // Layer files hold megabytes of pixels that only the studio reads, from their text.
-    const layers = createFlipbookOwner(store, services, async () => null)
+    const layers = createFlipbookOwner(store, services, true)
     const [rejectedLayers, setRejectedLayers] = createSignal<RejectedLayers | null>(null)
     let movingLayers = false
     const sidecars = [flipbook, layers]
@@ -904,12 +883,14 @@ export function acquireTextureResource(
     const flushLayerSyncs = async () => {
       await Promise.all([...layerSyncs].map(sync => sync.flush()))
     }
+    const encoding = new AbortController()
     const history = createPixelPatchHistory()
     const baseResource: BinaryResource<TextureResourceState> =
       createProjectBinaryResource<TextureResourceState>({
         identity,
         path,
-        clone: cloneTextureResourceState,
+        clone: receiveTexture,
+        overlayDelay: value => (value instanceof StudioDelta ? 100 : 0),
         equals: sameTextureContent,
         history,
         additionalChanges: {
@@ -920,7 +901,7 @@ export function acquireTextureResource(
           imageData: await decodeImageBytes(baseResource.sourcePaths![0]!, bytes)
         }),
         encode: async state => {
-          return encodeImageBytes(baseResource.sourcePaths![0]!, state.imageData)
+          return encodeTextureFile(baseResource.sourcePaths![0]!, state, encoding.signal)
         },
         services,
         afterSave: async () => {
@@ -1026,12 +1007,14 @@ export function acquireTextureResource(
           await flushLayerSyncs()
           await close?.()
         } finally {
+          encoding.abort()
           layerSyncs.clear()
           flipbook.dispose()
           layers.dispose()
         }
       },
       dispose: () => {
+        encoding.abort()
         layerSyncs.clear()
         flipbook.dispose()
         layers.dispose()
@@ -1046,9 +1029,9 @@ export function acquireTextureResource(
 function createFlipbookOwner(
   store: EditorResourceRegistry,
   services: EditorServices,
-  parse: (source: string) => Promise<unknown> = async source =>
-    services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source)
+  readsTextOnly = false
 ) {
+  const { sourceResource } = createSessionTools({ resources: store, services })
   let flipbookHandle: EditorResourceHandle<DocumentResource<unknown>> | undefined
   let currentDocument: DocumentResource<unknown> | null = null
   const [read, setDocument] = createSignal(currentDocument as DocumentResource<unknown> | null)
@@ -1073,15 +1056,14 @@ function createFlipbookOwner(
     flipbookHandle = undefined
     publishDocument(null)
     if (!jsonPath) return null
-    const jsonIdentity = `document:json:${normalized}`
     const canRead = Boolean(services.readExternalText || services.readText)
-    const readSidecar = () =>
-      services.readExternalText ? services.readExternalText(jsonPath) : services.readText!(jsonPath)
+    const readSidecar = (path: string) =>
+      services.readExternalText ? services.readExternalText(path) : services.readText!(path)
     /** Optional sidecar: missing on disk is empty, not an error. */
-    const readOptional = async (): Promise<string | undefined> => {
+    const readOptional = async (path: string): Promise<string | undefined> => {
       if (!canRead) return undefined
       try {
-        return await readSidecar()
+        return await readSidecar(path)
       } catch (cause) {
         if (isMissingFile(cause)) return undefined
         throw cause
@@ -1091,34 +1073,26 @@ function createFlipbookOwner(
      * Revert clears the draft only for a confirmed missing file. An unavailable
      * reader or an empty read result must not discard unsaved sidecar edits.
      */
-    const readForRevert = async (): Promise<string | undefined> => {
-      if (!canRead) throw new Error(`Text lookup is not available for ${jsonPath}.`)
+    const readForRevert = async (path: string): Promise<string | undefined> => {
+      if (!canRead) throw new Error(`Text lookup is not available for ${path}.`)
       let source: string | undefined
       try {
-        source = await readSidecar()
+        source = await readSidecar(path)
       } catch (cause) {
         if (isMissingFile(cause)) return undefined
         throw cause
       }
-      if (source === undefined) throw new Error(`Could not read ${jsonPath}.`)
+      if (source === undefined) throw new Error(`Could not read ${path}.`)
       return source
     }
-    flipbookHandle = store.acquire(jsonIdentity, () =>
-      createProjectDocumentResource({
-        identity: jsonIdentity,
-        path: () => jsonPath,
-        // No initial source: a file that does not exist yet has never been
-        // observed on disk, so its first save creates it instead of conflicting.
-        load: readOptional,
-        // Discard/revert uses the same missing-file rule as load. As an optional
-        // file, a confirmed absent read clears the never-saved draft instead of
-        // failing the texture discard.
-        revert: readForRevert,
-        optional: true,
-        parse,
-        services
-      })
-    ) as EditorResourceHandle<DocumentResource<unknown>>
+    flipbookHandle = sourceResource(jsonPath, 'json', {
+      load: readOptional,
+      // As an optional file, a confirmed absent read clears the never-saved
+      // draft instead of failing the texture discard.
+      revert: readForRevert,
+      optional: true,
+      readsTextOnly
+    })
     publishDocument(flipbookHandle.resource)
     return currentDocument
   }

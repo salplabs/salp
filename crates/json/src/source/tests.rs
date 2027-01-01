@@ -521,7 +521,7 @@ fn incremental_tokens_equal_a_full_scan() {
 fn path_checkpoints_keep_linear_space_for_unclosed_arrays() {
     let source = "[".repeat(8192);
     let tokens = scan_tokens(&source);
-    let (_, _, _, checkpoints) = path::build_source_metadata(&tokens);
+    let (_, _, checkpoints) = path::build_source_metadata(tokens.as_slice());
     let frames: usize = checkpoints.iter().map(|state| state.containers.len()).sum();
     assert!(
         frames <= 2 * tokens.len(),
@@ -530,7 +530,7 @@ fn path_checkpoints_keep_linear_space_for_unclosed_arrays() {
     );
     let offset = source.len() - 1;
     assert_eq!(
-        path::value_path_at_tokens(&source, &tokens, offset, &checkpoints).unwrap(),
+        path::value_path_at_tokens(&source, tokens.as_slice(), offset, &checkpoints).unwrap(),
         vec![JsonPathSegment::ArrayIndex(0); offset],
     );
 }
@@ -546,7 +546,11 @@ fn shared_traversal_preserves_value_paths_at_checkpoints_and_incomplete_input() 
     for offset in 0..=source.len() {
         assert_eq!(
             index.value_path_at_offset(&source, offset),
-            JsonSource::value_path_at_offset_with_tokens(&source, index.tokens(), offset),
+            JsonSource::value_path_at_offset_with_tokens(
+                &source,
+                &index.tokens().absolute(),
+                offset
+            ),
             "value mismatch at {offset}"
         );
     }
@@ -618,7 +622,7 @@ fn indexed_object_keys_preserve_duplicate_property_paths() {
         .collect();
     assert_eq!(index.object_keys_at_offset(source, offset), expected);
     assert_eq!(
-        path::object_keys_at_tokens(source, &scan_tokens(source), offset),
+        path::object_keys_at_tokens(source, scan_tokens(source).as_slice(), offset),
         expected
     );
 }
@@ -657,4 +661,145 @@ fn minify_drops_comments_and_whitespace_but_keeps_values() {
         crate::JsonDocument::parse(minified).root_value(),
         crate::JsonDocument::parse(source).root_value()
     );
+}
+
+#[test]
+fn same_width_scalar_edits_share_the_token_stream() {
+    let source = r#"{"k":"old","n":1}"#;
+    let index = JsonSourceIndex::scan(source);
+    let next = index
+        .try_apply_replace(&source.replace("old", "new"), 6..9, 3)
+        .unwrap();
+    assert!(std::ptr::eq(index.tokens(), next.tokens()));
+}
+
+#[test]
+fn shifted_plain_and_escaped_keys_follow_the_new_revision() {
+    let old = r#"{"first":"a","plain":2,"k\u0065y":3}"#;
+    let index = JsonSourceIndex::scan(old);
+    let at = old.rfind('3').unwrap();
+    let expected = ["first", "plain", "key"].into_iter().collect();
+    assert_eq!(index.object_keys_at_offset_str(old, at), expected);
+    let start = old.find("\"a\"").unwrap() + 2;
+    let mut next = old.to_owned();
+    next.insert(start, '😀');
+    let updated = index.try_apply_replace(&next, start..start, 4).unwrap();
+    assert_eq!(updated.object_keys_at_offset_str(&next, at + 4), expected);
+}
+
+#[test]
+fn edits_at_many_pivots_and_undo_keep_positions_keys_and_exports() {
+    let source = format!("[{}0]", "{\"a\":\"😀\",\"b\":42},\r\n".repeat(300));
+    let mut revision = salp_revision::Revision::from(source.as_str());
+    let mut index = JsonSourceIndex::scan(&source);
+    let mut expected = source.clone();
+    let _ = index.object_keys_at_offset_str(&expected, expected.find("42").unwrap());
+    for i in (0..100).chain((0..100).rev()) {
+        let pivot = (i * 73) % 300;
+        let start = expected.match_indices("😀").nth(pivot).unwrap().0;
+        let (range, insert) = if expected[..start].ends_with('雪') {
+            (start - 3..start, "")
+        } else {
+            (start..start, "雪")
+        };
+        let next = revision.replace(range.clone(), insert).unwrap();
+        index = index
+            .edit_revision(&revision, &next, range.clone(), insert)
+            .unwrap();
+        expected.replace_range(range, insert);
+        revision = next;
+        assert!(revision.equals(&expected));
+        assert_eq!(index.tokens().absolute().as_ref(), scan_tokens(&expected));
+        let at = expected.rfind("42").unwrap();
+        assert_eq!(
+            index.object_keys_at_offset_str(&expected, at),
+            ["a", "b"].into_iter().collect()
+        );
+    }
+    assert_eq!(expected, source);
+    assert!(matches!(
+        index.tokens().absolute(),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+#[test]
+fn enclosing_container_matches_recovery_without_scanning_cold_paths() {
+    let source = r#"{"a":[1,{"b":2},3],"c":"x"}"#;
+    let index = JsonSourceIndex::scan(source);
+    assert_eq!(
+        index.container_at_offset(source, source.find('3').unwrap()),
+        Some(b'[')
+    );
+    assert!(!index.has_path_index());
+    for text in [
+        source.to_owned(),
+        "{[}]}[[]{}]//\n[[{},[},\"p\"".to_owned(),
+        format!("{{{}{}", "[".repeat(80), "]".repeat(80)),
+        format!("[{}]", "0,".repeat(200)),
+    ] {
+        let index = JsonSourceIndex::scan(&text);
+        for at in 0..=text.len() {
+            assert_eq!(
+                index.container_at_offset(&text, at),
+                index.container_stack_at_offset(&text, at).last().copied(),
+                "{text} at {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn split_lexer_matches_every_boundary_and_token_limit() {
+    for input in [
+        "\u{feff} { \"key雪\": [-1.23e+45,0.3F,7.2dema,2L,3e-4,9.,true,null,false] }",
+        "/* test\r\n * / */ [//hi😀\r\n\"foo\\\"雪\\\\bar\",\"\\\r\nunterminated\n]",
+        "0.1.2 -1.-2 /*/ \u{feff}3@word \n\tinvalid_1 //tail",
+        r#"[true-11.,1e+3,1e-2,1.3e+.,1d2,1e-9F,foo2"tail\\"#,
+        "true\u{feff}null\n/* last 😀",
+    ] {
+        let text = format!("{input}{}", " ".repeat(6000));
+        let flat = salp_revision::Revision::from(text.as_str());
+        let expected = scan_tokens(&text);
+        for (at, ch) in input.char_indices() {
+            let next = flat
+                .replace(at..at + ch.len_utf8(), &ch.to_string())
+                .unwrap();
+            assert!(next.contiguous().is_none());
+            assert_eq!(
+                JsonSourceIndex::lazy(next.clone()).tokens(),
+                expected,
+                "split at {at} in {input:?}"
+            );
+            for limit in [at, at + 1, input.len()] {
+                assert_eq!(
+                    crate::document::lex_revision(&next, 0, limit).unwrap(),
+                    scan_tokens_before(&text, limit),
+                    "at {at}, limit {limit}, input {input:?}"
+                );
+            }
+            assert!(next.contiguous().is_none());
+        }
+    }
+}
+
+#[test]
+fn warm_edits_do_not_join_a_retained_string() {
+    let source = format!(r#"{{"key":"{}","end":42}}"#, "x".repeat(90_000));
+    let original = salp_revision::Revision::editable(source.clone());
+    let mut revision = original.clone();
+    let mut index = JsonSourceIndex::scan(&source);
+    let mut expected = source.clone();
+    for inserted in ["雪", "😀", "\\\\", "a", "\\n", "b"] {
+        let at = 45_000;
+        let next = revision.replace(at..at, inserted).unwrap();
+        index = index
+            .edit_revision(&revision, &next, at..at, inserted)
+            .unwrap();
+        expected.insert_str(at, inserted);
+        assert_eq!(index.tokens().absolute().as_ref(), scan_tokens(&expected));
+        assert!(next.contiguous().is_none());
+        revision = next;
+    }
+    assert!(original.equals(&source));
 }

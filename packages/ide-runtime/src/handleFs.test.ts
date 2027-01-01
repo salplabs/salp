@@ -25,6 +25,15 @@ it('lists hidden and ignored directories at the project root and inside packs', 
   }
 })
 
+it('reads text with its byte order mark, and not at all if it is not UTF-8', async () => {
+  const latin1 = { ...file(''), bytes: new Uint8Array([0x43, 0x61, 0x66, 0xe9]) }
+  const fs = createHandleFileSystem(
+    testRoot(directory({ 'en.lang': file('\uFEFFa=b'), 'old.lang': latin1 }))
+  )
+  expect(await fs.readText('en.lang')).toBe('\uFEFFa=b')
+  await expect(fs.readText('old.lang')).rejects.toThrow('`old.lang` is not valid UTF-8')
+})
+
 it('distinguishes a missing entry from a denied lookup', async () => {
   const root = testRoot(directory({ 'a.txt': file('saved'), nested: directory() }))
   const fs = createHandleFileSystem(root)
@@ -138,6 +147,178 @@ describe('File System Access filesystem copy', () => {
     await expect.soft(fs.rename('a.txt', 'archive/a.txt')).rejects.toThrow()
     expect.soft(await fs.readText('archive/a.txt')).toBe('keep')
     expect(await fs.readText('a.txt')).toBe('source')
+  })
+
+  it('keeps what another program changes or adds while a folder moves', async () => {
+    const edited = file('old')
+    const sub = directory({ 'edited.txt': edited, 'same.txt': file('same') })
+    const root = directory({ from: directory({ sub, empty: directory() }) })
+    const fs = createHandleFileSystem(testRoot(root))
+    const lookup = TestDirectoryHandle.prototype.getFileHandle
+    let isChanged = false
+    const change = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        // Both files have been listed and read by the time the second copy starts.
+        if (options?.create && name === 'same.txt' && !isChanged) {
+          isChanged = true
+          edited.bytes = new TextEncoder().encode('new')
+          edited.lastModified++
+          sub.children.set('added.txt', file('added'))
+        }
+        return lookup.call(this, name, options)
+      })
+    try {
+      await fs.rename('from', 'to')
+    } finally {
+      change.mockRestore()
+    }
+    expect(await fs.readText('to/sub/edited.txt')).toBe('new')
+    expect(await fs.readText('to/sub/same.txt')).toBe('same')
+    expect(await fs.exists('to/empty')).toBe(true)
+    expect(await fs.list('from')).toEqual([{ name: 'sub', path: 'from/sub', kind: 'directory' }])
+    expect(await fs.list('from/sub')).toEqual([
+      { name: 'added.txt', path: 'from/sub/added.txt', kind: 'file' }
+    ])
+    expect(await fs.readText('from/sub/added.txt')).toBe('added')
+  })
+
+  it.each(['before', 'during'])('never replaces a file made %s its move', async moment => {
+    const ours = file('ours')
+    const sub = directory({ 'b.txt': ours })
+    const root = directory({ from: directory({ sub, 'a.txt': file('a') }) })
+    const fs = createHandleFileSystem(testRoot(root))
+    const appear = () => {
+      const to = root.children.get('to') as typeof root
+      const { children } = to.children.get('sub') as typeof sub
+      const there = children.get('b.txt') as typeof ours | undefined
+      if (there) there.bytes = file('theirs').bytes
+      else children.set('b.txt', file('theirs'))
+    }
+    const lookup = TestDirectoryHandle.prototype.getFileHandle
+    const looked = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        if (moment === 'before' && options?.create && name === 'b.txt') appear()
+        return lookup.call(this, name, options)
+      })
+    const { bytes } = ours
+    Object.defineProperty(ours, 'bytes', {
+      get() {
+        if (moment === 'during') appear()
+        return bytes
+      }
+    })
+    try {
+      await expect(fs.rename('from', 'to')).rejects.toThrow('existing destination')
+    } finally {
+      looked.mockRestore()
+    }
+    expect(await fs.readText('to/sub/b.txt')).toBe('theirs')
+    expect(await fs.readText('from/sub/b.txt')).toBe('ours')
+    expect(await fs.readText('from/a.txt')).toBe('a')
+  })
+
+  it('moves a file larger than one chunk without dropping bytes', async () => {
+    const source = 'x'.repeat(1024 * 1024) + 'end'
+    const fs = createHandleFileSystem(testRoot(directory({ original: file(source) })))
+    await fs.rename('original', 'moved')
+    expect(await fs.readText('moved')).toBe(source)
+    expect(await fs.exists('original')).toBe(false)
+  })
+
+  it('keeps a file in place that never stops changing while it moves', async () => {
+    const log = file('')
+    const fs = createHandleFileSystem(testRoot(directory({ log })))
+    const lookup = TestDirectoryHandle.prototype.getFileHandle
+    const change = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        if (name === 'moved') log.bytes = new Uint8Array(log.bytes.length + 1)
+        return lookup.call(this, name, options)
+      })
+    try {
+      await fs.rename('log', 'moved')
+    } finally {
+      change.mockRestore()
+    }
+    expect(await fs.exists('log')).toBe(true)
+  })
+
+  /** Moves `from` to `to`, and calls `change` once its only file `a.txt` has been copied. */
+  async function moveWhile(root: ReturnType<typeof directory>, change: () => void) {
+    const fs = createHandleFileSystem(testRoot(root))
+    const lookup = TestDirectoryHandle.prototype.getFileHandle
+    const spy = vi
+      .spyOn(TestDirectoryHandle.prototype, 'getFileHandle')
+      .mockImplementation(async function (this: TestDirectoryHandle, name, options) {
+        // The first look at the copy decides whether the original can go.
+        if (!options?.create && name === 'a.txt') {
+          spy.mockRestore()
+          change()
+        }
+        return lookup.call(this, name, options)
+      })
+    try {
+      await fs.rename('from', 'to')
+    } finally {
+      spy.mockRestore()
+    }
+    return fs
+  }
+
+  it('copies a change again that kept the size and the time of the file', async () => {
+    const edited = file('old')
+    const root = directory({ from: directory({ 'a.txt': edited }) })
+    const fs = await moveWhile(root, () => {
+      edited.bytes = new TextEncoder().encode('new')
+    })
+    expect(await fs.readText('to/a.txt')).toBe('new')
+    expect(await fs.exists('from')).toBe(false)
+  })
+
+  it.each(['other', 'xyz'])('keeps both files if the copy changed to %s', async other => {
+    const edited = file('old')
+    const to = directory()
+    const root = directory({ from: directory({ 'a.txt': edited }) })
+    const moved = moveWhile(root, () => {
+      edited.bytes = new TextEncoder().encode('new')
+      const copy = (root.children.get('to') as typeof to).children.get('a.txt') as typeof edited
+      copy.bytes = new TextEncoder().encode(other)
+    })
+    await expect(moved).rejects.toThrow('changed in both places')
+    const fs = createHandleFileSystem(testRoot(root))
+    expect(await fs.readText('from/a.txt')).toBe('new')
+    expect(await fs.readText('to/a.txt')).toBe(other)
+  })
+
+  it('keeps what another program writes to the copy while it is made again', async () => {
+    const edited = file('old')
+    const to = directory()
+    const root = directory({ from: directory({ 'a.txt': edited }) })
+    const moved = moveWhile(root, () => {
+      const copy = (root.children.get('to') as typeof to).children.get('a.txt') as typeof edited
+      let reads = 0
+      Object.defineProperty(edited, 'bytes', {
+        get() {
+          // Once to see that it changed, then to copy it.
+          if (++reads === 2) copy.bytes = new TextEncoder().encode('other')
+          return new TextEncoder().encode('new')
+        }
+      })
+    })
+    await expect(moved).rejects.toThrow('changed in both places')
+    const fs = createHandleFileSystem(testRoot(root))
+    expect(await fs.readText('from/a.txt')).toBe('new')
+    expect(await fs.readText('to/a.txt')).toBe('other')
+  })
+
+  it('keeps a file that takes the place of a folder while it moves', async () => {
+    const from = directory({ sub: directory(), 'a.txt': file('a') })
+    const root = directory({ from })
+    const fs = await moveWhile(root, () => from.children.set('sub', file('new')))
+    expect(await fs.readText('from/sub')).toBe('new')
+    expect(await fs.exists('to/sub')).toBe(true)
   })
 
   it('never removes the only directory during a case-only rename', async () => {

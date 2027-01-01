@@ -1,22 +1,23 @@
 import { createEffect, createMemo, createSignal, createStore, onCleanup } from '@solidjs/signals'
-import { createGenerationGate } from '@salpland/task-queue'
-import { listConfiguredWorlds, openMinecraftWorld } from '@salpland/ide-runtime/browser'
+import { createGenerationGate } from '@salplabs/task-queue'
+import { listConfiguredWorlds, openMinecraftWorld } from '@salplabs/ide-runtime/browser'
 import type {
   BdsWorlds,
   WorldEntry,
   WorldsList,
   WorldSyncDirection
-} from '@salpland/ide-runtime/protocol'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
 import { useIdePrefs } from '~/composables/useIdePrefs'
 import type { SidebarHost } from '~/shared/sidebarHost'
+import { projectWorldOrder } from '~/utils/playableWorlds'
 import { syncActionLabel } from '~/utils/worldSync'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { createPanelDraft } from './draft'
 import { usePanelOwner, type PanelDependencies } from './owner'
 
 export type WorldLocation = 'project' | 'minecraft' | 'server'
-export type WorldRow = Pick<WorldEntry, 'name' | 'path' | 'edition'> & {
+export type WorldRow = Pick<WorldEntry, 'name' | 'path' | 'edition' | 'belongsToProject'> & {
   key: string
   location: WorldLocation
   /** Installed worlds are known by the name Minecraft shows, not by their folder. */
@@ -38,7 +39,7 @@ export type WorldAction =
 
 type Listing = WorldsList & { server: BdsWorlds | null }
 
-const desktop = () => import('@salpland/ide-runtime/desktop')
+const desktop = () => import('@salplabs/ide-runtime/desktop')
 const ICONS = [
   ['world_icon.jpeg', 'image/jpeg'],
   ['world_icon.png', 'image/png']
@@ -76,6 +77,7 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
   const [listing, setListing] = createSignal<Listing | null>(() => (revision(), null))
   const [loading, setLoading] = createSignal(() => (revision(), false))
   const [error, setError] = createSignal<string | null>(() => (revision(), null))
+  const [showAll, setShowAll] = createSignal(() => (revision(), false))
   const [busy, setBusy] = createSignal(() => (revision(), false))
   const [previews, setPreviews] = createStore<Record<string, string>>({})
 
@@ -90,16 +92,19 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
     const list = listing()
     const rows = (location: 'project' | 'minecraft', worlds: readonly WorldEntry[] = []) =>
       worlds
-        .map(({ name, displayName, edition, path }): WorldRow => ({
+        .map(({ name, displayName, edition, path, belongsToProject }): WorldRow => ({
           key: `${location}:${path}`,
           location,
           name,
           title: displayName ?? name,
           edition,
+          belongsToProject,
           path,
           subtitle: location === 'project' ? relative(path) : (path.split(/[\\/]/).at(-1) ?? path)
         }))
-        .sort((left, right) => left.title.localeCompare(right.title))
+        .sort(
+          (left, right) => projectWorldOrder(left, right) || left.title.localeCompare(right.title)
+        )
     return {
       project: rows('project', list?.projectWorlds),
       minecraft: rows('minecraft', list?.minecraftWorlds),
@@ -116,10 +121,16 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
       }))
     } satisfies Record<WorldLocation, WorldRow[]>
   })
+  const projectMatches = createMemo(() =>
+    worlds().minecraft.filter(world => world.belongsToProject)
+  )
+  const canFilter = createMemo(
+    () => projectMatches().length > 0 && projectMatches().length < worlds().minecraft.length
+  )
   const rows = createMemo(() => {
     const query = draft.filter.toLowerCase()
     const all = worlds()
-    if (!query) return all
+    if (!query) return canFilter() && !showAll() ? { ...all, minecraft: projectMatches() } : all
     const matching = (rows: WorldRow[]) =>
       rows.filter(({ name, title }) => `${name}\n${title}`.toLowerCase().includes(query))
     return {
@@ -150,7 +161,7 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
     }
     const native = await desktop()
     const [installed, projectWorlds, server] = await Promise.all([
-      native.listNativeMinecraftWorlds(),
+      native.listNativeWorlds(projectPath),
       listConfiguredWorlds(projectPath),
       native.nativeBdsServer.worlds(projectPath).catch(() => null)
     ])
@@ -175,10 +186,6 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
       setListing(next)
       const paths = [...next.projectWorlds, ...next.minecraftWorlds].map(world => world.path)
       keepPreviews(paths)
-      for (const path of paths)
-        void loadIcon(source, path).then(picture => {
-          if (current()) show(path, picture)
-        })
     } catch (cause) {
       if (!current()) return
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -197,6 +204,30 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
       if (!shows) return
       owner.dismiss()
       refresh()
+    }
+  )
+  // Loading hundreds of hidden world icons would issue a separate native
+  // request per folder. Request each icon when its row first becomes visible.
+  const iconRequests = createMemo(() => listing() && new Set<string>())
+  createEffect(
+    () =>
+      active() && {
+        requested: iconRequests(),
+        rows: rows(),
+        fs: host.fs,
+        projectPath: onDesktop() ? host.projectPath : null
+      },
+    visible => {
+      if (!visible || !visible.requested) return
+      const requested = visible.requested
+      const admission = owner.capture()
+      for (const { path } of [...visible.rows.project, ...visible.rows.minecraft]) {
+        if (requested.has(path)) continue
+        requested.add(path)
+        void loadIcon(visible, path).then(picture => {
+          if (admission.current() && requested === iconRequests()) show(path, picture)
+        })
+      }
     }
   )
   onCleanup(() => {
@@ -262,6 +293,7 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
     const plan = await native.planNativeWorldSync(projectPath, {
       direction,
       worldName: row.name,
+      installedPath: direction === 'pull' ? row.path : undefined,
       backup
     })
     if (!current()) return
@@ -382,6 +414,9 @@ export function createWorlds(options: PanelDependencies & { active: () => boolea
     error,
     busy,
     total,
+    canFilter,
+    showAll,
+    toggleAll: () => setShowAll(previous => !previous),
     rows,
     preview: (row: WorldRow) => previews[row.path],
     refresh,

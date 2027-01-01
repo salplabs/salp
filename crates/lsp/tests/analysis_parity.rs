@@ -57,7 +57,7 @@ fn batch_findings_preserve_editor_rule_severity_and_unicode_fix_bytes() {
         .iter()
         .find(|diagnostic| diagnostic["message"] == syntax.message)
         .unwrap();
-    assert_eq!(diagnostic["data"]["rule"], syntax.rule);
+    assert_eq!(diagnostic["data"]["rule"], syntax.rule.as_ref());
     assert_eq!(diagnostic["severity"], 1);
     assert_eq!(
         diagnostic["range"]["start"]["character"],
@@ -106,8 +106,7 @@ fn typed_schema_context_and_fixes_survive_unicode_and_client_metadata_changes() 
         .unwrap();
     assert_eq!(finding.rule, "std/schema/version-mismatch");
     assert_eq!(finding.context.definition.as_deref(), Some("entity"));
-    assert_eq!(finding.context.path.as_deref(), Some(pointer));
-    assert_eq!(finding.context.pointer, finding.context.path);
+    assert_eq!(finding.context.pointer.as_deref(), Some(pointer));
     assert_eq!(&source[finding.range.clone()], "\"lifetime\"");
     assert!(finding.help.as_deref().is_some_and(|help| !help.is_empty()));
     let fix = finding.fixes.first().expect("canonical schema edit");
@@ -131,7 +130,8 @@ fn typed_schema_context_and_fixes_survive_unicode_and_client_metadata_changes() 
         .unwrap()
         .clone();
     assert_eq!(diagnostic["data"]["pointer"], pointer);
-    assert_eq!(diagnostic["data"]["rule"], finding.rule);
+    assert_eq!(diagnostic["data"]["path"], pointer);
+    assert_eq!(diagnostic["data"]["rule"], finding.rule.as_ref());
     // Clients may omit or replace diagnostic data. Fix computation must use the
     // retained source and typed findings rather than deserialize that payload.
     diagnostic["data"] =
@@ -158,14 +158,11 @@ fn typed_schema_context_and_fixes_survive_unicode_and_client_metadata_changes() 
 
 #[test]
 fn prepared_jobs_return_native_spans_and_the_captured_source() {
-    use std::sync::{atomic::AtomicBool, Arc};
     let mut analysis = Analysis::try_new().unwrap();
     let uri = "file:///workspace/test.mcfunction";
     let source = "# 😀\r\n  tag @s add 😀 extra\r\n";
     analysis.open_document(uri.into(), "mcfunction".into(), 4, source.into(), false);
-    let job = analysis
-        .prepare_document_diagnostics(uri, Arc::new(AtomicBool::new(false)))
-        .unwrap();
+    let job = analysis.prepare_document_diagnostics(uri).unwrap();
     let result = salp_analysis::run_diagnostics(job);
     assert_eq!(result.version, 4);
     assert_eq!(result.source.as_ref(), source);
@@ -183,10 +180,8 @@ fn prepared_jobs_return_native_spans_and_the_captured_source() {
     assert_eq!(diagnostic.range.start, lsp_types::Position::new(1, 16));
     assert_eq!(finding.rule, "std/mcfunction/command");
 
-    let cancelled = Arc::new(AtomicBool::new(true));
-    let job = analysis
-        .prepare_document_diagnostics(uri, cancelled)
-        .unwrap();
+    let job = analysis.prepare_document_diagnostics(uri).unwrap();
+    job.stop().cancel();
     assert!(salp_analysis::run_diagnostics(job).findings.is_none());
 }
 
@@ -265,10 +260,7 @@ fn ignore_comments_silence_the_same_findings_in_the_editor_and_lint() {
         let (_, editor) = analysis.findings_at(uri, Some(version)).unwrap();
         let lint = analysis.prepare_lint(&[path.into()]).run().unwrap();
         assert_eq!(editor.findings, lint[0].findings);
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let job = analysis
-            .prepare_document_diagnostics(uri, cancelled)
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert_eq!(
             salp_analysis::run_diagnostics(job).findings.unwrap(),
             editor.findings

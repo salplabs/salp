@@ -1,4 +1,4 @@
-import { SidebarInlineInput } from '@salpland/ui'
+import { SidebarInlineInput } from '@salplabs/ui'
 import type { Explorer } from '../runtime/explorer'
 
 /** The name of a new entry, or the new name of one. */

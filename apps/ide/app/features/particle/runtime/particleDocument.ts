@@ -1,8 +1,9 @@
 import { createMemo, createStore, type Accessor } from '@solidjs/signals'
-import { valueAtPointer } from '@salpland/json-source'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { valueAtPointer } from '@salplabs/json-source'
+import { Edits, SharedTape } from '@salplabs/json-source/tape'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import {
-  applyParticleEffectEdit,
+  collectParticleEffectEdits,
   freeParticleRandomSlots,
   particleField,
   particleValueContext,
@@ -14,8 +15,8 @@ import {
   type ParticleRandomSlot,
   type ParticleReadValue,
   type ParticleValue
-} from '@salpland/editor-particle'
-import { parseParticleDocument, type ParticleConfig } from '@salpland/particle-renderer/core'
+} from '@salplabs/editor-particle'
+import { parseParticleDocument, type ParticleConfig } from '@salplabs/particle-renderer/core'
 import { createAsyncGeneration } from '~/workbench/panels/previewRuntimeSession'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createParticleMolangValidation } from '../particleMolangValidation'
@@ -24,7 +25,7 @@ type Options = {
   path: () => string
   readonly: () => boolean
   resource: Accessor<DocumentResource<unknown> | undefined>
-  /** Runs after every committed edit, for texture and state refreshes. */
+  /** Runs after a committed edit, for texture and state refreshes. A drag changes neither. */
   onCommitted(): void | Promise<void>
 }
 
@@ -99,13 +100,16 @@ export function createParticleDocument(options: Options) {
     const group = token?.group
     const write = token ? ++token.latest : 0
     let failed = false
-    const committed = await resource.transform(
-      text => {
+    const committed = await resource.edit(
+      doc => {
         // A drag queues many writes; only the newest one needs to land.
         if (token && write !== token.latest) return null
-        const next = applyParticleEffectEdit(text, change)
-        if (next === null) failed = true
-        return next
+        const edits = new Edits(SharedTape.tapeOf(doc))
+        if (!collectParticleEffectEdits(edits, change)) {
+          failed = true
+          return null
+        }
+        return edits.finish()
       },
       {
         historyGroup: group,
@@ -121,7 +125,7 @@ export function createParticleDocument(options: Options) {
     }
     if (!committed) return false
     if (pointer) setError(pointer, null)
-    await options.onCommitted()
+    if (!group) await options.onCommitted()
     return true
   }
 

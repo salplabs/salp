@@ -1,4 +1,4 @@
-import { ToastViewport } from '@salpland/ui'
+import { ToastViewport } from '@salplabs/ui'
 import type { Notifications } from '../runtime/notifications'
 
 export function NativeNotifications(props: { notifications: Notifications }) {

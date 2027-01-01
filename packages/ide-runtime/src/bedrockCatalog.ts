@@ -1,4 +1,4 @@
-import type { FileToClassify } from '@salpland/protocol'
+import type { FileToClassify } from '@salplabs/protocol'
 import { detectRuntimeKind } from './runtimeKind'
 
 async function classifyFiles(files: FileToClassify[]): Promise<(string | null)[]> {
@@ -33,21 +33,14 @@ export async function classifyBedrockFile(path: string, source = ''): Promise<st
   return (await kinds)[index] ?? null
 }
 
-export type VanillaBlockModelCatalog = {
-  /** Placed-block geometry keyed by model name. */
-  geometries: Record<string, unknown>
-  /** Geometry plus default texture slots keyed by template name. */
-  templates: Record<string, unknown>
-}
-
-let vanillaBlockModels: Promise<VanillaBlockModelCatalog> | null = null
+let vanillaBlockModels: Promise<Record<string, unknown>> | null = null
 
 /**
- * Vanilla non-cube block geometry from the bundled Rust data. The catalog is
+ * The shapes of vanilla blocks by name, from the bundled `blockModels.json`. The catalog is
  * static for the life of the app, so it is fetched once; a failed fetch is not
  * cached.
  */
-export function requestVanillaBlockModels(): Promise<VanillaBlockModelCatalog> {
+export function requestVanillaBlockModels(): Promise<Record<string, unknown>> {
   if (!vanillaBlockModels) {
     const request = (async () => {
       if (detectRuntimeKind() === 'tauri') {

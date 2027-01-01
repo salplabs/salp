@@ -14,12 +14,16 @@ export class ServerProcess {
   constructor(
     private readonly command: string,
     private readonly args: string[],
-    private readonly cwd?: string
+    private readonly cwd?: string,
+    private readonly env: Record<string, string> = {}
   ) {}
 
   async spawn(): Promise<ChildProcess> {
     if (this.stopped) throw new Error('The Salp server was stopped')
-    const child = spawn(this.command, this.args, { cwd: this.cwd })
+    const child = spawn(this.command, this.args, {
+      cwd: this.cwd,
+      env: { ...process.env, ...this.env }
+    })
     this.child = child
     // Rejects with the launch error, such as ENOENT.
     await once(child, 'spawn')

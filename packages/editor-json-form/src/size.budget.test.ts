@@ -5,10 +5,10 @@ import { expect, it } from 'vite-plus/test'
 
 /**
  * The model of a form, its view, and what both need to read and edit JSON. Documents belong to the
- * text editor, which is there already. A feature that does not fit has to become smaller. Raising
- * the limit is a decision of its own, never part of a feature.
+ * text editor and the reader of typed numbers to the number fields, which are there already. A
+ * feature that does not fit has to become smaller. The limit only goes down.
  */
-const LARGEST_FORM_KB = 20
+const LARGEST_FORM_KB = 19.8
 
 it('downloads little', async () => {
   const output = await build({
@@ -21,7 +21,7 @@ it('downloads little', async () => {
         formats: ['es'],
         fileName: 'index'
       },
-      rollupOptions: { external: /^@salpland\/pegea/ },
+      rollupOptions: { external: /^@salplabs\/(pegea|ui)/ },
       minify: true
     }
   })

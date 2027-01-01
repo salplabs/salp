@@ -15,7 +15,7 @@ import {
   SkeletonRows,
   ToggleGroup,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { featureKindPlural, type FeatureBase, type FeatureKind } from '~/shared/featurePlanning'
 import { VanillaPacksNotice } from '../vanillaPacks/VanillaPacksNotice'
 import { baseKey, SEARCH_PREVIEW, type FeatureStudio } from './createFeatureStudio'
@@ -36,108 +36,11 @@ export function BrowseView(props: { studio: FeatureStudio }) {
   const studio = props.studio
   const plural = () => featureKindPlural(studio.currentKind())
   const noun = () => (studio.currentKind()?.label ?? 'feature').toLowerCase()
-  const iconOf = (base: FeatureBase) =>
-    studio.kinds().find(kind => kind.id === base.kind)?.icon ?? 'file'
   let search: HTMLInputElement | undefined
   // Arriving from the tab or a kind: the search field; back from a draft: its card.
   onSettled(() => {
     if (!studio.view.returnTo) search?.focus({ preventScroll: true })
   })
-  /** The card to focus in a collection: the one Configure was opened from, if it shows. */
-  const returnKey = (list: string, bases: readonly FeatureBase[]) => {
-    const target = studio.view.returnTo
-    if (!target) return null
-    const shown = (name: string) =>
-      name === 'pinned' ? studio.browse.pinned() : name === 'recent' ? studio.browse.recent() : null
-    // A card unpinned or gone from Recent meanwhile is focused in the full list.
-    const from =
-      target.list !== 'all' && shown(target.list)?.every(base => baseKey(base) !== target.key)
-        ? 'all'
-        : target.list
-    return from === list && bases.some(base => baseKey(base) === target.key) ? target.key : null
-  }
-  const pinAction = (base: FeatureBase) => {
-    const pinned = studio.isPinned(base)
-    return {
-      icon: pinned ? 'pin-off' : 'pin',
-      label: `${pinned ? 'Unpin' : 'Pin'} ${base.displayName}`,
-      tooltip: pinned ? 'Unpin' : 'Pin',
-      pressed: pinned,
-      onPress: () => studio.act.setPinned(base, !pinned)
-    }
-  }
-  const collection = (input: {
-    bases: readonly FeatureBase[]
-    /** Which collection this is, for returning focus: `pinned`, `recent`, `all` or `search:<kind>`. */
-    list: string
-    label: string
-    virtual?: boolean
-    /** Remembers and restores the scroll of the browse pane under this key. */
-    scrollKey?: string
-  }) => (
-    // Marks the collection showing the card Configure was opened from, which focusing the tab returns to.
-    <div class="contents" data-feature-return={returnKey(input.list, input.bases) ? '' : undefined}>
-      <CardGrid
-        items={input.bases}
-        itemKey={base => baseKey(base)}
-        itemDescription={base =>
-          [
-            base.source === 'vanilla' ? `Minecraft · ${base.path}` : base.path,
-            studio.isPinned(base) ? 'Pinned' : null
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        }
-        layout={studio.view.layout}
-        ariaLabel={input.label}
-        disabled={studio.busy()}
-        focusKey={returnKey(input.list, input.bases)}
-        virtual={input.virtual}
-        scrollKey={input.scrollKey}
-        scrollFor={studio.browse.scrollFor}
-        onScrollChange={studio.act.rememberScroll}
-        itemAction={base => (studio.pinsReady() ? pinAction(base) : null)}
-        itemMenu={base => {
-          if (!studio.pinsReady()) return []
-          const pin = pinAction(base)
-          return [[{ id: 'pin', label: pin.tooltip, iconName: pin.icon, onSelect: pin.onPress }]]
-        }}
-        onActivate={base => studio.act.choose(base, input.list)}
-      >
-        {(base, card) => (
-          <MediaCard
-            layout={card.layout}
-            media={
-              <FeatureThumb
-                base={base}
-                icon={iconOf(base)}
-                thumbnail={studio.model.thumbnail}
-                revision={studio.thumbnailRevision()}
-                iconSize={card.layout === 'grid' ? 28 : 18}
-              />
-            }
-            title={base.displayName}
-            subtitle={base.identifier}
-            badges={
-              <>
-                <Show when={studio.view.source === 'both' && base.source === 'project'}>
-                  <Badge size="xs" tone="info" variant="soft">
-                    Project
-                  </Badge>
-                </Show>
-                <Show when={base.variants.length > 1}>
-                  <Badge size="xs" variant="soft" leadingIcon="layers">
-                    {`${base.variants.length} versions`}
-                  </Badge>
-                </Show>
-              </>
-            }
-            detail={baseDetail(base)}
-          />
-        )}
-      </CardGrid>
-    </div>
-  )
   return (
     <>
       <header class="flex flex-wrap items-center gap-2 border-b border-[var(--salp-divider-color)] px-3 py-2 @xl/main:px-4">
@@ -237,21 +140,23 @@ export function BrowseView(props: { studio: FeatureStudio }) {
               >
                 <Show
                   when={!studio.browse.searching()}
-                  fallback={<SearchResults studio={studio} collection={collection} />}
+                  fallback={<SearchResults studio={studio} />}
                 >
                   <Shelf title="Pinned" bases={studio.browse.pinned()}>
-                    {collection({
-                      bases: studio.browse.pinned(),
-                      list: 'pinned',
-                      label: 'Pinned'
-                    })}
+                    <BaseGrid
+                      studio={studio}
+                      bases={studio.browse.pinned()}
+                      list="pinned"
+                      label="Pinned"
+                    />
                   </Shelf>
                   <Shelf title="Recent" bases={studio.browse.recent()}>
-                    {collection({
-                      bases: studio.browse.recent(),
-                      list: 'recent',
-                      label: 'Recent'
-                    })}
+                    <BaseGrid
+                      studio={studio}
+                      bases={studio.browse.recent()}
+                      list="recent"
+                      label="Recent"
+                    />
                   </Shelf>
                   <PageSection
                     title={
@@ -265,13 +170,14 @@ export function BrowseView(props: { studio: FeatureStudio }) {
                       when={studio.browse.filtered().length}
                       fallback={<NoBases studio={studio} plural={plural()} />}
                     >
-                      {collection({
-                        bases: studio.browse.filtered(),
-                        list: 'all',
-                        label: `All ${plural()}`,
-                        virtual: true,
-                        scrollKey: studio.browse.listKey()
-                      })}
+                      <BaseGrid
+                        studio={studio}
+                        bases={studio.browse.filtered()}
+                        list="all"
+                        label={`All ${plural()}`}
+                        virtual
+                        scrollKey={studio.browse.listKey()}
+                      />
                     </Show>
                   </PageSection>
                 </Show>
@@ -281,6 +187,111 @@ export function BrowseView(props: { studio: FeatureStudio }) {
         </div>
       </div>
     </>
+  )
+}
+
+/** One collection of bases as cards; a card stays as long as its base is listed. */
+function BaseGrid(props: {
+  studio: FeatureStudio
+  bases: readonly FeatureBase[]
+  /** Which collection this is, for returning focus: `pinned`, `recent`, `all` or `search:<kind>`. */
+  list: string
+  label: string
+  virtual?: boolean
+  /** Remembers and restores the scroll of the browse pane under this key. */
+  scrollKey?: string
+}) {
+  const studio = props.studio
+  const iconOf = (base: FeatureBase) =>
+    studio.kinds().find(kind => kind.id === base.kind)?.icon ?? 'file'
+  /** The card to focus: the one Configure was opened from, if this collection shows it. */
+  const returnKey = () => {
+    const target = studio.view.returnTo
+    if (!target) return null
+    const shown = (name: string) =>
+      name === 'pinned' ? studio.browse.pinned() : name === 'recent' ? studio.browse.recent() : null
+    // A card unpinned or gone from Recent meanwhile is focused in the full list.
+    const from =
+      target.list !== 'all' && shown(target.list)?.every(base => baseKey(base) !== target.key)
+        ? 'all'
+        : target.list
+    return from === props.list && props.bases.some(base => baseKey(base) === target.key)
+      ? target.key
+      : null
+  }
+  const pinAction = (base: FeatureBase) => {
+    const pinned = studio.isPinned(base)
+    return {
+      icon: pinned ? 'pin-off' : 'pin',
+      label: `${pinned ? 'Unpin' : 'Pin'} ${base.displayName}`,
+      tooltip: pinned ? 'Unpin' : 'Pin',
+      pressed: pinned,
+      onPress: () => studio.act.setPinned(base, !pinned)
+    }
+  }
+  return (
+    // Marks the collection showing the card Configure was opened from, which focusing the tab returns to.
+    <div class="contents" data-feature-return={returnKey() ? '' : undefined}>
+      <CardGrid
+        items={props.bases}
+        itemKey={base => baseKey(base)}
+        itemDescription={base =>
+          [
+            base.source === 'vanilla' ? `Minecraft · ${base.path}` : base.path,
+            studio.isPinned(base) ? 'Pinned' : null
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }
+        layout={studio.view.layout}
+        ariaLabel={props.label}
+        disabled={studio.busy()}
+        focusKey={returnKey()}
+        virtual={props.virtual}
+        scrollKey={props.scrollKey}
+        scrollFor={studio.browse.scrollFor}
+        onScrollChange={studio.act.rememberScroll}
+        itemAction={base => (studio.pinsReady() ? pinAction(base) : null)}
+        itemMenu={base => {
+          if (!studio.pinsReady()) return []
+          const pin = pinAction(base)
+          return [[{ id: 'pin', label: pin.tooltip, iconName: pin.icon, onSelect: pin.onPress }]]
+        }}
+        onActivate={base => studio.act.choose(base, props.list)}
+      >
+        {(base, card) => (
+          <MediaCard
+            layout={card.layout}
+            media={
+              <FeatureThumb
+                base={base}
+                icon={iconOf(base)}
+                thumbnail={studio.model.thumbnail}
+                revision={studio.thumbnailRevision()}
+                iconSize={card.layout === 'grid' ? 28 : 18}
+              />
+            }
+            title={base.displayName}
+            subtitle={base.identifier}
+            badges={
+              <>
+                <Show when={studio.view.source === 'both' && base.source === 'project'}>
+                  <Badge size="xs" tone="info" variant="soft">
+                    Project
+                  </Badge>
+                </Show>
+                <Show when={base.variants.length > 1}>
+                  <Badge size="xs" variant="soft" leadingIcon="layers">
+                    {`${base.variants.length} versions`}
+                  </Badge>
+                </Show>
+              </>
+            }
+            detail={baseDetail(base)}
+          />
+        )}
+      </CardGrid>
+    </div>
   )
 }
 
@@ -329,15 +340,7 @@ function NoBases(props: { studio: FeatureStudio; plural: string }) {
 }
 
 /** Matches from every kind while searching, a few per kind. */
-function SearchResults(props: {
-  studio: FeatureStudio
-  collection(input: {
-    bases: readonly FeatureBase[]
-    list: string
-    label: string
-    scrollKey?: string
-  }): JSX.Element
-}) {
+function SearchResults(props: { studio: FeatureStudio }) {
   const studio = props.studio
   return (
     <Show
@@ -368,16 +371,18 @@ function SearchResults(props: {
               </Show>
             }
           >
-            {props.collection({
-              bases: result().bases.slice(0, SEARCH_PREVIEW),
-              list: `search:${result().kind.id}`,
-              label: kindTitle(result().kind),
+            <BaseGrid
+              studio={studio}
+              bases={result().bases.slice(0, SEARCH_PREVIEW)}
+              list={`search:${result().kind.id}`}
+              label={kindTitle(result().kind)}
               // The first section keeps the pane's scroll while the query stays.
-              scrollKey:
+              scrollKey={
                 result().kind.id === studio.browse.results()[0]?.kind.id
                   ? studio.browse.resultsKey()
                   : undefined
-            })}
+              }
+            />
           </PageSection>
         )}
       </For>

@@ -59,7 +59,7 @@ mod tests {
             range: 4..7,
             related: vec![FindingRelated {
                 uri: "file:///other.json".into(),
-                source: std::sync::Arc::from("x\ny"),
+                source: "x\ny".into(),
                 range: 2..3,
                 message: "here".into(),
             }],

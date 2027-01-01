@@ -6,7 +6,7 @@ pub use salp_protocol::PackReload;
 
 /// Whether `/reload` picks up a change to `inside`, a path inside a pack
 /// folder. A pack's manifest, or the pack folder itself, never reloads.
-pub fn reloads_with_command(inside: &str) -> bool {
+pub(crate) fn reloads_with_command(inside: &str) -> bool {
     let inside = inside.replace('\\', "/");
     inside.starts_with("scripts/")
         || inside.starts_with("functions/")

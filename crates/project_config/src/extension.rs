@@ -46,15 +46,6 @@ pub struct ExtensionContributions {
     pub ui: Option<UiContribution>,
 }
 
-impl ExtensionContributions {
-    pub fn has_build_hooks(&self) -> bool {
-        !(self.loaders.is_empty()
-            && self.transformers.is_empty()
-            && self.finalizers.is_empty()
-            && self.rules.is_empty())
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiContribution {
@@ -177,8 +168,14 @@ pub fn valid_contribution_path(path: &str) -> bool {
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-/// The contribution kinds a build runs.
-const BUILD_CONTRIBUTIONS: [&str; 4] = ["loaders", "transformers", "finalizers", "rules"];
+/// The contributions that `salp check`, builds and the language server read.
+const CHECKED_CONTRIBUTIONS: [&str; 5] = [
+    "languages",
+    "loaders",
+    "transformers",
+    "finalizers",
+    "rules",
+];
 
 impl ExtensionManifest {
     /// Parse a manifest, which may hold comments.
@@ -368,26 +365,38 @@ pub async fn project_manifests(
 }
 
 impl ExtensionManifest {
-    /// Parse a manifest for a build: `None` for one without build hooks,
-    /// which the build leaves to the editor (themes and UI) unchecked.
-    pub fn parse_build(source: &str, expected_id: &str) -> Result<Option<Self>, String> {
-        let value: serde_json::Value =
-            salp_json::from_str(source).map_err(|error| error.to_string())?;
-        let contributes = value.get("contributes");
-        if !BUILD_CONTRIBUTIONS.iter().any(|kind| {
-            contributes
-                .and_then(|contributes| contributes.get(kind))
-                .is_some_and(|entries| entries.as_array().is_none_or(|entries| !entries.is_empty()))
-        }) {
-            return Ok(None);
-        }
-        Self::parse(source, expected_id).map(Some)
+    /// Parse the project manifest at `path` for `salp check`, a build or the
+    /// language server. The error names the file. `None` for a manifest that
+    /// only the app reads (themes and UI), whose problems are not theirs.
+    pub fn parse_project(path: &Utf8Path, source: &str) -> Result<Option<Self>, String> {
+        let id = manifest_id(path.as_str()).unwrap_or_default();
+        let parse = || {
+            let value: serde_json::Value =
+                salp_json::from_str(source).map_err(|error| error.to_string())?;
+            let contributes = value.get("contributes");
+            if !CHECKED_CONTRIBUTIONS.iter().any(|kind| {
+                contributes
+                    .and_then(|contributes| contributes.get(kind))
+                    .is_some_and(|entries| {
+                        entries.as_array().is_none_or(|entries| !entries.is_empty())
+                    })
+            }) {
+                return Ok(None);
+            }
+            Self::parse(source, id).map(Some)
+        };
+        parse().map_err(|error: String| format!("invalid {path}: {error}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_project(id: &str, source: &str) -> Result<Option<ExtensionManifest>, String> {
+        let path = format!("salp/extensions/{id}/manifest.json");
+        ExtensionManifest::parse_project(Utf8Path::new(&path), source)
+    }
 
     #[test]
     fn argument_references_are_objects() {
@@ -397,7 +406,7 @@ mod tests {
                     "name":"gen","path":"gen.js","formats":["json"],"argumentsSchema":{schema}
                 }}]}}}}"#
             );
-            ExtensionManifest::parse_build(&text, "hooks")
+            parse_project("hooks", &text)
         };
         let file = r#"{"path":{"base":"document"}}"#;
         manifest(&format!(r#"{{"items":[{{"x-salp-reference":{file}}}]}}"#)).unwrap();
@@ -412,29 +421,34 @@ mod tests {
     }
 
     #[test]
-    fn builds_read_commented_manifests_and_skip_ones_without_build_hooks() {
+    fn project_manifests_may_hold_comments_and_are_skipped_when_only_the_app_reads_them() {
         let commented = r#"{
             // a loader
             "id": "hooks", "name": "Hooks", "version": "1",
             "contributes": { "loaders": [{ "name": "hello", "path": "load.ts" }] }
         }"#;
-        assert!(ExtensionManifest::parse_build(commented, "hooks")
-            .unwrap()
-            .is_some());
+        assert!(parse_project("hooks", commented).unwrap().is_some());
         // The editor owns themes; an unknown field there is not the build's.
         let theme = r#"{"id":"theme","name":"Theme","version":"1","author":"me",
             "contributes":{"themes":[{"path":"dark.json","label":"Dark"}]}}"#;
-        assert!(ExtensionManifest::parse_build(theme, "theme")
-            .unwrap()
-            .is_none());
-        assert!(ExtensionManifest::parse_build(
+        assert!(parse_project("theme", theme).unwrap().is_none());
+        assert!(parse_project(
+            "theme",
             &theme.replace(
                 r#""themes""#,
                 r#""rules":[{"name":"r","path":"r.js","author":1}],"themes""#
             ),
-            "theme"
         )
         .is_err());
+        // A language is checked like a hook, and the error names the file.
+        let language = r#"{"id":"notes","name":"Notes","version":"1","author":"me",
+            "contributes":{"languages":[{"id":"notes","extensions":[".notes"]}]}}"#;
+        let error = parse_project("notes", language).unwrap_err();
+        assert!(
+            error.starts_with("invalid salp/extensions/notes/manifest.json: ")
+                && error.contains("author"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -447,7 +461,7 @@ mod tests {
             }
         }"#;
         let manifest = ExtensionManifest::parse(source, "mixed").unwrap();
-        assert!(manifest.contributes.has_build_hooks());
+        assert_eq!(manifest.contributes.loaders[0].name, "hello");
         assert_eq!(manifest.contributes.ui.unwrap().path, "extension.ts");
         assert!(
             ExtensionManifest::parse(&source.replace("extension.ts", "../escape.ts"), "mixed")

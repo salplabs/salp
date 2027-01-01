@@ -1,4 +1,4 @@
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, describe, expect, it } from 'vitest'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
 import { serverLanguageOf } from './ideLanguageClient'
@@ -44,19 +44,54 @@ describe('files that stay open', () => {
     client.dropFile(uri)
     expect(project.storeText).not.toHaveBeenCalled()
   })
+
+  it.each([false, true])(
+    'keeps deleted files out of the index on close (full scan: %s)',
+    async everything => {
+      const { client, project } = await connectProject()
+      const other = uriOf('b.json')
+      for (const file of [uri, other]) {
+        client.hold(file, 'json', new EditorDocument('{}'))
+        client.follows(file)
+      }
+      client.storedOutside({ paths: everything ? [] : ['a.json'], everything })
+      client.dropFile(uri)
+      expect(project.storeText).not.toHaveBeenCalled()
+      client.dropFile(other)
+      expect(project.storeText).toHaveBeenCalledTimes(everything ? 0 : 1)
+    }
+  )
 })
 
 describe('problems', () => {
-  it('keeps those of files that are not open', async () => {
+  it('reports those of every file, and keeps none of files that are not open', async () => {
     const { client, server, project } = await connectProject()
     const publish = (diagnostics: unknown[]) =>
       server.notify('textDocument/publishDiagnostics', { uri, diagnostics })
     publish([PROBLEM])
-    expect(client.problemsOf(uri)).toEqual([PROBLEM])
-    expect(project.onDiagnostics).toHaveBeenLastCalledWith(uri, [PROBLEM])
-    publish([])
     expect(client.problemsOf(uri)).toEqual([])
+    expect(project.onDiagnostics).toHaveBeenLastCalledWith(uri, [PROBLEM])
+    client.hold(uri, 'json', new EditorDocument('{}'))
+    publish([PROBLEM])
+    expect(client.problemsOf(uri)).toEqual([PROBLEM])
+    expect(project.onDiagnostics).toHaveBeenCalledTimes(2)
+    client.dropFile(uri)
+    expect(client.problemsOf(uri)).toEqual([])
+    publish([])
     expect(project.onDiagnostics).toHaveBeenLastCalledWith(uri, [])
+  })
+
+  it('has what the project knew until the server has examined the open file', async () => {
+    const { client, server, project } = await connectProject()
+    project.knownProblems.mockReturnValue([PROBLEM])
+    client.hold(uri, 'json', new EditorDocument('{}'))
+    expect(client.problemsOf(uri)).toEqual([PROBLEM])
+    // No problems is an answer too.
+    server.notify('textDocument/publishDiagnostics', { uri, diagnostics: [] })
+    expect(client.problemsOf(uri)).toEqual([])
+    client.dropFile(uri)
+    client.hold(uri, 'json', new EditorDocument('{}'))
+    expect(client.problemsOf(uri)).toEqual([PROBLEM])
   })
 
   it('leaves out those of scratch texts', async () => {
@@ -125,9 +160,9 @@ it('passes on what the server logs', async () => {
   const { server, project } = await connectProject()
   server.notify('window/logMessage', { type: 1, message: 'Broken' })
   server.notify('window/logMessage', { type: 4, message: 'Chatter' })
-  server.notify('salp/languages', { errors: [{ manifest: 'm.json', message: 'Bad' }] })
+  server.notify('salp/languages', { errors: ['invalid m.json: Bad'] })
   expect(project.onServerLog.mock.calls).toEqual([
     ['error', 'Broken'],
-    ['error', 'm.json: Bad']
+    ['error', 'invalid m.json: Bad']
   ])
 })

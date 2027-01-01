@@ -6,7 +6,8 @@ import {
   type EditorPanelActionState
 } from '~/workbench/panels/editorPanels'
 import { studioPanelDescriptors } from './studio/studioPanels'
-import type { TgaViewMode } from '@salpland/editor-texture'
+import type { ToolId } from '@salplabs/editor-texture/sprite'
+import type { TgaViewMode } from '@salplabs/editor-texture'
 
 export type TextureActionState = {
   /** The studio's active tool (`pencil`, `marquee`, …). */
@@ -34,15 +35,13 @@ export function createTextureEditorActions(
   state: TextureActionState | null,
   image: EditorPaneHandle | null
 ): EditorActionGroup[] {
-  /** `id` keeps the action ids (and their custom keybindings) from before the studio's tool names. */
   const tool = (
-    id: string,
-    name: string,
+    name: ToolId,
     title: string,
     icon: string,
     keybind: { key: string; shift?: boolean }
   ): EditorAction => ({
-    id: `texture.tool.${id}`,
+    id: `texture.tool.${name}`,
     title,
     icon,
     category: 'Texture Studio',
@@ -59,18 +58,18 @@ export function createTextureEditorActions(
       id: 'texture.tools',
       label: 'Texture Studio',
       actions: [
-        tool('brush', 'pencil', 'Pencil', 'i-lucide-pencil', { key: 'b' }),
-        tool('eraser', 'eraser', 'Eraser', 'i-lucide-eraser', { key: 'e' }),
-        tool('bucket', 'bucket', 'Fill', 'i-lucide-paint-bucket', { key: 'g' }),
-        tool('gradient', 'gradient', 'Gradient', 'i-lucide-blend', { key: 'g', shift: true }),
-        tool('pipette', 'pick', 'Pick color', 'i-lucide-pipette', { key: 'i' }),
-        tool('line', 'line', 'Line', 'i-lucide-minus', { key: 'l' }),
-        tool('rectangle', 'rectangle', 'Rectangle', 'i-lucide-square', { key: 'u' }),
-        tool('ellipse', 'ellipse', 'Ellipse', 'i-lucide-circle', { key: 'o' }),
-        tool('select', 'marquee', 'Rectangle select', 'i-lucide-square-dashed', { key: 'm' }),
-        tool('lasso', 'lasso', 'Lasso', 'i-lucide-lasso', { key: 'q' }),
-        tool('wand', 'wand', 'Magic wand', 'i-lucide-wand-sparkles', { key: 'w' }),
-        tool('move', 'move', 'Move', 'i-lucide-move', { key: 'v' })
+        tool('pencil', 'Pencil', 'i-lucide-pencil', { key: 'b' }),
+        tool('eraser', 'Eraser', 'i-lucide-eraser', { key: 'e' }),
+        tool('bucket', 'Fill', 'i-lucide-paint-bucket', { key: 'g' }),
+        tool('gradient', 'Gradient', 'i-lucide-blend', { key: 'g', shift: true }),
+        tool('pick', 'Pick color', 'i-lucide-pipette', { key: 'i' }),
+        tool('line', 'Line', 'i-lucide-minus', { key: 'l' }),
+        tool('rectangle', 'Rectangle', 'i-lucide-square', { key: 'u' }),
+        tool('ellipse', 'Ellipse', 'i-lucide-circle', { key: 'o' }),
+        tool('marquee', 'Rectangle select', 'i-lucide-square-dashed', { key: 'm' }),
+        tool('lasso', 'Lasso', 'i-lucide-lasso', { key: 'q' }),
+        tool('wand', 'Magic wand', 'i-lucide-wand-sparkles', { key: 'w' }),
+        tool('move', 'Move', 'i-lucide-move', { key: 'v' })
       ]
     },
     {

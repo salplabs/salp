@@ -242,7 +242,9 @@ fn minecraft_runs() -> Result<bool> {
         let filter = format!("IMAGENAME eq {name}");
         lists("tasklist", &["/NH", "/FO", "CSV", "/FI", &filter], name)
     } else {
-        lists("ps", &["-A", "-o", "comm="], "mcpelauncher")
+        // Blockintosh runs the game in Wine, which only the arguments tell.
+        Ok(lists("ps", &["-A", "-o", "comm="], "mcpelauncher")?
+            || lists("ps", &["-A", "-ww", "-o", "args="], "Minecraft.Windows.exe")?)
     }
 }
 
@@ -305,6 +307,7 @@ mod tests {
             MinecraftInstall {
                 edition,
                 launcher,
+                profile: None,
                 com_mojang,
             }
         };

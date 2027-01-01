@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_cache::{fingerprint, ProjectFileState, ProjectInventory};
+use salp_cache::{ProjectFileState, ProjectInventory};
 use salp_fs::{PathKey, PathSubtreeExt};
 use salp_workspace::{ProjectChange, SourceContent, SourceSnapshot};
 
@@ -44,18 +44,30 @@ fn key(path: &Utf8Path) -> PathKey {
 }
 
 fn state_of(source: &SourceContent) -> ProjectFileState {
-    ProjectFileState {
-        length: source.bytes().len() as u64,
-        fingerprint: fingerprint([source.bytes()]),
-        modified_ns: None,
+    crate::build::fingerprint::source_state_from_source(source, None)
+}
+
+fn states_of(sources: &BTreeMap<PathKey, SourceContent>) -> BTreeMap<PathKey, ProjectFileState> {
+    let state = |(path, source): (&PathKey, &SourceContent)| (path.clone(), state_of(source));
+    #[cfg(feature = "native")]
+    if crate::cache::should_hash_in_parallel(sources.values().map(|source| source.bytes().len())) {
+        use rayon::prelude::*;
+        let sources: Vec<_> = sources.iter().collect();
+        let states: Vec<_> = sources.into_par_iter().map(state).collect();
+        return states.into_iter().collect();
+    }
+    sources.iter().map(state).collect()
+}
+
+fn text(source: Option<&SourceContent>) -> Option<salp_revision::Revision> {
+    match source? {
+        SourceContent::Text(text) => Some(text.clone()),
+        SourceContent::Binary(_) => None,
     }
 }
 
-fn text(source: Option<&SourceContent>) -> Option<Arc<str>> {
-    source.and_then(SourceContent::shared_text)
-}
-
 impl SourceCapture {
+    /// One-shot discovery supplies unique files in canonical PathKey order.
     pub(crate) fn from_disk_batch(
         revision: u64,
         entries: impl Iterator<Item = (PathKey, SourceContent, ProjectFileState)>,
@@ -65,40 +77,37 @@ impl SourceCapture {
             ..Self::default()
         };
         let mut states = Vec::with_capacity(entries.size_hint().0);
-        let sources = entries
-            .map(|(path, source, state)| {
-                match &source {
-                    SourceContent::Text(text) => {
-                        capture.inputs.set_lanes(
-                            &mut capture.db,
-                            path.as_str(),
-                            Some(text.clone()),
-                            None,
-                        );
-                    }
-                    SourceContent::Binary(_) => {
-                        capture.others.insert(
-                            path.clone(),
-                            Lanes {
-                                disk: Some(source.clone()),
-                                overlay: None,
-                            },
-                        );
-                    }
+        let sources = entries.map(|(path, source, state)| {
+            match &source {
+                SourceContent::Text(text) => {
+                    capture.inputs.set_lanes(
+                        &mut capture.db,
+                        path.as_str(),
+                        Some(text.clone()),
+                        None,
+                    );
                 }
-                states.push((path.clone(), state));
-                (path, source)
-            })
-            .collect();
+                SourceContent::Binary(_) => {
+                    capture.others.insert(
+                        path.clone(),
+                        Lanes {
+                            disk: Some(source.clone()),
+                            overlay: None,
+                        },
+                    );
+                }
+            }
+            states.push((path.clone(), state));
+            (path, source)
+        });
+        let snapshot = SourceSnapshot::from_sorted(revision, sources);
         capture.replace_file_states(states.into_iter().collect());
-        if revision != 0 {
-            capture.publish_inventory(true);
-        }
-        (capture, SourceSnapshot::new(revision, sources))
+        (capture, snapshot)
     }
 
     /// The build session's revision: it advances with every applied batch of
-    /// source changes and never repeats.
+    /// source changes and never repeats. What a build itself reads on the way
+    /// belongs to the revision it builds.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -109,7 +118,7 @@ impl SourceCapture {
         self.revision = self.revision.max(previous) + 1;
     }
 
-    pub fn file_states(&self) -> &ProjectInventory {
+    pub(crate) fn file_states(&self) -> &ProjectInventory {
         &self.states
     }
 
@@ -135,7 +144,7 @@ impl SourceCapture {
         if let Some(lanes) = self.others.get(path) {
             return lanes.clone();
         }
-        let text = |lane: Option<&Arc<str>>| lane.cloned().map(SourceContent::Text);
+        let text = |lane: Option<&salp_revision::Revision>| lane.cloned().map(SourceContent::Text);
         Lanes {
             disk: text(self.inputs.disk(path.as_str())),
             overlay: text(self.inputs.overlay(path.as_str())),
@@ -144,33 +153,29 @@ impl SourceCapture {
 
     /// Route `lanes` to the inputs when both are text, else to `others`.
     /// A text overlay over binary saved content still reaches the queries.
-    /// Returns whether input membership changed.
-    fn put(&mut self, path: PathKey, lanes: Lanes) -> bool {
+    fn put(&mut self, path: PathKey, lanes: Lanes) {
         let binary = |lane: &Option<SourceContent>| matches!(lane, Some(SourceContent::Binary(_)));
         if binary(&lanes.disk) || binary(&lanes.overlay) {
             let overlay = match lanes.effective() {
-                Some(SourceContent::Text(text)) => Some(Arc::clone(text)),
+                Some(SourceContent::Text(text)) => Some(text.clone()),
                 _ => None,
             };
             self.others.insert(path.clone(), lanes);
-            return match overlay {
-                Some(overlay) => {
-                    self.inputs
-                        .set_lanes(&mut self.db, path.as_str(), None, Some(overlay))
-                        .membership
-                }
-                None => self.inputs.remove(&mut self.db, path.as_str()).membership,
-            };
+            if let Some(overlay) = overlay {
+                self.inputs
+                    .set_lanes(&mut self.db, path.as_str(), None, Some(overlay));
+            } else {
+                self.inputs.remove(&mut self.db, path.as_str());
+            }
+            return;
         }
         self.others.remove(&path);
-        self.inputs
-            .set_lanes(
-                &mut self.db,
-                path.as_str(),
-                text(lanes.disk.as_ref()),
-                text(lanes.overlay.as_ref()),
-            )
-            .membership
+        self.inputs.set_lanes(
+            &mut self.db,
+            path.as_str(),
+            text(lanes.disk.as_ref()),
+            text(lanes.overlay.as_ref()),
+        );
     }
 
     /// Every path with a source, with its lanes, in path order.
@@ -179,7 +184,8 @@ impl SourceCapture {
             .inputs
             .lanes()
             .map(|(path, disk, overlay)| {
-                let text = |lane: Option<&Arc<str>>| lane.cloned().map(SourceContent::Text);
+                let text =
+                    |lane: Option<&salp_revision::Revision>| lane.cloned().map(SourceContent::Text);
                 (
                     PathKey::new(path),
                     Lanes {
@@ -198,7 +204,7 @@ impl SourceCapture {
     }
 
     /// The overlay, else the saved source.
-    pub fn effective_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+    pub(crate) fn effective_source(&self, path: &Utf8Path) -> Option<SourceContent> {
         let path = key(path);
         if let Some(lanes) = self.others.get(&path) {
             return lanes.effective().cloned();
@@ -232,13 +238,13 @@ impl SourceCapture {
         let path = salp_fs::canonical_path_str(path.as_str());
         if let Some(lanes) = self.others.get(salp_fs::PathStr::new(&path)) {
             return lanes.effective().map(|content| match content {
-                SourceContent::Text(text) => salp_fs::SharedSource::Text(Arc::clone(text)),
+                SourceContent::Text(text) => salp_fs::SharedSource::Text(text.clone()),
                 SourceContent::Binary(bytes) => salp_fs::SharedSource::Binary(Arc::clone(bytes)),
             });
         }
         self.inputs
             .effective(&path)
-            .map(|text| salp_fs::SharedSource::Text(Arc::clone(text)))
+            .map(|text| salp_fs::SharedSource::Text(text.clone()))
     }
 
     /// All captured effective source paths under `root`.
@@ -258,12 +264,20 @@ impl SourceCapture {
         paths
     }
 
-    pub fn overlay_source(&self, path: &Utf8Path) -> Option<SourceContent> {
+    pub(crate) fn overlay_source(&self, path: &Utf8Path) -> Option<SourceContent> {
         self.lanes_of(&key(path)).overlay
     }
 
     pub fn has_overlay(&self, path: &Utf8Path) -> bool {
-        self.overlay_source(path).is_some()
+        let path = key(path);
+        match self.others.get(&path) {
+            Some(lanes) => lanes.overlay.is_some(),
+            None => self.inputs.overlay(path.as_str()).is_some(),
+        }
+    }
+
+    pub(crate) fn overlay(&self, path: &Utf8Path) -> Option<SourceContent> {
+        self.lanes_of(&key(path)).overlay
     }
 
     pub(crate) fn disk_source(&self, path: &Utf8Path) -> Option<SourceContent> {
@@ -294,12 +308,24 @@ impl SourceCapture {
     /// Effective sources at the current revision. Later changes replace
     /// shared entries and cannot reach the snapshot.
     pub fn snapshot(&self) -> SourceSnapshot {
-        let sources = self
-            .all_lanes()
-            .into_iter()
-            .filter_map(|(path, lanes)| Some((path, lanes.effective()?.clone())))
-            .collect();
-        SourceSnapshot::new(self.revision, sources)
+        let texts = self
+            .inputs
+            .lanes()
+            .filter_map(|(path, disk, overlay)| {
+                let text = overlay.or(disk)?.clone();
+                Some((PathKey::new(path), SourceContent::Text(text)))
+            })
+            // A text overlay over binary content is in both.
+            .filter(|(path, _)| !self.others.contains_key(path));
+        let others = self
+            .others
+            .iter()
+            .filter_map(|(path, lanes)| Some((path.clone(), lanes.effective()?.clone())));
+        let mut sources = Vec::with_capacity(self.inputs.len() + self.others.len());
+        sources.extend(texts.chain(others));
+        // The inputs are in text order, where `a-b` precedes `a/b`.
+        sources.sort_by(|left, right| left.0.cmp(&right.0));
+        SourceSnapshot::from_sorted(self.revision, sources.into_iter())
     }
 
     /// [`Self::snapshot`] of only `paths`.
@@ -310,8 +336,8 @@ impl SourceCapture {
         let sources = paths
             .into_iter()
             .filter_map(|path| Some((path.clone(), self.effective_source(path)?)))
-            .collect();
-        SourceSnapshot::new(self.revision, sources)
+            .collect::<BTreeMap<_, _>>();
+        SourceSnapshot::from_sorted(self.revision, sources.into_iter())
     }
 
     /// Apply one batch of changes as one revision and return the changed
@@ -322,7 +348,6 @@ impl SourceCapture {
         changes: impl IntoIterator<Item = ProjectChange>,
     ) -> Vec<Utf8PathBuf> {
         let mut changed = Vec::new();
-        let mut membership = false;
         for change in changes {
             let path = key(change.path());
             let mut lanes = self.lanes_of(&path);
@@ -344,13 +369,12 @@ impl SourceCapture {
                     states.remove(&path);
                 }
             }
-            membership |= self.put(path.clone(), lanes);
+            self.put(path.clone(), lanes);
             changed.push(path.into_path_buf());
         }
         if !changed.is_empty() {
             self.revision += 1;
         }
-        self.publish_inventory(membership);
         changed.sort();
         changed.dedup();
         changed
@@ -365,14 +389,9 @@ impl SourceCapture {
                 return;
             }
             self.revision += 1;
-            self.replace_file_states(
-                next.iter()
-                    .map(|(path, source)| (path.clone(), state_of(source)))
-                    .collect(),
-            );
-            let mut membership = false;
+            self.replace_file_states(states_of(&next));
             for (path, source) in next {
-                membership |= self.put(
+                self.put(
                     path,
                     Lanes {
                         disk: Some(source),
@@ -380,18 +399,16 @@ impl SourceCapture {
                     },
                 );
             }
-            self.publish_inventory(membership);
             return;
         }
         let mut changes = Vec::new();
-        let mut membership = false;
         for (path, lanes) in &current {
             if lanes.disk.is_none() || next.contains_key(path) {
                 continue;
             }
             if lanes.overlay.is_some() {
                 // The overlay stays effective; only its saved lane goes.
-                membership |= self.put(
+                self.put(
                     path.clone(),
                     Lanes {
                         disk: None,
@@ -410,8 +427,15 @@ impl SourceCapture {
                 });
             }
         }
-        self.publish_inventory(membership);
         self.apply_source_changes(changes);
+    }
+
+    /// Let `observe` add sources that the build of this revision read itself.
+    /// They are part of it, so its outputs stay current.
+    pub(crate) fn at_this_revision(&mut self, observe: impl FnOnce(&mut Self)) {
+        let revision = self.revision;
+        observe(self);
+        self.revision = revision;
     }
 
     /// Put back a saved source without a new revision (rebuild rollback).
@@ -419,8 +443,7 @@ impl SourceCapture {
         let path = key(path);
         let mut lanes = self.lanes_of(&path);
         lanes.disk = source;
-        let membership = self.put(path, lanes);
-        self.publish_inventory(membership);
+        self.put(path, lanes);
     }
 
     pub fn checkpoint_sources(&self) -> SourcesCheckpoint {
@@ -434,16 +457,14 @@ impl SourceCapture {
     /// Restore a checkpoint at a revision above both the live and the
     /// checkpointed one.
     pub fn restore_sources(&mut self, checkpoint: &SourcesCheckpoint) {
-        let mut membership = false;
         for path in self.all_lanes().into_keys() {
             if !checkpoint.lanes.contains_key(&path) {
-                membership |= self.put(path, Lanes::default());
+                self.put(path, Lanes::default());
             }
         }
         for (path, lanes) in &checkpoint.lanes {
-            membership |= self.put(path.clone(), lanes.clone());
+            self.put(path.clone(), lanes.clone());
         }
-        self.publish_inventory(membership);
         self.states = checkpoint.states.clone();
         self.revision = self.revision.max(checkpoint.revision) + 1;
     }
@@ -451,13 +472,12 @@ impl SourceCapture {
     /// Drop every saved source and file state, keeping overlays and their
     /// states, at a new revision. Input identities are kept.
     pub fn reset_saved_sources(&mut self) {
-        let mut membership = false;
         let mut states = BTreeMap::new();
         for (path, lanes) in self.all_lanes() {
             if let Some(overlay) = &lanes.overlay {
                 states.insert(path.clone(), state_of(overlay));
             }
-            membership |= self.put(
+            self.put(
                 path,
                 Lanes {
                     disk: None,
@@ -465,7 +485,6 @@ impl SourceCapture {
                 },
             );
         }
-        self.publish_inventory(membership);
         self.replace_file_states(states);
         self.revision += 1;
     }
@@ -509,11 +528,11 @@ mod tests {
         sources.apply_source_changes([overlay(path.as_str(), "{\"overlay\":true}")]);
         assert_eq!(sources.source_text(path), Some("{\"overlay\":true}"));
         let file = sources.file(path.as_str()).unwrap();
-        assert_eq!(file.content(sources.db()).as_ref(), "{\"overlay\":true}");
+        assert_eq!(file.revision(sources.db()).as_ref(), "{\"overlay\":true}");
         sources.apply_source_changes([ProjectChange::EditorOverlayRemoval(path.into())]);
         assert_eq!(sources.source_text(path), Some("{\"disk\":true}"));
         assert_eq!(sources.file(path.as_str()), Some(file));
-        assert_eq!(file.content(sources.db()).as_ref(), "{\"disk\":true}");
+        assert_eq!(file.revision(sources.db()).as_ref(), "{\"disk\":true}");
         assert_eq!(
             sources.file_states().get(path),
             Some(&state_of(&"{\"disk\":true}".into()))
@@ -523,14 +542,14 @@ mod tests {
     #[test]
     fn query_inputs_share_the_stored_allocation() {
         let mut sources = SourceCapture::new();
-        let text: Arc<str> = Arc::from("{}");
+        let text = salp_revision::Revision::from("{}");
         sources.apply_source_changes([upsert("BP/a.json", SourceContent::Text(text.clone()))]);
         let file = sources.file("BP/a.json").unwrap();
-        assert!(Arc::ptr_eq(file.content(sources.db()), &text));
+        assert!(file.revision(sources.db()).same(&text));
         // An equal saved text keeps the allocation and the input.
         sources.set_disk_sources(BTreeMap::from([(PathKey::from("BP/a.json"), "{}".into())]));
         assert_eq!(sources.file("BP/a.json"), Some(file));
-        assert!(Arc::ptr_eq(file.content(sources.db()), &text));
+        assert!(file.revision(sources.db()).same(&text));
     }
 
     #[test]
@@ -661,8 +680,32 @@ mod tests {
         let paths = [PathKey::from("BP/a.json"), PathKey::from("missing.json")];
         let partial = sources.snapshot_paths(&paths);
         assert_eq!(partial.revision, sources.revision());
-        assert_eq!(partial.sources().len(), 1);
+        assert_eq!(partial.len(), 1);
         assert_eq!(partial.source(Utf8Path::new("BP/a.json")), Some("overlay"));
+    }
+
+    #[test]
+    fn a_snapshot_merges_text_and_binary_lanes_in_path_order() {
+        let mut sources = SourceCapture::new();
+        sources.apply_source_changes([
+            upsert("a-b.json", "sibling"),
+            upsert("a/b.json", "nested"),
+            upsert("a/c.png", vec![0, 255]),
+            upsert("a/d.json", vec![1, 255]),
+            overlay("a/d.json", "text"),
+        ]);
+        let snapshot = sources.snapshot();
+        let entries = snapshot
+            .entries()
+            .map(|(path, source)| (path.as_str(), source.bytes()));
+        assert!(entries.eq([
+            ("a/b.json", b"nested".as_slice()),
+            ("a/c.png", &[0, 255]),
+            ("a/d.json", b"text"),
+            ("a-b.json", b"sibling"),
+        ]));
+        assert!(sources.has_overlay("a/d.json".into()));
+        assert!(!sources.has_overlay("a/b.json".into()));
     }
 
     #[test]

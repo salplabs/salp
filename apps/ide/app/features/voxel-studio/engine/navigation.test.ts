@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import * as three from '@salpland/scene'
+import * as three from '@salplabs/scene'
 import { expect, it } from 'vitest'
 import { createNavigation } from './navigation'
 import { DEFAULT_NAVIGATION_PREFS } from './navigationInputModel'
@@ -58,4 +58,18 @@ it('orbits the point under the pointer again once the camera moved elsewhere', (
   drag(1, true)
   drag(1)
   expect(navigation.snapshot().target).toEqual({ x: 500, y: 0, z: 500 })
+})
+
+it('follows two fingers on a trackpad as it follows a drag', () => {
+  const dragged = studio()
+  const scrolled = studio()
+  for (const { navigation } of [dragged, scrolled]) navigation.frameBox(box)
+  const { yaw } = dragged.navigation
+  dragged.drag(1)
+  // Fingers that go right scroll to the left.
+  const event = new WheelEvent('wheel', { deltaX: -30, deltaY: 0 })
+  scrolled.navigation.wheel(Object.assign(event, { wheelDeltaX: 90, wheelDeltaY: 0 }))
+  const turn = dragged.navigation.yaw - yaw
+  expect(turn).not.toBe(0)
+  expect(Math.sign(scrolled.navigation.yaw - yaw)).toBe(Math.sign(turn))
 })

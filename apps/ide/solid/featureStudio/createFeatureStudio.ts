@@ -29,7 +29,7 @@ import {
   type FeatureSettingValue
 } from '~/shared/featurePlanning'
 import { PIN_LIMIT } from '../../app/features/featureStudio/featurePins'
-import type { CardGridScroll } from '@salpland/ui'
+import type { CardGridScroll } from '@salplabs/ui'
 import {
   createBaseCatalog,
   listedBases,
@@ -307,14 +307,14 @@ export function createFeatureStudio(model: FeatureStudioModel) {
     return listedBases(view.kind, recents(), bases()).filter(base => !shown.includes(base))
   })
   /**
-   * Where the full list's scroll is remembered: its kind, source, layout and
-   * narrowing, as of the list it shows.
+   * Where the full list's scroll is remembered: its project, kind, source,
+   * layout and narrowing, as of the list it shows.
    */
   const listKey = createMemo(() => {
     const list = bases()
     const origin = origins.get(list)
     const narrowing = view.narrowed ? view.query.trim() : ''
-    return `${origin?.kind ?? view.kind}\0${origin?.source ?? view.source}\0${view.layout}\0${narrowing}`
+    return `${origin?.owner ?? model.ownerKey()}\0${origin?.kind ?? view.kind}\0${origin?.source ?? view.source}\0${view.layout}\0${narrowing}`
   })
   /** The query each set of results answers. */
   const searchQueries = new WeakMap<readonly unknown[], string>()
@@ -339,7 +339,8 @@ export function createFeatureStudio(model: FeatureStudioModel) {
   /** Where search results' scroll is remembered, as of the results shown. */
   const resultsKey = createMemo(() => {
     const matches = results()
-    return `search\0${origins.get(matches)?.source ?? view.source}\0${view.layout}\0${searchQueries.get(matches) ?? ''}`
+    const origin = origins.get(matches)
+    return `search\0${origin?.owner ?? model.ownerKey()}\0${origin?.source ?? view.source}\0${view.layout}\0${searchQueries.get(matches) ?? ''}`
   })
 
   /** Each click applies its requested state to the latest file, in click order. */

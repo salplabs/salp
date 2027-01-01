@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Menu, Select, ToolbarButton, type MenuItem } from '@salpland/ui'
+import { Menu, Select, ToolbarButton, type MenuItem } from '@salplabs/ui'
 import {
   BIOME_TAG_TEST,
   BIOME_TESTS,

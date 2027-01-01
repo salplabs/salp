@@ -1,9 +1,11 @@
-import type { PeekLease } from '@salpland/pegea/extensions/peek'
-import type { EditorDocument } from '@salpland/pegea'
-import { openExternalUri } from '@salpland/ide-runtime/browser/shell'
-import { parseVanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
-import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salpland/pegea-lsp'
-import { documentCardTheme } from '@salpland/ui/document-card'
+import type { PeekLease } from '@salplabs/pegea/extensions/peek'
+import type { EditorDocument } from '@salplabs/pegea'
+import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
+import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
+import { LANGUAGE_INITIALIZATION } from '@salplabs/ide-runtime/protocol'
+import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import { LanguageClient, type DocumentationHost, type OpenDocument } from '@salplabs/pegea-lsp'
+import { documentCardTheme } from '@salplabs/ui/document-card'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   bundledLanguages,
@@ -31,6 +33,8 @@ export interface LanguageClientOptions extends WorkspaceFiles {
   onServerLog?(level: 'info' | 'warning' | 'error', message: string): void
   /** Gets the problems of every file, also of those that are not open. */
   onDiagnostics?(uri: string, diagnostics: readonly lsp.Diagnostic[]): void
+  /** What it got last for a file. Data that only fixes and help need may be missing. */
+  knownProblems?(uri: string): readonly lsp.Diagnostic[] | undefined
   onProgress?(token: string | number, value: LspWorkDoneProgress): void
   /** The index took in a finished build, which can change what is unused. */
   onBuilt?(): void
@@ -73,13 +77,12 @@ export class IdeLanguageClient extends LanguageClient {
   private readonly unstored = new Set<string>()
   private languages: readonly ContributedLanguage[] = bundledLanguages
   private readonly languageListeners = new Set<() => void>()
-  private readonly published = new Map<string, readonly lsp.Diagnostic[]>()
 
   constructor(readonly project: LanguageClientOptions) {
     super(
       {
         rootUri: project.rootUri,
-        initializationOptions: { workspaceDiagnostics: true },
+        initializationOptions: LANGUAGE_INITIALIZATION,
         onNotification: (method, params) => this.notified(method, params),
         onRequest: method => (method === 'window/workDoneProgress/create' ? null : undefined),
         onError: (error, method) => project.onServerLog?.('warning', `${method}: ${error.message}`)
@@ -98,10 +101,7 @@ export class IdeLanguageClient extends LanguageClient {
     const scratchRoot = `${project.toFileUri(SCRATCH_DOCUMENT)}/`
     this.diagnostics.subscribe((uri, items) => {
       // Schema questions examine texts that belong to no one.
-      if (uri.startsWith(scratchRoot)) return
-      if (items.length) this.published.set(uri, items)
-      else this.published.delete(uri)
-      project.onDiagnostics?.(uri, items)
+      if (!uri.startsWith(scratchRoot)) project.onDiagnostics?.(uri, items)
     })
   }
 
@@ -135,9 +135,14 @@ export class IdeLanguageClient extends LanguageClient {
     return lspLanguageIdFromPath(path, undefined, this.languages)
   }
 
-  /** The last problems of a file, as the server sent them. */
+  /**
+   * The problems of a file. The server examines a file again when it opens. What the project knew
+   * before stands in for that, so nothing in a form moves when the answer comes.
+   */
   problemsOf(uri: string): readonly lsp.Diagnostic[] {
-    return this.published.get(uri) ?? NONE
+    const file = this.documents.get(uri)
+    const all = file && this.diagnostics.of(file).all
+    return all ?? this.project.knownProblems?.(uri) ?? NONE
   }
 
   /** Keeps a file open also without a view, so the server has no work when the user returns. */
@@ -175,6 +180,15 @@ export class IdeLanguageClient extends LanguageClient {
   /** The server got the text of the file, or the file is gone. */
   stored(uri: string): void {
     this.unstored.delete(uri)
+  }
+
+  /** Closing a tab must not put back a file the server just saw disappear. */
+  storedOutside({ paths, everything }: OutsideChanges): void {
+    if (everything) return this.unstored.clear()
+    for (const path of paths) {
+      if (!this.unstored.size) break
+      this.stored(this.project.toFileUri(path))
+    }
   }
 
   override async findDefinition(
@@ -224,11 +238,10 @@ export class IdeLanguageClient extends LanguageClient {
       case 'salp/languages': {
         const { languages, errors = [] } = params as {
           languages?: ContributedLanguage[]
-          errors?: { manifest: string; message: string }[]
+          errors?: string[]
         }
         if (Array.isArray(languages)) this.setContributedLanguages(languages)
-        for (const { manifest, message } of errors)
-          project.onServerLog?.('error', `${manifest}: ${message}`)
+        for (const error of errors) project.onServerLog?.('error', error)
         break
       }
       case 'salp/built':

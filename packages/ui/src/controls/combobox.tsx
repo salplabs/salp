@@ -17,6 +17,7 @@ import { resolveControlSlots } from './shared'
 import { pickerToggleLabel } from './picker-shared'
 import { ComboboxViewport } from './combobox-viewport'
 import type { ComboboxProps, SelectOption } from './picker-types'
+import { onViewHidden } from '../view-shown'
 
 export type ComboboxEntry = SelectOption & { keywords: string[] }
 
@@ -65,6 +66,9 @@ export function Combobox(source: ComboboxProps) {
       holdFocusOpen = false
     })
   }
+  onViewHidden(() => {
+    if (open()) controller.close()
+  })
   const openOnFocus = () => {
     if (props.openOnFocus === false || props.disabled || props.readOnly || holdFocusOpen) return
     // The trigger focuses the input before it toggles, and keys may open and close the list

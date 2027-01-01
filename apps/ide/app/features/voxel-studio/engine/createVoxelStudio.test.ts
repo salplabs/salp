@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
+import { useToast } from '~/composables/useToast'
 import { whenSettled } from '~/runtime/settled'
 import { flushPromises, mountOwner } from '../../../../test/owner'
 import type { StudioEdit } from './studioTypes'
@@ -16,7 +17,7 @@ vi.mock('~/features/shared/vanillaModelCatalog', () => ({
 }))
 vi.mock('./voxelRenderer', () => ({
   createVoxelRenderer: async () => {
-    const three = await import('@salpland/scene')
+    const three = await import('@salplabs/scene')
     const perspective = new three.PerspectiveCamera()
     return {
       three,
@@ -38,13 +39,19 @@ vi.mock('./voxelRenderer', () => ({
 
 let app: ReturnType<typeof mountOwner> | null = null
 
+const message = () => useToast().snapshot().at(-1)
+
 afterEach(() => {
+  useToast().clear()
   app?.unmount()
   app = null
   vi.unstubAllGlobals()
 })
 
-function mountStudio() {
+function mountStudio(
+  viewState: Record<string, unknown> = {},
+  loading: () => string | null = () => null
+) {
   // Surface sampling misses this buried cell; the authoritative read does not.
   let epoch = 0
   const [historyGeneration, setHistoryGeneration] = createSignal(0)
@@ -55,13 +62,13 @@ function mountStudio() {
   const source = {
     kind: 'world',
     editable: () => true,
-    loading: () => null,
+    loading,
     error: () => null,
     revision: () => 0,
     historyGeneration,
     historyEpoch: () => epoch,
     blockAt: () => null,
-    canEdit: () => true,
+    canEdit: (_cell: { x: number }): boolean => true,
     apply: vi.fn(async (_edits: StudioEdit[]) => 1),
     canUndo: (): boolean => false,
     canRedo: (): boolean => false,
@@ -71,7 +78,7 @@ function mountStudio() {
     contentBounds: () => null,
     planeY: () => 0,
     isSolid: () => false,
-    readBox: async () => [],
+    readBox: async (): ReturnType<VoxelStudioSource['readBox']> => [],
     attach: () => () => {},
     usedBlocks: () => []
   } satisfies VoxelStudioSource
@@ -79,7 +86,7 @@ function mountStudio() {
   app = mountOwner(() => {
     studio = createVoxelStudio({
       source,
-      viewState: {},
+      viewState,
       textureContext: () => null,
       library: () => null,
       libraryReady: () => null,
@@ -105,6 +112,44 @@ describe('world studio commits', () => {
     expect(studio.persistTransientState().selection).toBeNull()
   })
 
+  it('looks from the same place when its tab opens in another pane', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const open = async (viewState?: Record<string, unknown>) => {
+      const { studio } = mountStudio(viewState)
+      studio.canvas[1](document.createElement('canvas'))
+      studio.viewport[1](document.createElement('div'))
+      await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
+      return studio
+    }
+    const first = await open()
+    first.frameBox({ min: { x: 3, y: 4, z: 5 }, max: { x: 9, y: 9, z: 9 } })
+    const left = first.persistTransientState()
+    app!.unmount()
+    const second = await open({ studio: left })
+    expect(second.persistTransientState().camera).toEqual(left.camera)
+  })
+
+  it('still frames the content when its tab was left while it loaded', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    const { studio } = mountStudio({}, () => 'Loading')
+    studio.canvas[1](document.createElement('canvas'))
+    studio.viewport[1](document.createElement('div'))
+    await vi.waitFor(() => expect(studio.ready[0]()).toBe(true))
+    expect(studio.persistTransientState().camera ?? null).toBeNull()
+  })
+
   it('ignores other pointers and stops extending a canceled selection drag', async () => {
     vi.stubGlobal(
       'ResizeObserver',
@@ -119,7 +164,7 @@ describe('world studio commits', () => {
     studio.canvas[1](canvas)
     studio.viewport[1](document.createElement('div'))
     await flushPromises()
-    await vi.waitFor(() => expect(studio.ready[0](), studio.notice[0]()?.message).toBe(true))
+    await vi.waitFor(() => expect(studio.ready[0](), message()?.title).toBe(true))
     const press = (clientX: number) =>
       canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX }))
     const send = (type: string, pointerId: number, clientX: number) =>
@@ -176,6 +221,27 @@ describe('world studio commits', () => {
       [2, 3, 4],
       [9]
     ])
+  })
+
+  it('keeps a chest at the right edge when ArrowRight and Enter would move it outside', async () => {
+    const { studio, source } = mountStudio()
+    const cell = { x: source.limits().max.x, y: 1, z: 1 }
+    const chest = { name: 'minecraft:chest', states: {}, version: 1 }
+    source.canEdit = ({ x }) => x <= cell.x
+    source.readBox = async () => [
+      { ...cell, block: chest, voxelData: { positionData: [10, 0, 0] } }
+    ]
+    studio.setSelection({ min: cell, max: cell })
+    await studio.moveSelection()
+    for (const key of ['ArrowRight', 'Enter']) {
+      await whenSettled()
+      studio.onKeyDown(new KeyboardEvent('keydown', { key }))
+    }
+    await flushPromises()
+    expect(source.apply).not.toHaveBeenCalled()
+    expect(studio.persistTransientState().selection).toEqual({ min: cell, max: cell })
+    expect(studio.placement[0]()?.anchor.x).toBe(cell.x + 1)
+    expect(message()?.title).toContain('editable area')
   })
 
   it('moves a disjoint selection without shifting earlier edits for every cleared cell', async () => {
@@ -248,7 +314,7 @@ describe('world studio commits', () => {
     await studio.jumpHistory(2)
     await whenSettled()
     expect(source.redo).toHaveBeenCalledOnce()
-    expect(studio.notice[0]()).toMatchObject({ tone: 'error' })
+    expect(message()).toMatchObject({ color: 'error' })
   })
 
   it('records the staged count and reports a partial edit failure', async () => {
@@ -258,9 +324,9 @@ describe('world studio commits', () => {
     await studio.selectionOps.clear()
     await whenSettled()
     expect(studio.persisted.history.entries).toEqual([{ label: 'Delete', count: 1 }])
-    expect(studio.notice[0]()).toMatchObject({
-      tone: 'error',
-      message: expect.stringContaining('write failed')
+    expect(message()).toMatchObject({
+      color: 'error',
+      title: expect.stringContaining('write failed')
     })
   })
 

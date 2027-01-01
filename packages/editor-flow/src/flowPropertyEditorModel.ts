@@ -1,5 +1,5 @@
-import type { JsonEditorProperty } from '@salpland/protocol'
-import { formSchemaFromEditorProperty, starterValue } from '@salpland/editor-json-form'
+import type { JsonEditorProperty } from '@salplabs/protocol'
+import { formSchemaFromEditorProperty, starterValue } from '@salplabs/editor-json-form'
 
 /**
  * The value a newly added component, response or property starts with. Flow

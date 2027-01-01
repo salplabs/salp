@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import type { OpenedProject, ProjectSession } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject, ProjectSession } from '@salplabs/ide-runtime/protocol'
 import { createLifetime } from '~/runtime/owner'
 import { useBuildSource } from './useBuildSource'
 

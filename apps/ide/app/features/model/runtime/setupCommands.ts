@@ -1,5 +1,6 @@
+import { editJsonc, Jsonc } from '@salplabs/json-source'
 import type { Signal } from '@solidjs/signals'
-import type { EntityState } from '@salpland/model-viewer/core'
+import type { EntityState } from '@salplabs/model-viewer/core'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { blockStates } from '../blockPreview'
 import {
@@ -74,7 +75,7 @@ type Bindings = {
   reloadEntity: () => Promise<void>
   reloadBlock: () => Promise<void>
   reloadOwner: () => Promise<void>
-  editEntity: (change: (text: string) => string | null) => Promise<string | null>
+  editEntity: (change: (file: Jsonc) => Jsonc | null) => Promise<string | null>
   renderControllerToEdit: (id: string) => Promise<{ path: string } | { error: string }>
 }
 
@@ -142,7 +143,7 @@ export function createSetupCommands(bindings: Bindings) {
       const terrainText = await readProject(terrainPath).catch(() => null)
       const terrain = terrainTextureEdit(terrainText, base, textureReference(path, pack))
       if ('error' in terrain) return terrain
-      const blockAfter = blockTextureEdit(blockText, terrain.name)
+      const blockAfter = editJsonc(blockText, file => blockTextureEdit(file, terrain.name))
       if (blockAfter === null) return { error: 'Only blocks with components take a texture.' }
       await bindings.fileHistory.writeAll([
         { path, before: null, after: bytes },
@@ -440,15 +441,18 @@ export function createSetupCommands(bindings: Bindings) {
             matches: [geometryId]
           })
           if (!path) return { error: `No file declares ${geometryId}.` }
-          let after: string | null
-          if (commands.isBlockSeed()) after = linkBlockGeometryEdit(entity.text, geometryId)
+          const file = new Jsonc(entity.text)
+          let after: Jsonc | null
+          if (commands.isBlockSeed()) after = linkBlockGeometryEdit(file, geometryId)
           else {
-            const linked = linkGeometryEdit(entity.text, geometryId)
+            const linked = linkGeometryEdit(file, geometryId)
             if ('error' in linked) return linked
-            after = linked.text
+            after = linked.file
           }
           if (after === null) return { error: 'Only blocks with components take a geometry.' }
-          await bindings.fileHistory.writeAll([{ path: owner, before: entity.text, after }])
+          await bindings.fileHistory.writeAll([
+            { path: owner, before: entity.text, after: after.source }
+          ])
           await bindings.reloadOwner()
           return { geometryPath: path, geometryId }
         }
@@ -503,9 +507,9 @@ export function createSetupCommands(bindings: Bindings) {
         const path = free.path
         const changes: StudioFileChange[] = [{ path, before: null, after: bytes }]
         if (owner && ownerText !== null) {
-          const linked = linkTextureEdit(ownerText, textureReference(path, pack))
+          const linked = linkTextureEdit(new Jsonc(ownerText), textureReference(path, pack))
           if ('error' in linked) return linked
-          changes.push({ path: owner, before: ownerText, after: linked.text })
+          changes.push({ path: owner, before: ownerText, after: linked.file.source })
         }
         await bindings.fileHistory.writeAll(changes)
         bindings.ownerTextureFiles[1]([...new Set([...bindings.ownerTextureFiles[0](), path])])
@@ -529,7 +533,7 @@ export function createSetupCommands(bindings: Bindings) {
       try {
         const entity = { path: owner, text: await context.readText(owner) }
         // The same identifier newPartPlan names the file after, so `existing` is that file.
-        const identifier = entityIdentifier(entity.text)
+        const identifier = entityIdentifier(new Jsonc(entity.text))
         if (!identifier) return { error: 'Only client entities and attachables take this.' }
         const pack = commands.resourcePack()
         const path = newPartPath(kind, pack, entityShortId(identifier))
@@ -567,10 +571,10 @@ export function createSetupCommands(bindings: Bindings) {
     },
     /** Use an existing animation, animation controller or render controller in the entity. */
     linkPart: async (kind: NewPartKind, id: string): Promise<string | null> =>
-      bindings.editEntity(text => {
-        if (kind === 'renderController') return linkRenderControllerEdit(text, id)
-        const linked = linkAnimationEdit(text, id, { animate: kind === 'animationController' })
-        return 'error' in linked ? null : linked.text
+      bindings.editEntity(file => {
+        if (kind === 'renderController') return linkRenderControllerEdit(file, id)
+        const linked = linkAnimationEdit(file, id, { animate: kind === 'animationController' })
+        return 'error' in linked ? null : linked.file
       })
   }
   return commands

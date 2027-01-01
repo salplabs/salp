@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Text } from '@salpland/pegea'
-import type { DebuggerRequest } from '@salpland/ide-runtime/protocol'
+import { Text } from '@salplabs/pegea'
+import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
 
 import { createScriptDebugger } from './scriptDebugger'
 import { createCodeEditor } from '../codeEditor/codeEditor'

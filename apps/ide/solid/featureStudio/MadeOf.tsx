@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
-import { Button, Icon, ListGroup, ListItem, SegmentedControl } from '@salpland/ui'
-import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
+import { Button, Icon, ListGroup, ListItem, SegmentedControl } from '@salplabs/ui'
+import { resolveFileIcon } from '@salplabs/ide-runtime/browser/shell'
 import type { FeatureFile, FeatureFileChoice } from '~/shared/featurePlanning'
 import type { FeatureStudio } from './createFeatureStudio'
 import { fileRole } from './featureDraft'

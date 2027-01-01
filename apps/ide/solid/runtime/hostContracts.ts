@@ -1,17 +1,17 @@
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
 import type { MinecraftAttention } from '~/composables/useLiveReload'
 import type { Notifications } from './notifications'
 import type { AgentView } from './agent/agentView'
 import type { Notices } from './notices'
-import type { UiExtensionHost } from '@salpland/ide-extension-api'
+import type { UiExtensionHost } from '@salplabs/ide-extension-api'
 import type { Windows } from '../windows/contracts'
 import type { CommandBar } from './commandBar'
 import type { Output } from './output'
 import type { Panels } from './panels'
 import type { EditorWorkspace } from './editor/group'
-import type { ShellRegionId } from '@salpland/ide-core/layout'
+import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import type { SidebarHost } from '../../app/shared/sidebarHost'
 import type { Explorer } from './explorer'
 import type { WorkflowChoice, WorkflowRequest } from '../workflows/contracts'
@@ -95,6 +95,8 @@ export type WorkbenchState = {
     cursor: { line: number; column: number } | null
     problems: { errors: number; warnings: number; infos: number }
     languageStatus: 'idle' | 'connecting' | 'ready' | 'error' | 'recovering'
+    /** The server is ready, but computes and answers nothing meanwhile. */
+    languageBusy: boolean
     languageError: string | null
     indexing: { percentage: number | null; message: string | null; label?: string } | null
     branch: string | null
@@ -149,7 +151,6 @@ export type WorkbenchCommands = {
   selectOutputTab(id: string): void
   setOutputMaximized(maximized: boolean): void
   setOutputSize(size: number): void
-  setSidebarCollapsed(collapsed: boolean): void
   showProblems(): void
   restartLanguage(): void
   showLanguageLog(): void
@@ -174,7 +175,7 @@ export type WorkbenchHost = {
 
 export type WorkbenchSessionServices = {
   notifications?: Notifications
-  agent?: AgentView
+  agent?: () => AgentView | null
   windows?: Windows
 }
 

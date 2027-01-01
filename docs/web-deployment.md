@@ -14,7 +14,7 @@ The site includes the docs, guides, blog and Overbite demo. The phone host serve
 
 ## Prepare
 
-Follow the [development setup](../CONTRIBUTING.md) for Node, pnpm and Rust. Run commands from the repository root in a trusted checkout. The builds above work without Cloudflare credentials. Check the [Workers asset limits](https://developers.cloudflare.com/workers/platform/limits/) when the IDE's WebAssembly modules grow.
+Follow the [development setup](../CONTRIBUTING.md) for Node, pnpm and Rust. Run commands from the repository root in a trusted checkout. The builds above work without Cloudflare credentials. Cloudflare [limits each static asset to 25 MiB](https://developers.cloudflare.com/workers/platform/limits/#static-assets) before HTTP compression. The IDE build checks its files against that. It writes the workspace engine as one `.wasm.gz` file, which the app unpacks itself. Serve it as an ordinary binary file, without a `Content-Encoding: gzip` header. Desktop and npm builds keep the raw module.
 
 Sign in locally and pin the account ID from the Cloudflare dashboard in your shell. Keep credentials out of the repository.
 
@@ -41,9 +41,9 @@ pnpm -C packages/actions deploy:cloudflare --preview web-check
 
 Check the URLs Void prints.
 
-- **Site** — Open `/docs/cli/ci` and `/overbite`, check that the demo QR points to the preview host, download the demo and check that an unknown path returns 404.
-- **IDE** — Open a project, refresh a deep link and run a build. Check that the browser loads the WebAssembly and Bedrock data files.
-- **Phone** — Open `/phone` with a sample fragment from a public test build. Check for HTTP 200 without a redirect, scan the QR code and verify the GitHub destination. Keep analytics and script injection off this host. Scripts can read the fragment even though the browser omits it from HTTP requests.
+- **Site:** open `/docs/cli/ci` and `/overbite`, check that the demo QR points to the preview host, download the demo and check that an unknown path returns 404.
+- **IDE:** open a project, refresh a deep link and run a build. Check that the browser loads the WebAssembly and Bedrock data files.
+- **Phone:** open `/phone` with a sample fragment from a public test build. Check for HTTP 200 without a redirect, scan the QR code and verify the GitHub destination. Keep analytics and script injection off this host. Scripts can read the fragment even though the browser omits it from HTTP requests.
 
 Remove each test deployment from its package directory when finished. For example, run `pnpm -C apps/site exec void project preview delete web-check --platform cloudflare` for the site.
 

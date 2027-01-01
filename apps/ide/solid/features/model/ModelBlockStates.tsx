@@ -8,7 +8,7 @@ import {
   Switch,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { NEIGHBOURS } from '../../../app/features/model/blockNeighbourhood'
 import type { BlockStateValue } from '../../../app/features/model/blockPreview'
 import type { ModelPreviewController } from './useModelRuntime'

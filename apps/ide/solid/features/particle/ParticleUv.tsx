@@ -1,4 +1,4 @@
-import { Alert } from '@salpland/ui'
+import { Alert } from '@salplabs/ui'
 import { For, Show, untrack } from 'solid-js'
 import { createParticleUvController } from '../../../app/features/particle/runtime/createParticleUvController'
 import { useParticle } from './ParticleContext'

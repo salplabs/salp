@@ -1,4 +1,4 @@
-import { linePrefix } from '../text/indent'
+import { LineReader, linePrefix } from '../text/indent'
 import { part } from '../view/element'
 import type { Text } from '../text/text'
 import { singleSelection } from '../model/selection'
@@ -34,19 +34,6 @@ const CSS_TEXT = `
 }
 `
 
-/** The blocks around a line that start above it, from the outside in. */
-interface Blocks {
-  line: number
-  count: number
-  /** The bracket that the innermost one starts with, in a text. */
-  opener: number
-  text: Text | undefined
-  /** Blocks whose end is not known go on at least until this line. */
-  soughtTo: number
-  readonly headers: Int32Array
-  readonly ends: Int32Array
-}
-
 interface StickyRow {
   readonly element: HTMLElement
   readonly number: HTMLElement
@@ -63,22 +50,16 @@ interface StickyRow {
  * they are written again when others take their place.
  */
 export class StickyLines {
-  private readonly element = part('sticky')
+  readonly #element = part('sticky')
   readonly #rows: StickyRow[] = []
   #hasColors = false
-  /** The blocks around the last lines that were at the top, because scrolling asks for them again. */
-  readonly #known: Blocks[] = Array.from({ length: 8 }, () => ({
-    line: -1,
-    count: 0,
-    opener: -1,
-    text: undefined,
-    soughtTo: 0,
-    headers: new Int32Array(DEEPEST),
-    ends: new Int32Array(DEEPEST)
-  }))
-  private text: Text | undefined
-  #structure = -1
-  private top = -1
+  /** The first and last lines of the blocks around a line that start above it, from the inside out. */
+  readonly #headers = new Int32Array(DEEPEST)
+  readonly #ends = new Int32Array(DEEPEST)
+  /** The line that these are around. */
+  #line = 0
+  #text: Text | undefined
+  #top = -1
   #layoutVersion = -1
   #options: EditorViewOptions | undefined
   #left = -1
@@ -89,25 +70,19 @@ export class StickyLines {
 
   constructor(
     private readonly view: EditorView,
-    private mostLines = 3
+    private readonly mostLines = 3
   ) {
     installStyle(CSS_TEXT)
-    this.element.setAttribute('aria-hidden', 'true')
-    this.element.addEventListener('mousedown', this.#clicked)
-    view.canvas.prepend(this.element)
+    this.#element.setAttribute('aria-hidden', 'true')
+    this.#element.addEventListener('mousedown', this.#clicked)
+    view.canvas.prepend(this.#element)
     this.#unsubscribe = view.onRendered(this.#update)
-    this.#update()
-  }
-
-  setMostLines(mostLines: number): void {
-    this.mostLines = mostLines
-    this.top = -1
     this.#update()
   }
 
   dispose(): void {
     this.#unsubscribe()
-    this.element.remove()
+    this.#element.remove()
     this.view.stickyHeight = 0
   }
 
@@ -123,23 +98,7 @@ export class StickyLines {
       scrollLeft: left,
       scrollTop: top
     } = view
-    const isSameText = text === this.text
-    if (
-      isSameText &&
-      top === this.top &&
-      left === this.#left &&
-      width === this.#width &&
-      gutterWidth === this.#gutterWidth &&
-      layout.version === this.#layoutVersion &&
-      view.colorsBrackets === this.#hasColors
-    )
-      return
-    const isRefolded = layout.isFolded && layout.version !== this.#layoutVersion
-    if (view.structure !== this.#structure || isRefolded) {
-      this.#structure = view.structure
-      this.#indentedEnds.clear()
-      for (const blocks of this.#known) blocks.line = -1
-    }
+    const isSameText = text === this.#text
     const hasMoved =
       left !== this.#left ||
       width !== this.#width ||
@@ -147,10 +106,11 @@ export class StickyLines {
       layout.version !== this.#layoutVersion ||
       view.options !== this.#options
     const isRecolored = view.colorsBrackets !== this.#hasColors
+    if (isSameText && top === this.#top && !hasMoved && !isRecolored) return
     this.#hasColors = view.colorsBrackets
     this.#options = view.options
-    this.text = text
-    this.top = top
+    this.#text = text
+    this.#top = top
     this.#left = left
     this.#width = width
     this.#gutterWidth = gutterWidth
@@ -159,30 +119,38 @@ export class StickyLines {
     const most = Math.min(this.mostLines, Math.floor((height * LARGEST_SHARE) / lineHeight))
     let count = 0
     let push = 0
+    let outermost = -1
     while (top > 0 && count < most && !push) {
       // A row shows the block that the line right below it is in.
       const place = top + count * lineHeight
-      const blocks = this.#blocksAt(layout.lineAt(place))
-      if (blocks.count <= count) break
+      const line = layout.lineAt(place)
+      // The blocks around a line above are around this one too, up to those that end in between.
+      if (outermost < count || this.#ends[outermost - count]! < line) {
+        // Then only one that starts in between can be here.
+        if (count && view.lineAround(line) < this.#line) break
+        this.#line = line
+        outermost = this.#findBlocks(line) - 1
+        if (outermost < count) break
+      }
       let isInside = true
       for (let index = 0; index < count && isInside; index++)
-        isInside = blocks.headers[index] === this.#rows[index]!.line
+        isInside = this.#headers[outermost - index] === this.#rows[index]!.line
       if (!isInside) break
-      const end = layout.topOf(blocks.ends[count]!)
+      const end = layout.topOf(this.#ends[outermost - count]!)
       if (end <= place) break
-      this.#write(count++, blocks.headers[count - 1]!, isSameText && !isRecolored)
+      this.#write(count, this.#headers[outermost - count]!, isSameText && !isRecolored)
       push = Math.max(0, place + lineHeight - end)
+      count++
     }
     this.#place(count, push, hasMoved)
   }
 
-  #blocksAt(line: number): Blocks {
-    const blocks = this.#known[line & 7]!
-    if (blocks.line === line) return blocks
+  /** Returns how many there are. */
+  #findBlocks(line: number): number {
     const { view } = this
     const { text, language } = view.model
-    const { headers, ends } = blocks
-    blocks.line = line
+    const headers = this.#headers
+    const ends = this.#ends
     let count = 0
     const add = (header: number, end: number) => {
       if (header >= line || end < line || end - header + 1 < FEWEST_LINES) return
@@ -192,63 +160,54 @@ export class StickyLines {
       headers[count] = header
       ends[count++] = end
     }
+    // Where a block ends only matters close to its header. Looking for the end of the outermost one
+    // would read the whole text.
+    const nearest = view.layout.moveBy(line, this.mostLines + FEWEST_LINES)
     if (!language.findBrackets) {
-      for (
-        let header = view.lineAround(line, FARTHEST);
-        header >= 0 && count < DEEPEST;
-        header = view.lineAround(header, FARTHEST)
-      )
-        add(header, this.#endOf(header))
+      const reader = new LineReader(text)
+      let found = 0
+      // An empty line is in the same blocks as the next one that says something.
+      let header = line
+      while (header < nearest && reader.indentOf(header) < 0) header++
+      for (; found < DEEPEST; found++) {
+        header = reader.around(header, FARTHEST)
+        if (header < 0) break
+        headers[found] = header
+        ends[found] = reader.indentOf(header)
+      }
+      // A line ends all blocks that are indented as much, starting with the innermost.
+      const { lines } = text
+      const limit = Math.min(lines, nearest + LINES_AHEAD)
+      let last = line
+      let ended = 0
+      for (let next = line + 1; next < limit && ended < found; next++) {
+        const indent = reader.indentOf(next)
+        if (indent < 0) continue
+        while (ended < found && indent <= ends[ended]!) add(headers[ended++]!, last + 1)
+        last = next
+      }
+      while (ended < found) add(headers[ended++]!, limit < lines ? lines : last + 1)
     } else {
-      let from = text.lineStart(line)
-      let opener = text.openerBefore(from)
-      // Where a block ends only matters close to its header. Looking for the end of the outermost
-      // one would read the whole text.
-      const nearest = view.layout.moveBy(line, this.mostLines + FEWEST_LINES)
-      blocks.opener = opener
-      blocks.text = text
-      // Most neighbours are in the same blocks, which scrolling line by line makes use of.
-      for (let side = -1; side < 2; side += 2) {
-        const near = this.#known[(line + side) & 7]!
-        if (
-          near.line !== line + side ||
-          near.opener !== opener ||
-          near.text !== text ||
-          near.soughtTo < nearest
+      const from = text.lineStart(line)
+      if (!view.knowsBrackets(from)) {
+        // Looks again in the next frame.
+        this.#text = undefined
+        return 0
+      }
+      const openers: number[] = []
+      const closers: number[] = []
+      text.openerBefore(from, openers)
+      text.closerAfter(from, text.lineEnd(nearest + LINES_AHEAD), closers)
+      for (let index = 0; index < openers.length && count < DEEPEST; index++) {
+        const closer = closers[index]
+        add(
+          this.#headerOf(openers[index]!),
+          closer === undefined ? text.lines : text.lineAt(closer)
         )
-          continue
-        headers.set(near.headers)
-        ends.set(near.ends)
-        blocks.soughtTo = near.soughtTo
-        blocks.count = near.count
-        return blocks
-      }
-      const last = (blocks.soughtTo = nearest + LINES_AHEAD)
-      const to = text.lineEnd(last)
-      while (opener >= 0 && count < DEEPEST) {
-        const closer = from < 0 ? -1 : text.closerAfter(from, to)
-        add(this.#headerOf(opener), closer < 0 ? text.lines : text.lineAt(closer))
-        opener = text.openerBefore(opener)
-        from = closer < 0 ? -1 : closer + 1
       }
     }
-    // They were found from the inside out.
-    headers.subarray(0, count).reverse()
-    ends.subarray(0, count).reverse()
-    blocks.count = count
-    return blocks
+    return count
   }
-
-  /** Without brackets, the end has to be looked for line by line. */
-  #endOf(header: number): number {
-    let end = this.#indentedEnds.get(header)
-    if (end === undefined) {
-      end = header + this.view.foldableBelow(header, FARTHEST) + 1
-      this.#indentedEnds.set(header, end)
-    }
-    return end
-  }
-  readonly #indentedEnds = new Map<number, number>()
 
   /** The line that a bracket belongs to: behind parameters on lines of their own, their first. */
   #headerOf(opener: number): number {
@@ -291,7 +250,8 @@ export class StickyLines {
 
   /** The last row is pushed up by the end of its block. */
   #place(count: number, push: number, hasMoved: boolean): void {
-    const { view, element } = this
+    const { view } = this
+    const element = this.#element
     const { lineHeight } = view
     const height = count * lineHeight - push
     view.stickyHeight = height

@@ -1,15 +1,27 @@
-import { grown } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 import { FONT_SIZE } from './scene'
 
 /** Letters that change with their neighbors, so a text can only be drawn as a whole. */
-const JOINED = /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/
+const JOINED = /[\u0590-\u0fff\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]/
 /** Characters made of several code points. */
-const COMBINED = /\p{M}|\p{Cs}|\p{Join_Control}|\p{Variation_Selector}|[\u{10000}-\u{10ffff}]/u
+const COMBINED = /[\p{M}\p{Cs}\p{Join_Control}\u{10000}-\u{10ffff}]/u
 /** Bits of a glyph above its character: the weight. */
 export const BOLD = 1
 
 export const fontOf = (family: string, weight: number, size: number): string =>
   `${weight ? 600 : 400} ${size}px ${family}`
+
+let shared: Glyphs | undefined
+
+/**
+ * The glyphs of a font, which all graphs share: measuring each letter takes longer than laying out
+ * the whole screen. Whoever passes `old` wants others, because a font finished
+ * loading or the texture for them is full.
+ */
+export function glyphsOf(family: string, old?: Glyphs): Glyphs {
+  if (!shared || shared === old || shared.family !== family) shared = new Glyphs(family)
+  return shared
+}
 
 /**
  * Numbers for characters and their widths. The numbers do not depend on the zoom, so the text of a
@@ -24,6 +36,8 @@ export class Glyphs {
   readonly #others = new Map<string, number>()
   readonly #context: CanvasRenderingContext2D | null
   #segmenter: Intl.Segmenter | undefined
+  /** The weight that the context measures. Setting a font takes longer than measuring a letter. */
+  #weight = -1
 
   constructor(readonly family: string) {
     this.#context = document.createElement('canvas').getContext('2d')
@@ -56,7 +70,8 @@ export class Glyphs {
     let width = cluster.length * FONT_SIZE * 0.55
     if (this.#context) {
       // System fonts are wider in small sizes, so a large text would tell a wrong width.
-      this.#context.font = fontOf(this.family, weight, FONT_SIZE)
+      if (weight !== this.#weight) this.#context.font = fontOf(this.family, weight, FONT_SIZE)
+      this.#weight = weight
       width = this.#context.measureText(cluster).width
     }
     this.advances[glyph] = width

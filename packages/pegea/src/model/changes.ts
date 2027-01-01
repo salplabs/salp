@@ -1,4 +1,6 @@
-import { CHUNK_SIZE, type Text } from '../text/text'
+import { startsPair } from '../text/columns'
+import type { Text } from '../text/text'
+import { MERGE_SIZE } from '../text/tree'
 
 /** Mapping positions needs only the length of the inserted text. */
 export interface ChangeRange {
@@ -25,32 +27,18 @@ export function sortChanges(changes: Changes): Changes {
   return sorted
 }
 
-export function applyChanges(text: Text, changes: Changes): Text {
-  for (let index = changes.length - 1; index >= 0; index--) {
-    let { from, to, insert } = changes[index]!
-    // Limit both the gap copied per edit and the string built per batch.
-    // Large pastes keep their own trees. Reversed ranges go to replace for validation.
-    let tail = ''
-    while (index && tail.length < CHUNK_SIZE) {
-      const { from: start, to: end, insert: value } = changes[index - 1]!
-      if (from > to || start > end || Math.max(from - end, insert.length, value.length) > 64) break
-      tail = text.slice(end, from) + insert.toString() + tail
-      from = start
-      insert = value
-      index--
-    }
-    text = text.replace(from, to, tail ? text.create(insert.toString() + tail) : insert)
-  }
-  return text
-}
-
 /** The changes that restore `before` from the text these changes produced. */
 export function invertChanges(before: Text, changes: Changes): Changes {
   let shift = 0
+  let cut: Text | undefined
   return changes.map(({ from, to, insert }) => {
+    // Replacing a word everywhere takes the same one out each time, so all of them share it. Longer
+    // texts share their chunks with the one before, and are not worth reading.
+    if (to - from > MERGE_SIZE || cut?.toString() !== before.slice(from, to))
+      cut = before.cut(from, to)
     const start = from + shift
-    shift += insert.length - (to - from)
-    return { from: start, to: start + insert.length, insert: before.cut(from, to) }
+    shift -= cut.length - insert.length
+    return { from: start, to: start + insert.length, insert: cut }
   })
 }
 
@@ -85,6 +73,33 @@ export function mapPositionFrom(
   return position + shift
 }
 
+/**
+ * Moves ranges past the changes around them, or returns null if a change touches what is in one.
+ * `after` decides whether an empty range ends up behind what is inserted right there.
+ */
+export function movePast<T extends { readonly from: number; readonly to: number }>(
+  ranges: readonly T[],
+  changes: readonly ChangeRange[],
+  after: boolean
+): T[] | null {
+  let index = 0
+  let shift = 0
+  const moved: T[] = []
+  for (const range of ranges) {
+    const { from, to } = range
+    for (; index < changes.length; index++) {
+      const change = changes[index]!
+      if (change.to > from || (!after && from === to && change.from === from)) {
+        if (change.from < to) return null
+        break
+      }
+      shift += change.insert.length - (change.to - change.from)
+    }
+    moved.push({ ...range, from: from + shift, to: to + shift })
+  }
+  return moved
+}
+
 /** The one edit between a text and a string. */
 export function changesTo(text: Text, next: string): Changes {
   const shorter = Math.min(text.length, next.length)
@@ -92,7 +107,7 @@ export function changesTo(text: Text, next: string): Changes {
   if (start === text.length && start === next.length) return []
   let end = text.common(text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
-  if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
+  if (startsPair(next, start - 1)) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--
   const insert = text.create(next.slice(start, next.length - end))
   return [{ from: start, to: text.length - end, insert }]
@@ -103,23 +118,31 @@ export function changesTo(text: Text, next: string): Changes {
  * deleted in a row reverts as one change, however long it gets.
  */
 export function addInverse(steps: Changes[], inverse: Changes): void {
-  const previous = steps.at(-1)
-  if (previous?.length === 1 && inverse.length === 1) {
-    const [earlier] = previous as [Change]
-    const [later] = inverse as [Change]
-    let merged: Change | undefined
-    if (!later.insert.length && !earlier.insert.length && later.from === earlier.to)
-      merged = { from: earlier.from, to: later.to, insert: later.insert }
-    else if (later.from === later.to && earlier.from === earlier.to) {
-      if (later.from === earlier.from - later.insert.length)
-        merged = { from: later.from, to: later.from, insert: later.insert.append(earlier.insert) }
-      else if (later.from === earlier.from)
-        merged = { from: later.from, to: later.from, insert: earlier.insert.append(later.insert) }
-    }
-    if (merged) {
-      steps[steps.length - 1] = [merged]
-      return
-    }
+  const merged = mergeInverse(steps.at(-1), inverse)
+  if (merged) steps[steps.length - 1] = merged
+  else steps.push(inverse)
+}
+
+/** Every caret has to go on where it was, or else nothing is merged. */
+function mergeInverse(previous: Changes | undefined, inverse: Changes): Changes | undefined {
+  if (previous?.length !== inverse.length) return undefined
+  const merged: Change[] = []
+  // How far the carets in front moved this one with the later edit.
+  let shift = 0
+  for (let index = 0; index < inverse.length; index++) {
+    const earlier = previous[index]!
+    const later = inverse[index]!
+    const { from, to, insert } = later
+    const start = earlier.from + shift
+    const end = earlier.to + shift
+    if (!insert.length && !earlier.insert.length && from === end)
+      merged.push({ from: start, to, insert })
+    else if (from !== to || start !== end) return undefined
+    else if (from === start - insert.length)
+      merged.push({ from, to, insert: insert.append(earlier.insert) })
+    else if (from === start) merged.push({ from, to, insert: earlier.insert.append(insert) })
+    else return undefined
+    shift += to - from - insert.length
   }
-  steps.push(inverse)
+  return merged
 }

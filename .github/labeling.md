@@ -1,30 +1,13 @@
 # Automatic labels
 
-Automatic runs of the Labels workflow are paused while the repository is private.
-It can still be run manually with an issue or PR number to add existing repository
-labels. Restore the `issues` and `pull_request_target` triggers in
-`.github/workflows/labels.yml` to re-enable automatic labeling.
+`.github/workflows/labels.yml` adds labels to issues and pull requests. The rules are in `.github/scripts/github-labels.mjs`.
 
-Issue forms assign a type directly. Their optional Area selection maps to an
-`area:` label. Blank issues use clear title and text signals; ambiguous reports
-can be labeled manually.
+It only runs by hand while the repository is private. Add the `issues` and `pull_request_target` triggers to turn it on again.
 
-For pull requests, Conventional Commit titles select the type (`fix`, `feat`,
-`docs`, `perf`, or maintenance types such as `refactor` and `chore`). Dependency
-scopes and Dependabot select `type: dependencies`. A single checked Type in the
-PR template is the fallback, followed by clear title wording. File paths select
-areas and Rust/JavaScript labels, including both paths of renamed files.
-
-Rules live in `.github/scripts/github-labels.mjs`. The workflow only adds labels that
-already exist on the repository. It preserves all existing labels, including an
-existing type, and never guesses status or contributor-help labels. If a
-contribution changes scope, remove obsolete labels manually before rerunning.
-
-The workflow uses trusted repository code and GitHub metadata. It never checks
-out or executes contribution code, installs dependencies, or evaluates submitted
-text. CI and release workflows retain their existing triggers.
-
-Run focused checks with:
+- Issue forms set the type. Their Area field becomes an `area:` label.
+- For pull requests, the type comes from the title (`fix`, `feat`, `docs` and so on), then from the box in the template. Changed files decide the area.
+- It only adds labels that exist, and never removes any. Remove outdated ones by hand.
+- It never checks out or runs code of the pull request. Keep it that way, because it can write to the repository.
 
 ```sh
 pnpm exec vp test --root .github/scripts github-labels

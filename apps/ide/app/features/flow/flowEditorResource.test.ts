@@ -4,7 +4,7 @@ import { createProjectDocumentResource } from '~/workbench/resources/editorResou
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
 import { createFlowSession } from './flowEditorDefinition'
 import { createFlowTab } from './flowContracts'
-import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
+import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 describe('flowEditorResource', () => {
@@ -12,7 +12,7 @@ describe('flowEditorResource', () => {
     const store = new EditorResourceRegistry()
     const sources = new Map<string, string>([
       ['BP/entities/Cow.json', '{"minecraft:entity":{}}'],
-      [FLOW_LAYOUT_FILE, '{"version":1,"layouts":{}}']
+      [FLOW_LAYOUT_FILE, '{"version":3,"layouts":{}}']
     ])
     const acquireDocument = (
       path: string,
@@ -53,7 +53,7 @@ describe('flowEditorResource', () => {
 
     await source.commitSource('{"minecraft:entity":{"edited":true}}')
     expect(flow.dirty.value).toBe(true)
-    await layout.commitSource('{"version":1,"layouts":{"bp/entities/cow.json":{"nodes":[]}}}')
+    await layout.commitSource('{"version":3,"layouts":{"bp/entities/cow.json":{"cards":{}}}}')
     expect(flow.dirty.value).toBe(true)
 
     await expect(flow.save()).resolves.toBe(true)
@@ -105,7 +105,7 @@ describe('flowEditorResource', () => {
           identity: `document:json:${normalizeDocumentPath(path)}`,
           path: () => path,
           parse: async source => source,
-          initialSource: path === FLOW_LAYOUT_FILE ? '{"version":1,"layouts":{}}\n' : '{}',
+          initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
           services: {}
         })
       )

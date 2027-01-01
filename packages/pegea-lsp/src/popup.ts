@@ -1,4 +1,4 @@
-import { installStyle, type EditorView } from '@salpland/pegea'
+import { installStyle } from '@salplabs/pegea'
 
 const CSS_TEXT = `
 .salp-popup{
@@ -40,20 +40,29 @@ const CSS_TEXT = `
 `
 const GAP = 4
 
+/** What a popup can be next to: a text, or anything else that gives its places numbers. */
+export interface PopupPlaces {
+  readonly dom: HTMLElement
+  boxOf(position: number): { left: number; top: number; bottom: number } | null
+  /** Called whenever places may be somewhere else. Returns how to stop that. */
+  onRendered(listener: () => void): () => void
+  requestRender(): void
+}
+
 /** An element next to a position in the text. It follows when the text scrolls. */
 export class Popup {
   readonly element = document.createElement('div')
-  private position = -1
-  private above = false
-  private hasChanged = true
-  private width = 0
-  private height = 0
+  #position = -1
+  #above = false
+  #hasChanged = true
+  #width = 0
+  #height = 0
   /** Puts it somewhere else than next to the line. */
   placement: ((width: number, height: number) => void) | undefined
-  private readonly unsubscribe: () => void
+  readonly #unsubscribe: () => void
 
   constructor(
-    private readonly view: EditorView,
+    private readonly view: PopupPlaces,
     className = ''
   ) {
     installStyle(CSS_TEXT)
@@ -63,55 +72,63 @@ export class Popup {
     this.element.addEventListener('mousedown', event => {
       if (!(event.target as Element).closest('.salp-popup-text')) event.preventDefault()
     })
-    this.unsubscribe = view.onRendered(() => this.place())
+    this.#unsubscribe = view.onRendered(() => this.#place())
   }
 
   get isShown(): boolean {
-    return this.position >= 0
+    return this.#position >= 0
   }
 
   show(position: number, above: boolean): void {
-    this.position = position
-    this.above = above
+    this.#position = position
+    this.#above = above
     // Popups that are never used do not get into the page.
     if (!this.element.isConnected) document.body.append(this.element)
     // It gets its place in the same frame that shows the text it is about.
     if (this.element.hidden) this.element.style.visibility = 'hidden'
     this.element.hidden = false
-    this.hasChanged = true
+    this.#hasChanged = true
     this.view.requestRender()
+  }
+
+  /** Shows texts below each other. */
+  explain(position: number, above: boolean, ...parts: readonly HTMLElement[]): void {
+    for (const part of parts) part.classList.add('salp-popup-text')
+    this.element.replaceChildren(...parts)
+    this.show(position, above)
   }
 
   hide(): void {
     if (!this.isShown) return
-    this.position = -1
+    this.#position = -1
     this.element.hidden = true
   }
 
   dispose(): void {
-    this.unsubscribe()
+    this.#unsubscribe()
     this.element.remove()
   }
 
   /** Puts it above or below the line, wherever there is room. */
-  private place(): void {
+  #place(): void {
     if (!this.isShown) return
     const { element, view } = this
-    const box = view.boxOf(this.position)
+    const box = view.boxOf(this.#position)
     const editor = view.dom.getBoundingClientRect()
     const isVisible = box && box.bottom > editor.top && box.top < editor.bottom
     element.style.visibility = isVisible ? '' : 'hidden'
     if (!isVisible) return
-    if (this.hasChanged) {
-      this.hasChanged = false
-      this.width = element.offsetWidth
-      this.height = element.offsetHeight
+    if (this.#hasChanged) {
+      this.#hasChanged = false
+      this.#width = element.offsetWidth
+      this.#height = element.offsetHeight
     }
-    const { width, height } = this
+    const width = this.#width
+    const height = this.#height
     if (this.placement) return this.placement(width, height)
     const roomAbove = box.top - GAP
     const roomBelow = innerHeight - box.bottom - GAP
-    const goesAbove = this.above
+    const goesAbove = this.#above
       ? roomAbove >= height || roomAbove > roomBelow
       : roomBelow < height && roomAbove > roomBelow
     const top = goesAbove ? Math.max(0, box.top - GAP - height) : box.bottom + GAP

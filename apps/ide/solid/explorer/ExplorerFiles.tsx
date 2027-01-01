@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, lazy, Loading, onSettled, Show } from 'solid-js'
 import {
   Alert,
   Button,
@@ -14,16 +14,20 @@ import {
   type MenuHeader,
   type MenuItem,
   type TreeHandle
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { MOST_MATCHES, parentPath } from '../../app/utils/fileTree'
 import { isUiInputTarget } from '../../app/utils/keyboard'
 import type { Explorer, ExplorerEntryRow, ExplorerRow } from '../runtime/explorer'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { afterFirstPaint } from '../utils/afterFirstPaint'
-import { ExplorerDialogs } from './ExplorerDialogs'
 import { ExplorerFileRow } from './ExplorerFileRow'
 import { NameInput } from './NameInput'
 import { useExplorerDrag } from './useExplorerDrag'
+
+// Nothing asks for a dialog before the first click, so they load once the tree has painted.
+const ExplorerDialogs = lazy(() =>
+  import('./ExplorerDialogs').then(m => ({ default: m.ExplorerDialogs }))
+)
 
 // Opening an application menu moves focus, but its Edit commands still mean the tree's rows.
 // Other menus' triggers take over: focus returns to them once their menu closes.
@@ -39,7 +43,10 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
   const [menu, setMenu] = createSignal<MenuItem[][]>([])
   const [header, setHeader] = createSignal<MenuHeader>()
   const actionsReady = afterFirstPaint(() => rows().length > 0)
+  const dialogsReady = afterFirstPaint(() => true)
   const drag = useExplorerDrag(props)
+  // Not in the row's property: a condition there is a new memo each time the row reads it.
+  const isDropTarget = ({ path }: ExplorerEntryRow) => !!path && path === drag.dropTarget()
   const sections = useSidebarSections()
   // The input of a new entry is in this section. A collapsed one would hide it.
   const naming = createMemo(
@@ -221,10 +228,7 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
                       selected={context.selected}
                       focused={context.focused}
                       actionsReady={actionsReady()}
-                      dropTarget={
-                        !!drag.dropTarget() &&
-                        (context.item as ExplorerEntryRow).path === drag.dropTarget()
-                      }
+                      dropTarget={isDropTarget(context.item as ExplorerEntryRow)}
                     />
                   </div>
                 </Show>
@@ -250,7 +254,11 @@ export function ExplorerFiles(props: { explorer: Explorer }) {
           </Show>
         </div>
       </SidebarSection>
-      <ExplorerDialogs explorer={props.explorer} returnFocus={() => tree()?.element} />
+      <Show when={dialogsReady()}>
+        <Loading>
+          <ExplorerDialogs explorer={props.explorer} returnFocus={() => tree()?.element} />
+        </Loading>
+      </Show>
     </>
   )
 }

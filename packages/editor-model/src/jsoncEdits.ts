@@ -5,6 +5,7 @@
  * value) in either form the game reads.
  */
 import {
+  type Jsonc,
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
@@ -13,7 +14,7 @@ import {
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 type Json = Record<string, unknown>
 export const isJsonObject = (value: unknown): value is Json =>
@@ -44,11 +45,11 @@ export function fieldLiteral(value: string): string | number | boolean {
  * `undefined` removes the last key (and leaves the objects above it).
  */
 export function putJsoncValue(
-  source: string,
+  source: Jsonc,
   base: string,
   keys: readonly string[],
   value: unknown
-): string | null {
+): Jsonc | null {
   let pointer = base
   for (const [index, key] of keys.entries()) {
     const next = childPointer(pointer, key)
@@ -74,23 +75,23 @@ export type BoneRule = { pattern: string; value: string }
  * count rules in the order they are written.
  */
 export type BoneRuleEdits = {
-  read(source: string): BoneRule[]
+  read(source: Jsonc): BoneRule[]
   /** Whether a later rule wins over an earlier one matching the same bone. */
   ordered: boolean
   /** Whether the rules can be reordered as written now. */
-  movable(source: string): boolean
-  add(source: string, pattern: string, value: string): string | null
-  setPattern(source: string, index: number, pattern: string): string | null
-  setValue(source: string, index: number, value: string): string | null
-  remove(source: string, index: number): string | null
-  move(source: string, from: number, to: number): string | null
+  movable(source: Jsonc): boolean
+  add(source: Jsonc, pattern: string, value: string): Jsonc | null
+  setPattern(source: Jsonc, index: number, pattern: string): Jsonc | null
+  setValue(source: Jsonc, index: number, value: string): Jsonc | null
+  remove(source: Jsonc, index: number): Jsonc | null
+  move(source: Jsonc, from: number, to: number): Jsonc | null
 }
 
 type RuleOptions = {
   /** Write values as literals (`true`, `0`) rather than text. */
   literal?: boolean
   /** Make the parent writable first (a string becoming an object); null when it cannot be. */
-  prepare?: (source: string) => string | null
+  prepare?: (source: Jsonc) => Jsonc | null
 }
 
 export function canMoveBoneRules(value: unknown): boolean {
@@ -112,7 +113,7 @@ export function arrayBoneRules(
 ): BoneRuleEdits {
   const list = childPointer(parent, key)
   const write = (value: string) => (options.literal ? fieldLiteral(value) : value)
-  const read = (source: string) => {
+  const read = (source: Jsonc) => {
     const rules: BoneRule[] = []
     const value = jsoncNodeValue(source, list)
     for (const entry of Array.isArray(value) ? value : [])
@@ -122,7 +123,7 @@ export function arrayBoneRules(
     return rules
   }
   /** A rule's object and key, by index into the flattened rules. */
-  const locate = (source: string, index: number) => {
+  const locate = (source: Jsonc, index: number) => {
     const value = jsoncNodeValue(source, list)
     if (!Array.isArray(value)) return null
     let seen = 0
@@ -138,7 +139,7 @@ export function arrayBoneRules(
     }
     return null
   }
-  const movable = (source: string) => canMoveBoneRules(jsoncNodeValue(source, list))
+  const movable = (source: Jsonc) => canMoveBoneRules(jsoncNodeValue(source, list))
   return {
     read,
     ordered: true,
@@ -187,13 +188,13 @@ export function objectBoneRules(
 ): BoneRuleEdits {
   const object = childPointer(parent, key)
   const write = (value: string) => (options.literal ? fieldLiteral(value) : value)
-  const read = (source: string) => {
+  const read = (source: Jsonc) => {
     const value = jsoncNodeValue(source, object)
     return isJsonObject(value)
       ? Object.entries(value).map(([pattern, rule]) => ({ pattern, value: fieldText(rule) }))
       : []
   }
-  const patternAt = (source: string, index: number) => read(source)[index]?.pattern ?? null
+  const patternAt = (source: Jsonc, index: number) => read(source)[index]?.pattern ?? null
   return {
     read,
     ordered: false,

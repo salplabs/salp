@@ -1,5 +1,5 @@
-import { singleSelection } from '@salpland/pegea/document'
-import { NONE, rightPin } from '@salpland/catena/graph'
+import { singleSelection } from '@salplabs/pegea/document'
+import { NONE, rightPin } from '@salplabs/catena/graph'
 import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
@@ -40,7 +40,8 @@ function known(file: DialogueSource) {
 }
 
 /** What the map shows, wherever its cards are. */
-function shown({ graph, file, nodes, missing }: DialogueGraph) {
+function shown(map: DialogueGraph) {
+  const { graph, file, nodes, missing } = map
   const cards = new Map<number, string>()
   for (const item of file.items) cards.set(nodes.get(item.row.id)!, `#${item.index}`)
   for (const [tag, node] of missing) cards.set(node, `missing ${tag}`)
@@ -51,7 +52,7 @@ function shown({ graph, file, nodes, missing }: DialogueGraph) {
     .map(([row, card]) => {
       const wire = graph.firstWire[rightPin(row)]!
       const goal = wire === NONE ? '' : rows.get(graph.wireTo(wire) >> 1)
-      return `${card} ${graph.strings.text(graph.label[row]!)} -> ${goal}`
+      return `${card} ${map.label(row)} -> ${goal}`
     })
     .sort()
 }

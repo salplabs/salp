@@ -57,7 +57,7 @@ impl DecodedBlockLayer {
     /// index through `table` (one entry per [`Self::palette`] entry).
     /// Returns the value of a uniform layer.
     #[inline]
-    pub fn copy_rows(
+    pub(crate) fn copy_rows(
         &self,
         x: usize,
         z: usize,
@@ -131,16 +131,6 @@ impl DecodedBlockLayer {
                 RowMasks::Columns(columns)
             }
         }
-    }
-
-    /// The storage index at `(x, y, z)`, which addresses [`Self::palette`].
-    #[inline]
-    pub fn storage_index(&self, x: usize, y: usize, z: usize) -> usize {
-        let offset = x * 256 + z * 16 + y;
-        usize::from(match &self.indices {
-            DecodedBlockIndices::Uniform(index) => *index,
-            DecodedBlockIndices::Byte(indices) => indices[offset],
-        })
     }
 
     #[inline]
@@ -247,7 +237,7 @@ impl PaletteTable {
 }
 
 /// Decode a column without the legacy greedy-quads/picks intermediate. Newer
-/// repeated Y records win; version-9 signed heights override the record key.
+/// repeated Y records win. A conflicting version-9 header is damaged.
 pub fn decode_chunk_column(
     x: i32,
     z: i32,
@@ -276,6 +266,9 @@ pub fn decode_chunk_column_with(
                     record.key.x, record.key.z
                 ),
             });
+        }
+        if let Some(y) = record.key.sub_chunk_index {
+            crate::subchunk::check_height(&record.payload, y)?;
         }
         let sub_chunk = SubChunkView::decode(&record.payload, 2)?;
         let y = sub_chunk

@@ -15,9 +15,7 @@ mod zip;
 
 /// Zip entry options, so callers choose how an archive is written without depending on `zip`.
 pub use ::zip::write::SimpleFileOptions as ZipOptions;
-pub use brand::{
-    brand_files, brand_world, is_lang, names_pack, translated, LabeledNames, PackLabel,
-};
+pub use brand::{brand_files, brand_world, names_pack, translated, LabeledNames, PackLabel};
 pub use channel::{
     apply_identity, finalize_files, note_releases, Archive, Assigned, Channel, History,
 };
@@ -32,6 +30,7 @@ pub use export_allocation::{is_history_write, native_state_path};
 pub use manifest::{parse_manifest, parse_manifest_value};
 pub use release_version::{parse_version, SourceManifest};
 pub use zip::{
-    extract_zip_entries, extract_zip_entries_limited, is_windows_device_name, safe_archive_path,
-    same_file_key, validate_entry_paths, write_zip, write_zip_entries, UnpackLimits,
+    extract_zip_entries, extract_zip_entries_limited, is_windows_device_name, open_archive,
+    safe_archive_path, same_file_key, validate_entry_paths, write_zip, write_zip_entries,
+    ArchiveInput, ArchiveReader, UnpackLimits,
 };

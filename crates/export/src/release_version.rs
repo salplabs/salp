@@ -1,8 +1,6 @@
 //! The version a project's packs are released with, which their manifests hold.
 //! Edits replace only the version's own text, so comments and formatting stay.
 
-use std::collections::BTreeSet;
-
 use miette::{miette, Result};
 use salp_json::{JsonDocument, JsonNode};
 use uuid::Uuid;
@@ -46,7 +44,7 @@ impl SourceManifest {
 
     /// The manifest's text with `version` on the pack, its modules and its
     /// dependencies on `packs`, the project's own; others stay exact.
-    pub fn with_version(&self, version: [u32; 3], packs: &BTreeSet<Uuid>) -> String {
+    pub fn with_version(&self, version: [u32; 3], packs: &[Uuid]) -> String {
         let root = self.document.root();
         let list = |key| {
             root.and_then(|root| root.get(key))
@@ -151,10 +149,10 @@ mod tests {
 "#;
         let manifest = SourceManifest::parse(source).unwrap();
         assert_eq!(manifest.version, [1, 9, 0]);
-        let packs = BTreeSet::from([
+        let packs = [
             manifest.id,
             Uuid::parse_str("22222222-2222-4222-8222-22222222222a").unwrap(),
-        ]);
+        ];
         let expected = source
             .replace("            9, // minor", "            10, // minor")
             .replace("\"version\": [1,0,0]", "\"version\": [1,10,0]")

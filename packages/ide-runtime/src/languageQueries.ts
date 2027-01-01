@@ -1,6 +1,6 @@
 /** Typed project queries answered by a language session. */
 
-import type { LanguageQuery, LanguageQueryResult } from '@salpland/protocol'
+import type { LanguageQuery, LanguageQueryResult } from '@salplabs/protocol'
 
 /** A language session that answers typed project queries. */
 export type LanguageQueryConnection = {

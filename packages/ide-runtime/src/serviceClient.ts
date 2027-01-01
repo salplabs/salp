@@ -1,5 +1,5 @@
-import type { Request, Response } from '@salpland/protocol'
-import { SERVICE_ROUTES } from '@salpland/protocol'
+import type { Request, Response } from '@salplabs/protocol'
+import { SERVICE_ROUTES } from '@salplabs/protocol'
 
 export type ServiceClient = {
   readonly transport: ServiceTransport

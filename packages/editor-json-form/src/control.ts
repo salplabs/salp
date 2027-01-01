@@ -1,4 +1,4 @@
-import { ARRAY, LITERAL, type Tape } from '@salpland/json-source/tape'
+import { ARRAY, LITERAL, type Tape } from '@salplabs/json-source/tape'
 import type { FormSchema } from './formSchema'
 import { lineOf, type ValueType } from './formText'
 
@@ -18,12 +18,21 @@ export const NOTHING = 9
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
 /** Two to four numbers that belong together, such as a size. They are edited in one row. */
-export function isVector(tape: Tape, entry: number, schema: FormSchema | null): boolean {
+export function isVector(
+  tape: Tape,
+  entry: number,
+  schema: FormSchema | null,
+  comments: Tape['comments'] | undefined
+): boolean {
   if (!schema || tape.kind(entry) !== ARRAY) return false
-  const { minItems, maxItems } = schema.constraints
-  if (minItems === undefined || minItems !== maxItems || minItems < 2 || minItems > 4) return false
+  const { min_items: size, max_items } = schema.constraints
+  if (size === undefined || size !== max_items || size < 2 || size > 4) return false
   const end = tape.after(entry)
-  if (end - entry - 1 !== minItems) return false
+  if (end - entry - 1 !== size) return false
+  if (comments?.count) {
+    const i = comments.lowerBound(tape.start(entry))
+    if (i < comments.count && comments.start(i) < tape.end(entry)) return false
+  }
   for (let at = entry + 1; at < end; at++)
     if (tape.kind(at) !== LITERAL || !/^[-\d]/.test(lineOf(tape, at, 2))) return false
   return true
@@ -68,15 +77,15 @@ export interface NumberRange {
 const WIDEST_RANGE = 10_000
 
 export function rangeOf(schema: FormSchema | null, value = 0): NumberRange {
-  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf } =
-    schema?.constraints ?? {}
-  const low = minimum ?? exclusiveMinimum ?? -Infinity
-  const high = maximum ?? exclusiveMaximum ?? Infinity
+  const constraints = schema?.constraints ?? {}
+  const low = constraints.minimum ?? constraints.exclusive_minimum ?? -Infinity
+  const high = constraints.maximum ?? constraints.exclusive_maximum ?? Infinity
   const width = high - low
   const isInteger = !!schema?.types.includes('integer') && !schema.types.includes('number')
   const isSmall = width <= 1
   const step =
-    multipleOf ?? (isInteger ? 1 : isSmall ? 0.01 : Number.isInteger(value) && value ? 1 : 0.1)
+    constraints.multiple_of ??
+    (isInteger ? 1 : isSmall ? 0.01 : Number.isInteger(value) && value ? 1 : 0.1)
   return { low, high, isBounded: width > 0 && width <= WIDEST_RANGE, step, isInteger }
 }
 

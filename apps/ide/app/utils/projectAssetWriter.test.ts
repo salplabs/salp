@@ -1,6 +1,6 @@
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { describe, expect, it, vi } from 'vitest'
-import type { ProjectFileSystem, ProjectSession } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
 import { writeProjectAssetBytes, writeProjectAssetText } from './projectAssetWriter'
 
 function fakeProject() {

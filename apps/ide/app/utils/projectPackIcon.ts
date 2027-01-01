@@ -1,4 +1,4 @@
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 
 /** Pack kinds in the order their icon best represents a project. */
 const ICON_PACK_ORDER = ['resourcePack', 'behaviorPack', 'skinPack', 'worldTemplate']
@@ -8,7 +8,7 @@ type IconSource = Pick<ProjectFileSystem, 'readText' | 'readBytes'>
 function packDirectories(configText: string): string[] {
   let config: unknown
   try {
-    config = JSON.parse(configText.replace(/^\s*\/\/.*$/gm, ''))
+    config = JSON.parse(configText.replace(/^\s*\/\/.*$|^\uFEFF/gm, ''))
   } catch {
     return []
   }

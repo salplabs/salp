@@ -1,27 +1,27 @@
 # Salp UI
 
-The components, colors and animations of the Salp app and its extensions. Built on Solid 2 and `@ui-sdk/solid`, which handles keyboard, focus and popups.
+Components, colors and animations of the Salp app and its extensions, built with Solid 2 and `@ui-sdk/solid`.
 
-The gallery shows every component:
+The gallery shows all components:
 
 ```sh
 pnpm dev:ui              # http://127.0.0.1:3002
 ```
 
-The rules for building and using components are in the [Solid rules](../../docs/solid-frontend.md#components).
+See the [Solid rules](../../docs/solid-frontend.md#components) for building and using components.
 
-## Use it
+## Usage
 
 Add this to the CSS of your app:
 
 ```css
 @import 'tailwindcss' theme(static);
-@import '@salpland/ui/tailwind.css';
+@import '@salplabs/ui/tailwind.css';
 ```
 
 Set `jsxImportSource` to `@solidjs/web`.
 
-An extension has to ship its own compiled CSS, because the app can't know which Tailwind classes it uses. Use Salp's components and `--salp-*` colors in extensions, and nothing internal.
+Extensions ship their own compiled CSS, because the app doesn't know their Tailwind classes. They may use Salp's components and the `--salp-*` colors.
 
 ## Sizes
 
@@ -43,14 +43,14 @@ An extension has to ship its own compiled CSS, because the app can't know which 
 | `rounded-lg` | Popups and alerts          |
 | `rounded-xl` | Cards and dialogs          |
 
-## Good to know
+## Notes
 
-- Controls don't keep their own value. Pass the value and a callback.
-- `createThemeScope(document)` is the only place that writes theme colors to the page.
-- Icons are part of the package and work offline. Their licenses are in `LICENSE-icons.txt` and `LICENSE-mdi.txt`.
-- The F6 shortcut of ui-sdk's toasts is off, because F6 pauses the script debugger.
+- Controls are controlled. Pass the value and a callback.
+- Only `createThemeScope(document)` writes theme colors to the page.
+- Icons are included in the package. Their licenses are in `LICENSE-icons.txt` and `LICENSE-mdi.txt`.
+- ui-sdk's F6 shortcut for toasts is disabled, because F6 pauses the script debugger.
 
-## Check
+## Checks
 
 ```sh
 pnpm -C packages/ui check:architecture

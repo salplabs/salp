@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import type { ShellRegionId } from '@salpland/ide-core/layout'
+import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import type { WorkbenchCommands, WorkbenchState } from '../runtime/host'
 
 const widthKey = (region: ShellRegionId) =>
@@ -18,10 +18,7 @@ function readWidth(region: ShellRegionId): number {
 }
 function saveWidth(region: ShellRegionId, value: number) {
   try {
-    window.localStorage.setItem(
-      widthKey(region),
-      JSON.stringify({ size: value / 16, collapsed: false })
-    )
+    window.localStorage.setItem(widthKey(region), JSON.stringify({ size: value / 16 }))
   } catch {
     /* Storage can be unavailable. */
   }

@@ -18,27 +18,27 @@ mod stringify;
 mod transforms;
 pub use transforms::{extend, import, omit, BuiltinTransform, TransformError};
 
-pub use content::{resolve_relative, AppliedTransformer, ContentKind, ModuleContent};
+pub use content::{resolve_relative, AppliedTransformer, ContentKind, ModuleContent, OpenJson};
 pub use encode::{encode_content, encode_content_shared, encode_with_strings};
 pub use error::PipelineError;
 pub use finalize::{FileGlobs, FinalizeCx, FinalizePack, FinalizedFile, Finalizer, PackReader};
 mod lang_text;
 pub use lang_text::LangText;
 pub use loaders::{
-    add_option_transformers, json_output_path, load_json, load_json_document, load_lang,
-    load_lang_shared, option_transformers, BuiltinLoadError,
+    add_option_transformers, load_json, load_json_text, load_lang, load_lang_shared,
+    BuiltinLoadError,
 };
-pub use merge::{deep_merge, deep_merge_into, ArrayMerge, MergeOptions};
+pub use merge::{deep_merge_into, ArrayMerge};
 pub use plugins::{
     discover_build_extensions, resolve_plugin_path, DiscoveredExtension, PluginError,
 };
 pub use registry::{
     unknown_transformer, PluginRegistry, RegistrationKind, SchemaCheck, TransformerBinding,
-    TransformerChecks, TransformerReads,
+    TransformerChecks, TransformerReads, TransformerSource,
 };
 pub use spi::{
-    BuildPipeline, EncodeCx, Encoder, FingerprintLookup, GeneratorProfile, LoadCx, LoadOutput,
-    Loader, LoaderId, PluginHookProfile, PrepareContext, PreparedLoad, Source, SourceLookup,
-    TransformCx, TransformSession, Transformer, TransformerId, VirtualFileInput,
+    BuildPipeline, EncodeCx, Encoder, GeneratorProfile, LoadCx, LoadOutput, Loader, LoaderId,
+    PluginHookProfile, PrepareContext, PreparedLoad, Source, SourceLookup, TransformCx,
+    TransformSession, Transformer, TransformerId, VirtualFileInput,
 };
 pub use stringify::{stringify_json, stringify_json_raw, stringify_json_text_raw};

@@ -3,13 +3,13 @@ import {
   geometryIdentifiersFromValue,
   transformOldModels,
   type GeometrySelectOptions
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import {
   compileBedrockGeometry,
   compiledElements,
   compiledFaces,
   type IGeoSchema
-} from '@salpland/model-viewer/core'
+} from '@salplabs/model-viewer/core'
 import type { ModelToolkit } from '~/workbench/agent/visualToolkit'
 
 export function agentGeometry(

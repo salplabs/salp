@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { layoutUvTemplate, paintUvTemplate, type UvPixels } from '@salpland/editor-model'
-import { fileTypeIcon } from '@salpland/ide-runtime/browser/shell'
+import { layoutUvTemplate, paintUvTemplate, type UvPixels } from '@salplabs/editor-model'
+import { fileTypeIcon } from '@salplabs/ide-runtime/browser/shell'
 import {
   Alert,
   Button,
@@ -14,7 +14,7 @@ import {
   Switch,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   attachableIdentifierIssue,
   entityIdentifierIssue,
@@ -127,7 +127,6 @@ export function ModelEntitySetupCard(props: {
   api: ModelController
   preview: ModelPreviewController
   onClose: () => void
-  onNotice: (message: string | null) => void
   /** Show a block or attachable the studio just made, in its own Model Studio tab. */
   onOpenOwner: (path: string) => void
 }) {
@@ -182,7 +181,6 @@ export function ModelEntitySetupCard(props: {
         if ('error' in result) return setError(result.error)
         template?.apply()
         showTexture(result.texturePath)
-        props.onNotice(null)
         props.onClose()
         props.onOpenOwner(result.blockPath)
         return
@@ -197,7 +195,6 @@ export function ModelEntitySetupCard(props: {
         if ('error' in result) return setError(result.error)
         template?.apply()
         showTexture(result.texturePath)
-        props.onNotice(null)
         props.onClose()
         props.onOpenOwner(result.attachablePath)
         return
@@ -211,7 +208,6 @@ export function ModelEntitySetupCard(props: {
       if ('error' in result) return setError(result.error)
       template?.apply()
       showTexture(result.texturePath)
-      props.onNotice(null)
       props.onClose()
     } catch (cause) {
       // The template's PNG encoding can fail too; say so instead of only stopping.
@@ -358,7 +354,13 @@ export function ModelGeometrySetupCard(props: {
     <SetupFrame
       label="Set up geometry"
       icon="box"
-      title={block ? 'This block draws the default cube' : 'This entity draws no geometry'}
+      title={
+        props.api.missingAssets[0]().some(({ kind }) => kind === 'geometry')
+          ? 'Its geometry is missing'
+          : block
+            ? 'This block draws the default cube'
+            : 'This entity draws no geometry'
+      }
       description={
         block
           ? 'Give it a model of its own, or use one your project or vanilla has.'

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import { MenuToolbar } from './menu-toolbar'
 
@@ -16,7 +16,29 @@ const groups = [
 ]
 
 describe('MenuToolbar', () => {
-  afterEach(() => vi.restoreAllMocks())
+  // A browser reports a newly observed size in the next frame.
+  beforeEach(() =>
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        #frame = 0
+        #report: () => void
+        constructor(report: () => void) {
+          this.#report = report
+        }
+        observe() {
+          this.#frame = requestAnimationFrame(this.#report)
+        }
+        disconnect() {
+          cancelAnimationFrame(this.#frame)
+        }
+      }
+    )
+  )
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
 
   it('shows every action as a one-click icon when they fit', () => {
     const selected = vi.fn()
@@ -130,6 +152,8 @@ describe('MenuToolbar', () => {
     })
     render(() => <MenuToolbar ariaLabel="Tab actions" groups={groups} />)
     flush()
+    // Its last action has the focus, and with it the toolbar's tab stop, when the room gets smaller.
+    screen.getByRole('button', { name: 'Reveal in Project Explorer' }).focus()
     await new Promise(resolve => requestAnimationFrame(resolve))
     flush()
     const toolbar = screen.getByRole('toolbar', { name: 'Tab actions' })
@@ -138,5 +162,7 @@ describe('MenuToolbar', () => {
     ].map(button => button.getAttribute('aria-label'))
     expect(shown).toEqual(['Close', 'Close All'])
     expect(screen.getByRole('button', { name: 'More actions' })).toBeDefined()
+    const stops = [...toolbar.querySelectorAll('button[tabindex="0"]')]
+    expect(stops.filter(button => !button.closest('[hidden]'))).toHaveLength(1)
   })
 })

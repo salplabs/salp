@@ -39,10 +39,9 @@ pub fn channel_uuid(original: &str, channel: &str) -> Result<String> {
     Ok(Uuid::from_bytes(bytes).to_string())
 }
 
-/// Apply one explicit channel/version to the final mcaddon/world/template ZIP.
-/// Header/module IDs stay stable within a channel; internal pack and embedded
-/// world references follow the same identities. External dependencies stay exact.
-pub fn rewrite_archive(bytes: &[u8], identity: &ExportIdentity) -> Result<Vec<u8>> {
+/// [`rewrite_files`] on an archive.
+#[cfg(test)]
+fn rewrite_archive(bytes: &[u8], identity: &ExportIdentity) -> Result<Vec<u8>> {
     let mut files: BTreeMap<String, Vec<u8>> = crate::extract_zip_entries(bytes)?
         .into_iter()
         .map(|(path, bytes)| (path.to_string(), bytes))
@@ -51,8 +50,11 @@ pub fn rewrite_archive(bytes: &[u8], identity: &ExportIdentity) -> Result<Vec<u8
     crate::write_zip(&files, zip::write::SimpleFileOptions::default())
 }
 
-/// [`rewrite_archive`] on archive entries, before they are zipped.
-pub fn rewrite_files(
+/// Apply one explicit channel/version to the entries of an mcaddon, world or
+/// template. Header/module IDs stay stable within a channel; internal pack and
+/// embedded world references follow the same identities. External dependencies
+/// stay exact.
+pub(crate) fn rewrite_files(
     files: &mut BTreeMap<String, Vec<u8>>,
     identity: &ExportIdentity,
 ) -> Result<()> {

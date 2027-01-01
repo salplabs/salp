@@ -6,6 +6,35 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { FileTab, Menu, TabAction, TabGroup, TabList, TabStrip, TabsRoot } from './index'
 
 describe('file tab and tab group', () => {
+  it('lets the shortcuts of the app through from a focused action', () => {
+    const pressed = vi.fn((event: KeyboardEvent) => event.key)
+    const selected = vi.fn()
+    window.addEventListener('keydown', pressed)
+    try {
+      const view = render(() => (
+        <TabsRoot value="other" onValueChange={selected}>
+          <TabList ariaLabel="Files" variant="strip">
+            <FileTab
+              value="entity"
+              label="entity.json"
+              icon="file-json"
+              onClose={() => {}}
+              renderLeading={content => <TabAction label="Files">{content}</TabAction>}
+            />
+          </TabList>
+        </TabsRoot>
+      ))
+      const action = view.getByRole('button', { name: 'Files' })
+      fireEvent.keyDown(action, { key: 'p', metaKey: true })
+      expect(pressed).toHaveReturnedWith('p')
+      // Enter presses the action, not its tab.
+      fireEvent.keyDown(action, { key: 'Enter' })
+      expect(selected).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', pressed)
+    }
+  })
+
   it('retains one owned leading action and one close slot while file status changes', () => {
     const capture = OBSERVE!.diagnostics.capture()
     const mounted = vi.fn(),
@@ -77,6 +106,30 @@ describe('file tab and tab group', () => {
       expect(removed).toHaveBeenCalledOnce()
     } finally {
       capture.stop()
+    }
+  })
+
+  it('keeps the room of the close button in every state, so it covers nothing and no tab changes its width', () => {
+    const view = render(() => (
+      <TabsRoot value="selected" onValueChange={() => {}}>
+        <TabList ariaLabel="Files" variant="strip">
+          <FileTab
+            value="selected"
+            label="a.json"
+            kind="Flow"
+            closeVisibility="always"
+            onClose={() => {}}
+          />
+          <FileTab value="other" label="a.json" kind="Flow" onClose={() => {}} />
+          <FileTab value="dirty" label="a.json" kind="Flow" dirty onClose={() => {}} />
+        </TabList>
+      </TabsRoot>
+    ))
+    const slots = [...view.container.querySelectorAll('[data-tab-close-slot]')]
+    expect(slots).toHaveLength(3)
+    for (const slot of slots) {
+      expect(slot.classList.contains('absolute')).toBe(false)
+      expect(slot.className).toBe(slots[0]!.className)
     }
   })
 

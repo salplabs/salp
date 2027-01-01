@@ -1,14 +1,14 @@
 import {
   FormDocument,
-  PROBLEM,
   type FormIssueSeverity,
   type FormOptions,
   type FormSchema
-} from '@salpland/editor-json-form'
-import { FormView, menuOf, type FormCommand, type FormHost } from '@salpland/editor-json-form/view'
-import { NONE } from '@salpland/json-source/tape'
-import type { EditorDocument } from '@salpland/pegea/document'
-import { writeClipboardText, type MenuItem } from '@salpland/ui'
+} from '@salplabs/editor-json-form'
+import { FormView, menuOf, type FormCommand, type FormHost } from '@salplabs/editor-json-form/view'
+import { NONE } from '@salplabs/json-source/tape'
+import type { Hover } from '@salplabs/pegea-lsp'
+import type { EditorDocument } from '@salplabs/pegea/document'
+import { writeClipboardText, type MenuItem } from '@salplabs/ui'
 import { displayKeybindParts, resolveKeybind } from '~/utils/actions'
 import { Cell } from '~/utils/cell'
 import type { CodeEditorInput } from '~/workbench/codeEditor/types'
@@ -50,9 +50,12 @@ export class JsonForm implements FormHost {
   readonly about = new Cell<FormAbout | null>(null)
   readonly menuItems = new Cell<readonly (readonly MenuItem[])[]>([])
   readonly commandForKey: FormHost['commandForKey']
+  goToDefinition?: () => void
   gesture: FormHost['gesture']
   readonly paintCode = paintCode
   onMoved: (() => void) | undefined
+  private hover: Hover | undefined
+  private isGone = false
 
   constructor(
     document: EditorDocument,
@@ -64,6 +67,18 @@ export class JsonForm implements FormHost {
     this.view = new FormView(this.form, this)
     const share = Number(localStorage.getItem(NAME_SHARE))
     if (share) this.view.setNameShare(share)
+    this.view.element.addEventListener('pointerenter', () => void this.loadHover(), { once: true })
+  }
+
+  /** Nobody needs the explanations before there is a pointer on the form, or before they ask. */
+  private async loadHover(): Promise<Hover | undefined> {
+    const { hoverProblems } = await import('./formHover')
+    if (!this.isGone) return (this.hover ??= hoverProblems(this.view))
+  }
+
+  /** A popup about a row is not a part of the form, so it would stay when the form hides. */
+  hideHover(): void {
+    this.hover?.hide()
   }
 
   setReadonly(isReadonly: boolean): void {
@@ -72,6 +87,14 @@ export class JsonForm implements FormHost {
     this.view.field.finish(true)
     this.form.isReadonly = isReadonly
     this.view.refresh()
+  }
+
+  /** Opens the list of what fits as soon as that is known, unless the user has moved on by then. */
+  addOnceKnown(): void {
+    const { form, schemas, view } = this
+    schemas.onWaiting = schemas.isWaiting ? () => this.addOnceKnown() : undefined
+    const isUntouched = form.active <= 0 && document.activeElement === view.element
+    if (!schemas.isWaiting && isUntouched) view.add(form.root)
   }
 
   // What the view asks for
@@ -87,19 +110,29 @@ export class JsonForm implements FormHost {
   }
 
   menu(): void {
+    const { form } = this
     const shortcuts = shortcutsOf()
-    this.menuItems.set(
-      menuOf(this.view).map(group =>
-        group.map(({ id, label, icon, command, isDanger, run }) => ({
-          id,
-          label,
-          iconName: icon,
-          danger: isDanger,
-          shortcuts: command && shortcuts.get(command),
-          onSelect: run
-        }))
-      )
+    const groups: MenuItem[][] = menuOf(this.view).map(group =>
+      group.map(({ id, label, icon, command, isDanger, run }) => ({
+        id,
+        label,
+        iconName: icon,
+        danger: isDanger,
+        shortcuts: command && shortcuts.get(command),
+        onSelect: run
+      }))
     )
+    // For those who can't point at the row.
+    if (form.active !== NONE && form.severityOf(form.active))
+      groups.unshift([
+        {
+          id: 'explain',
+          label: 'Show what is wrong',
+          iconName: 'circle-alert',
+          onSelect: () => void this.explain(form.active)
+        }
+      ])
+    this.menuItems.set(groups)
   }
 
   copy(text: string): void {
@@ -110,7 +143,23 @@ export class JsonForm implements FormHost {
     this.schemas.show(first, last)
   }
 
+  private async explain(row: number): Promise<void> {
+    const hover = await this.loadHover()
+    const { form } = this
+    if (row === form.active && form.severityOf(row)) await hover?.showAt(row)
+  }
+
+  commentError(text: string): void {
+    this.warn('Comment', text)
+  }
+
+  /** Says something at the bottom, until another row is active. */
+  warn(name: string, text: string): void {
+    this.about.set({ name, text, tone: 'warning' })
+  }
+
   moved(): void {
+    this.hideHover()
     this.describe()
     this.onMoved?.()
   }
@@ -121,18 +170,18 @@ export class JsonForm implements FormHost {
 
   private describe(): void {
     const { form } = this
-    const { active, rows } = form
+    const { active } = form
     const { now } = this.about
     if (active === NONE) {
       if (now) this.about.set(null)
       return
     }
-    const about = this.aboutRow(active, rows.kind[active] === PROBLEM)
+    const about = this.aboutRow(active)
     if (about.name !== now?.name || about.text !== now.text || about.tone !== now.tone)
       this.about.set(about)
   }
 
-  private aboutRow(row: number, isProblem: boolean): FormAbout {
+  private aboutRow(row: number): FormAbout {
     const { form } = this
     if (form.selectedCount > 1)
       return {
@@ -140,8 +189,11 @@ export class JsonForm implements FormHost {
         text: 'What you type goes into all of them.',
         tone: 'help'
       }
-    if (isProblem) {
-      const { message, severity, help } = form.problems[form.rows.detail[row]!]!
+    const severity = form.severityOf(row)
+    if (severity) {
+      const problem = form.problemsOf(row).find(at => form.problems[at]!.severity === severity)!
+      const { help } = form.problems[problem]!
+      const message = form.messageOf(row, problem)
       return { name: '', text: help ? `${message} ${help}` : message, tone: severity }
     }
     const schema = form.schemaOf(row)
@@ -149,6 +201,8 @@ export class JsonForm implements FormHost {
   }
 
   dispose(): void {
+    this.isGone = true
+    this.hover?.dispose()
     this.view.dispose()
     this.schemas.dispose()
     this.form.dispose()

@@ -1,6 +1,7 @@
 use super::connection::{read_frame, write_frame};
 use super::*;
-use crate::minecraft_link::Wanted;
+use crate::minecraft_link::{Join, Wanted};
+use crate::test_support::{within, PATIENCE};
 use salp_protocol::{
     DebuggerCommand, MinecraftHandover, MinecraftLinkState, PackReload, ReloadPolicy,
 };
@@ -199,18 +200,21 @@ async fn long_poll_wakes_for_events_and_sends_world_commands() {
             })
             .await
             .unwrap();
-        let started = std::time::Instant::now();
-        let DebuggerResponse::Events { events, .. } = sessions
-            .handle_session(DebuggerRequest::Poll {
+        // Each poll gets fewer turns than fit into its wait, so only the event
+        // can end it. Ask again like the IDE after one that ran out of time.
+        let events = loop {
+            let poll = sessions.handle_session(DebuggerRequest::Poll {
                 session_id: session_id.clone(),
-                wait_ms: Some(4000),
-            })
-            .await
-            .unwrap()
-        else {
-            panic!()
+                wait_ms: Some(5000),
+            });
+            let woken = within(400, poll).await.expect("the event ends the wait");
+            let DebuggerResponse::Events { events, .. } = woken.unwrap() else {
+                panic!()
+            };
+            if !events.is_empty() {
+                break events;
+            }
         };
-        assert!(started.elapsed() < Duration::from_secs(3));
         assert_eq!(events[0].0["event"]["message"], "hi");
         sessions
             .handle_session(DebuggerRequest::Detach { session_id })
@@ -344,10 +348,17 @@ impl Game {
         Self::connect(link, json!({"plugins":plugins})).await
     }
     async fn next(&mut self) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), read_frame(&mut self.socket))
+        within(PATIENCE, read_frame(&mut self.socket))
             .await
             .expect("Salp sends something")
             .unwrap()
+    }
+    /// Close the connection, and wait until Salp saw it. Minecraft loads its
+    /// packs before it connects again, so a new game never overtakes that.
+    /// `another` tells whether one more game stays connected.
+    async fn leaves(self, link: &MinecraftLink, another: bool) {
+        drop(self);
+        until(|| link.only_game().is_some() == another).await;
     }
     async fn quiet(&mut self) {
         let next =
@@ -390,7 +401,7 @@ impl Game {
 }
 
 async fn until(what: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    within(PATIENCE, async {
         while !what() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -461,11 +472,17 @@ impl Debug {
             .await
             .unwrap()
     }
+    /// Ask until a game is there, as the IDE does, and return whether it is
+    /// already set up.
     async fn joined(&self) -> bool {
-        match self.join().await {
-            DebuggerResponse::Attached { configured, .. } => configured,
-            other => panic!("unexpected {other:?}"),
-        }
+        let attached = within(PATIENCE, async {
+            loop {
+                if let DebuggerResponse::Attached { configured, .. } = self.join().await {
+                    return configured;
+                }
+            }
+        });
+        attached.await.expect("the debugger gets the game")
     }
     async fn configure(&self, passcode: Option<&str>) -> Result<DebuggerResponse, HostError> {
         self.sessions
@@ -502,6 +519,19 @@ impl Debug {
         let events = events.into_iter().map(|event| event.0["event"].clone());
         (events.collect(), connected)
     }
+    /// The next events, however many polls that takes.
+    async fn events(&self) -> Vec<Value> {
+        let events = within(PATIENCE, async {
+            loop {
+                let (events, connected) = self.poll().await;
+                if !events.is_empty() {
+                    return events;
+                }
+                assert!(connected, "the game left");
+            }
+        });
+        events.await.expect("the game sends an event")
+    }
     async fn detach(&self) {
         self.sessions
             .handle_session(DebuggerRequest::Detach {
@@ -510,6 +540,20 @@ impl Debug {
             .await
             .unwrap();
     }
+}
+/// The next events of `session`, however many polls that takes: one ends
+/// without them when the computer runs neither side for that long.
+async fn arrived(session: &connection::Session) -> Vec<Value> {
+    let events = within(PATIENCE, async {
+        loop {
+            let (events, connected) = session.poll(Duration::from_secs(2)).await;
+            if !events.is_empty() {
+                return events;
+            }
+            assert!(connected, "the game left");
+        }
+    });
+    events.await.expect("the game sends an event")
 }
 const SCRIPTS: PackReload = PackReload::Scripts;
 const PACKS: PackReload = PackReload::Packs;
@@ -535,7 +579,8 @@ async fn games_start_at_once_and_reload_after_builds() {
     for game in [&mut stable, &mut preview] {
         game.loads_packs().await;
     }
-    drop((stable, preview));
+    stable.leaves(&link, true).await;
+    preview.leaves(&link, false).await;
     // Both left their worlds and come back: still connected.
     let mut stable = Game::with_packs(&link, &["one", "two"]).await;
     stable.starts().await;
@@ -554,7 +599,7 @@ async fn games_start_at_once_and_reload_after_builds() {
     // A build before the world closes is loaded with it.
     built(&link, PACKS, ReloadPolicy::Smart);
     stable.quiet().await;
-    drop(stable);
+    stable.leaves(&link, false).await;
     let mut stable = Game::with_packs(&link, &["one", "two"]).await;
     stable.starts().await;
     stable.quiet().await;
@@ -578,7 +623,7 @@ async fn builds_while_the_world_opens_reload_it_once_more() {
     let mut game = Game::with_packs(&link, &["one"]).await;
     game.starts().await;
     game.loads_packs().await;
-    drop(game);
+    game.leaves(&link, false).await;
     let mut game = Game::with_packs(&link, &["one"]).await;
     game.starts().await;
     game.quiet().await;
@@ -671,29 +716,28 @@ async fn a_debugger_joins_a_running_game_and_leaves_it_connected() {
 
     game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":1}))
         .await;
-    assert_eq!(debug.poll().await.0[0]["type"], "StoppedEvent");
+    assert_eq!(debug.events().await[0]["type"], "StoppedEvent");
     // Paused: the strongest reload waits, also while stepping.
     built(&link, SCRIPTS, ReloadPolicy::Smart);
     built(&link, PACKS, ReloadPolicy::Smart);
     built(&link, SCRIPTS, ReloadPolicy::Smart);
     assert!(debug
-        .poll()
+        .events()
         .await
-        .0
         .iter()
         .all(|event| event["state"] == "held"));
     let (_, args) = tokio::join!(debug.command(DebuggerCommand::Next), game.answers("next"));
     assert_eq!(args["threadId"], 1);
     game.event(json!({"type":"StoppedEvent","reason":"step","thread":1}))
         .await;
-    debug.poll().await;
+    debug.events().await;
     game.quiet().await;
     tokio::join!(
         debug.command(DebuggerCommand::Continue),
         game.answers("continue")
     );
     game.loads_packs().await;
-    let ran = &debug.poll().await.0[0];
+    let ran = &debug.events().await[0];
     assert_eq!(
         (&ran["reload"], &ran["state"]),
         (&json!("packs"), &json!("sent"))
@@ -715,7 +759,7 @@ async fn a_debugger_joins_a_running_game_and_leaves_it_connected() {
     // Stopping while paused continues the game and keeps its connection.
     game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":2}))
         .await;
-    debug.poll().await;
+    debug.events().await;
     tokio::join!(debug.detach(), async {
         assert_eq!(game.next().await["stopOnException"], false);
         assert_eq!(game.answers("continue").await["threadId"], 2);
@@ -740,7 +784,7 @@ async fn console_reloads_refresh_the_debugger_too() {
         .await
         .unwrap();
     assert_eq!(game.command().await, "reload");
-    assert_eq!(debug.poll().await.0[0]["type"], "ReloadEvent");
+    assert_eq!(debug.events().await[0]["type"], "ReloadEvent");
 }
 
 #[tokio::test]
@@ -757,10 +801,19 @@ async fn another_pack_needs_the_world_joined_again() {
     // Everyone in the world leaves it for that, so the user decides.
     let offer = asks(response).unwrap();
     game.quiet().await;
-    assert!(asks(debug.join_again(Some(offer)).await).is_none());
+    let two = vec!["two".to_owned()];
+    let accepted = link.join(&debug.id, two, false, Some(offer)).await.unwrap();
+    assert!(matches!(
+        accepted,
+        Join::Waiting {
+            rejoin_offer: None,
+            ..
+        }
+    ));
     game.loads_packs().await;
     // It is still there after a while, so the user can ask again.
-    assert!(asks(debug.join().await).is_some());
+    let asks_again = async { while asks(debug.join().await).is_none() {} };
+    within(PATIENCE, asks_again).await.expect("another offer");
     game.quiet().await;
     drop(game);
     let (configured, mut game) =
@@ -797,8 +850,8 @@ async fn the_dedicated_server_reloads_only_its_scripts() {
     assert_eq!(server.next().await["type"], "resume");
     session.run_command("/reload all").await.unwrap();
     assert_eq!(server.command().await, "reload");
-    let events = debug.poll().await;
-    assert_eq!(events.0[0]["type"], "NotificationEvent");
+    let events = debug.events().await;
+    assert_eq!(events[0]["type"], "NotificationEvent");
 }
 
 #[tokio::test]
@@ -977,7 +1030,7 @@ async fn a_debugger_whose_window_is_gone_leaves_no_game_paused() {
     assert!(debug.joined().await);
     game.event(json!({"type":"StoppedEvent","reason":"breakpoint","thread":4}))
         .await;
-    assert_eq!(debug.poll().await.0.last().unwrap()["type"], "StoppedEvent");
+    assert_eq!(debug.events().await.last().unwrap()["type"], "StoppedEvent");
     let gone = debug.sessions.detach_all();
     let ((), _) = tokio::join!(gone, async {
         assert_eq!(game.next().await["type"], "stopOnException");
@@ -1015,10 +1068,10 @@ async fn detach_wakes_a_waiting_join_and_frees_its_place() {
         remote: false,
         rejoin: None,
     });
-    let started = std::time::Instant::now();
-    let (response, ()) = tokio::join!(waiting, debug.detach());
+    // Fewer turns than fit into the second that a join waits.
+    let ended = within(100, async { tokio::join!(waiting, debug.detach()) });
+    let (response, ()) = ended.await.expect("the join ends at once");
     assert!(response.is_err());
-    assert!(started.elapsed() < Duration::from_millis(900));
     // Eight debuggers fit; detaching frees their places.
     for _ in 0..2 {
         let mut ids = Vec::new();
@@ -1072,7 +1125,7 @@ async fn builds_leave_worlds_alone_that_dont_test_the_project() {
     until(|| status_for(&link, &scripted) == Some((MinecraftLinkState::Connected, 1))).await;
     assert_eq!(build(&scripted), Some(PACKS));
     test.loads_packs().await;
-    drop(test);
+    test.leaves(&link, true).await;
     let mut test = Game::with_packs(&link, &["MINE"]).await;
     test.starts().await;
     until(|| link.reload(scripted.clone(), ReloadPolicy::Smart) == Some((SCRIPTS, false))).await;
@@ -1088,14 +1141,14 @@ async fn builds_leave_worlds_alone_that_dont_test_the_project() {
         Some((PACKS, false))
     );
     survival.loads_packs().await;
-    drop(survival);
+    survival.leaves(&link, false).await;
     let mut survival = Game::with_packs(&link, &["other"]).await;
     survival.starts().await;
     assert_eq!(build(&scriptless), Some(PACKS));
     survival.loads_packs().await;
 
     // Another world that opens instead is a new question.
-    drop(survival);
+    survival.leaves(&link, false).await;
     let mut another = Game::with_packs(&link, &["third"]).await;
     another.starts().await;
     until(|| status_for(&link, &scriptless) == Some((MinecraftLinkState::ConfirmWorld, 1))).await;
@@ -1190,12 +1243,8 @@ async fn a_game_paused_in_the_background_is_asked_once() {
     let waits = || link.status(&Wanted::default()).unwrap().waits;
     assert_eq!(built(&link, PACKS, ReloadPolicy::Smart), Some(PACKS));
     game.loads_packs().await;
-    assert_eq!(debug.poll().await.0[0]["state"], "sent");
-    let mut events = Vec::new();
-    while events.is_empty() {
-        events = debug.poll().await.0;
-    }
-    assert_eq!(events[0]["state"], "waiting");
+    assert_eq!(debug.events().await[0]["state"], "sent");
+    assert_eq!(debug.events().await[0]["state"], "waiting");
     assert!(waits());
     // What it was asked for loads these too, once the user is back.
     built(&link, PACKS, ReloadPolicy::Smart);
@@ -1581,7 +1630,7 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
     }
     game.loads_packs().await;
     game.quiet().await;
-    drop(game);
+    game.leaves(&app, false).await;
     let mut game = Game::with_packs(&app, &[]).await;
     game.connects().await;
     until(|| app.only_game().is_some()).await;
@@ -1601,7 +1650,7 @@ async fn performance_rejoins_once_then_samples_and_forwards_cli_builds() {
         .await;
     game.event(json!({"type":"PrintEvent","message":"done"}))
         .await;
-    session.poll(Duration::from_secs(2)).await;
+    arrived(&session).await;
     let response = sessions
         .handle_session(DebuggerRequest::Diagnostics {
             session_id: None,
@@ -1796,7 +1845,7 @@ async fn performance_is_recorded_until_someone_looks() {
         }
         game.event(json!({"type":"PrintEvent","message":"done"}))
             .await;
-        session.poll(Duration::from_secs(2)).await;
+        arrived(&session).await;
     };
     ticks(&mut game, 2_500).await;
     let (connection, frames) = look(true, None).await;
@@ -1836,7 +1885,7 @@ async fn watching_performance_lets_worlds_connect_until_it_ends() {
     };
     assert!(reachable(port).await);
     watch(false).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    within(PATIENCE, async {
         while reachable(port).await {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -1887,7 +1936,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         session.follow();
         game.event(json!({"type":"PrintEvent","message":"ready"}))
             .await;
-        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        assert_eq!(arrived(&session).await.len(), 1);
         let DebuggerResponse::Diagnostics {
             connection,
             schema,
@@ -1914,7 +1963,7 @@ async fn diagnostics_follow_the_world_without_consuming_debugger_events() {
         }
         game.event(json!({"type":"PrintEvent","message":"done"}))
             .await;
-        assert_eq!(session.poll(Duration::from_secs(2)).await.0.len(), 1);
+        assert_eq!(arrived(&session).await.len(), 1);
         let DebuggerResponse::Diagnostics {
             frames,
             schema: None,

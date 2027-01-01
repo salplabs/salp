@@ -3,8 +3,8 @@ import {
   compileBedrockGeometry,
   compiledFaces,
   type BedrockGeometry
-} from '@salpland/model-viewer/core'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/model-viewer/core'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { resolveVanillaBlockModel } from './vanillaBlockModels'
 import { bakeVoxelModel } from './voxelModelGeometry'
 import type { StudioBlock } from './studioTypes'
@@ -51,22 +51,17 @@ function check(name: string, states: Record<string, unknown> = {}) {
 }
 
 describe('special block geometry coverage', () => {
-  it('compiles every reference template through the shared entity compiler', () => {
+  it('compiles every shape through the shared entity compiler', () => {
     for (const [name, entry] of Object.entries(vanillaTemplates())) {
       const geometry = compileBedrockGeometry(entry.geometry as BedrockGeometry)
       expect(geometry.diagnostics, name).toEqual([])
       expect(geometry.indices.length, name).toBeGreaterThan(0)
+      // A shape without textures gets them from its block or from a shape like it.
+      if (!Object.keys(entry.textures).length) continue
       for (const primitive of compiledFaces(geometry))
         expect(entry.textures, name).toHaveProperty(primitive.materialInstance ?? '*')
-      for (const texture of Object.values(entry.textures)) {
-        if (
-          ['texture', 'wall', 'bottom', 'top', 'side', 'wool'].some(
-            slot => texture === `textures/blocks/${slot}`
-          )
-        )
-          continue
+      for (const texture of Object.values(entry.textures))
         expect(texture, `${name}:${texture}`).toMatch(VANILLA_TEXTURE)
-      }
     }
   })
 
@@ -417,7 +412,7 @@ describe('special block geometry coverage', () => {
     }
   })
 
-  it('keeps imported element rotations in viewer coordinates', () => {
+  it('keeps rotated boxes in viewer coordinates', () => {
     const lectern = check('lectern')
     const tilted = compiledFaces(lectern)
       .filter(face => face.direction === 'up')

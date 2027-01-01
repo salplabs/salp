@@ -10,7 +10,7 @@ function isPreservedCache(key) {
 function isHashedSalpAsset(url) {
   const path = url.pathname
   // Only content-hashed Salp artifacts — never bare `.wasm` (third-party / unhashed).
-  return /salp-bedrock-[\w.-]+\.bin$/.test(path) || /salp_wasm_[\w.-]+\.wasm$/.test(path)
+  return /salp-bedrock-[\w.-]+\.bin$/.test(path) || /salp_wasm_[\w.-]+\.wasm(?:\.gz)?$/.test(path)
 }
 
 /** Cache population is opportunistic, but must outlive the response handler. */
@@ -88,20 +88,14 @@ self.addEventListener('fetch', event => {
     return
   }
 
-  // Content-hashed WASM / Bedrock binaries: cache-first across reloads.
-  // Runtime also writes `salp-bedrock-*` / `salp-wasm-*` Cache Storage entries;
-  // this shell cache is a second layer for plain fetch() from wasm-bindgen.
-  if (isHashedSalpAsset(url)) {
+  // The runtime stores these in its bounded caches. Avoid a second full
+  // copy in the shell cache and bypass any bad shell entry on retry.
+  // An older installation may still have its only offline copy there.
+  if (request.cache === 'no-store' && isHashedSalpAsset(url)) {
     event.respondWith(
-      caches.match(request).then(cached => {
-        if (cached) return cached
-        return fetch(request).then(response => {
-          if (response.ok) {
-            cacheNetworkResponse(event, request, response)
-          }
-          return response
-        })
-      })
+      fetch(request).catch(error =>
+        caches.match(request).then(cached => cached || Promise.reject(error))
+      )
     )
     return
   }

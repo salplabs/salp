@@ -13,50 +13,60 @@ import {
   type SelectionRange
 } from './selection'
 
-/** How far around a position movement looks at a time. */
+/** How far to look for a word boundary or indentation at a time. */
 const WINDOW = 256
 
 const PLAIN = /^[\x20-\x7e]*$/
 const SPACE = /\s/
-const LETTER = /[\p{L}\p{N}\p{M}_]/u
+/** A part of a word. The selectors that make a heart red or black belong to what they follow. */
+export const LETTER = /(?!\p{VS})[\p{L}\p{N}\p{M}_]/u
 /** What may follow and precede a pair that closes itself. */
 const BEHIND_PAIR = /^[\s,;:>)}\]]?$/
 const BEFORE_QUOTE = /["'`\w\\]/
 
 /** The next position that does not split a visible character. */
-export function moveByCharacter(text: Text, position: number, direction: -1 | 1): number {
-  const nearby = charBeside(text, position, direction, 64)
-  if (!nearby) return position
-  const back = direction < 0
-  const edge = back ? nearby.length - 1 : 0
-  if (nearby[edge] === '\n' || PLAIN.test(back ? nearby.slice(-2) : nearby.slice(0, 2)))
-    return position + direction
-  return position + direction * graphemes(nearby).containing(edge)!.segment.length
+export function moveByCharacter(
+  text: Text,
+  position: number,
+  direction: -1 | 1,
+  size = 64
+): number {
+  const nearby = charBeside(text, position, direction, size)
+  const [from, to] = characterAt(nearby, direction < 0 ? nearby.length - 1 : 0)
+  // At the far edge a split surrogate pair and its joiner can look like a break.
+  if (to - from >= size - 2) return moveByCharacter(text, position, direction, size * 2)
+  return position + direction * (to - from)
 }
 
 /** Start and end of the character at an offset, which can consist of several code points. */
 export function characterAt(line: string, offset: number): [from: number, to: number] {
-  if (offset >= line.length) return [line.length, line.length]
+  if (!line[offset]) return [line.length, line.length]
   if (PLAIN.test(line.slice(offset, offset + 2))) return [offset, offset + 1]
   const { index, segment } = graphemes(line).containing(offset)!
   return [index, index + segment.length]
 }
 
-type CharKind = 'space' | 'word' | 'symbol'
-const kindOf = (char: string): CharKind =>
-  SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
+type CharKind = 'space' | 'word' | 'symbol' | undefined
+const kindOf = (char: string): CharKind => {
+  if (!char || char === '\n') return
+  return SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
+}
 
 /** Skips characters of one kind, without leaving the line. */
 export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
-  while (true) {
-    const nearby = charBeside(text, position, direction, WINDOW)
-    for (let index = 0; index < nearby.length; index++) {
-      const char = nearby[direction < 0 ? nearby.length - 1 - index : index]!
-      if (char === '\n' || kindOf(char) !== kind) return position + direction * index
+  if (!kind) return position
+  scan: for (;;) {
+    const part = charBeside(text, position, direction, WINDOW)
+    if (!part) return position
+    for (let i = direction < 0 ? part.length - 1 : 0; part[i]; i += direction) {
+      if (kindOf(part[i]!) !== kind) break scan
+      position += direction
     }
-    if (nearby.length < WINDOW) return position + direction * nearby.length
-    position += direction * WINDOW
   }
+  // The boundary can fall inside a visible character.
+  const from = moveByCharacter(text, position, -1)
+  const to = position && moveByCharacter(text, from, 1)
+  return to <= position ? position : direction < 0 ? from : to
 }
 
 export const charBeside = (text: Text, position: number, direction: -1 | 1, size = 1) =>
@@ -67,17 +77,12 @@ export const charBeside = (text: Text, position: number, direction: -1 | 1, size
 export function moveByWord(text: Text, position: number, direction: -1 | 1): number {
   if (charBeside(text, position, direction) === '\n') return position + direction
   const start = skipKind(text, position, direction, 'space')
-  const char = charBeside(text, start, direction)
-  return !char || char === '\n' ? start : skipKind(text, start, direction, kindOf(char))
+  return skipKind(text, start, direction, kindOf(charBeside(text, start, direction)))
 }
 
 export function wordAt(text: Text, position: number): SelectionRange {
-  const after = charBeside(text, position, 1)
-  const before = charBeside(text, position, -1)
-  const char =
-    after && after !== '\n' && (LETTER.test(after) || !LETTER.test(before)) ? after : before
-  if (!char || char === '\n') return { anchor: position, head: position }
-  const kind = kindOf(char)
+  const before = kindOf(charBeside(text, position, -1))
+  const kind = before === 'word' ? before : (kindOf(charBeside(text, position, 1)) ?? before)
   return { anchor: skipKind(text, position, -1, kind), head: skipKind(text, position, 1, kind) }
 }
 
@@ -117,25 +122,22 @@ export function replaceSelections(
   group?: string
 ): void {
   const { ranges, main } = model.selection
-  const changes: Change[] = new Array(ranges.length)
-  const carets: SelectionRange[] = new Array(ranges.length)
-  let count = 0
+  const changes: Change[] = []
   let shift = 0
   let end = 0
-  for (let index = 0; index < ranges.length; index++) {
-    const range = ranges[index]!
+  const carets = ranges.map((range, index) => {
     const { from = rangeFrom(range), to = rangeTo(range), insert, caret } = replace(range, index)
     // Two carets that delete towards each other must not delete the same text twice.
     const start = Math.max(from, end)
     end = Math.max(to, start)
+    // Each change needs a text of its own, because its tree keeps bracket sums for one place.
     if (start !== end || insert)
-      changes[count++] = { from: start, to: end, insert: model.text.create(insert) }
+      changes.push({ from: start, to: end, insert: model.text.create(insert) })
     const head = start + shift + (caret ?? insert.length)
-    carets[index] = { anchor: head, head }
-    shift += insert.length - (end - start)
-  }
-  changes.length = count
-  if (count) model.edit({ changes, selection: createSelection(carets, main), group })
+    shift += start + insert.length - end
+    return { anchor: head, head }
+  })
+  if (changes.length) model.edit({ changes, selection: createSelection(carets, main), group })
 }
 
 /** Find a matching closer, or search from the closing side for an opener. */

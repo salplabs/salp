@@ -1,4 +1,5 @@
 import { createMemo, For, lazy, Loading, Show } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
 import type { Output } from '../runtime/output'
 import { OutputContext, type OutputPanel } from './OutputContext'
 
@@ -63,9 +64,11 @@ export function NativeOutput(props: {
                     hidden={props.activeTab !== id}
                   >
                     <Show when={shown()}>
-                      <Loading>
-                        <View />
-                      </Loading>
+                      <ViewShown value={() => panel.active(id)}>
+                        <Loading>
+                          <View />
+                        </Loading>
+                      </ViewShown>
                     </Show>
                   </div>
                 )

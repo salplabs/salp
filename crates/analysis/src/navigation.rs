@@ -1,233 +1,186 @@
 //! Cross-file navigation for references and rename.
 //!
-//! Lookups are search-first: a cold lookup scans the committed sources for
-//! the needle and computes LSP ranges only in files that contain it. Matches
-//! are memoized per needle as compact per-file ranges; `Location`s are built
-//! when results are returned.
+//! Every lookup scans the committed sources for the needle and computes LSP
+//! ranges only in files that contain it. Nothing is kept between lookups.
 
-use std::sync::Arc;
-
-use lsp_types::{Location, Range, Uri};
+use lsp_types::{Location, Range};
 use memchr::memmem::Finder;
 use salp_text::LinePositions;
 
 use crate::documents::{is_word_byte, word_starts_at, Language};
-use crate::queries::ProjectWorkspaceInput;
-
-/// Files per memoized scan, so an edit rescans one chunk, not the project.
-const CHUNK_FILES: usize = 64;
-
-/// Memoized matches for one needle in project file order, by chunk.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub(crate) struct NavigationMatchesView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    chunks: Arc<[Arc<[FileMatches]>]>,
-}
-
-/// Matches in one chunk of project files.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
-pub(crate) struct ChunkMatchesView {
-    #[salsa_value(unsafe(prove_safe_to_retain_manually))]
-    matches: Arc<[FileMatches]>,
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct FileMatches {
-    uri: String,
-    ranges: Box<[Range]>,
-}
+use crate::queries::{ProjectWorkspaceInput, SalpDatabase, SourceFile};
 
 /// Every project location of `word` as a whole word.
 pub(crate) fn word_locations(
-    db: &dyn crate::queries::Db,
+    db: &SalpDatabase,
     workspace: ProjectWorkspaceInput,
     word: &str,
 ) -> Vec<Location> {
-    locations(word_matches(db, workspace, word.to_owned()))
+    if word.is_empty() || !word.bytes().all(is_word_byte) {
+        return Vec::new();
+    }
+    let matcher = WordMatcher {
+        finder: Finder::new(word),
+    };
+    locations(db, workspace, &matcher)
 }
 
 /// `.lang` keys and JSON string values equal to `key`.
 pub(crate) fn translation_locations(
-    db: &dyn crate::queries::Db,
+    db: &SalpDatabase,
     workspace: ProjectWorkspaceInput,
     key: &str,
 ) -> Vec<Location> {
-    locations(translation_matches(db, workspace, key.to_owned()))
+    let short = [
+        (b'"', '"'),
+        (b'\\', '\\'),
+        (b'/', '/'),
+        (b'b', '\u{8}'),
+        (b'f', '\u{c}'),
+        (b'n', '\n'),
+        (b'r', '\r'),
+        (b't', '\t'),
+    ];
+    let short = short
+        .into_iter()
+        .filter(|(_, spelled)| key.contains(*spelled));
+    let matcher = TranslationMatcher {
+        key,
+        finder: Finder::new(key),
+        escapes: short.fold(0, |bits, (escape, _)| bits | 1 << escape),
+    };
+    locations(db, workspace, &matcher)
 }
 
-fn locations(view: &NavigationMatchesView) -> Vec<Location> {
-    let mut locations = Vec::new();
-    for file in view.chunks.iter().flat_map(|chunk| chunk.iter()) {
-        let Ok(uri) = file.uri.parse::<Uri>() else {
-            continue;
-        };
-        locations.extend(
-            file.ranges
-                .iter()
-                .map(|range| Location::new(uri.clone(), *range)),
+/// Files a thread takes at a time, about half a megabyte of text.
+#[cfg(not(target_arch = "wasm32"))]
+const PAGE: usize = 256;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_THREADS: usize = 8;
+/// With fewer files for each, starting the threads takes longer than they save.
+#[cfg(not(target_arch = "wasm32"))]
+const MIN_THREAD_FILES: usize = 2048;
+
+/// Matches in project file order.
+fn locations(
+    db: &SalpDatabase,
+    workspace: ProjectWorkspaceInput,
+    matcher: &dyn FileMatcher,
+) -> Vec<Location> {
+    let files = workspace.files(db);
+    let root = workspace.root_uri(db);
+    let scan = |files: &[SourceFile]| {
+        let mut found = Vec::new();
+        for &file in files {
+            scan_file(db, root, file, matcher, &mut found);
+        }
+        found
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |count| count.get())
+            .min(MAX_THREADS)
+            .min(files.len() / MIN_THREAD_FILES);
+        if threads > 1 {
+            let next = AtomicUsize::new(0);
+            let work = || {
+                let mut pages = Vec::new();
+                loop {
+                    let page = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(files) = files.chunks(PAGE).nth(page) else {
+                        return pages;
+                    };
+                    let found = scan(files);
+                    if !found.is_empty() {
+                        pages.push((page, found));
+                    }
+                }
+            };
+            let mut pages = std::thread::scope(|scope| {
+                let others = (1..threads).map(|_| scope.spawn(work)).collect::<Vec<_>>();
+                let mut pages = work();
+                for other in others {
+                    pages.extend(other.join().expect("search thread"));
+                }
+                pages
+            });
+            pages.sort_unstable_by_key(|(page, _)| *page);
+            return pages.into_iter().flat_map(|(_, found)| found).collect();
+        }
+    }
+    scan(files)
+}
+
+fn scan_file(
+    db: &SalpDatabase,
+    root: &str,
+    file: SourceFile,
+    matcher: &dyn FileMatcher,
+    found: &mut Vec<Location>,
+) {
+    let source = file.revision(db);
+    if !matcher.may_match(source) {
+        return;
+    }
+    let uri = crate::workspace::join_workspace_uri(root, file.path(db));
+    let language = Language::detect(&uri, "");
+    if !language.is_supported() {
+        return;
+    }
+    let ranges = matcher.ranges(db, file, language, source);
+    if ranges.is_empty() {
+        return;
+    }
+    if let Ok(uri) = uri.parse::<lsp_types::Uri>() {
+        found.extend(
+            ranges
+                .into_iter()
+                .map(|range| Location::new(uri.clone(), range)),
         );
     }
-    locations
-}
-
-#[salsa::tracked(lru = 256)]
-fn word_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    word: String,
-) -> NavigationMatchesView {
-    if WordMatcher::new(&word).finder.is_none() {
-        return NavigationMatchesView {
-            chunks: Arc::new([]),
-        };
-    }
-    collect_chunks(db, workspace, |chunk| {
-        word_chunk_matches(db, workspace, chunk, word.clone())
-            .matches
-            .clone()
-    })
-}
-
-#[salsa::tracked(lru = 256)]
-fn translation_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    key: String,
-) -> NavigationMatchesView {
-    collect_chunks(db, workspace, |chunk| {
-        translation_chunk_matches(db, workspace, chunk, key.clone())
-            .matches
-            .clone()
-    })
-}
-
-#[salsa::tracked(lru = 16384)]
-fn word_chunk_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    word: String,
-) -> ChunkMatchesView {
-    scan_chunk(db, workspace, chunk, &WordMatcher::new(&word))
-}
-
-#[salsa::tracked(lru = 16384)]
-fn translation_chunk_matches(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    key: String,
-) -> ChunkMatchesView {
-    scan_chunk(db, workspace, chunk, &TranslationMatcher::new(&key))
-}
-
-fn collect_chunks(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk_matches: impl Fn(u32) -> Arc<[FileMatches]>,
-) -> NavigationMatchesView {
-    let chunk_count = workspace.files(db).len().div_ceil(CHUNK_FILES);
-    let chunks = (0..chunk_count)
-        .map(|chunk| chunk_matches(u32::try_from(chunk).unwrap_or(u32::MAX)))
-        .filter(|matches| !matches.is_empty())
-        .collect();
-    NavigationMatchesView { chunks }
 }
 
 /// Ranges of a needle in one supported file; empty when it does not occur.
-trait FileMatcher {
-    /// A cheap substring check; files that fail it have no matches.
+trait FileMatcher: Sync {
+    /// A cheap check of the text; files that fail it have no matches.
     fn may_match(&self, source: &str) -> bool;
-    /// Whether matches in JSON files are read from their structure.
-    const READS_JSON: bool = false;
-    /// Matches in `source`; JSON files come with the parse the project
-    /// index keeps for them when the matcher reads JSON.
+    /// Matches in `source`, the text of `file`.
     fn ranges(
         &self,
+        db: &SalpDatabase,
+        file: SourceFile,
         language: Language,
         source: &str,
-        document: Option<&salp_json::JsonDocument>,
     ) -> Vec<Range>;
-}
-
-fn scan_chunk<M: FileMatcher>(
-    db: &dyn crate::queries::Db,
-    workspace: ProjectWorkspaceInput,
-    chunk: u32,
-    matcher: &M,
-) -> ChunkMatchesView {
-    let files = workspace.files(db);
-    let start = (chunk as usize)
-        .saturating_mul(CHUNK_FILES)
-        .min(files.len());
-    let end = start.saturating_add(CHUNK_FILES).min(files.len());
-    let root = workspace.root_uri(db);
-    let matches = files[start..end]
-        .iter()
-        .filter_map(|file| {
-            let source = file.content(db);
-            if !matcher.may_match(source) {
-                return None;
-            }
-            let uri = crate::workspace::join_workspace_uri(root, file.path(db));
-            let language = Language::detect(&uri, "");
-            if !language.is_supported() {
-                return None;
-            }
-            let parsed = (M::READS_JSON && language == Language::Json)
-                .then(|| salp_bedrock::index_queries::parsed_document(db, *file));
-            let ranges = matcher.ranges(
-                language,
-                source,
-                parsed.as_ref().map(|parsed| parsed.document.as_ref()),
-            );
-            (!ranges.is_empty()).then(|| FileMatches {
-                uri,
-                ranges: ranges.into(),
-            })
-        })
-        .collect();
-    ChunkMatchesView { matches }
 }
 
 /// Occurrences of a word as a maximal run of word bytes.
 struct WordMatcher<'a> {
-    /// `None` when the needle cannot be a word, so nothing matches.
-    finder: Option<Finder<'a>>,
-}
-
-impl<'a> WordMatcher<'a> {
-    fn new(word: &'a str) -> Self {
-        let is_word = !word.is_empty() && word.bytes().all(is_word_byte);
-        Self {
-            finder: is_word.then(|| Finder::new(word)),
-        }
-    }
+    finder: Finder<'a>,
 }
 
 impl FileMatcher for WordMatcher<'_> {
     fn may_match(&self, source: &str) -> bool {
-        self.finder
-            .as_ref()
-            .is_some_and(|finder| finder.find(source.as_bytes()).is_some())
+        self.finder.find(source.as_bytes()).is_some()
     }
 
     fn ranges(
         &self,
+        _db: &SalpDatabase,
+        _file: SourceFile,
         language: Language,
         source: &str,
-        _document: Option<&salp_json::JsonDocument>,
     ) -> Vec<Range> {
-        let Some(finder) = &self.finder else {
-            return Vec::new();
-        };
         let bytes = source.as_bytes();
-        let len = finder.needle().len();
+        let len = self.finder.needle().len();
         let mut positions = LinePositions::new(source);
         let mut ranges = Vec::new();
         // Matches lie inside one run of word bytes, so a whole-word match
         // never overlaps a rejected one and non-overlapping search suffices.
-        for start in finder.find_iter(bytes) {
+        for start in self.finder.find_iter(bytes) {
             let end = start + len;
             let before = word_starts_at(language, bytes, start);
             let after = end == bytes.len() || !is_word_byte(bytes[end]);
@@ -243,18 +196,47 @@ impl FileMatcher for WordMatcher<'_> {
 struct TranslationMatcher<'a> {
     key: &'a str,
     finder: Finder<'a>,
+    /// The short escapes that spell a character of the key, a bit for each
+    /// letter after the backslash.
+    escapes: u128,
 }
 
-impl<'a> TranslationMatcher<'a> {
-    fn new(key: &'a str) -> Self {
-        Self {
-            key,
-            finder: Finder::new(key),
+impl TranslationMatcher<'_> {
+    /// Whether an escape in `source` spells a character of the key, so that
+    /// a JSON string can equal the key without containing it. Backslashes
+    /// outside strings cannot shift the pairs: a quote or a line end always
+    /// follows them before the next string starts.
+    fn may_be_escaped(&self, source: &str) -> bool {
+        let bytes = source.as_bytes();
+        if self.key.contains(char::REPLACEMENT_CHARACTER) {
+            // Every malformed escape reads as this one.
+            return memchr::memchr(b'\\', bytes).is_some();
         }
-    }
-
-    fn contains_key(&self, text: &str) -> bool {
-        self.finder.find(text.as_bytes()).is_some()
+        let mut at = 0;
+        while let Some(offset) = memchr::memchr(b'\\', &bytes[at..]) {
+            let escape = at + offset + 1;
+            let Some(&kind) = bytes.get(escape) else {
+                return false;
+            };
+            at = escape + 1;
+            if kind != b'u' {
+                if kind.is_ascii() && self.escapes >> kind & 1 != 0 {
+                    return true;
+                }
+                continue;
+            }
+            let digits = source.get(at..at + 4);
+            let spelled = match digits.and_then(|digits| u32::from_str_radix(digits, 16).ok()) {
+                // Half of a character outside the basic plane.
+                Some(0xD800..=0xDFFF) => self.key.chars().find(|c| *c > '\u{FFFF}'),
+                Some(code) => char::from_u32(code),
+                None => None,
+            };
+            if spelled.is_some_and(|spelled| self.key.contains(spelled)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// `.lang` entries are line-local, so only lines containing the key are
@@ -284,8 +266,7 @@ impl<'a> TranslationMatcher<'a> {
         ranges
     }
 
-    /// String values equal to the key, read from the project index's parse
-    /// of the file: decoded text, so escapes need no extra pass.
+    /// String values equal to the key.
     fn json_ranges(&self, source: &str, document: &salp_json::JsonDocument) -> Vec<Range> {
         let mut positions = LinePositions::new(source);
         document
@@ -301,23 +282,23 @@ impl<'a> TranslationMatcher<'a> {
 }
 
 impl FileMatcher for TranslationMatcher<'_> {
-    const READS_JSON: bool = true;
-
     /// `.lang` keys are source slices, and a JSON string without escapes
     /// decodes to its raw contents.
     fn may_match(&self, source: &str) -> bool {
-        self.contains_key(source) || memchr::memchr(b'\\', source.as_bytes()).is_some()
+        self.finder.find(source.as_bytes()).is_some() || self.may_be_escaped(source)
     }
 
     fn ranges(
         &self,
+        db: &SalpDatabase,
+        file: SourceFile,
         language: Language,
         source: &str,
-        document: Option<&salp_json::JsonDocument>,
     ) -> Vec<Range> {
-        match (language, document) {
-            (Language::Lang, _) => self.lang_ranges(source),
-            (Language::Json, Some(document)) => self.json_ranges(source, document),
+        match language {
+            Language::Lang => self.lang_ranges(source),
+            // Closed files keep no parse of theirs.
+            Language::Json => self.json_ranges(source, &salp_source::json_read(db, file)),
             _ => Vec::new(),
         }
     }

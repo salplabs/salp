@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
+import { Text } from '../text/text'
 import {
   characterAt,
   deleteBackward,
   deleteTo,
+  insertText,
   moveByCharacter,
   moveByWord,
   typeText,
@@ -26,6 +28,7 @@ import {
 } from './lineCommands'
 import { insertNewline } from './newline'
 import { singleSelection } from './selection'
+import { wordPart } from './transform'
 
 /** Builds a model from text with `|` at each caret, and shows one in the same way. */
 function parse(marked: string): EditorModel {
@@ -134,6 +137,8 @@ it('comments lines and blocks, and takes it back', () => {
   expect(after('  // a|b', toggle)).toBe('  a|b')
   expect(after('a|\n\n  b|', toggle)).toBe('// a|\n\n//   b|')
   expect(after('|a', model => commentLines(model, 'remove'))).toBe('|a')
+  // Several carets on a line, and one where the comment starts.
+  expect(after('|a|b|\n|  c|d', toggle)).toBe('// |a|b|\n// |  c|d')
   expect(after(' a|', commentBlocks)).toBe(' /* a| */')
   expect(after(' /* a| */', commentBlocks)).toBe(' a|')
   expect(after(' a| b|\nc|', commentBlocks)).toBe(' /* a| b| */\n/* c| */')
@@ -198,12 +203,53 @@ it('deletes adjacent carets once', () => {
   )
 })
 
+it.each([-1, 1] as const)('scans a long word in chunks when deleting towards %i', direction => {
+  const word = 'x'.repeat(1_000_000)
+  const model = parse(direction < 0 ? word + '|!' : '!|' + word)
+  const { text } = model
+  const slice = text.slice.bind(text)
+  let reads = 0
+  text.slice = (from, to) => {
+    reads++
+    return slice(from, to)
+  }
+  deleteTo(model, at => moveByWord(text, at, direction))
+  expect(show(model)).toBe(direction < 0 ? '|!' : '!|')
+  expect(reads).toBeLessThan(4000)
+})
+
 it('moves over whole characters and words', () => {
   const { text } = new EditorModel(new EditorDocument('a👨‍👩‍👧b foo_bar: 1'))
   expect(moveByCharacter(text, 1, 1)).toBe(9)
   expect(moveByCharacter(text, 9, -1)).toBe(1)
   expect(moveByWord(text, 10, 1)).toBe(18)
   expect(wordAt(text, 13)).toEqual({ anchor: 11, head: 18 })
+})
+
+it('deletes a joined character even when the search window cuts an emoji in half', () => {
+  const joined = '👩\u200d'.repeat(21) + '👩'
+  expect(
+    after(`|${joined}b`, model => deleteTo(model, at => moveByCharacter(model.text, at, 1)))
+  ).toBe('|b')
+  expect(after(`a${joined}|`, deleteBackward)).toBe('a|')
+})
+
+it('never splits a visible character', () => {
+  const text = (source: string) => new EditorModel(new EditorDocument(source)).text
+  const heart = text('ab ❤️cd')
+  expect(moveByWord(heart, 5, -1)).toBe(3)
+  expect(moveByWord(heart, 3, 1)).toBe(5)
+  expect(moveByWord(heart, 7, -1)).toBe(5)
+  expect(wordPart(heart, 5, -1)).toBe(3)
+  expect(wordPart(heart, 7, -1)).toBe(5)
+  // A key is a digit with two marks, and here the second one is a part of a word again.
+  const key = text('+1️⃣+')
+  expect(moveByWord(key, 1, 1)).toBe(4)
+  expect(moveByWord(key, 4, -1)).toBe(1)
+  const long = text(`a=${'\u0338'.repeat(200)}b`)
+  expect(moveByCharacter(long, 1, 1)).toBe(202)
+  expect(moveByCharacter(long, 202, -1)).toBe(1)
+  expect(moveByWord(long, 203, -1)).toBe(1)
 })
 
 it('indents and outdents selected lines', () => {
@@ -234,4 +280,14 @@ it('rebases multiline paste at indentation without changing inline paste', () =>
     '  first\n    next\n  last|'
   )
   expect(after('x|', model => pasteText(model, 'a\nb'))).toBe('xa\nb|')
+})
+
+it('counts the brackets of a long text inserted both in code and in a comment', () => {
+  const model = parse('|x\n/*\n|\n|\n|\n')
+  insertText(model, '{ "a": [\n'.repeat(200))
+  const { text } = model
+  const fresh = Text.of(text.toString(), json)
+  expect(text.depthAt(text.length)).toBe(fresh.depthAt(text.length))
+  expect(text.openerBefore(text.length)).toBe(fresh.openerBefore(text.length))
+  expect(fresh.depthAt(text.length)).toBe(400)
 })

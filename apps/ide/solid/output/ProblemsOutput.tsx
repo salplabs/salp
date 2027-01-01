@@ -14,13 +14,18 @@ import {
   TreeRow,
   type SidebarAction,
   type TreeHandle,
-  TooltipArea
-} from '@salpland/ui'
+  TooltipArea,
+  whileShown
+} from '@salplabs/ui'
 import {
   groupProblems,
+  listProblems,
+  problemDetails,
   problemRows,
   problemSeverityIcon,
   PROBLEM_SOURCES,
+  type ProblemFilter,
+  type ProblemList,
   type ProblemProvider,
   type ProblemRow
 } from '~/utils/problems'
@@ -61,20 +66,28 @@ export function ProblemsOutput() {
     observer.observe(root)
     return () => observer.disconnect()
   })
+  const problems = whileShown(() => diagnostics.problems)
+  const counts = () => problems().counts
+  const shown = createMemo<ProblemFilter>(() => ({
+    text: filter(),
+    hidden: hidden(),
+    sources: sources()
+  }))
+  const list = createMemo<ProblemList>(before => listProblems(problems(), shown(), before))
   const groups = createMemo(() =>
-    groupProblems(diagnostics.problems, { text: filter(), hidden: hidden(), sources: sources() })
+    log.showOther
+      ? [
+          ...list().groups,
+          ...groupProblems(log.otherPacks, { ...shown(), sources: undefined, otherPack: true })
+        ]
+      : list().groups
   )
-  const rows = createMemo(() => problemRows(groups(), collapsed()))
-  const counts = createMemo(() => {
-    const severity = [0, 0, 0, 0]
-    const providers = { language: 0, lint: 0, build: 0, minecraft: 0 }
-    for (const items of diagnostics.problems.values())
-      for (const item of items) {
-        severity[Math.min(item.severity ?? 1, 3)]!++
-        providers[item.provider ?? 'language']++
-      }
-    return { severity, providers }
+  const otherCount = createMemo(() => {
+    let count = 0
+    for (const items of log.otherPacks.values()) count += items.length
+    return count
   })
+  const rows = createMemo(() => problemRows(groups(), collapsed()))
   const toggle = <T,>(
     setter: (update: (previous: ReadonlySet<T>) => ReadonlySet<T>) => unknown,
     value: T
@@ -97,7 +110,7 @@ export function ProblemsOutput() {
   const open = (row: ProblemRow, repeat: boolean) => {
     if (row.kind === 'group') {
       if (!repeat) toggle(setCollapsed, row.group.path)
-    } else void openProblem(host, row.group.path, row.item)
+    } else if (!row.group.otherPack) void openProblem(host, row.group.path, row.item)
   }
   const actions: SidebarAction[] = [
     {
@@ -133,7 +146,7 @@ export function ProblemsOutput() {
       label: 'Clear Minecraft Problems',
       icon: 'eraser',
       get disabled() {
-        return !counts().providers.minecraft
+        return !counts().sources.minecraft && !otherCount()
       },
       run: () => log.clear()
     },
@@ -191,7 +204,7 @@ export function ProblemsOutput() {
                 pressed={!hidden().has(level.level)}
                 onPressedChange={() => toggle(setHidden, level.level)}
               >
-                {counts().severity[level.level]}
+                {counts().severities[level.level]}
               </ToggleButton>
             )}
           </For>
@@ -205,10 +218,18 @@ export function ProblemsOutput() {
                 pressed={sources().has(source.id)}
                 onPressedChange={() => toggle(setSources, source.id)}
               >
-                {source.label} <Count value={counts().providers[source.id] ?? 0} />
+                {source.label} <Count value={counts().sources[source.id] ?? 0} />
               </ToggleButton>
             )}
           </For>
+          <ToggleButton
+            activeAppearance="neutral"
+            size="xs"
+            pressed={log.showOther}
+            onPressedChange={() => log.toggleOther()}
+          >
+            Other packs <Count value={otherCount()} />
+          </ToggleButton>
         </ToggleGroup>
         <Show when={language.indexing}>
           <span>
@@ -218,8 +239,8 @@ export function ProblemsOutput() {
         </Show>
         <Show when={filter() || hidden().size || sources().size < PROBLEM_SOURCES.length}>
           <span class="ms-auto tabular-nums">
-            {`Showing ${groups().reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
-              .severity.slice(1)
+            {`Showing ${list().groups.reduce((sum, group) => sum + group.items.length, 0)} of ${counts()
+              .severities.slice(1)
               .reduce((a, b) => a + b, 0)}`}
           </span>
         </Show>
@@ -253,7 +274,7 @@ export function ProblemsOutput() {
             fallback={
               <TooltipArea content={log.path ?? undefined}>
                 {log.path
-                  ? `${log.path?.split(/[\\/]/).pop()} · ${log.following ? 'Live' : 'Paused / imported'} · May include other packs; reflects loaded content.`
+                  ? `${log.path?.split(/[\\/]/).pop()} · ${log.following ? 'Live' : 'Paused / imported'}`
                   : log.native
                     ? 'No content log found. Enable Content Log File in Minecraft → Settings → Creator, or import a log.'
                     : 'Import a Minecraft content log using the panel toolbar.'}
@@ -277,17 +298,15 @@ export function ProblemsOutput() {
         fallback={
           <Empty
             variant="panel"
-            icon={diagnostics.problems.size ? 'filter-x' : 'circle-check'}
-            title={
-              diagnostics.problems.size ? 'No problems match the filter' : 'No problems detected'
-            }
+            icon={problems().size ? 'filter-x' : 'circle-check'}
+            title={problems().size ? 'No problems match the filter' : 'No problems detected'}
             description={
-              !diagnostics.problems.size
+              !problems().size
                 ? `Language, build, and Minecraft findings appear here.${log.native ? '' : ' Import a Minecraft content log to include it.'}`
                 : undefined
             }
             actions={
-              <Show when={!diagnostics.problems.size && !log.native}>
+              <Show when={!problems().size && !log.native}>
                 <FilePicker
                   label="Import log…"
                   aria-label="Import Minecraft content log"
@@ -312,7 +331,6 @@ export function ProblemsOutput() {
           api={value => {
             tree = value
           }}
-          rowLevel={row => (row.kind === 'group' ? 1 : 2)}
           rowExpanded={row => (row.kind === 'group' ? !row.collapsed : undefined)}
           typeAheadLabel={row => (row.kind === 'group' ? row.group.name : row.item.message)}
           onOpen={(row, options) => open(row, options.repeat)}
@@ -348,10 +366,16 @@ function ProblemResult(props: {
   const item = createMemo(() => (props.row.kind === 'item' ? props.row.item : null))
   const fix = () => item()?.lint?.fixes?.[0]
   return (
-    <TooltipArea as="div" content={item()?.message ?? props.row.group.path} class="h-full w-full">
+    <TooltipArea
+      as="div"
+      content={item() ? problemDetails(item()!) : props.row.group.path}
+      class="h-full w-full"
+    >
       <TreeRow
         label={group()?.group.name ?? item()?.summary ?? item()?.message ?? ''}
-        description={group()?.group.directory ?? (props.wrap ? undefined : item()?.source)}
+        description={
+          group()?.group.directory ?? item()?.context ?? (props.wrap ? undefined : item()?.source)
+        }
         labelClass={
           props.wrap && item() ? 'line-clamp-2 text-xs leading-4 whitespace-normal!' : undefined
         }

@@ -1,5 +1,5 @@
-import type { MolangValue } from '@salpland/molang'
-import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salpland/pyrosome/spatial'
+import type { MolangValue } from '@salplabs/molang'
+import { Affine, Quaternion, Vector2, Vector3, Vector4 } from '@salplabs/pyrosome/spatial'
 import { SeededRandom } from './prng'
 import type { ParticleInspection } from './types'
 
@@ -406,6 +406,11 @@ export class ParticleArena {
   resetStats() {
     this._growths = 0
     this._poolMisses = 0
+  }
+
+  /** The handle of a slot that was in use before. */
+  stateAt(slot: number): ParticleState {
+    return this.states[slot]!
   }
 
   acquire(): ParticleState | undefined {

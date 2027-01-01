@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import { createProjectDocumentResource, createProjectBinaryResource } from './editorResources'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { createProjectBinaryResource } from './binaryResource'
+import { createProjectDocumentResource } from './editorResources'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 
@@ -30,6 +31,28 @@ it('refuses text edits, transformations, transaction staging and saves until ado
     expect(await resource.commit('{"changed":true}')).toBe(true)
     expect(await resource.save()).toBe(true)
     expect(saveText).toHaveBeenCalledWith(path, '{"changed":true}')
+  } finally {
+    resource.dispose()
+  }
+})
+
+it('reads a read-only file again that could not be read', async () => {
+  const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+  const publishOverlay = vi.fn()
+  const resource = createProjectDocumentResource({
+    identity: path,
+    path: () => path,
+    parse: async source => JSON.parse(source),
+    load: () => Promise.reject(new Error('Offline')),
+    services: { readExternalText: async () => '{"bee":true}', publishOverlay }
+  })
+  try {
+    await resource.flush()
+    expect(resource.snapshot().error).toBe('Offline')
+    expect(await resource.revert()).toBe(true)
+    expect(resource.snapshot()).toMatchObject({ source: '{"bee":true}', error: null, dirty: false })
+    // It is no file of the project, and a text tab must not open for it.
+    expect(publishOverlay).not.toHaveBeenCalled()
   } finally {
     resource.dispose()
   }

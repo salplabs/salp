@@ -59,8 +59,7 @@ fn changes(before: &Sources, after: &Sources, requested: &str) -> Option<Registr
         lsconv::file_name_to_document_uri(&absolute(path))
     };
     for (path, text) in &after.files {
-        let same = |old: &Arc<str>| Arc::ptr_eq(old, text) || old == text;
-        if before.files.get(path).is_some_and(same) {
+        if before.files.get(path) == Some(text) {
             continue;
         }
         if absolute(path) == requested {
@@ -166,6 +165,7 @@ impl AutoImports {
         change.user_preferences = Some(preferences.clone());
         let host = CloneHost {
             fs: Arc::clone(fs),
+            inputs: Arc::clone(&project.inputs),
             program: project.program,
             project_id: project_id.clone(),
             parsed: Mutex::default(),
@@ -185,6 +185,7 @@ fn to_path(file_name: &str) -> Path {
 /// Lives only for one `clone_registry` call.
 struct CloneHost {
     fs: Arc<dyn FS>,
+    inputs: Arc<Mutex<crate::vfs::Inputs>>,
     program: &'static Program,
     project_id: ProjectID,
     /// Packages outside the program, parsed in the update's scratch region.
@@ -215,7 +216,8 @@ impl RegistryCloneHost for CloneHost {
     }
     fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry> {
         let package_directory = tspath::get_directory_path(file_name);
-        let Some(text) = self.fs.read_file(file_name) else {
+        let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(text) = inputs.text(file_name) else {
             return P::new(InfoCacheEntry {
                 directory_exists: self.fs.directory_exists(&package_directory),
                 package_directory: alloc_str(&package_directory),
@@ -241,7 +243,8 @@ impl RegistryCloneHost for CloneHost {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         *parsed.entry(path.clone()).or_insert_with(|| {
-            let text = self.fs.read_file(file_name)?;
+            let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+            let text = inputs.text(file_name)?;
             let file = tsrs_parser::parse_source_file(
                 SourceFileParseOptions {
                     file_name: file_name.to_owned(),

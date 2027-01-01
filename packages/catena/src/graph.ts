@@ -1,7 +1,18 @@
-import { grown, Strings } from '@salpland/columns'
+import { grown } from '@salplabs/columns'
 import { Ranges, SlotSet } from './slots'
 
-export { grown, SlotSet, Strings }
+export { grown, SlotSet }
+
+/**
+ * What the rows of a graph say. The graph does not know, and only asks for rows that are on the
+ * screen, so texts can be made when they are read. {@link Graph.rewrite} says that they changed.
+ */
+export interface Texts {
+  /** The text at the left of a row. */
+  label(row: number): string
+  /** The text at its right, or nothing. */
+  detail(row: number): string
+}
 
 /**
  * A graph as flat arrays. A node, a row and a wire are numbers: the place of their data, which
@@ -18,7 +29,7 @@ export const NONE = -1
 export const SLOT_BITS = 18
 export const SLOT_MASK = (1 << SLOT_BITS) - 1
 const KIND_MASK = 15
-export const FLAGS_SHIFT = SLOT_BITS + 4
+const FLAGS_SHIFT = SLOT_BITS + 4
 export const LIVE = 1 << FLAGS_SHIFT
 /** Contains other nodes and is drawn below all wires. */
 export const FRAME = 2 << FLAGS_SHIFT
@@ -38,13 +49,13 @@ const INDEX_MASK = 4095
 export const MOST_ROWS = INDEX_MASK
 
 /** The second number: the types of both pins, or 0 without a pin, and flags. */
-export const PIN_TYPES = 32
+const PIN_TYPES = 32
 const OUT_SHIFT = 5
 export const LEFT_WIRED = 1 << 10
 export const RIGHT_WIRED = 1 << 11
 /** Starts a block of rows, for example a step. */
 export const DIVIDED = 1 << 12
-/** So many wires end at the left pin that only their ends are drawn. */
+/** So many wires end at the left pin that only their ends are drawn. Higher bits are for the owner. */
 export const BUSY = 1 << 13
 /** Up to this many wires at a pin are drawn as a whole. */
 export const MOST_WIRES_SHOWN = 8
@@ -63,7 +74,7 @@ export const isRight = (pin: number): boolean => (pin & 1) === 1
 /** In units of the canvas. */
 export const HEADER = 30
 export const ROW = 22
-export const FOOTER = 6
+const FOOTER = 6
 export const FRAME_HEADER = 36
 
 export const heightOf = (rows: number): number =>
@@ -122,8 +133,6 @@ export class Graph {
   nodeEnd = 0
 
   row = new Int32Array(512)
-  label = new Int32Array(256)
-  detail = new Int32Array(256)
   /** For the owner of the graph, usually where the row is in a file. */
   rowTag = new Int32Array(256)
   /** The first wire of every pin. */
@@ -142,16 +151,11 @@ export class Graph {
   wireCount = 0
   wireEnd = 0
 
-  readonly strings: Strings
   readonly #rows = new Ranges()
   #freeNodes: number[] = []
   #freeWires: number[] = []
   #level = 1
   readonly #watchers: Changes[] = []
-
-  constructor(strings = new Strings()) {
-    this.strings = strings
-  }
 
   /** No row has a slot from here on. */
   get rowEnd(): number {
@@ -231,7 +235,7 @@ export class Graph {
     const { box } = this
     if (box[at + 2] === width && box[at + 3] === height) return
     // Texts are cut off at the width.
-    if (box[at + 2] !== width) this.#markContent(node)
+    if (box[at + 2] !== width) this.rewrite(node)
     box[at + 2] = width
     box[at + 3] = height
     this.#markNode(node)
@@ -240,17 +244,18 @@ export class Graph {
   setFlag(node: number, flag: number, isOn: boolean): void {
     const look = this.look[node * 2]!
     const next = isOn ? look | flag : look & ~flag
-    if (next === look) return
-    this.look[node * 2] = next
-    this.#markNode(node, flag & (HIDDEN | FRAME | COLLAPSED) ? Infinity : 0)
+    this.#setLook(node, next, flag & (HIDDEN | FRAME | COLLAPSED) ? Infinity : 0)
   }
 
   setKind(node: number, kind: number): void {
     const look = this.look[node * 2]!
-    const next = (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS)
-    if (next === look) return
-    this.look[node * 2] = next
-    this.#markNode(node, 0)
+    this.#setLook(node, (look & ~(KIND_MASK << SLOT_BITS)) | (kind << SLOT_BITS), 0)
+  }
+
+  #setLook(node: number, look: number, travel: number): void {
+    if (look === this.look[node * 2]) return
+    this.look[node * 2] = look
+    this.#markNode(node, travel)
   }
 
   hasFlag(node: number, flag: number): boolean {
@@ -288,12 +293,10 @@ export class Graph {
     const nextSize = Ranges.sizeFor(count)
     if (size !== nextSize) {
       const next = nextSize ? this.#rows.take(nextSize) : 0
-      if (this.#rows.end > this.label.length)
-        this.#grow(Math.max(this.#rows.end, Math.ceil(this.label.length * 1.5)), 7, [
+      if (this.#rows.end > this.rowTag.length)
+        this.#grow(Math.max(this.#rows.end, Math.ceil(this.rowTag.length * 1.5)), 5, [
           'row',
           'firstWire',
-          'label',
-          'detail',
           'rowTag'
         ])
       for (let index = 0; index < Math.min(before, count); index++)
@@ -306,7 +309,6 @@ export class Graph {
       const row = start + index
       this.row[row * 2] = node | (index << INDEX_SHIFT)
       this.row[row * 2 + 1] = 0
-      this.label[row] = this.detail[row] = 0
       this.rowTag[row] = NONE
     }
     for (const { rows } of this.#watchers) {
@@ -314,19 +316,22 @@ export class Graph {
       for (let i = 0; i < count; i++) rows.add(start + i)
     }
     this.rowCount[node] = count
-    this.#markContent(node)
+    this.rewrite(node)
   }
 
-  setRow(row: number, label: number, detail: number, bits: number): void {
-    const wired = LEFT_WIRED | RIGHT_WIRED | BUSY
-    const next = bits | (this.row[row * 2 + 1]! & wired)
-    if (this.label[row] === label && this.detail[row] === detail && this.row[row * 2 + 1] === next)
-      return
-    this.label[row] = label
-    this.detail[row] = detail
-    if (this.row[row * 2 + 1] !== next) this.#markRow(row)
+  /** Sets the pins and flags of a row. */
+  setRow(row: number, bits: number): void {
+    const before = this.row[row * 2 + 1]!
+    const next = bits | (before & (LEFT_WIRED | RIGHT_WIRED | BUSY))
+    if (next === before) return
     this.row[row * 2 + 1] = next
-    this.#markContent(this.nodeOfRow(row))
+    this.#markRow(row)
+    this.rewrite(this.nodeOfRow(row))
+  }
+
+  /** Has the texts of a node read again, once it is on the screen. */
+  rewrite(node: number): void {
+    for (const changes of this.#watchers) changes.contents.add(node)
   }
 
   nodeOfRow(row: number): number {
@@ -370,8 +375,6 @@ export class Graph {
   #moveRow(from: number, to: number): void {
     this.row[to * 2] = this.row[from * 2]!
     this.row[to * 2 + 1] = this.row[from * 2 + 1]!
-    this.label[to] = this.label[from]!
-    this.detail[to] = this.detail[from]!
     this.rowTag[to] = this.rowTag[from]!
     for (let side = 0; side < 2; side++) {
       const first = this.firstWire[from * 2 + side]!
@@ -509,10 +512,6 @@ export class Graph {
     }
   }
 
-  #markContent(node: number): void {
-    for (const changes of this.#watchers) changes.contents.add(node)
-  }
-
   #markWire(wire: number): void {
     for (const changes of this.#watchers) changes.firstWire = Math.min(changes.firstWire, wire)
   }
@@ -532,8 +531,6 @@ export class Graph {
       | 'order'
       | 'row'
       | 'firstWire'
-      | 'label'
-      | 'detail'
       | 'rowTag'
       | 'wire'
       | 'nextWire'

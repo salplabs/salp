@@ -154,9 +154,7 @@ resourceOwnershipContract('Model collection/session conformance', async () => {
     resource = handle.resource
   resource.bindSources({
     geometryPath: path,
-    animationPath: null,
-    parseGeometry: async () => modelState(0).geometry,
-    parseAnimation: async () => null
+    animationPath: null
   })
   await resource.load(modelState(0), { publish: false })
   await resource.flush()

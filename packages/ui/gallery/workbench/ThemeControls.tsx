@@ -1,4 +1,4 @@
-import { Button, Card, Select } from '@salpland/ui'
+import { Button, Card, Select } from '@salplabs/ui'
 import {
   ACCENT_PALETTES,
   NEUTRAL_PALETTES,

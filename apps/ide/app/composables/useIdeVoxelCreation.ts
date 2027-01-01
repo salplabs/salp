@@ -16,8 +16,8 @@ import {
   normalizeProjectPath,
   parseJsonc,
   type OpenedProject
-} from '@salpland/ide-runtime/browser'
-import { appendJsoncObjectProperty } from '@salpland/json-source'
+} from '@salplabs/ide-runtime/browser'
+import { editJsonc, appendJsoncObjectProperty } from '@salplabs/json-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import type { useIdeDocuments } from './useIdeDocuments'
 import { useDialogTask } from './useDialogTask'
@@ -47,6 +47,8 @@ type VoxelCreationOptions = {
   >
   behaviorRoot: () => string
   worldRoots: () => string[]
+  /** Saves a change of `config.json`, also while that is open. */
+  editProjectConfig: (edit: (source: string, config: unknown) => string) => Promise<void>
   refreshProjectContext: () => Promise<void>
   refreshWorldRoots: () => Promise<void>
   /** Publishes a created structure; its notifications also announce world files. */
@@ -56,6 +58,9 @@ type VoxelCreationOptions = {
   openWorld: (path: string) => void | Promise<void>
   onError: (title: string, message: string) => void
 }
+
+const hasWorlds = (config: unknown) =>
+  typeof config === 'object' && config !== null && Object.hasOwn(config, 'worlds')
 
 export function useIdeVoxelCreation(options: VoxelCreationOptions) {
   function dialog(title: string, defaultDirectory: string) {
@@ -185,21 +190,19 @@ export function useIdeVoxelCreation(options: VoxelCreationOptions) {
     )
   }
 
-  async function ensureWorldConfiguration(
-    operation: ProjectOperation,
-    mutationSinks: ReturnType<typeof sinks>
-  ) {
-    const source = await operation.readText('config.json')
-    const parsed = await operation.run(() => parseJsonc(source))
-    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'worlds')) return
-    const updated = appendJsoncObjectProperty(source, '', 'worlds', [DEFAULT_WORLD_GLOB])
-    if (!updated) throw new Error('Could not add the default `worlds` entry to config.json.')
-    await operation.fs.writeText('config.json', updated)
-    const resource = options.documents.getResource('config.json')
-    if (resource?.kind === 'document') await operation.run(() => resource.load(updated, true))
-    await dispatchWorkspaceMutations(mutationSinks, [
-      { kind: 'change', path: 'config.json', content: updated }
-    ])
+  async function ensureWorldConfiguration(operation: ProjectOperation) {
+    const saved = await operation.readText('config.json')
+    if (hasWorlds(await operation.run(() => parseJsonc(saved)))) return
+    await operation.run(() =>
+      options.editProjectConfig((source, config) => {
+        if (hasWorlds(config)) return source
+        const updated = editJsonc(source, file =>
+          appendJsoncObjectProperty(file, '', 'worlds', [DEFAULT_WORLD_GLOB])
+        )
+        if (!updated) throw new Error('Could not add the default `worlds` entry to config.json.')
+        return updated
+      })
+    )
     await operation.run(options.refreshProjectContext)
   }
 
@@ -209,7 +212,7 @@ export function useIdeVoxelCreation(options: VoxelCreationOptions) {
     const mutationSinks = sinks(operation)
     return world.run(
       async () => {
-        await ensureWorldConfiguration(operation, mutationSinks)
+        await ensureWorldConfiguration(operation)
         await operation.run(options.refreshWorldRoots)
         const directory = normalizeProjectPath(input.directory)
         if (!options.worldRoots().some(root => normalizeProjectPath(root) === directory)) {

@@ -1,20 +1,21 @@
 {
-  "name": "@salpland/json-source",
+  "name": "@salplabs/json-source",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./jsonEquals": "./src/jsonEquals.ts",
-    "./tape": "./src/tapeEntry.ts"
+    "./tape": "./src/tapeEntry.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "test": "vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@salpland/columns": "workspace:*",
-    "@salpland/pegea": "workspace:*"
+    "@salplabs/columns": "workspace:*",
+    "@salplabs/pegea": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",

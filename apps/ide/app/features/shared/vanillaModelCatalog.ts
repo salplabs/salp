@@ -1,17 +1,8 @@
-import {
-  requestVanillaBlockModels,
-  type VanillaBlockModelCatalog
-} from '@salpland/ide-runtime/browser'
-import type { BedrockGeometry } from '@salpland/model-viewer/core'
+import { requestVanillaBlockModels } from '@salplabs/ide-runtime/browser'
+import type { BedrockGeometry } from '@salplabs/model-viewer/core'
+import { readBlockModels, type BlockShapeModel } from './blockShapes'
 
-type VanillaModelTemplate = { geometry: BedrockGeometry; textures: Record<string, string> }
-
-type LoadedCatalog = {
-  geometries: Record<string, BedrockGeometry>
-  templates: Record<string, VanillaModelTemplate>
-}
-
-let loaded: LoadedCatalog | null = null
+let loaded: ReturnType<typeof readBlockModels> | null = null
 
 /**
  * Vanilla block geometry is Rust-owned data served by the language service;
@@ -19,14 +10,10 @@ let loaded: LoadedCatalog | null = null
  * once before the first model is requested. `request` is injectable for tests.
  */
 export async function loadVanillaModelCatalog(
-  request?: () => Promise<VanillaBlockModelCatalog>
+  request?: () => Promise<Record<string, unknown>>
 ): Promise<void> {
   if (loaded) return
-  const catalog = await (request ?? requestVanillaBlockModels)()
-  loaded = {
-    geometries: catalog.geometries as Record<string, BedrockGeometry>,
-    templates: catalog.templates as Record<string, VanillaModelTemplate>
-  }
+  loaded = readBlockModels(await (request ?? requestVanillaBlockModels)())
 }
 
 export function vanillaModelCatalogLoaded(): boolean {
@@ -57,6 +44,6 @@ export function vanillaGeometries(): Record<string, BedrockGeometry> {
   return loaded?.geometries ?? {}
 }
 
-export function vanillaTemplates(): Record<string, VanillaModelTemplate> {
+export function vanillaTemplates(): Record<string, BlockShapeModel> {
   return loaded?.templates ?? {}
 }

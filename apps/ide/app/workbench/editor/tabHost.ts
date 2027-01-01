@@ -1,4 +1,4 @@
-import { hasUnsavedResourceChanges } from '@salpland/ide-core/workspace'
+import { hasUnsavedResourceChanges, type TransactionResource } from '@salplabs/ide-core/workspace'
 import { isReadonlyResourcePath, retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -47,6 +47,14 @@ function ownedPaths(resource: AnyEditorResource): readonly string[] {
 export function isEditableTab(tab: IdeTab): boolean {
   if (tab.readonly || isReadonlyResourcePath(tab.path)) return false
   return isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
+}
+
+/** Another file can still undo an edit they share. The registry disposes the resource after that. */
+function sharesUndo(resource: AnyEditorResource): boolean {
+  const member = resource as AnyEditorResource & Partial<TransactionResource>
+  return (['undo', 'redo'] as const).some(direction =>
+    member.transactionEntries?.(direction).some(({ members }) => members.size > 1)
+  )
 }
 
 /**
@@ -134,12 +142,18 @@ export class TabHost {
     return this.registry?.list().some(definition => definition.type === kind) ?? false
   }
 
+  /** Whether `acquire` works at once, without `prepare`. */
+  isPrepared(tab: IdeTab): boolean {
+    return this.hasDefinition(tab.kind) && !tab.readAgain
+  }
+
   async prepare(tab: IdeTab): Promise<() => boolean> {
     const registry = this.registry
     const generation = this.registryGeneration
     const tabGeneration = this.tabGenerations.get(tab.id) ?? 0
     if (!registry) throw new Error('Editor registry is not configured.')
     await registry.ensure?.(tab.kind)
+    await tab.readAgain?.(tab)
     if (generation !== this.registryGeneration)
       throw new Error('Editor workspace changed while loading.')
     if (tabGeneration !== (this.tabGenerations.get(tab.id) ?? 0))
@@ -295,8 +309,9 @@ export class TabHost {
   /** Navigation can represent related files without changing canonical save ownership. */
   representedPaths(tab: IdeTab): readonly string[] {
     const related =
-      this.instances.get(tab.id)?.resources.flatMap(resource => resource.navigationPaths ?? []) ??
-      []
+      this.instances
+        .get(tab.id)
+        ?.resources.flatMap(resource => resource.navigationPaths?.() ?? []) ?? []
     return [
       ...new Set(
         [
@@ -324,6 +339,7 @@ export class TabHost {
     } finally {
       this.pathRemapDepth--
       this.adoptingReadonly = false
+      this.resources.pathsChanged()
     }
   }
 
@@ -340,6 +356,7 @@ export class TabHost {
   }
 
   acquire(tab: IdeTab): TabInstance {
+    if (tab.readAgain) throw new Error(`${tab.path} has not been read yet.`)
     const existing = this.instances.get(tab.id)
     const identity = tabIdentity(tab)
     // Reactive callers may supply a new proxy for the same logical tab. Object
@@ -510,13 +527,16 @@ export class TabHost {
 
   /** Native dirty publication for UI; command admission must keep using isDirty(). */
   readDirty(tabId: string): boolean {
-    this.resources.read()
+    const { unsaved, unsavedPaths, read } = this.resources
+    if (!unsaved().size) return false
+    // A tab may get its session later, with files that were unsaved before.
+    read()
     const instance = this.instances.get(tabId)
     const tab = instance?.tab ?? this.tabs().find(tab => tab.id === tabId)
     if (!tab || !isEditableTab(tab)) return false
-    return (instance?.resources ?? this.dormantResources(tab)).some(
-      resource => resource.dirty.value
-    )
+    return instance
+      ? instance.resources.some(resource => unsaved().has(resource))
+      : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
   }
 
   /** Cold tab paths still identify already-live canonical resources. */
@@ -710,6 +730,7 @@ export class TabHost {
           } catch (error) {
             failures.push(error)
           }
+          if (sharesUndo(handle.resource)) continue
           try {
             await handle.resource.close?.()
           } catch (error) {

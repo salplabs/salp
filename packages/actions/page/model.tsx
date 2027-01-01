@@ -4,9 +4,9 @@ import {
   Slider,
   TransportControls,
   ViewportBarDivider
-} from '@salpland/ui'
-import type { ModelViewerCameraState } from '@salpland/model-viewer'
-import type { CiModelLook } from '@salpland/protocol'
+} from '@salplabs/ui'
+import type { ModelViewerCameraState } from '@salplabs/model-viewer'
+import type { CiModelLook } from '@salplabs/protocol'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { Compare3D, type Mode, type Side } from './compare'
 import type { Files } from './files'

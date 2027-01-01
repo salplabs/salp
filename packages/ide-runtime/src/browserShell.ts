@@ -1,7 +1,7 @@
 /**
  * Narrow browser shell helpers used by the IDE chrome before a project opens:
  * extensions/themes, path utils, light parsers, Minecraft launch, world config defaults.
- * Deep session/LSP/WASM adapters stay on `@salpland/ide-runtime/browser`.
+ * Deep session/LSP/WASM adapters stay on `@salplabs/ide-runtime/browser`.
  */
 export {
   EXTENSION_JSON_LIMIT,
@@ -32,12 +32,14 @@ export {
   parentProjectPath,
   entryName,
   isProjectPathEqualOrUnder,
+  isTextFilePath,
   isWindowsDeviceName,
   moveTargetPath,
   portableFolderName,
   windowsNameError
 } from './paths'
 
+export { decodeFileText } from './fileText'
 export { identifierSlug, isNamespacedIdentifier } from './identifiers'
 export { langValues, parseLangEntries, upsertLangEntries, type LangEntry } from './langFile'
 
@@ -57,15 +59,6 @@ export {
 export type { FileIconAppearance, PackTypeInfo } from './fileTypeIcons'
 
 export { formatSource, parseJsonc } from './parseJsonc'
-export {
-  PROJECT_TRASH_ROOT,
-  trashProjectPath,
-  listProjectTrash,
-  restoreProjectTrash,
-  purgeProjectTrash,
-  purgeExpiredProjectTrash,
-  type ProjectTrashEntry
-} from './projectTrash'
 export { validateMcstructurePath, type McStructurePathOptions } from './mcstructurePath'
 
 export {

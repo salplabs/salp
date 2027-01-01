@@ -12,7 +12,7 @@ const flowNativeEditors: NativeEditorContribution = {
   renderers: { flow: nativeRenderer(FlowEditor) }
 }
 
-/** Full Flow contribution — editor definition pulls `@salpland/editor-flow` models. */
+/** Full Flow contribution — editor definition pulls `@salplabs/editor-flow` models. */
 export const flowFeatureContribution: IdeFeatureBody = {
   native: flowNativeEditors,
   editors: [flowEditorDefinition]

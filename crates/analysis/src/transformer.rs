@@ -327,7 +327,7 @@ fn path_completion_schema(analysis: &crate::Analysis) -> serde_json::Value {
             .project
             .as_ref()
             .and_then(|project| {
-                project.shared_source(&format!(
+                project.shared_revision(&format!(
                     "{}/{extension}/manifest.json",
                     salp_project_config::extension::EXTENSION_ROOT
                 ))
@@ -741,7 +741,7 @@ fn syntax_diagnostic(error: TransformerParseError) -> crate::Finding {
         source: Some("salp".into()),
         message,
         context: crate::FindingContext {
-            syntax_code: Some(format!("salp.transformer.syntax.{subcode}")),
+            syntax_code: Some(format!("salp.transformer.syntax.{subcode}").into()),
             ..Default::default()
         },
         ..Default::default()
@@ -863,11 +863,11 @@ pub(crate) fn transformer_findings_in(
             diagnostics.push(crate::Finding {
                 range: range.clone(),
                 severity,
-                code: Some(format!("salp.transformer.{subcode}")),
+                code: Some(format!("salp.transformer.{subcode}").into()),
                 source: Some("salp".into()),
                 message,
                 context: crate::FindingContext {
-                    syntax_code: Some(format!("salp.transformer.{subcode}")),
+                    syntax_code: Some(format!("salp.transformer.{subcode}").into()),
                     transformer: Some(statement.identifier.clone()),
                     ..Default::default()
                 },

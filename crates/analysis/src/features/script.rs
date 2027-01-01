@@ -54,19 +54,20 @@ impl LanguageFeatures for Script {
         let provider = LspSchemaValueProvider::new(
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),
-        );
+        )
+        .with_only_name(request.only_label);
         let commands = McfunctionSource::JsoncParsed {
             source: text,
             lines: &snapshot.line_index,
             entries: snapshot.embedded_mcfunction(),
         };
         let service = &analysis.services(request.uri).mcfunction;
-        let items = if request.include_documentation {
+        let list = if request.include_documentation {
             service.document_completions_with_documentation(commands, request.position, &provider)
         } else {
             service.document_completions(commands, request.position, &provider)
         };
-        (items, false)
+        (list.items, list.is_incomplete)
     }
 
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {

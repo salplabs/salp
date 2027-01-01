@@ -13,6 +13,7 @@ pub const MAX_WORLD_EDITS_PER_REQUEST: usize = 65_536;
 /// Plain JSON block payload. Conversion into lossless NBT belongs to world services.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BlockDefinition {
     pub name: String,
     #[serde(default)]
@@ -21,6 +22,10 @@ pub struct BlockDefinition {
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub version: i32,
+    /// Original Bedrock entry when the JSON fields cannot reproduce its NBT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub palette_nbt: Option<Vec<u8>>,
 }
 
 /// One world-space voxel edit. Numeric bounds are enforced by deserialization.
@@ -52,6 +57,10 @@ pub struct WorldBlockEditInput {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoxelCellData {
+    /// World clipboard edits replace both layers. An absent second block means air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub secondary_block: Option<Box<BlockDefinition>>,
     /// The complete mcstructure block_position_data entry, including its
     /// block_entity_data compound and any future per-position tags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +109,10 @@ pub struct WorldMetadata {
 pub struct WorldBlockReadResult {
     pub palette: Vec<BlockDefinition>,
     pub indices: Vec<u32>,
+    /// Same palette and order as indices. Omitted for single-layer boxes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(as = "Option<Vec<u32>>", optional))]
+    pub secondary_indices: Vec<u32>,
     /// Sparse attachments keyed by the corresponding index in `indices`.
     #[serde(
         default,
@@ -150,6 +163,10 @@ pub struct WorldEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub display_name: Option<String>,
+    /// Set for installed worlds when a project is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub belongs_to_project: Option<bool>,
     /// The Minecraft it is installed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
@@ -214,6 +231,8 @@ pub enum MinecraftLauncher {
     Uwp,
     /// macOS and Linux through mcpelauncher.
     Mcpelauncher,
+    /// macOS through Blockintosh, which runs the Windows version.
+    Blockintosh,
     /// `SALP_COM_MOJANG_PATH`.
     Environment,
 }
@@ -225,6 +244,10 @@ pub enum MinecraftLauncher {
 pub struct MinecraftInstall {
     pub edition: MinecraftEdition,
     pub launcher: MinecraftLauncher,
+    /// The name of the launcher's profile, where each has a Minecraft of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub profile: Option<String>,
     pub com_mojang: std::path::PathBuf,
 }
 
@@ -591,30 +614,23 @@ pub struct JigsawPreviewResult<P> {
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub seed: u64,
     /// Definition selected for this seed, including previews opened from a set.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub structure_path: Option<String>,
     /// Encoded `.mcstructure` of the assembly, for retained render sessions.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(type = "Uint8Array"))]
     pub structure: Blob,
     /// Placed pieces in assembly order, in preview coordinates.
-    #[serde(default)]
     pub pieces: Vec<JigsawPlacedPiece>,
     /// Every connector of every placed piece, in preview coordinates.
-    #[serde(default)]
     pub connectors: Vec<JigsawPlacedConnector>,
     /// The jigsaw files of the previewed feature (its feature group's
     /// structures, sets, pools, processor lists and templates), for editors
     /// that present them together with the preview.
-    #[serde(default)]
     pub related_paths: Vec<String>,
     /// Pack-wide jigsaw resources, available even when assembly fails.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub graph: Option<Box<JigsawGraph>>,
     /// Why the assembly failed. The preview is then an empty placeholder.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub error: Option<String>,
 }
@@ -628,7 +644,6 @@ pub struct JigsawPlacedPiece {
     /// Template pool the piece was drawn from; empty for feature starts.
     pub pool: String,
     /// Authored element index inside `pool`, when known.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub element: Option<u32>,
     pub depth: u32,
@@ -637,7 +652,6 @@ pub struct JigsawPlacedPiece {
     /// Inclusive bounds in preview coordinates.
     pub min: [i32; 3],
     pub max: [i32; 3],
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub parent: Option<u32>,
 }
@@ -697,14 +711,12 @@ pub struct JigsawGraphStructure {
     pub identifier: String,
     pub path: String,
     pub start_pool: String,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub start_jigsaw_name: Option<String>,
     pub max_depth: u32,
     /// Pools reachable from `start_pool`, including fallbacks.
     pub pools: Vec<String>,
     /// Possible targets of authored aliases, scoped to this structure.
-    #[serde(default)]
     pub pool_aliases: std::collections::BTreeMap<String, Vec<String>>,
 }
 
@@ -731,7 +743,6 @@ pub struct JigsawGraphWeighted {
 pub struct JigsawGraphPool {
     pub identifier: String,
     pub path: String,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub fallback: Option<String>,
     pub elements: Vec<JigsawGraphElement>,
@@ -756,13 +767,10 @@ pub struct JigsawGraphElement {
     pub weight: u32,
     pub kind: JigsawGraphElementKind,
     /// Resolved template path for single elements and template features.
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub structure_path: Option<String>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub processors: Option<String>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub feature: Option<String>,
     pub terrain_matching: bool,
@@ -775,7 +783,6 @@ pub struct JigsawGraphTemplate {
     pub path: String,
     pub size: [u32; 3],
     pub connectors: Vec<JigsawGraphConnector>,
-    #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub error: Option<String>,
 }
@@ -787,7 +794,6 @@ pub struct JigsawGraphConnector {
     pub position: [u32; 3],
     pub facing: FaceDirection,
     /// Quarter turns around the facing axis; matters for up/down connectors.
-    #[serde(default)]
     pub rotation: u8,
     pub data: JigsawConnectorData,
 }
@@ -811,17 +817,9 @@ pub enum WorldGenerator {
     Superflat,
 }
 
+#[cfg(feature = "typescript")]
 impl WorldGenerator {
-    #[cfg(feature = "typescript")]
     pub const VARIANTS: &'static [Self] = &[Self::Void, Self::Superflat];
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "void" => Some(Self::Void),
-            "superflat" => Some(Self::Superflat),
-            _ => None,
-        }
-    }
 }
 
 /// Renderer-facing block catalog data, preserving authored insertion order.
@@ -838,7 +836,7 @@ pub enum WorldBlockSource {
 pub struct WorldBlockDefinition {
     pub identifier: String,
     pub texture: Option<String>,
-    #[serde(default, rename = "faceTextures")]
+    #[serde(rename = "faceTextures")]
     #[cfg_attr(feature = "typescript", ts(type = "Record<string, string>"))]
     pub face_textures: indexmap::IndexMap<String, String>,
     pub source: WorldBlockSource,
@@ -1178,6 +1176,7 @@ mod tests {
         let result = WorldBlockReadResult {
             palette: Vec::new(),
             indices: vec![0; 200],
+            secondary_indices: Vec::new(),
             voxel_data: [
                 (136, VoxelCellData::default()),
                 (7, VoxelCellData::default()),

@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
-import { applyChanges, changesTo, mapPosition, type Changes } from './changes'
+import { changesTo, mapPosition, type Changes } from './changes'
 import { EditorDocument, UndoHistory } from './document'
 import { EditorModel } from './editorModel'
 import { createSelection, mapSelection, singleSelection, type Selection } from './selection'
@@ -45,6 +45,27 @@ it('applies several changes at once and undoes them together', () => {
   expect(model.text.toString()).toBe('X two X')
   model.undo()
   expect(model.text.toString()).toBe('one two three')
+})
+
+it('keeps outside edits when undo and redo move past them', () => {
+  const model = new EditorModel(new EditorDocument('ab'))
+  insert(model, 1, 'X')
+  insert(model, 2, 'Y')
+  model.undo()
+  model.edit({ history: false, changes: [{ from: 0, to: 0, insert: Text.of('>') }] })
+  model.redo()
+  expect(model.text.toString()).toBe('>aXYb')
+  model.undo()
+  model.undo()
+  expect(model.text.toString()).toBe('>ab')
+})
+
+it('does not undo over text replaced from outside', () => {
+  const model = new EditorModel(new EditorDocument('ab'))
+  insert(model, 1, 'X')
+  model.edit({ history: false, changes: [{ from: 1, to: 2, insert: Text.of('new') }] })
+  expect(model.undo()).toBe(false)
+  expect(model.text.toString()).toBe('anewb')
 })
 
 it('keeps undo correct while a file is still loading', () => {
@@ -274,7 +295,7 @@ it('finds the change between a text and a string', () => {
   for (const [before, after] of cases) {
     const text = Text.of(before)
     const changes = changesTo(text, after)
-    expect(applyChanges(text, changes).toString()).toBe(after)
+    expect(text.edit(changes).toString()).toBe(after)
     expect(changes.length).toBe(before === after ? 0 : 1)
   }
   const [change] = changesTo(Text.of(long), `${long.slice(0, 70_000)}TYPED${long.slice(70_000)}`)

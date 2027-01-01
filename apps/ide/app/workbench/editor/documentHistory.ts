@@ -1,6 +1,5 @@
 import {
   addInverse,
-  applyChanges,
   invertChanges,
   singleSelection,
   type Changes,
@@ -10,8 +9,8 @@ import {
   type LineEnding,
   type Selection,
   type Text
-} from '@salpland/pegea/document'
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+} from '@salplabs/pegea/document'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 import type { HistorySelections, RedoItem, ReversibleHistory, UndoItem } from './history'
 import { HistoryEntries } from './historyEntries'
 import { SourceText } from './sourceText'
@@ -196,7 +195,7 @@ export class DocumentHistory
     const other = () => {
       let { text } = source
       for (let step = entry.steps.length - 1; step >= 0; step--)
-        text = applyChanges(text, entry.steps[step]!)
+        text = text.edit(entry.steps[step]!)
       return new SourceText(text, entry.ending).toString()
     }
     const { transaction, selectionBefore, selectionAfter } = entry

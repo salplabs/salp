@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: pnpm install --frozen-lockfile
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: pnpm install --frozen-lockfile
       - run: pnpm -C packages/salp-wasm package
       - uses: actions/upload-artifact@v7
         with:

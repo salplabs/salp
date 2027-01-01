@@ -1,4 +1,4 @@
-import { blankJsoncComments } from '@salpland/json-source'
+import { blankJsoncComments } from '@salplabs/json-source'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { OBSERVE, flush } from 'solid-js'
@@ -6,6 +6,8 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { within } from '@testing-library/dom'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { canonicalFeatureFixture } from '../../runtime/editor/remainders/canonicalFeatureFixture'
+import { dialogueActionAdapter } from '../../../app/features/dialogue/dialogueActionAdapter'
+import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import { DialogueEditor } from './DialogueEditor'
 
 beforeEach(() => {
@@ -99,6 +101,41 @@ it('edits native dialogue through canonical history, remains editable after tool
   expect(f.resource.source.value).toBe(before)
   expect(published.mock.calls.length).toBeLessThan(20)
   expectNoReactiveWarnings(capture)
+})
+it('opens a file with the panels as its last tab left them', async () => {
+  const open = async () => {
+    const f = await canonicalFeatureFixture(
+      'dialogue',
+      source,
+      // What the tab bar knows about a tab that was just opened.
+      modelValue => ({ modelValue, actionState: dialogueActionAdapter.getState({}) }),
+      true,
+      JSON.parse,
+      {
+        workspaceKey: 'project:guide',
+        tab: { id: 'view', kind: 'dialogue', path: 'BP/dialogue/guide.json' }
+      } as Partial<EditorSession>
+    )
+    const view = render(() => <DialogueEditor model={f.model()} />)
+    await vi.waitFor(() => {
+      flush()
+      expect(f.adapter.handle()?.panels).toBeTruthy()
+    })
+    return {
+      panels: f.adapter.handle()!.panels!,
+      close() {
+        view.unmount()
+        f.dispose()
+      }
+    }
+  }
+  const first = await open()
+  const wasOpen = first.panels.isVisible('map')
+  first.panels.toggle('map')
+  first.close()
+  const again = await open()
+  cleanups.push(again.close)
+  expect(again.panels.isVisible('map')).toBe(!wasOpen)
 })
 it('admits only after canonical context arrives and captures final handle state before revoking retired commands', async () => {
   const f = await canonicalFeatureFixture(
@@ -340,6 +377,25 @@ it('keeps comments and authored spacing inside and between scenes when editing a
   })
   await f.resource.flush()
   expect(f.resource.source.value).toBe(commented.replace('"Guide"', '"Guides"'))
+})
+
+it('shows an issue while the text next to it is broken', async () => {
+  const f = await renderDialogue(source)
+  // As in the app, where nobody parses the whole file for this studio.
+  f.resource.useParsed(false)
+  const { document } = f.resource
+  const badge = () => {
+    flush()
+    return f.view.container.textContent
+  }
+  expect(badge()).toContain('Valid')
+  const end = document.text.length
+  document.edit({ changes: [{ from: end - 1, to: end, insert: document.text.create('') }] })
+  await f.resource.flush()
+  expect(badge()).toContain('1 issue')
+  document.edit({ changes: [{ from: end - 1, to: end - 1, insert: document.text.create('}') }] })
+  await f.resource.flush()
+  expect(badge()).toContain('Valid')
 })
 
 it.each(['ab', ''])('renames links only once when typing through "%s"', async intermediate => {

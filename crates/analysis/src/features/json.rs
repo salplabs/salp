@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use lsp_types::{
-    CodeActionOrCommand, CompletionItem, CompletionTriggerKind, Diagnostic, DocumentLink, Hover,
-    Location, Position, SignatureHelp, Uri,
+    CodeActionOrCommand, CompletionItem, Diagnostic, DocumentLink, Hover, Location, Position,
+    SignatureHelp, Uri,
 };
+use salp_bedrock_catalog::MENU_PAGE;
 use salp_mcfunction::McfunctionSource;
 
 use super::{
@@ -15,13 +16,12 @@ use super::{
 };
 use crate::analysis::Analysis;
 use crate::completion::{
-    json_completions, json_string_value_range, json_string_value_ranges, JsonCompletionOptions,
-    JsonCompletionResult, MAX_JSON_COMPLETION_ITEMS,
+    json_completions, json_string_value_range, json_string_value_ranges, CompletionItems,
+    JsonCompletionOptions, JsonCompletionResult,
 };
 use crate::diagnostics::json_code_actions;
-use crate::documents::{
-    byte_range_with_index, translation_key_at, Document, DocumentSnapshot, JsonCompletionCacheKey,
-};
+use crate::documents::{byte_range_with_index, translation_key_at, Document, DocumentSnapshot};
+use crate::indexed_json::IndexedJson;
 use crate::json_document::json_hover;
 use crate::mcfunction::LspSchemaValueProvider;
 use crate::transformer::transformer_hover;
@@ -74,40 +74,23 @@ fn typed_symbol_at(analysis: &Analysis, document: &Document, offset: usize) -> O
     })
 }
 
-/// Resolution needs just the selected item. Keep the shared list borrowed
-/// until a caller actually needs an owned response.
-pub(crate) fn shared_json_completions(
+/// The JSON list for a request. It belongs to its reply and nothing keeps it:
+/// resolving an item only adds documentation to what the client sends back.
+pub(crate) fn json_completion_list(
     analysis: &Analysis,
     request: &CompletionRequest<'_>,
-) -> (Arc<[CompletionItem]>, bool) {
-    let snapshot = request.document.effective_snapshot();
-    let context = request.context;
-    let key = JsonCompletionCacheKey {
-        project_generation: analysis.project_revision(),
-        line: request.position.line,
-        character: request.position.character,
-        trigger_kind: match context.map(|context| context.trigger_kind) {
-            Some(CompletionTriggerKind::TRIGGER_CHARACTER) => 2,
-            Some(CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS) => 3,
-            _ => 1,
-        },
-        trigger_character: context.and_then(|context| context.trigger_character.clone()),
-        include_documentation: request.include_documentation,
-    };
-    let limit = request.pages_results().then_some(MAX_JSON_COMPLETION_ITEMS);
-    snapshot.cached_json_completions(key, limit, || json_completion(analysis, request))
+) -> (CompletionItems, bool) {
+    let mut result = json_completion(analysis, request);
+    if let CompletionItems::Items(items) = &mut result.items {
+        if request.pages_results() && items.len() > MENU_PAGE {
+            items.truncate(MENU_PAGE);
+            result.is_incomplete = true;
+        }
+    }
+    (result.items, result.is_incomplete)
 }
 
 impl LanguageFeatures for Json {
-    fn completion(
-        &self,
-        analysis: &Analysis,
-        request: &CompletionRequest<'_>,
-    ) -> (Vec<CompletionItem>, bool) {
-        let (items, is_incomplete) = shared_json_completions(analysis, request);
-        (items.to_vec(), is_incomplete)
-    }
-
     fn hover(&self, analysis: &Analysis, document: &Document, position: Position) -> Option<Hover> {
         let snapshot = document.effective_snapshot();
         let text = &document.text;
@@ -369,8 +352,8 @@ fn in_molang_literal(document: &Document, offset: usize) -> bool {
         })
 }
 
-/// Uncached JSON completion. Embedded languages own completion inside their
-/// strings; schema-driven JSON completion applies everywhere else.
+/// Embedded languages own completion inside their strings; schema-driven JSON
+/// completion applies everywhere else.
 fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> JsonCompletionResult {
     let document = request.document;
     let snapshot = document.effective_snapshot();
@@ -415,28 +398,27 @@ fn embedded_completion(
     // mcfunction intentionally returns no candidates (for example because a
     // required slash is missing). Falling through would leak unrelated
     // JSON/schema suggestions.
-    if snapshot
-        .embedded_mcfunction()
-        .iter()
-        .any(|entry| entry.embedded.contains_host_offset(offset))
-    {
+    if snapshot.is_in_embedded_command(offset) {
         let provider = LspSchemaValueProvider::new(
             analysis.bedrock.as_ref(),
             analysis.project_index_handle(request.uri),
-        );
+        )
+        .with_only_name(request.only_label);
         let commands = McfunctionSource::JsoncParsed {
             source: text,
             lines: &snapshot.line_index,
             entries: snapshot.embedded_mcfunction(),
         };
         let service = &services.mcfunction;
-        return Some(JsonCompletionResult::complete(
-            if request.include_documentation {
-                service.document_completions_with_documentation(commands, position, &provider)
-            } else {
-                service.document_completions(commands, position, &provider)
-            },
-        ));
+        let list = if request.include_documentation {
+            service.document_completions_with_documentation(commands, position, &provider)
+        } else {
+            service.document_completions(commands, position, &provider)
+        };
+        return Some(JsonCompletionResult {
+            items: CompletionItems::Items(list.items),
+            is_incomplete: list.is_incomplete,
+        });
     }
     if !snapshot.embedded_molang().is_empty() {
         if let Some(entry) = snapshot
@@ -490,9 +472,7 @@ fn embedded_completion(
                 .as_ref()
                 .is_some_and(|capabilities| capabilities.contains("render-controller"));
             if let Some(json) = snapshot.json_document().filter(|_| render_controller) {
-                if let (Some(pointer), Some(root)) =
-                    (entry.embedded.pointer(json), json.root_value())
-                {
+                if let (Some(pointer), Some(root)) = (entry.embedded.pointer(json), json.root()) {
                     let decoded = &entry.embedded.decoded;
                     let at = entry
                         .embedded
@@ -507,7 +487,7 @@ fn embedded_completion(
                     let project_index = analysis.project_index_handle(request.uri);
                     crate::render_controller_names::complete_render_controller_names(
                         &mut items,
-                        &root,
+                        root,
                         &pointer,
                         project_index.as_deref(),
                         typed,
@@ -538,9 +518,11 @@ fn close_unclosed_string(
     if !unclosed_at_cursor {
         return result;
     }
-    for item in &mut result.items {
+    let mut items = result.items.into_vec();
+    for item in &mut items {
         close_item_string(item);
     }
+    result.items = CompletionItems::Items(items);
     result
 }
 
@@ -617,8 +599,10 @@ fn json_schema_completion(
 /// A definition target's file: its committed text and, for project JSON,
 /// the parse the project index keeps, so navigating never rescans it.
 struct TargetFile {
-    source: std::sync::Arc<str>,
+    source: salp_revision::Revision,
     parsed: Option<salp_bedrock::index_queries::ParsedDocument>,
+    /// What the pointers of the index are looked up in.
+    indexed: Option<IndexedJson>,
 }
 
 impl TargetFile {
@@ -626,6 +610,7 @@ impl TargetFile {
         Some(Self {
             source: analysis.project_source(path)?,
             parsed: analysis.project_json(path),
+            indexed: analysis.indexed_json(path),
         })
     }
 
@@ -635,7 +620,7 @@ impl TargetFile {
     /// in the authored file: it resolves to its nearest authored ancestor,
     /// the object the plugin expanded into.
     fn pointer_range(&self, pointer: &str) -> Option<std::ops::Range<usize>> {
-        let document = &self.parsed.as_ref()?.document;
+        let document = &self.indexed.as_ref()?.document;
         let mut pointer = pointer;
         loop {
             if let Some(range) = document.pointer_range(pointer) {
@@ -651,11 +636,12 @@ impl TargetFile {
     /// so the text the layer indexed is the text the editor shows.
     fn vanilla(vanilla: &salp_bedrock::VanillaLayer, path: &str) -> Option<Self> {
         let source = vanilla.source(path)?;
-        let document = Arc::new(salp_json::JsonDocument::parse(Arc::clone(&source)));
+        let document = Arc::new(salp_json::JsonDocument::parse(source.clone()));
         Some(Self {
+            indexed: Some(IndexedJson::of(Arc::clone(&document))),
             parsed: Some(salp_bedrock::index_queries::ParsedDocument {
                 path: path.to_owned(),
-                json_index: Arc::new(salp_json::JsonSourceIndex::lazy(Arc::clone(&source))),
+                json_index: Arc::new(salp_json::JsonSourceIndex::lazy(source.clone())),
                 document,
                 diagnostics: Box::default(),
             }),
@@ -696,9 +682,11 @@ impl Analysis {
         };
         let source = file.source.as_ref();
         let offset = LineIndex::new(source).offset(source.len(), Position::new(line, character));
-        let Some(pointer) =
-            salp_json::json_pointer_at_with_tokens(source, parsed.json_index.tokens(), offset)
-        else {
+        let Some(pointer) = salp_json::json_pointer_at_with_tokens(
+            source,
+            &parsed.json_index.tokens().absolute(),
+            offset,
+        ) else {
             return Vec::new();
         };
         let root = parsed.document.root();
@@ -759,17 +747,22 @@ fn target_ranges(
         #[allow(clippy::single_range_in_vec_init)]
         return vec![0..0];
     }
-    let source = file.source.as_ref();
-    match (&target.pointer, target.span) {
-        (Some(pointer), Some((start, end))) => file
+    match (&target.pointer, &file.indexed) {
+        (Some(pointer), Some(json)) => file
             .pointer_range(pointer)
-            .and_then(|token| decoded_span_in(source, token, start, end))
-            .or_else(|| file.pointer_range(pointer))
+            .map(|token| match target.span {
+                Some((start, end)) => {
+                    decoded_span_in(json.document.source(), token.clone(), start, end)
+                        .unwrap_or(token)
+                }
+                None => token,
+            })
+            .and_then(|range| json.place(range))
             .into_iter()
             .collect(),
-        (Some(pointer), None) => file.pointer_range(pointer).into_iter().collect(),
-        _ => json_string_value_ranges(
-            source,
+        (Some(_), None) => Vec::new(),
+        (None, _) => json_string_value_ranges(
+            file.source.as_ref(),
             file.parsed.as_ref().map(|parsed| parsed.document.as_ref()),
             file.parsed
                 .as_ref()
@@ -968,8 +961,9 @@ pub(crate) fn property_name_at(
     if offset > token.range.end || token.kind != salp_json::JsonSourceTokenKind::String {
         return None;
     }
-    let next = tokens[index + 1..]
+    let next = tokens
         .iter()
+        .skip(index + 1)
         .find(|token| token.kind != salp_json::JsonSourceTokenKind::Comment)?;
     if next.kind != salp_json::JsonSourceTokenKind::Colon {
         return None;

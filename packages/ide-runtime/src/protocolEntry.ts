@@ -1,6 +1,6 @@
 export type { WorkerRequest, WorkerMessage } from './buildWorkerProtocol'
 /** Shared protocol types, handshake helpers, host errors, and IDE DTO aliases. */
-export * from '@salpland/protocol'
+export * from '@salplabs/protocol'
 
 export {
   assertProtocol,
@@ -27,13 +27,16 @@ export {
   expandQuadRecords,
   writeCrossQuads,
   writeRectQuad
-} from './sceneBinary'
+} from './voxelQuads'
 
 export type {
   SalpBuildMode,
   SessionConfiguration,
   SalpDiagnostic,
   BuildChange,
+  DraftSource,
+  TextSplice,
+  TextVersion,
   NativeTerminalEvent,
   NativeTerminalSession,
   ProjectSession,
@@ -126,6 +129,7 @@ export type {
 
 export type {
   LanguageServerConnection,
+  OutsideChanges,
   OpenLanguageServerOptions,
   WorkspaceFileChange,
   WorkspaceSnapshot
@@ -141,9 +145,9 @@ export type {
   JsonEditorCompletionPage,
   JsonEditorDynamicProperty,
   JsonEditorPropertyNamePattern,
-  JsonEditorDiagnostic,
-  JsonTransformers
+  JsonEditorDiagnostic
 } from './jsonEditor'
+export type { JsonTransformers } from './jsonTransformers'
 
 export type {
   ExtensionError,
@@ -210,3 +214,4 @@ export type {
 
 export type { CommandBarSymbol } from './documentSymbols'
 export type { IdeProjectConfigSnapshot } from './projectConfig'
+export { LANGUAGE_INITIALIZATION } from './languageServer'

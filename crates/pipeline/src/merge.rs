@@ -9,32 +9,6 @@ pub enum ArrayMerge {
     Replace,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct MergeOptions {
-    /// When true, merge `base` first then overlay `overlay` (extend).
-    /// When false, overlay receives deps merged onto it (import).
-    pub base_first: bool,
-    pub arrays: ArrayMerge,
-}
-
-impl Default for MergeOptions {
-    fn default() -> Self {
-        Self {
-            base_first: false,
-            arrays: ArrayMerge::Replace,
-        }
-    }
-}
-
-/// Deep-merge two JSON values according to Salp rules.
-pub fn deep_merge(base: Value, overlay: Value, options: MergeOptions) -> Value {
-    if options.base_first {
-        merge_into(base, overlay, options.arrays)
-    } else {
-        merge_into(overlay, base, options.arrays)
-    }
-}
-
 /// Merge `source` into `target` in place, copying only the source subtrees
 /// that are inserted or replace leaves. The source is read, never
 /// materialized, so a dependency can be a parsed document.
@@ -60,66 +34,17 @@ pub fn deep_merge_into<'v>(target: &mut Value, source: impl JsonRead<'v>, arrays
     }
 }
 
-fn merge_into(target: Value, source: Value, arrays: ArrayMerge) -> Value {
-    match (target, source) {
-        (Value::Object(mut t), Value::Object(s)) => {
-            for (key, s_val) in s {
-                match t.remove(&key) {
-                    Some(t_val) => {
-                        t.insert(key, merge_into(t_val, s_val, arrays));
-                    }
-                    None => {
-                        t.insert(key, s_val);
-                    }
-                }
-            }
-            Value::Object(t)
-        }
-        (Value::Array(t), Value::Array(s)) => match arrays {
-            ArrayMerge::Replace => Value::Array(s),
-            ArrayMerge::Concat => {
-                let mut out = t;
-                out.extend(s);
-                Value::Array(out)
-            }
-        },
-        (_, source) => source,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn import_merges_dep_onto_file() {
-        let file = json!({"a": 1, "list": [1]});
-        let dep = json!({"b": 2, "list": [2]});
-        let out = deep_merge(
-            dep,
-            file,
-            MergeOptions {
-                base_first: false,
-                arrays: ArrayMerge::Concat,
-            },
-        );
-        assert_eq!(out, json!({"a": 1, "b": 2, "list": [1, 2]}));
-    }
-
-    #[test]
     fn extend_base_first() {
         let file = json!({"a": 1});
-        let dep = json!({"a": 0, "b": 2});
-        let out = deep_merge(
-            dep,
-            file,
-            MergeOptions {
-                base_first: true,
-                arrays: ArrayMerge::Concat,
-            },
-        );
-        assert_eq!(out, json!({"a": 1, "b": 2}));
+        let mut dep = json!({"a": 0, "b": 2});
+        deep_merge_into(&mut dep, &file, ArrayMerge::Concat);
+        assert_eq!(dep, json!({"a": 1, "b": 2}));
     }
 
     #[test]

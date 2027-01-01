@@ -4,7 +4,7 @@ import {
   initialOwnership,
   ownershipAcceptsWork,
   type OwnershipState
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 import type { ProjectSession } from './contracts'
 import { HostFailure } from './protocol'
 

@@ -11,7 +11,7 @@ export type WorldPreviewContext = {
   readBytes?: (path: string) => Promise<Uint8Array>
   assetStore?: PreviewAssetStore
   /** The layered index's world block library. */
-  requestWorldBlocks?: () => Promise<import('@salpland/ide-runtime/browser').WorldBlocks>
+  requestWorldBlocks?: () => Promise<import('@salplabs/ide-runtime/browser').WorldBlocks>
   /** Block texture tiles for a batch of references, decoded by the service. */
-  requestBlockTextures?: import('@salpland/ide-runtime/browser').RequestBlockTextures
+  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
 }

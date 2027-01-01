@@ -91,7 +91,7 @@ pub(crate) fn apply(
         }
         let authored = found
             .iter()
-            .map(|(path, index)| (path.to_string(), outputs[*index].bytes.to_vec()))
+            .map(|(path, index)| (path.to_string(), outputs[*index].bytes.bytes().to_vec()))
             .collect::<BTreeMap<_, _>>();
         let resource_roots = manifests
             .iter()

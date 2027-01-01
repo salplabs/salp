@@ -1,6 +1,8 @@
 //! Script computations shared by the editor, background diagnostics, and lint.
+use crate::live_database::JobStop;
 use crate::{Analysis, Language};
 use lsp_types::{Diagnostic, DiagnosticSeverity};
+use salp_revision::Revision;
 use salp_typescript::{Sources, TypeScriptProject};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,7 +104,7 @@ struct CapturedDocument {
     shadowed: Option<String>,
     active: bool,
     version: i32,
-    text: Arc<str>,
+    text: Revision,
 }
 
 type OpenDocuments = Arc<[CapturedDocument]>;
@@ -156,14 +158,14 @@ impl CapturedInputs {
                     if !relevant(path) {
                         return None;
                     }
-                    Some((path.to_owned(), project.shared_source(path)?))
+                    Some((path.to_owned(), project.shared_revision(path)?))
                 })
             })
             .collect::<BTreeMap<_, _>>();
         let documents = open_documents(analysis, root);
         for (path, text) in open_sources(&documents) {
             if let Some(text) = text {
-                candidates.insert(path.to_owned(), Arc::clone(text));
+                candidates.insert(path.to_owned(), text.clone());
             } else {
                 candidates.remove(path);
             }
@@ -194,7 +196,7 @@ impl CapturedInputs {
                 |(previous, (uri, document))| {
                     &previous.uri == uri
                         && previous.version == document.version
-                        && Arc::ptr_eq(&previous.text, &document.text)
+                        && previous.text.same(&document.text)
                 },
             );
         if self.project_revision == analysis.project_revision && !documents_changed {
@@ -221,7 +223,9 @@ impl CapturedInputs {
             self.journal = Some(project.journal_cursor());
             for path in written {
                 // Only members are candidates, as in `build`.
-                let saved = project.file(path).and_then(|_| project.shared_source(path));
+                let saved = project
+                    .file(path)
+                    .and_then(|_| project.shared_revision(path));
                 rediscover |= self.selection.update(path, saved, &self.config_paths);
             }
         } else if self.project_revision != analysis.project_revision {
@@ -250,7 +254,7 @@ impl CapturedInputs {
             if !open.contains_key(path) {
                 let saved = project
                     .filter(|project| project.file(path).is_some())
-                    .and_then(|project| project.shared_source(path));
+                    .and_then(|project| project.shared_revision(path));
                 rediscover |= self.selection.update(path, saved, &self.config_paths);
             }
         }
@@ -265,8 +269,8 @@ impl CapturedInputs {
 }
 
 /// A live editor wins over a disk spelling shadowed by another editor.
-fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Arc<str>>> {
-    let mut open = BTreeMap::new();
+fn open_sources(documents: &[CapturedDocument]) -> BTreeMap<&str, Option<&Revision>> {
+    let mut open: BTreeMap<&str, Option<&Revision>> = BTreeMap::new();
     for document in documents {
         if let Some(path) = document.shadowed.as_deref() {
             open.entry(path).or_insert(None);
@@ -287,7 +291,7 @@ fn open_documents(analysis: &Analysis, root: &ScriptRoot) -> OpenDocuments {
         .iter()
         .map(|(uri, document)| {
             let raw = crate::workspace::relative_path_in(&root.uri, uri, root.fold_case);
-            let input = analysis.project_document_input(uri);
+            let input = analysis.project_document_revision(uri);
             let path = input
                 .map(|(path, _)| path.to_owned())
                 .or_else(|| raw.clone())
@@ -307,7 +311,7 @@ fn open_documents(analysis: &Analysis, root: &ScriptRoot) -> OpenDocuments {
                 path,
                 active: true,
                 version: document.version,
-                text: Arc::clone(&document.text),
+                text: document.text.clone(),
             }
         })
         .collect();
@@ -405,6 +409,12 @@ impl ScriptSnapshot {
             .map(|doc| doc.uri.as_str())
     }
 
+    /// Whether the checker gets the file at `path`: a script, compiler
+    /// configuration, or JSON that one of those names.
+    pub(crate) fn reads(&self, path: &str) -> bool {
+        self.sources.files.contains_key(path)
+    }
+
     fn is_relevant_script_path(&self, path: &str) -> bool {
         salp_typescript::is_script(path)
             || path == "manifest.json"
@@ -419,17 +429,18 @@ impl ScriptSnapshot {
 
     /// The findings of one file, or `None` when it could not be checked.
     pub(crate) fn findings(&self, uri: &str, source: &str) -> Option<Vec<crate::Finding>> {
-        self.findings_with_cancel(uri, source, None, false)
+        self.findings_cancellable(uri, source, &JobStop::default(), false)
     }
 
     pub(crate) fn findings_cancellable(
         &self,
         uri: &str,
         source: &str,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        stop: &JobStop,
         background: bool,
     ) -> Option<Vec<crate::Finding>> {
-        self.findings_with_cancel(uri, source, Some(cancelled), background)
+        let diagnostics = self.diagnostics_cancellable(uri, stop, background)?;
+        Some(self.diagnostics_to_findings(source, diagnostics))
     }
 
     /// One worker round trip per sweep, with a foreground turn between
@@ -437,26 +448,18 @@ impl ScriptSnapshot {
     pub(crate) fn findings_batch(
         &self,
         files: &[(&str, &str)],
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        abort: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
     ) -> Option<Vec<Option<Vec<crate::Finding>>>> {
-        self.check_batch(files, cancelled, abort, file_diagnostics)
+        self.check_batch(files, stop, file_diagnostics)
     }
 
     fn check_batch(
         &self,
         files: &[(&str, &str)],
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        abort: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
         check: impl Fn(&TypeScriptProject, &str) -> Result<Vec<Diagnostic>, String> + Send + 'static,
     ) -> Option<Vec<Option<Vec<crate::Finding>>>> {
-        let stopped = move || {
-            [&cancelled, &abort]
-                .into_iter()
-                .flatten()
-                .any(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-        };
-        if stopped() {
+        if stop.is_set() {
             return None;
         }
         if files.is_empty() {
@@ -467,7 +470,7 @@ impl ScriptSnapshot {
             .map(|(uri, _)| script_path(self, uri))
             .collect::<Vec<_>>();
         let sources = Arc::clone(&self.sources);
-        let stop = stopped.clone();
+        let batch_stop = stop.clone();
         let result = self.on_owner(true, move |cached, foreground| {
             let mut config = None;
             let mut outcomes = Vec::with_capacity(paths.len());
@@ -480,7 +483,7 @@ impl ScriptSnapshot {
                         return None;
                     }
                 }
-                if stop() {
+                if batch_stop.is_set() {
                     return None;
                 }
                 let result = cached.ask(&sources, Some(path), |project| {
@@ -519,7 +522,7 @@ impl ScriptSnapshot {
                 target.as_deref(),
             ))
         });
-        if stopped() {
+        if stop.is_set() {
             return None;
         }
         let diagnostics = match result {
@@ -544,18 +547,7 @@ impl ScriptSnapshot {
                 })
             })
             .collect();
-        (!stopped()).then_some(findings)
-    }
-
-    fn findings_with_cancel(
-        &self,
-        uri: &str,
-        source: &str,
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
-        background: bool,
-    ) -> Option<Vec<crate::Finding>> {
-        let diagnostics = self.diagnostics_with_cancel(uri, cancelled, background)?;
-        Some(self.diagnostics_to_findings(source, diagnostics))
+        (!stop.is_set()).then_some(findings)
     }
 
     fn diagnostics_to_findings(
@@ -576,8 +568,8 @@ impl ScriptSnapshot {
                     .is_some_and(|items| items.len() > 1);
                 let mut related_indices = std::collections::HashMap::new();
                 let code = diagnostic.code.map(|code| match code {
-                    lsp_types::NumberOrString::Number(code) => code.to_string(),
-                    lsp_types::NumberOrString::String(code) => code,
+                    lsp_types::NumberOrString::Number(code) => code.to_string().into(),
+                    lsp_types::NumberOrString::String(code) => code.into(),
                 });
                 crate::Finding {
                     range: lines.offset(source.len(), diagnostic.range.start)
@@ -590,7 +582,7 @@ impl ScriptSnapshot {
                     },
                     message: diagnostic.message,
                     code,
-                    source: diagnostic.source,
+                    source: diagnostic.source.map(Into::into),
                     related: diagnostic
                         .related_information
                         .as_ref()
@@ -598,7 +590,7 @@ impl ScriptSnapshot {
                         .flatten()
                         .filter_map(|related| {
                             let path = script_path(self, related.location.uri.as_str());
-                            let source = Arc::clone(self.sources.files.get(&path)?);
+                            let source = self.sources.files.get(&path)?.clone();
                             let range = if cache_related && source.len() >= 8192 {
                                 let lines = related_indices
                                     .entry(path)
@@ -635,6 +627,7 @@ impl ScriptSnapshot {
                                 })
                                 .collect::<Vec<_>>()
                                 .join("\n")
+                                .into()
                         }),
                     ..Default::default()
                 }
@@ -686,10 +679,10 @@ impl ScriptSnapshot {
         }
     }
 
-    fn diagnostics_with_cancel(
+    fn diagnostics_cancellable(
         &self,
         uri: &str,
-        cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
+        stop: &JobStop,
         background: bool,
     ) -> Option<Vec<Diagnostic>> {
         let path = script_path(self, uri);
@@ -698,13 +691,10 @@ impl ScriptSnapshot {
         if !self.is_relevant_script_path(&path) {
             return Some(Vec::new());
         }
-        let sources = Arc::clone(&self.sources);
+        let (sources, stop) = (Arc::clone(&self.sources), stop.clone());
         let result = self
             .on_owner(background, move |cached, _| {
-                if cancelled
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-                {
+                if stop.is_set() {
                     return Err("TypeScript analysis cancelled".into());
                 }
                 cached.ask(&sources, Some(&path), |project| {
@@ -856,10 +846,17 @@ impl Analysis {
             {
                 return None;
             }
-            // `Analysis::hover` explains `salp-ignore` comments.
-            if method == "textDocument/hover"
-                && crate::ignore_hover::ignore_hover(self, document, position).is_some()
-            {
+            // Analysis explains and completes `salp-ignore` comments itself.
+            let own = match method {
+                "textDocument/hover" => {
+                    crate::ignore_hover::ignore_hover(self, document, position).is_some()
+                }
+                "textDocument/completion" => {
+                    crate::ignore_completion::completes_ignore(document, position)
+                }
+                _ => false,
+            };
+            if own {
                 return None;
             }
         }
@@ -1028,11 +1025,8 @@ mod tests {
         let during = analysis.typescript_sources().unwrap();
         assert_eq!(during.files[helper].as_ref(), edited);
         assert_eq!(before.files[helper].as_ref(), "export const count = 3;");
-        assert!(Arc::ptr_eq(
-            &before.files[declaration],
-            &during.files[declaration]
-        ));
-        assert!(!Arc::ptr_eq(&before.files[helper], &during.files[helper]));
+        assert!(before.files[declaration].same(&during.files[declaration]));
+        assert!(!before.files[helper].same(&during.files[helper]));
         analysis.commit_project_now();
         assert!(Arc::ptr_eq(
             &during,
@@ -1049,6 +1043,39 @@ mod tests {
             .files
             .contains_key(helper));
         assert!(before.files.contains_key(helper));
+    }
+
+    #[test]
+    fn script_capture_keeps_the_editors_split_revision() {
+        let mut analysis = project();
+        let uri = "file:///my%20project/BP/scripts/helper.ts";
+        let path = "BP/scripts/helper.ts";
+        analysis.open_document(
+            uri.into(),
+            "typescript".into(),
+            1,
+            format!("// {}", "x".repeat(8192)),
+            true,
+        );
+        let before = analysis.typescript_sources().unwrap();
+        let change = analysis
+            .prepare_document_change(
+                uri,
+                2,
+                vec![crate::DocumentContentChange {
+                    range: Some(((0, 128), (0, 129))),
+                    text: "λ".into(),
+                }],
+            )
+            .unwrap();
+        assert!(analysis.apply_document_change(change, true));
+        let after = analysis.typescript_sources().unwrap();
+        assert!(after.files[path].same(&analysis.documents[uri].text));
+        assert!(!before.files[path].same(&after.files[path]));
+        assert_eq!(
+            before.files[path].read(128..129, str::to_owned).as_deref(),
+            Some("x")
+        );
     }
 
     #[test]
@@ -1119,12 +1146,16 @@ mod tests {
         let project = analysis.project.as_mut().unwrap();
         for index in 0..crate::project::JOURNAL_LIMIT {
             let text = format!("{{\"value\":{index}}}");
-            project.set_disk(&mut analysis.db, "BP/data.json".into(), Some(&text));
+            project.set_disk(
+                analysis.db.write(),
+                "BP/data.json".into(),
+                Some(text.into()),
+            );
         }
         project.set_disk(
-            &mut analysis.db,
+            analysis.db.write(),
             helper.into(),
-            Some("export const count = 9;"),
+            Some("export const count = 9;".into()),
         );
         // A document change refreshes the capture before the revision moves.
         analysis.open_document(
@@ -1185,7 +1216,7 @@ mod tests {
                 files: vec![WorkspaceFileEntry {
                     bytes: None,
                     path: "other.ts".into(),
-                    source: Arc::from("export const other = true;"),
+                    source: Revision::from("export const other = true;"),
                 }],
                 revision: 1,
             })
@@ -1374,9 +1405,7 @@ mod tests {
         analysis.open_document(uri.into(), "javascript".into(), 1, source.into(), false);
         let findings = diagnostics(&analysis, uri);
         assert!(findings.is_empty(), "{findings:?}");
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert!(crate::run_diagnostics(job).findings.unwrap().is_empty());
         let params = json!({"textDocument":{"uri":uri}, "position":{"line":4,"character":2}});
         let hover = analysis
@@ -1434,12 +1463,7 @@ mod tests {
         analysis.open_document(manifest.into(), "json".into(), 1, source.into(), false);
         let unused = || {
             let (_, file) = analysis.findings_at(manifest, None).unwrap();
-            let job = analysis
-                .prepare_document_diagnostics(
-                    manifest,
-                    Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                )
-                .unwrap();
+            let job = analysis.prepare_document_diagnostics(manifest).unwrap();
             assert_eq!(crate::run_diagnostics(job).findings.unwrap(), file.findings);
             file.findings
                 .iter()
@@ -1485,9 +1509,7 @@ mod tests {
             diagnostic.range.start.character as usize,
             source[..finding.range.start].encode_utf16().count()
         );
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert_eq!(crate::run_diagnostics(job).findings.unwrap(), file.findings);
     }
 
@@ -1706,19 +1728,19 @@ mod tests {
                 files: vec![
                     WorkspaceFileEntry { bytes: None,
                         path: "node_modules/@minecraft/server/package.json".into(),
-                        source: Arc::from(r#"{"name":"@minecraft/server","version":"1.18.0","types":"index.d.ts"}"#),
+                        source: Revision::from(r#"{"name":"@minecraft/server","version":"1.18.0","types":"index.d.ts"}"#),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "node_modules/@minecraft/server/index.d.ts".into(),
-                        source: Arc::from("export class World {\n  /** Send a message to players. */\n  sendMessage(message: string): void;\n  readonly fixtureApiVersion: '1.18.0';\n}\nexport const world: World;\n"),
+                        source: Revision::from("export class World {\n  /** Send a message to players. */\n  sendMessage(message: string): void;\n  readonly fixtureApiVersion: '1.18.0';\n}\nexport const world: World;\n"),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "BP/scripts/helper.ts".into(),
-                        source: Arc::from("export const count = 3;"),
+                        source: Revision::from("export const count = 3;"),
                     },
                     WorkspaceFileEntry { bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from(
+                        source: Revision::from(
                             "import { count } from './helper';\nconst value: string = count;",
                         ),
                     },
@@ -1762,9 +1784,7 @@ mod tests {
         assert!(diagnostics(&analysis, uri)
             .iter()
             .all(|d| d.severity != Some(DiagnosticSeverity::ERROR)));
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         assert!(crate::run_diagnostics(job)
             .findings
             .unwrap()
@@ -1884,12 +1904,7 @@ mod tests {
         let rule = "std/typescript/check".to_owned();
         assert_eq!(finding.code, Some(lsp_types::NumberOrString::String(rule)));
         assert!(finding.message.contains("2.0.0"));
-        let job = analysis
-            .prepare_document_diagnostics(
-                manifest_uri,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            )
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(manifest_uri).unwrap();
         let found = crate::run_diagnostics(job).findings.unwrap();
         assert_eq!(
             found
@@ -1898,6 +1913,17 @@ mod tests {
                 .count(),
             1
         );
+
+        // Its saved findings don't hold for another installed version.
+        let fingerprint = |analysis: &Analysis| {
+            let fingerprint = analysis.project_sweep_fingerprint().unwrap();
+            fingerprint.of("BP/manifest.json")
+        };
+        let before = fingerprint(&analysis);
+        let installed = r#"{"name":"@minecraft/server","version":"2.0.0","types":"index.d.ts"}"#;
+        let package = "node_modules/@minecraft/server/package.json";
+        assert!(analysis.apply_workspace_file_change(package, Some(installed), None));
+        assert_ne!(fingerprint(&analysis), before);
     }
 
     #[test]
@@ -1913,7 +1939,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let attempts = Arc::clone(&calls);
         let found = snapshot
-            .check_batch(&files, None, None, move |project, path| {
+            .check_batch(&files, &JobStop::default(), move |project, path| {
                 if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                     panic!("transient checker failure");
                 }
@@ -1930,7 +1956,12 @@ mod tests {
             .unwrap()
             .iter()
             .any(|f| f.code.as_deref() == Some("2322")));
-        assert_eq!(found, snapshot.findings_batch(&files, None, None).unwrap());
+        assert_eq!(
+            found,
+            snapshot
+                .findings_batch(&files, &JobStop::default())
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1965,7 +1996,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let attempts = Arc::clone(&calls);
         let found = snapshot
-            .check_batch(&files, None, None, move |project, path| {
+            .check_batch(&files, &JobStop::default(), move |project, path| {
                 if path.ends_with("helper.ts") {
                     attempts.fetch_add(1, Ordering::SeqCst);
                     panic!("persistent checker failure");
@@ -1981,7 +2012,12 @@ mod tests {
             .iter()
             .any(|f| f.code.as_deref() == Some("2322")));
         assert_eq!(found[0], found[2]);
-        assert_eq!(found, snapshot.findings_batch(&files, None, None).unwrap());
+        assert_eq!(
+            found,
+            snapshot
+                .findings_batch(&files, &JobStop::default())
+                .unwrap()
+        );
         assert_eq!(snapshot.findings(uri, fixed), None);
         analysis.open_document(
             uri.into(),
@@ -2015,8 +2051,7 @@ mod tests {
                 }
                 assert_eq!(attempts.get(), 3);
                 let mut next = (*sources).clone();
-                next.files
-                    .insert("other.ts".into(), Arc::from("export {};"));
+                next.files.insert("other.ts".into(), "export {};".into());
                 cached.ask(&Arc::new(next), None, |_| Ok(())).unwrap();
             })
             .unwrap();
@@ -2028,9 +2063,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         let analysis = project();
         let uri = "file:///my%20project/BP/scripts/main.ts";
-        let job = analysis
-            .prepare_document_diagnostics(uri, Arc::new(AtomicBool::new(false)))
-            .unwrap();
+        let job = analysis.prepare_document_diagnostics(uri).unwrap();
         let snapshot = analysis.script_snapshot(None).unwrap();
         let worker = Arc::clone(&snapshot.cache.worker);
         let file = (uri, &*snapshot.sources.files["BP/scripts/main.ts"]);
@@ -2044,7 +2077,7 @@ mod tests {
                     .unwrap();
             });
             snapshot
-                .check_batch(&[file, file], None, None, move |project, path| {
+                .check_batch(&[file, file], &JobStop::default(), move |project, path| {
                     if first.swap(false, Ordering::Relaxed) {
                         start.send(()).unwrap();
                         worker
@@ -2089,8 +2122,7 @@ mod tests {
         let checked = Arc::clone(&calls);
         let result = old.check_batch(
             &[(uri, original), (uri, original)],
-            None,
-            None,
+            &JobStop::default(),
             move |project, path| {
                 checked.fetch_add(1, Ordering::SeqCst);
                 let next = Arc::clone(&sources);
@@ -2136,7 +2168,7 @@ mod tests {
                     .map(|(path, source)| WorkspaceFileEntry {
                         bytes: None,
                         path: (*path).into(),
-                        source: Arc::from(*source),
+                        source: Revision::from(*source),
                     })
                     .collect(),
             })
@@ -2150,14 +2182,9 @@ mod tests {
             .iter()
             .map(|(uri, source)| (uri.as_str(), *source))
             .collect();
-        let batched = snapshot.findings_batch(&refs, None, None).unwrap();
+        let batched = snapshot.findings_batch(&refs, &JobStop::default()).unwrap();
         for ((uri, source), got) in refs.iter().zip(batched) {
-            let expected = snapshot.findings_cancellable(
-                uri,
-                source,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                true,
-            );
+            let expected = snapshot.findings_cancellable(uri, source, &JobStop::default(), true);
             assert_eq!(got, expected, "{uri}");
         }
 
@@ -2172,12 +2199,12 @@ mod tests {
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from("const x: number = 'bad';"),
+                        source: Revision::from("const x: number = 'bad';"),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/helper.ts".into(),
-                        source: Arc::from("export const h = 1;"),
+                        source: Revision::from("export const h = 1;"),
                     },
                 ],
             })
@@ -2190,14 +2217,9 @@ mod tests {
             ),
             ("file:///notsc/BP/scripts/helper.ts", "export const h = 1;"),
         ];
-        let batched = snapshot.findings_batch(&refs, None, None).unwrap();
+        let batched = snapshot.findings_batch(&refs, &JobStop::default()).unwrap();
         for ((uri, source), got) in refs.iter().zip(batched) {
-            let expected = snapshot.findings_cancellable(
-                uri,
-                source,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                true,
-            );
+            let expected = snapshot.findings_cancellable(uri, source, &JobStop::default(), true);
             assert_eq!(got, expected, "{uri}");
         }
     }
@@ -2207,13 +2229,10 @@ mod tests {
         let analysis = project();
         let snapshot = analysis.script_snapshot(None).unwrap();
         let uri = "file:///my%20project/BP/scripts/main.ts";
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let stop = JobStop::default();
+        stop.cancel();
         assert!(snapshot
-            .findings_batch(&[(uri, "export const x = 1;")], Some(cancelled), None)
-            .is_none());
-        let abort = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        assert!(snapshot
-            .findings_batch(&[(uri, "export const x = 1;")], None, Some(abort))
+            .findings_batch(&[(uri, "export const x = 1;")], &stop)
             .is_none());
 
         // Per-file error must leave sibling diagnostics and config findings intact.
@@ -2259,27 +2278,27 @@ mod tests {
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.json".into(),
-                        source: Arc::from(r#"{"extends":"./tsconfig.base.json"}"#),
+                        source: Revision::from(r#"{"extends":"./tsconfig.base.json"}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.base.json".into(),
-                        source: Arc::from(r#"{"compilerOptions":{"strict":true}}"#),
+                        source: Revision::from(r#"{"compilerOptions":{"strict":true}}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "tsconfig.alt.json".into(),
-                        source: Arc::from(r#"{"compilerOptions":{"strict":false}}"#),
+                        source: Revision::from(r#"{"compilerOptions":{"strict":false}}"#),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/scripts/main.ts".into(),
-                        source: Arc::from("export const a = 1;"),
+                        source: Revision::from("export const a = 1;"),
                     },
                     WorkspaceFileEntry {
                         bytes: None,
                         path: "BP/entities/x.json".into(),
-                        source: Arc::from("{}"),
+                        source: Revision::from("{}"),
                     },
                 ],
             })

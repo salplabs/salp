@@ -1,22 +1,5 @@
 /** Framework-neutral navigation for window compositions and retained adapters. */
 
-export type SidebarWindowHeaderConfig = {
-  /** Small all-caps context label shown above the title. */
-  eyebrow?: string
-  /** Optional badge shown beside the eyebrow. */
-  badge?: string
-  /** Optional contextual metadata shown beside the eyebrow. */
-  meta?: string
-  /** Header icon. */
-  icon?: string
-  /** Utility classes for the icon tile. */
-  iconClass?: string
-  /** Utility classes for the header accent wash. */
-  accentClass?: string
-  /** Utility classes for the eyebrow dot. */
-  dotClass?: string
-}
-
 export type SidebarWindowItem = {
   type: 'item'
   id: string

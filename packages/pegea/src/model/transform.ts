@@ -2,7 +2,7 @@ import { columnAt } from '../text/columns'
 import type { Text } from '../text/text'
 import type { EditorView } from '../view/editorView'
 import { rectangle } from '../view/input'
-import { charBeside, moveByWord, skipKind, wordAt } from './commands'
+import { characterAt, charBeside, LETTER, moveByWord, skipKind, wordAt } from './commands'
 import type { EditorModel } from './editorModel'
 import { selectedBlocks } from './lineCommands'
 import { isCaret, mainRange, rangeFrom, rangeTo, type Selection } from './selection'
@@ -13,18 +13,19 @@ const boundary =
 /** Find the nearest inner boundary, with enough context on either side of a chunk. */
 export function wordPart(text: Text, at: number, direction: -1 | 1) {
   const start = skipKind(text, at, direction, 'space')
-  if (!/[\p{L}\p{N}\p{M}_]/u.test(charBeside(text, start, direction)))
-    return moveByWord(text, at, direction)
+  if (!LETTER.test(charBeside(text, start, direction))) return moveByWord(text, at, direction)
   const end = direction > 0 ? text.length : 0
   for (let pos = start; pos !== end;) {
     const next = direction > 0 ? Math.min(end, pos + 256) : Math.max(end, pos - 256)
-    const from = Math.max(0, Math.min(pos, next) - 4)
-    const part = text.slice(from, Math.min(text.length, Math.max(pos, next) + 4))
+    const from = Math.max(0, Math.min(pos, next) - 64)
+    const part = text.slice(from, Math.min(text.length, Math.max(pos, next) + 64))
     boundary.lastIndex = Math.min(pos, next) - from
     let last = -1
     while (boundary.test(part)) {
-      const hit = from + boundary.lastIndex
-      if (hit > Math.max(pos, next)) break
+      const offset = boundary.lastIndex
+      if (from + offset > Math.max(pos, next)) break
+      // A visible character can be a symbol and marks that count as a part of a word.
+      const hit = from + (offset && characterAt(part, offset - 1)[1])
       if (direction > 0 && hit > start) return hit
       if (direction < 0 && hit < start) last = hit
       boundary.lastIndex += part.codePointAt(boundary.lastIndex)! > 65535 ? 2 : 1

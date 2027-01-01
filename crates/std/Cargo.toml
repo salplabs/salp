@@ -17,6 +17,7 @@ native-quickjs = [
 wasm = ["salp_script/wasm", "salp_workspace/wasm"]
 
 [dependencies]
+salp_revision.workspace = true
 salp_molang_syntax.workspace = true
 salp_language_analysis.workspace = true
 salp_bedrock_data.workspace = true
@@ -56,6 +57,3 @@ harness = false
 [[bench]]
 name = "script_build"
 harness = false
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true, features = ["sync"] }

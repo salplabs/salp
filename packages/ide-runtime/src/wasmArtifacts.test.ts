@@ -1,5 +1,6 @@
+import { gzipSync } from 'node:zlib'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vite-plus/test'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import {
   deleteDurableCache,
   matchDurableAsset,
@@ -14,25 +15,22 @@ const artifacts = vi.hoisted(() => ({
   workspace: vi.fn(),
   world: vi.fn(),
   info: vi.fn(),
-  data: vi.fn(),
-  provideDeferred: vi.fn()
+  data: vi.fn()
 }))
-vi.mock('@salpland/salp-wasm/workspace', () => ({
-  provideDeferredModule: artifacts.provideDeferred,
+vi.mock('@salplabs/salp-wasm/workspace', () => ({
   default: artifacts.workspace,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/world', () => ({
+vi.mock('@salplabs/salp-wasm/world', () => ({
   default: artifacts.world,
   protocolInfo: artifacts.info,
   initializeBedrockDataAsync: artifacts.data
 }))
-vi.mock('@salpland/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
-vi.mock('@salpland/salp-wasm/wasm-urls', () => ({
+vi.mock('@salplabs/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
+vi.mock('@salplabs/salp-wasm/wasm-urls', () => ({
   workspaceWasmUrl: 'https://example.test/assets/salp_wasm_workspace_bg.wasm',
-  worldWasmUrl: 'https://example.test/assets/salp_wasm_world_bg.wasm',
-  deferredWasmUrl: null
+  worldWasmUrl: 'https://example.test/assets/salp_wasm_world_bg.wasm'
 }))
 import * as moduleShare from './wasmModuleShare'
 import {
@@ -72,24 +70,36 @@ describe('wasmArtifacts', () => {
     expect(artifacts.data).toHaveBeenCalledTimes(2)
   })
 
-  it('runs the engine the page offers without waiting for its deferred functions', async () => {
+  it('streams the compressed engine directly in a worker without a page or Cache Storage', async () => {
+    const urls = await import('@salplabs/salp-wasm/wasm-urls')
+    const url = WORKSPACE_WASM_URL + '.gz'
+    vi.spyOn(urls, 'workspaceWasmUrl', 'get').mockReturnValue(url)
+    try {
+      const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async input => new Response(input === url ? new Uint8Array(gzipSync(bytes)) : bytes))
+      )
+      artifacts.workspace.mockImplementationOnce(async response => {
+        await WebAssembly.compileStreaming(response)
+      })
+      await loadWorkspaceWasm()
+      expect(fetch).toHaveBeenCalledWith(url)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('uses the shared engine without making a second workspace request', async () => {
     const compile = () => new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
     const module = compile()
-    const later = Promise.withResolvers<WebAssembly.Module>()
-    const offer = vi
-      .spyOn(moduleShare, 'requestWorkspaceModule')
-      .mockResolvedValue({ module, deferred: later.promise })
+    const offer = vi.spyOn(moduleShare, 'requestWorkspaceModule').mockResolvedValue(module)
     try {
       await Promise.all([loadWorkspaceWasm(), loadWorldWasm()])
       expect(artifacts.workspace).toHaveBeenCalledExactlyOnceWith({ module_or_path: module })
       expect(artifacts.world).toHaveBeenCalledExactlyOnceWith()
       expect(offer).toHaveBeenCalledOnce()
-      expect(artifacts.provideDeferred).not.toHaveBeenCalled()
-      const deferred = compile()
-      later.resolve(deferred)
-      await vi.waitFor(() =>
-        expect(artifacts.provideDeferred).toHaveBeenCalledExactlyOnceWith(deferred)
-      )
+      expect(fetch).toHaveBeenCalledExactlyOnceWith('https://example.test/bedrock.bin')
     } finally {
       offer.mockRestore()
     }
@@ -214,7 +224,7 @@ describe('wasmArtifacts', () => {
 
       await loadWorkspaceWasm()
       expect(artifacts.workspace).toHaveBeenCalledTimes(2)
-      expect(fetchMock).toHaveBeenCalledWith(WORKSPACE_WASM_URL)
+      expect(fetchMock).toHaveBeenCalledWith(WORKSPACE_WASM_URL, { cache: 'no-store' })
       // Persistence may finish after streaming compilation.
       await vi.waitFor(async () => {
         expect((await matchDurableAsset(WASM_ASSET_CACHE, WORKSPACE_WASM_URL))?.byteLength).toBe(64)

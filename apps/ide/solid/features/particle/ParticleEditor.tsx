@@ -8,9 +8,20 @@ import {
   PlaybackStateBadge,
   playbackState,
   TransportControls,
-  ToolbarToggleButton
-} from '@salpland/ui'
-import { Errored, Loading, createMemo, Match, onSettled, Show, Switch, untrack } from 'solid-js'
+  ToolbarToggleButton,
+  ViewShown
+} from '@salplabs/ui'
+import {
+  Errored,
+  Loading,
+  createMemo,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+  untrack,
+  useContext
+} from 'solid-js'
 import {
   createParticlePreviewPanel,
   type ParticlePreviewPanelInput
@@ -20,6 +31,7 @@ import {
   type ParticleStudioProps
 } from '../../../app/features/particle/runtime/createParticleStudio'
 import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useCanonicalFeature } from '../studio/useCanonicalFeature'
 import { ParticleContext } from './ParticleContext'
 import { ParticleRecipe, ParticleRecipeActions } from './ParticleRecipe'
@@ -60,8 +72,10 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
   const studio = edit
     ? untrack(() => createParticleStudio(feature.props, feature.emit, feature.runtime))
     : null
+  const isPanelShown = useContext(ViewShown)
   const previewInput = new Proxy({} as ParticlePreviewPanelInput, {
     get(_target, key) {
+      if (key === 'isPanelShown') return isPanelShown
       if (key === 'liveEdit') return edit
       if (key === 'initialPlaying') return studio?.transport.playing[0]()
       if (key === 'previewSettings') return studio?.previewSettings
@@ -103,11 +117,17 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
               }
             }
           },
-          reload: preview.exposed.reload
+          reload: preview.exposed.reload,
+          persistTransientState: preview.saveCamera
         },
     studio?.layout
   )
   if (!studio) return <ParticleViewport preview={preview} />
+  /** The timeline draws what a run of the effect does. A broken effect has none. */
+  const isReady = () =>
+    (studio.traces.settled() && !preview.loading[0]()) ||
+    !!studio.document.sourceError() ||
+    (feature.runtime.document()?.loading.value === false && !studio.document.parsed())
   return (
     <ParticleContext
       value={{
@@ -117,7 +137,9 @@ function ParticleContent(props: { model: CanonicalFeatureModel<ParticleProps> })
         codeOptions: feature.codeOptions
       }}
     >
-      <ParticleWorkspace studio={studio} preview={preview} />
+      <StudioOpening label="Loading Particle Studio" ready={isReady()}>
+        <ParticleWorkspace studio={studio} preview={preview} />
+      </StudioOpening>
     </ParticleContext>
   )
 }
@@ -275,6 +297,7 @@ function ParticleWorkspace(props: {
                   preview={props.preview}
                   editable
                   onTexture={() => studio.reveal('look')}
+                  missing={studio.entity.missing()}
                   onDisplay={(key, value) => transport.updateSetting(key, value)}
                   selection={studio.picked() === null ? null : `Particle ${studio.picked()! + 1}`}
                   peak={studio.parts.linked() ? null : (studio.traces.effect()?.peak ?? null)}

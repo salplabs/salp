@@ -1,4 +1,4 @@
-import type { AgentProjectCapabilities, CapabilityStatus } from '@salpland/agent-host/capabilities'
+import type { AgentProjectCapabilities, CapabilityStatus } from '@salplabs/agent-host/capabilities'
 
 /** A tiny bounded probe; it never imports or activates a studio or retains GPU resources. */
 export function probeAgentRendering(): Pick<AgentProjectCapabilities, 'rendering' | 'gpu'> {

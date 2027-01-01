@@ -15,12 +15,12 @@ import {
   rowBits,
   SELECTED,
   SlotSet,
-  Strings,
+  type Texts,
   WARNING
-} from '@salpland/catena/graph'
+} from '@salplabs/catena/graph'
 import type { EventSlot } from './actions'
-import type { EditorDocument, Update, Text } from '@salpland/pegea/document'
-import { readableName } from '@salpland/json-source'
+import type { EditorDocument } from '@salplabs/pegea/document'
+import { readableName } from '@salplabs/json-source'
 import {
   ADD_LINK,
   ADDS,
@@ -44,7 +44,16 @@ import {
   EVENT_IN,
   GROUP_IN
 } from './kinds'
-import { ARRAY, LITERAL, NONE, OBJECT, STRING, Tape } from '@salpland/json-source/tape'
+import {
+  ARRAY,
+  LITERAL,
+  NONE,
+  OBJECT,
+  STRING,
+  TapeReader,
+  type Tags,
+  type Tape
+} from '@salplabs/json-source/tape'
 import { Room } from './room'
 
 export const CARD_WIDTH = 260
@@ -52,12 +61,15 @@ export const FRAME_WIDTH = 300
 /** Rows of a component for its properties. Those that trigger events come on top of that. */
 const MOST_PROPERTIES = 8
 const SECTIONS = ['components', 'component_groups', 'events']
+const STEP_LISTS = new Set(['sequence', 'randomize', 'first_valid'])
 /** Frames get another column of components when they would be a lot higher than this. */
 const COLUMN_HEIGHT = 700
 const INSET = 20
 const STACK_GAP = 10
 const COLUMN_GAP = 120
 const CARD_GAP = 40
+/** How far a list of steps can be below its event. */
+const STEPS_REACH = 300
 
 /** What a name refers to. Names are looked up by their number times two plus this. */
 const EVENTS = 0
@@ -103,23 +115,35 @@ const NAMES: FlowNames = {
   property: readableName
 }
 
+/** The first bit of a row that Catena leaves to us. Steps have their number there. */
+const STEP_SHIFT = 14
+
 /**
  * The graph of an entity file, which follows every edit of its text, whoever made it. An edit reads
  * and builds again only the component, group or event it is in, and every card stays the same one
  * while its name or place in the file changes.
+ *
+ * The graph only knows where rows are in the file. What they say is read from there once they are
+ * on the screen.
  */
-export class FlowDocument {
+export class FlowDocument implements Texts {
   readonly graph: Graph
-  readonly tape: Tape<Text>
+  /** Shared with everything else that shows the document. */
+  readonly tape: Tape
+  /** The cards of entries. */
+  readonly cards: Tags
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
-  /** Where the next new cards go, for example where a wire was dropped. */
+  /**
+   * Where new cards of the next edit go, for example where a wire was dropped. An earlier card with
+   * the same name doesn't matter then. Without a place, a card returns to where it was before.
+   */
   nextPlace: Point | null = null
   /** The entity in the file, or {@link NONE}. */
   entity = NONE
 
-  private readonly stop: () => void
+  private readonly reader: TapeReader
   private readonly listeners = new Set<() => void>()
 
   /** The card of a name, times two plus what it refers to. */
@@ -144,18 +168,12 @@ export class FlowDocument {
   private scalarSlots = new Map<string, EventSlot[]>()
   /** The places of cards that disappeared, in case they come back with an undo. */
   private readonly remembered = new Map<string, readonly [number, number]>()
+  /** Those that disappeared with the current edit, which can build them again. */
+  private readonly replaced = new Set<string>()
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
 
-  /** The readable names of keys by their number, or 0 for those that did not come up yet. */
-  private labels = new Int32Array(256)
-  /** The same for what components and their properties are called. */
-  private componentLabels = new Int32Array(256)
-  private propertyLabels = new Int32Array(256)
-
   // The rows of the card that is being built.
-  private rowLabels = new Int32Array(64)
-  private rowDetails = new Int32Array(64)
   private rowKinds = new Int32Array(64)
   private rowEntries = new Int32Array(64)
   private rowStart = 0
@@ -166,18 +184,16 @@ export class FlowDocument {
     positions?: FlowPositions,
     private names: FlowNames = NAMES
   ) {
-    const strings = new Strings()
-    const graph = (this.graph = new Graph(strings))
-    this.room = new Room(graph, CARD_GAP, (node, y) => {
-      graph.moveNode(node, graph.box[node * 4]!, y)
-      if (graph.hasFlag(node, FRAME)) this.stack(node)
-    })
-    this.tape = new Tape(document.text, strings)
+    this.reader = new TapeReader(document, isWhole => this.follow(isWhole))
+    const { shared, tags } = this.reader
+    this.tape = shared.tape
+    this.cards = tags
+    const graph = (this.graph = new Graph())
+    this.room = new Room(graph, CARD_GAP, (node, y) => this.move(node, graph.box[node * 4]!, y))
     if (positions) this.remember(positions)
     this.entity = this.findEntity()
     this.projectAll()
     this.finish()
-    this.stop = document.subscribe(update => this.follow(update))
   }
 
   /** Runs after the graph has followed an edit. */
@@ -187,7 +203,7 @@ export class FlowDocument {
   }
 
   dispose(): void {
-    this.stop()
+    this.reader.dispose()
     this.listeners.clear()
   }
 
@@ -196,19 +212,19 @@ export class FlowDocument {
     return this.tape.isBroken || !this.tape.count
   }
 
-  private follow({ after, changes }: Update): void {
-    if (!changes.length) return
-    const { tape } = this
-    if (tape.update(after, changes)) {
-      for (let at = 0; at < tape.lostCount; at++) this.remove(tape.lost[at]!)
-      const { container, first, end, hasMoved } = tape.damage
-      if (hasMoved) tape.retag(this.graph.tag, first)
+  private follow(isWhole: boolean): void {
+    const { tape, cards } = this
+    if (isWhole || !tape.isBroken) {
+      for (let at = 0; at < cards.lostCount; at++) this.remove(cards.lost[at]!)
+      cards.lostCount = 0
+      const { container, first, end, isSameShape } = tape.damage
+      if (isWhole || !isSameShape) cards.locate(this.graph.tag, isWhole ? 0 : first)
       this.round++
       const before = this.entity
       this.entity = this.findEntity()
       const isOther =
         (before === 0) !== (this.entity === 0) || (before === NONE) !== (this.entity === NONE)
-      if (container === NONE || isOther) this.projectAll()
+      if (isWhole || container === NONE || isOther) this.projectAll()
       else this.projectPart(container, first, end)
       this.finish()
     }
@@ -230,7 +246,7 @@ export class FlowDocument {
 
   private entityName(): string | null {
     const { tape } = this
-    return tape.string(tape.named(tape.named(this.entity, 'description'), 'identifier'))
+    return tape.string(tape.named(tape.named(this.entity, 'description'), 'identifier'), true)
   }
 
   private projectAll(): void {
@@ -243,11 +259,11 @@ export class FlowDocument {
 
   /** Removes the cards of entries that no longer are what the card shows. */
   private sweep(first: number, end: number): void {
-    const { tape, seen, round } = this
+    const { cards, seen, round } = this
     for (let at = first; at < end; at++) {
-      const node = tape.node(at)
+      const node = cards.of(at)
       if (node === NONE || seen[node] === round) continue
-      tape.setNode(at, NONE)
+      cards.set(at, NONE)
       this.remove(node)
     }
   }
@@ -282,11 +298,11 @@ export class FlowDocument {
     if (container === section) {
       for (let at = first; at < end; at = tape.after(at)) this.projectItem(section, at)
       this.sweep(first, end)
-      if (tape.keyText(section) === 'components') this.unstack(tape.node(section))
+      if (tape.keyText(section) === 'components') this.unstack(this.cards.of(section))
       return
     }
     if (component !== NONE && tape.keyText(section) === 'component_groups') {
-      const frame = tape.node(item)
+      const frame = this.cards.of(item)
       if (frame !== NONE && tape.kind(item) === OBJECT) {
         this.projectComponent(frame, component)
         this.sweep(component, tape.after(component))
@@ -304,7 +320,7 @@ export class FlowDocument {
     if (name === 'components') {
       const frame = this.card(section, DEFAULTS, FRAME)
       this.begin()
-      this.row('Components', '', rowBits(0, FIRE), section)
+      this.row(section, rowBits(0, FIRE))
       this.end(frame)
       this.projectComponents(frame, section)
     } else if (name === 'component_groups' || name === 'events')
@@ -319,12 +335,12 @@ export class FlowDocument {
     else if (name === 'component_groups') {
       const frame = this.card(item, GROUP, FRAME)
       this.begin()
-      this.row(tape.keyText(item), '', GROUP_HEADER, item)
+      this.row(item, GROUP_HEADER)
       this.end(frame)
       this.define(frame, tape.key(item) * 2 + GROUPS)
       this.projectComponents(frame, item)
     } else if (name === 'components') {
-      const frame = tape.node(section)
+      const frame = this.cards.of(section)
       if (frame !== NONE && graph.isLive(frame)) this.projectComponent(frame, item)
     }
   }
@@ -344,12 +360,7 @@ export class FlowDocument {
     this.release(node)
     this.begin()
     const name = tape.keyText(entry)
-    this.row(
-      this.componentLabel(entry),
-      tape.kind(entry) === OBJECT ? '' : this.summary(entry),
-      rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0),
-      entry
-    )
+    this.row(entry, rowBits(0, !this.triggers || this.triggers.has(name) ? FIRE : 0))
     this.projectProperties(node, entry)
     this.end(node)
     this.unstack(frame)
@@ -384,9 +395,7 @@ export class FlowDocument {
         this.projectComponent(graph.parent[node]!, entry)
         continue
       }
-      const row = graph.firstRow[node]!
-      const bits = rowBits(0, triggers.has(name) ? FIRE : 0)
-      graph.setRow(row, graph.label[row]!, graph.detail[row]!, bits)
+      graph.setRow(graph.firstRow[node]!, rowBits(0, triggers.has(name) ? FIRE : 0))
     }
     if (reprojected) {
       this.finish()
@@ -398,25 +407,7 @@ export class FlowDocument {
   setNames(names: FlowNames): void {
     const { graph } = this
     this.names = names
-    this.componentLabels.fill(0)
-    this.propertyLabels.fill(0)
-    for (let at = 0; at < graph.nodeCount; at++) {
-      const node = graph.order[at]!
-      if (kindOf(graph.look[node * 2]!) !== COMPONENT) continue
-      const component = graph.tag[node]!
-      const first = graph.firstRow[node]!
-      this.relabel(first, this.componentLabel(component))
-      for (let row = first + 1; row < first + graph.rowCount[node]!; row++) {
-        const owner = this.propertyOf(component, component + graph.rowTag[row]!)
-        // What is about the component as a whole has a name of its own.
-        if (owner !== component) this.relabel(row, this.propertyLabel(owner))
-      }
-    }
-  }
-
-  private relabel(row: number, label: number): void {
-    const { graph } = this
-    graph.setRow(row, label, graph.detail[row]!, graph.row[row * 2 + 1]!)
+    for (let at = 0; at < graph.nodeCount; at++) graph.rewrite(graph.order[at]!)
   }
 
   /** The property that an entry is, or that has it in a list, or else the component itself. */
@@ -448,10 +439,11 @@ export class FlowDocument {
       if (shown === MOST_PROPERTIES) hidden++
       else {
         shown++
-        this.row(this.propertyLabel(at), this.summary(at) || '…', 0, at)
+        this.row(at)
       }
     }
-    if (hidden) this.row(`${hidden} more`, '…', 0, component)
+    // Nothing is in front of the component, so this can say how many there are.
+    if (hidden) this.row(component - hidden)
   }
 
   /** A null step denotes a list item. A wildcard also accepts the single-object form. */
@@ -475,7 +467,7 @@ export class FlowDocument {
     const field = component === 'minecraft:addrider' ? 'entity_type' : 'spawn_entity'
     const owner =
       typeof parent === 'number'
-        ? this.tape.string(this.tape.named(parent, field))
+        ? this.tape.string(this.tape.named(parent, field), true)
         : (parent as Record<string, unknown>)[field]
     return typeof owner === 'string' && owner && owner !== 'self' && owner !== this.entityName()
       ? owner
@@ -501,13 +493,7 @@ export class FlowDocument {
       tape.kind(entry) === STRING &&
       this.isScalarSlot(tape.keyText(component), path)
     ) {
-      this.linkRow(
-        node,
-        this.propertyLabel(this.propertyOf(component, entry)),
-        entry,
-        entry,
-        this.scalarOwner(tape.keyText(component), tape.keyText(entry), tape.parent(entry))
-      )
+      this.linkRow(node, component, entry)
     }
     if (path && entry !== component) path.pop()
   }
@@ -517,32 +503,34 @@ export class FlowDocument {
     const { tape } = this
     const event = tape.kind(entry) === OBJECT ? tape.named(entry, 'event') : NONE
     if (event === NONE || tape.kind(event) !== STRING) return false
-    const owner = this.propertyOf(component, entry)
-    const label = owner === component ? 'Triggers' : this.propertyLabel(owner)
-    this.linkRow(node, label, entry, event)
+    this.linkRow(node, component, entry)
     return true
   }
 
+  /** The name of the event that something triggers, or that it is itself. */
+  private eventOf(definition: number): number {
+    const { tape } = this
+    return tape.kind(definition) === STRING ? definition : tape.named(definition, 'event')
+  }
+
+  /** The other entity that gets the event of a definition, or null if that is this one. */
+  private targetOf(owner: number, definition: number): string | null {
+    const { tape } = this
+    const target =
+      tape.kind(definition) === STRING
+        ? this.scalarOwner(tape.keyText(owner), tape.keyText(definition), tape.parent(definition))
+        : tape.string(tape.named(definition, 'target'), true)
+    return target === 'self' ? null : target
+  }
+
   /** A row that is wired to an event. `definition` can say that another entity gets the event. */
-  private linkRow(
-    node: number,
-    label: string | number,
-    definition: number,
-    event: number,
-    owner: string | null = null
-  ): void {
-    const { tape, graph } = this
+  private linkRow(node: number, owner: number, definition: number): void {
+    const { tape } = this
+    const event = this.eventOf(definition)
     const name = tape.string(event)!
-    const target = owner || tape.string(tape.named(definition, 'target'))
-    const isElsewhere = target !== null && target !== 'self'
-    const condition = this.condition(tape.named(definition, 'filters'))
-    const row = this.row(
-      label,
-      isElsewhere ? `${name} · ${target}` : condition ? `if ${condition}` : name,
-      rowBits(0, EVENT_LINK),
-      definition
-    )
-    const id = graph.strings.id(isElsewhere ? `${name}\n${target}` : name)
+    const target = this.targetOf(owner, definition)
+    const row = this.row(definition, rowBits(0, EVENT_LINK))
+    const id = tape.strings.id(target === null ? name : `${name}\n${target}`)
     this.mention(node, row, id * 2 + EVENTS, TRIGGERS, event)
   }
 
@@ -551,7 +539,7 @@ export class FlowDocument {
     const node = this.card(entry, EVENT, 0)
     this.release(node)
     this.begin()
-    this.row(tape.keyText(entry), '', EVENT_HEADER, entry)
+    this.row(entry, EVENT_HEADER)
     this.projectResponses(node, entry)
     this.end(node)
     this.define(node, tape.key(entry) * 2 + EVENTS)
@@ -567,43 +555,29 @@ export class FlowDocument {
       if (name === 'add' || name === 'remove') {
         const isAdd = name === 'add'
         const list = this.groupList(at)
-        const count = tape.kind(list) === ARRAY ? tape.childCount(list) : 1
-        const first = tape.string(tape.kind(list) === ARRAY ? (count ? list + 1 : NONE) : list)
-        const row = this.row(
-          isAdd ? 'Add' : 'Remove',
-          count === 1 && first !== null ? first : `${count} groups`,
-          rowBits(0, isAdd ? ADD_LINK : REMOVE_LINK),
-          at
-        )
+        const row = this.row(at, rowBits(0, isAdd ? ADD_LINK : REMOVE_LINK))
         const style = isAdd ? ADDS : REMOVES
         if (tape.kind(list) !== ARRAY) this.mentionGroup(node, row, list, style)
         else
           for (let item = list + 1; item < tape.after(list); item = tape.after(item))
             this.mentionGroup(node, row, item, style)
       } else if (name === 'trigger') {
-        const event = tape.kind(at) === STRING ? at : tape.named(at, 'event')
-        if (event !== NONE && tape.kind(event) === STRING) this.linkRow(node, 'Trigger', at, event)
-        else this.row('Trigger', '', 0, at)
-      } else if (name === 'filters') this.row('Only if', this.condition(at), 0, at)
-      else if (this.isStepList(at)) {
-        const count = tape.childCount(at)
-        const row = this.row(
-          this.labelOf(at),
-          `${count} ${count === 1 ? 'step' : 'steps'}`,
-          rowBits(0, STEPS_LINK),
-          at
-        )
+        const event = this.eventOf(at)
+        if (event !== NONE && tape.kind(event) === STRING) this.linkRow(node, block, at)
+        else this.row(at)
+      } else if (name !== 'filters' && this.isStepList(at)) {
+        const row = this.row(at, rowBits(0, STEPS_LINK))
         // Builds another card, so what this one has so far is kept.
-        // Nested lists borrow the unused tail of the same four columns.
+        // Nested lists borrow the unused tail of the same columns.
         const start = this.rowStart
         const rows = this.rows
         this.rowStart += rows
-        const steps = this.projectSteps(at, node)
+        const card = this.projectSteps(at, node)
         this.rowStart = start
         this.rows = rows
         const reference = this.addReference(node, row, NONE, CONTINUES, at)
-        this.references[reference * REFERENCE + WIRE] = steps
-      } else if (name !== 'weight') this.row(this.labelOf(at), this.summary(at), 0, at)
+        this.references[reference * REFERENCE + WIRE] = card
+      } else if (name !== 'weight') this.row(at)
     }
   }
 
@@ -614,16 +588,10 @@ export class FlowDocument {
     this.owners.set(node, owner)
     this.release(node)
     this.begin()
-    this.row(this.labelOf(list), '', rowBits(STEPS_IN, 0), list)
-    let index = 1
+    this.row(list, rowBits(STEPS_IN, 0))
+    let step = 0
     for (let at = list + 1; at < tape.after(list); at = tape.after(at)) {
-      const weight = tape.named(at, 'weight')
-      this.row(
-        `${index++}`,
-        weight === NONE ? '' : `weight ${tape.source(weight)}`,
-        rowBits(0, RESPOND, index > 2 ? DIVIDED : 0),
-        at
-      )
+      this.row(at, rowBits(0, RESPOND, (step ? DIVIDED : 0) | (++step << STEP_SHIFT)))
       this.projectResponses(node, at)
     }
     this.end(node)
@@ -637,12 +605,13 @@ export class FlowDocument {
     return this.owners.get(node) ?? NONE
   }
 
-  /** `sequence`, `randomize`, `first_valid` and whatever else is a list of objects. */
+  /** Any list of objects. An empty list is recognized by its name, so that it can get steps. */
   private isStepList(entry: number): boolean {
     const { tape } = this
-    return (
-      tape.kind(entry) === ARRAY && tape.after(entry) > entry + 1 && tape.kind(entry + 1) === OBJECT
-    )
+    if (tape.kind(entry) !== ARRAY) return false
+    return tape.after(entry) > entry + 1
+      ? tape.kind(entry + 1) === OBJECT
+      : STEP_LISTS.has(tape.keyText(entry))
   }
 
   /** The names in `{ "component_groups": [...] }`, or in the short form without the object. */
@@ -654,15 +623,106 @@ export class FlowDocument {
   private mentionGroup(node: number, row: number, entry: number, style: ReferenceStyle): void {
     const name = this.tape.string(entry)
     if (name !== null)
-      this.mention(node, row, this.graph.strings.id(name) * 2 + GROUPS, style, entry)
+      this.mention(node, row, this.tape.strings.id(name) * 2 + GROUPS, style, entry)
+  }
+
+  // What rows say. While the text is broken, that is what they said before.
+
+  label(row: number): string {
+    const { graph, tape, names } = this
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    if (kind === MENTIONED) return this.mentionOf(node)[0]
+    const own = graph.tag[node]!
+    const entry = this.entryOfRow(row)
+    if (!graph.indexOfRow(row)) {
+      const key = tape.keyText(own)
+      return kind === COMPONENT
+        ? names.component(key)
+        : kind === EVENT || kind === GROUP
+          ? key
+          : readableName(key)
+    }
+    if (kind === COMPONENT) {
+      if (graph.rowTag[row]! < 0) return `${-graph.rowTag[row]!} more`
+      const owner = this.propertyOf(own, entry)
+      // What is about the component as a whole has a name of its own.
+      const isWhole = owner === own && tape.kind(entry) !== STRING
+      return isWhole ? 'Triggers' : names.property(tape.keyText(owner))
+    }
+    if (graph.pinType(rightPin(row)) === RESPOND) return `${graph.row[row * 2 + 1]! >>> STEP_SHIFT}`
+    const key = tape.keyText(entry)
+    return key === 'filters' ? 'Only if' : readableName(key)
+  }
+
+  detail(row: number): string {
+    const { graph, tape } = this
+    const node = graph.nodeOfRow(row)
+    const kind = kindOf(graph.look[node * 2]!)
+    if (kind === MENTIONED) {
+      const [text, target] = this.mentionOf(node)
+      return target ? `on ${target}` : isBuiltIn(text) ? 'built in' : 'missing'
+    }
+    const entry = this.entryOfRow(row)
+    if (!graph.indexOfRow(row))
+      return kind === COMPONENT && tape.kind(entry) !== OBJECT ? this.summary(entry) : ''
+    const type = graph.pinType(rightPin(row))
+    if (type === EVENT_LINK) {
+      const name = tape.string(this.eventOf(entry), true) ?? ''
+      const target = this.targetOf(graph.tag[node]!, entry)
+      const condition = target === null ? this.condition(tape.named(entry, 'filters')) : ''
+      return target !== null ? `${name} · ${target}` : condition ? `if ${condition}` : name
+    }
+    if (type === ADD_LINK || type === REMOVE_LINK) {
+      const list = this.groupList(entry)
+      const isList = tape.kind(list) === ARRAY
+      const count = isList ? tape.childCount(list) : 1
+      const only = count === 1 ? tape.string(isList ? list + 1 : list, true) : null
+      return only ?? `${count} groups`
+    }
+    if (type === STEPS_LINK) return countOf(tape.childCount(entry), 'step')
+    if (type === RESPOND) {
+      const weight = tape.named(entry, 'weight')
+      return weight === NONE ? '' : `weight ${tape.source(weight, true)}`
+    }
+    if (kind === COMPONENT) return (graph.rowTag[row]! >= 0 && this.summary(entry)) || '…'
+    const key = tape.keyText(entry)
+    if (key === 'trigger') return ''
+    return key === 'filters' ? this.condition(entry) : this.responseSummary(entry)
+  }
+
+  /** A few words about what an event does. */
+  private responseSummary(entry: number): string {
+    const { tape } = this
+    const first = entry + 1
+    if (tape.kind(entry) !== OBJECT || first >= tape.after(entry)) return this.summary(entry)
+    // The event of a home block has no wire, so its name is only shown here.
+    if (tape.keyText(first) === 'event') return this.summary(first)
+    if (tape.kind(first) !== ARRAY) return this.summary(entry)
+    // For example the commands of `queue_command`.
+    return this.summary(tape.childCount(first) === 1 ? first + 1 : first)
+  }
+
+  /** The name that a card stands for, and the other entity that has it, if somebody says so. */
+  private mentionOf(node: number): [name: string, target?: string] {
+    return this.namesOf(this.nameOf[node]!)
+  }
+
+  private namesOf(name: number): [name: string, target?: string] {
+    return this.tape.strings.text(name >> 1).split('\n') as [string, string?]
+  }
+
+  /** Whether a card stands for an event of another entity. */
+  isElsewhere(node: number): boolean {
+    return kindOf(this.graph.look[node * 2]!) === MENTIONED && !!this.mentionOf(node)[1]
   }
 
   /** A few words about a value. */
   private summary(entry: number): string {
     const { tape } = this
     const kind = tape.kind(entry)
-    if (kind === STRING) return tape.string(entry)!
-    if (kind === LITERAL) return tape.source(entry)
+    if (kind === STRING) return tape.string(entry, true)!
+    if (kind === LITERAL) return tape.source(entry, true)
     if (kind === ARRAY)
       return tape.after(entry) === entry + 1 ? '' : countOf(tape.childCount(entry), 'item')
     const value = tape.named(entry, 'value')
@@ -682,10 +742,10 @@ export class FlowDocument {
       const count = tape.childCount(entry)
       return count === 1 ? this.condition(entry + 1) : count ? `all of ${count}` : ''
     }
-    const test = tape.string(tape.named(entry, 'test'))
+    const test = tape.string(tape.named(entry, 'test'), true)
     if (test !== null) {
       const value = tape.named(entry, 'value')
-      const operator = tape.string(tape.named(entry, 'operator')) ?? '='
+      const operator = tape.string(tape.named(entry, 'operator'), true) ?? '='
       return value === NONE || tape.kind(value) <= ARRAY
         ? test
         : `${test} ${operator === '==' || operator === 'equals' ? '=' : operator} ${this.summary(value)}`
@@ -703,7 +763,7 @@ export class FlowDocument {
   /** The card of an entry. It stays when the entry is renamed or moves. */
   private card(entry: number, kind: number, flags: number, parent = NONE): number {
     const { tape, graph } = this
-    let node = tape.node(entry)
+    let node = this.cards.of(entry)
     if (node !== NONE && kindOf(graph.look[node * 2]!) === kind) {
       this.seen[node] = this.round
       if (kind !== COMPONENT) this.pointers.set(node, tape.pointer(entry))
@@ -714,7 +774,7 @@ export class FlowDocument {
     if (node >= this.seen.length) this.seen = grown(this.seen, node + 1, 0)
     this.seen[node] = this.round
     graph.tag[node] = entry
-    tape.setNode(entry, node)
+    this.cards.set(entry, node)
     if (kind !== COMPONENT) {
       const pointer = tape.pointer(entry)
       this.pointers.set(node, pointer)
@@ -730,6 +790,7 @@ export class FlowDocument {
     const pointer = this.pointers.get(node)
     if (pointer !== undefined) {
       this.remembered.set(pointer, [graph.box[node * 4]!, graph.box[node * 4 + 1]!])
+      this.replaced.add(pointer)
       this.pointers.delete(node)
     }
     this.owners.delete(node)
@@ -750,41 +811,12 @@ export class FlowDocument {
     this.rows = 0
   }
 
-  /** The number of the readable name of a key. The same few keys come up all the time. */
-  private labelOf(entry: number): number {
-    const key = this.tape.key(entry)
-    if (key >= this.labels.length) this.labels = grown(this.labels, key + 1, 0)
-    const { strings } = this.graph
-    return (this.labels[key] ||= strings.id(readableName(strings.text(key))))
-  }
-
-  private componentLabel(entry: number): number {
-    const key = this.tape.key(entry)
-    if (key >= this.componentLabels.length)
-      this.componentLabels = grown(this.componentLabels, key + 1, 0)
-    const { strings } = this.graph
-    return (this.componentLabels[key] ||= strings.id(this.names.component(strings.text(key))))
-  }
-
-  private propertyLabel(entry: number): number {
-    const key = this.tape.key(entry)
-    if (key >= this.propertyLabels.length)
-      this.propertyLabels = grown(this.propertyLabels, key + 1, 0)
-    const { strings } = this.graph
-    return (this.propertyLabels[key] ||= strings.id(this.names.property(strings.text(key))))
-  }
-
-  private row(label: string | number, detail: string, bits: number, entry: number): number {
-    const { strings } = this.graph
+  private row(entry: number, bits = 0): number {
     const at = this.rowStart + this.rows++
-    if (at === this.rowLabels.length)
-      for (const name of ['rowLabels', 'rowDetails', 'rowKinds', 'rowEntries'] as const) {
-        const column = new Int32Array(at * 2)
-        column.set(this[name])
-        this[name] = column
-      }
-    this.rowLabels[at] = typeof label === 'string' ? strings.id(label) : label
-    this.rowDetails[at] = strings.id(detail)
+    if (at === this.rowKinds.length) {
+      this.rowKinds = grown(this.rowKinds, at + 1)
+      this.rowEntries = grown(this.rowEntries, at + 1)
+    }
     this.rowKinds[at] = bits
     this.rowEntries[at] = entry
     return at - this.rowStart
@@ -798,14 +830,11 @@ export class FlowDocument {
     const own = graph.tag[node]!
     for (let at = 0; at < rows; at++) {
       const source = this.rowStart + at
-      graph.setRow(
-        first + at,
-        this.rowLabels[source]!,
-        this.rowDetails[source]!,
-        this.rowKinds[source]!
-      )
+      graph.setRow(first + at, this.rowKinds[source]!)
       graph.rowTag[first + at] = this.rowEntries[source]! - own
     }
+    // The same rows can say something else now.
+    graph.rewrite(node)
     if (!graph.hasFlag(node, FRAME)) {
       const before = graph.box[node * 4 + 3]!
       graph.sizeNode(node, CARD_WIDTH, heightOf(rows))
@@ -822,11 +851,11 @@ export class FlowDocument {
     }
   }
 
-  /** The entry that a row shows. */
+  /** The entry that a row shows. That for properties without a row has the whole component. */
   entryOfRow(row: number): number {
     const { graph } = this
-    const node = graph.nodeOfRow(row)
-    return graph.tag[node] === NONE ? NONE : graph.tag[node]! + graph.rowTag[row]!
+    const own = graph.tag[graph.nodeOfRow(row)]!
+    return own === NONE ? NONE : own + Math.max(0, graph.rowTag[row]!)
   }
 
   entryOf(node: number): number {
@@ -996,18 +1025,11 @@ export class FlowDocument {
   /** Shows a name that nothing in this file has, and wires all that mention it. */
   private mentionCard(name: number, near: number): void {
     const { graph } = this
-    const [text, target] = graph.strings.text(name >> 1).split('\n') as [string, string | undefined]
-    const node = graph.addNode(MENTIONED, target ? EXTERNAL : EXTERNAL | WARNING)
+    const [text, target] = this.namesOf(name)
+    const node = graph.addNode(MENTIONED, target || isBuiltIn(text) ? EXTERNAL : EXTERNAL | WARNING)
     graph.setRowCount(node, 1)
     const isEvent = (name & 1) === EVENTS
-    const detail = target ? `on ${target}` : text.startsWith('minecraft:') ? 'built in' : 'missing'
-    if (detail === 'built in') graph.setFlag(node, WARNING, false)
-    graph.setRow(
-      graph.firstRow[node]!,
-      graph.strings.id(text),
-      graph.strings.id(detail),
-      rowBits(isEvent ? EVENT_IN : GROUP_IN, 0)
-    )
+    graph.setRow(graph.firstRow[node]!, rowBits(isEvent ? EVENT_IN : GROUP_IN, 0))
     graph.sizeNode(node, CARD_WIDTH, heightOf(1))
     this.mentioned.push(node)
     this.owners.set(node, near)
@@ -1017,7 +1039,7 @@ export class FlowDocument {
 
   /** The card of an event or a component group. */
   cardOf(name: string, isGroup: boolean): number {
-    const id = this.graph.strings.find(name)
+    const id = this.tape.strings.find(name)
     const at = id * 2 + (isGroup ? GROUPS : EVENTS)
     return id < 0 || at >= this.target.length ? NONE : this.target[at]!
   }
@@ -1051,12 +1073,19 @@ export class FlowDocument {
       if (graph.hasFlag(list[at]!, FRAME)) this.stackAnew(list[at]!)
     this.unstacked.clear()
     if (this.unplaced.length) this.place()
+    this.replaced.clear()
     this.room.settle()
+  }
+
+  /** Puts a card somewhere, with everything in it. */
+  private move(node: number, x: number, y: number): void {
+    this.graph.moveNode(node, x, y)
+    if (this.graph.hasFlag(node, FRAME)) this.stack(node)
   }
 
   /** Puts the components of a frame below each other, in the order of the file. */
   stack(frame: number): void {
-    const { graph, tape } = this
+    const { graph, tape, cards } = this
     const { box } = graph
     const container = graph.tag[frame]!
     const isCollapsed = graph.hasFlag(frame, COLLAPSED)
@@ -1066,14 +1095,14 @@ export class FlowDocument {
     const end = tape.kind(container) === OBJECT ? tape.after(container) : 0
     let total = 0
     for (let at = container + 1; at < end; at = tape.after(at))
-      if (tape.node(at) !== NONE) total += box[tape.node(at) * 4 + 3]! + STACK_GAP
+      if (cards.of(at) !== NONE) total += box[cards.of(at) * 4 + 3]! + STACK_GAP
     // Higher than wide, because wires leave on the right and cross the columns there.
     const columns = Math.max(1, Math.round(Math.sqrt(total / COLUMN_HEIGHT)))
     let column = 0
     let y = start
     let bottom = start
     for (let at = container + 1; at < end; at = tape.after(at)) {
-      const node = tape.node(at)
+      const node = cards.of(at)
       if (node === NONE) continue
       const height = box[node * 4 + 3]! + STACK_GAP
       if (column < columns - 1 && y > start && y - start + height / 2 > total / columns) {
@@ -1154,7 +1183,7 @@ export class FlowDocument {
   /** Names a card that stands for a name, because nothing in the file has a JSON pointer for it. */
   private mentionKey(node: number): string {
     const name = this.nameOf[node]!
-    const text = this.graph.strings.text(name >> 1).replace('\n', ' on ')
+    const text = this.tape.strings.text(name >> 1).replace('\n', ' on ')
     return `${(name & 1) === EVENTS ? 'event' : 'group'} ${text}`
   }
 
@@ -1168,8 +1197,9 @@ export class FlowDocument {
   /** Gives every new card a place: the one it had, the one that was asked for, or a free one. */
   private place(): void {
     const { graph, unplaced } = this
+    let { nextPlace } = this
     const total = this.pointers.size + this.mentioned.length
-    if (!this.remembered.size && unplaced.length === total) {
+    if (!nextPlace && !this.remembered.size && unplaced.length === total) {
       unplaced.length = 0
       this.arrange()
       return
@@ -1177,15 +1207,13 @@ export class FlowDocument {
     const rest: number[] = []
     for (const node of unplaced) {
       if (!graph.isLive(node)) continue
-      const place = this.remembered.get(this.pointers.get(node) ?? this.mentionKey(node))
-      if (place) {
-        graph.moveNode(node, place[0], place[1])
-        if (graph.hasFlag(node, FRAME)) this.stack(node)
-      } else rest.push(node)
+      const key = this.pointers.get(node) ?? this.mentionKey(node)
+      const place = (!nextPlace || this.replaced.has(key)) && this.remembered.get(key)
+      if (place) this.move(node, place[0], place[1])
+      else rest.push(node)
     }
     unplaced.length = 0
-    const { nextPlace } = this
-    if (rest.length === total) {
+    if (!nextPlace && rest.length === total) {
       this.arrange()
       return
     }
@@ -1204,16 +1232,21 @@ export class FlowDocument {
       const owner = this.ownerOf(node)
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
-        this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
-      } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
-      else {
+        const x = graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP
+        this.putNear(node, x, graph.box[at + 1]!, STEPS_REACH)
+      } else if (nextPlace) {
+        // Somebody chose this place, so the card can cover others. The next card goes below it.
+        const { x, y } = nextPlace
+        this.move(node, onGrid(x), onGrid(y))
+        nextPlace = { x, y: y + box[node * 4 + 3]! + CARD_GAP }
+      } else {
         // A unique lowest card of this kind wins startOf and leaves no obstacles below.
         if (
           last !== NONE &&
           last !== node &&
           kindOf(graph.look[last * 2]!) === kindOf(graph.look[node * 2]!)
         )
-          this.putNear(node, box[last * 4]!, lowest, true)
+          this.move(node, onGrid(box[last * 4]!), onGrid(lowest))
         else this.putNear(node, ...this.startOf(node))
       }
       const bottom = box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP
@@ -1243,14 +1276,15 @@ export class FlowDocument {
     return [x, y]
   }
 
-  /** Moves a card down until it covers nothing. */
-  private putNear(node: number, x: number, y: number, isFree = false): void {
+  /** Moves a card down until it covers nothing, or not at all if that is out of reach. */
+  private putNear(node: number, x: number, top: number, reach = Infinity): void {
     const { graph } = this
     const { box, order } = graph
     const width = box[node * 4 + 2]!
     const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
-    x = Math.round(x / 20) * 20
-    while (!isFree) {
+    x = onGrid(x)
+    let y = top
+    for (let isFree = false; !isFree && y - top <= reach;) {
       isFree = true
       for (let at = 0; at < graph.nodeCount; at++) {
         const other = order[at]! * 4
@@ -1262,8 +1296,7 @@ export class FlowDocument {
         isFree = false
       }
     }
-    graph.moveNode(node, x, Math.round(y / 20) * 20)
-    if (graph.hasFlag(node, FRAME)) this.stack(node)
+    this.move(node, x, onGrid(y - top <= reach ? y : top))
   }
 
   /**
@@ -1301,14 +1334,12 @@ export class FlowDocument {
     let right = 0
     let y = 0
     if (defaults !== NONE) {
-      graph.moveNode(defaults, 0, 0)
-      this.stack(defaults)
+      this.move(defaults, 0, 0)
       left = right = box[defaults * 4 + 2]! + COLUMN_GAP
     }
     /** Puts a card with all its steps, and returns how far down they go. */
     const put = (node: number, x: number, top: number): number => {
-      graph.moveNode(node, x, top)
-      if (graph.hasFlag(node, FRAME)) this.stack(node)
+      this.move(node, x, top)
       right = Math.max(right, x + box[node * 4 + 2]!)
       let bottom = top + box[node * 4 + 3]!
       let next = top
@@ -1363,38 +1394,6 @@ export class FlowDocument {
     fill([...steps.values()].flat(), COLUMN_GAP)
   }
 
-  /** Moves cards down that cover others, for places from when cards were smaller. */
-  separate(): void {
-    const { graph } = this
-    const { box } = graph
-    const cards = Array.from(graph.order.subarray(0, graph.nodeCount)).filter(
-      node => graph.parent[node] === NONE
-    )
-    cards.sort((a, b) => box[a * 4 + 1]! - box[b * 4 + 1]! || box[a * 4]! - box[b * 4]!)
-    const placed: number[] = []
-    for (const node of cards) {
-      const x = box[node * 4]!
-      let y = box[node * 4 + 1]!
-      for (let isFree = false; !isFree;) {
-        isFree = true
-        for (const other of placed) {
-          const at = other * 4
-          const isApart =
-            x >= box[at]! + box[at + 2]! ||
-            x + box[node * 4 + 2]! <= box[at]! ||
-            y >= box[at + 1]! + box[at + 3]! ||
-            y + box[node * 4 + 3]! <= box[at + 1]!
-          if (isApart) continue
-          y = box[at + 1]! + box[at + 3]! + CARD_GAP
-          isFree = false
-        }
-      }
-      graph.moveNode(node, x, y)
-      if (graph.hasFlag(node, FRAME)) this.stack(node)
-      placed.push(node)
-    }
-  }
-
   /** The cards that are selected. */
   selected(): number[] {
     const { graph } = this
@@ -1405,7 +1404,11 @@ export class FlowDocument {
   }
 }
 
+const onGrid = (value: number) => Math.round(value / 20) * 20
 const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+/** Whether the game has something with this name, so nobody has to define it. */
+const isBuiltIn = (name: string) => name.startsWith('minecraft:')
 
 /** What an event definition consists of, next to what it is for. */
 const isPartOfTrigger = (key: string) => key === 'event' || key === 'target'

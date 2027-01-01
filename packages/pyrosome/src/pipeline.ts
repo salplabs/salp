@@ -1,3 +1,15 @@
+/** Keeps what `create` made for a device and a variant, and returns it the next time. */
+export function kept<T, V>() {
+  const devices = new WeakMap<GPUDevice, Map<V, T>>()
+  return (device: GPUDevice, variant: V, create: () => T) => {
+    let made = devices.get(device)
+    if (!made) devices.set(device, (made = new Map()))
+    let value = made.get(variant)
+    if (!value) made.set(variant, (value = create()))
+    return value
+  }
+}
+
 // All passes use the same depth format and premultiplied surface. Only
 // billboards supply a different blend equation (straight alpha or additive).
 const over: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }

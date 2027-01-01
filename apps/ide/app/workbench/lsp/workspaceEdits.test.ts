@@ -1,8 +1,8 @@
-import { EditorDocument, Text } from '@salpland/pegea/document'
+import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, describe, expect, it } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
-import { summaryOf } from './workspaceEdits'
+import { summaryOf, textHash } from './workspaceEdits'
 
 afterEach(closeEditors)
 
@@ -61,6 +61,114 @@ describe('text', () => {
     expect(project.openDocument).not.toHaveBeenCalled()
   })
 
+  it('knows closed files by the same number as the server', () => {
+    expect(textHash('')).toBe(0x811c9dc5)
+    for (const lineEnd of ['\n', '\r\n', '\r'])
+      expect(textHash(`a${lineEnd}é🙂`), JSON.stringify(lineEnd)).toBe(0xeffde8a2)
+    // It moves what comes after it.
+    expect(textHash('\ufeffa')).not.toBe(textHash('a'))
+  })
+
+  it.each([
+    ['the server answers', 'tile.keep.name=Demo', 'tile.keep.name=Demo'],
+    ['the user confirms', 'tile.demo.name=Demo', 'tile.keep.name=Demo']
+  ])('refuses the whole rename if a closed target changes before %s', async (_, then, now) => {
+    const key = 'tile.demo.name'
+    const { client, server, files, textOf, project } = await openProject({ a: key }, { b: then })
+    const pending = client.edits.request('textDocument/rename', {
+      textDocument: { uri: uriOf('a') },
+      position: { line: 0, character: 2 },
+      newName: 'tile.new.name'
+    })
+    const edits = [replace(0, key.length, 'tile.new.name')]
+    server.answer('textDocument/rename', {
+      changes: { [uriOf('a')]: edits, [uriOf('b')]: edits },
+      sources: { [uriOf('b')]: textHash(key + '=Demo') }
+    })
+    const { result, texts } = await pending
+    files.b = now
+    expect(await client.edits.apply(result!, texts)).toBe(false)
+    expect(textOf('a')).toBe(key)
+    expect(project.openDocument).not.toHaveBeenCalled()
+  })
+
+  it('refuses the whole rename if one of the names changed while confirming', async () => {
+    const key = 'tile.demo.name'
+    const { apply, client, documents, textOf } = await openProject({ a: key, b: key })
+    const texts = client.edits.texts()
+    documents.get('b')!.edit({ changes: [{ from: 6, to: 6, insert: Text.of('X') }] })
+    const edits = [replace(0, key.length, 'tile.new.name')]
+    expect(await apply({ changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } }, texts)).toBe(
+      false
+    )
+    expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
+  })
+
+  it.each([true, false])(
+    'keeps new typing in a file opened after the request (held: %s)',
+    async held => {
+      const key = 'tile.demo.name'
+      const { apply, client, documents, textOf } = await openProject({ a: key }, { b: key })
+      const texts = client.edits.texts()
+      const opened = new EditorDocument(key)
+      documents.set('b', opened)
+      if (held) client.hold(uriOf('b'), 'lang', opened)
+      opened.edit({ changes: [{ from: 6, to: 6, insert: Text.of('X') }] })
+      const edits = [replace(0, key.length, 'tile.new.name')]
+      expect(await apply({ changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } }, texts)).toBe(
+        false
+      )
+      expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
+    }
+  )
+
+  it.each(['edited', 'replaced'])('refuses a retained document that was %s', async change => {
+    const { client, documents, apply, textOf } = await openProject({ a: 'one', b: 'two' })
+    client.dropFile(uriOf('b'))
+    const texts = client.edits.texts()
+    if (change === 'edited')
+      documents.get('b')!.edit({ changes: [{ from: 3, to: 3, insert: Text.of('!') }] })
+    else documents.set('b', new EditorDocument('two'))
+    const changes = { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
+    expect(await apply({ changes }, texts)).toBe(false)
+    expect(textOf('a')).toBe('one')
+  })
+
+  it.each([
+    ['the same text', 'two', true],
+    ['other lines', 'x\rtwo', false]
+  ])('edits a retained document if the server read %s', async (_, read, fits) => {
+    const { client, server, textOf } = await openProject({ a: 'one', b: 'two' })
+    client.dropFile(uriOf('b'))
+    const pending = client.edits.request('textDocument/rename', {
+      textDocument: { uri: uriOf('a') },
+      position: { line: 0, character: 0 },
+      newName: '2'
+    })
+    server.answer('textDocument/rename', {
+      changes: { [uriOf('b')]: [replace(0, 3, '2')] },
+      sources: { [uriOf('b')]: textHash(read) }
+    })
+    const { result, texts } = await pending
+    expect(await client.edits.apply(result!, texts)).toBe(fits)
+    expect(textOf('b')).toBe(fits ? '2' : 'two')
+  })
+
+  it('refuses a different document returned while opening a closed file', async () => {
+    const { apply, documents, project, textOf } = await openProject({ a: 'one' }, { b: 'two' })
+    project.openDocument.mockImplementationOnce(async path => {
+      const current = new EditorDocument('tXwo')
+      documents.set(path, current)
+      return current
+    })
+    expect(
+      await apply({
+        changes: { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
+      })
+    ).toBe(false)
+    expect([textOf('a'), textOf('b')]).toEqual(['one', 'tXwo'])
+  })
+
   it('moves an edit along with what the user typed since the question', async () => {
     const { apply, textOf, client, documents } = await openProject({ a: 'one two' })
     const texts = client.edits.texts()
@@ -111,6 +219,23 @@ describe('files', () => {
     expect(client.follows(uriOf('old'))).toBe(false)
   })
 
+  it.each([true, false])('edits the same file after a rename step (same owner: %s)', async same => {
+    const { apply, client, documents, project, textOf } = await openProject({ old: 'one' })
+    project.renameFile.mockImplementation(async () => {
+      const moved = same ? documents.get('old')! : new EditorDocument('two')
+      documents.delete('old')
+      documents.set('new', moved)
+      client.hold(uriOf('new'), 'json', moved)
+      return true
+    })
+    const documentChanges: lsp.WorkspaceEdit['documentChanges'] = [
+      { kind: 'rename', oldUri: uriOf('old'), newUri: uriOf('new') },
+      inFile('new', [replace(0, 3, '1')])
+    ]
+    expect(await apply({ documentChanges })).toBe(same)
+    expect(textOf('new')).toBe(same ? '1' : 'two')
+  })
+
   it('puts text where it belongs if the user types while a file moves', async () => {
     const { apply, project, textOf, documents } = await openProject({ a: 'one two' })
     project.renameFile.mockImplementation((async () => {
@@ -137,15 +262,18 @@ describe('files', () => {
   })
 })
 
-it('updates the files that name one before it moves', async () => {
-  const { client, server, textOf } = await openProject({ a: '"old"' })
+it('finds what names a file before it moves, and changes that after', async () => {
+  const { client, server, textOf, documents } = await openProject({ a: '"old"' })
   const update = client.edits.updateFileReferences(uriOf('old'), uriOf('new'))
   expect(server.last('workspace/willRenameFiles')).toEqual({
     files: [{ oldUri: uriOf('old'), newUri: uriOf('new') }]
   })
   server.answer('workspace/willRenameFiles', { changes: { [uriOf('a')]: [replace(1, 4, 'new')] } })
-  await update
-  expect(textOf('a')).toBe('"new"')
+  const apply = await update
+  expect(textOf('a')).toBe('"old"')
+  documents.get('a')!.edit({ changes: [{ from: 0, to: 0, insert: Text.of(' ') }] })
+  expect(await apply()).toBe(true)
+  expect(textOf('a')).toBe(' "new"')
   const failing = client.edits.updateFileReferences(uriOf('old'), uriOf('new'))
   server.answer('workspace/willRenameFiles', { changes: { [uriOf('x')]: [replace(0, 0, 'n')] } })
   await expect(failing).rejects.toThrow('could not be edited')

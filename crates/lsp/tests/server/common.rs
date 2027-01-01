@@ -204,10 +204,11 @@ pub fn seeded_demo_workspace() -> WorkspaceSnapshot {
 
 /// The JSON editor model at `pointer`, through the typed query API.
 pub fn json_editor_model(server: &Dispatcher, uri: &str, pointer: &str, recursive: bool) -> Value {
-    server
-        .analysis()
-        .json_editor_model(uri, pointer, recursive)
-        .unwrap_or(Value::Null)
+    let answer =
+        server
+            .analysis()
+            .json_editor_models(uri, &[pointer.into()], recursive, false, None);
+    serde_json::to_value(&answer.models[0]).unwrap()
 }
 
 /// Completion items from either response shape (array or `CompletionList`).
@@ -232,7 +233,7 @@ pub fn native_server(root: &std::path::Path) -> Dispatcher {
             &salp_fs::NativeFs::new(root),
             &salp_analysis::file_uri(root),
             salp_analysis::CapturePolicy::packs(camino::Utf8Path::new("config.json"), true),
-            |_, _| {},
+            &|_, _| {},
         ))
         .unwrap();
     Dispatcher::with_workspace(snapshot).unwrap()

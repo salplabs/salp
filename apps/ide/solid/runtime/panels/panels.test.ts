@@ -1,5 +1,6 @@
 import { splitPublication } from '~/workbench/agent/agentState'
 import { whenSettled } from '~/runtime/settled'
+import { createLatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
@@ -11,8 +12,8 @@ import type {
   GitPublishPlan,
   GitStatus,
   ProjectFileSystem
-} from '@salpland/ide-runtime/protocol'
-import { captureOwnedOperation } from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-runtime/protocol'
+import { captureOwnedOperation } from '@salplabs/ide-core/workspace'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
 import type { AgentController } from '~/workbench/agent/useAgentSidebar'
 import { createSearch } from './search'
@@ -21,8 +22,9 @@ import { followChanges } from '../../testState'
 import { createAgentThreads } from './agentThreads'
 import { bundledExtensions } from '../../../app/extensions/bundled'
 import { createExtensions } from './extensions'
+import { createPanels } from './index'
 import { createWorlds } from './worlds'
-import { createUiExtensionHost } from '@salpland/ide-extension-api'
+import { createUiExtensionHost } from '@salplabs/ide-extension-api'
 
 it('lists built-in UI extensions in Extensions and controls their existing lifetime', async () => {
   const test = fixture()
@@ -56,6 +58,7 @@ it('lists built-in UI extensions in Extensions and controls their existing lifet
 const runtime = vi.hoisted(() => ({
   list: vi.fn(),
   listNative: vi.fn(),
+  worldIcon: vi.fn(async (_project: string, _path: string) => null),
   plan: vi.fn(),
   execute: vi.fn(),
   deleteWorld: vi.fn(),
@@ -67,17 +70,17 @@ const runtime = vi.hoisted(() => ({
     deleteWorld: vi.fn(async () => ({ worlds: [], sources: [] }))
   }
 }))
-vi.mock('@salpland/ide-runtime/browser', () => ({
+vi.mock('@salplabs/ide-runtime/browser', () => ({
   listConfiguredWorlds: runtime.list,
   openMinecraftWorld: runtime.launch
 }))
-vi.mock('@salpland/ide-runtime/desktop', () => ({
-  listNativeMinecraftWorlds: runtime.listNative,
+vi.mock('@salplabs/ide-runtime/desktop', () => ({
+  listNativeWorlds: runtime.listNative,
   planNativeWorldSync: runtime.plan,
   executeNativeWorldSync: runtime.execute,
   deleteConfiguredWorld: runtime.deleteWorld,
   deleteInstalledWorld: runtime.deleteWorld,
-  loadNativeWorldIcon: async () => null,
+  loadNativeWorldIcon: runtime.worldIcon,
   nativeBdsServer: runtime.bds
 }))
 vi.mock('~/composables/useIdePrefs', () => ({
@@ -266,6 +269,22 @@ function fixture() {
 }
 
 describe('sidebar panels', () => {
+  it('loads the agent again when it shows again after a failure', async () => {
+    const test = fixture()
+    const load = vi.fn(async (): Promise<() => AgentController> => {
+      throw new Error('offline')
+    })
+    const [visible, setVisible] = createSignal<string[]>(['agent'])
+    const { model } = test.setup(() =>
+      createPanels({ ...test.options, agent: createLatePart(load), visible })
+    )
+    await vi.waitFor(() => expect(model.agent.error()).toBe('offline'))
+    setVisible([])
+    await whenSettled()
+    expect(load).toHaveBeenCalledTimes(1)
+    setVisible(['agent'])
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+  })
   it('copies the full current line for a bounded search preview and retires pending copies', async () => {
     const test = fixture(),
       writeText = vi.fn(async () => {})
@@ -1058,6 +1077,11 @@ describe('sidebar panels', () => {
         confirmLabel: 'Overwrite',
         description: expect.stringContaining(`${plan.source} → ${plan.destination}.`)
       })
+      if (!push)
+        expect(runtime.plan).toHaveBeenCalledWith(
+          '/project',
+          expect.objectContaining({ installedPath: installed.path })
+        )
       expect(runtime.execute).not.toHaveBeenCalled()
       expect(model.busy()).toBe(false)
       await model.settle(model.confirmation()!.id, true)
@@ -1067,6 +1091,36 @@ describe('sidebar panels', () => {
     }
   )
 
+  it('shows project worlds first, with all installed worlds available for search and pull', async () => {
+    const test = fixture()
+    test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))
+    await whenSettled()
+    runtime.list.mockResolvedValue([])
+    runtime.listNative.mockResolvedValue({
+      projectWorlds: [],
+      minecraftRoots: ['/minecraft'],
+      minecraftWorlds: [
+        { name: 'A', path: '/minecraft/A', belongsToProject: false },
+        { name: 'Z', path: '/preview/Z', belongsToProject: true, edition: 'preview' }
+      ]
+    })
+    const { model } = test.setup(() => createWorlds({ ...test.options, active: () => true }))
+    await vi.waitFor(() => expect(model.listed()).toBe(true))
+    expect(runtime.listNative).toHaveBeenCalledWith('/project')
+    const names = () => model.rows().minecraft.map(row => row.title)
+    expect(names()).toEqual(['Z'])
+    expect(runtime.worldIcon).not.toHaveBeenCalledWith('/project', '/minecraft/A')
+    model.toggleAll()
+    await whenSettled()
+    expect(names()).toEqual(['Z', 'A'])
+    await vi.waitFor(() =>
+      expect(runtime.worldIcon).toHaveBeenCalledWith('/project', '/minecraft/A')
+    )
+    model.toggleAll()
+    model.setFilter('a')
+    await whenSettled()
+    expect(names()).toEqual(['A'])
+  })
   it('shows and opens installed worlds as Minecraft knows them', async () => {
     const test = fixture()
     test.workspace.select(previous => ({ ...previous, kind: 'tauri', projectPath: '/project' }))

@@ -188,6 +188,20 @@ async function checkMaterial(backend: 'gpu' | 'gl') {
       )
       if (mask === 129) sample(42, 84, [0, 0, 255, 255])
     }
+    // Change the right column only. The left column in the source is
+    // deliberately wrong, so an accidental full upload cannot pass.
+    pixels.data.fill(0)
+    pixels.data.set([0, 0, 255, 255], 20)
+    pixels.data.set([0, 255, 0, 255], 28)
+    pass.upload(0, pixels, 1, { left: 1, top: 0, right: 2, bottom: 2 })
+    p[23] = 129
+    pass.draw(p)
+    ctx.clearRect(0, 0, 128, 128)
+    ctx.drawImage(canvas, 0, 0)
+    sample(42, 42, [255, 0, 0, 255])
+    sample(84, 42, [0, 0, 255, 255])
+    sample(42, 84, [0, 0, 255, 255])
+    sample(84, 84, [0, 255, 0, 255])
   } finally {
     pass.dispose()
   }

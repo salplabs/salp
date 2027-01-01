@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-use salp_project_config::MinecraftVersions;
+use salp_project_config::latest_stable;
 
 const SIGNATURES: &str = include_str!("../data/molang_signatures.txt");
 
@@ -40,15 +40,15 @@ impl ValueKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
-    pub name: String,
+    pub name: &'static str,
     pub kind: ValueKind,
-    pub source: Option<String>,
+    pub source: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
-    pub name: String,
-    pub documentation: String,
+    pub name: &'static str,
+    pub documentation: &'static str,
     pub parameters: Vec<Parameter>,
     pub minimum_arguments: usize,
     pub variadic: bool,
@@ -61,37 +61,31 @@ pub struct Signature {
 }
 
 static PARSED: OnceLock<Vec<Signature>> = OnceLock::new();
-static BY_NAME: OnceLock<HashMap<String, &'static Signature>> = OnceLock::new();
+static BY_NAME: OnceLock<HashMap<&'static str, &'static Signature>> = OnceLock::new();
 
 pub fn signatures() -> &'static [Signature] {
     PARSED.get_or_init(|| parse_catalog(SIGNATURES))
 }
 
-fn by_name() -> &'static HashMap<String, &'static Signature> {
+fn by_name() -> &'static HashMap<&'static str, &'static Signature> {
     BY_NAME.get_or_init(|| {
         signatures()
             .iter()
-            .map(|signature| (signature.name.clone(), signature))
+            .map(|signature| (signature.name, signature))
             .collect()
     })
 }
 
-pub fn math_signatures() -> impl Iterator<Item = &'static Signature> {
-    signatures()
-        .iter()
-        .filter(|signature| signature.name.starts_with("math."))
-}
-
 /// A concise, Molang-formatted title for hovers and signature help.
-pub fn signature_title(signature: &Signature) -> String {
+pub(crate) fn signature_title(signature: &Signature) -> String {
     let call = if signature.constant {
-        signature.name.clone()
+        signature.name.to_owned()
     } else {
         let parameters = signature
             .parameters
             .iter()
             .map(|parameter| match parameter.kind {
-                ValueKind::Any => parameter.name.clone(),
+                ValueKind::Any => parameter.name.to_owned(),
                 kind => format!("{}: {}", parameter.name, kind.name()),
             })
             .collect::<Vec<_>>();
@@ -106,7 +100,7 @@ pub fn signature_title(signature: &Signature) -> String {
 }
 
 /// Markdown displayed by the hover provider for a documented built-in.
-pub fn hover_documentation(signature: &Signature) -> String {
+pub(crate) fn hover_documentation(signature: &Signature) -> String {
     format!(
         "### `{}`\n\n{}",
         signature_title(signature),
@@ -117,11 +111,11 @@ pub fn hover_documentation(signature: &Signature) -> String {
 pub fn query_signature(name: &str, target: Option<&str>) -> Option<&'static Signature> {
     let full = name.strip_prefix("query.").unwrap_or(name);
     let name = format!("query.{full}");
-    let signature = by_name().get(&name).copied()?;
+    let signature = by_name().get(name.as_str()).copied()?;
     is_available(signature, target).then_some(signature)
 }
 
-pub fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signature> {
+pub(crate) fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signature> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
@@ -139,7 +133,7 @@ pub fn signature_for(name: &str, target: Option<&str>) -> Option<&'static Signat
 }
 
 /// The engine variables: those the game sets, so no file defines them.
-pub fn engine_variables() -> impl Iterator<Item = &'static Signature> {
+pub(crate) fn engine_variables() -> impl Iterator<Item = &'static Signature> {
     signatures()
         .iter()
         .filter(|signature| signature.name.starts_with("variable."))
@@ -147,7 +141,7 @@ pub fn engine_variables() -> impl Iterator<Item = &'static Signature> {
 
 /// The engine variable `label` names (`variable.particle_age` or
 /// `v.particle_age`, in any case), whatever its context.
-pub fn engine_variable_label(label: &str) -> Option<&'static Signature> {
+pub(crate) fn engine_variable_label(label: &str) -> Option<&'static Signature> {
     let (namespace, member) = label.split_once('.')?;
     if !namespace.eq_ignore_ascii_case("v") && !namespace.eq_ignore_ascii_case("variable") {
         return None;
@@ -156,9 +150,8 @@ pub fn engine_variable_label(label: &str) -> Option<&'static Signature> {
 }
 
 fn engine_variable_named(name: &str) -> Option<&'static Signature> {
-    by_name()
-        .get(&format!("variable.{}", name.to_ascii_lowercase()))
-        .copied()
+    let name = format!("variable.{}", name.to_ascii_lowercase());
+    by_name().get(name.as_str()).copied()
 }
 
 /// The engine variable `name`, the part after `variable.`, that the game
@@ -168,7 +161,10 @@ pub fn engine_variable(name: &str, context: &crate::MolangContext) -> Option<&'s
 }
 
 /// Whether the game sets the engine variable `signature` in `context`.
-pub fn engine_variable_allowed(signature: &Signature, context: &crate::MolangContext) -> bool {
+pub(crate) fn engine_variable_allowed(
+    signature: &Signature,
+    context: &crate::MolangContext,
+) -> bool {
     context
         .capabilities
         .as_ref()
@@ -187,7 +183,7 @@ pub fn query_allowed(name: &str, context: &crate::MolangContext) -> bool {
 
 /// Check an already-resolved query without another catalog lookup.
 pub(crate) fn signature_allowed(signature: &Signature, context: &crate::MolangContext) -> bool {
-    context.queries.allows(&signature.name)
+    context.queries.allows(signature.name)
         && context
             .capabilities
             .as_ref()
@@ -198,27 +194,18 @@ pub fn is_known_query(name: &str) -> bool {
     name.starts_with("query.") && by_name().contains_key(name)
 }
 
-pub fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
+pub(crate) fn is_known_query_for(name: &str, target: Option<&str>) -> bool {
     name.starts_with("query.")
         && by_name()
             .get(name)
             .is_some_and(|signature| is_available(signature, target))
 }
 
-/// Select the catalogued queries available for the requested target version.
-pub fn known_queries_for(target: Option<&str>) -> BTreeSet<String> {
-    signatures()
-        .iter()
-        .filter(|signature| signature.name.starts_with("query.") && is_available(signature, target))
-        .map(|signature| signature.name.clone())
-        .collect()
-}
-
 /// Documentation for a built-in available in the project target version.
 /// Not for an engine variable: the game sets it only in some contexts, so
 /// only a lookup that knows the string's context ([`engine_variable`])
 /// documents it.
-pub fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
+pub(crate) fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
     let name = if name.bytes().any(|c| c.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
@@ -235,7 +222,7 @@ pub fn documentation_for(name: &str, target: Option<&str>) -> Option<String> {
     is_known_query_for(&name, target).then(|| {
         format!(
             "### `{name}`\n\nDocumented Bedrock Molang query (catalog {}).\n\n[Bedrock.dev](https://bedrock.dev/docs/stable/Molang#{name})",
-            MinecraftVersions::latest().stable
+            latest_stable().unwrap_or_default()
         )
     })
 }
@@ -244,7 +231,7 @@ pub fn documentation(name: &str) -> Option<String> {
     documentation_for(name, None)
 }
 
-fn parse_catalog(source: &str) -> Vec<Signature> {
+fn parse_catalog(source: &'static str) -> Vec<Signature> {
     source
         .lines()
         .enumerate()
@@ -261,7 +248,7 @@ fn parse_catalog(source: &str) -> Vec<Signature> {
         .collect()
 }
 
-fn parse_signature(line: &str) -> Option<Signature> {
+fn parse_signature(line: &'static str) -> Option<Signature> {
     let mut fields = line.splitn(5, '|');
     let name = fields.next()?.trim();
     let parameters = fields.next()?.trim();
@@ -314,8 +301,8 @@ fn parse_signature(line: &str) -> Option<Signature> {
         minimum_arguments = parameters.len();
     }
     Some(Signature {
-        name: name.into(),
-        documentation: documentation.into(),
+        name,
+        documentation,
         parameters,
         minimum_arguments,
         variadic,
@@ -327,21 +314,13 @@ fn parse_signature(line: &str) -> Option<Signature> {
     })
 }
 
-fn parse_parameter(parameter: &str) -> Option<Parameter> {
+fn parse_parameter(parameter: &'static str) -> Option<Parameter> {
     let (name, kind) = parameter.trim().split_once(':')?;
-    let (kind, source) = kind.split_once('@').map_or((kind, None), |(kind, source)| {
-        (kind, Some(source.to_owned()))
-    });
-    let (name, variadic) = name
-        .trim()
-        .strip_suffix("...")
-        .map_or((name.trim(), false), |name| (name, true));
+    let (kind, source) = kind
+        .split_once('@')
+        .map_or((kind, None), |(kind, source)| (kind, Some(source)));
     Some(Parameter {
-        name: if variadic {
-            format!("{name}...")
-        } else {
-            name.into()
-        },
+        name: name.trim(),
         kind: parse_kind(kind.trim())?,
         source,
     })

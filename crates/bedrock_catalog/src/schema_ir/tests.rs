@@ -121,6 +121,12 @@ fn large_string_arrays_are_searched_in_place() {
     assert!(array.is_sorted_strings());
     assert!(options.iter().all(|option| array.contains_str(option)));
     assert!(!array.contains_str("v100") && !array.contains_str(""));
+    // Authored backwards, so the index leads from text order to the items.
+    assert_eq!(array.sorted_index(0), Some(99));
+    assert_eq!(array.sorted_index(100), None);
+    for (text, start) in [("", 0), ("v042", 42), ("v0420", 43), ("v100", 100)] {
+        assert_eq!(array.sorted_start(text), start, "{text:?}");
+    }
     let small = chunk(&json!(["b", "a"]));
     assert!(!small.get().as_array().unwrap().is_sorted_strings());
     assert!(small.get().as_array().unwrap().contains_str("a"));
@@ -330,6 +336,32 @@ fn load_bundle(files: &std::collections::BTreeMap<String, Vec<u8>>) -> SchemaBun
 }
 
 #[test]
+fn a_failed_read_of_a_chunk_is_tried_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let value = json!({"type": "string"});
+    let source = Source {
+        key: "a.json",
+        value: &value,
+        validation: None,
+        references: Vec::new(),
+    };
+    let entries = [("a".to_owned(), "a.json".to_owned())];
+    let outputs =
+        bundle::compile(&[source], &entries, &context_keywords, &context_keywords).unwrap();
+    let files: std::collections::BTreeMap<_, _> = outputs.into_iter().collect();
+    let reads = AtomicUsize::new(0);
+    let schemas = SchemaBundle::load(&files[bundle::INDEX].clone(), move |path| {
+        if reads.fetch_add(1, Relaxed) == 0 {
+            return Err("the drive is gone".into());
+        }
+        Ok(Bytes::Owned(files[path].clone().into()))
+    })
+    .unwrap();
+    assert!(schemas.document("a.json").unwrap().is_err());
+    assert!(schemas.document("a.json").unwrap().is_ok());
+}
+
+#[test]
 fn bundles_split_documents_by_the_entries_reaching_them() {
     let shared = json!({"type": "string", "description": "shared by both entries"});
     let documents = [
@@ -342,6 +374,14 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             json!({"$ref": "../common.json", "properties": {"only_b": shared}}),
         ),
         ("common.json", json!({"properties": {"name": shared}})),
+        (
+            "bedrock/schema/general/vanilla/identifiers.json",
+            json!({"description": "What vanilla has.", "enum": ["pig", "cow"]}),
+        ),
+        (
+            "bedrock/schema/general/vanilla/new.json",
+            json!({"enum": ["a new list"]}),
+        ),
         ("loose.json", json!({"x-salp-version": {}})),
     ];
     let sources: Vec<Source<'_>> = documents
@@ -351,7 +391,11 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             value,
             validation: None,
             references: if key.ends_with("main.json") {
-                vec!["common.json".into()]
+                vec![
+                    "common.json".into(),
+                    "bedrock/schema/general/vanilla/identifiers.json".into(),
+                    "bedrock/schema/general/vanilla/new.json".into(),
+                ]
             } else {
                 Vec::new()
             },
@@ -372,6 +416,9 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             bundle::chunk_path(bundle::COMMON),
             bundle::INDEX.to_owned(),
             bundle::chunk_path(bundle::STANDALONE),
+            bundle::chunk_path("vanillaIdentifiers"),
+            bundle::chunk_path("vanillaNames"),
+            bundle::chunk_path("vanillaPaths"),
         ]
     );
     let schemas = load_bundle(&files);
@@ -382,6 +429,11 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
             ("a/main.json", "a"),
             ("b/main.json", "b"),
             ("common.json", "common"),
+            (
+                "bedrock/schema/general/vanilla/identifiers.json",
+                "vanillaIdentifiers"
+            ),
+            ("bedrock/schema/general/vanilla/new.json", "vanillaNames"),
             ("loose.json", "standalone"),
         ]
         .map(|(key, chunk)| (key.to_owned(), chunk.to_owned()))
@@ -401,12 +453,18 @@ fn bundles_split_documents_by_the_entries_reaching_them() {
         a.get().pointer("/properties/only_b").unwrap().id(),
         common.get().pointer("/properties/name").unwrap().id()
     );
+    // Menus elsewhere show a list's description, but not its names.
+    let texts: Vec<_> = (schemas.bundled(0).unwrap().strings())
+        .filter_map(|text| text.as_str())
+        .collect();
+    assert!(texts.contains(&"What vanilla has."));
+    assert!(!texts.contains(&"pig"));
     assert!(schemas.document("missing.json").is_none());
     assert!(SchemaBundle::load(b"SIX1", |_| unreachable!()).is_err());
 }
 
 #[test]
-fn the_bundle_holds_a_chunk_per_schema_entry_beside_common_and_standalone_chunks() {
+fn the_bundle_holds_a_chunk_per_schema_entry_beside_the_shared_ones() {
     let schemas = crate::compiled::schema_bundle().unwrap();
     schemas.check().unwrap();
     let sizes = schemas.chunk_sizes();
@@ -416,10 +474,21 @@ fn the_bundle_holds_a_chunk_per_schema_entry_beside_common_and_standalone_chunks
         assert!(names.contains(&entry), "{entry}");
     }
     let chunks = bundle::document_chunks(schemas);
-    // A definition's root lives in its own chunk; shared fragments in common.
-    assert_eq!(chunks["entity/main.json"], "entity");
-    assert_eq!(chunks["clientEntity/main.json"], "clientEntity");
-    assert_eq!(chunks["general/vanilla/identifiers.json"], bundle::COMMON);
+    // A definition's root lives in its own chunk; shared fragments in common,
+    // unless they are long lists of names.
+    assert_eq!(chunks["bedrock/schema/entity/main.json"], "entity");
+    assert_eq!(
+        chunks["bedrock/schema/clientEntity/main.json"],
+        "clientEntity"
+    );
+    assert_eq!(
+        chunks["bedrock/schema/entity/general/filter.json"],
+        bundle::COMMON
+    );
+    assert_eq!(
+        chunks["bedrock/schema/general/vanilla/identifiers.json"],
+        "vanillaIdentifiers"
+    );
     // Entry chunks hold what only their entry reaches; the largest entries
     // keep most of their nodes to themselves.
     let size = |name: &str| sizes.iter().find(|(chunk, _)| *chunk == name).unwrap().1;
@@ -514,6 +583,41 @@ fn checking_a_bundle_decodes_every_chunk_in_full() {
     let at = chunk.len() - 4;
     chunk[at..].copy_from_slice(&word(Tag::Object, 0, 1 << 20).to_le_bytes());
     assert!(load_bundle(&files).check().is_err());
+}
+
+#[test]
+fn a_menu_table_with_a_missing_name_is_an_error() {
+    let mut builder = Builder::new(Vec::new());
+    builder.value(&json!({"a": 1}));
+    let mut bytes = builder.into_bytes();
+    let table = menus::Columns {
+        records: vec![menus::RecordWords {
+            words: [word(Tag::String, 0, 1000), 0, 0, 0, 0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    bytes.extend(table.encode());
+    let chunk = Chunk::load(Bytes::Owned(bytes.into()), Vec::new()).unwrap();
+    assert!(chunk.check_menus(0).is_err());
+    assert!(chunk.menus().is_none());
+}
+
+#[test]
+fn a_menu_table_that_names_a_missing_mask_is_an_error() {
+    for (masks, valid) in [(vec![vec![0]], true), (vec![], false)] {
+        let mut builder = Builder::new(Vec::new());
+        let node = builder.value(&json!({"a": 1}));
+        let mut bytes = builder.into_bytes();
+        let table = menus::Columns {
+            menus: vec![(vec![menus::Part::Link { node, mask: 0 }], vec![], 0)],
+            masks,
+            ..Default::default()
+        };
+        bytes.extend(table.encode());
+        let chunk = Chunk::load(Bytes::Owned(bytes.into()), Vec::new()).unwrap();
+        assert_eq!(chunk.check_menus(0).is_ok(), valid);
+    }
 }
 
 #[test]

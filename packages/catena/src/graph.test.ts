@@ -1,6 +1,6 @@
 import { expect, it } from 'vite-plus/test'
-import { neighbour, nodeAt, nodesIn, pinAt, Visible, wireAt } from './geometry'
-import { Scene } from './scene'
+import { neighbour, nodeAt, nodesIn, Visible, wireAt, wireReach } from './geometry'
+import { gridStep, Scene } from './scene'
 import {
   Changes,
   COLLAPSED,
@@ -24,7 +24,7 @@ function addCard(graph: Graph, rows: number, x = 0, y = 0): number {
   const node = graph.addNode(1)
   graph.setRowCount(node, rows)
   for (let index = 0; index < rows; index++)
-    graph.setRow(graph.firstRow[node]! + index, graph.strings.id(`row ${index}`), 0, rowBits(1, 2))
+    graph.setRow(graph.firstRow[node]! + index, rowBits(1, 2))
   graph.sizeNode(node, 200, heightOf(rows))
   graph.moveNode(node, x, y)
   return node
@@ -64,14 +64,14 @@ it('finds pins, wires and nodes at a point', () => {
   const a = addCard(graph, 3)
   const b = addCard(graph, 3, 500, 200)
   const wire = graph.connect(right(graph, a, 2), left(graph, b, 1))
-  expect(pinAt(graph, 203, graph.pinY(right(graph, a, 2)), 8)).toBe(right(graph, a, 2))
-  expect(pinAt(graph, 100, 40, 8)).toBe(NONE)
+  expect(nodeAt(graph, 203, graph.pinY(right(graph, a, 2)), undefined, 8)).toBe(right(graph, a, 2))
+  expect(nodeAt(graph, 100, 40, undefined, 8)).toBe(NONE)
   const y = (graph.pinY(right(graph, a, 2)) + graph.pinY(left(graph, b, 1))) / 2
   expect(wireAt(new Scene(graph), 350, y, 4)).toBe(wire)
   expect(wireAt(new Scene(graph), 350, y + 60, 4)).toBe(NONE)
-  const found = new Int32Array(8)
+  const found = new Visible()
   expect(nodesIn(graph, 450, 0, 600, 600, found)).toBe(1)
-  expect(found[0]).toBe(b)
+  expect(found.data[0]).toBe(b)
 })
 
 it('stays consistent through random edits', () => {
@@ -215,7 +215,7 @@ it('tracks the exact pin rows without invalidating labels, including vacated row
   expect(changes.contents.count).toBe(0)
   expect(graph.revision).toBe(revision)
   changes.clear()
-  graph.setRow(first, graph.strings.id('new label'), 0, rowBits(1, 2))
+  graph.rewrite(b)
   expect(changes.rows.count).toBe(0)
   expect(changes.contents.count).toBe(1)
   changes.clear()
@@ -343,7 +343,7 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   const check = () => {
     for (const x of [-1, 0, 100, 200, 201, 1500]) {
       expect(nodeAt(graph, x, 12, list)).toBe(nodeAt(graph, x, 12))
-      expect(pinAt(graph, x, 12, 8, list)).toBe(pinAt(graph, x, 12, 8))
+      expect(nodeAt(graph, x, 12, list, 8)).toBe(nodeAt(graph, x, 12, undefined, 8))
     }
     list.update(scene, changes)
     changes.clear()
@@ -357,16 +357,31 @@ it('matches full node and pin hits across a pending move and a raised card', () 
   check()
 })
 
-it('keeps the same physical grid across scale thresholds and fractional densities', () => {
-  const scene = new Scene(new Graph())
+it.each([1, 1.25, 2])('keeps the same grid across scale thresholds at density %s', density => {
   for (const scale of [0.05, 0.0625, 0.1, 0.12499, 0.125, 0.25, 0.499, 0.5, 1, 3]) {
-    scene.scale = scale
-    for (const density of [1, 1.25, 2]) {
-      const expected = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale * density
-      expect(scene.gridStep(density)).toBe(expected)
-    }
+    const spacing = 20 * 2 ** Math.max(0, Math.ceil(Math.log2(0.5 / scale))) * scale
+    expect(gridStep(scale, density)).toBe(spacing * density)
   }
 })
+
+/** Whether any of many points of a wire is in a rectangle. */
+function isDrawnIn(
+  [x0, y0, x1, y1]: [number, number, number, number],
+  [left, top]: [number, number],
+  [right, bottom]: [number, number]
+): boolean {
+  const reach = wireReach(x1 - x0, y1 - y0)
+  for (let step = 0; step <= 2000; step++) {
+    const t = step / 2000
+    const s = 1 - t
+    const b1 = 3 * s * s * t
+    const b2 = 3 * s * t * t
+    const x = s * s * s * x0 + b1 * (x0 + reach) + b2 * (x1 - reach) + t * t * t * x1
+    const y = (s * s * s + b1) * y0 + (b2 + t * t * t) * y1
+    if (x >= left && x <= right && y >= top && y <= bottom) return true
+  }
+  return false
+}
 
 it('culls wires against both endpoints without dropping curves on fractional edges', () => {
   const graph = new Graph()
@@ -378,6 +393,8 @@ it('culls wires against both endpoints without dropping curves on fractional edg
     cards.push(addCard(graph, 2, (n % 16) * 170.25 - 1300, Math.floor(n / 16) * 200.5 - 500))
   for (let n = 0; n < cards.length; n++)
     graph.connect(right(graph, cards[n]!, n % 2), left(graph, cards[(n * 17 + 3) % 128]!))
+  let listed = 0
+  let drawn = 0
   for (const zoom of [0.05, 0.425, 1, 2.75]) {
     scene.scale = zoom
     for (let step = -2; step <= 2; step++) {
@@ -392,16 +409,21 @@ it('culls wires against both endpoints without dropping curves on fractional edg
         const a = graph.wireFrom(i)
         const b = graph.wireTo(i)
         if (
-          Math.max(graph.pinX(a), graph.pinX(b)) + 240 >= scene.x - 120 / zoom &&
-          Math.min(graph.pinX(a), graph.pinX(b)) - 240 <= scene.x + (scene.width + 120) / zoom &&
-          Math.max(graph.pinY(a), graph.pinY(b)) >= scene.y - 120 / zoom &&
-          Math.min(graph.pinY(a), graph.pinY(b)) <= scene.y + (scene.height + 120) / zoom
+          isDrawnIn(
+            [graph.pinX(a), graph.pinY(a), graph.pinX(b), graph.pinY(b)],
+            [scene.x - 120 / zoom, scene.y - 120 / zoom],
+            [scene.x + (scene.width + 120) / zoom, scene.y + (scene.height + 120) / zoom]
+          )
         )
           expected.push(i)
       }
-      expect(got).toEqual(expected)
+      expect(got).toEqual(expect.arrayContaining(expected))
+      listed += got.length
+      drawn += expected.length
     }
   }
+  // Bounds of a piece of a curve are only a bit larger than the piece.
+  expect(listed).toBeLessThan(drawn * 1.05)
 })
 
 it('sizes the visible list for the viewport and grows it without losing cards or wires', () => {

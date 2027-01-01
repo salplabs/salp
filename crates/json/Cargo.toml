@@ -7,6 +7,7 @@ license.workspace = true
 description = "Minecraft-oriented JSONC document arena, diagnostics and Salp transformer comment parser"
 
 [dependencies]
+salp_revision.workspace = true
 indexmap = { workspace = true }
 miette = { workspace = true }
 salp_syntax = { workspace = true }
@@ -15,6 +16,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+salp_bedrock_data.workspace = true
 criterion = { workspace = true }
 
 [[bench]]

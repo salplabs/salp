@@ -8,10 +8,21 @@ use salp_protocol::{
     MachineSettings, MachineTarget, MinecraftEdition, MinecraftInstall, MinecraftLauncher,
 };
 
+use crate::blockintosh;
+
 const GDK_RELEASE: &str = "Minecraft Bedrock";
 const GDK_PREVIEW: &str = "Minecraft Bedrock Preview";
 const UWP_RELEASE: &str = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
 const UWP_PREVIEW: &str = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
+
+/// Each edition with its GDK folder and its older Store package.
+const EDITIONS: [(MinecraftEdition, &str, &str); 2] = [
+    (MinecraftEdition::Stable, GDK_RELEASE, UWP_RELEASE),
+    (MinecraftEdition::Preview, GDK_PREVIEW, UWP_PREVIEW),
+];
+
+/// Where packs are in the data folder of a GDK edition.
+const GDK_PACKS: &str = "Users/Shared/games/com.mojang";
 
 /// The parts of the environment install detection reads, so tests can supply their own.
 #[derive(Debug, Clone, Default)]
@@ -21,6 +32,8 @@ pub struct InstallEnvironment {
     pub app_data: Option<PathBuf>,
     pub local_app_data: Option<PathBuf>,
     pub home: Option<PathBuf>,
+    /// Set when Blockintosh keeps its data outside its usual folder.
+    pub blockintosh_data: Option<PathBuf>,
 }
 
 impl InstallEnvironment {
@@ -32,111 +45,201 @@ impl InstallEnvironment {
             app_data: var("APPDATA"),
             local_app_data: var("LOCALAPPDATA"),
             home: var("HOME").or_else(|| var("USERPROFILE")),
+            blockintosh_data: var("BOM_DATA_DIR"),
+        }
+    }
+
+    /// The `com.mojang` folder of `SALP_COM_MOJANG_PATH`, which may also name
+    /// the `minecraftWorlds` folder in it.
+    pub(crate) fn chosen_com_mojang(&self) -> Option<PathBuf> {
+        let path = self.override_path.as_deref()?;
+        if path.ends_with("minecraftWorlds") {
+            path.parent().map(Path::to_path_buf)
+        } else {
+            Some(path.to_path_buf())
+        }
+    }
+
+    /// The `com.mojang` folders mcpelauncher may use.
+    pub(crate) fn mcpelauncher_folders(&self) -> Vec<PathBuf> {
+        let folders: &[&str] = match self.os {
+            "macos" => &[
+                "Library/Application Support/mcpelauncher/games/com.mojang",
+                "Library/Application Support/Minecraft/games/com.mojang",
+            ],
+            "linux" => &[
+                ".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang",
+                ".local/share/mcpelauncher/games/com.mojang",
+            ],
+            _ => &[],
+        };
+        let home = self.home.iter();
+        home.flat_map(|home| folders.iter().map(|folder| home.join(folder)))
+            .collect()
+    }
+
+    /// Where Minecraft for Windows keeps its data, best match first.
+    pub(crate) fn app_data(&self) -> Vec<AppData> {
+        match self.os {
+            "windows" => vec![AppData {
+                profile: None,
+                roaming: self.app_data.clone(),
+                local: self.local_app_data.clone(),
+            }],
+            "macos" => {
+                let usual = || Some(self.home.as_ref()?.join(blockintosh::DATA_FOLDER));
+                self.blockintosh_data
+                    .clone()
+                    .or_else(usual)
+                    .map(|data| blockintosh::app_data(&data))
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
         }
     }
 }
 
-fn com_mojang_from_override(path: &Path) -> PathBuf {
-    if path
-        .file_name()
-        .is_some_and(|name| name == "minecraftWorlds")
-    {
-        path.parent().map(Path::to_path_buf).unwrap_or_default()
-    } else {
-        path.to_path_buf()
+/// The app data folders of one Windows account, or of one Blockintosh profile,
+/// which has the same folders in them.
+#[derive(Debug)]
+pub(crate) struct AppData {
+    /// The name of the Blockintosh profile.
+    pub(crate) profile: Option<String>,
+    /// `%APPDATA%`, with the GDK editions.
+    pub(crate) roaming: Option<PathBuf>,
+    /// `%LOCALAPPDATA%`, with the older Store editions.
+    pub(crate) local: Option<PathBuf>,
+}
+
+impl AppData {
+    /// The installed editions. The GDK folder of an edition hides that edition's
+    /// older Store folder, which the game no longer reads after it moved.
+    fn installs(&self) -> impl Iterator<Item = MinecraftInstall> + '_ {
+        EDITIONS.into_iter().filter_map(|(edition, gdk, uwp)| {
+            let gdk = self
+                .roaming
+                .as_ref()
+                .map(|roaming| (MinecraftLauncher::Gdk, roaming.join(gdk).join(GDK_PACKS)));
+            let uwp = self
+                .local
+                .as_ref()
+                .map(|local| (MinecraftLauncher::Uwp, store_com_mojang(local, uwp)));
+            let (launcher, com_mojang) = [gdk, uwp]
+                .into_iter()
+                .flatten()
+                .find(|(_, com_mojang)| com_mojang.is_dir())?;
+            Some(MinecraftInstall {
+                edition,
+                launcher: match self.profile {
+                    Some(_) => MinecraftLauncher::Blockintosh,
+                    None => launcher,
+                },
+                profile: self.profile.clone(),
+                com_mojang,
+            })
+        })
+    }
+
+    /// The `minecraftWorlds` folders by edition. GDK keeps worlds per account (packs
+    /// live in `Shared`); an edition's old Store folder counts only without a GDK one.
+    pub(crate) fn world_roots(&self) -> Vec<(MinecraftEdition, PathBuf)> {
+        let mut out = Vec::new();
+        for (edition, gdk, uwp) in EDITIONS {
+            let mut accounts: Vec<PathBuf> = self
+                .roaming
+                .as_ref()
+                .and_then(|roaming| std::fs::read_dir(roaming.join(gdk).join("Users")).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|user| user.file_name() != "Shared")
+                .map(|user| user.path().join("games/com.mojang/minecraftWorlds"))
+                .filter(|worlds| worlds.is_dir())
+                .collect();
+            accounts.sort();
+            if accounts.is_empty() {
+                let store = self
+                    .local
+                    .as_ref()
+                    .map(|local| store_com_mojang(local, uwp).join("minecraftWorlds"));
+                accounts.extend(store.filter(|worlds| worlds.is_dir()));
+            }
+            out.extend(accounts.into_iter().map(|worlds| (edition, worlds)));
+        }
+        out
+    }
+
+    /// The folders the editions write content logs to, whether they exist or not.
+    fn log_folders(&self) -> Vec<PathBuf> {
+        let gdk = self
+            .roaming
+            .iter()
+            .flat_map(|roaming| EDITIONS.map(|(_, gdk, _)| roaming.join(gdk).join("logs")));
+        let store = self
+            .local
+            .iter()
+            .filter_map(|local| std::fs::read_dir(local.join("Packages")).ok())
+            .flatten()
+            .flatten()
+            .filter(|package| {
+                let name = package.file_name();
+                name.to_string_lossy().starts_with("Microsoft.Minecraft")
+            })
+            .map(|package| package.path().join("LocalState/logs"));
+        gdk.chain(store).collect()
     }
 }
 
-fn candidates(env: &InstallEnvironment) -> Vec<(MinecraftEdition, MinecraftLauncher, PathBuf)> {
-    use MinecraftEdition::{Preview, Stable};
-    let mut out = Vec::new();
-    if let Some(path) = &env.override_path {
-        out.push((
-            Stable,
-            MinecraftLauncher::Environment,
-            com_mojang_from_override(path),
-        ));
-    }
-    match env.os {
-        "windows" => {
-            if let Some(app_data) = &env.app_data {
-                for (edition, folder) in [(Stable, GDK_RELEASE), (Preview, GDK_PREVIEW)] {
-                    out.push((
-                        edition,
-                        MinecraftLauncher::Gdk,
-                        app_data.join(folder).join("Users/Shared/games/com.mojang"),
-                    ));
-                }
-            }
-            if let Some(local) = &env.local_app_data {
-                for (edition, package) in [(Stable, UWP_RELEASE), (Preview, UWP_PREVIEW)] {
-                    out.push((
-                        edition,
-                        MinecraftLauncher::Uwp,
-                        local
-                            .join("Packages")
-                            .join(package)
-                            .join("LocalState/games/com.mojang"),
-                    ));
-                }
-            }
-        }
-        "macos" => {
-            if let Some(home) = &env.home {
-                for rel in [
-                    "Library/Application Support/mcpelauncher/games/com.mojang",
-                    "Library/Application Support/Minecraft/games/com.mojang",
-                ] {
-                    out.push((Stable, MinecraftLauncher::Mcpelauncher, home.join(rel)));
-                }
-            }
-        }
-        "linux" => {
-            if let Some(home) = &env.home {
-                for rel in [
-                    ".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang",
-                    ".local/share/mcpelauncher/games/com.mojang",
-                ] {
-                    out.push((Stable, MinecraftLauncher::Mcpelauncher, home.join(rel)));
-                }
-            }
-        }
-        _ => {}
-    }
-    out
+fn store_com_mojang(local: &Path, package: &str) -> PathBuf {
+    local
+        .join("Packages")
+        .join(package)
+        .join("LocalState/games/com.mojang")
 }
 
-/// Every `com.mojang` folder Minecraft reads development packs from, best match first.
-///
-/// On Windows the GDK folder of an edition hides that edition's older Store folder,
-/// which the game no longer reads after it moved.
-pub fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
-    let mut installs: Vec<MinecraftInstall> = Vec::new();
-    let mut gdk_editions = Vec::new();
-    for (edition, launcher, com_mojang) in candidates(env) {
-        if !com_mojang.is_dir() {
-            continue;
-        }
-        // A matching environment override wins the display slot, but the
-        // physical GDK install still supersedes the older Store location.
-        if launcher == MinecraftLauncher::Gdk {
-            gdk_editions.push(edition);
-        }
-        let shadowed = launcher == MinecraftLauncher::Uwp && gdk_editions.contains(&edition);
-        if shadowed
-            || installs
-                .iter()
-                .any(|install| install.com_mojang == com_mojang)
-        {
-            continue;
-        }
-        installs.push(MinecraftInstall {
-            edition,
+/// Every `com.mojang` folder Minecraft reads development packs from, best match first:
+/// `SALP_COM_MOJANG_PATH`, mcpelauncher, then Windows or the Blockintosh profiles.
+pub(crate) fn detect_minecraft_installs_in(env: &InstallEnvironment) -> Vec<MinecraftInstall> {
+    let stable = |launcher| {
+        move |com_mojang| MinecraftInstall {
+            edition: MinecraftEdition::Stable,
             launcher,
+            profile: None,
             com_mojang,
-        });
+        }
+    };
+    let chosen = env.chosen_com_mojang().into_iter();
+    let mcpelauncher = env.mcpelauncher_folders().into_iter();
+    let app_data = env.app_data();
+    let candidates = chosen
+        .map(stable(MinecraftLauncher::Environment))
+        .chain(mcpelauncher.map(stable(MinecraftLauncher::Mcpelauncher)))
+        .chain(app_data.iter().flat_map(AppData::installs));
+
+    let mut installs: Vec<MinecraftInstall> = Vec::new();
+    for candidate in candidates {
+        let known = installs
+            .iter()
+            .any(|install| install.com_mojang == candidate.com_mojang);
+        if !known && candidate.com_mojang.is_dir() {
+            installs.push(candidate);
+        }
     }
     installs
+}
+
+/// The folders Minecraft writes content logs to, whether they exist or not.
+pub fn detect_log_folders() -> Vec<PathBuf> {
+    log_folders_in(&InstallEnvironment::current())
+}
+
+pub(crate) fn log_folders_in(env: &InstallEnvironment) -> Vec<PathBuf> {
+    let chosen = env.chosen_com_mojang().into_iter();
+    chosen
+        .chain(env.mcpelauncher_folders())
+        .map(|com_mojang| com_mojang.join("logs"))
+        .chain(env.app_data().iter().flat_map(AppData::log_folders))
+        .collect()
 }
 
 pub fn detect_minecraft_installs() -> Vec<MinecraftInstall> {
@@ -158,11 +261,6 @@ impl MinecraftTargets {
             &crate::machine::read_machine_settings(),
             &detect_minecraft_installs(),
         )
-    }
-
-    /// The first install of each edition, in detection order.
-    pub fn from_installs(installs: &[MinecraftInstall]) -> Self {
-        Self::resolve(&MachineSettings::default(), installs)
     }
 
     pub fn resolve(settings: &MachineSettings, installs: &[MinecraftInstall]) -> Self {
@@ -203,42 +301,6 @@ impl TargetResolver for MinecraftTargets {
     }
 }
 
-/// Windows `minecraftWorlds` folders by edition. GDK keeps worlds per account (packs
-/// live in `Shared`); an edition's old Store folder counts only without a GDK one.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn windows_world_roots(
-    app_data: Option<&Path>,
-    local_app_data: Option<&Path>,
-) -> Vec<(MinecraftEdition, PathBuf)> {
-    let mut out = Vec::new();
-    for (edition, gdk, uwp) in [
-        (MinecraftEdition::Stable, GDK_RELEASE, UWP_RELEASE),
-        (MinecraftEdition::Preview, GDK_PREVIEW, UWP_PREVIEW),
-    ] {
-        let mut accounts: Vec<PathBuf> = app_data
-            .and_then(|app_data| std::fs::read_dir(app_data.join(gdk).join("Users")).ok())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|user| user.file_name() != "Shared")
-            .map(|user| user.path().join("games/com.mojang/minecraftWorlds"))
-            .filter(|worlds| worlds.is_dir())
-            .collect();
-        accounts.sort();
-        if accounts.is_empty() {
-            let store = local_app_data.map(|local| {
-                local
-                    .join("Packages")
-                    .join(uwp)
-                    .join("LocalState/games/com.mojang/minecraftWorlds")
-            });
-            accounts.extend(store.filter(|worlds| worlds.is_dir()));
-        }
-        out.extend(accounts.into_iter().map(|worlds| (edition, worlds)));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,20 +310,24 @@ mod tests {
         let install = |edition, path: &str| MinecraftInstall {
             edition,
             launcher: MinecraftLauncher::Gdk,
+            profile: None,
             com_mojang: PathBuf::from(path),
         };
-        let targets = MinecraftTargets::from_installs(&[
-            install(MinecraftEdition::Preview, "/preview"),
-            install(MinecraftEdition::Stable, "/release"),
-            install(MinecraftEdition::Stable, "/older"),
-        ]);
+        let targets = MinecraftTargets::resolve(
+            &MachineSettings::default(),
+            &[
+                install(MinecraftEdition::Preview, "/preview"),
+                install(MinecraftEdition::Stable, "/release"),
+                install(MinecraftEdition::Stable, "/older"),
+            ],
+        );
         assert_eq!(targets.resolve(TargetName::Minecraft).unwrap(), "/release");
         assert_eq!(
             targets.resolve(TargetName::MinecraftPreview).unwrap(),
             "/preview"
         );
         assert_eq!(targets.resolve(TargetName::Server), None);
-        let targets = MinecraftTargets::from_installs(&[]);
+        let targets = MinecraftTargets::resolve(&MachineSettings::default(), &[]);
         assert_eq!(targets.resolve(TargetName::Minecraft), None);
     }
 
@@ -270,6 +336,7 @@ mod tests {
         let install = |edition, launcher, path: &str| MinecraftInstall {
             edition,
             launcher,
+            profile: None,
             com_mojang: PathBuf::from(path),
         };
         let installs = [
@@ -351,11 +418,13 @@ mod tests {
                     MinecraftInstall {
                         edition: MinecraftEdition::Stable,
                         launcher,
+                        profile: None,
                         com_mojang: gdk.clone(),
                     },
                     MinecraftInstall {
                         edition: MinecraftEdition::Preview,
                         launcher: MinecraftLauncher::Uwp,
+                        profile: None,
                         com_mojang: uwp_preview.clone(),
                     }
                 ]
@@ -431,7 +500,12 @@ mod tests {
         std::fs::create_dir_all(store(UWP_RELEASE)).unwrap();
         std::fs::create_dir_all(store(UWP_PREVIEW)).unwrap();
         assert_eq!(
-            windows_world_roots(Some(&roaming), Some(&local)),
+            AppData {
+                profile: None,
+                roaming: Some(roaming),
+                local: Some(local.clone()),
+            }
+            .world_roots(),
             [
                 (
                     MinecraftEdition::Stable,

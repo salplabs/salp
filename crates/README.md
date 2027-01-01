@@ -1,82 +1,71 @@
-# Salp crates
+# Crates
 
-Each crate owns a reusable domain or a demonstrated dependency boundary.
-Build and language queries live beside their engines; output transactions are a
-project module. The shared source crate keeps input definitions independent.
+`salp_architecture` declares the allowed dependencies between crates, and `cargo test-crate salp_architecture` checks them. Folder names omit the `salp_` prefix. See [architecture](../docs/architecture.md) for how the crates work together, [contributing](../CONTRIBUTING.md#checks) for tests and [backend performance](../docs/backend-performance.md#measure) for benchmarks.
 
-| Folder | Package | Role |
-|--------|---------|------|
-| `editor_types` | `salp_editor_types` | Data-only schema and editor-model projections shared by catalog, analysis and protocol |
-| `protocol` | `salp_protocol` | Versioned wire contracts, typed requests and generated TypeScript |
-| `service` | `salp_service` | Typed request routing and retained host sessions |
-| `host` | `salp_host` | Shared native/browser HTTP, bounded cache storage and blocking effects |
-| `source` | `salp_source` | Shared Salsa source inputs with immutable text allocations |
-| `fs` | `salp_fs` | Filesystem abstraction: native disk, in memory, and the trait browser hosts implement |
-| `workspace` | `salp_workspace` | Authored sources, overlays, revisions, discovery and search |
-| `project` | `salp_project` | Project utilities, build scheduling, retained build queries and transactional output |
-| `export` | `salp_export` | Sole export owner: channel allocate/publish, identity rewriting and zip helpers |
-| `project_config` | `salp_project_config` | Configuration, requires evaluation and builtin capability/completion metadata |
-| `pipeline` | `salp_pipeline` | Loader/transformer/encoder SPI, shared pure operations and plugin discovery |
-| `dash` | `salp_dash` | bridge.'s Dash compiler as a stage before the build: compiles the packs and serves them as a project filesystem |
-| `std` | `salp_std` | Builtin execution adapters, JavaScript plugins and script preparation |
-| `cache` | `salp_cache` | Persistent content keys, namespaces and memo storage helpers |
-| `bedrock_data` | `salp_bedrock_data` | Immutable release bytes and project metadata, without domain dependencies |
-| `bedrock_bundle` | `salp_bedrock_bundle` | `cargo bedrock-data`: compiles the checkout's Bedrock data into the one bundle every host loads; nothing depends on it |
-| `bedrock_catalog` | `salp_bedrock_catalog` | Stateless classification, schemas and completion over semantic projections |
-| `bedrock` | `salp_bedrock` | Project index, compiled lightning declarations and pack graphs |
-| `bedrock_formats` | `salp_bedrock_formats` | Portable NBT, mcstructure documents, edit sessions and meshing |
-| `world` | `salp_world` | World discovery, LevelDB storage/editing, preview and Minecraft sync |
-| `bds` | `salp_bds` | Bedrock Dedicated Server installs, test worlds, dev-pack deploys and native/VM runtimes |
-| `json` | `salp_json` | Logos JSONC parsing, source operations and transformer-comment syntax |
-| `syntax` | `salp_syntax` | Spans, typed indices, issues, trivia and `salp-ignore` matching shared by language parsers |
-| `text` | `salp_text` | Shared text positions and line indexes |
-| `extension` | `salp_extension` | Dependency-free SDK for Rust language extensions and their byte protocol; published for extension authors |
-| `extension_host` | `salp_extension_host` | Runs extension languages: linked Rust, wasmtime guests natively, `WebAssembly` in the browser; compiled-module cache |
-| `bundled_extensions` | `salp_bundled_extensions` | The extensions Salp ships: manifests, build hook files and linked languages |
-| `language_analysis` | `salp_language_analysis` | Domain-neutral syntax analysis and every language's `salp-ignore` comments, without Salsa, schemas or LSP types |
-| `analysis` | `salp_analysis` | Documents, project language queries, editor features and neutral findings |
-| `lsp` | `salp_lsp` | JSON-RPC lifecycle, scheduling, cancellation and analysis publication |
-| `lint` | `salp_lint` | Shared project, language and plugin lint rules, fixes and caching |
-| `molang_syntax` | `salp_molang_syntax` | Shared Molang lexer and whitespace minification |
-| `molang` | `salp_molang` | Molang parser, evaluator, minifier and language features |
-| `molang_compiler` | `salp_molang_compiler` | Import-free WASM build of the Molang frontend for live previews |
-| `mcfunction` | `salp_mcfunction` | Command indexing, validation and language features |
-| `typescript` | `salp_typescript` | Portable TypeScript checker and policy-driven declaration acquisition |
-| `bundler` | `salp_bundler` | Oxc transpilation, npm resolution, ESM linking and source maps |
-| `script` | `salp_script` | JavaScript hosts and generator Collection |
-| `knowledge` | `salp_knowledge` | Pure parsing/ranking for live Bedrock documentation and vanilla samples |
-| `architecture` | `salp_architecture` | Ownership, feature, license and tooling policy, checked by `cargo test` |
-| `dev_features` | `salp_dev_features` | Compiles nothing; selected by `cargo test-crate` and `cargo check-crate` so every crate shares one dependency build |
-| `worktree` | `salp_worktree` | `cargo seed`: reuses another worktree's compiled third-party crates |
-| `cli` | `salp_cli` | Native salp command-line application |
-| `wasm` | `salp_wasm` | Browser dispatch and filesystem glue for the workspace (build and language) and world artifacts |
+**Files and projects**
 
-Use the canonical verification plan locally and in CI:
+| Crate | Contents |
+| --- | --- |
+| `salp_fs` | Filesystem trait, with implementations for disk and memory |
+| `salp_revision` | Persistent text type with cheap clones and edits. Contains unsafe code |
+| `salp_source` | Source snapshots and their parsed JSON |
+| `salp_workspace` | Open files, unsaved edits, file discovery and search |
+| `salp_project_config` | Project configuration |
+| `salp_project` | Build planning and output |
+| `salp_cache` | On-disk caches |
+| `salp_export` | `.mcaddon` export, UUIDs and destinations |
 
-```bash
-pnpm verify quick --offline
-pnpm verify full --area rust --offline
-pnpm verify full --area architecture --offline
-```
+**Builds**
 
-For direct engine work:
+| Crate | Contents |
+| --- | --- |
+| `salp_pipeline` | Interfaces for loaders, transformers and encoders, and plugin discovery |
+| `salp_std` | Builtin loaders, transformers and encoders, and JavaScript plugins |
+| `salp_script` | JavaScript runtime for plugins and generators |
+| [`salp_bundler`](bundler/README.md) | Script bundling with Oxc |
+| [`salp_dash`](dash/README.md) | bridge.'s Dash compiler |
+| [`salp_extension`](extension/README.md) | SDK for extensions in Rust. Published without dependencies |
+| `salp_extension_host` | WebAssembly runtime for extensions |
+| `salp_bundled_extensions` | Extensions included with Salp |
 
-```bash
-cargo test --workspace --offline
-cargo run -- config path/to/config.json
-cargo run -- build --mode production
-cargo build --locked --profile fast-release              # optimized, ~2 s rebuilds
-cargo bench -p salp_project --bench build_pipeline
-cargo bench -p salp_analysis --bench json_queries
-cargo bench -p salp_lsp --bench lsp_latency
-cargo check -p salp_wasm --target wasm32-unknown-unknown --no-default-features --features build,language
-```
+**Languages**
 
-The dev profile is optimized and incremental, and `fast-release` is the
-profiling profile. Decide
-performance changes with the release `cargo bench` runs above.
+| Crate | Contents |
+| --- | --- |
+| `salp_text`, `salp_syntax` | Text positions and shared parser code, such as `salp-ignore` |
+| `salp_json` | JSONC parser and editing |
+| `salp_molang`, `salp_molang_syntax`, `salp_molang_compiler` | Molang analysis, lexer, and the WebAssembly compiler for previews |
+| `salp_mcfunction` | Commands |
+| [`salp_typescript`](typescript/README.md) | TypeScript checks and types from npm |
+| `salp_language_analysis` | Single-file analysis |
+| `salp_analysis` | Project analysis: completion, references and diagnostics |
+| `salp_lint` | Lint rules and fixes |
+| `salp_lsp` | Language server: requests, scheduling and cancellation |
 
-Ownership policy is declared in `architecture/src/lib.rs` (`salp_architecture`);
-its manifest, source-import and resolved-feature tests apply it independently
-under `cargo test`. Native and WASM
-query isolation remains required; workspace feature unification cannot prove it.
+**Minecraft**
+
+| Crate | Contents |
+| --- | --- |
+| `salp_bedrock_data` | The compiled data and its version |
+| `salp_bedrock_bundle` | Downloads and compiles the pinned data. Used only by the CLI |
+| `salp_bedrock_catalog` | File types, schemas and value suggestions |
+| `salp_bedrock` | Project index of definitions and references |
+| `salp_bedrock_formats` | NBT and structures |
+| `salp_world` | Worlds, LevelDB and syncing with Minecraft |
+| `salp_bds` | Dedicated servers for tests |
+| `salp_knowledge` | Search in Minecraft's documentation and samples |
+| `salp_image_codec`, `salp_image_codec_wasm` | PNG and TGA codec, and its WebAssembly build |
+| `salp_zstd` | Zstd decoder that writes directly to the output buffer |
+
+**Applications and tools**
+
+| Crate | Contents |
+| --- | --- |
+| `salp_cli` | The `salp` command |
+| `salp_wasm` | WebAssembly build for the web app |
+| `salp_service` | Request handling and project sessions for all applications |
+| `salp_protocol`, `salp_editor_types` | Protocol messages and their TypeScript types |
+| `salp_host` | HTTP and storage for native and browser builds |
+| `salp_architecture` | Dependency policy tests |
+| `salp_dev_features` | Empty crate that unifies dependency features, so that crates share builds |
+| `salp_worktree` | `cargo seed`, which copies compiled dependencies from another worktree |

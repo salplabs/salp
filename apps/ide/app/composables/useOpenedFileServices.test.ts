@@ -10,14 +10,14 @@ import type {
   ParticlePreviewContext,
   ImageEditContext
 } from '~/shared/preview/previewContext'
+import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import {
-  createProjectBinaryResource,
   createProjectDocumentResource,
   type ProjectResourceServices
 } from '~/workbench/resources/editorResources'
 
-vi.mock('@salpland/ide-runtime/browser', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser')>()),
+vi.mock('@salplabs/ide-runtime/browser', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source),
   parseTextureSet: async () => ({})
 }))
@@ -655,6 +655,16 @@ function openExternalText(f: ReturnType<typeof fixture>) {
   const resource = f.documents.getResource(f.path)!
   return { resource, disk }
 }
+
+it('saves nothing over an original that another app stored in another encoding', async () => {
+  const f = fixture()
+  const { resource } = openExternalText(f)
+  await resource.commit('{"salpEdit":true}')
+  f.read.mockResolvedValue(new Uint8Array([0x22, 0xe9, 0x22]))
+  await expect(resource.save()).rejects.toThrow('`custom.json` is not valid UTF-8')
+  expect(f.write).not.toHaveBeenCalled()
+  expect(resource.dirty.value).toBe(true)
+})
 
 it.each([false, true])(
   'preserves another app’s text edits instead of overwriting the original (project: %s)',

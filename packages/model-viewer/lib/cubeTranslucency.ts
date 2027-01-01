@@ -1,4 +1,4 @@
-import type { PixelRect } from '@salpland/pyrosome/entity'
+import type { PixelRect } from '@salplabs/pyrosome/entity'
 import type { ModelTexture as Texture } from './scene/imageCache'
 import { ELEMENT_CUBE, type CompiledBedrockGeometry } from './core/types'
 
@@ -29,7 +29,7 @@ export type TexturePixels = {
 } | null
 
 /** Pixels from (`left`, `top`) up to, not including, (`right`, `bottom`). */
-export type { PixelRect } from '@salpland/pyrosome/entity'
+export type { PixelRect } from '@salplabs/pyrosome/entity'
 
 function isMidAlpha(alpha: number): boolean {
   return alpha >= TRANSLUCENT_ALPHA_MIN && alpha <= TRANSLUCENT_ALPHA_MAX
@@ -124,7 +124,8 @@ export function readTexturePixels(texture: Texture): TexturePixels {
         : document.createElement('canvas')
     canvas.width = image.width
     canvas.height = image.height
-    const ctx = canvas.getContext('2d') as
+    // Without it the pixels go to the graphics card and back, which stalls the page for 30 to 140 ms.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) as
       | CanvasRenderingContext2D
       | OffscreenCanvasRenderingContext2D
       | null

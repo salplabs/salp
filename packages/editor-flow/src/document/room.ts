@@ -1,4 +1,4 @@
-import { type Graph, NONE } from '@salpland/catena/graph'
+import { type Graph, NONE } from '@salplabs/catena/graph'
 
 /** A card that made room for one above it. */
 interface Push {

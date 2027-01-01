@@ -1,5 +1,5 @@
-import type { EditorModel } from '@salpland/pegea'
-import { isCaret, mainRange, rangeFrom, rangeTo } from '@salpland/pegea/document'
+import type { EditorModel } from '@salplabs/pegea'
+import { isCaret, mainRange, rangeFrom, rangeTo } from '@salplabs/pegea/document'
 
 /** Where the cursor is, or how much is selected, so the header says what Cut and Copy take. */
 export function cursorDetail({ text, selection }: Pick<EditorModel, 'text' | 'selection'>): string {

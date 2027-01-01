@@ -45,7 +45,7 @@ test('every tooling owner runs its own tests in the tools area', () => {
     'apps/ide exec vp test --project tooling',
     'apps/desktop test',
     'packages/salp-wasm test',
-    'salp_bedrock_catalog --test schema_references'
+    'cargo test -p salp_bedrock_bundle'
   ])
     assert.ok(has(plan, owner), owner)
   assert.ok(!plan.some(command => command.includes('--test') && command[0] !== 'cargo'))
@@ -128,7 +128,7 @@ test('runtime verification pins the checkout bundle and honors explicit bundle o
   // Package test, typecheck and build scripts regenerate the shipped Molang compiler.
   assert.deepEqual(commandEnvironment('pnpm', ['exec', 'vp', 'run', 'test'], env), {
     LANG: 'C',
-    SALP_MOLANG_COMPILER_PROFILE: 'release'
+    SALP_STANDALONE_WASM_PROFILE: 'release'
   })
   assert.equal(commandEnvironment('node', ['.github/scripts/smoke-cli.mjs'], env), env)
 })

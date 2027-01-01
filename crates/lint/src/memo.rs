@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "language")]
+use salp_analysis::SweepFingerprint;
 use salp_cache::{CacheStore, PersistKey, DB_CACHE_FORMAT_VERSION, DB_CACHE_ROOT, LINT_MEMO_NAME};
 use salp_fs::ProjectFs;
 use salp_project_config::RuleSet;
@@ -23,23 +25,24 @@ pub(crate) fn key(rules: &RuleSet, plugin_key: &str) -> String {
     PersistKey::for_lint(&engine_version, &rules.cache_key(), plugin_key).input_hash
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LintMemo {
-    /// Project content hash → language sweep fingerprint, so a standalone run
+    // All setters below run on misses. Track changes without keeping a second
+    // copy of the loaded paths, hashes and diagnostics for comparison.
+    #[serde(skip)]
+    pub(crate) changed: bool,
+    /// Project content hash → language sweep fingerprints, so a standalone run
     /// over an unchanged project knows its fingerprint without analysis.
-    #[serde(default)]
-    fingerprints: BTreeMap<String, u64>,
-    #[serde(default)]
+    #[cfg(feature = "language")]
+    fingerprints: BTreeMap<String, SweepFingerprint>,
     language: BTreeMap<String, LanguageEntry>,
-    #[serde(default)]
     plugin: BTreeMap<String, PluginEntry>,
     /// Project content hash → unused-file findings, which depend on every file.
-    #[serde(default)]
     unused: BTreeMap<String, Vec<LintDiagnostic>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LanguageEntry {
     hash: String,
@@ -47,7 +50,7 @@ struct LanguageEntry {
     diagnostics: Vec<LintDiagnostic>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginEntry {
     hash: String,
@@ -60,12 +63,13 @@ const FINGERPRINT_HISTORY: usize = 4;
 
 impl LintMemo {
     #[cfg(feature = "language")]
-    pub(crate) fn fingerprint_for(&self, project_hash: &str) -> Option<u64> {
+    pub(crate) fn fingerprint_for(&self, project_hash: &str) -> Option<SweepFingerprint> {
         self.fingerprints.get(project_hash).copied()
     }
 
     #[cfg(feature = "language")]
-    pub(crate) fn set_fingerprint(&mut self, project_hash: String, fingerprint: u64) {
+    pub(crate) fn set_fingerprint(&mut self, project_hash: String, fingerprint: SweepFingerprint) {
+        self.changed = true;
         if self.fingerprints.len() >= FINGERPRINT_HISTORY {
             self.fingerprints.clear();
         }
@@ -79,6 +83,7 @@ impl LintMemo {
 
     #[cfg(feature = "language")]
     pub(crate) fn set_unused(&mut self, project_hash: String, diagnostics: Vec<LintDiagnostic>) {
+        self.changed = true;
         if self.unused.len() >= FINGERPRINT_HISTORY {
             self.unused.clear();
         }
@@ -90,11 +95,11 @@ impl LintMemo {
         &self,
         path: &str,
         hash: &str,
-        fingerprint: u64,
+        fingerprint: SweepFingerprint,
     ) -> Option<&[LintDiagnostic]> {
         self.language
             .get(path)
-            .filter(|entry| entry.hash == hash && entry.fingerprint == fingerprint)
+            .filter(|entry| entry.hash == hash && entry.fingerprint == fingerprint.of(path))
             .map(|entry| entry.diagnostics.as_slice())
     }
 
@@ -103,14 +108,15 @@ impl LintMemo {
         &mut self,
         path: &str,
         hash: String,
-        fingerprint: u64,
+        fingerprint: SweepFingerprint,
         diagnostics: Vec<LintDiagnostic>,
     ) {
+        self.changed = true;
         self.language.insert(
             path.to_owned(),
             LanguageEntry {
                 hash,
-                fingerprint,
+                fingerprint: fingerprint.of(path),
                 diagnostics,
             },
         );
@@ -131,6 +137,7 @@ impl LintMemo {
         hash: String,
         diagnostics: Vec<LintDiagnostic>,
     ) {
+        self.changed = true;
         self.plugin
             .insert(path.to_owned(), PluginEntry { hash, diagnostics });
     }
@@ -139,8 +146,10 @@ impl LintMemo {
 impl LintMemo {
     /// Drop entries for paths that are no longer project files.
     pub(crate) fn retain_paths(&mut self, live: &std::collections::BTreeSet<String>) {
+        let before = self.language.len() + self.plugin.len();
         self.language.retain(|path, _| live.contains(path));
         self.plugin.retain(|path, _| live.contains(path));
+        self.changed |= self.language.len() + self.plugin.len() != before;
     }
 }
 

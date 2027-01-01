@@ -2,9 +2,9 @@ import {
   PARTICLE_SECTIONS,
   particleSettingPointer,
   type ParticleSectionDefinition
-} from '@salpland/editor-particle'
-import { uniqueKey } from '@salpland/json-source'
-import { Badge, Button, InspectorSection, Menu, ToolbarButton, classes } from '@salpland/ui'
+} from '@salplabs/editor-particle'
+import { uniqueKey } from '@salplabs/json-source'
+import { Badge, Button, InspectorSection, Menu, ToolbarButton, classes } from '@salplabs/ui'
 import { Dynamic } from '@solidjs/web'
 import { For, Show } from 'solid-js'
 import { useParticle } from './ParticleContext'

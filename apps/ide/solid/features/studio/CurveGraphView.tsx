@@ -1,6 +1,6 @@
 import { For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { formatModelNumber } from '@salpland/editor-model'
+import { formatStudioNumber } from '@salplabs/ui'
 import type {
   CurveGraph,
   CurveGraphInput
@@ -17,7 +17,7 @@ export function CurveGraphView(props: {
   formatTime?(time: number): string
 }) {
   const { graph, view } = untrack(() => props)
-  const time = (value: number) => props.formatTime?.(value) ?? `${formatModelNumber(value, 2)}s`
+  const time = (value: number) => props.formatTime?.(value) ?? `${formatStudioNumber(value, 2)}s`
   const spoken = (value: number) => props.formatTime?.(value) ?? `${value} seconds`
   /** A label at the right edge sits before its line. */
   const last = (tick: number) => view.x(tick) > view.size[0]().width - 28
@@ -55,7 +55,7 @@ export function CurveGraphView(props: {
                   font-size="9"
                   fill="var(--salp-text-muted)"
                 >
-                  {formatModelNumber(tick, 2)}
+                  {formatStudioNumber(tick, 2)}
                 </text>
               </g>
             )}

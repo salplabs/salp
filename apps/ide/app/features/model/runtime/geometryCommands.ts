@@ -18,8 +18,8 @@ import {
   type ModelClipboardPayload,
   type ModelElementRef,
   type OutlinerElementRef
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { SelectedCube } from './useModelSelectionState'
 import { useModelStructureCommands } from './useModelStructureCommands'
 

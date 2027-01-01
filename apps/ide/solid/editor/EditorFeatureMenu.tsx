@@ -7,7 +7,7 @@ import {
   resolveMenuAction,
   type MenuItem,
   type OverlayTrigger
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { FeatureMenu, FeatureMenuContent } from '../runtime/editor/featureMenu'
 import { featureFileChoices, groupPanelChoices, type FeatureFileChoice } from './featureMenuModel'
 import { GroupPanelBody } from './GroupPanelBody'
@@ -23,10 +23,8 @@ export function EditorFeatureMenu(props: {
   browse?: boolean
   renderTrigger: OverlayTrigger
 }) {
-  const incoming = createMemo(() => {
-    const shown = props.menu?.shown()
-    return shown?.tabId === props.tabId && shown.group === !!props.group ? shown : null
-  })
+  // Every tab has this, so what only the open menu needs is a function or waits until it is read.
+  const incoming = () => props.menu?.shownFor(props.tabId, props.group) ?? null
   // The menu is gone as soon as it closes, so its last content stays for the way out.
   const [menu, setMenu] = createSignal<FeatureMenuContent | null>(
     previous => incoming() ?? (previous?.tabId === props.tabId ? previous : null)
@@ -70,28 +68,24 @@ export function EditorFeatureMenu(props: {
         }
       }))
     )
-  const toolbarActions = createMemo(() => deferred(menu()?.actions ?? []))
-  const adding = createMemo(() => menu()?.mode === 'add-files')
+  const toolbarActions = createMemo(() => deferred(menu()?.actions ?? []), { lazy: true })
+  const adding = () => menu()?.mode === 'add-files'
   // Hold the pill until the list it opens into has landed, so the panel grows once.
-  const loadingPill = createMemo(() => (adding() ? !!menu()?.filesLoading : !!menu()?.loading))
-  const choosing = createMemo(
-    () =>
-      !adding() &&
-      ((!menu()?.selectedGroupId && (menu()?.groups.length ?? 0) > 1) ||
-        (menu()?.mode === 'features' && !menu()?.selectedGroupId && !picked()))
-  )
-  const search = createMemo(() => (adding() ? (menu()?.query ?? '') : query()))
-  const selectedGroup = createMemo(
-    () =>
-      menu()?.groups.find(group => group.id === menu()?.selectedGroupId) ??
-      (menu()?.groups.length === 1 ? menu()?.groups[0] : undefined)
-  )
-  const canBack = createMemo(
-    () =>
-      !adding() && !choosing() && ((menu()?.groups.length ?? 0) > 1 || menu()?.mode === 'features')
-  )
-  const choices = createMemo(() => (choosing() ? featureFileChoices(menu(), search()) : []))
-  const panel = createMemo(() => groupPanelChoices(menu(), search()))
+  const loadingPill = () => (adding() ? !!menu()?.filesLoading : !!menu()?.loading)
+  const choosing = () =>
+    !adding() &&
+    ((!menu()?.selectedGroupId && (menu()?.groups.length ?? 0) > 1) ||
+      (menu()?.mode === 'features' && !menu()?.selectedGroupId && !picked()))
+  const search = () => (adding() ? (menu()?.query ?? '') : query())
+  const selectedGroup = () =>
+    menu()?.groups.find(group => group.id === menu()?.selectedGroupId) ??
+    (menu()?.groups.length === 1 ? menu()?.groups[0] : undefined)
+  const canBack = () =>
+    !adding() && !choosing() && ((menu()?.groups.length ?? 0) > 1 || menu()?.mode === 'features')
+  const choices = createMemo(() => (choosing() ? featureFileChoices(menu(), search()) : []), {
+    lazy: true
+  })
+  const panel = createMemo(() => groupPanelChoices(menu(), search()), { lazy: true })
   const fileCount = () => `${panel().members.length} file${panel().members.length === 1 ? '' : 's'}`
   const back = () => {
     setQuery('')

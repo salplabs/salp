@@ -1,4 +1,4 @@
-import { resolveFileIcon } from '@salpland/ide-runtime/browser/shell'
+import { resolveFileIcon } from '@salplabs/ide-runtime/browser/shell'
 import type { FileSearch } from './fileSearch'
 import { commandBarScope, commandBarSearchText } from './commandBarText'
 import type { FeatureGroupView } from '~/shared/featureGroups'

@@ -1,5 +1,5 @@
 import { createSignal } from '@solidjs/signals'
-import type { ParticleEffectEdit } from '@salpland/editor-particle'
+import type { ParticleEffectEdit } from '@salplabs/editor-particle'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import { isNotFound } from '~/shared/preview/layeredFiles'
 import { resolveParticleAssets } from '../previewAssets'

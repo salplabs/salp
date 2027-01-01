@@ -1,4 +1,4 @@
-import type { BedrockGeometry, IUVObj, Vec3 } from '@salpland/model-viewer/core'
+import type { BedrockGeometry, IUVObj, Vec3 } from '@salplabs/model-viewer/core'
 import type { BlockModelDefinition } from './blockModels'
 
 /** Compose authored model parts without another geometry compiler. */

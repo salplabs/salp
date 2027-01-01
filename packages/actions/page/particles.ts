@@ -2,11 +2,12 @@ import {
   ParticleRuntime,
   ParticleDrawList,
   expandBillboardBounds
-} from '@salpland/particle-renderer'
-import type { CiParticleLook } from '@salpland/protocol'
-import { Vector3 } from '@salpland/pyrosome/spatial'
-import { frameLoop, orbit, OrbitCamera } from '@salpland/pyrosome/orbit'
-import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
+} from '@salplabs/particle-renderer'
+import type { CiParticleLook } from '@salplabs/protocol'
+import { Vector3 } from '@salplabs/pyrosome/spatial'
+import { frameLoop, orbit, OrbitCamera } from '@salplabs/pyrosome/orbit'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
 import type { Files } from './files'
 
 import type { Size, View } from './view'
@@ -71,7 +72,9 @@ export class ParticleView implements View {
     this.canvas.width = w
     this.canvas.height = h
     this.dirty = true
-    if (this.draw(0, 0)) this.request()
+    // Resizing clears the canvas. WebKit may need more than this one frame to show the new picture.
+    this.draw(0, 0)
+    this.request()
   }
 
   follow(other: this) {
@@ -175,7 +178,7 @@ export class ParticleView implements View {
 
   /** `elapsed` moves the camera, `seconds` the effect. Says whether the camera still moves. */
   draw(elapsed: number, seconds: number) {
-    if (!this.runtime || !this.surface || this.lost || (!seconds && !this.dirty)) return false
+    if (!this.runtime || !this.surface || this.lost) return false
     if (this.dirty) this.updateCamera(elapsed)
     this.runtime.advance(seconds, this.camera)
     this.list.render(this.surface, this.runtime, this.camera.clip, this.grid)

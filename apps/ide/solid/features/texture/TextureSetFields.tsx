@@ -1,7 +1,7 @@
 import { createEffect, onCleanup, Show, untrack } from 'solid-js'
-import { jsonEqual } from '@salpland/editor-json-form'
-import { NONE } from '@salpland/json-source/tape'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
+import { NONE } from '@salplabs/json-source/tape'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
 import { LocalText } from '../../../app/features/json-form/localText'
 import type { IdeLanguageClient } from '../../../app/workbench/lsp/ideLanguageClient'
@@ -73,7 +73,7 @@ function Fields(props: TextureSetFieldsProps) {
   const unsaved = () =>
     [...known.keys()].filter(name => {
       const value = valueOf(name)
-      return value !== undefined && !jsonEqual(value, known.get(name))
+      return value !== undefined && !jsonEquals(value, known.get(name))
     })
   /** Takes over the file, except for what is still waiting to be saved. */
   const read = () => {

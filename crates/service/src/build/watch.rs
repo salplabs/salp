@@ -1,104 +1,45 @@
 //! Following the file system for a build session.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
 
-use camino::{Utf8Path, Utf8PathBuf};
-use futures_channel::mpsc;
-use futures_util::StreamExt;
-use salp_fs::{is_within, FsError, PathKey, ProjectFs};
+use camino::Utf8Path;
+use salp_fs::{is_within, remove_subtree, FsError, PathKey, PathMapExt, ProjectFs};
 use salp_project::BuildChange;
-use salp_project_config::ProjectConfig;
-use salp_protocol::HostError;
 use salp_workspace::{SourceContent, WorkspaceSources};
 
-use crate::error;
-use crate::watch::{ProjectWatcher, WatchedPath};
-
-type Batches = mpsc::UnboundedReceiver<Vec<WatchedPath>>;
-
-/// The running watcher of a session. Dropping it ends [`Self::batches`].
-pub(super) struct SessionWatch {
-    excluded: Arc<Mutex<Vec<Utf8PathBuf>>>,
-    batches: Arc<tokio::sync::Mutex<Batches>>,
-    _watcher: notify::RecommendedWatcher,
-}
-
-impl SessionWatch {
-    pub(super) fn start(root: &str, excluded: Vec<Utf8PathBuf>) -> Result<Self, HostError> {
-        // Events name files by their real path.
-        let root = std::fs::canonicalize(root).map_err(error::internal)?;
-        let (watcher, events) = ProjectWatcher::new(root)?.split();
-        let excluded = Arc::new(Mutex::new(excluded));
-        let (sender, batches) = mpsc::unbounded();
-        let current = Arc::clone(&excluded);
-        std::thread::Builder::new()
-            .name("salp-build-watch".into())
-            .spawn(move || {
-                let excluded = || {
-                    let roots = current.lock().unwrap_or_else(PoisonError::into_inner);
-                    roots.clone()
-                };
-                while let Ok(paths) = events.next_paths(excluded) {
-                    if sender.unbounded_send(paths).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(error::internal)?;
-        Ok(Self {
-            excluded,
-            batches: Arc::new(tokio::sync::Mutex::new(batches)),
-            _watcher: watcher,
-        })
-    }
-
-    /// Ignore other folders from now on.
-    pub(super) fn exclude(&self, roots: Vec<Utf8PathBuf>) {
-        *self.excluded.lock().unwrap_or_else(PoisonError::into_inner) = roots;
-    }
-
-    /// Waits for the next changed paths, without keeping the watcher alive.
-    /// `None` once it stopped.
-    pub(super) fn next(
-        &self,
-    ) -> impl std::future::Future<Output = Option<Vec<WatchedPath>>> + Send + 'static {
-        let batches = Arc::clone(&self.batches);
-        async move { batches.lock().await.next().await }
-    }
-}
-
-/// Project folders whose changes never need a build: those in `outputs`, the
-/// outputs of every profile, and worlds, whose databases change all the time.
-pub(super) fn excluded_roots(
-    root: &str,
-    config: &ProjectConfig,
-    outputs: Vec<Utf8PathBuf>,
-) -> Vec<Utf8PathBuf> {
-    let mut roots = salp_project_config::output::project_output_roots(config);
-    roots.extend(outputs.into_iter().map(|output| {
-        // Events carry real paths, which the root may not be.
-        match output.strip_prefix(root) {
-            Ok(relative) if !relative.as_str().is_empty() => relative.to_owned(),
-            _ => output,
-        }
-    }));
-    roots.push("worlds".into());
-    let worlds = config.worlds.iter().flatten();
-    roots.extend(worlds.filter_map(|world| {
-        let world = world.trim_start_matches("./");
-        let folder = world.split('*').next()?.trim_end_matches('/');
-        (!folder.is_empty()).then(|| folder.into())
-    }));
-    roots
-}
+use crate::watch::WatchedPath;
 
 /// The saved contents a watched session was told about, `None` for a removed
 /// file. The IDE reports its own saves right away, so their events are no news.
 #[derive(Default)]
-pub(super) struct Reported(BTreeMap<PathKey, Option<SourceContent>>);
+pub(super) struct Reported {
+    saved: BTreeMap<PathKey, Option<SourceContent>>,
+    /// Whether the session read all files since, maybe with other contents.
+    pub(super) unchecked: bool,
+}
 
 impl Reported {
+    /// Whether the file on disk still has the contents the session was told
+    /// about. Lost events need a full refresh regardless; this only keeps a
+    /// save that arrives with them from being echoed.
+    pub(super) async fn confirms_save(&self, event: &WatchedPath, fs: &dyn ProjectFs) -> bool {
+        if event.rescan {
+            return false;
+        }
+        let Some(Some(saved)) = self.saved.get_path(&event.path) else {
+            return false;
+        };
+        let Ok(bytes) = fs.read(&event.path).await else {
+            return false;
+        };
+        match saved {
+            SourceContent::Text(text) => {
+                std::str::from_utf8(&bytes).is_ok_and(|bytes| text.equals(bytes))
+            }
+            SourceContent::Binary(saved) => **saved == *bytes,
+        }
+    }
+
     /// Note the change the session is about to be told. Returns whether it is news.
     pub(super) async fn note(
         &mut self,
@@ -111,7 +52,7 @@ impl Reported {
                 self.note_ancestors(path);
                 sources.invalidate(path);
                 let Ok(saved) = sources.read_shared(fs, path).await else {
-                    self.0.remove(&PathKey::from(path));
+                    self.saved.remove_path(path);
                     return true;
                 };
                 (path, Some(saved))
@@ -121,32 +62,58 @@ impl Reported {
             BuildChange::Directory(path) => {
                 let key = PathKey::from(path);
                 let gone = gone(fs, path).await;
-                if gone && self.0.get(&key) == Some(&None) {
+                if gone && self.saved.get(&key) == Some(&None) {
                     return false;
                 }
-                // What was told about files in there no longer holds: one
-                // that comes back with the same contents is news.
-                self.0
-                    .retain(|known, _| !is_within(known.as_str(), key.as_str()));
+                // A file that comes back with the same contents is news.
                 if gone {
-                    self.0.insert(key, None);
+                    remove_subtree(&mut self.saved, &key);
+                    self.saved.insert(key, None);
                 } else {
+                    // Its files stay as told until the session has looked at
+                    // them: a new folder is reported with the save in it.
+                    self.forget(&key, |_, saved| saved.is_none());
                     self.note_ancestors(path);
                 }
                 return true;
             }
             _ => return true,
         };
-        self.0.insert(PathKey::from(path), saved.clone()) != Some(saved)
+        self.saved.insert(PathKey::from(path), saved.clone()) != Some(saved)
+    }
+
+    /// After the session read the files in `folder` again, forget those it now
+    /// holds other contents of, or none: their next event is news.
+    pub(super) fn keep_held(
+        &mut self,
+        folder: &PathKey,
+        held: impl Fn(&Utf8Path) -> Option<SourceContent>,
+    ) {
+        self.forget(folder, |path, saved| {
+            saved.is_none() || held(path) != *saved
+        });
+    }
+
+    fn forget(
+        &mut self,
+        folder: &PathKey,
+        unknown: impl Fn(&Utf8Path, &Option<SourceContent>) -> bool,
+    ) {
+        let within = self.saved.range::<PathKey, _>(folder..);
+        let within = within.take_while(|(path, _)| is_within(path.as_str(), folder.as_str()));
+        let unknown = within.filter(|(path, saved)| unknown(path, saved));
+        let unknown = unknown.map(|(path, _)| path.clone()).collect::<Vec<_>>();
+        for path in unknown {
+            self.saved.remove(&path);
+        }
     }
 
     // A child save or directory rescan may be the only event for a
     // recreated tree. Its parents can be removed again.
     fn note_ancestors(&mut self, path: &Utf8Path) {
         for directory in path.ancestors().skip(1) {
-            let key = PathKey::from(directory);
-            if self.0.get(&key) == Some(&None) {
-                self.0.remove(&key);
+            if self.saved.get_path(directory) == Some(&None) {
+                self.saved.remove_path(directory);
             }
         }
     }
@@ -158,12 +125,14 @@ async fn gone(fs: &dyn ProjectFs, path: &Utf8Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
+    use camino::Utf8PathBuf;
     use salp_protocol::{
-        BuildOptions, BuildRequest, BuildRunRequest, BuildSessionChangesRequest, BuildSessionId,
+        BuildOptions, BuildRequest, BuildResponse, BuildRunRequest, BuildSessionId,
         BuildSessionOpenRequest, BuildSessionRequest, BuildStats, BuildWatchRequest, ErrorCode,
-        SessionChange, SourceDelta,
+        HostError, Request, Response, SessionChange, SourceDelta,
     };
 
     use super::*;
@@ -192,21 +161,21 @@ mod tests {
                 std::fs::write(path, text).unwrap();
             }
             let service = Service::new(NativeHost::new());
-            let opened = service
-                .request(BuildRequest::open_session(BuildSessionOpenRequest {
+            let id = service
+                .open_build(BuildSessionOpenRequest {
                     path: folder.path().to_str().unwrap().into(),
                     config_path: None,
                     options: BuildOptions {
                         saved_only: Some(true),
                         ..Default::default()
                     },
-                }))
+                })
                 .await
                 .unwrap();
             let project = Self {
                 service,
                 folder,
-                id: opened.session_id,
+                id,
             };
             project.watch(true).await;
             project
@@ -217,7 +186,9 @@ mod tests {
                 session_id: self.id.clone(),
                 enabled,
             };
-            let watched = self.service.request(BuildRequest::watch_session(request));
+            let watched = self
+                .service
+                .handle(Request::Build(BuildRequest::WatchSession(request)));
             watched.await.unwrap();
         }
 
@@ -231,17 +202,21 @@ mod tests {
                 tracked: Some(tracked),
                 full: Some(full),
             };
-            let built = self.service.request(BuildRequest::build_session(request));
-            built.await.unwrap()
+            self.service.run_build(request).await.unwrap()
         }
 
         async fn next(&self) -> Result<SourceDelta, HostError> {
             let request = BuildSessionRequest {
                 session_id: self.id.clone(),
             };
-            self.service
-                .request(BuildRequest::next_changes(request))
-                .await
+            let Response::Build(BuildResponse::SourceDelta(delta)) = self
+                .service
+                .handle(Request::Build(BuildRequest::NextChanges(request)))
+                .await?
+            else {
+                panic!("expected a source delta")
+            };
+            Ok(delta)
         }
 
         /// Wait until `path` is reported, and return all that was before it.
@@ -260,23 +235,49 @@ mod tests {
 
         /// Tell the session of a batch that lost events and names `paths`.
         async fn rescan(&self, paths: &[&str]) {
-            let mut batch = vec![WatchedPath {
-                path: Utf8PathBuf::new(),
-                rescan: true,
-            }];
-            batch.extend(paths.iter().map(|path| WatchedPath {
-                path: (*path).into(),
-                rescan: false,
-            }));
+            assert_eq!(self.lost_events(paths).await.changed, paths);
+        }
+
+        async fn lost_events(&self, paths: &[&str]) -> SourceDelta {
+            let files = paths.iter().map(|path| (*path, false));
+            self.take_in([("", true)].into_iter().chain(files)).await
+        }
+
+        /// Tell the session of a batch of paths, each with whether to rescan it.
+        async fn take_in<'a>(
+            &self,
+            batch: impl IntoIterator<Item = (&'a str, bool)>,
+        ) -> SourceDelta {
+            let batch = batch.into_iter().map(|(path, rescan)| WatchedPath {
+                path: path.into(),
+                rescan,
+            });
+            let batch = batch.collect::<Vec<_>>();
             let handles = self.service.state.builds.lookup(&self.id).unwrap();
             let fs = Arc::clone(&handles.admitted.source_fs);
-            let delta = handles
+            handles
                 .actor
                 .call(move |entry| Box::pin(async move { entry.take_in(batch, fs.as_ref()).await }))
                 .await
                 .unwrap()
-                .unwrap();
-            assert_eq!(delta.changed, paths);
+                .unwrap()
+        }
+
+        /// Open a project that hears only of the batches a test hands it.
+        async fn open_unwatched() -> Self {
+            let project = Self::open().await;
+            project.build(false).await;
+            let handles = project.service.state.builds.lookup(&project.id).unwrap();
+            handles.watch().take();
+            project
+        }
+
+        /// Save a file as the editor does, which reports it right away.
+        async fn save(&self, path: &str, text: &str) {
+            self.write(path, text);
+            let saved = vec![SessionChange::Path(path.into())];
+            let told = self.service.apply_build_changes(&self.id, saved);
+            assert_eq!(told.await.unwrap().changed, [path]);
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -331,20 +332,118 @@ mod tests {
         let project = Project::open().await;
         project.build(false).await;
         project.write("BP/a.txt", "saved here");
-        let changes = BuildSessionChangesRequest {
-            session_id: project.id.clone(),
-            changes: vec![SessionChange::Path("BP/a.txt".into())],
-        };
         let told = project
             .service
-            .request(BuildRequest::apply_changes(changes));
-        assert_eq!(told.await.unwrap().changed, ["BP/a.txt"]);
+            .apply_build_changes(&project.id, vec![SessionChange::Path("BP/a.txt".into())])
+            .await
+            .unwrap();
+        assert_eq!(told.changed, ["BP/a.txt"]);
         assert_eq!(project.build(true).await.files_written, 1);
 
         project.write("BP/b.txt", "saved elsewhere");
         let seen = project.next_until("BP/b.txt").await;
         assert!(!seen.iter().any(|path| path == "BP/a.txt"), "{seen:?}");
         assert!(!seen.iter().any(|path| path.starts_with("out")), "{seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_event_of_a_folder_keeps_the_saves_reported_in_it() {
+        let project = Project::open_unwatched().await;
+        std::fs::create_dir(project.folder.path().join("BP/new")).unwrap();
+        project.save("BP/new/c.txt", "here").await;
+        assert_eq!(project.build(true).await.files_written, 1);
+
+        // The system reports a new folder together with the file saved in it.
+        let both = [("BP/new", true), ("BP/new/c.txt", false)];
+        assert!(project.take_in(both).await.changed.is_empty());
+        assert!(project.take_in([both[0]]).await.changed.is_empty());
+        assert!(project.take_in([both[1]]).await.changed.is_empty());
+
+        // Every save elsewhere is news, right after ours too.
+        project.write("BP/new/c.txt", "elsewhere");
+        assert_eq!(project.take_in(both).await.changed, ["BP/new/c.txt"]);
+        assert!(project.take_in(both).await.changed.is_empty());
+        // Only the folder's event told of this one, so ours is news again.
+        project.save("BP/new/c.txt", "here").await;
+        project.write("BP/new/c.txt", "replaced");
+        assert_eq!(project.take_in([both[0]]).await.changed, ["BP/new/c.txt"]);
+        project.write("BP/new/c.txt", "here");
+        assert_eq!(project.take_in([both[1]]).await.changed, ["BP/new/c.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/new/c.txt").as_deref(), Some("here"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_changed_while_the_session_took_a_save_is_news_again() {
+        let project = Project::open_unwatched().await;
+        let handles = project.service.state.builds.lookup(&project.id).unwrap();
+        let fs = Arc::clone(&handles.admitted.source_fs);
+        let file = project.folder.path().join("BP/a.txt");
+        // The first batch after a build checks all reports.
+        project.take_in([]).await;
+        project.write("BP/a.txt", "ours");
+        let taken = handles.actor.call(move |entry| {
+            Box::pin(async move {
+                let saved = BuildChange::Upsert("BP/a.txt".into());
+                let reported = entry.reported.as_mut().unwrap();
+                assert!(reported.note(&saved, fs.as_ref(), &entry.sources).await);
+                // Another program writes before the session reads the file.
+                std::fs::write(&file, "between").unwrap();
+                entry.apply(vec![saved]).await.unwrap();
+                std::fs::write(&file, "ours").unwrap();
+            })
+        });
+        taken.await.unwrap();
+        let event = [("BP/a.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("ours"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_that_reads_everything_keeps_the_saves_it_read() {
+        let project = Project::open_unwatched().await;
+        for full in [false, true] {
+            let ours = if full { "ours, full" } else { "ours" };
+            project.save("BP/a.txt", ours).await;
+            project.run(false, full).await;
+            let event = [("BP/a.txt", false)];
+            assert!(project.take_in(event).await.changed.is_empty(), "{full}");
+            project.write("BP/a.txt", "elsewhere");
+            assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+
+            // The build read other contents than those reported before it.
+            project.save("BP/a.txt", ours).await;
+            project.write("BP/a.txt", "unseen");
+            project.run(false, full).await;
+            assert_eq!(project.output("BP/a.txt").as_deref(), Some("unseen"));
+            project.write("BP/a.txt", ours);
+            assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+            project.build(true).await;
+            assert_eq!(project.output("BP/a.txt").as_deref(), Some(ours));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_batch_checks_reported_saves_and_still_refreshes() {
+        let project = Project::open().await;
+        project.build(false).await;
+        project.write("BP/a.txt", "here");
+        project
+            .service
+            .apply_build_changes(&project.id, vec![SessionChange::Path("BP/a.txt".into())])
+            .await
+            .unwrap();
+        project.build(true).await;
+
+        // A different file changed without any named event.
+        project.write("BP/b.txt", "missed");
+        assert!(project.lost_events(&["BP/a.txt"]).await.changed.is_empty());
+        project.write("BP/a.txt", "away");
+        project.rescan(&["BP/a.txt", "config.json"]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("away"));
+        assert_eq!(project.output("BP/b.txt").as_deref(), Some("missed"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -487,13 +586,7 @@ mod tests {
             let stopping = async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 if stop {
-                    let request = BuildSessionRequest {
-                        session_id: project.id.clone(),
-                    };
-                    let disposed = project
-                        .service
-                        .request(BuildRequest::dispose_session(request));
-                    disposed.await.unwrap();
+                    project.service.dispose_build(&project.id).await.unwrap();
                 } else {
                     project.watch(false).await;
                 }
@@ -552,40 +645,23 @@ mod tests {
             id: "moth".into(),
             title: String::new(),
         };
-        let created = project
+        project.service.open_draft(draft).await.unwrap();
+        let session_id = project
             .service
-            .request(salp_protocol::DraftRequest::open(draft));
-        created.await.unwrap();
-        let opened = project
-            .service
-            .request(BuildRequest::open_session(BuildSessionOpenRequest {
+            .open_build(BuildSessionOpenRequest {
                 path: root,
                 config_path: None,
                 options: BuildOptions::default(),
-            }))
+            })
             .await
             .unwrap();
         let request = BuildWatchRequest {
-            session_id: opened.session_id,
+            session_id,
             enabled: true,
         };
         let watched = project
             .service
-            .request(BuildRequest::watch_session(request));
+            .handle(Request::Build(BuildRequest::WatchSession(request)));
         assert_eq!(watched.await.unwrap_err().code, ErrorCode::InvalidInput);
-    }
-
-    #[test]
-    fn outputs_and_worlds_are_not_watched() {
-        let config = salp_project_config::parse_project_config(
-            r#"{"name":"Demo","packs":{"behavior":"BP"},"worlds":["./saves/*","./*"]}"#,
-        )
-        .unwrap();
-        let outputs = vec!["/project/out".into(), "/games/packs".into()];
-        let roots = excluded_roots("/project", &config, outputs);
-        for root in ["out", "/games/packs", "worlds", "saves"] {
-            assert!(roots.contains(&root.into()), "{roots:?}");
-        }
-        assert!(!roots.contains(&"".into()));
     }
 }

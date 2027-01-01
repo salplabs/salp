@@ -1,7 +1,7 @@
 import { whenSettled } from '~/runtime/settled'
 import { createMemo as createDerived, createSignal as createCell } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import { compileBedrockGeometry, type BedrockGeometry } from '@salpland/model-viewer/core'
+import { compileBedrockGeometry, type BedrockGeometry } from '@salplabs/model-viewer/core'
 import {
   serializeGeometryDocument,
   type EditableGeometry,
@@ -10,12 +10,12 @@ import {
   pasteModelElements,
   type ModelClipboardPayload,
   type ModelElementRef
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { useModelStructureCommands } from './runtime/useModelStructureCommands'
 
 function createContext() {
-  const document = createCell<import('@salpland/editor-model').GeometryDocument | null>({
+  const document = createCell<import('@salplabs/editor-model').GeometryDocument | null>({
     formatVersion: '1.21.0',
     legacy: false,
     extras: {},

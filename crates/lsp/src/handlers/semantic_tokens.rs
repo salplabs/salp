@@ -1,8 +1,8 @@
 //! Semantic token requests: full, delta and range.
 
 use crate::outbound::Encoding;
-use crate::rpc::{encoded_response, typed_response};
-use crate::semantic_tokens::{finalize_semantic_token_response, flat_data_to_tokens};
+use crate::rpc::typed_response;
+use crate::schedulers::{CompletedTokens, TokenReply};
 use crate::{Dispatcher, Outbound};
 
 use lsp_types::{
@@ -38,12 +38,7 @@ impl Dispatcher {
         range: Option<Range>,
         previous_result_id: Option<String>,
     ) -> Vec<Value> {
-        let Some(version) = self
-            .analysis
-            .document_info(&uri)
-            .filter(|document| document.language.is_supported())
-            .map(|document| document.version)
-        else {
+        let Some((_, version)) = self.analysis.supported_document(&uri) else {
             return typed_response(id, lsp_types::SemanticTokens::default());
         };
         if self.defer_diagnostics {
@@ -60,6 +55,9 @@ impl Dispatcher {
                 .schedule(request_id, uri, version, range, previous_result_id, due);
             return Vec::new();
         }
+        let Some(id) = id else {
+            return Vec::new();
+        };
         let tokens = self.analysis.semantic_token_data(
             &uri,
             range.map(|range| {
@@ -70,54 +68,22 @@ impl Dispatcher {
             }),
         );
         self.finish_semantic_tokens(
-            id,
-            &uri,
-            version,
-            tokens,
-            range,
-            previous_result_id,
+            CompletedTokens {
+                replies: vec![TokenReply {
+                    packed: false,
+                    id,
+                    previous_result_id,
+                }],
+                uri,
+                version,
+                tokens,
+                range,
+            },
             Encoding::Value,
         )
         .into_iter()
         .map(Outbound::into_value)
         .collect()
-    }
-
-    /// Encode computed tokens as a full, delta or range response. Full data
-    /// is kept even when answering with a delta, so the next request can diff
-    /// against this result id.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish_semantic_tokens(
-        &mut self,
-        id: Option<Value>,
-        uri: &str,
-        version: i32,
-        tokens: Box<[u32]>,
-        range: Option<Range>,
-        previous_result_id: Option<String>,
-        encoding: Encoding,
-    ) -> Vec<Outbound> {
-        if range.is_some() {
-            return encoded_response(
-                id,
-                &lsp_types::SemanticTokens {
-                    result_id: None,
-                    data: flat_data_to_tokens(&tokens),
-                },
-                encoding,
-            );
-        }
-        let data = tokens.into_vec();
-        let finalized = finalize_semantic_token_response(
-            uri,
-            version,
-            &data,
-            previous_result_id.as_deref(),
-            Some(&self.semantic_token_results),
-            previous_result_id.is_some(),
-        );
-        self.remember_semantic_tokens(uri, version, data);
-        encoded_response(id, &finalized, encoding)
     }
 
     pub(crate) fn semantic_tokens_range(

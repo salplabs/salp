@@ -7,7 +7,20 @@ import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { useProjectDiagnostics } from './useProjectDiagnostics'
 import type { BuildState } from './useBuildSession'
 import { initialBuildState } from '~/utils/buildState'
-import { groupProblems, summarizeProblemPaths, type ProblemDiagnostic } from '~/utils/problems'
+import { groupProblems, type ProblemDiagnostic } from '~/utils/problems'
+import { ProblemTable } from '~/utils/problemTable'
+
+/** What the language service has: a table with its problems, and a signal for other ones. */
+function languageProblems(problems: Record<string, Diagnostic[]>) {
+  const table = new ProblemTable()
+  const [language, setRevision] = createSignal(0)
+  const publish = (problems: Record<string, Diagnostic[]>) => {
+    for (const [path, list] of Object.entries(problems)) table.set('language', path, list)
+    setRevision(table.revision)
+  }
+  for (const [path, list] of Object.entries(problems)) table.set('language', path, list)
+  return { table, language, publish }
+}
 
 function emptyBuild(): BuildState {
   return {
@@ -21,20 +34,15 @@ function emptyBuild(): BuildState {
 
 it('aggregates independent sources and filters provider tags', async () => {
   const owner = createLifetime()
-  const language = createSignal(
-    new Map<string, Diagnostic[]>([
-      [
-        'BP/a.json',
-        [
-          {
-            message: 'Schema',
-            severity: 1,
-            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
-          }
-        ]
-      ]
-    ])
-  )
+  const { publish, ...language } = languageProblems({
+    'BP/a.json': [
+      {
+        message: 'Schema',
+        severity: 1,
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+      }
+    ]
+  })
   const build = createSignal<BuildState>({
     ...initialBuildState(),
     phase: 'error',
@@ -50,7 +58,7 @@ it('aggregates independent sources and filters provider tags', async () => {
   )
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
-      language: language[0],
+      ...language,
       build: build[0],
       minecraft: minecraft[0],
       projectRoot: createSignal('/project' as const)[0]
@@ -60,8 +68,9 @@ it('aggregates independent sources and filters provider tags', async () => {
   expect(groupProblems(diagnostics.problems(), { sources: new Set(['minecraft']) })).toMatchObject([
     { path: '', name: 'Project / runtime', items: [{ line: null, occurrences: 5 }] }
   ])
-  expect(summarizeProblemPaths(diagnostics.problems()).get('')).toBeUndefined()
-  language[1](new Map())
+  expect(diagnostics.summary().get('')).toBeUndefined()
+  expect(diagnostics.summary().get('BP')).toEqual({ severity: 1, count: 2 })
+  publish({ 'BP/a.json': [] })
   await whenSettled()
   expect(diagnostics.counts()).toEqual({ errors: 1, warnings: 1, infos: 0 })
   build[1](emptyBuild)
@@ -70,7 +79,7 @@ it('aggregates independent sources and filters provider tags', async () => {
   owner.dispose()
 })
 
-it('keeps unchanged language files identity-stable across flushes', async () => {
+it('leaves the problems and badges of other files alone when one changes', async () => {
   const owner = createLifetime()
   const unchanged: Diagnostic[] = [
     {
@@ -79,38 +88,40 @@ it('keeps unchanged language files identity-stable across flushes', async () => 
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
     }
   ]
-  const language = createSignal(new Map<string, Diagnostic[]>([['BP/a.json', unchanged]]))
+  const { publish, ...language } = languageProblems({ 'BP/a.json': unchanged })
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
-      language: language[0],
+      ...language,
       build: createSignal(emptyBuild())[0],
       minecraft: createSignal(new Map<string, ProblemDiagnostic[]>())[0],
       projectRoot: createSignal('/project' as const)[0]
     })
   )
-  const before = diagnostics.problems().get('BP/a.json')
-  language[1](
-    new Map([
-      ['BP/a.json', unchanged],
-      [
-        'BP/b.json',
-        [
-          {
-            message: 'New',
-            severity: 2,
-            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
-          }
-        ]
-      ]
-    ])
-  )
+  const { counts, summary } = diagnostics
+  const badges = summary()
+  publish({
+    'BP/b.json': [
+      {
+        message: 'New',
+        severity: 2,
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+      }
+    ]
+  })
   await whenSettled()
-  expect(diagnostics.problems().get('BP/a.json')).toBe(before)
-  expect(before).toBe(unchanged)
+  expect(diagnostics.problems().get('BP/a.json')).toEqual(unchanged)
   expect(
     groupProblems(diagnostics.problems(), { sources: new Set(['language']) })[0]?.items[0]
   ).toMatchObject({ provider: 'language', message: 'Schema' })
-  expect(diagnostics.counts()).toEqual({ errors: 1, warnings: 1, infos: 0 })
+  expect(counts()).toEqual({ errors: 1, warnings: 1, infos: 0 })
+  expect(summary()).not.toBe(badges)
+  // Whatever only counts problems stays as it is when one moves.
+  const [sameCounts, sameBadges, shown] = [counts(), summary(), diagnostics.problems()]
+  publish({ 'BP/a.json': unchanged.map(item => ({ ...item, message: 'Moved' })) })
+  await whenSettled()
+  expect(counts()).toBe(sameCounts)
+  expect(summary()).toBe(sameBadges)
+  expect(diagnostics.problems()).not.toBe(shown)
   owner.dispose()
 })
 
@@ -125,7 +136,7 @@ it('shows an unused ignore once when the language server and lint both report it
   const lint = (line: number): ProblemDiagnostic => ({ ...at(line), provider: 'lint' })
   const diagnostics = owner.run(() =>
     useProjectDiagnostics({
-      language: createSignal(new Map<string, Diagnostic[]>([['BP/a.mcfunction', [at(0)]]]))[0],
+      ...languageProblems({ 'BP/a.mcfunction': [at(0)] }),
       build: createSignal(emptyBuild())[0],
       minecraft: createSignal(new Map<string, ProblemDiagnostic[]>())[0],
       lint: createSignal(

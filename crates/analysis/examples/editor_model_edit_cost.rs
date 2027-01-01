@@ -1,7 +1,6 @@
 //! Manual probe: visual-editor schema batches on a large entity before and after an edit.
 //! Reports observations, never timing assertions.
 use salp_analysis::{Analysis, WorkspaceFileEntry, WorkspaceSnapshot};
-use std::sync::Arc;
 use std::time::Instant;
 
 const URI: &str = "file:///salp/workspace/BP/entities/large.json";
@@ -107,7 +106,7 @@ fn main() {
             files: vec![WorkspaceFileEntry {
                 bytes: None,
                 path: "BP/entities/large.json".into(),
-                source: Arc::from(first.as_str()),
+                source: salp_revision::Revision::from(first.as_str()),
             }],
             revision: 0,
         })
@@ -131,9 +130,7 @@ fn main() {
             .unwrap_or(3);
         for run in 0..runs {
             let start = Instant::now();
-            let job = analysis
-                .prepare_document_diagnostics(URI, Default::default())
-                .unwrap();
+            let job = analysis.prepare_document_diagnostics(URI).unwrap();
             let result = salp_analysis::run_diagnostics(job);
             if let Some(path) = std::env::var_os("PROBE_DUMP_FINDINGS").filter(|_| run == 0) {
                 std::fs::write(path, format!("{:#?}", result.findings)).unwrap();
@@ -163,9 +160,7 @@ fn main() {
                 true,
             );
             let start = Instant::now();
-            let job = analysis
-                .prepare_document_diagnostics(URI, Default::default())
-                .unwrap();
+            let job = analysis.prepare_document_diagnostics(URI).unwrap();
             let _ = salp_analysis::run_diagnostics(job);
             println!(
                 "{}",

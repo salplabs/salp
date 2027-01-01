@@ -20,8 +20,6 @@ use thiserror::Error;
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 
-use salp_export::write_zip_entries;
-
 const MAX_PACK_FOLDER_LEN: usize = 10;
 const TEMPLATE_VERSION: [u32; 3] = [1, 0, 0];
 
@@ -38,9 +36,6 @@ pub enum WorldArchiveError {
     #[diagnostic(code(salp::world_archive::invalid))]
     Invalid { message: String },
 }
-
-/// Backward-compatible error name for world-template exports.
-pub type MctemplateError = WorldArchiveError;
 
 impl WorldArchiveError {
     fn invalid(message: impl Into<String>) -> Self {
@@ -64,15 +59,13 @@ pub struct MctemplateMetadata {
     pub version: Option<[u32; 3]>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorldArchive {
+pub(crate) struct WorldArchive {
     pub bytes: Vec<u8>,
     pub behavior_packs: Vec<String>,
     pub resource_packs: Vec<String>,
 }
-
-/// Backward-compatible result name for world-template exports.
-pub type MctemplateArchive = WorldArchive;
 
 /// A world archive's entries before zipping, for exports that publish them in one pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +90,7 @@ struct PreparedWorldArchive<'a> {
 }
 
 impl PreparedWorldArchive<'_> {
+    #[cfg(test)]
     fn zip(self) -> Result<WorldArchive, WorldArchiveError> {
         let mut entries = Vec::with_capacity(self.world.len() + self.embedded.len());
         entries.extend(
@@ -114,7 +108,7 @@ impl PreparedWorldArchive<'_> {
             entries.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "world archive entries must be unique and sorted"
         );
-        let bytes = write_zip_entries(&entries, world_zip_options())
+        let bytes = salp_export::write_zip_entries(&entries, world_zip_options())
             .map_err(|error| WorldArchiveError::invalid(error.to_string()))?;
         Ok(WorldArchive {
             bytes,
@@ -303,11 +297,9 @@ fn archive_relative(root: &Path, path: &Path) -> Result<String, WorldArchiveErro
     Ok(parts.join("/"))
 }
 
-/// Package a playable world with the built behavior and resource packs.
-///
-/// Source world data is preserved, including any existing manifest or text files.
-/// Unlike a template export, this does not generate template metadata.
-pub fn create_mcworld(
+/// [`mcworld_files`] as an archive.
+#[cfg(test)]
+fn create_mcworld(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, Vec<u8>>,
     world_name: &str,
@@ -315,7 +307,10 @@ pub fn create_mcworld(
     prepare_world_archive(world_files, built_files, world_name, None)?.zip()
 }
 
-/// [`create_mcworld`]'s entries, unzipped.
+/// The entries of a playable world with the built behavior and resource packs.
+///
+/// Source world data is preserved, including any existing manifest or text files.
+/// Unlike a template export, this does not generate template metadata.
 pub fn mcworld_files(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, impl AsRef<[u8]>>,
@@ -325,11 +320,12 @@ pub fn mcworld_files(
 }
 
 /// Package a world template with built packs and template metadata.
-pub fn create_mctemplate(
+#[cfg(test)]
+pub(crate) fn create_mctemplate(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, Vec<u8>>,
     metadata: &MctemplateMetadata,
-) -> Result<MctemplateArchive, MctemplateError> {
+) -> Result<WorldArchive, WorldArchiveError> {
     prepare_world_archive(
         world_files,
         built_files,
@@ -344,7 +340,7 @@ pub fn mctemplate_files(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, impl AsRef<[u8]>>,
     metadata: &MctemplateMetadata,
-) -> Result<WorldArchiveFiles, MctemplateError> {
+) -> Result<WorldArchiveFiles, WorldArchiveError> {
     Ok(prepare_world_archive(
         world_files,
         built_files,
@@ -592,14 +588,8 @@ fn ensure_manifest(files: &mut BTreeMap<String, Vec<u8>>, metadata: &MctemplateM
             "version": version,
         }],
     });
-    let authors: Vec<&str> = metadata
-        .authors
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .collect();
-    if !authors.is_empty() {
-        manifest["metadata"] = serde_json::json!({ "authors": authors });
+    if !metadata.authors.is_empty() {
+        manifest["metadata"] = serde_json::json!({ "authors": metadata.authors });
     }
     if let Ok(mut bytes) = serde_json::to_vec_pretty(&manifest) {
         bytes.push(b'\n');
@@ -823,7 +813,7 @@ fn world_title(files: &BTreeMap<String, Vec<u8>>, fallback: &str) -> String {
 }
 
 pub(crate) fn parse_languages(bytes: &[u8]) -> Result<Vec<String>, String> {
-    serde_json::from_value(parse_manifest(bytes)?).map_err(|error| error.to_string())
+    salp_json::from_value(parse_manifest(bytes)?).map_err(|error| error.to_string())
 }
 
 pub(crate) fn lang_defines(source: &str, key: &str) -> bool {

@@ -1,6 +1,6 @@
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { WorkspaceSources } from '@salpland/ide-core/workspace'
+import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTextureHostContext, createTextureTab, reuseTextureTab } from './textureContracts'
 import { EditorGroupStore } from '~/workbench/editor/ideGroups'
@@ -135,7 +135,7 @@ describe('Texture feature tab ownership', () => {
   it('owns complete settings actions and gates every runtime action on editor focus', () => {
     const settings = flattenActionGroups(textureActionAdapter.createSettingsGroups!())
     expect(settings.map(action => action.id)).toEqual(
-      expect.arrayContaining(['texture.tool.brush', 'texture.copy', 'texture.deleteSelection'])
+      expect.arrayContaining(['texture.tool.pencil', 'texture.copy', 'texture.deleteSelection'])
     )
     expect(settings.every(action => action.run === undefined)).toBe(true)
     const runtime = flattenActionGroups(

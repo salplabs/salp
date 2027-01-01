@@ -10,10 +10,11 @@ use salp_project_config::RequiresContext;
 fn retained_ast_shares_source_and_lazy_queries_do_not_change_equality() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<CommandDocument>();
-    let source: Arc<str> = Arc::from("execute positioned 1 2 3 run function demo:tick\r\n");
-    let document = CommandDocument::parse(Arc::clone(&source));
-    let other = CommandDocument::parse(Arc::clone(&source));
-    assert!(Arc::ptr_eq(&source, &document.ast().shared_source()));
+    let source =
+        salp_revision::Revision::from("execute positioned 1 2 3 run function demo:tick\r\n");
+    let document = CommandDocument::parse(source.clone());
+    let other = CommandDocument::parse(source.clone());
+    assert!(std::ptr::eq(source.as_ref(), document.ast().source()));
     assert_eq!(document.function_references()[0].name.as_ref(), "demo/tick");
     assert_eq!(document.symbol_spans().len(), 1);
     assert_eq!(document, other);
@@ -44,7 +45,7 @@ fn complete_short_overloads_remain_valid_while_longer_overloads_offer_completion
     assert!(
         next_completion_arguments(&["custom", "1", ""], &catalog, &EmptySchemaProvider)
             .iter()
-            .any(|argument| argument.argument_name == "second")
+            .any(|argument| argument.name() == "second")
     );
 }
 
@@ -61,17 +62,20 @@ fn semantic_tree_borrows_catalog_nodes_and_nests_command_arguments() {
         assert!(node
             .binding
             .command
-            .arguments
+            .arguments()
             .iter()
-            .any(|argument| std::ptr::eq(argument, node.binding.argument)));
+            .any(|argument| argument == node.binding.argument));
     }
     let json = bound
         .nodes
         .iter()
-        .find(|node| node.binding.argument.argument_type == ArgumentType::JsonData)
+        .find(|node| node.binding.argument.argument_type() == ArgumentType::JsonData)
         .unwrap();
     let parent = &bound.nodes[json.parent.unwrap()];
-    assert_eq!(parent.binding.argument.argument_type, ArgumentType::Command);
+    assert_eq!(
+        parent.binding.argument.argument_type(),
+        ArgumentType::Command
+    );
     assert_eq!(tokens[parent.token].word, "tellraw");
 }
 
@@ -123,7 +127,7 @@ fn winning_overload_keeps_only_its_nodes_and_rebases_nested_parents() {
     assert_eq!(bound.nodes.len(), 2);
     assert_eq!(bound.nodes[0].parent, None);
     assert_eq!(bound.nodes[1].parent, Some(0));
-    assert_eq!(bound.nodes[1].binding.argument.argument_name, "chosen");
+    assert_eq!(bound.nodes[1].binding.argument.name(), "chosen");
 }
 
 #[test]

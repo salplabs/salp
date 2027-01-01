@@ -20,6 +20,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       changed: ${{ steps.changed.outputs.changed }}
+      data: ${{ steps.data.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,14 +30,21 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      # Nightlies use the newest data and leave no tag in its repository.
+      - id: data
+        name: Choose the commit of salplabs/data
+        run: |
+          commit="$(node .github/scripts/data.mjs resolve)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - id: changed
-        name: Skip commits that already have a nightly
+        name: Skip a nightly if neither Salp nor its data changed
         env:
           GH_TOKEN: ${{ github.token }}
+          DATA_COMMIT: ${{ steps.data.outputs.commit }}
         run: |
           notes="$(gh release view channel-nightly --json body -q .body 2>/dev/null || true)"
           case "$notes" in
-            *"Built from commit $GITHUB_SHA."*) echo changed=false >> "$GITHUB_OUTPUT" ;;
+            *"Built from commit $GITHUB_SHA with data commit $DATA_COMMIT."*) echo changed=false >> "$GITHUB_OUTPUT" ;;
             *) echo changed=true >> "$GITHUB_OUTPUT" ;;
           esac
       - id: version
@@ -48,6 +56,7 @@ jobs:
     uses: ./.github/workflows/cli.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      data: ${{ needs.version.outputs.data }}
 
   desktop:
     needs: version
@@ -56,6 +65,7 @@ jobs:
     secrets: inherit
     with:
       version: ${{ needs.version.outputs.version }}
+      data: ${{ needs.version.outputs.data }}
 
   publish:
     needs: [version, cli, desktop]
@@ -86,9 +96,15 @@ jobs:
       - run: node .github/scripts/release.mjs updater-manifest --tag "$TAG"
       - run: node .github/scripts/release.mjs checksums
       - name: Publish the nightly prerelease
-        run: >-
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
-          --target "$GITHUB_SHA" --prerelease --latest=false
-          --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+        run: |
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft --jq .isDraft || true)"
+          if [ "$draft" != false ]; then
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Nightly $TAG" --generate-notes --notes-file docs/release-notice.md
+          fi
       - name: Point the nightly channel at it and keep the last 7 nightlies
-        run: node .github/scripts/publish-channel.mjs --channel nightly --tag "$TAG" --keep 7
+        run: >-
+          node .github/scripts/publish-channel.mjs --channel nightly --tag "$TAG" --keep 7
+          --data ${{ needs.version.outputs.data }}

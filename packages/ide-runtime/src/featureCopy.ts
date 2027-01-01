@@ -4,8 +4,9 @@
  * Pure: callers fetch the group, supply file reads and write the result.
  */
 
-import type { FeatureGroup, FeatureGroupMember, FeatureGroupRecord } from '@salpland/protocol'
+import type { FeatureGroup, FeatureGroupMember, FeatureGroupRecord } from '@salplabs/protocol'
 import {
+  Jsonc,
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   blankJsoncComments,
@@ -22,12 +23,16 @@ import {
   uniqueKey,
   valueAtPointer,
   escapeRegExp
-} from '@salpland/json-source'
-import { mapConcurrent } from '@salpland/task-queue'
+} from '@salplabs/json-source'
+import { mapConcurrent } from '@salplabs/task-queue'
 import { langValues } from './langFile'
-import { isProjectPathEqualOrUnder, joinProjectPath, normalizeProjectPath } from './paths'
+import {
+  isProjectPathEqualOrUnder,
+  isTextFilePath,
+  joinProjectPath,
+  normalizeProjectPath
+} from './paths'
 
-const TEXT_FILE = /\.(?:json|jsonc|lang|mcfunction|txt|js|material|fragment|vertex)$/i
 /** Independent files read at once while copying. */
 const CONCURRENT_READS = 8
 const REFERENCE_PREFIXES = [
@@ -36,11 +41,6 @@ const REFERENCE_PREFIXES = [
   'animation.',
   'geometry.'
 ]
-
-/** Pack files read and written as text rather than bytes. */
-export function isTextFilePath(path: string): boolean {
-  return TEXT_FILE.test(path)
-}
 
 /** Where a copied feature's files come from: vanilla packs or the project. */
 export type FeatureCopySource = {
@@ -155,13 +155,14 @@ export function projectFeatureSource(
  * so comments, formatting and member order stay as written. Null for a text
  * that is not JSON.
  */
-export function rewriteJsoncStrings(
-  source: string,
+function rewriteJsoncStrings(
+  file: Jsonc,
   rewrite: (value: string) => string,
   /** Pointers whose keys and values, and everything inside them, stay as written. */
   keep: readonly string[] = []
 ): string | null {
-  const locations = jsoncNodeLocations(source)
+  const { source } = file
+  const locations = jsoncNodeLocations(file)
   if (!locations.size) return null
   const strings: { start: number; end: number }[] = []
   for (const [pointer, { start, end, valueStart, keyEnd }] of locations) {
@@ -207,10 +208,10 @@ function setAt(root: unknown, pointer: string, next: unknown): boolean {
 }
 
 /** Create the objects along `pointer` that do not exist yet. */
-function ensureJsoncObject(source: string, pointer: string): string | null {
-  if (!pointer || hasJsoncValue(source, pointer)) return source
+function ensureJsoncObject(file: Jsonc, pointer: string): Jsonc | null {
+  if (!pointer || hasJsoncValue(file, pointer)) return file
   const parent = parentPointerOf(pointer)
-  const withParent = ensureJsoncObject(source, parent)
+  const withParent = ensureJsoncObject(file, parent)
   const key = lastPointerSegmentOf(pointer)
   return withParent && appendJsoncObjectProperty(withParent, parent, key, {})
 }
@@ -354,17 +355,20 @@ export async function copyFeature(
     for (const id of member.identifiers) renames.set(id, identifier(id))
   }
   const rename = (value: string) => renames.get(value) ?? value
+  // A model that inherits is written `name:parent`.
+  const renameInModel = (value: string) =>
+    renames.get(value) ?? value.split(':').map(rename).join(':')
 
   // Shared records. A key names the same thing in every shared file (a
   // block's texture key is both a terrain and a flipbook key), so a key gets
   // one new name, and all its records are copied, when any of them changes.
-  const documents = new Map<string, string>()
+  const documents = new Map<string, Jsonc>()
   const recorded = shared.filter(member => member.records?.length)
   const recordedBytes = await mapConcurrent(recorded, CONCURRENT_READS, member =>
     source.readBytes(member.path)
   )
   for (const [index, member] of recorded.entries()) {
-    const text = blankJsoncComments(decodeUtf8(recordedBytes[index]!))
+    const text = new Jsonc(blankJsoncComments(decodeUtf8(recordedBytes[index]!)))
     for (const record of member.records!) {
       // The index may lag behind unsaved edits; never copy the wrong record.
       const key = record.keyPointer
@@ -402,7 +406,7 @@ export async function copyFeature(
   }
   const takenKeys = new Map<string, Set<string>>()
   /** The project's text of each shared file the copy may add records to, once read below. */
-  const projectTexts = new Map<string, string | null>()
+  const projectTexts = new Map<string, Jsonc | null>()
   const projectKeys = (member: FeatureGroupMember, container: string) => {
     const path = source.target(member.path)
     const id = `${path}\0${container}`
@@ -447,7 +451,8 @@ export async function copyFeature(
       projectPaths.add(path)
   }
   await mapConcurrent([...projectPaths], CONCURRENT_READS, async path => {
-    projectTexts.set(path, await options.readProjectText(path))
+    const text = await options.readProjectText(path)
+    projectTexts.set(path, text === null ? null : new Jsonc(text))
   })
   // Copying one key can change records that reference it, so repeat until stable.
   for (let changed = true; changed && copiesLinked;) {
@@ -514,7 +519,8 @@ export async function copyFeature(
     const bytes = contents[index]!
     if (/\.jsonc?$/i.test(path)) {
       const original = decodeUtf8(bytes)
-      if (jsoncValueKind(original, '') !== 'object')
+      const read = new Jsonc(original)
+      if (jsoncValueKind(read, '') !== 'object')
         throw new Error(`${member.path} is not a JSON object.`)
       const result =
         owns(member) && options.editOwned
@@ -522,8 +528,13 @@ export async function copyFeature(
           : original
       const edited = typeof result === 'string' ? { text: result, keep: [] } : result
       const keep = edited.keep ?? []
-      let text = rewriteJsoncStrings(edited.text, rename, keep)
-      if (text === null) throw new Error(`${member.path} could not be read as JSON.`)
+      const rewritten = rewriteJsoncStrings(
+        edited.text === original ? read : new Jsonc(edited.text),
+        member.kind === 'geometry' ? renameInModel : rename,
+        keep
+      )
+      if (rewritten === null) throw new Error(`${member.path} could not be read as JSON.`)
+      let text = new Jsonc(rewritten)
       for (const reference of member.references ?? []) {
         const renamed = renamedReference(reference.value)
         // An edit that replaced the reference keeps its own value.
@@ -538,7 +549,7 @@ export async function copyFeature(
       operations.push({
         path,
         kind: 'text',
-        content: text,
+        content: text.source,
         policy: 'create',
         label: owns(member) ? 'Feature definition' : 'Feature dependency',
         source: member.path
@@ -604,22 +615,22 @@ export async function copyFeature(
  */
 function mergeShared(
   path: string,
-  existing: string | null,
-  sourceText: string,
+  existing: Jsonc | null,
+  original: Jsonc,
   entries: Array<{ container: string; key?: string; value: unknown }>
 ): FeatureCopyOperation {
   let source = existing
   if (source === null) {
-    const root = jsoncNodeValue(sourceText, '')
+    const root = jsoncNodeValue(original, '')
     const skeleton = Array.isArray(root)
       ? []
       : Object.fromEntries(
           Object.entries(isObject(root) ? root : {}).filter(([, value]) => !isObject(value))
         )
-    source = `${JSON.stringify(skeleton, null, 2)}\n`
+    source = new Jsonc(`${JSON.stringify(skeleton, null, 2)}\n`)
   }
   for (const { container, key, value } of entries) {
-    let next: string | null
+    let next: Jsonc | null
     if (key === undefined) next = appendJsoncArrayItem(source, container, value)
     else {
       const withContainer = ensureJsoncObject(source, container)
@@ -634,7 +645,7 @@ function mergeShared(
   return {
     path,
     kind: 'text',
-    content: source,
+    content: source.source,
     policy: 'merge',
     label: `Add ${count} ${count === 1 ? 'entry' : 'entries'} to ${path.slice(path.lastIndexOf('/') + 1)}`
   }

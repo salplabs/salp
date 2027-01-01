@@ -1,106 +1,174 @@
-import type { Names, Tape } from '@salpland/json-source/tape'
-import { isSuggested, propertyOf, titleOf, type FormProperty, type FormSchema } from './formSchema'
-
-const NO_PROPERTY = -1
+import type { Strings } from '@salplabs/columns'
+import {
+  emptyFormSchema,
+  isSuggested,
+  titleOf,
+  type FormProperty,
+  type FormSchema
+} from './formSchema'
 
 /**
- * What a form keeps asking about one kind of group. A file has thousands of groups, but only a few
- * kinds of them, so each question is answered once per kind.
+ * What a form keeps asking about the members that one kind of group can have. A file has thousands
+ * of groups, but only a few kinds of them, so each question is answered once per kind.
  */
-export class Shape {
+export class Members {
   /** The members that have to be there, and those worth offering, by their place in the schema. */
   readonly required: number[] = []
   readonly suggested: number[] = []
   /** Both of them, for those who want to see everything. */
   readonly shown: number[] = []
-  /** The place of a member by the number of its name, as far as anybody asked. */
-  private readonly places = new Map<number, number>()
-  private readonly properties: readonly FormProperty[]
-  private readonly members: FormSchema[] = []
-  /** The last group that was looked at in which a member was there. */
-  private readonly seen: Int32Array
-  private look = 0
-  private query = ''
-  private matching: number[] = []
+  /** The names of the members, as the numbers that the tape has for them. */
+  readonly keys: Int32Array
+  /** The same numbers in their order, to find one in a few steps, and the places of these. */
+  private readonly sorted: Int32Array
+  private readonly places: Uint16Array
+  /** The shapes of the members by their places, as far as the file has them. */
+  private readonly shapes: Shape[] = []
+  private other: Shape | undefined
 
   constructor(
-    readonly schema: FormSchema,
-    private readonly names: Names
+    private readonly schema: FormSchema,
+    private readonly names: Strings
   ) {
     const { properties } = schema
-    this.properties = properties
-    this.seen = new Int32Array(properties.length)
+    this.keys = new Int32Array(properties.length)
     for (let index = 0; index < properties.length; index++) {
       const property = properties[index]!
+      this.keys[index] = names.id(property.name)
       const isOffered = isSuggested(property)
       if (isOffered) this.suggested.push(index)
       if (property.required) this.required.push(index)
       if (isOffered || property.required) this.shown.push(index)
     }
+    const { keys } = this
+    this.places = Uint16Array.from(keys.keys()).sort((a, b) => keys[a]! - keys[b]!)
+    this.sorted = keys.toSorted()
   }
 
+  /** The place of a listed member, or -1. */
   private placeOf(key: number): number {
-    let place = this.places.get(key)
-    if (place === undefined) {
-      const property = propertyOf(this.schema, this.names.text(key))
-      place = property ? this.properties.indexOf(property) : NO_PROPERTY
-      this.places.set(key, place)
+    const { sorted } = this
+    let at = 0
+    for (let rest = sorted.length; rest > 1;) {
+      const half = rest >> 1
+      if (sorted[at + half]! <= key) at += half
+      rest -= half
     }
-    return place
+    return sorted[at] === key ? this.places[at]! : -1
   }
 
-  /** What a member has to look like, or an item for -1. */
-  member(key: number): FormSchema | null {
-    if (key < 0) return this.schema.items
+  /** The listed member with a name. */
+  property(key: number): FormProperty | undefined {
+    return this.schema.properties[this.placeOf(key)]
+  }
+
+  /** What a member has to look like. */
+  of(key: number): Shape | null {
     const place = this.placeOf(key)
-    return place === NO_PROPERTY
-      ? (this.schema.dynamic?.schema ?? null)
-      : (this.members[place] ??= this.properties[place]!.schema)
+    const { schema, names } = this
+    if (place >= 0)
+      return (this.shapes[place] ??= new Shape(schema.properties[place]!.schema, names))
+    return schema.dynamic && (this.other ??= new Shape(schema.dynamic.schema, names))
   }
 
-  /** Remembers which members a group has, for {@link has}. */
-  visit(tape: Tape, group: number): void {
-    this.look++
-    const end = tape.after(group)
-    for (let at = group + 1; at < end; at = tape.after(at)) {
-      const place = this.placeOf(tape.key(at))
-      if (place !== NO_PROPERTY) this.seen[place] = this.look
-    }
-  }
-
-  /** Whether the group that was visited last has a member. */
-  has(place: number): boolean {
-    return this.seen[place] === this.look
-  }
-
-  /** The members worth offering whose name contains what somebody is looking for. */
-  search(query: string): readonly number[] {
-    if (query !== this.query) {
-      this.query = query
-      const name = query.replaceAll(' ', '_')
-      this.matching = this.suggested.filter(index => {
-        const property = this.properties[index]!
-        return (
-          property.name.toLowerCase().includes(name) ||
-          !!titleOf(property)?.toLowerCase().includes(query)
-        )
-      })
-    }
-    return this.matching
+  matches(index: number, name: RegExp, title: RegExp): boolean {
+    const property = this.schema.properties[index]!
+    if (name.test(property.name)) return true
+    const label = titleOf(property)
+    return !!label && title.test(label)
   }
 }
 
-/** The kinds of groups that a form has met. */
-export class Shapes {
-  private readonly shapes = new WeakMap<FormSchema, Shape>()
-  private last: Shape | null = null
+/**
+ * A schema in one form. It leads to those of its members and items, so going from a group to what
+ * is in it takes no search for what is known about a schema.
+ */
+export class Shape {
+  constructor(
+    readonly schema: FormSchema,
+    private readonly names: Strings,
+    private known?: Members,
+    private items?: Shape
+  ) {}
 
-  constructor(private readonly names: Names) {}
-
-  of(schema: FormSchema): Shape {
-    if (this.last?.schema === schema) return this.last
-    let shape = this.shapes.get(schema)
-    if (!shape) this.shapes.set(schema, (shape = new Shape(schema, this.names)))
-    return (this.last = shape)
+  get members(): Members {
+    return (this.known ??= new Members(this.schema, this.names))
   }
+
+  /** What a member has to look like, or an item for -1. */
+  member(key: number): Shape | null {
+    const { items, properties, dynamic } = this.schema
+    if (key < 0) return items && (this.items ??= new Shape(items, this.names))
+    return properties.length || dynamic ? this.members.of(key) : null
+  }
+}
+
+/** What the language server said about some groups that are all alike. */
+export interface Kind {
+  /** What it said: about the group, or about the items if the group is a list. */
+  readonly source: FormSchema
+  readonly isList: boolean
+  /** What the group around the lists says about them, if that is something about their items. */
+  readonly declared: Shape | null
+  readonly members: Members
+  readonly shape: Shape
+  /** How many groups there are, and the place among all kinds. */
+  uses: number
+  at: number
+}
+
+/**
+ * The kinds of groups that a form has right now. Every group holds on to its own, and a kind goes
+ * with the last of them. There are only a few, so a new group finds its kind by looking at all.
+ */
+export class Kinds {
+  private readonly all: Kind[] = []
+
+  constructor(private readonly names: Strings) {}
+
+  get count(): number {
+    return this.all.length
+  }
+
+  take(source: FormSchema, isList: boolean, declared: Shape | null): Kind {
+    const { all, names } = this
+    let members: Members | undefined
+    for (let at = 0; at < all.length; at++) {
+      const kind = all[at]!
+      if (kind.source !== source) continue
+      if (kind.isList === isList && kind.declared === declared) {
+        kind.uses++
+        return kind
+      }
+      members = kind.members
+    }
+    members ??= new Members(source, names)
+    const shape = isList
+      ? listOf(source, declared, members, names)
+      : new Shape(source, names, members)
+    const kind = { source, isList, declared, members, shape, uses: 1, at: all.length }
+    all.push(kind)
+    return kind
+  }
+
+  release(kind: Kind): void {
+    if (--kind.uses) return
+    const last = this.all.pop()!
+    if (last === kind) return
+    this.all[kind.at] = last
+    last.at = kind.at
+  }
+}
+
+/**
+ * A list whose items have the members of `source`, and everything else of what the group around the
+ * list says about them, such as choices for those that are texts.
+ */
+function listOf(source: FormSchema, declared: Shape | null, members: Members, names: Strings) {
+  const { properties, dynamic } = source
+  const items = declared ? { ...declared.schema.items!, properties, dynamic } : source
+  const list = declared
+    ? { ...declared.schema, items }
+    : emptyFormSchema({ types: ['array'], items })
+  return new Shape(list, names, undefined, new Shape(items, names, members))
 }

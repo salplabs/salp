@@ -1,9 +1,10 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NONE } from '@salpland/catena/graph'
-import { singleSelection } from '@salpland/pegea/document'
-import type { FlowPane } from '../../../app/features/flow/flowPane'
+import { COLLAPSED, NONE } from '@salplabs/catena/graph'
+import { EVENT, GROUP } from '@salplabs/editor-flow'
+import { singleSelection } from '@salplabs/pegea/document'
+import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
 import { jsonRowCommandForKey } from '../../runtime/editor/json-form/rowCommands'
 import type { FlowServices } from './contracts'
@@ -91,6 +92,128 @@ describe('a value on its card', () => {
   })
 })
 
+/** Lays out the canvas, which has no size in tests, and draws a frame. */
+const draw = (pane: FlowPane) => {
+  Object.defineProperties(pane.view.element, {
+    clientWidth: { value: 4000, configurable: true },
+    clientHeight: { value: 3000, configurable: true }
+  })
+  pane.view.measure()
+  pane.view.draw()
+  flush()
+}
+
+describe('buttons in headers', () => {
+  it('add a component to the group they belong to', async () => {
+    const { pane, card, json, getAllByRole, findByRole } = await show()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: ['minecraft:ageable', 'minecraft:scale'].map(name => ({ name, value: {} }))
+    } as typeof pane.catalogs.catalog.now)
+    draw(pane)
+    expect(getAllByRole('button', { name: /^Add component to/ })).toHaveLength(2)
+    const at = pane.buttons.now.indexOf(buttonOf(card('demo:baby', GROUP), false))
+    fireEvent.click(getAllByRole('button', { name: /^Add component to/ })[at]!)
+    flush()
+    const dialog = await findByRole('dialog')
+    expect(dialog.textContent).not.toMatch(/ageable/i)
+    const field = await findByRole('combobox')
+    type(field, 'scale')
+    await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+    press(field, 'Enter')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+    expect(json().components).not.toHaveProperty('minecraft:scale')
+  })
+
+  it('open the form of a component', async () => {
+    const { pane, getByRole, findByRole } = await show()
+    draw(pane)
+    getByRole('button', { name: 'Edit component Ageable' })
+    fireEvent.click(getByRole('button', { name: 'Edit component Health' }))
+    flush()
+    expect((await findByRole('dialog')).ariaLabel ?? '').toContain('Health')
+  })
+
+  it('say which card they belong to, also after a rename', async () => {
+    const { pane, header, getByRole } = await show()
+    draw(pane)
+    getByRole('button', { name: 'Add component to demo:baby' })
+    pane.apply(pane.actions.setValue(header('demo:baby'), 'demo:child'))
+    draw(pane)
+    getByRole('button', { name: 'Add component to demo:child' })
+  })
+
+  it('are at the right, where the value of a component leaves them room', async () => {
+    const detailOf = async (value: string) => {
+      const { pane, card, unmount } = await show(
+        ENTITY.replace('{ "value": 10, "max": 20 }', JSON.stringify(value))
+      )
+      // The view reads its texts through the pane.
+      const { detail } = pane as unknown as { detail(row: number): string }
+      const text = detail.call(pane, pane.flow.graph.firstRow[card('health')]!)
+      unmount()
+      return text
+    }
+    expect(await detailOf('a value')).toMatch(/^a value\u00a0+$/)
+    expect(await detailOf('x'.repeat(100))).toMatch(/^x+…\u00a0+$/)
+  })
+
+  it('add to an event what it does not do yet', async () => {
+    const { pane, json, getByRole, findByRole } = await show(
+      ENTITY.replace('"demo:grown": {}', '"demo:grown": { "sequence": [{}] }')
+    )
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      responses: ['randomize', 'sequence'].map(name => ({
+        name,
+        label: name,
+        description: '',
+        value: [{}]
+      }))
+    })
+    draw(pane)
+    fireEvent.click(getByRole('button', { name: 'Add response to demo:grown' }))
+    flush()
+    const dialog = await findByRole('dialog')
+    expect(dialog.textContent).toContain('randomize')
+    expect(dialog.textContent).not.toContain('sequence')
+    // Groups can be added as well, but come after what the event does itself.
+    expect(dialog.textContent!.indexOf('randomize')).toBeLessThan(
+      dialog.textContent!.indexOf('demo:baby')
+    )
+    const field = await findByRole('combobox')
+    type(field, 'randomize')
+    await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+    press(field, 'Enter')
+    expect(json().events['demo:grown']).toEqual({ sequence: [{}], randomize: [{}] })
+  })
+
+  it('open a collapsed group to show what they have added, as one step for undo', async () => {
+    const { pane, card, json } = await show()
+    const frame = card('demo:baby', GROUP)
+    pane.toggleCollapsed([frame])
+    pane.addComponent('minecraft:scale', {}, { x: 0, y: 0 }, frame)
+    expect(pane.flow.graph.hasFlag(frame, COLLAPSED)).toBe(false)
+    expect(pane.selection.now.node).toBe(card('scale'))
+    await pane.handle.undo!()
+    expect(json().component_groups['demo:baby']).not.toHaveProperty('minecraft:scale')
+
+    pane.toggleCollapsed([card('demo:baby', GROUP)])
+    pane.addComponent('minecraft:ageable', {}, { x: 0, y: 0 }, card('demo:baby', GROUP))
+    expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), COLLAPSED)).toBe(true)
+  })
+
+  it('are not there when nothing can be added', async () => {
+    const { pane, queryByRole, getAllByRole } = await show()
+    draw(pane)
+    expect(getAllByRole('button', { name: /^Add component to/ })).toHaveLength(2)
+    // The camera has come to rest, so nothing else asks for a frame.
+    await new Promise(resolve => setTimeout(resolve, 250))
+    pane.setReadonly(true)
+    await vi.waitFor(() => expect(queryByRole('button', { name: /^Add component to/ })).toBeNull())
+  })
+})
+
 describe('a form next to its card', () => {
   const open = async () => {
     const shown = await show()
@@ -104,6 +227,70 @@ describe('a form next to its card', () => {
     const heading = () => dialog.querySelector('span')!.textContent
     return { ...shown, dialog, tree, heading }
   }
+
+  it('has the keyboard, on the row it was opened for', async () => {
+    const { pane, tree, header, findByRole } = await open()
+    expect(document.activeElement).toBe(tree)
+    expect(tree.querySelector('[aria-selected=true]')?.textContent).toContain('Health')
+    pane.close()
+    flush()
+    expect(document.activeElement).toBe(pane.view.element)
+
+    pane.edit(header('health') + 1, true)
+    flush()
+    const next = (await findByRole('dialog')).querySelector('[role=tree]')!
+    expect(document.activeElement).toBe(next)
+    expect(next.querySelector('[aria-selected=true]')?.textContent).toContain('Value')
+  })
+
+  it('keeps the keyboard when the menu that opened it closes', async () => {
+    const { pane, card, findByRole } = await show()
+    pane.select([card('health')])
+    pane.view.element.focus()
+    const { box } = pane.flow.graph
+    const at = card('health') * 4
+    draw(pane)
+    // The other mouse button, as the view passes it on once it is up again.
+    const { x, y, scale } = pane.view.scene
+    const clientX = (box[at]! + 20 - x) * scale
+    const clientY = (box[at + 1]! + 10 - y) * scale
+    fireEvent.contextMenu(pane.view.element, { button: 2, clientX, clientY })
+    flush()
+    const items = [...document.querySelectorAll('[role=menuitem]')]
+    fireEvent.click(items.find(item => item.textContent?.includes('Edit all properties'))!)
+    flush()
+    const tree = (await findByRole('dialog')).querySelector('[role=tree]')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(document.activeElement).toBe(tree)
+  })
+
+  it('starts with the list of what can be added for a card or a row', async () => {
+    const { pane, card, json, findByRole, header } = await show()
+    const addTo = async (name: string, node: number, row = NONE) => {
+      pane.select([node], row)
+      pane.capabilities.addInside()
+      flush()
+      const dialog = await findByRole('dialog')
+      const field = await vi.waitFor(() => {
+        const element = document.activeElement as HTMLInputElement
+        expect(element.tagName).toBe('INPUT')
+        return element
+      })
+      expect(dialog.contains(field)).toBe(true)
+      type(field, name)
+      press(field, 'Enter')
+      pane.close()
+      flush()
+    }
+    await addTo('first', card('health'))
+    // The value of the health is no group, so this is next to it.
+    await addTo('second', card('health'), header('health') + 1)
+    expect(json().components['minecraft:health']).toHaveProperty('first')
+    expect(json().components['minecraft:health']).toHaveProperty('second')
+    pane.setReadonly(true)
+    pane.capabilities.addInside()
+    expect(pane.overlay.now).toBeNull()
+  })
 
   it('goes on to the groups around the component', async () => {
     const { tree, heading, queryByRole, json, entity } = await open()
@@ -158,6 +345,35 @@ describe('a form next to its card', () => {
 })
 
 describe('the list', () => {
+  it('opens for the selected group or event with the keyboard, and gives it back', async () => {
+    const { pane, card, json, findByRole } = await show()
+    pane.catalogs.catalog.set({
+      ...pane.catalogs.catalog.now,
+      components: [{ name: 'minecraft:scale', value: {} }],
+      responses: [{ name: 'randomize', label: 'randomize', description: '', value: [{}] }]
+    } as typeof pane.catalogs.catalog.now)
+    const addTo = async (node: number, name: string) => {
+      pane.select([node])
+      pane.view.element.focus()
+      pane.capabilities.addInside()
+      flush()
+      const dialog = await findByRole('dialog')
+      expect(dialog.ariaLabel).toBe(`Add to ${pane.title(node)}`)
+      const field = await findByRole('combobox')
+      await vi.waitFor(() => expect(document.activeElement).toBe(field))
+      type(field, name)
+      await vi.waitFor(() => expect(dialog.querySelector('[data-highlighted]')).not.toBeNull())
+      press(field, 'Enter')
+      expect(document.activeElement).toBe(pane.view.element)
+    }
+    await addTo(card('demo:baby', GROUP), 'scale')
+    expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
+    // The new card is selected, so the next key is for it.
+    expect(pane.flow.selected().map(node => pane.keyOf(node))).toEqual(['minecraft:scale'])
+    await addTo(card('demo:grown', EVENT), 'randomize')
+    expect(json().events['demo:grown']).toHaveProperty('randomize')
+  })
+
   it('adds what Enter chooses', async () => {
     const { pane, json, findByRole, queryByRole, container } = await show()
     pane.add(NONE, 900, 0)

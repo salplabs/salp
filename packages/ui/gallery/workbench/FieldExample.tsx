@@ -8,7 +8,7 @@ import {
   Input,
   Select,
   Textarea
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { useWorkbenchModel } from './model'
 
 export function FieldExample() {

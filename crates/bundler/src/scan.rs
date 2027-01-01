@@ -9,7 +9,7 @@ use super::{
 use oxc::{
     allocator::Allocator,
     ast::ast::*,
-    ast_visit::{walk, Visit},
+    ast_visit::{walk_js, VisitJs},
     parser::Parser,
     semantic::{Scoping, SemanticBuilder},
     span::{GetSpan, SourceType, Span},
@@ -159,7 +159,7 @@ struct ScanVisitor<'a> {
     scan_globs: bool,
     result: Scan,
     error: Option<&'static str>,
-    /// The first thing Oxc takes in TypeScript that no JavaScript has.
+    /// The first thing Oxc takes that Minecraft's JavaScript engine does not.
     invalid: Option<(usize, &'static str)>,
     /// Whether the walk is inside of a statement.
     nested: bool,
@@ -186,7 +186,7 @@ impl ScanVisitor<'_> {
         Some(source)
     }
 }
-impl<'a> Visit<'a> for ScanVisitor<'_> {
+impl<'a> VisitJs<'a> for ScanVisitor<'_> {
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
         if self.scan_globs {
             if let Some(parsed) = glob::parse_call(node) {
@@ -196,11 +196,11 @@ impl<'a> Visit<'a> for ScanVisitor<'_> {
                     Err(error) => self.result.glob_error = Some(Arc::from(error)),
                 }
                 // Still walk so `import.meta` flags native until expansion runs.
-                walk::walk_call_expression(self, node);
+                walk_js::walk_call_expression(self, node);
                 return;
             }
         }
-        walk::walk_call_expression(self, node);
+        walk_js::walk_call_expression(self, node);
     }
     fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
         if let Some(source) = self.source(&node.source) {
@@ -215,20 +215,20 @@ impl<'a> Visit<'a> for ScanVisitor<'_> {
                     )
                 });
         }
-        walk::walk_import_declaration(self, node);
+        walk_js::walk_import_declaration(self, node);
     }
     fn visit_export_from_declaration(&mut self, node: &ExportFromDeclaration<'a>) {
         if let Some(source) = self.source(&node.source) {
             self.result.native |=
                 self.external.contains(source) && !source.starts_with("@minecraft/");
         }
-        walk::walk_export_from_declaration(self, node);
+        walk_js::walk_export_from_declaration(self, node);
     }
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
         if let Some(source) = self.source(&node.source) {
             self.result.native |= node.exported.is_some() || self.external.contains(source);
         }
-        walk::walk_export_all_declaration(self, node);
+        walk_js::walk_export_all_declaration(self, node);
     }
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         self.result.native = true;
@@ -250,7 +250,7 @@ impl<'a> Visit<'a> for ScanVisitor<'_> {
                 }),
             },
         }
-        walk::walk_import_expression(self, node);
+        walk_js::walk_import_expression(self, node);
     }
     fn visit_statement(&mut self, node: &Statement<'a>) {
         if self.nested && node.is_module_declaration() {
@@ -260,37 +260,49 @@ impl<'a> Visit<'a> for ScanVisitor<'_> {
             );
         }
         let nested = std::mem::replace(&mut self.nested, true);
-        walk::walk_statement(self, node);
+        walk_js::walk_statement(self, node);
         self.nested = nested;
+    }
+    fn visit_variable_declaration(&mut self, node: &VariableDeclaration<'a>) {
+        let message = match node.kind {
+            VariableDeclarationKind::Using => {
+                "Minecraft can't run `using`; use `const` and clean up in `finally`"
+            }
+            VariableDeclarationKind::AwaitUsing => {
+                "Minecraft can't run `await using`; use `const` and clean up in `finally`"
+            }
+            _ => return walk_js::walk_variable_declaration(self, node),
+        };
+        self.refuse(node.span, message);
     }
     fn visit_formal_parameter(&mut self, node: &FormalParameter<'a>) {
         self.parameter_decorators(&node.decorators);
-        walk::walk_formal_parameter(self, node);
+        walk_js::walk_formal_parameter(self, node);
     }
     fn visit_formal_parameter_rest(&mut self, node: &FormalParameterRest<'a>) {
         self.parameter_decorators(&node.decorators);
-        walk::walk_formal_parameter_rest(self, node);
+        walk_js::walk_formal_parameter_rest(self, node);
     }
     fn visit_import_meta(&mut self, _: &ImportMeta) {
         self.result.native = true;
     }
     fn visit_function(&mut self, node: &Function<'a>, flags: oxc::syntax::scope::ScopeFlags) {
         self.depth += 1;
-        walk::walk_function(self, node, flags);
+        walk_js::walk_function(self, node, flags);
         self.depth -= 1;
     }
     fn visit_arrow_function_expression(&mut self, node: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk::walk_arrow_function_expression(self, node);
+        walk_js::walk_arrow_function_expression(self, node);
         self.depth -= 1;
     }
     fn visit_await_expression(&mut self, node: &AwaitExpression<'a>) {
         self.result.native |= self.depth == 0;
-        walk::walk_await_expression(self, node);
+        walk_js::walk_await_expression(self, node);
     }
     fn visit_for_of_statement(&mut self, node: &ForOfStatement<'a>) {
         self.result.native |= node.r#await && self.depth == 0;
-        walk::walk_for_of_statement(self, node);
+        walk_js::walk_for_of_statement(self, node);
     }
     fn visit_identifier_reference(&mut self, node: &IdentifierReference<'a>) {
         if let Some(id) = node.reference_id.get() {

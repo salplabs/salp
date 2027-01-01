@@ -1,4 +1,5 @@
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
+import { canvasDataUrl } from '~/shared/image/canvasDataUrl'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 
 /** Persisted pack icons, keyed by catalog project id, so the Library can render them without file access. */
 export type CachedPackIcon = {
@@ -131,7 +132,7 @@ export async function packIconToCacheEntry(bytes: Uint8Array): Promise<CachedPac
     if (!context) throw new Error('Canvas 2D is unavailable')
     context.imageSmoothingQuality = 'high'
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    return { dataUrl: canvas.toDataURL('image/png'), pixelated, updatedAt: Date.now() }
+    return { dataUrl: await canvasDataUrl(canvas), pixelated, updatedAt: Date.now() }
   } finally {
     bitmap.close()
   }

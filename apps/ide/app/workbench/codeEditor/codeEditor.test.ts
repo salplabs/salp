@@ -10,7 +10,7 @@ import { commitDocumentTransaction } from '../resources/resourceCollection'
 import { textureCardMarkdown, texturePreview, textureReferenceAt } from './texturePreview'
 
 const drawWithGpu = vi.hoisted(() => vi.fn())
-vi.mock('@salpland/pegea/gpu', () => ({ connectGpu: vi.fn(), drawWithGpu }))
+vi.mock('@salplabs/pegea/gpu', () => ({ connectGpu: vi.fn(), drawWithGpu }))
 
 afterEach(() => {
   closeEditors()
@@ -233,11 +233,15 @@ describe('the place of the user', () => {
   })
 
   it('goes to a line and column within the text', () => {
-    const { host, selection } = openEditor({ modelValue: 'ab\ncd' })
+    const { host, selection, editor } = openEditor({ modelValue: 'ab\ncd' })
     host.handle.revealPosition(2, 2)
     expect(selection()).toEqual([4])
     host.handle.revealPosition(90, 90)
     expect(selection()).toEqual([5])
+    // Whoever opened the file decides about the focus.
+    expect(editor.view.hasFocus).toBe(false)
+    host.handle.focusEditor()
+    expect(editor.view.hasFocus).toBe(true)
   })
 })
 
@@ -288,6 +292,14 @@ describe('keys', () => {
     }
     press('/', { ctrlKey: true })
     expect(text()).toBe('say')
+  })
+
+  it('leaves the keys of Go Back and Go Forward to the application', () => {
+    const { press, select, selection } = openEditor({ modelValue: 'oneTwo three' })
+    select(3)
+    expect(press('ArrowLeft', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(press('ArrowRight', { ctrlKey: true, altKey: true })).toBe(false)
+    expect(selection()).toEqual([3])
   })
 
   it('formats with a key that would type a character otherwise', () => {
@@ -398,6 +410,11 @@ describe('the GPU', () => {
     // Only the editor that is still open.
     expect(drawWithGpu).toHaveBeenCalledTimes(2)
   })
+})
+
+it('wraps fields whatever the preference for files is', () => {
+  expect(openEditor({ isField: true }).editor.view.options.wraps).toBe(true)
+  expect(openEditor().editor.view.options.wraps).toBe(false)
 })
 
 it('enables reading before focus and keeps the GPU preference for later', () => {

@@ -9,7 +9,7 @@ import {
   type MenuItem,
   ToolbarButton,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { WorkbenchHost, WorkbenchState } from '../runtime/host'
 import { SolidCommandBar } from '../SolidCommandBar'
 import { ProjectIcon } from './ProjectIcon'
@@ -170,7 +170,12 @@ export function ShellTitlebar(props: { state: WorkbenchState; host: WorkbenchHos
               leading={
                 <Show
                   when={snapshot().project}
-                  fallback={<Icon name={snapshot().restore.project ? 'folder' : 'library'} />}
+                  fallback={
+                    // As wide as the project's icon, which takes its place.
+                    <span class={s.projectIconSpace}>
+                      <Icon name={snapshot().restore.project ? 'folder' : 'library'} />
+                    </span>
+                  }
                 >
                   {project => <ProjectIcon project={project()} />}
                 </Show>

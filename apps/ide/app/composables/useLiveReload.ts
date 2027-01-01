@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
-import type { LiveReloadStatus, MinecraftSetup, ReloadPolicy } from '@salpland/protocol'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import type { LiveReloadStatus, MinecraftSetup, ReloadPolicy } from '@salplabs/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 /** What the footer asks for so that Minecraft gets new builds, and the action behind it. */
 export type MinecraftAttention = {
@@ -50,7 +50,7 @@ export function useLiveReload(options: {
   const open = createSignal(false)
   const error = createSignal<string | null>(null)
   const setup = createSignal<MinecraftSetup | null>(null)
-  const runtime = () => import('@salpland/ide-runtime/desktop')
+  const runtime = () => import('@salplabs/ide-runtime/desktop')
 
   /**
    * Calls run in order, and only the open project's answer is shown. A choice

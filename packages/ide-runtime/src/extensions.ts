@@ -1,7 +1,7 @@
-import { validateLexer, type LexerSpec } from '@salpland/pegea/lexer/spec'
+import { validateLexer, type LexerSpec } from '@salplabs/pegea/lexer/spec'
 import type { FsEntry, ProjectFileSystem } from './contracts'
-import { blankJsoncComments } from '@salpland/json-source'
-import { STORAGE_AREAS } from '@salpland/protocol'
+import { blankJsoncComments } from '@salplabs/json-source'
+import { STORAGE_AREAS } from '@salplabs/protocol'
 import { createHandleFileSystem, getOpfsRoot } from './handleFs'
 import { joinProjectPath } from './paths'
 import { detectRuntimeKind } from './runtimeKind'
@@ -371,6 +371,7 @@ function parseJson(
       errors: [error(`JSON file exceeds the ${EXTENSION_JSON_LIMIT} byte limit.`, path)]
     }
   }
+  if (text.startsWith('\uFEFF')) text = text.slice(1)
   try {
     return {
       value: JSON.parse(allowComments ? blankJsoncComments(text, 'strict') : text) as unknown,

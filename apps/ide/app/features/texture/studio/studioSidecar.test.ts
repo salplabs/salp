@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -9,7 +11,7 @@ import {
   layerFilePathFor,
   packRgba,
   spriteToStrip
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import { acquireTextureResource } from '../textureEditorResource'
@@ -465,6 +467,7 @@ describe('studio side files', () => {
       const { studio, stop } = createRoot(stop => ({
         stop,
         studio: createTextureStudio({
+          isShown: () => true,
           path: () => path,
           context: () => ({ readText, readBytes: async () => bytes }) as never,
           resource: () => texture.resource,
@@ -537,6 +540,7 @@ describe('studio side files', () => {
         createRoot(stop => ({
           stop,
           studio: createTextureStudio({
+            isShown: () => true,
             path: () => path,
             context: () => context,
             resource: () => texture.resource,
@@ -615,6 +619,7 @@ describe('studio side files', () => {
         createRoot(stop => ({
           stop,
           studio: createTextureStudio({
+            isShown: () => true,
             path: () => path,
             context: () => ({
               readBytes: async () => bytes,
@@ -703,6 +708,7 @@ describe('studio side files', () => {
     const { studio, stop } = createRoot(stop => ({
       stop,
       studio: createTextureStudio({
+        isShown: () => true,
         path: () => path,
         context: () => context,
         resource: () => texture.resource,
@@ -730,6 +736,56 @@ describe('studio side files', () => {
     } finally {
       studio.dispose()
       stop()
+      texture.release()
+      store.clear()
+    }
+  })
+
+  it('frees each closed studio, while the texture keeps its layers and undo steps', async () => {
+    setFlagsFromString('--expose_gc')
+    const collectGarbage = runInNewContext('gc') as () => void
+    const path = 'RP/textures/stone.tga'
+    const bytes = await encodeImageBytes(path, image(255))
+    const context = {
+      readBytes: async () => bytes,
+      readText: async () => {
+        throw new Error('ENOENT')
+      }
+    }
+    const store = new EditorResourceRegistry()
+    const texture = acquireTextureResource(path, store, context)
+    /** The document that the studio showed, and what stands for all that a studio holds. */
+    async function openAndClose() {
+      const view = { previewUpdated: () => {} }
+      const { studio, stop } = createRoot(stop => ({
+        stop,
+        studio: createTextureStudio({
+          isShown: () => true,
+          path: () => path,
+          context: () => context,
+          resource: () => texture.resource,
+          previewUpdated: () => view.previewUpdated()
+        })
+      }))
+      await vi.waitFor(() => {
+        flushSignals()
+        expect(studio.loading()).toBe(false)
+      })
+      const document = studio.document()
+      studio.dispose()
+      stop()
+      flushSignals()
+      return { document, view: new WeakRef(view) }
+    }
+    try {
+      const closed: Awaited<ReturnType<typeof openAndClose>>[] = []
+      for (let opened = 0; opened < 4; opened++) closed.push(await openAndClose())
+      expect(new Set(closed.map(({ document }) => document)).size).toBe(1)
+      await vi.waitFor(() => {
+        collectGarbage()
+        expect(closed.filter(({ view }) => view.deref())).toHaveLength(0)
+      })
+    } finally {
       texture.release()
       store.clear()
     }

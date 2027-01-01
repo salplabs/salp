@@ -51,7 +51,9 @@ impl AdmittedProject {
         &self.root_path
     }
 
-    pub fn output_fs_for<H: HostFs + ?Sized>(
+    /// Only builds and the debugger ask, and the browser's world worker has neither.
+    #[cfg_attr(not(any(feature = "build", feature = "debugger")), expect(dead_code))]
+    pub(crate) fn output_fs_for<H: HostFs + ?Sized>(
         &self,
         host: &H,
         config: &ProjectConfig,
@@ -155,7 +157,7 @@ pub type WorkerTask = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()>>;
 
 /// Workspace URI used when the IDE omits `rootUri` and the host has no
 /// native path to encode.
-pub const DEFAULT_LSP_ROOT_URI: &str = "file:///salp/workspace";
+pub(crate) const DEFAULT_LSP_ROOT_URI: &str = "file:///salp/workspace";
 
 /// The version history of this user profile, which the CLI and the app share.
 #[cfg(not(target_arch = "wasm32"))]
@@ -205,6 +207,13 @@ pub trait HostFs: MaybeSend + MaybeSync + 'static {
     ) -> Result<Arc<dyn ProjectFs>, HostError> {
         let _ = (root_path, emit_roots);
         Ok(source_fs)
+    }
+
+    /// Files of a project changed other than through its file systems, and
+    /// nobody knows which. [`crate::Service`] tells its own sessions.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_changed(&self, root_path: &str) {
+        let _ = root_path;
     }
 
     /// Disk cache for native world preview snapshots.
@@ -348,23 +357,36 @@ fn default_sleep(duration: std::time::Duration) -> BoxFuture<'static, ()> {
         });
     }
 
+    // A worker notification or session close can win the race with a
+    // deadline. Cancel the outstanding JS callback even on an unpolled drop.
+    struct Timer(Option<wasm_bindgen::JsValue>);
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            let Some(id) = self.0.take() else { return };
+            let global = js_sys::global();
+            if let Some(clear) = js_sys::Reflect::get(&global, &"clearTimeout".into())
+                .ok()
+                .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+            {
+                let _ = clear.call1(&global, &id);
+            }
+        }
+    }
+    let mut timer = Timer(None);
     let millis = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
         let global = js_sys::global();
-        let set_timeout = js_sys::Reflect::get(&global, &"setTimeout".into())
+        timer.0 = js_sys::Reflect::get(&global, &"setTimeout".into())
             .ok()
-            .and_then(|function| function.dyn_into::<js_sys::Function>().ok());
-        match set_timeout {
-            Some(set_timeout) => {
-                let _ = set_timeout.call2(&global, &resolve, &millis.into());
-            }
-            None => {
-                let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
-            }
+            .and_then(|function| function.dyn_into::<js_sys::Function>().ok())
+            .and_then(|timeout| timeout.call2(&global, &resolve, &millis.into()).ok());
+        if timer.0.is_none() {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
         }
     });
     Box::pin(async move {
         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+        drop(timer.0.take());
     })
 }
 

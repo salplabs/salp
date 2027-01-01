@@ -11,7 +11,7 @@ import type {
   GitOperationResult,
   GitStatus,
   OpenedProject
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createEmptyDocuments } from '../../../../../test/emptyDocuments'
 import { gitFileStatus as entry } from '../../../../../test/gitFileStatus'
 import { captureProjectOperation } from '~/utils/projectOperation'

@@ -2531,7 +2531,14 @@ fn batched_editor_models_can_skip_validation_without_changing_schema_metadata() 
     let load = |skip_validation: Option<bool>| {
         server
             .analysis()
-            .json_editor_models(uri, &["".into()], false, skip_validation.unwrap_or(false))
+            .json_editor_models(
+                uri,
+                &["".into()],
+                false,
+                skip_validation.unwrap_or(false),
+                None,
+            )
+            .models
             .remove(0)
             .map(|model| serde_json::to_value(model.as_ref()).unwrap())
             .unwrap()
@@ -3426,4 +3433,100 @@ fn ui_texture_value_completions_offer_scalar_and_sized_arrays() {
             "{name}: {values:?}"
         );
     }
+}
+
+/// The items of a list are picked one by one: neither a menu nor a new property
+/// brings all of them at once.
+#[test]
+fn completions_never_offer_a_whole_list_of_names() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/entities/panic.json";
+    let mut version = 0;
+    let mut complete = |panic: &str| {
+        version += 1;
+        let marked = format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:mob"}},"components":{{"minecraft:behavior.panic":{{{panic}}}}}}}}}"#
+        );
+        let offset = marked.find('|').unwrap();
+        let source = marked.replace('|', "");
+        server.handle(jsonc_update(uri, version, &source));
+        let response = server.handle(request(
+            500 + version,
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position_at(&source, offset)}),
+        ));
+        completion_items(&response[0])
+            .iter()
+            .map(|item| {
+                let edited = apply_completion_text_edit(&source, item);
+                (item["label"].as_str().unwrap().to_owned(), edited)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for item in [r#""damage_sources":["|"]"#, r#""damage_sources":[|]"#] {
+        let items = complete(item);
+        let labels: Vec<_> = items.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels[..3], ["all", "anvil", "any"], "{item}");
+        assert!(labels.contains(&"campfire"), "{item}");
+        assert!(!labels.iter().any(|label| label.starts_with('[')), "{item}");
+    }
+    let list = complete(r#""damage_sources":|"#);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].0, "[]");
+    let keys = complete(r#""damage|""#);
+    let (_, edited) = keys
+        .iter()
+        .find(|(label, _)| label == "damage_sources")
+        .expect("the property");
+    assert!(!edited.contains("campfire"), "{edited}");
+    assert!(edited.contains(r#""damage_sources": [${1}]"#), "{edited}");
+}
+
+/// Values belong behind a colon. A new name has no suggestions once all known
+/// names are written, or where the author makes them up.
+#[test]
+fn completions_never_offer_a_value_for_a_name() {
+    let mut server = Dispatcher::try_new().unwrap();
+    let uri = "file:///workspace/BP/entities/stance.json";
+    let mut version = 0;
+    let mut complete = |properties: &str| {
+        version += 1;
+        let marked = format!(
+            r#"{{"format_version":"1.21.0","minecraft:entity":{{"description":{{"identifier":"demo:mob","properties":{{{properties}}}}},"components":{{}}}}}}"#
+        );
+        let offset = marked.find('|').unwrap();
+        let source = marked.replace('|', "");
+        server.handle(jsonc_update(uri, version, &source));
+        let response = server.handle(request(
+            500 + version,
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position_at(&source, offset)}),
+        ));
+        completion_items(&response[0])
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let values = r#""type": "enum", "values": ["watch"]"#;
+    let rest = r#""default": "watch", "client_sync": true"#;
+    for all_written in [
+        format!("{values},\n\"|\"\n{rest}"),
+        format!("{values},\n\"|\n{rest}"),
+        format!("{values},\n|\n{rest}"),
+        format!("{values}, {rest},\n\"|\""),
+    ] {
+        let items = complete(&format!(r#""demo:stance": {{{all_written}}}"#));
+        assert_eq!(items, [""; 0], "{all_written}");
+    }
+    let made_up = format!(r#""demo:stance": {{{values}}},"#);
+    for name in ["\"|\"", "\"|", "\"demo:|\""] {
+        assert_eq!(complete(&format!("{made_up}\n{name}")), [""; 0], "{name}");
+    }
+    // The comma before the new name comes later.
+    let items = complete(&format!("\"demo:stance\": {{{values}\n\"|\"}}"));
+    assert_eq!(items, ["client_sync", "default"]);
+    let items = complete(r#""demo:stance": {"type": "|"}"#);
+    assert!(items.iter().any(|label| label == "enum"), "{items:?}");
 }

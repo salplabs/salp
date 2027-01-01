@@ -1,4 +1,4 @@
-import type { JsonEditorProperty } from '@salpland/protocol'
+import type { JsonEditorProperty } from '@salplabs/protocol'
 
 export function property(
   name: string,
@@ -7,8 +7,6 @@ export function property(
   return {
     name,
     title: null,
-    values: [],
-    value_descriptions: {},
     value_options: [],
     types: ['object'],
     default_snippets: [],

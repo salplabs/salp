@@ -265,3 +265,34 @@ it('keeps desktop layout when only the content width falls below the breakpoint'
     vi.unstubAllGlobals()
   }
 })
+
+it('makes the content of a panel when it first shows, and keeps it', () => {
+  const [state, setState] = createSignal(createEditorPanelLayoutState(descriptors))
+  const open = (id: string, value: boolean) => {
+    setState(previous => {
+      const next = structuredClone(previous)
+      setEditorPanelOpen(next, descriptors, id, value)
+      return next
+    })
+    flush()
+  }
+  open('issues', false)
+  const made: string[] = []
+  render(() => (
+    <EditorPanelHost
+      layout={{ descriptors, state: state() }}
+      commands={{} as EditorPanelCommands}
+      width={1200}
+      renderPanel={panel => {
+        made.push(panel.id)
+        return <p>{panel.id}</p>
+      }}
+    />
+  ))
+  flush()
+  expect(made).toEqual(['outline', 'main'])
+  open('issues', true)
+  open('issues', false)
+  open('issues', true)
+  expect(made).toEqual(['outline', 'main', 'issues'])
+})

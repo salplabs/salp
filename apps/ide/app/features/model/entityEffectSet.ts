@@ -7,15 +7,15 @@
  * and samples but keep their own particle runtimes and sound players, because
  * their clocks differ.
  */
-import type { AssetChange } from '@salpland/asset-source'
-import { captureOwnedOperation, type CapturedOperation } from '@salpland/ide-core/workspace'
-import type { ParticleDocument } from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
+import type { AssetChange } from '@salplabs/asset-source'
+import { captureOwnedOperation, type CapturedOperation } from '@salplabs/ide-core/workspace'
+import type { ParticleDocument } from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 import { assetPathsMatch } from '~/shared/preview/assetStore'
+import type { MissingAsset } from '~/shared/preview/missingAssets'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
-  createParticleRuntime,
   particleIdentifierFromJson,
   particleTexturePath,
   readParticleEffect
@@ -55,8 +55,11 @@ export type EffectLayer = 'editor' | 'entity'
 export type EffectLayerViewer = {
   setParticleEffects?: (effects: ReadonlyMap<string, ParticleDocument>) => void
   particleEffectsLoaded?: (names: readonly string[]) => void
-  /** Spawn `layer`'s particles into `runtime` and play its sounds through `player`; the viewer owns both. */
-  setEffectLayer?: (layer: EffectLayer, effects: EffectLayerParts) => void
+  /**
+   * Spawn `layer`'s particles into `runtime` and play its sounds through
+   * `player`; the viewer owns both. False when the viewer is gone.
+   */
+  setEffectLayer?: (layer: EffectLayer, effects: EffectLayerParts) => boolean
   /** Detach `layer`'s parts while they are still these; reports which it detached and disposed. */
   clearEffectLayer?: (
     layer: EffectLayer,
@@ -81,9 +84,9 @@ export type EntityEffectSet = {
   owners(): EffectOwners
   /** Replace the names `source` needs; resolves once they loaded or failed to. */
   require(source: EffectSource, names: EffectNames): Promise<void>
-  /** The needed names that resolved to nothing, limited to `names` when given. */
-  unresolved(names?: EffectNames): { particles: string[]; sounds: string[] }
-  /** Call `listener` after each pass that resolved names, including ones a file change started. */
+  /** What the needed names stand for and no file has. */
+  missing(): MissingAsset[]
+  /** Call `listener` after each pass over the needed names, including ones a file change started. */
   onResolved(listener: () => void): () => void
   /**
    * Feed `viewer`'s `layer` from this set: a particle runtime and a sound
@@ -116,6 +119,8 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
   const sources = new Map<EffectSource, EffectNames>()
   const ownersBySource = new Map<EffectSource, EffectOwners>()
   let owners: EffectOwners = { paths: [] }
+  /** The simulation, loaded with the first particle: most entities have none. */
+  let particleRuntime: typeof import('./particleEffectRuntime') | undefined
 
   const particles = new Map<string, ParticleDocument>()
   /**
@@ -128,8 +133,8 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     { path: string; document: ParticleDocument; identifier: string | null }
   >()
   const sounds = new Map<string, AnimationSoundSample[]>()
-  const unresolvedParticles = new Set<string>()
-  const unresolvedSounds = new Set<string>()
+  const missingParticles = new Map<string, MissingAsset>()
+  const missingSounds = new Map<string, MissingAsset>()
 
   let allDirty = false
   let soundsDirty = false
@@ -220,10 +225,10 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     for (const name of [...particleEntries.keys()])
       if (!neededParticles.has(name)) removeParticle(name)
     for (const name of [...sounds.keys()]) if (!neededSounds.has(name)) sounds.delete(name)
-    for (const name of [...unresolvedParticles])
-      if (!neededParticles.has(name)) unresolvedParticles.delete(name)
-    for (const name of [...unresolvedSounds])
-      if (!neededSounds.has(name)) unresolvedSounds.delete(name)
+    for (const name of [...missingParticles.keys()])
+      if (!neededParticles.has(name)) missingParticles.delete(name)
+    for (const name of [...missingSounds.keys()])
+      if (!neededSounds.has(name)) missingSounds.delete(name)
 
     const everything = allDirty
     allDirty = false
@@ -237,18 +242,25 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     soundsDirty = false
     if (particleTodo.length === 0 && soundTodo.length === 0) {
       refreshWatches()
+      for (const listener of [...resolvedListeners]) listener()
       return false
     }
 
     const started = epoch
     const { paths, seed } = owners
-    const [particleResults, soundResult] = await Promise.all([
+    const [particleResults, soundResult, simulation] = await Promise.all([
       Promise.all(particleTodo.map(name => readParticleEffect(context, name, paths))),
       soundTodo.length
         ? resolveSoundEffects(context, soundTodo, paths, seed).catch(() => null)
-        : Promise.resolve(null)
+        : Promise.resolve(null),
+      // Without it only the particles are missing, and the next pass tries again.
+      neededParticles.size ? import('./particleEffectRuntime').catch(() => undefined) : undefined
     ])
     if (!lifetime.isCurrent()) return false
+    if (simulation && !particleRuntime) {
+      particleRuntime = simulation
+      addMissingRuntimes()
+    }
     // Owners changed meanwhile: callers wait for the pass that uses the new ones.
     if (started !== epoch) return true
 
@@ -256,25 +268,23 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     particleTodo.forEach((name, index) => {
       if (!wanted('particles').has(name)) return
       removeParticle(name)
-      const result = particleResults[index]
-      if (!result) {
-        unresolvedParticles.add(name)
+      const result = particleResults[index]!
+      if ('kind' in result) {
+        missingParticles.set(name, result)
         return
       }
-      unresolvedParticles.delete(name)
+      missingParticles.delete(name)
       setParticle(name, result)
       loaded.push(name)
     })
     for (const name of soundTodo) {
       if (!wanted('sounds').has(name)) continue
       const samples = soundResult?.sounds.get(name)
-      if (samples) {
-        sounds.set(name, samples)
-        unresolvedSounds.delete(name)
-      } else {
-        sounds.delete(name)
-        unresolvedSounds.add(name)
-      }
+      if (samples) sounds.set(name, samples)
+      else sounds.delete(name)
+      const missing = soundResult?.missing.get(name)
+      if (missing) missingSounds.set(name, missing)
+      else missingSounds.delete(name)
     }
     await refreshTextures(loaded)
     if (!lifetime.isCurrent()) return false
@@ -403,7 +413,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
   }
 
-  function createRuntime(): ParticleRuntime {
+  function createRuntime({ createParticleRuntime }: NonNullable<typeof particleRuntime>) {
     const runtime = createParticleRuntime(context)
     const dispose = runtime.dispose.bind(runtime)
     let released = false
@@ -415,6 +425,16 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
     runtimes.add(runtime)
     return runtime
+  }
+
+  /** Give the layers that were attached before the simulation loaded a runtime. */
+  function addMissingRuntimes() {
+    for (const [viewer, layers] of attachments)
+      for (const [layer, { parts }] of layers) {
+        if (!viewer.setEffectLayer || !particleRuntime) continue
+        parts.runtime = createRuntime(particleRuntime)
+        viewer.setEffectLayer(layer, { runtime: parts.runtime })
+      }
   }
 
   function attach(
@@ -440,7 +460,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
     }
     if (viewer.setEffectLayer) {
       const create = options.createSoundPlayer ?? createAnimationSoundPlayer
-      const runtime = createRuntime()
+      const runtime = particleRuntime && createRuntime(particleRuntime)
       attachment.parts = {
         runtime,
         player: create(sounds, {
@@ -448,12 +468,9 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
           onError: message => attachment.onSoundError?.(message)
         })
       }
-      viewer.setEffectLayer(layer, attachment.parts)
+      const isTaken = viewer.setEffectLayer(layer, attachment.parts)
       // A viewer that is already gone disposes what it was handed: keep nothing for it.
-      if (!runtimes.has(runtime)) {
-        attachment.parts.player?.dispose()
-        return () => {}
-      }
+      if (!isTaken) return () => {}
     }
     const parts = attachment.parts
     // Only the entity layer has controller states, which start their particles as they load.
@@ -520,14 +537,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
       resolvedListeners.add(listener)
       return lifetime.own(() => resolvedListeners.delete(listener))
     },
-    unresolved(names) {
-      const particleFilter = names ? new Set(names.particles) : null
-      const soundFilter = names ? new Set(names.sounds) : null
-      return {
-        particles: [...unresolvedParticles].filter(name => particleFilter?.has(name) ?? true),
-        sounds: [...unresolvedSounds].filter(name => soundFilter?.has(name) ?? true)
-      }
-    },
+    missing: () => [...missingParticles.values(), ...missingSounds.values()],
     attach,
     detachViewer(viewer) {
       for (const { detach } of [...(attachments.get(viewer)?.values() ?? [])]) detach()

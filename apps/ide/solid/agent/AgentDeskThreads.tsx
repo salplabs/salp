@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import { Button, Icon, ToolbarButton, classes } from '@salpland/ui'
+import { Button, Icon, ToolbarButton, classes } from '@salplabs/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgent } from './AgentContext'
 import { AgentTakes } from './AgentTakes'

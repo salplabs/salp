@@ -9,9 +9,10 @@ import {
   ViewportBarDivider,
   ViewportSlot,
   ViewportStatus
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { FlowOverlay, FlowPane } from '../../../app/features/flow/flowPane'
 import type { NativeFeatureModel } from '../../editor/nativePane'
+import { FlowCardButtons } from './FlowCardButtons'
 import { FlowCardEditor } from './FlowCardEditor'
 import { FlowPalette } from './FlowPalette'
 import { FlowValueEditor } from './FlowValueEditor'
@@ -76,6 +77,7 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
           class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--salp-graph-canvas)]"
           data-flow-canvas
         >
+          <FlowCardButtons pane={pane} />
           <ViewportSlot position="top-start">
             <CanvasBar pane={pane} />
           </ViewportSlot>
@@ -114,16 +116,6 @@ export function FlowEditor(props: { model: NativeFeatureModel<FlowPane, FlowServ
                 }
               />
             </div>
-          </Show>
-          <Show when={pane.notice.value}>
-            {notice => (
-              <div
-                role="status"
-                class="absolute bottom-8 left-1/2 z-30 max-w-[80%] -translate-x-1/2 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)] px-3 py-1.5 text-xs shadow-lg"
-              >
-                {notice()}
-              </div>
-            )}
           </Show>
           <Show when={overlayOf('palette')} keyed>
             {overlay => <FlowPalette pane={pane} overlay={overlay} />}

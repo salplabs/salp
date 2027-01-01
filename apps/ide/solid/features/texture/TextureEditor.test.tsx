@@ -1,10 +1,12 @@
 import { Blob as NodeBlob } from 'node:buffer'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, within } from '@testing-library/dom'
-import { flush } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
+import { createSignal, flush } from 'solid-js'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColorPanel, LayersPanel } from './studio/StudioPanels'
+import { opens } from '../studio/opens.fixture'
 import { TextureEditor } from './TextureEditor'
 import { testTextureSource } from '../../runtime/editor/texture/testTextureSource'
 import { acquireTextureResource } from '../../../app/features/texture/textureEditorResource'
@@ -13,9 +15,10 @@ import { encodeImageBytes } from '../../../app/shared/image/imageCodec'
 import {
   layerFilePathFor,
   SPRITE_HISTORY_LIMIT,
+  SpriteViews,
   applySpriteEdit,
   createSprite
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 
 const cleanup: Array<() => void> = []
 beforeEach(() => {
@@ -67,6 +70,7 @@ beforeEach(() => {
   )
 })
 afterEach(() => {
+  vi.useRealTimers()
   cleanup
     .splice(0)
     .reverse()
@@ -80,6 +84,7 @@ it('explains why Merge down is unavailable over a zero-opacity layer', () => {
   const layers = [sprite.layers[1]!, { ...sprite.layers[0]!, opacity: 0 }]
   const edit = vi.fn()
   const studio = {
+    views: new SpriteViews(),
     layers: () => layers,
     layerId: () => layers[0]!.id,
     activeLayer: () => layers[0],
@@ -120,26 +125,27 @@ it('preserves the alpha byte when editing only a swatch hue', () => {
   view.unmount()
 })
 
-async function openTexture() {
+async function openTexture(services = {}, height = 1, isShown = () => true) {
   const store = new EditorResourceRegistry()
   cleanup.push(() => store.clear())
   const path = 'RP/textures/blocks/test.tga'
-  const image = {
-    width: 2,
-    height: 1,
-    data: new Uint8ClampedArray([10, 20, 30, 255, 200, 100, 50, 128])
-  } as ImageData
-  const bytes = await encodeImageBytes(path, image)
+  const row = [10, 20, 30, 255, 200, 100, 50, 128]
+  const data = new Uint8ClampedArray(Array.from({ length: height }, () => row).flat())
+  const bytes = await encodeImageBytes(path, { width: 2, height, data } as ImageData)
   const resource = acquireTextureResource(path, store, { readBytes: async () => bytes })
   const source = testTextureSource(
-    { path, context: { readBytes: async () => bytes } as never },
+    { path, context: { readBytes: async () => bytes, ...services } as never },
     resource.resource
   )
   cleanup.push(() => {
     source.dispose()
     resource.release()
   })
-  const view = render(() => <TextureEditor model={source.model} />)
+  const view = render(() => (
+    <ViewShown value={isShown}>
+      <TextureEditor model={source.model} />
+    </ViewShown>
+  ))
   await vi.waitFor(() => {
     flush()
     expect(screen.getByLabelText('Texture Studio')).toBeTruthy()
@@ -323,5 +329,125 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
   expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(2)
   expect(await resource.resource.save()).toBe(true)
   expect(JSON.parse(disk.get(layers)!).layers).toHaveLength(2)
+  view.unmount()
+})
+
+it('commits a cancelled touch stroke once and undoes it after a second finger intervenes', async () => {
+  const { source, view, resource } = await openTexture()
+  const canvas = screen.getByLabelText('Editable texture canvas') as HTMLCanvasElement
+  canvas.hasPointerCapture = id => id === 7
+  canvas.setPointerCapture = vi.fn()
+  const touch = {
+    pointerType: 'touch',
+    pointerId: 7,
+    button: 0,
+    buttons: 1,
+    clientX: 0,
+    clientY: 0
+  }
+  fireEvent.pointerDown(canvas, touch)
+  fireEvent.pointerDown(canvas, { ...touch, pointerId: 8, clientX: 1 })
+  fireEvent.pointerCancel(canvas, touch)
+  await source.handle()!.flush!()
+  await settledTick()
+  flush()
+  expect(resource.resource.history.undoSize).toBe(1)
+  expect([...resource.resource.snapshot().value!.imageData.data]).toEqual([
+    0, 0, 0, 255, 200, 100, 50, 128
+  ])
+  await source.handle()!.undo!()
+  await vi.waitFor(() => expect(resource.resource.snapshot().value!.imageData.data[0]).toBe(10))
+  view.unmount()
+})
+
+const failing = () => Promise.reject(new Error('gone'))
+it.each([
+  ['a file that cannot be read', failing, {}],
+  ['a file that is no image', async () => new Uint8Array([1, 2, 3]), {}],
+  ['a project that is still indexed', undefined, { indexReady: () => false }],
+  [
+    'an index that cannot answer',
+    undefined,
+    {
+      requestModelAssets: failing,
+      requestLightningFind: failing,
+      readText: failing,
+      parseJsonc: failing
+    }
+  ]
+])('opens with %s', async (_what, read, context) => {
+  const store = new EditorResourceRegistry()
+  cleanup.push(() => store.clear())
+  const path = 'RP/textures/blocks/test.tga'
+  const image = { width: 1, height: 1, data: new Uint8ClampedArray(4) } as ImageData
+  const bytes = await encodeImageBytes(path, image)
+  const readBytes = read ?? (async () => bytes)
+  const resource = acquireTextureResource(path, store, { readBytes })
+  const source = testTextureSource(
+    { path, context: { readBytes, ...context } as never },
+    resource.resource
+  )
+  cleanup.push(() => {
+    source.dispose()
+    resource.release()
+  })
+  const view = render(() => <TextureEditor model={source.model} />)
+  cleanup.push(view.unmount)
+  await opens(() => (screen.queryByLabelText('New layer') ? null : 'closed'))
+})
+
+it('looks for the models of a texture once, however often it is edited', async () => {
+  const requestModelAssets = vi.fn(async () => ({ seedIdentifiers: [], owners: [] }))
+  const { view, source } = await openTexture({
+    requestModelAssets,
+    requestLightningFind: async () => [],
+    readText: async () => '{}',
+    parseJsonc: async () => ({})
+  })
+  const publications = vi.fn()
+  cleanup.push(source.model.subscribe(publications))
+  source.handle()!.capabilities!.texture!.flip!('horizontal')
+  await source.handle()!.flush!()
+  await settledTick()
+  flush()
+  expect(publications).toHaveBeenCalled()
+  expect(requestModelAssets).toHaveBeenCalledOnce()
+  view.unmount()
+})
+
+it('stands still while hidden, and plays on when it shows again', async () => {
+  const [isShown, show] = createSignal(true)
+  const { view, source } = await openTexture({}, 2, isShown)
+  const press = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await source.handle()!.flush!()
+    await settledTick()
+    flush()
+  }
+  await press('New empty frame')
+  const position = () => screen.getByText(/^\d\/2/).textContent!.slice(0, 1)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  source.handle()!.selectAll!()
+  fireEvent.click(screen.getByRole('button', { name: 'Play flipbook' }))
+  flush()
+  const wait = (time: number) => {
+    vi.advanceTimersByTime(time)
+    flush()
+    return position()
+  }
+  const start = position()
+  const next = wait(500)
+  expect(next).not.toBe(start)
+  wait(400)
+  show(false)
+  flush()
+  expect(wait(500)).toBe(next)
+  // Neither the frames nor the edge of the selection wake up.
+  expect(vi.getTimerCount()).toBe(0)
+  show(true)
+  flush()
+  expect(screen.getByRole('button', { name: 'Pause flipbook' })).toBeTruthy()
+  expect(wait(490)).toBe(next)
+  expect(wait(10)).toBe(start)
   view.unmount()
 })

@@ -37,6 +37,10 @@ use tauri::{Emitter, Manager};
 pub(crate) fn shutdown_services(app: &tauri::AppHandle) {
     // Terminal processes would otherwise outlive the app.
     tauri::async_runtime::block_on(app.state::<AppState>().terminals.close_all());
+    shutdown_agent_and_server(app);
+}
+
+fn shutdown_agent_and_server(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(app.state::<agent::AgentManager>().shutdown());
     // A running dedicated server saves its world and stops with the app.
     salp_service::shutdown_bds();
@@ -75,6 +79,7 @@ pub(crate) fn ensure_main_window<R: tauri::Runtime>(
 
 /// Show the workbench window, creating a fresh one when it was closed (macOS keeps
 /// the app running without a window).
+#[cfg(target_os = "macos")]
 pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -98,11 +103,10 @@ pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 fn release_window_services(app: &tauri::AppHandle) {
     bootstrap::end_page_sessions(app);
-    app.state::<CloseGuard>().reset();
     let app = app.clone();
     std::thread::spawn(move || {
         if !app.state::<BackgroundShutdown>().in_progress() {
-            shutdown_services(&app);
+            shutdown_agent_and_server(&app);
         }
     });
 }
@@ -403,6 +407,7 @@ pub fn run() {
             file_open::pick_native_files,
             file_open::pick_native_import_directory,
             file_open::read_native_opened_file,
+            file_open::release_native_opened_file,
             file_open::write_native_opened_file,
             updater::check_native_update,
             updater::check_native_version,

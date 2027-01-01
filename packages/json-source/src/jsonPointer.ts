@@ -44,6 +44,30 @@ export function valueAtPointer(root: unknown, pointer: string): unknown {
   return value
 }
 
+/**
+ * Sets the value `pointer` names in a parsed JSON value, with the objects on the way there that
+ * are missing, or removes it with `undefined`. Returns false if there is no place for it.
+ */
+export function setAtPointer(root: unknown, pointer: string, value: unknown): boolean {
+  if (!pointer) return false
+  const parent = parentPointerOf(pointer)
+  const name = lastPointerSegmentOf(pointer)
+  let owner = valueAtPointer(root, parent)
+  if (owner === undefined) {
+    if (value === undefined) return true
+    owner = {}
+    if (!setAtPointer(root, parent, owner)) return false
+  }
+  if (Array.isArray(owner)) {
+    if (!/^\d+$/.test(name) || Number(name) > owner.length) return false
+    if (value === undefined) owner.splice(Number(name), 1)
+    else owner[Number(name)] = value
+  } else if (!isJsonObject(owner)) return false
+  else if (value === undefined) Reflect.deleteProperty(owner, name)
+  else owner[name] = value
+  return true
+}
+
 /** Whether `pointer` is `scope` or names a value inside it. */
 export function isPointerWithin(pointer: string, scope: string): boolean {
   return pointer === scope || pointer.startsWith(`${scope}/`)

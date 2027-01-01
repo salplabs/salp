@@ -1,5 +1,9 @@
-import { mapConcurrent } from '@salpland/task-queue'
-import { ResourceTransactions, type TransactionResource } from './resourceTransactions'
+import { mapConcurrent } from '@salplabs/task-queue'
+import {
+  ResourceTransactions,
+  type ResourceTransaction,
+  type TransactionResource
+} from './resourceTransactions'
 /** Structural resource contract: concrete values and reactive primitives stay in adapters. */
 export type WorkspaceResource = {
   readonly kind: string
@@ -55,11 +59,11 @@ const SAVE_ALL_CONCURRENCY = 8
 
 /**
  * Workspace-wide owner of editable resource sharing and lifetime. Views
- * may mount and unmount freely; resources are disposed after their final
- * consumer releases them.
+ * can release a file while unsaved changes or shared history still need it.
  */
 export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = WorkspaceResource> {
   transactions = new ResourceTransactions(() => this.scheduleCollection())
+  private persisting = 0
   private collecting = false
   private collectionQueued = false
   private readonly entries: Map<string, ResourceEntry<TResource>>
@@ -116,7 +120,7 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
         entry.references--
         if (entry.references > 0) return
         if (!entry.resource.transactionEntries) this.disposeEntry(entry)
-        this.collectUnreferenced()
+        this.collectUnreferenced(entry)
       }
     }
   }
@@ -133,61 +137,79 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     return entries ? [...entries].map(entry => entry.resource) : []
   }
 
-  /** Save every dirty editable resource in the supplied session or store. */
-  async save(resources: readonly TResource[] = this.list()): Promise<boolean> {
-    let saved = false
-    for (const resource of resources) {
-      if (!isEditableResource(resource)) continue
-      if (await resource.save()) saved = true
+  /** Save All calls save for each file. Collect once, including after a partial failure. */
+  private async persist<T>(work: () => Promise<T>): Promise<T> {
+    this.persisting++
+    try {
+      return await work()
+    } finally {
+      if (--this.persisting === 0) this.collectUnreferenced()
     }
-    return saved
+  }
+
+  /** Save every dirty editable resource in the supplied session or store. */
+  save(resources: readonly TResource[] = this.list()): Promise<boolean> {
+    return this.persist(async () => {
+      let saved = false
+      for (const resource of resources) {
+        if (!isEditableResource(resource)) continue
+        if (await resource.save()) saved = true
+      }
+      return saved
+    })
   }
 
   /** Persist visible and background owners once, continuing after individual failures. */
-  async saveAll(assertCurrent: () => void = () => {}): Promise<void> {
-    // Collections aggregate child saves; each canonical resource persists once.
-    const resources = this.list().filter(resource => resource.kind !== 'collection')
-    const failures = await mapConcurrent(resources, SAVE_ALL_CONCURRENCY, async resource => {
-      assertCurrent()
-      if (!isEditableResource(resource) || !hasUnsavedResourceChanges(resource)) return null
-      let failure: { error: unknown } | null = null
-      try {
-        await this.save([resource])
-        if (hasUnsavedResourceChanges(resource))
-          throw new Error(`Unsaved changes remain: ${resource.identity}`)
-      } catch (error) {
-        failure = { error }
-      }
-      assertCurrent()
-      return failure
+  saveAll(assertCurrent: () => void = () => {}): Promise<void> {
+    return this.persist(async () => {
+      // Collections aggregate child saves; each canonical resource persists once.
+      const resources = this.list().filter(resource => resource.kind !== 'collection')
+      const failures = await mapConcurrent(resources, SAVE_ALL_CONCURRENCY, async resource => {
+        assertCurrent()
+        if (!isEditableResource(resource) || !hasUnsavedResourceChanges(resource)) return null
+        let failure: { error: unknown } | null = null
+        try {
+          await this.save([resource])
+          if (hasUnsavedResourceChanges(resource))
+            throw new Error(`Unsaved changes remain: ${resource.identity}`)
+        } catch (error) {
+          failure = { error }
+        }
+        assertCurrent()
+        return failure
+      })
+      const errors = failures.flatMap(failure => (failure ? [failure.error] : []))
+      if (errors.length) throw new AggregateError(errors, 'Could not save all workspace resources')
     })
-    const errors = failures.flatMap(failure => (failure ? [failure.error] : []))
-    if (errors.length) throw new AggregateError(errors, 'Could not save all workspace resources')
   }
 
   /** Revert every editable resource in the supplied session or store. */
-  async revert(resources: readonly TResource[] = this.list()): Promise<boolean> {
-    let reverted = false
-    for (const resource of resources) {
-      if (!isEditableResource(resource)) continue
-      if (await resource.revert()) reverted = true
-    }
-    return reverted
+  revert(resources: readonly TResource[] = this.list()): Promise<boolean> {
+    return this.persist(async () => {
+      let reverted = false
+      for (const resource of resources) {
+        if (!isEditableResource(resource)) continue
+        if (await resource.revert()) reverted = true
+      }
+      return reverted
+    })
   }
 
   /** Every exclusive resource must authorize close; one revert cannot mask another failure. */
-  async discard(resources: readonly TResource[]): Promise<boolean> {
-    let discarded = true
-    for (const resource of resources) {
-      if (!isEditableResource(resource)) continue
-      if (resource.discard) {
-        if (!(await resource.discard())) discarded = false
-      } else {
-        await resource.revert()
-        if (hasUnsavedResourceChanges(resource)) discarded = false
+  discard(resources: readonly TResource[]): Promise<boolean> {
+    return this.persist(async () => {
+      let discarded = true
+      for (const resource of resources) {
+        if (!isEditableResource(resource)) continue
+        if (resource.discard) {
+          if (!(await resource.discard())) discarded = false
+        } else {
+          await resource.revert()
+          if (hasUnsavedResourceChanges(resource)) discarded = false
+        }
       }
-    }
-    return discarded
+      return discarded
+    })
   }
 
   clear(): void {
@@ -222,26 +244,36 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     })
   }
 
-  /** Rarely so, and every edit asks. */
   private hasUnreferenced(): boolean {
     for (const entry of this.ownedEntries.keys()) if (entry.references <= 0) return true
     return false
   }
 
-  private collectUnreferenced(): void {
+  private collectUnreferenced(released?: ResourceEntry<TResource>): void {
     if (this.collecting || !this.hasUnreferenced()) return
     this.collecting = true
     try {
       const byResource = new Map(
         [...this.ownedEntries.keys()].map(entry => [entry.resource, entry])
       )
-      const retained = new Set([...byResource.values()].filter(entry => entry.references > 0))
+      // Closing a view already settled its own changes. Shared undo can dirty a file
+      // after that close, when there is no longer a tab to ask about it.
+      const retained = new Set(
+        [...byResource.values()].filter(
+          entry =>
+            entry.references > 0 ||
+            (entry !== released && hasUnsavedResourceChanges(entry.resource))
+        )
+      )
+      const visited = new Set<ResourceTransaction>()
       for (const entry of retained) {
         const transactions = [
           ...(entry.resource.transactionEntries?.('undo') ?? []),
           ...(entry.resource.transactionEntries?.('redo') ?? [])
         ]
         for (const transaction of transactions) {
+          if (transaction.members.size < 2 || visited.has(transaction)) continue
+          visited.add(transaction)
           if (
             ![...transaction.members].every(member =>
               [...member.transactionEntries('undo'), ...member.transactionEntries('redo')].includes(
@@ -276,15 +308,11 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   private findMovedDocument(identity: string): ResourceEntry<TResource> | undefined {
-    const match = /^document:([^:]+):(.+)$/.exec(identity)
+    // Whatever its parser was before the file moved, a path has one text and one history.
+    const match = /^document:[^:]+:(.+)$/.exec(identity)
     if (!match) return undefined
-    const family = `document:${match[1]}:`
-    const path = this.ports.normalizePath(match[2]!)
-    return [...(this.pathIndex.get(path) ?? [])].find(entry => {
-      if (entry.resource.kind !== 'document' || !entry.resource.identity.startsWith(family))
-        return false
-      return true
-    })
+    const path = this.ports.normalizePath(match[1]!)
+    return [...(this.pathIndex.get(path) ?? [])].find(entry => entry.resource.kind === 'document')
   }
 
   private entryMatchesDocumentIdentity(entry: ResourceEntry<TResource>, identity: string): boolean {

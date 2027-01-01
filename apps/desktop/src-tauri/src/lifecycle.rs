@@ -47,7 +47,7 @@ impl CloseGuard {
         self.quitting.store(false, Ordering::SeqCst);
     }
 
-    /// The window that registered this guard is gone; the next one registers anew.
+    /// The page that owned the confirmation is gone.
     pub fn reset(&self) {
         self.ready.store(false, Ordering::SeqCst);
         self.pending.store(false, Ordering::SeqCst);

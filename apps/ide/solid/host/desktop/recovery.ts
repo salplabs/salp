@@ -1,17 +1,14 @@
+import { joinTexts } from '~/workbench/editor/indexedRecoveryStorage'
 import type { WorkspaceRecoveryStorage } from '~/workbench/editor/workspaceRecovery'
-import { BLOB_KEY, decodeFrame, encodeFrame } from '@salpland/protocol'
-import * as shell from '@salpland/ide-runtime/desktop/recovery'
+import { BLOB_KEY, decodeFrame, encodeFrame } from '@salplabs/protocol'
+import * as shell from '@salplabs/ide-runtime/desktop/recovery'
 
 type Transport = Pick<
   typeof shell,
   'readNativeWorkspaceRecovery' | 'writeNativeWorkspaceRecovery' | 'lockRecoveryWriter'
 >
 
-/**
- * Records are protocol frames: JSON with `Uint8Array` blobs. IndexedDB's
- * structured clone kept more types; reject them instead of storing a value
- * that would come back changed.
- */
+/** Reject values a JSON frame with binary blobs cannot preserve. */
 function assertFrameSafe(value: unknown, path = 'record'): void {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'number' && !Number.isFinite(value))
@@ -35,18 +32,9 @@ function assertFrameSafe(value: unknown, path = 'record'): void {
   for (const [key, item] of Object.entries(value)) assertFrameSafe(item, `${path}.${key}`)
 }
 
-function encodeRecord(record: unknown): Uint8Array {
-  assertFrameSafe(record)
-  return encodeFrame({ record })
-}
-
 /** The shell serializes publication across processes. A losing writer repeats
  * its transformation against the winner's journal, preserving other drafts. */
-export function recoveryStorage(
-  legacy: WorkspaceRecoveryStorage,
-  validate: (record: unknown, key: string) => void,
-  native: Transport = shell
-): WorkspaceRecoveryStorage {
+export function recoveryStorage(native: Transport = shell): WorkspaceRecoveryStorage {
   type Journal = { revision: string; record: unknown }
   // Reuse a load for the immediately following claim. The revision is checked
   // on disk even when the record came from launch prewarming.
@@ -54,24 +42,12 @@ export function recoveryStorage(
   // Reuse the last record across checkpoints, which only move what others wrote in it.
   // A revision mismatch always falls through to a fresh read and merge.
   let saved: { key: string; journal: Journal } | undefined
-  function decode(key: string, stored: { revision: string; frame: Uint8Array }): Journal {
-    const decoded = decodeFrame<{ record: unknown }>(stored.frame)
-    if (!Object.hasOwn(decoded, 'record')) throw new Error('Invalid recovery journal')
-    validate(decoded.record, key)
-    return { revision: stored.revision, record: decoded.record }
-  }
   async function read(key: string): Promise<Journal> {
     const stored = await native.readNativeWorkspaceRecovery(key)
-    if (stored) return decode(key, stored)
-    // A failed or unsupported legacy read must never install an empty journal.
-    const record = (await legacy.read(key)) ?? null
-    validate(record, key)
-    const revision = await native.writeNativeWorkspaceRecovery(key, encodeRecord(record), 'absent')
-    if (revision) return { revision, record }
-    // Another window completed migration during the IndexedDB read.
-    const winner = await native.readNativeWorkspaceRecovery(key)
-    if (!winner) throw new Error('Recovery journal disappeared during migration')
-    return decode(key, winner)
+    if (!stored) return { revision: 'absent', record: null }
+    const decoded = decodeFrame<{ record: unknown }>(stored.frame)
+    if (!Object.hasOwn(decoded, 'record')) throw new Error('Invalid recovery journal')
+    return { revision: stored.revision, record: decoded.record }
   }
   return {
     async read(key) {
@@ -88,9 +64,11 @@ export function recoveryStorage(
         journal ??= await read(key)
         const next = change(journal.record)
         if (next === undefined) return
+        joinTexts(next)
+        assertFrameSafe(next)
         const revision = await native.writeNativeWorkspaceRecovery(
           key,
-          encodeRecord(next),
+          encodeFrame({ record: next }),
           journal.revision
         )
         if (revision) {

@@ -12,7 +12,7 @@ import {
   SidebarView,
   useSidebarSections,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { WorldAction, WorldRow, Worlds } from '../runtime/panels/worlds'
 import { useSidebarPanelFocus } from '../sidebar/SidebarContext'
 import { PanelLoading } from './PanelLoading'
@@ -168,6 +168,17 @@ export function WorldsPanel(props: { worlds: Worlds }) {
                   count={props.worlds.rows()[section.id].length}
                   actions={sectionActions[section.id]}
                 >
+                  <Show
+                    when={
+                      section.id === 'minecraft' &&
+                      props.worlds.canFilter() &&
+                      !props.worlds.filter()
+                    }
+                  >
+                    <Button size="xs" variant="soft" onClick={() => props.worlds.toggleAll()}>
+                      {props.worlds.showAll() ? 'Show project worlds' : 'Show all worlds'}
+                    </Button>
+                  </Show>
                   <Show
                     when={props.worlds.rows()[section.id].length}
                     fallback={<NoWorlds section={section} worlds={props.worlds} />}

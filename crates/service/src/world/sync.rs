@@ -9,7 +9,32 @@ use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 pub fn list_worlds(request: salp_protocol::WorldProjectRequest) -> Result<WorldsList, HostError> {
     let salp_protocol::WorldProjectRequest { project_path } = request;
-    salp_world::list_worlds(Path::new(&project_path)).map_err(crate::error::world)
+    let root = Path::new(&project_path);
+    let config = salp_world::read_project_config(root).map_err(crate::error::world)?;
+    Ok(list_project_worlds(&project_path, config.as_ref()))
+}
+
+/// The CLI may have selected a custom config. Both hosts use the same
+/// machine export history and project-specific server identity.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn list_project_worlds(
+    project: &str,
+    config: Option<&salp_project_config::ProjectConfig>,
+) -> WorldsList {
+    use crate::pack_identity::{channels, ProjectPacks};
+    let root = Path::new(project);
+    let mut listing = salp_world::list_worlds_with_config(root, config);
+    if let Some(config) = config.filter(|_| !listing.minecraft_worlds.is_empty()) {
+        #[cfg(feature = "bds")]
+        let resolver = crate::machine_target_resolver(project);
+        #[cfg(not(feature = "bds"))]
+        let resolver = crate::minecraft_target_resolver();
+        let channels = channels(crate::native_export_ledger().ok(), &*resolver);
+        let packs = ProjectPacks::read(project, config, &channels);
+        let ids = packs.sources.into_keys().collect::<Vec<_>>();
+        salp_world::mark_project_worlds(root, &mut listing.minecraft_worlds, &ids);
+    }
+    listing
 }
 
 /// Editor-only world discovery. Unlike `list_worlds`, this never inspects
@@ -60,27 +85,29 @@ pub fn create_world_level_dat(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn plan_world_sync(
+pub(crate) fn plan_world_sync(
     request: salp_protocol::WorldSyncPlanRequest,
 ) -> Result<SyncPlan, HostError> {
     let salp_protocol::WorldSyncPlanRequest {
         project_path,
         direction,
         world_name,
+        installed_path,
         backup,
     } = request;
-    salp_world::plan_sync(
+    salp_world::plan_selected_sync(
         Path::new(&project_path),
         None,
         direction,
         world_name.as_deref(),
         backup,
+        installed_path.as_deref().map(Path::new),
     )
     .map_err(crate::error::world)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_world_sync(
+pub(crate) fn execute_world_sync(
     request: salp_protocol::WorldSyncExecuteRequest,
 ) -> Result<SyncPlan, HostError> {
     let salp_protocol::WorldSyncExecuteRequest { project_path, plan } = request;

@@ -1,13 +1,14 @@
-import { Matrix4 } from '@salpland/scene'
-import { openBillboardSurface, type BillboardSurface } from '@salpland/pyrosome/billboards'
+import { Matrix4 } from '@salplabs/scene'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
+import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
 import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
 import {
   ParticleDrawList,
   ParticleRuntime,
   expandBillboardBounds
-} from '@salpland/particle-renderer'
-import { SeededRandom } from '@salpland/particle-renderer/core'
-import { DEFAULT_PARTICLE_PREVIEW_SETTINGS, readParticleEffect } from '@salpland/editor-particle'
+} from '@salplabs/particle-renderer'
+import { SeededRandom } from '@salplabs/particle-renderer/core'
+import { DEFAULT_PARTICLE_PREVIEW_SETTINGS, readParticleEffect } from '@salplabs/editor-particle'
 import type { ParticleRecipeReport, ParticleToolkit } from '~/workbench/agent/visualToolkit'
 import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
 import { releaseAll } from '~/workbench/resources/resourceOwnership'

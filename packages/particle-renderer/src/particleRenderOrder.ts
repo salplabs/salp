@@ -1,4 +1,4 @@
-import type { Vector3 } from '@salpland/pyrosome/spatial'
+import type { Vector3 } from '@salplabs/pyrosome/spatial'
 import type { ParticleState } from './arena'
 
 /** Sort in numeric columns and gather each particle object once. */

@@ -15,14 +15,12 @@ import {
 } from './graph'
 import type { Scene } from './scene'
 
+export const clamp = (value: number, least: number, most: number): number =>
+  Math.min(Math.max(value, least), most)
+
 /** How far a wire leaves its pins sideways. The shader has the same formula. */
 export function wireReach(dx: number, dy: number): number {
-  return Math.min(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60), 24), 240)
-}
-
-/** The highest node at a point, or {@link NONE}. */
-export function nodeAt(graph: Graph, x: number, y: number, visible?: Visible): number {
-  return hit(graph, x, y, visible)
+  return clamp(Math.max(Math.abs(dx) * 0.5, Math.min(Math.abs(dy) * 0.5, 60)), 24, 240)
 }
 
 /** The row of a node at a height, or {@link NONE}. Frames only have their header. */
@@ -35,18 +33,17 @@ export function rowAt(graph: Graph, node: number, y: number): number {
     : NONE
 }
 
-/** The pin within `reach` of a point, or {@link NONE}. Pins stick out of their nodes. */
-export function pinAt(
+/**
+ * The highest node at a point, or {@link NONE}. With a reach, the pin that close to it instead,
+ * because pins stick out of their nodes.
+ */
+export function nodeAt(
   graph: Graph,
   x: number,
   y: number,
-  reach: number,
-  visible?: Visible
+  visible?: Visible,
+  pinReach?: number
 ): number {
-  return hit(graph, x, y, visible, reach)
-}
-
-function hit(graph: Graph, x: number, y: number, visible?: Visible, pinReach?: number): number {
   const reach = pinReach ?? 0
   const clipped = visible?.covers(x, y, reach) ? visible : undefined
   const { box, look } = graph
@@ -72,10 +69,50 @@ function hit(graph: Graph, x: number, y: number, visible?: Visible, pinReach?: n
   return NONE
 }
 
-/** Both ends disappear into the same collapsed frame. */
-function hiddenWire(graph: Graph, from: number, to: number): boolean {
-  const start = graph.visibleNode(graph.nodeOfRow(from >> 1))
-  return graph.hasFlag(start, COLLAPSED) && start === graph.visibleNode(graph.nodeOfRow(to >> 1))
+const mix = (a: number, b: number, part: number): number => a + (b - a) * part
+
+/**
+ * How far to the right a wire is after a part of its length, if all three are the same. With two
+ * different parts, the control points of the piece between them.
+ */
+function along(x0: number, x1: number, reach: number, u: number, v: number, w: number): number {
+  const middle = mix(x0 + reach, x1 - reach, u)
+  return mix(mix(x0 + reach * u, middle, v), mix(middle, x1 - reach * (1 - u), v), w)
+}
+
+/** The part of its length after which a wire has done this part of its height. */
+const partAt = (height: number): number =>
+  0.5 - Math.sin(Math.asin(1 - 2 * clamp(height, 0, 1)) / 3)
+
+/**
+ * Whether a wire can be seen in a rectangle. It only goes up or down, so one piece of it is between
+ * the upper and the lower edge, and that stays inside the bounds of its own control points. Most
+ * long wires pass a view without getting near it.
+ */
+function crosses(
+  graph: Graph,
+  start: number,
+  end: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  const x0 = graph.pinX(start)
+  const x1 = graph.pinX(end)
+  const y0 = graph.pinY(start)
+  const y1 = graph.pinY(end)
+  if ((y0 < top && y1 < top) || (y0 > bottom && y1 > bottom)) return false
+  // Without a height, one is before the start and the other behind the end.
+  const dy = y1 - y0 || 1e-9
+  const a = partAt((top - y0) / dy)
+  const b = partAt((bottom - y0) / dy)
+  const reach = wireReach(x1 - x0, dy)
+  const p = along(x0, x1, reach, a, a, a)
+  const q = along(x0, x1, reach, a, a, b)
+  const r = along(x0, x1, reach, a, b, b)
+  const s = along(x0, x1, reach, b, b, b)
+  return Math.min(p, q, r, s) <= right && Math.max(p, q, r, s) >= left
 }
 
 /** The wire within `reach` of a point that is drawn as a whole, or {@link NONE}. */
@@ -85,40 +122,33 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
   let found = NONE
   // Between frames an input may arrive before a graph edit has painted. In that case
   // (or outside the last view) the full graph remains authoritative.
-  const list = scene.visible
-  const clipped = list.covers(x, y, reach)
-  const end = clipped ? list.end : graph.wireEnd
-  for (let at = clipped ? list.count + 2 : 0; at < end; at += clipped ? 3 : 1) {
-    const wire = clipped ? list.data[at]! : at
-    if (!clipped && !graph.isWire(wire)) continue
+  let list = scene.visible
+  if (!list.covers(x, y, reach)) {
+    list = new Visible()
+    list.look(graph, x - reach, y - reach, x + reach, y + reach)
+  }
+  for (let at = list.count + 2; at < list.end; at += 3) {
+    const wire = list.data[at]!
     const from = graph.wireFrom(wire)
     const to = graph.wireTo(wire)
+    if (graph.isBusy(wire) && !scene.isActive(wire)) continue
+    if (!crosses(graph, from, to, x - reach, y - reach, x + reach, y + reach)) continue
     const y0 = graph.pinY(from)
     const y1 = graph.pinY(to)
-    if (y < Math.min(y0, y1) - reach || y > Math.max(y0, y1) + reach) continue
     const x0 = graph.pinX(from)
     const x1 = graph.pinX(to)
     const bend = wireReach(x1 - x0, y1 - y0)
-    if (x < Math.min(x0, x1) - bend - reach || x > Math.max(x0, x1) + bend + reach) continue
-    if ((!clipped && hiddenWire(graph, from, to)) || (graph.isBusy(wire) && !scene.isActive(wire)))
-      continue
     let px = x0
     let py = y0
     for (let step = 1; step <= 24; step++) {
       const t = step / 24
-      const s = 1 - t
-      const b1 = 3 * s * s * t
-      const b2 = 3 * s * t * t
-      const cx = s * s * s * x0 + b1 * (x0 + bend) + b2 * (x1 - bend) + t * t * t * x1
-      const cy = (s * s * s + b1) * y0 + (b2 + t * t * t) * y1
+      const cx = along(x0, x1, bend, t, t, t)
+      const cy = mix(y0, y1, t * t * (3 - 2 * t))
       const ax = cx - px
       const ay = cy - py
-      const along = Math.min(
-        Math.max(((x - px) * ax + (y - py) * ay) / (ax * ax + ay * ay || 1), 0),
-        1
-      )
-      const ex = x - px - ax * along
-      const ey = y - py - ay * along
+      const part = clamp(((x - px) * ax + (y - py) * ay) / (ax * ax + ay * ay || 1), 0, 1)
+      const ex = x - px - ax * part
+      const ey = y - py - ay * part
       const distance = ex * ex + ey * ey
       if (distance < nearest) {
         nearest = distance
@@ -150,28 +180,37 @@ export function boundsOf(graph: Graph, onlySelected = false) {
   return { left, top, right, bottom }
 }
 
-/** Writes intersecting nodes lowest first. A scene grows its own output on
- * demand. Selection callers supply their own fixed scratch columns. */
+export function intersects(
+  box: Float32Array,
+  node: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): boolean {
+  const place = node * 4
+  const x = box[place]!
+  const y = box[place + 1]!
+  return x <= right && y <= bottom && x + box[place + 2]! >= left && y + box[place + 3]! >= top
+}
+
+/** Writes intersecting nodes lowest first, and returns how many there are. */
 export function nodesIn(
   graph: Graph,
   left: number,
   top: number,
   right: number,
   bottom: number,
-  into: Int32Array | Visible
+  into: Visible
 ): number {
-  let data = into instanceof Visible ? into.data : into
+  let { data } = into
   const { order, box, look, nodeCount } = graph
   let count = 0
   for (let at = 0; at < nodeCount; at++) {
     const node = order[at]!
-    const place = node * 4
-    const x = box[place]!
-    const y = box[place + 1]!
-    if (x > right || y > bottom || x + box[place + 2]! < left || y + box[place + 3]! < top) continue
+    if (!intersects(box, node, left, top, right, bottom)) continue
     if (look[node * 2]! & HIDDEN) continue
-    if (count === data.length && into instanceof Visible)
-      data = into.data = grown(into.data, count + 1)
+    if (count === data.length) data = into.data = grown(data, count + 1)
     data[count++] = node
   }
   return count
@@ -184,19 +223,18 @@ export function neighbour(
   direction: 'left' | 'right' | 'up' | 'down'
 ): number {
   const { box, order } = graph
-  const isX = direction === 'left' || direction === 'right'
+  const side = +(direction === 'up' || direction === 'down')
   const sign = direction === 'left' || direction === 'up' ? -1 : 1
+  // Tall cards are where their header is.
   const middle = (node: number, side: number) =>
-    box[node * 4 + side]! + (side ? Math.min(box[node * 4 + 3]!, 30) : box[node * 4 + 2]!) / 2
+    box[node * 4 + side]! + Math.min(box[node * 4 + side + 2]!, side ? 30 : Infinity) / 2
   let best = NONE
   let least = Infinity
   for (let at = 0; at < graph.nodeCount; at++) {
     const node = order[at]!
     if (node === from || graph.visibleNode(node) !== node) continue
-    const dx = middle(node, 0) - middle(from, 0)
-    const dy = middle(node, 1) - middle(from, 1)
-    const ahead = (isX ? dx : dy) * sign
-    const aside = Math.abs(isX ? dy : dx)
+    const ahead = (middle(node, side) - middle(from, side)) * sign
+    const aside = Math.abs(middle(node, 1 - side) - middle(from, 1 - side))
     // What is rather beside than ahead is in another direction.
     if (ahead < 4 || aside > ahead * 2) continue
     const distance = ahead + aside * 3
@@ -211,7 +249,7 @@ export function neighbour(
 /**
  * Cards followed by wire triples in paint order. Keep a border around the view so small
  * camera steps can reuse the same draw list and GPU buffer. Curves may cross the screen
- * with neither end visible. Their controls extend at most 240 units horizontally.
+ * with neither end visible.
  */
 export class Visible {
   data = new Int32Array(64)
@@ -271,33 +309,46 @@ export class Visible {
       return end !== this.end || end !== before
     }
     const margin = 120 / scale
-    this.#left = x - margin
-    this.#top = y - margin
-    this.#right = right + margin
-    this.#bottom = bottom + margin
-    this.count = nodesIn(graph, this.#left, this.#top, this.#right, this.#bottom, this)
-    this.#append(graph, 0, this.count)
+    this.look(graph, x - margin, y - margin, right + margin, bottom + margin)
     return true
   }
 
+  /** Lists everything in a rectangle. */
+  look(graph: Graph, left: number, top: number, right: number, bottom: number): void {
+    this.#left = left
+    this.#top = top
+    this.#right = right
+    this.#bottom = bottom
+    this.count = nodesIn(graph, left, top, right, bottom, this)
+    this.#append(graph, 0, this.count)
+  }
+
   #append(graph: Graph, first: number, end: number): void {
-    // A Bézier stays inside the bounds of its control points. Test the second
-    // endpoint only against edges the first one missed. Read each bound once
-    // outside the loop, even in cold code where fractional numbers can be boxed.
+    // Read each bound once outside the loop, because fractional numbers can be boxed in cold code.
     const top = this.#top
     const bottom = this.#bottom
-    const left = this.#left - 240
-    const right = this.#right + 240
+    const left = this.#left
+    const right = this.#right
+    const { box, wireEnd } = graph
     let data = this.data
-    for (let wire = first; wire < graph.wireEnd; wire++) {
+    for (let wire = first; wire < wireEnd; wire++) {
       if (!graph.isWire(wire)) continue
       const from = graph.wireFrom(wire)
       const to = graph.wireTo(wire)
-      const y = graph.pinY(from)
-      if ((y < top && graph.pinY(to) < top) || (y > bottom && graph.pinY(to) > bottom)) continue
-      const x = graph.pinX(from)
-      if ((x < left && graph.pinX(to) < left) || (x > right && graph.pinX(to) > right)) continue
-      if (hiddenWire(graph, from, to)) continue
+      // Both cards are mostly on the same side of the view, and which rows it are does not matter.
+      const a = graph.visibleNode(graph.nodeOfRow(from >> 1)) * 4
+      const b = graph.visibleNode(graph.nodeOfRow(to >> 1)) * 4
+      const y0 = box[a + 1]!
+      const y1 = box[b + 1]!
+      if ((y0 > bottom && y1 > bottom) || (y0 + box[a + 3]! < top && y1 + box[b + 3]! < top))
+        continue
+      const x0 = box[a]! + box[a + 2]!
+      const x1 = box[b]!
+      // The controls of a curve extend at most 240 units.
+      if ((x0 < left - 240 && x1 < left - 240) || (x0 > right + 240 && x1 > right + 240)) continue
+      // Both ends disappear into the same collapsed frame.
+      if (a === b && graph.hasFlag(a / 4, COLLAPSED)) continue
+      if (!crosses(graph, from, to, left, top, right, bottom)) continue
       if (end + 3 > data.length) data = grown(data, end + 3)
       data[end++] = graph.wire[wire * 2]!
       data[end++] = to

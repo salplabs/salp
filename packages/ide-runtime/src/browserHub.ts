@@ -4,7 +4,9 @@
  */
 export {
   listWebCatalog,
-  inspectWebCatalogProject,
+  checkWebCatalogProject,
+  takeWebStartup,
+  type CheckedWebProject,
   openDirectFolder,
   createOpfsProject,
   importArchiveProject,
@@ -45,6 +47,7 @@ export {
 export { setUpFolder, type ConfirmFolderSetup, type FolderSetup } from './folderSetup'
 export { getDirectoryHandle } from './catalogStore'
 export { aliasKey as projectPathAliasKey } from './handleFs'
+export { dataServerFromQuery, followDataServer } from './dataDevServer'
 export { prebootLastWebProject } from './webPreboot'
 export { pickProjectDirectory } from './directoryPicker'
 export { permissionFromState } from './permissions'

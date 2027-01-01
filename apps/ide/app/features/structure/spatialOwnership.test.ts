@@ -1,8 +1,8 @@
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { McStructurePreview, McStructureSession } from '@salpland/ide-runtime/protocol'
-import { openWorldSession } from '@salpland/ide-runtime/browser'
+import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
+import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
@@ -22,8 +22,8 @@ import { createWorldTab, reuseWorldTab } from '../world/worldContracts'
 import { worldEditorDefinition, worldActionAdapter } from '../world/worldEditorDefinition'
 import type { WorldPreviewResource } from '../world/worldResource'
 
-vi.mock('@salpland/ide-runtime/browser', async importOriginal => {
-  const actual = await importOriginal<typeof import('@salpland/ide-runtime/browser')>()
+vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
+  const actual = await importOriginal<typeof import('@salplabs/ide-runtime/browser/world')>()
   return {
     ...actual,
     openWorldSession: vi.fn(async () => ({

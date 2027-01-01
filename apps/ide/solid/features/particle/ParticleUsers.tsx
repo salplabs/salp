@@ -2,11 +2,11 @@ import {
   mergeOverlayTriggerProps,
   Tooltip,
   Button,
-  EmptyState,
+  Empty,
   Icon,
   InspectorSection,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { For, Show } from 'solid-js'
 import { FiredByList } from '../studio/FiredBy'
 import { useParticle } from './ParticleContext'
@@ -52,7 +52,7 @@ export function ParticleUsers() {
         when={users().length}
         fallback={
           <Show when={studio.users()}>
-            <EmptyState
+            <Empty
               variant="inline"
               icon="film"
               title="No entity uses it"

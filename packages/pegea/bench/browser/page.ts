@@ -93,9 +93,10 @@ const bench = {
     return taken
   },
   async peekCost(gpu: boolean) {
-    const target = model.text.lines >> 1
+    const line = model.text.lines >> 1
+    const target = model.text.lineStart(line)
     const a = performance.now()
-    const preview = peek(view, model.text, language, target - 3, target, 7, async () => ({
+    const preview = peek(view, model.text, language, line - 3, target, 7, async () => ({
       document: model.document,
       release() {},
       retainUnsaved() {}
@@ -110,7 +111,7 @@ const bench = {
     if (!!inner.renderer !== gpu || (inner.renderer && inner.renderer === view.renderer))
       throw Error('wrong preview renderer')
     inner.flush()
-    if (preview.element.offsetHeight !== height || inner.scrollPosition.line !== target - 3)
+    if (preview.element.offsetHeight !== height || inner.scrollPosition.line !== line - 3)
       throw Error('preview moved')
     const c = performance.now()
     insertText(inner.model, 'x')

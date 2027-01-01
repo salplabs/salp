@@ -1,7 +1,8 @@
+import { Text } from '@salplabs/pegea/document'
+import { SourceText } from './sourceText'
 import { recoveryStorage as createNativeRecoveryStorage } from '../../../solid/host/desktop/recovery'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  readWriters,
   createWorkspaceRecoveryStore,
   type WorkspaceRecoverySnapshot,
   type WorkspaceRecoveryStorage,
@@ -16,6 +17,7 @@ function snapshot(source?: string, updatedAt = 1): WorkspaceRecoverySnapshot {
     projectKey,
     updatedAt,
     groups: [],
+    tabGroups: [],
     focusedGroupId: 'main',
     tabs: [],
     documents: [],
@@ -188,18 +190,10 @@ describe('workspace recovery storage ownership', () => {
     )
   })
 
-  it('migrates legacy snapshots and claims them before an explicit save or discard', async () => {
+  it('refuses a bare snapshot in place of a writer record', async () => {
     const { storage, records } = memoryStorage()
-    records.set(projectKey, snapshot('legacy draft'))
-    const restored = owner(storage)
-    expect(await restored.load(projectKey)).toEqual(snapshot('legacy draft'))
-    expect(records.get(projectKey)).toMatchObject({
-      version: 2,
-      writers: [expect.objectContaining({ snapshot: snapshot('legacy draft') })]
-    })
-    await restored.save(snapshot(undefined, 2))
-    await restored.dispose?.()
-    expect((await owner(storage).load(projectKey))?.drafts).toEqual([])
+    records.set(projectKey, snapshot('draft'))
+    await expect(owner(storage).load(projectKey)).rejects.toThrow('unsupported format')
   })
 
   it('retains previous copies after a failed save or orphan claim', async () => {
@@ -329,12 +323,19 @@ describe('native recovery storage', () => {
     return { files, transport }
   }
 
+  it('stores the text of an open file as a string', async () => {
+    const native = nativeFiles()
+    const store = createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
+    const source = new SourceText(Text.of('one\ntwo'), '\r\n')
+    await store.save({ ...snapshot(), drafts: [{ kind: 'text', path: 'a.ts', source }] })
+    expect((await store.load(projectKey))?.drafts).toEqual([
+      { kind: 'text', path: 'a.ts', source: 'one\r\ntwo' }
+    ])
+  })
+
   it('restores a closed writer without republishing drafts until the next save', async () => {
     const native = nativeFiles()
-    const open = () =>
-      createWorkspaceRecoveryStore(
-        createNativeRecoveryStorage(memoryStorage().storage, readWriters, native.transport)
-      )
+    const open = () => createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     const old = open()
     await old.save(snapshot('original'))
     await old.dispose?.()
@@ -357,10 +358,7 @@ describe('native recovery storage', () => {
 
   it('releases an adopted journal on close even without a checkpoint', async () => {
     const native = nativeFiles()
-    const open = () =>
-      createWorkspaceRecoveryStore(
-        createNativeRecoveryStorage(memoryStorage().storage, readWriters, native.transport)
-      )
+    const open = () => createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     const original = open()
     await original.save(snapshot('original'))
     await original.dispose?.()
@@ -373,36 +371,9 @@ describe('native recovery storage', () => {
     expect((await next.load(projectKey))?.drafts).toEqual([])
   })
 
-  it('retries a failed legacy read without publishing an empty journal', async () => {
-    const native = nativeFiles()
-    const legacy = memoryStorage()
-    await createWorkspaceRecoveryStore(legacy.storage).save(snapshot('keep this'))
-    vi.spyOn(legacy.storage, 'read').mockRejectedValueOnce(new Error('blocked'))
-    const storage = createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    const store = createWorkspaceRecoveryStore(storage)
-    await expect(store.load(projectKey)).rejects.toThrow('blocked')
-    expect(native.files.size).toBe(0)
-    expect((await store.load(projectKey))?.drafts).toMatchObject([{ source: 'keep this' }])
-  })
-
-  it('retries a failed migration write and preserves the IndexedDB backup', async () => {
-    const native = nativeFiles()
-    const legacy = memoryStorage()
-    await createWorkspaceRecoveryStore(legacy.storage).save(snapshot('recover me'))
-    const storage = createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    native.transport.writeNativeWorkspaceRecovery.mockRejectedValueOnce(new Error('disk full'))
-    await expect(storage.read(projectKey)).rejects.toThrow('disk full')
-    expect(native.files.size).toBe(0)
-    expect(await storage.read(projectKey)).toEqual(legacy.records.get(projectKey))
-    expect(legacy.records.has(projectKey)).toBe(true)
-  })
-
   it('skips redundant reads between checkpoints but merges intervening writes', async () => {
     const native = nativeFiles()
-    const open = () =>
-      createWorkspaceRecoveryStore(
-        createNativeRecoveryStorage(memoryStorage().storage, readWriters, native.transport)
-      )
+    const open = () => createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     const a = open(),
       b = open()
     await a.save(snapshot('one'))
@@ -419,10 +390,10 @@ describe('native recovery storage', () => {
 
   it('retries a checkpoint after a different writer commits first', async () => {
     const native = nativeFiles()
-    const legacy = memoryStorage()
-    const storage = () => createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
+    const storage = () => createNativeRecoveryStorage(native.transport)
     const a = storage()
     await a.read(projectKey)
+    expect(native.files.size).toBe(0)
     const b = createWorkspaceRecoveryStore(storage())
     await b.save(snapshot('second writer'))
     const calls = native.transport.writeNativeWorkspaceRecovery.mock.calls.length
@@ -434,22 +405,9 @@ describe('native recovery storage', () => {
     ])
   })
 
-  it('leaves invalid legacy records untouched', async () => {
+  it('preserves both live writers across concurrent saves and discard', async () => {
     const native = nativeFiles()
-    const legacy = memoryStorage()
-    legacy.records.set(projectKey, { version: 99 })
-    const storage = createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    await expect(storage.read(projectKey)).rejects.toThrow('unsupported format')
-    expect(native.files.size).toBe(0)
-  })
-
-  it('preserves both live writers across concurrent migration, save and discard', async () => {
-    const native = nativeFiles()
-    const legacy = memoryStorage()
-    const open = () =>
-      createWorkspaceRecoveryStore(
-        createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-      )
+    const open = () => createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     const a = open(),
       b = open()
     await Promise.all([a.save(snapshot('a')), b.save(snapshot('b'))])
@@ -462,7 +420,6 @@ describe('native recovery storage', () => {
 
   it('keeps journals in the shell and restores binary drafts across launches', async () => {
     const native = nativeFiles()
-    const legacy = memoryStorage()
     const bytes = new Uint8Array([1, 2, 3, 250])
     const saved: WorkspaceRecoverySnapshot = {
       ...snapshot('draft'),
@@ -471,50 +428,21 @@ describe('native recovery storage', () => {
         { kind: 'binary', path: 'texture.png', bytes, baseline: null }
       ]
     }
-    const first = createWorkspaceRecoveryStore(
-      createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    )
+    const first = createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     await first.save(saved)
     await first.dispose?.()
 
     // The next launch is a new writer; it adopts the copy the closed one left.
-    const next = createWorkspaceRecoveryStore(
-      createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    )
+    const next = createWorkspaceRecoveryStore(createNativeRecoveryStorage(native.transport))
     const loaded = await next.load(projectKey)
     expect(loaded?.drafts).toHaveLength(2)
     const binary = loaded?.drafts.find(draft => draft.kind === 'binary')
     expect(binary?.kind === 'binary' && [...binary.bytes]).toEqual([...bytes])
-    expect(legacy.records.size).toBe(0)
-  })
-
-  it('moves an IndexedDB journal over once and then never reads IndexedDB again', async () => {
-    const native = nativeFiles()
-    const legacy = memoryStorage()
-    await createWorkspaceRecoveryStore(legacy.storage).save(snapshot('from indexeddb'))
-    const read = vi.spyOn(legacy.storage, 'read')
-
-    const storage = createNativeRecoveryStorage(legacy.storage, readWriters, native.transport)
-    const loaded = await createWorkspaceRecoveryStore(storage).load(projectKey)
-    expect(loaded?.drafts).toMatchObject([{ source: 'from indexeddb' }])
-    expect(read).toHaveBeenCalledOnce()
-    expect(native.files.has(projectKey)).toBe(true)
-
-    // A project without any journal is remembered as empty, not looked up again.
-    await storage.read('native:/elsewhere')
-    await storage.read('native:/elsewhere')
-    expect(read).toHaveBeenCalledTimes(2)
-    await createWorkspaceRecoveryStore(storage).load(projectKey)
-    expect(read).toHaveBeenCalledTimes(2)
   })
 
   it('refuses values a frame would bring back changed', async () => {
     const native = nativeFiles()
-    const storage = createNativeRecoveryStorage(
-      memoryStorage().storage,
-      readWriters,
-      native.transport
-    )
+    const storage = createNativeRecoveryStorage(native.transport)
     const store = createWorkspaceRecoveryStore(storage)
     const unsafe = {
       ...snapshot(),

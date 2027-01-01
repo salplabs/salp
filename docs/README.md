@@ -1,36 +1,45 @@
 # Developer docs
 
-For people who work on Salp itself. If you make add-ons, read <https://salp.app/docs>.
+Docs for developing Salp. For add-on authors, see <https://salp.app/docs>.
 
-| Start here | |
+| General | |
 | --- | --- |
-| [Contributing](../CONTRIBUTING.md) | Set up, run and test Salp |
-| [Architecture](architecture.md) | How the parts fit together, and the rules between them |
-| [Web deployment](web-deployment.md) | Preview and deploy the site, browser IDE and phone page |
-| [Open work](open-work.md) | Known gaps and ideas |
+| [Contributing](../CONTRIBUTING.md) | Setup, commands and checks |
+| [Architecture](architecture.md) | Crate boundaries, language sessions, builds |
+| [Crates](../crates/README.md) | Contents of each crate |
+| [Open work](open-work.md) | Known gaps |
 
-| The app | |
+| App | |
 | --- | --- |
-| [App development](ide.md) | Add commands, panels, settings and studios |
+| [App development](ide.md) | Extension points, editors, Minecraft connection |
 | [Solid rules](solid-frontend.md) | State, components and styling |
-| [UI performance plan](ui-performance.md) | Speed targets for the interface, and the steps to get there |
-| [Language server](lsp.md) | Editor features, completion and speed |
-| [Salp Agent](agent.md) | Drafts, tools and testing |
-| [Browser host](browser-host.md) | Run Salp's WebAssembly in another web page |
+| [UI performance](ui-performance.md) | Goals, benchmarks and rules |
+| [Backend performance](backend-performance.md) | Goals, memory, benchmarks and size limits |
+| [Language server](lsp.md) | Messages and editor integration |
+| [Salp Agent](agent.md) | Drafts and tools |
+| [Browser host](browser-host.md) | Salp's WebAssembly in other web pages |
 
-| Bedrock data | |
+| Engines | |
 | --- | --- |
-| [Data policy](catalog-policy.md) | What Salp bundles, where it stores files, how to update for a new Minecraft version |
-| [Schema keywords](schema-extensions.md) | The `x-salp-*` keywords |
-| [Lightning cache](lightning-cache.md) | Which values Salp indexes from each file |
-| [PackSpider](pack-spider.md) | Which files belong to a feature |
-| [Command arguments](mcfunction-language.md) | Selectors, block states and project names in commands |
-| [Material files](material-files.md) | What we know about `.material` files |
+| [Pegea](../packages/pegea/README.md) | Text editor |
+| [Catena](../packages/catena/README.md) | Graph canvas |
+| [Pyrosome](../packages/pyrosome/README.md) | 3D renderer |
+
+| Data | |
+| --- | --- |
+| [`salplabs/data`](https://github.com/salplabs/data) | Schemas, commands and other data |
+| [Data policy](catalog-policy.md) | Licenses, storage folders, updates for new Minecraft versions |
+| [Schema keywords](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md) | The `x-salp-*` keywords |
+| [Lightning cache](lightning-cache.md) | Indexed values per file type |
+| [PackSpider](pack-spider.md) | Files that belong to a feature |
+| [Command arguments](mcfunction-language.md) | Selectors, block states and project names |
+| [Material files](material-files.md) | The `.material` format |
 
 | Releases | |
 | --- | --- |
-| [CLI releases](cli-release.md) | Platforms and the release checklist |
-| [VS Code releases](vscode-release.md) | Native preview packages and registry checklist |
-| [Desktop updates](desktop-updates.md) | Channels, signing and downgrades |
-| [License notices](bundled-notices.md) | How notices get into the desktop app |
-| [CI exports](export-previews.md) | Why `salp ci` works the way it does |
+| [CLI releases](cli-release.md) | Platforms, release steps and setup |
+| [Web deployment](web-deployment.md) | Site, browser IDE and phone page |
+| [VS Code releases](vscode-release.md) | Extension packages and registries |
+| [Desktop updates](desktop-updates.md) | Channels and signing |
+| [License notices](bundled-notices.md) | Notices in the desktop app |
+| [CI exports](export-previews.md) | Design of `salp ci` and preview comments |

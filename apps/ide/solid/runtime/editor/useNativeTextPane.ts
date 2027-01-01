@@ -14,6 +14,7 @@ import type { NativePane } from '../../editor/nativePane'
 import { menuGroups } from '../../shell/menuItems'
 import type { EditorCode } from './group'
 import type { NativePaneAdapterInput } from './nativePaneInput'
+import { waitForText } from './waitForText'
 
 const scriptPath = /\.[cm]?[jt]s$/i
 
@@ -119,6 +120,26 @@ export function useNativeTextPane(
       ? previous
       : next
   })
+  // The editor follows the text by itself, so a key must not reach it from here. It still has to
+  // hear when the text has arrived, and of an undo that waited for other files.
+  const resource = createMemo(() => {
+    const context = input.context()
+    return context ? documentResourceFor(context) : undefined
+  })
+  // A text that is there stays the same while its value is still parsed.
+  const awaitsText = createMemo(() => {
+    const document = resource()
+    return !!document?.loading.value && !document.document?.text.length
+  })
+  const failure = createMemo(() => {
+    const document = resource()
+    const state = document && waitForText(document, input.key())
+    return state?.type === 'error' ? state : null
+  })
+  const restored = createMemo(() => {
+    void resource()?.revision.value
+    return resource()?.historyRestore?.()
+  })
   const connectionId = Symbol('native-text-pane')
   let connected: { key: string; session: EditorSession; detach(): void } | undefined
   const disconnect = () => connected?.detach()
@@ -128,13 +149,15 @@ export function useNativeTextPane(
       key = input.key()
     if (context?.tab.kind !== 'file' || !session) {
       if (input.loading()) return { type: 'loading', key, message: 'Loading editor…' }
-      const failure = input.error()
-      if (failure) return { type: 'error', key, message: failure, retry: input.retry }
+      const message = input.error()
+      if (message) return { type: 'error', key, message, retry: input.retry }
       return null
     }
-    const resource = documentResourceFor(context)
-    // The editor follows the text by itself. Everything else about the file arrives here.
-    resource?.read()
+    const failed = failure()
+    if (failed) return failed
+    const document = resource()
+    awaitsText()
+    restored()
     const resolved: CodeEditorInput = { ...input.props(), features: features() }
     const viewState = viewStateOf(session)
     return {
@@ -143,7 +166,7 @@ export function useNativeTextPane(
       connectionId,
       options: {
         input: () => resolved,
-        document: () => resource,
+        document: () => document,
         viewState: () => viewState,
         texturePreview: services.texturePreview,
         onCursor: context.onCursor
@@ -157,7 +180,7 @@ export function useNativeTextPane(
             menuGroups(
               editorMenuSections(editor.contextMenuActions(), {
                 hasProject: true,
-                dirtyCount: resource?.snapshot().dirty ? 1 : 0,
+                dirtyCount: document?.snapshot().dirty ? 1 : 0,
                 editorFocused: true
               })
             ),

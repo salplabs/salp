@@ -1,12 +1,47 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { isOwnershipError } from '../test/diagnostics'
 import { waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush, OBSERVE, Repeat } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { TabAction, TabLabel, TabList, TabPanel, TabStatus, TabTrigger, TabsRoot } from './tabs'
 
 describe('composable tab surfaces', () => {
+  it('updates only the two tabs that a selection changes, even if one is new', () => {
+    const [value, setValue] = createSignal('0')
+    const [count, setCount] = createSignal(20)
+    let updated: number[] = []
+    const view = render(() => (
+      <TabsRoot value={value()} onValueChange={setValue}>
+        <TabList ariaLabel="Files">
+          <Repeat count={count()}>
+            {index => (
+              // Each update of the element reads its class.
+              <TabTrigger value={String(index)} class={(updated.push(index), 'tab')}>
+                {index}
+              </TabTrigger>
+            )}
+          </Repeat>
+        </TabList>
+      </TabsRoot>
+    ))
+    flush()
+    updated = []
+    setValue('7')
+    flush()
+    expect(updated.sort()).toEqual([0, 7])
+    expect(view.getAllByRole('tab', { selected: true }).map(tab => tab.textContent)).toEqual(['7'])
+
+    updated = []
+    setCount(21)
+    setValue('20')
+    flush()
+    expect([...new Set(updated)].sort()).toEqual([0, 20, 7])
+    expect(view.getAllByRole('tab').filter(tab => tab.tabIndex === 0)).toEqual([
+      view.getByRole('tab', { selected: true })
+    ])
+  })
+
   it('navigates external panels through the shared keyboard owner and skips disabled triggers', () => {
     const view = render(() => {
       const [value, setValue] = createSignal('build')
@@ -65,10 +100,10 @@ describe('composable tab surfaces', () => {
           <TabsRoot value={value()} onValueChange={setValue}>
             <TabList ariaLabel="Documents" variant="strip">
               <TabTrigger value="other">Other.json</TabTrigger>
-              <TabTrigger value="draft" as="div" disabled={disabled()}>
+              <TabTrigger value="draft" disabled={disabled()}>
                 <Label />
                 <TabStatus dirty />
-                <TabAction icon="x" label="Close draft" reveal="hover" onClick={closed} />
+                <TabAction icon="x" label="Close draft" onClick={closed} />
               </TabTrigger>
             </TabList>
           </TabsRoot>
@@ -108,7 +143,7 @@ describe('composable tab surfaces', () => {
           <TabList ariaLabel="Documents" variant="strip">
             <TabTrigger
               value="group"
-              as="div"
+
               onClick={clicked}
               onDblClick={pinned}
               onContextMenu={menu}
@@ -198,6 +233,36 @@ describe('composable tab surfaces', () => {
       view.unmount()
     }
   )
+
+  it('names only panels that exist as controlled by a tab', () => {
+    const view = render(() => {
+      const [value, setValue] = createSignal('first')
+      return (
+        <TabsRoot value={value()} onValueChange={setValue}>
+          <TabList ariaLabel="Editors">
+            <TabTrigger value="first">First</TabTrigger>
+            <TabTrigger value="second">Second</TabTrigger>
+            <TabTrigger value="kept">Kept</TabTrigger>
+          </TabList>
+          <TabPanel value="first">Source</TabPanel>
+          <TabPanel value="second">Preview</TabPanel>
+          <TabPanel value="kept" keepMounted>
+            Output
+          </TabPanel>
+        </TabsRoot>
+      )
+    })
+    const controlled = () =>
+      view.getAllByRole('tab').map(tab => {
+        const id = tab.getAttribute('aria-controls')
+        return id && document.getElementById(id)!.textContent
+      })
+    flush()
+    expect(controlled()).toEqual(['Source', null, 'Output'])
+    fireEvent.click(view.getByRole('tab', { name: 'Second' }))
+    flush()
+    expect(controlled()).toEqual([null, 'Preview', 'Output'])
+  })
 
   it('retains mounted panel inputs and their associations across selection changes', async () => {
     const view = render(() => {

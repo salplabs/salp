@@ -1,16 +1,16 @@
 // The Bedrock/viewer axis flips are involutions, so the same helpers map preview deltas back.
-import { bedrockToViewerPosition, bedrockToViewerRotation } from '@salpland/model-viewer/core'
+import { bedrockToViewerPosition, bedrockToViewerRotation } from '@salplabs/model-viewer/core'
 
 const MODEL_TRANSFORM_EPSILON = 1e-5
 
-/** Convert a Three.js preview translation delta into authored Bedrock axes. */
+/** Convert a preview translation delta into authored Bedrock axes. */
 export function previewToModelPositionDelta(
   delta: [number, number, number]
 ): [number, number, number] {
   return bedrockToViewerPosition(delta)
 }
 
-/** Convert a Three.js preview Euler delta (degrees) into authored Bedrock axes. */
+/** Convert a preview Euler delta (degrees) into authored Bedrock axes. */
 export function previewToModelRotationDelta(
   delta: [number, number, number]
 ): [number, number, number] {

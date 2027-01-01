@@ -1,7 +1,9 @@
-import { createMemo, lazy, Loading, Show } from 'solid-js'
+import { createMemo, lazy, Loading, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { AboutLauncher } from './AboutLauncher'
 import type { Windows } from './contracts'
+import { createSettings } from '../runtime/windows/settings'
+import { createSessionTours } from '../runtime/windows/sessionTours'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 
 const SettingsWindow = lazy(() =>
@@ -44,17 +46,21 @@ function Opened(props: { when: boolean; children: JSX.Element }) {
   )
 }
 
+/** The windows of a session. They load after the first screen, and with them all that only they need. */
 export function NativeWindows(props: { windows: Windows }) {
   const page = () => props.windows.page
-  const settings = () => props.windows.settings
+  const { settings, tours } = untrack(() => ({
+    settings: createSettings(props.windows.page, props.windows.colorMode),
+    tours: createSessionTours(props.windows)
+  }))
   return (
     <>
       <AboutLauncher page={page()} />
-      <Opened when={settings().open()}>
-        <SettingsWindow settings={settings()} />
+      <Opened when={settings.open()}>
+        <SettingsWindow settings={settings} />
       </Opened>
-      <Opened when={settings().workflowPending() && !settings().open()}>
-        <WorkflowWelcome settings={settings()} />
+      <Opened when={settings.workflowPending() && !settings.open()}>
+        <WorkflowWelcome settings={settings} />
       </Opened>
       <Opened
         when={
@@ -67,8 +73,8 @@ export function NativeWindows(props: { windows: Windows }) {
       >
         <CreationWindows page={page()} />
       </Opened>
-      <Opened when={props.windows.tours.tour() !== null}>
-        <GuidedTours tours={props.windows.tours} />
+      <Opened when={tours.tour() !== null}>
+        <GuidedTours tours={tours} />
       </Opened>
       <Opened when={page().exportDialog.open}>
         <ExportWindow dialog={page().exportDialog} />

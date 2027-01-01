@@ -1,8 +1,8 @@
 import { createEffect, createSignal, For } from 'solid-js'
-import { Alert, Button, Checkbox, Dialog, Input, NumberField, Select } from '@salpland/ui'
+import { Alert, Button, Checkbox, Dialog, Input, NumberField, Select } from '@salplabs/ui'
 import type { AnimationClipOptionsDraft } from '../../../app/features/model/modelAnimationBindingTypes'
 import type { ModelController } from './useModelRuntime'
-import { normalizeMolangExpressions } from '@salpland/molang/json'
+import { normalizeMolangExpressions } from '@salplabs/molang/json'
 
 const EXPRESSIONS = [
   ['anim_time_update', 'Animation time update'],
@@ -85,6 +85,7 @@ export function ModelAnimationDialogs(props: { api: ModelController }) {
         onOpenChange={value => {
           clips().setClipOptionsOpen(value)
         }}
+        closesWithView
         title="Animation clip options"
         description="Edit clip identity, duration, looping and Molang timing."
         footer={
@@ -145,6 +146,7 @@ export function ModelAnimationDialogs(props: { api: ModelController }) {
       <Dialog
         open={timeline().keyframeFormatConfirmOpen}
         onOpenChange={value => timeline().onAnimateKeyframeFormatDialogOpenChange(value)}
+        closesWithView
         title="Convert key to Simple format?"
         description="The alternate Pre/Post side, interpolation settings and unknown object fields will be removed. This remains undoable."
         footer={

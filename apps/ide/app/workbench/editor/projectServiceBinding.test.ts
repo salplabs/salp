@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { workspaceDefaults } from '../../../test/editorWorkspace'
-import { mountOwner } from '../../../test/owner'
+import { flushPromises, mountOwner } from '../../../test/owner'
+import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
@@ -189,6 +190,31 @@ it('formats the focused file on Save but not on Save without Formatting', async 
   }
 })
 
+it('saves the tab Save was pressed in when another tab is opened meanwhile', async () => {
+  const documents = useIdeWorkspace()
+  const { tab } = documents.open({ path: 'first.txt', content: 'first', preview: false })
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(
+      { documents, ...workspaceDefaults(), projectResourceServices: null },
+      vi.fn()
+    )
+  })
+  const settled = Promise.withResolvers<void>()
+  view.setGroupRef(0, { getEditor: () => null, flush: () => settled.promise })
+  const save = vi.spyOn(documents.tabHost, 'save').mockResolvedValue(true)
+  try {
+    const saving = view.__exposed.saveActive()
+    documents.open({ path: 'second.txt', content: 'second', preview: false })
+    settled.resolve()
+    await saving
+    expect(save).toHaveBeenCalledExactlyOnceWith(tab.id)
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
 it('does not redirect a command to another pane while the focused pane has not mounted', async () => {
   const documents = useIdeWorkspace()
   const first = documents.groupStore.getFocusedGroupId()
@@ -209,6 +235,85 @@ it('does not redirect a command to another pane while the focused pane has not m
     expect(documents.createGroupBeside(first, 'after')).toBeTypeOf('string')
     view.__exposed.focusEditor()
     expect(focusEditor).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('serves and saves the next project when it opens while the workspace mounts, as after a switch', async () => {
+  const documents = useIdeWorkspace()
+  const [project, setProject] = createSignal<{ id: string; fs: object } | null>(null)
+  const [shown, setShown] = createSignal(false)
+  const services = createMemo(() => {
+    const authoredProject = project()
+    return authoredProject && { authoredProject, readText: async () => authoredProject.id }
+  })
+  const input = {
+    documents,
+    ...workspaceDefaults(),
+    get projectResourceServices() {
+      return services()
+    },
+    get editorContexts() {
+      return { model: project() }
+    }
+  }
+  const next = { id: 'next', fs: {} }
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    createMemo(() => {
+      if (shown()) view = untrack(() => useSalpEditorWorkspace(input, vi.fn()))
+    })
+  })
+  try {
+    setShown(true)
+    setProject(next)
+    await flushPromises()
+    const bound = documents.tabHost.services
+    expect(bound.getContext!('model')).toEqual(next)
+    expect(bound.authoredProject).toEqual(next)
+    expect(await bound.readText!('BP/entities/bee.json')).toBe('next')
+
+    const path = 'BP/entities/bee.json'
+    documents.open({ path, content: '{}', preview: false })
+    await documents.getResource(path)!.commit('{"edited":true}')
+    await view.__exposed.saveActive({ format: false })
+    expect(input.saveText).toHaveBeenCalledExactlyOnceWith(path, '{"edited":true}')
+    expect(documents.getResource(path)!.snapshot().dirty).toBe(false)
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('reverts the tab it was asked for, not the one chosen while the answer was on its way', async () => {
+  const documents = useIdeWorkspace()
+  const open = async (path: string) => {
+    documents.open({ path, content: 'saved', preview: false })
+    await documents.getResource(path)!.commitSource('edited')
+  }
+  await open('second.txt')
+  await open('first.txt')
+  const props = { documents, ...workspaceDefaults(), projectResourceServices: null }
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(props, vi.fn())
+  })
+  const revertShown = vi.fn(async () => true)
+  view.setGroupRef(0, { getEditor: () => ({ revert: revertShown }) })
+  const reverted = vi.spyOn(documents.tabHost, 'revert').mockResolvedValue(true)
+  const [first, second] = ['first.txt', 'second.txt'].map(
+    path => documents.tabs().find(tab => tab.path === path)!.id
+  )
+  try {
+    const revert = view.__exposed.captureRevert()!
+    documents.setActiveTab(documents.groupStore.getFocusedGroupId(), second!)
+    await revert()
+    expect(revertShown).not.toHaveBeenCalled()
+    expect(reverted).toHaveBeenCalledExactlyOnceWith(first)
+    await view.__exposed.captureRevert()!()
+    expect(revertShown).toHaveBeenCalledOnce()
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()

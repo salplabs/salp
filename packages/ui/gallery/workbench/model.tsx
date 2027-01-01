@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, useToast, type CommandItem, type MenuItem } from '@salpland/ui'
+import { Icon, useToast, type CommandItem, type MenuItem } from '@salplabs/ui'
 
 function createWorkbenchModel() {
   const [name, setName] = createSignal('Forest expansion')

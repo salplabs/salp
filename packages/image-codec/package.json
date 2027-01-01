@@ -1,0 +1,22 @@
+{
+  "name": "@salplabs/image-codec",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && vp test --config ../../vite.config.ts --fsModuleCachePath=node_modules/.cache/vitest",
+    "typecheck": "node scripts/build.mjs && tsc --noEmit"
+  },
+  "dependencies": {
+    "@salplabs/asset-source": "workspace:*"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.1.2",
+    "vite-plus": "catalog:vite-plus"
+  }
+}

@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vite-plus/test'
-import type { JsonEditorModel } from '@salpland/protocol'
+import { describe, expect, it, vi } from 'vite-plus/test'
+import type { JsonEditorModel } from '@salplabs/protocol'
 import type { LanguageQueryConnection } from './languageQueries'
 import {
   requestJsonEditorCompletionPage,
   requestJsonEditorModel,
-  requestJsonEditorModels
+  requestJsonEditorModels,
+  requestJsonEditorViews
 } from './jsonEditor'
 import { answeringConnection } from './lspRequestsTesting'
 import { dynamicEntryStarter } from './jsonDynamicProperties'
@@ -24,7 +25,7 @@ describe('requestJsonEditorModel', () => {
       allowsDynamicProperties: false,
       valid: true,
       properties: [
-        { name: 'format_version', values: [] },
+        { name: 'format_version', value_options: [] },
         {
           name: 'event',
           reference: { kind: 'entity', key: 'event', scope: 'document' }
@@ -53,8 +54,6 @@ describe('requestJsonEditorModel', () => {
       properties: [
         {
           name: 'loop',
-          values: ['hold_on_last_frame'],
-          value_descriptions: { hold_on_last_frame: 'Keep the final frame visible.' },
           value_options: [
             { value: false, description: 'Do not loop.' },
             { value: 2, description: 'Repeat twice.' },
@@ -154,7 +153,7 @@ describe('requestJsonEditorModel', () => {
 describe('shapes of editor models', () => {
   it('sends each shape once and shares what it describes', async () => {
     const asked: unknown[] = []
-    const property = { name: 'minecraft:health', values: [] }
+    const property = { name: 'minecraft:health', value_options: [] }
     const model = (pointer: string) =>
       ({ fileType: 'entity', pointer, properties: [property], valid: true }) as never
     const connection: LanguageQueryConnection = {
@@ -177,6 +176,58 @@ describe('shapes of editor models', () => {
     expect([first!.pointer, second!.pointer, third!.pointer]).toEqual(['/a', '/b', '/c'])
     expect(second!.properties).toBe(first!.properties)
     expect(third!.properties).toBe(first!.properties)
+  })
+
+  it('reads each shape once for all places and files, until it is forgotten', async () => {
+    // The server names what it sees, and leaves out what the client has.
+    const server = (): LanguageQueryConnection => ({
+      ready: Promise.resolve(),
+      query: async query => {
+        const { pointers, known } = query as { pointers: string[]; known: string[] }
+        const has = new Set(known)
+        const shapes = pointers.map(pointer => pointer.slice(1).split('/')[0]!)
+        const models = shapes.map((shape, index) =>
+          has.has(shape)
+            ? null
+            : (has.add(shape), { pointer: pointers[index]!, properties: [], shape } as never)
+        )
+        return { type: 'jsonEditorModels', models, shapes }
+      }
+    })
+    const read = vi.fn((model: unknown) => ({ of: (model as { shape: string }).shape }))
+    const connection = server()
+    const ask = async (uri: string, pointers: string[], from = connection) =>
+      (await requestJsonEditorViews(from, uri, pointers, read)).map(answer => answer!.view)
+    const [a, again, b] = await ask('file:///a', ['/a/1', '/a/2', '/b'])
+    expect(again).toBe(a)
+    expect([a, b]).toEqual([{ of: 'a' }, { of: 'b' }])
+    expect(await ask('file:///b', ['/b', '/a'])).toEqual([b, a])
+    expect((await ask('file:///b', ['/a']))[0]).toBe(a)
+    expect(read).toHaveBeenCalledTimes(2)
+    // Two files ask before either of them has an answer.
+    const [[one], [two]] = await Promise.all([ask('file:///a', ['/c']), ask('file:///b', ['/c'])])
+    expect(two).toBe(one)
+    expect((await ask('file:///a', ['/a'], server()))[0]).not.toBe(a)
+    for (let index = 0; index < 128; index++) await ask('file:///a', [`/other_${index}`])
+    const [late] = await ask('file:///a', ['/a'])
+    expect(late).toEqual(a)
+    expect(late).not.toBe(a)
+  })
+
+  it('retries a failed reader without returning the previous reader’s view', async () => {
+    const connection: LanguageQueryConnection = {
+      ready: Promise.resolve(),
+      query: async () => ({ type: 'jsonEditorModels', models: [{} as never], shapes: ['a'] })
+    }
+    const ask = (read: () => string) => requestJsonEditorViews(connection, 'file:///a', [''], read)
+    await ask(() => 'previous')
+    const read = vi
+      .fn(() => 'current')
+      .mockImplementationOnce(() => {
+        throw new Error('failed')
+      })
+    await expect(ask(read)).rejects.toThrow('failed')
+    expect((await ask(read))[0]?.view).toBe('current')
   })
 
   it('does not ask again for a place that has no model', async () => {
@@ -263,7 +314,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['object'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       })
     ).toEqual({})
@@ -274,7 +325,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['string'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       })
     ).toBeUndefined()
@@ -285,7 +336,7 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: ['string'],
-        values: ['ready'],
+        value_literals: ['ready'],
         default_snippets: []
       })
     ).toBe('ready')
@@ -296,7 +347,6 @@ describe('dynamic JSON properties', () => {
         property_name_patterns: [],
         property_name_values: [],
         value_types: [],
-        values: [],
         value_literals: [true],
         default_snippets: []
       })

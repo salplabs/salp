@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 pub use cache::CompiledModules;
+use camino::Utf8Path;
+use salp_fs::ProjectFs;
 pub use salp_project_config::extension::LanguageContribution;
 
 use salp_extension::wire::{self, Kind};
@@ -15,7 +17,7 @@ pub use salp_extension::{
     EncodeInput, Finding, HookContent, Language, LoadContent, LoadInput, Loaded, OwnedContent,
     PathSegment, QuickFix, QuickFixKind, QuickFixRequest, TransformInput, Transformed,
 };
-use salp_json::{DocumentBuilder, JsonDocument, JsonKind, Severity, Span};
+use salp_json::{DocumentBuilder, JsonDocument, JsonKind, JsonNode, NodeId, Severity, Span};
 
 /// The one host function a guest may import, as `(module, name)`.
 const HOST_IMPORT: (&str, &str) = ("salp", "read_input");
@@ -34,6 +36,10 @@ fn unknown_import(module: &str, name: &str) -> ExtensionError {
 /// How much memory a guest may use.
 const MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 
+/// How far a guest's memory may grow in calls before its instance is dropped
+/// instead of kept for the next call.
+const RETAINED_GROWTH: usize = 8 * 1024 * 1024;
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod cache;
@@ -42,9 +48,14 @@ mod native;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+#[cfg(target_arch = "wasm32")]
+use browser::Guest;
+#[cfg(not(target_arch = "wasm32"))]
+use native::Guest;
+
 pub type InputReader = Arc<dyn Fn(u32) -> Option<Vec<u8>> + Send + Sync>;
 
-/// Cache the most recent read between the guest's length and copy calls.
+/// Hold one input between the guest's length and copy calls.
 struct InputReads {
     read: InputReader,
     last: Option<(u32, Vec<u8>)>,
@@ -60,6 +71,11 @@ impl InputReads {
             self.last = (self.read)(index).map(|bytes| (index, bytes));
         }
         self.last.as_ref().map(|(_, bytes)| bytes.as_slice())
+    }
+
+    /// The guest has its own copy now, so release the host's.
+    fn copied(&mut self) {
+        self.last = None;
     }
 }
 
@@ -106,6 +122,16 @@ impl std::fmt::Display for ExtensionError {
 
 impl std::error::Error for ExtensionError {}
 
+/// The engines refuse components too, but call them modules of an unknown version.
+fn refuse_component(bytes: &[u8]) -> Result<(), ExtensionError> {
+    if bytes.starts_with(b"\0asm\x0d\0\x01\0") {
+        return Err(ExtensionError::failed(
+            "this is a WebAssembly component, but an extension must be a module. Build it for `wasm32-unknown-unknown`",
+        ));
+    }
+    Ok(())
+}
+
 /// A language an extension contributes.
 #[derive(Debug)]
 pub struct LanguageDefinition {
@@ -122,11 +148,12 @@ impl LanguageDefinition {
             return None;
         }
         let request = wire::encode_quick_fix_request(source, request);
-        let response = self
-            .module
-            .call(wire::HOOK_QUICK_FIX, &request, None)
-            .ok()?;
-        wire::decode_quick_fix(&response, source).ok().flatten()
+        self.module
+            .call(wire::HOOK_QUICK_FIX, &request, None, |response| {
+                wire::decode_quick_fix(response, source).map_err(ExtensionError::failed)
+            })
+            .ok()
+            .flatten()
     }
 
     /// The path a source is classified at: the JSON file its build writes.
@@ -148,10 +175,7 @@ pub struct ExtensionModule(Backend);
 #[derive(Clone)]
 enum Backend {
     Linked(&'static (dyn Language + Sync)),
-    #[cfg(not(target_arch = "wasm32"))]
-    Guest(Arc<native::Guest>),
-    #[cfg(target_arch = "wasm32")]
-    Guest(Arc<browser::Guest>),
+    Guest(Arc<Guest>),
 }
 
 impl std::fmt::Debug for ExtensionModule {
@@ -174,35 +198,44 @@ impl ExtensionModule {
     /// guest version once.
     pub fn wasm(bytes: &[u8]) -> Result<Self, ExtensionError> {
         #[cfg(not(target_arch = "wasm32"))]
-        let guest = native::Guest::new(native::compile(bytes)?)?;
+        let guest = Guest::new(native::compile(bytes)?)?;
         #[cfg(target_arch = "wasm32")]
-        let guest = browser::Guest::new(bytes)?;
+        let guest = Guest::new(bytes)?;
         Ok(Self(Backend::Guest(Arc::new(guest))))
     }
 
-    /// A WebAssembly guest of `extension`, compiled from `cache` when this
-    /// version was compiled before. Compiling notifies the observer set with
-    /// [`observe_compilation`], so hosts can say why loading takes longer.
-    pub async fn load(
+    /// The WebAssembly guest of `extension` at `path`, with its bytes. Check,
+    /// build and the language server all load guests here, so a refused file
+    /// reads the same in each: the error names the extension and the file.
+    pub async fn load_file(
+        fs: &(impl ProjectFs + ?Sized),
         extension: &str,
-        bytes: &[u8],
-        cache: &CompiledModules,
-    ) -> Result<Self, ExtensionError> {
-        Self::load_reporting(extension, bytes, cache, || notify_compiling(extension)).await
+        path: &Utf8Path,
+        compiling: impl FnOnce() + Send,
+    ) -> Result<(Self, Vec<u8>), String> {
+        let failed = |error: String| format!("extension `{extension}`: {path}: {error}");
+        let bytes = fs
+            .read(path)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        let module = Self::load(&bytes, &CompiledModules::user(), compiling)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        Ok((module, bytes))
     }
 
-    /// [`ExtensionModule::load`], calling `compiling` instead of the observer.
-    pub async fn load_reporting(
-        extension: &str,
+    /// A WebAssembly guest, taken from `cache` when this version was compiled
+    /// before. Calls `compiling` first when it was not, so hosts can say why
+    /// loading takes longer.
+    pub async fn load(
         bytes: &[u8],
         cache: &CompiledModules,
         compiling: impl FnOnce() + Send,
     ) -> Result<Self, ExtensionError> {
-        let _ = extension;
         #[cfg(not(target_arch = "wasm32"))]
         {
             let module = cache.load(bytes, compiling).await?;
-            Ok(Self(Backend::Guest(Arc::new(native::Guest::new(module)?))))
+            Ok(Self(Backend::Guest(Arc::new(Guest::new(module)?))))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -222,12 +255,15 @@ impl ExtensionModule {
         }
     }
 
-    fn call(
+    /// Run a hook and decode its response, which a guest lends from its own
+    /// memory.
+    fn call<T>(
         &self,
         hook: u32,
         request: &[u8],
         cancelled: Option<&Arc<AtomicBool>>,
-    ) -> Result<Vec<u8>, ExtensionError> {
+        decode: impl FnOnce(&[u8]) -> Result<T, ExtensionError>,
+    ) -> Result<T, ExtensionError> {
         match &self.0 {
             Backend::Linked(language) => {
                 let _ = cancelled;
@@ -236,32 +272,40 @@ impl ExtensionModule {
                 let call = std::panic::AssertUnwindSafe(|| {
                     wire::dispatch(&wire::Exports::new().language(*language), hook, request)
                 });
-                std::panic::catch_unwind(call)
+                let response = std::panic::catch_unwind(call)
                     .map_err(|_| ExtensionError::failed("the extension panicked"))?
-                    .map_err(ExtensionError::failed)
+                    .map_err(ExtensionError::failed)?;
+                decode(&response)
             }
-            Backend::Guest(guest) => guest.call(hook, request, cancelled, None),
+            Backend::Guest(guest) => call_guest(guest, hook, request, cancelled, None, decode),
         }
     }
 
     pub fn project(
         &self,
-        source: Arc<str>,
+        source: impl Into<salp_revision::Revision>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Projection, ExtensionError> {
-        let bytes = self.call(wire::HOOK_PROJECT, source.as_bytes(), cancelled)?;
-        Projection::decode(source, &bytes).map_err(ExtensionError::Failed)
+        let source = source.into();
+        self.call(
+            wire::HOOK_PROJECT,
+            source.as_bytes(),
+            cancelled,
+            |response| Projection::decode(source.clone(), response).map_err(ExtensionError::Failed),
+        )
     }
 
     /// The one-value document of an edited scalar, if the language can read
     /// it on its own.
     pub fn scalar(&self, text: Arc<str>) -> Result<Option<JsonDocument>, ExtensionError> {
-        let bytes = self.call(wire::HOOK_SCALAR, text.as_bytes(), None)?;
-        if bytes.is_empty() {
-            return Ok(None);
-        }
-        let projection = Projection::decode(text, &bytes).map_err(ExtensionError::Failed)?;
-        Ok(Some(Arc::unwrap_or_clone(projection.document)))
+        self.call(wire::HOOK_SCALAR, text.as_bytes(), None, |response| {
+            if response.is_empty() {
+                return Ok(None);
+            }
+            let projection =
+                Projection::decode(Arc::clone(&text), response).map_err(ExtensionError::Failed)?;
+            Ok(Some(Arc::unwrap_or_clone(projection.document)))
+        })
     }
 
     pub fn complete(
@@ -270,11 +314,17 @@ impl ExtensionModule {
         offset: usize,
     ) -> Result<Option<Completion>, ExtensionError> {
         let request = wire::encode_complete_request(source, offset);
-        let bytes = self.call(wire::HOOK_COMPLETE, &request, None)?;
-        if bytes.is_empty() {
+        let completion = self.call(wire::HOOK_COMPLETE, &request, None, |response| {
+            if response.is_empty() {
+                return Ok(None);
+            }
+            wire::decode_completion(response)
+                .map(Some)
+                .map_err(ExtensionError::failed)
+        })?;
+        let Some(completion) = completion else {
             return Ok(None);
-        }
-        let completion = wire::decode_completion(&bytes).map_err(ExtensionError::failed)?;
+        };
         let range = &completion.range;
         if range.start > range.end || source.get(range.clone()).is_none() {
             return Err(ExtensionError::failed(
@@ -293,8 +343,9 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<Vec<String>, String>, ExtensionError> {
         let request = wire::encode_resolve_request(name, path, arguments);
-        let response = self.call(wire::HOOK_RESOLVE, &request, cancelled)?;
-        wire::decode_resolve_response(&response).map_err(ExtensionError::failed)
+        self.call(wire::HOOK_RESOLVE, &request, cancelled, |response| {
+            wire::decode_resolve_response(response).map_err(ExtensionError::failed)
+        })
     }
 
     /// Run the exported transformer `name`. `Ok(Err(message))` is the
@@ -307,8 +358,13 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<Transformed, String>, ExtensionError> {
         let request = wire::encode_transform_request(name, input);
-        let response = self.call_with_inputs(wire::HOOK_TRANSFORM, &request, read, cancelled)?;
-        wire::decode_transform_response(&response).map_err(ExtensionError::failed)
+        self.call_with_inputs(
+            wire::HOOK_TRANSFORM,
+            &request,
+            read,
+            cancelled,
+            |response| wire::decode_transform_response(response).map_err(ExtensionError::failed),
+        )
     }
 
     /// Run the exported finalizer `name`. `Ok(Err(message))` is the
@@ -321,8 +377,9 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<FinalizeResponse, String>, ExtensionError> {
         let encoded = wire::encode_finalize_request(name, request);
-        let response = self.call_with_inputs(wire::HOOK_FINALIZE, &encoded, read, cancelled)?;
-        wire::decode_finalize_response(&response).map_err(ExtensionError::failed)
+        self.call_with_inputs(wire::HOOK_FINALIZE, &encoded, read, cancelled, |response| {
+            wire::decode_finalize_response(response).map_err(ExtensionError::failed)
+        })
     }
 
     /// Run a check rule on the file's UTF-8 text.
@@ -334,23 +391,26 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<Vec<Finding>, String>, ExtensionError> {
         let request = wire::encode_lint_request(name, path, source);
-        let response = self.call(wire::HOOK_LINT, &request, cancelled)?;
-        wire::decode_lint_response(&response).map_err(ExtensionError::failed)
+        self.call(wire::HOOK_LINT, &request, cancelled, |response| {
+            wire::decode_lint_response(response).map_err(ExtensionError::failed)
+        })
     }
 
-    fn call_with_inputs(
+    fn call_with_inputs<T>(
         &self,
         hook: u32,
         request: &[u8],
         read: InputReader,
         cancelled: Option<&Arc<AtomicBool>>,
-    ) -> Result<Vec<u8>, ExtensionError> {
+        decode: impl FnOnce(&[u8]) -> Result<T, ExtensionError>,
+    ) -> Result<T, ExtensionError> {
         let Backend::Guest(guest) = &self.0 else {
             return Err(ExtensionError::failed(
                 "build hooks require a WebAssembly guest",
             ));
         };
-        guest.call(hook, request, cancelled, Some(InputReads::new(read)))
+        let inputs = Some(InputReads::new(read));
+        call_guest(guest, hook, request, cancelled, inputs, decode)
     }
 
     /// Run the exported loader `name`. `Ok(Err(message))` is the loader's
@@ -362,8 +422,9 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<LoadResponse, String>, ExtensionError> {
         let request = wire::encode_load_request(name, input);
-        let response = self.call(wire::HOOK_LOAD, &request, cancelled)?;
-        wire::decode_load_response(&response).map_err(ExtensionError::failed)
+        self.call(wire::HOOK_LOAD, &request, cancelled, |response| {
+            wire::decode_load_response(response).map_err(ExtensionError::failed)
+        })
     }
 
     /// Run a loader's optional encoder without scoped input access.
@@ -374,8 +435,9 @@ impl ExtensionModule {
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Result<Option<Vec<u8>>, String>, ExtensionError> {
         let request = wire::encode_output_request(name, input);
-        let response = self.call(wire::HOOK_ENCODE, &request, cancelled)?;
-        wire::decode_encode_response(&response).map_err(ExtensionError::failed)
+        self.call(wire::HOOK_ENCODE, &request, cancelled, |response| {
+            wire::decode_encode_response(response).map_err(ExtensionError::failed)
+        })
     }
 
     /// The insert text of each candidate.
@@ -385,8 +447,9 @@ impl ExtensionModule {
         candidates: &[Candidate<'_>],
     ) -> Result<Vec<String>, ExtensionError> {
         let request = wire::encode_format_request(completion, candidates);
-        let texts = wire::decode_strings(&self.call(wire::HOOK_FORMAT, &request, None)?)
-            .map_err(ExtensionError::failed)?;
+        let texts = self.call(wire::HOOK_FORMAT, &request, None, |response| {
+            wire::decode_strings(response).map_err(ExtensionError::failed)
+        })?;
         if texts.len() != candidates.len() {
             return Err(ExtensionError::failed("expected one text per candidate"));
         }
@@ -399,8 +462,9 @@ impl ExtensionModule {
         candidates: &[Candidate<'_>],
     ) -> Result<Vec<Option<CompletionEdit>>, ExtensionError> {
         let request = wire::encode_format_request(completion, candidates);
-        let edits = wire::decode_completion_edits(&self.call(wire::HOOK_FORMAT, &request, None)?)
-            .map_err(ExtensionError::failed)?;
+        let edits = self.call(wire::HOOK_FORMAT, &request, None, |response| {
+            wire::decode_completion_edits(response).map_err(ExtensionError::failed)
+        })?;
         if edits.len() != candidates.len() {
             return Err(ExtensionError::failed(
                 "expected one edit slot per candidate",
@@ -408,6 +472,24 @@ impl ExtensionModule {
         }
         Ok(edits)
     }
+}
+
+/// Call a guest and decode the response it lends. The guest code behind
+/// `call` exists once; only this adapter is compiled per response type.
+fn call_guest<T>(
+    guest: &Guest,
+    hook: u32,
+    request: &[u8],
+    cancelled: Option<&Arc<AtomicBool>>,
+    inputs: Option<InputReads>,
+    decode: impl FnOnce(&[u8]) -> Result<T, ExtensionError>,
+) -> Result<T, ExtensionError> {
+    let mut decode = Some(decode);
+    let mut decoded = None;
+    guest.call(hook, request, cancelled, inputs, &mut |response| {
+        decoded = decode.take().map(|decode| decode(response));
+    })?;
+    decoded.expect("a successful call lends its response")
 }
 
 #[derive(Debug, Clone)]
@@ -434,10 +516,14 @@ pub struct Projection {
 
 impl Projection {
     /// Check and adopt an encoded document of `source`.
-    pub fn decode(source: Arc<str>, bytes: &[u8]) -> Result<Self, String> {
+    pub fn decode(
+        source: impl Into<salp_revision::Revision>,
+        bytes: &[u8],
+    ) -> Result<Self, String> {
+        let source = source.into();
         let records =
             wire::read_document(bytes, source.len()).map_err(|error| error.to_string())?;
-        let mut builder = DocumentBuilder::new(Arc::clone(&source)).map_err(|e| e.to_string())?;
+        let mut builder = DocumentBuilder::new(source.clone()).map_err(|e| e.to_string())?;
         let mut issues = Vec::new();
         let mut transformers = Vec::new();
         let mut transformer_header: Vec<Span> = Vec::new();
@@ -526,15 +612,16 @@ pub struct ProjectedDocument {
 impl ProjectedDocument {
     pub fn parse(
         language: &ExtensionModule,
-        source: Arc<str>,
+        source: impl Into<salp_revision::Revision>,
         previous: Option<&Self>,
         cancelled: Option<&Arc<AtomicBool>>,
     ) -> Result<Self, ExtensionError> {
+        let source = source.into();
         if let Some(previous) = previous.filter(|previous| previous.language.same(language)) {
-            if previous.projection.document.source() == &*source {
+            if *previous.projection.document.revision() == source {
                 return Ok(previous.clone());
             }
-            if let Some(projection) = previous.scalar_edit(Arc::clone(&source))? {
+            if let Some(projection) = previous.scalar_edit(source.clone())? {
                 let reused_nodes = projection.document.node_count().saturating_sub(1);
                 return Ok(Self {
                     language: language.clone(),
@@ -553,7 +640,10 @@ impl ProjectedDocument {
     /// The previous projection with one scalar replaced, when the edit lies
     /// inside a single scalar the language can read on its own and touches
     /// no repeated span.
-    fn scalar_edit(&self, source: Arc<str>) -> Result<Option<Projection>, ExtensionError> {
+    fn scalar_edit(
+        &self,
+        source: salp_revision::Revision,
+    ) -> Result<Option<Projection>, ExtensionError> {
         let previous = &self.projection.document;
         if !self.projection.issues.is_empty()
             || !self.projection.transformers.is_empty()
@@ -561,39 +651,11 @@ impl ProjectedDocument {
         {
             return Ok(None);
         }
-        let old = previous.source();
-        let mut start = old
-            .bytes()
-            .zip(source.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        while !old.is_char_boundary(start) || !source.is_char_boundary(start) {
-            start -= 1;
-        }
-        let mut suffix = old.as_bytes()[start..]
-            .iter()
-            .rev()
-            .zip(source.as_bytes()[start..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        while !old.is_char_boundary(old.len() - suffix)
-            || !source.is_char_boundary(source.len() - suffix)
-        {
-            suffix -= 1;
-        }
-        let end = old.len() - suffix;
-        let Some(node) = previous.nodes().find(|node| {
-            let span = node.span().range();
-            let scalar = matches!(
-                node.kind(),
-                JsonKind::Null
-                    | JsonKind::True
-                    | JsonKind::False
-                    | JsonKind::Number
-                    | JsonKind::String
-            );
-            scalar && !span.is_empty() && span.start <= start && end <= span.end
-        }) else {
+        let old = previous.revision();
+        let Some(change) = old.change_to(&source) else {
+            return Ok(None);
+        };
+        let Some(node) = edited_scalar(previous, change.start, change.old_end) else {
             return Ok(None);
         };
         let range = node.span().range();
@@ -614,29 +676,102 @@ impl ProjectedDocument {
         let Some(replacement) = self.language.scalar(Arc::from(text))? else {
             return Ok(None);
         };
-        let delta = source.len() as i64 - old.len() as i64;
+        let delta = i64::from(change.new_end) - i64::from(change.old_end);
         let Some(document) = previous.replace_projected_scalar(node.id(), source, &replacement)
         else {
             return Ok(None);
         };
         // Spans past the edit move with it; none overlap it.
-        let repeated = repeated
-            .iter()
-            .map(|&span| {
-                if span.start as usize > range.end {
-                    let shift = |offset: u32| (offset as i64 + delta) as u32;
-                    Span::new(shift(span.start), shift(span.end))
-                } else {
-                    span
-                }
-            })
-            .collect();
+        let repeated = if delta == 0 || repeated.is_empty() {
+            Arc::clone(repeated)
+        } else {
+            repeated
+                .iter()
+                .map(|&span| {
+                    if span.start as usize > range.end {
+                        let shift = |offset: u32| (i64::from(offset) + delta) as u32;
+                        Span::new(shift(span.start), shift(span.end))
+                    } else {
+                        span
+                    }
+                })
+                .collect()
+        };
         Ok(Some(Projection {
             document: Arc::new(document),
-            issues: Arc::from([]),
+            issues: Arc::clone(&self.projection.issues),
             transformers: Arc::clone(&self.projection.transformers),
             transformer_header: Arc::clone(&self.projection.transformer_header),
             repeated,
         }))
+    }
+}
+
+/// The first scalar in source order whose text covers `start..end`. Children
+/// lie inside their parent, so containers elsewhere are skipped whole.
+fn edited_scalar(document: &JsonDocument, start: u32, end: u32) -> Option<JsonNode<'_>> {
+    let mut id = 0;
+    while id < document.node_count() {
+        let node = document.node(NodeId(id as u32));
+        let span = node.span();
+        if span.start > start || end > span.end {
+            id += node.subtree_len() as usize;
+            continue;
+        }
+        let scalar = matches!(
+            node.kind(),
+            JsonKind::Null | JsonKind::True | JsonKind::False | JsonKind::Number | JsonKind::String
+        );
+        if scalar && span.start != span.end {
+            return Some(node);
+        }
+        id += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn an_edit_finds_the_same_scalar_as_a_full_scan() {
+        let source = r#"{"a": [1, "two", {"b": null, "c": [true, ""]}], "d": {}, "e": 5}"#;
+        let document = JsonDocument::parse(source);
+        for start in 0..=source.len() as u32 {
+            for end in start..=source.len() as u32 {
+                let scanned = document.nodes().find(|node| {
+                    let span = node.span();
+                    !matches!(
+                        node.kind(),
+                        JsonKind::Object | JsonKind::Array | JsonKind::Key | JsonKind::Missing
+                    ) && !span.range().is_empty()
+                        && span.start <= start
+                        && end <= span.end
+                });
+                assert_eq!(
+                    edited_scalar(&document, start, end).map(|node| node.id()),
+                    scanned.map(|node| node.id()),
+                    "{start}..{end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_input_is_held_only_until_the_guest_copied_it() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let mut inputs = InputReads::new(Arc::new(move |index| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            (index == 0).then(|| b"text".to_vec())
+        }));
+        assert_eq!(inputs.bytes(0), Some(b"text".as_slice()));
+        assert_eq!(inputs.bytes(0), Some(b"text".as_slice()));
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        inputs.copied();
+        assert!(inputs.last.is_none());
+        assert_eq!(inputs.bytes(1), None);
     }
 }

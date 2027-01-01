@@ -1,7 +1,7 @@
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import { Accessor } from '@solidjs/signals'
 
-import type { LintDiagnostic, SalpDiagnostic } from '@salpland/ide-runtime/protocol'
+import type { LintDiagnostic, SalpDiagnostic } from '@salplabs/ide-runtime/protocol'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { useBuildSession } from './useBuildSession'
 import type { useLanguageService } from './useLanguageService'
@@ -58,6 +58,13 @@ export function useIdePanelHost(deps: {
       },
       applyLintFix: (diagnostic, title) => void deps.applyLintFix(diagnostic, title),
       contentLog: {
+        get otherPacks() {
+          return deps.contentLog.otherPacks()
+        },
+        get showOther() {
+          return deps.contentLog.showOther()
+        },
+        toggleOther: () => deps.contentLog.toggleOther(),
         get rawText() {
           return deps.contentLog.rawText()
         },
@@ -194,9 +201,6 @@ export function useIdePanelHost(deps: {
       },
       get log() {
         return languageService.log[0]()
-      },
-      get problems() {
-        return languageService.problems[0]()
       },
       get indexing() {
         return languageService.indexing[0]()

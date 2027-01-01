@@ -9,12 +9,12 @@ import type { Canvas, DrawnBoxes } from './surface'
 
 /** Collects boxes for a surface. */
 export class BoxList implements DrawnBoxes {
-  private readonly values: number[] = []
-  private readonly texts: (string | undefined)[] = []
-  private count = 0
+  readonly #values: number[] = []
+  readonly #texts: (string | undefined)[] = []
+  #count = 0
 
   start(): void {
-    this.count = 0
+    this.#count = 0
   }
 
   place(
@@ -25,9 +25,9 @@ export class BoxList implements DrawnBoxes {
     height: number,
     text?: string
   ): void {
-    const at = this.count * BOX_FIELDS
-    const { values } = this
-    this.texts[this.count++] = text
+    const at = this.#count * BOX_FIELDS
+    const values = this.#values
+    this.#texts[this.#count++] = text
     values[at] = paint
     values[at + 1] = left
     values[at + 2] = top
@@ -36,11 +36,13 @@ export class BoxList implements DrawnBoxes {
   }
 
   finish(): void {
-    this.texts.length = this.count
+    this.#texts.length = this.#count
   }
 
   draw(canvas: Canvas, left: number, top: number, showsCarets = true): void {
-    const { values, texts, count } = this
+    const values = this.#values
+    const texts = this.#texts
+    const count = this.#count
     for (let index = 0, at = 0; index < count; index++, at += BOX_FIELDS) {
       const paint = values[at]!
       const x = values[at + 1]! + left
@@ -112,8 +114,7 @@ export class SurfacePainter implements Painter {
   }
 
   clear(row: Row): void {
-    if (row.isDomDrawn) this.#setPageDrawn(row, false)
-    row.painted.reset()
+    this.#setPageDrawn(row, false)
     row.prepared = 0
   }
 
@@ -121,7 +122,6 @@ export class SurfacePainter implements Painter {
     if (row.isDomDrawn) this.dom.clear(row)
     row.painted.reset()
     row.isDomDrawn = isDomDrawn
-    row.element.style.clipPath = ''
     if (!isDomDrawn) row.leavePage()
   }
 }

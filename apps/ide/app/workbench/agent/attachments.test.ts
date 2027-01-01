@@ -33,6 +33,10 @@ function fixture() {
 }
 
 describe('external agent attachments', () => {
+  it('only reads names from attachment paths with an encoded name and a tool filename', () => {
+    expect(attachmentName('__agent_attachments__/id/old.png')).toBeNull()
+  })
+
   it.each(['reference:blue.txt', 'reference.txt ', '.git', '.', '..', '100% notes.txt'])(
     'reads an attachment named %j through Read while preserving its display name',
     async name => {

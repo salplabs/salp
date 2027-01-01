@@ -1,8 +1,8 @@
-import type { ParticleHandleKey, ParticleStageGuides } from '@salpland/editor-particle'
+import type { ParticleHandleKey, ParticleStageGuides } from '@salplabs/editor-particle'
 import type {
   ParticlePath,
   ParticleRuntime as ParticleRuntimeType
-} from '@salpland/particle-renderer'
+} from '@salplabs/particle-renderer'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
@@ -10,17 +10,21 @@ import type { ParticlePreviewSettings } from '../types'
 import type { ParticleStageEntity } from './particleStageEntity'
 
 export type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
-export type ViewportOrbitModule = typeof import('@salpland/model-viewer/orbit')
+export type ViewportOrbitModule = typeof import('@salplabs/model-viewer/orbit')
 export type CameraSnapshot = {
   path: string
   position: [number, number, number]
   target: [number, number, number]
   view: PreviewCameraView
   up: [number, number, number]
+  projection: 'perspective' | 'orthographic'
+  /** Of a camera whose height fits its distance, which is how a new one starts. */
   zoom: number
 }
 
 export type ParticlePreviewPanelInput = {
+  /** Whether the panel shows. One that waits behind another tab stands still. */
+  isPanelShown?(): boolean
   path: string
   context: ParticlePreviewContext | null
   previewResource: PreviewResource<ParticleRuntimeType>

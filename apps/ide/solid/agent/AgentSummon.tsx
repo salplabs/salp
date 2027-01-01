@@ -10,9 +10,10 @@ import {
   untrack
 } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { AgentPill, MorphDock, type MorphDockApi, ViewShown, classes } from '@salpland/ui'
+import { AgentPill, MorphDock, type MorphDockApi, ViewShown, classes } from '@salplabs/ui'
 import { threadActivity } from './AgentActivity'
 import { useAgent } from './AgentContext'
+import { useSummonShortcut } from './summonShortcut'
 
 const AgentSummonPanel = lazy(() =>
   import('./AgentSummonPanel').then(module => ({ default: module.AgentSummonPanel }))
@@ -135,6 +136,12 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     },
     { defer: true }
   )
+  // Somebody may have asked for the bar before this had loaded. `status` starts idle, so wait.
+  onSettled(() =>
+    untrack(() => {
+      if (ui.state.summonSignal) show()
+    })
+  )
   createEffect(
     createMemo(() => ui.state.projectGeneration),
     () => {
@@ -147,27 +154,14 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
       if (!canEdit) setOpen(false)
     }
   )
-  onSettled(() => {
-    const shortcut = (event: KeyboardEvent) =>
-      untrack(() => {
-        if (
-          !ui.state.canEdit ||
-          event.isComposing ||
-          event.key.toLowerCase() !== 'i' ||
-          !(event.metaKey || event.ctrlKey) ||
-          event.shiftKey ||
-          event.altKey
-        )
-          return
-        event.preventDefault()
-        event.stopPropagation()
-        if (open()) hide()
-        else show()
-      })
-    // On the document, so a pending chord or a shortcut being recorded takes the key first.
-    document.addEventListener('keydown', shortcut, true)
-    return () => document.removeEventListener('keydown', shortcut, true)
-  })
+  useSummonShortcut(() =>
+    untrack(() => {
+      if (!ui.state.canEdit) return false
+      if (open()) hide()
+      else show()
+      return true
+    })
+  )
   const docked = () => !!props.dock
   const content = () => (
     // A panel beside the page: Escape inside it, or with focus nowhere, folds it;

@@ -5,9 +5,11 @@ import {
   editorHasTabs,
   loadRestorePlan,
   parseRestorePlan,
-  restorePlanFromEditor,
+  restoreLayoutOf,
+  restoreSelectionOf,
   restoringEditor,
-  saveRestorePlan
+  saveRestoreLayout,
+  saveRestoreSelection
 } from './restorePlan'
 
 const tab = (id: string, selected = false) => ({
@@ -37,14 +39,21 @@ const editor = testEditorWorkspace(() => ({
   }))
 }))
 
+function save(project: { id: string; name: string }, storage: ReturnType<typeof memoryStorage>) {
+  saveRestoreLayout(restoreLayoutOf(project, editor), storage)
+  saveRestoreSelection(restoreSelectionOf(project, editor), storage)
+}
+
 describe('workbench restore plan', () => {
   it('round-trips the visible layout without transient tab state', () => {
-    const storage = memoryStorage({ 'salp-shell-paint-snapshot': '{}' })
-    saveRestorePlan(restorePlanFromEditor({ id: 'p1', name: 'Pack' }, editor), storage)
-    expect(storage.values.has('salp-shell-paint-snapshot')).toBe(false)
+    const storage = memoryStorage()
+    save({ id: 'p1', name: 'Pack' }, storage)
     const plan = loadRestorePlan('p1', storage)!
     expect(plan.projectName).toBe('Pack')
     expect(plan.focusedGroupId).toBe('right')
+    expect(plan.groups.map(group => group.editor)).toEqual(['file', 'file'])
+    expect(plan.groups[0]).toMatchObject({ canSplit: true, toolbar: false })
+    expect(restoringEditor(plan).groups()[0]!.canSplit()).toBe(true)
     expect(plan.groups.map(group => group.sections[0]!.tabs.map(entry => entry.id))).toEqual([
       ['left-a', 'left-b'],
       ['right-a', 'right-b']
@@ -62,10 +71,19 @@ describe('workbench restore plan', () => {
 
   it('only offers a plan for the project that is about to restore', () => {
     const storage = memoryStorage()
-    saveRestorePlan(restorePlanFromEditor({ id: 'p1', name: 'Pack' }, editor), storage)
+    save({ id: 'p1', name: 'Pack' }, storage)
     expect(loadRestorePlan('p2', storage)).toBeNull()
     expect(loadRestorePlan(null, storage)).toBeNull()
     expect(loadRestorePlan('p1', null)).toBeNull()
+  })
+
+  it('ignores which tabs showed in another project', () => {
+    const storage = memoryStorage()
+    save({ id: 'p1', name: 'Pack' }, storage)
+    saveRestoreSelection(restoreSelectionOf({ id: 'p2' }, editor), storage)
+    const plan = loadRestorePlan('p1', storage)!
+    expect(plan.focusedGroupId).toBe('left')
+    expect(plan.groups.map(group => group.activeTabId)).toEqual([null, null])
   })
 
   it('discards malformed or foreign data instead of repairing it', () => {
@@ -91,17 +109,18 @@ describe('workbench restore plan', () => {
       },
       setItem: () => {
         throw new Error('quota')
-      },
-      removeItem: () => {}
+      }
     }
     expect(loadRestorePlan('p1', throwing)).toBeNull()
     expect(() =>
-      saveRestorePlan(restorePlanFromEditor({ id: 'p1', name: 'P' }, editor), throwing)
+      saveRestoreLayout(restoreLayoutOf({ id: 'p1', name: 'P' }, editor), throwing)
     ).not.toThrow()
   })
 
   it('renders the saved layout as inert, clean tabs over a restoring pane', () => {
-    const restoring = restoringEditor(restorePlanFromEditor({ id: 'p1', name: 'Pack' }, editor))
+    const storage = memoryStorage()
+    save({ id: 'p1', name: 'Pack' }, storage)
+    const restoring = restoringEditor(loadRestorePlan('p1', storage)!)
     expect(restoring.widths()).toEqual(['60%', '40%'])
     expect(restoring.groups().map(group => [group.id, group.kind(), group.focused()])).toEqual([
       ['left', 'restoring', false],

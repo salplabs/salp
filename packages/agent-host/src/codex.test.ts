@@ -303,7 +303,7 @@ describe('Codex app-server transport', () => {
     ['elicit', 'accept', 1],
     ['elicit-form', 'cancel', 0],
     ['elicit-app:com.apple.Notes', 'accept', 1],
-    ['elicit-app:dev.salpland.ide', 'decline', 0],
+    ['elicit-app:dev.salplabs.ide', 'decline', 0],
     ['elicit-app:/Applications/Salp IDE.app', 'decline', 0]
   ])('answers a request of kind %s with %s', async (prompt, outcome, asked) => {
     const permissions = createPermissionBroker()

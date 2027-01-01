@@ -13,7 +13,7 @@ description = "Feature anchor: selecting it with a crate gives every focused com
 # what sits above them. `cargo test-crate <crate>` also selects this package,
 # whose dependencies turn on every feature the workspace uses, so all crates
 # share one build of each dependency. `salp_architecture` names any feature
-# missing here. The bundle compiler's `compile` features stay off.
+# missing here.
 
 # Cargo needs a target; this one is never enabled, so nothing here compiles.
 [features]
@@ -27,7 +27,8 @@ required-features = ["never"]
 [dependencies]
 salp_analysis = { workspace = true, features = ["default"] }
 salp_bds.workspace = true
-salp_bedrock = { workspace = true, features = ["molang"] }
+salp_bedrock = { workspace = true, features = ["compile", "molang"] }
+salp_bedrock_catalog = { workspace = true, features = ["compile"] }
 salp_bundled_extensions = { workspace = true, features = ["languages"] }
 salp_dash = { workspace = true, features = ["default"] }
 salp_extension_host = { workspace = true, features = ["testing"] }
@@ -47,7 +48,6 @@ notify.workspace = true
 rquickjs = { workspace = true, features = ["loader"] }
 semver = "1.0.28"
 serde_core = "1.0.230"
-similar = { version = "3.3.0", features = ["inline"] }
 tokio = { workspace = true, features = ["signal", "time"] }
 zerocopy = { version = "0.8", features = ["derive"] }
 

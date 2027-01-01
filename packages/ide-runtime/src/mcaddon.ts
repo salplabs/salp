@@ -5,7 +5,7 @@ import type {
   ExportReport,
   ExportResult,
   ExportedArchive
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { HostFailure } from './protocol'
 import { detectRuntimeKind } from './runtimeKind'
 import type { ProjectSession } from './contracts'
@@ -35,8 +35,7 @@ export type ExportedProject = {
   allocation?: ExportAllocation
   /** The label the packs carry, such as `dev`; archive names include it. */
   label?: string
-  /** What went into the archives; absent from older hosts. */
-  report?: ExportReport
+  report: ExportReport
 }
 
 function invalid(message: string) {
@@ -44,8 +43,7 @@ function invalid(message: string) {
 }
 
 function exported(result: ExportResult): ExportedProject[] {
-  if (!result.exports?.length)
-    throw new Error('The export host did not return archives. Update Salp and retry.')
+  if (!result.exports.length) throw new Error('The project has no packs to export.')
   return result.exports.map(item => {
     // A .mcpack export of a project without packs has nothing to offer.
     if (!item.archives.length) throw new Error('The project has no packs to export.')

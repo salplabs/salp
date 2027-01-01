@@ -27,7 +27,7 @@ export function bundlePath(root = ROOT) {
 
 export function commandEnvironment(command, args, env = process.env, root = ROOT) {
   // Package scripts regenerate the embedded Molang compiler; verify what ships.
-  if (command === 'pnpm') return { ...env, SALP_MOLANG_COMPILER_PROFILE: 'release' }
+  if (command === 'pnpm') return { ...env, SALP_STANDALONE_WASM_PROFILE: 'release' }
   if (command !== 'cargo' || !['test', 'bench'].includes(args[0])) return env
   return { ...env, SALP_BEDROCK_DATA: env.SALP_BEDROCK_DATA ?? bundlePath(root) }
 }
@@ -85,12 +85,12 @@ function areaCommands(mode, area, offline) {
       // Repository tooling lives with its owners; each owner runs its own tests.
       return [
         ['cargo', 'fetch', ...flags],
+        // First, as it links the data that the tests below read.
+        ['cargo', 'test', '-p', 'salp_bedrock_bundle', ...flags],
         ['pnpm', 'exec', 'vp', 'test', '--root', '.github/scripts'],
         ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'test', '--project', 'tooling'],
         ['pnpm', '-C', 'apps/desktop', 'test'],
         ['pnpm', '-C', 'packages/salp-wasm', 'test'],
-        ['cargo', 'test', '-p', 'salp_bedrock_catalog', '--test', 'schema_references', ...flags],
-        ['cargo', 'test', '-p', 'salp_bedrock_bundle', ...flags],
         ['bash', '-n', 'scripts/install.sh']
       ]
     case 'architecture': {
@@ -213,7 +213,7 @@ function areaCommands(mode, area, offline) {
       for (const features of ['build,language', 'world']) {
         plan.push([
           'cargo',
-          'check',
+          'clippy',
           '-p',
           'salp_wasm',
           '--target',
@@ -221,7 +221,10 @@ function areaCommands(mode, area, offline) {
           '--no-default-features',
           '--features',
           features,
-          ...flags
+          ...flags,
+          '--',
+          '-D',
+          'warnings'
         ])
       }
       plan.push(protocol)
@@ -245,9 +248,11 @@ function areaCommands(mode, area, offline) {
         ],
         ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', ...flags]
       )
-      if (mode === 'release')
+      if (mode === 'release') {
+        result.push([node, '.github/scripts/cli-size.mjs', ...(offline ? ['--offline'] : [])])
         for (const crate of ['salp_json', 'salp_bedrock'])
           result.push(['cargo', 'bench', '-p', crate, ...flags])
+      }
       return result
     }
     case 'ide':

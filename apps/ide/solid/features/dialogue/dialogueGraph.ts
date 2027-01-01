@@ -5,8 +5,9 @@ import {
   MOST_ROWS,
   NONE,
   rightPin,
-  rowBits
-} from '@salpland/catena/graph'
+  rowBits,
+  type Texts
+} from '@salplabs/catena/graph'
 import { displayDialogueText } from '../../../app/features/dialogue/model'
 import type {
   DialogueSource,
@@ -19,7 +20,7 @@ const WIDTH = 248,
 const plain = (text: string) => text.replace(/§./g, '').slice(0, 80)
 
 /** Row owners, rather than tags, identify cards. Even invalid duplicate tags are selectable. */
-export class DialogueGraph {
+export class DialogueGraph implements Texts {
   readonly graph = new Graph()
   readonly nodes = new Map<object, number>()
   readonly owners = new Map<number, object>()
@@ -65,9 +66,8 @@ export class DialogueGraph {
     this.bottom[column] = top + height + 54
   }
   private write(item: SceneItem, column: number) {
-    const { graph } = this,
-      { strings } = graph
-    const { scene, row, links } = item
+    const { graph } = this
+    const { row, links } = item
     let node = this.nodes.get(row.id)
     if (node === undefined) {
       node = graph.addNode(0)
@@ -78,27 +78,37 @@ export class DialogueGraph {
     const count = Math.min(MOST_ROWS, 2 + links.length)
     this.size(node, count, column)
     const first = graph.firstRow[node]!
-    const choices = scene.buttons?.length ?? 0
-    graph.setRow(
-      first,
-      strings.id(scene.scene_tag || 'Untitled scene'),
-      strings.id(choices ? choices + ' choice' + (choices === 1 ? '' : 's') : ''),
-      rowBits(1, 0)
-    )
-    graph.setRow(
-      first + 1,
-      strings.id(plain(displayDialogueText(scene.text, 'No dialogue text'))),
-      0,
-      0
-    )
-    for (let i = 0; i < count - 2; i++) {
-      const { origin, target } = links[i]!
-      const label =
-        typeof origin === 'number'
-          ? plain(displayDialogueText(scene.buttons?.[origin]?.name, 'Choice ' + (origin + 1)))
-          : origin
-      graph.setRow(first + i + 2, strings.id(label), strings.id(target), rowBits(0, 1))
+    graph.setRow(first, rowBits(1, 0))
+    graph.setRow(first + 1, 0)
+    for (let i = 2; i < count; i++) graph.setRow(first + i, rowBits(0, 1))
+    graph.rewrite(node)
+  }
+  private itemOf(row: number) {
+    return this.file.owners.get(this.owners.get(this.graph.nodeOfRow(row))!)
+  }
+  label(row: number): string {
+    const item = this.itemOf(row)
+    if (!item) {
+      const node = this.graph.nodeOfRow(row)
+      for (const [tag, other] of this.missing) if (other === node) return tag
+      return ''
     }
+    const { scene, links } = item
+    const index = this.graph.indexOfRow(row)
+    if (!index) return scene.scene_tag || 'Untitled scene'
+    if (index === 1) return plain(displayDialogueText(scene.text, 'No dialogue text'))
+    const { origin } = links[index - 2]!
+    return typeof origin === 'number'
+      ? plain(displayDialogueText(scene.buttons?.[origin]?.name, 'Choice ' + (origin + 1)))
+      : origin
+  }
+  detail(row: number): string {
+    const item = this.itemOf(row)
+    if (!item) return 'Missing scene'
+    const index = this.graph.indexOfRow(row)
+    if (index) return index === 1 ? '' : item.links[index - 2]!.target
+    const choices = item.scene.buttons?.length ?? 0
+    return choices ? choices + ' choice' + (choices === 1 ? '' : 's') : ''
   }
   private absent(tag: string, column: number) {
     let node = this.missing.get(tag)
@@ -107,7 +117,7 @@ export class DialogueGraph {
     node = g.addNode(2)
     this.missing.set(tag, node)
     this.size(node, 1, column)
-    g.setRow(g.firstRow[node]!, g.strings.id(tag), g.strings.id('Missing scene'), rowBits(1, 0))
+    g.setRow(g.firstRow[node]!, rowBits(1, 0))
     return node
   }
   private wire(item: SceneItem) {

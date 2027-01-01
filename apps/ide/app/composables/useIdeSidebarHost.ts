@@ -10,9 +10,9 @@ import type {
   OpenedProject,
   ProjectSearchMatch,
   ProjectSearchQuery
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import type { SidebarHost, SidebarOpenEditor, SidebarOpenOptions } from '~/shared/sidebarHost'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreation'
+import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import { sameItems } from '~/utils/shallowEqual'
 import type { ProblemPathSummary } from '~/utils/problems'
 import type { SidebarPaneId } from '~/utils/sidebarPanes'
@@ -220,6 +220,9 @@ export function useIdeSidebarHost(deps: {
 
     get activePath() {
       return deps.activePath()
+    },
+    get unsavedPaths() {
+      return deps.documents.resources.unsavedPaths
     },
     get openEditors() {
       return openEditors()

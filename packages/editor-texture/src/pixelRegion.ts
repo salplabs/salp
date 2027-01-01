@@ -65,3 +65,14 @@ export function selectionMask(
   }
   return mask
 }
+
+export function unionPixelRect(left: PixelRect, right: PixelRect): PixelRect {
+  const x = Math.min(left.x, right.x)
+  const y = Math.min(left.y, right.y)
+  return {
+    x,
+    y,
+    width: Math.max(left.x + left.width, right.x + right.width) - x,
+    height: Math.max(left.y + left.height, right.y + right.height) - y
+  }
+}

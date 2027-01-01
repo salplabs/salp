@@ -25,7 +25,7 @@ import {
   type AnimationKeyframeFormat,
   type AnimationKeyframeSide,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { createAnimationOverlayController } from '../animationOverlayController'
 import type { ModelAnimationPreviewViewer, OnionMode } from '../modelAnimationBindingTypes'
 import type { ModelResource } from '../modelEditorResource'

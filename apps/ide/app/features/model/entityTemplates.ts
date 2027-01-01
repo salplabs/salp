@@ -4,13 +4,14 @@
  * put the new part to use, or a reason it does not fit.
  */
 import {
+  Jsonc,
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
   jsoncNodeValue,
   removeJsoncNode,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 export type EntityTemplate = 'locomotion' | 'variant-skins'
 
@@ -48,7 +49,8 @@ export function resourcePackPrefix(path: string, pack?: string): string {
  * has it) and moves to `moving` while the entity moves, which plays `walk`.
  */
 export function locomotionTemplate(entity: TemplateFile, pack?: string): TemplateResult {
-  const root = jsoncNodeValue(entity.text, '')
+  const file = new Jsonc(entity.text)
+  const root = jsoncNodeValue(file, '')
   const owner = ownerKey(root)
   if (!owner) return { error: 'Only client entities and attachables take a controller.' }
   const description = (root as Json)[owner] as Json
@@ -82,22 +84,22 @@ export function locomotionTemplate(entity: TemplateFile, pack?: string): Templat
     }
   }
   const base = childPointer(childPointer('', owner), 'description')
-  let text: string | null = entity.text
-  text = isObject(descriptionJson.animations)
-    ? appendJsoncObjectProperty(text, childPointer(base, 'animations'), 'locomotion', id)
-    : appendJsoncObjectProperty(text, base, 'animations', { locomotion: id })
-  if (!text) return { error: 'The entity file has no room for the controller.' }
+  let next: Jsonc | null = file
+  next = isObject(descriptionJson.animations)
+    ? appendJsoncObjectProperty(next, childPointer(base, 'animations'), 'locomotion', id)
+    : appendJsoncObjectProperty(next, base, 'animations', { locomotion: id })
+  if (!next) return { error: 'The entity file has no room for the controller.' }
   const scripts = isObject(descriptionJson.scripts) ? descriptionJson.scripts : null
-  text = Array.isArray(scripts?.animate)
+  next = Array.isArray(scripts?.animate)
     ? appendJsoncArrayItem(
-        text,
+        next,
         childPointer(childPointer(base, 'scripts'), 'animate'),
         'locomotion'
       )
     : scripts
-      ? appendJsoncObjectProperty(text, childPointer(base, 'scripts'), 'animate', ['locomotion'])
-      : appendJsoncObjectProperty(text, base, 'scripts', { animate: ['locomotion'] })
-  if (!text) return { error: 'The entity file has no room for the controller.' }
+      ? appendJsoncObjectProperty(next, childPointer(base, 'scripts'), 'animate', ['locomotion'])
+      : appendJsoncObjectProperty(next, base, 'scripts', { animate: ['locomotion'] })
+  if (!next) return { error: 'The entity file has no room for the controller.' }
   return {
     created: [
       {
@@ -105,7 +107,7 @@ export function locomotionTemplate(entity: TemplateFile, pack?: string): Templat
         text: `${JSON.stringify(controller, null, 2)}\n`
       }
     ],
-    edited: [{ path: entity.path, before: entity.text, after: text }]
+    edited: [{ path: entity.path, before: entity.text, after: next.source }]
   }
 }
 
@@ -118,7 +120,8 @@ export function variantSkinsTemplate(
   renderController: TemplateFile,
   controllerId: string
 ): TemplateResult {
-  const root = jsoncNodeValue(entity.text, '')
+  const file = new Jsonc(entity.text)
+  const root = jsoncNodeValue(file, '')
   const owner = ownerKey(root)
   const description = owner ? ((root as Json)[owner] as Json).description : null
   const textures =
@@ -126,33 +129,33 @@ export function variantSkinsTemplate(
   const names = Object.keys(textures)
   if (names.length < 2) return { error: 'Declare at least two textures to make variants of.' }
   const base = childPointer('/render_controllers', controllerId)
-  const controller = jsoncNodeValue(renderController.text, base)
+  let next: Jsonc | null = new Jsonc(renderController.text)
+  const controller = jsoncNodeValue(next, base)
   if (!isObject(controller)) return { error: `${controllerId} is not in its file.` }
   const arrays = isObject(controller.arrays) ? controller.arrays : null
   const group = arrays && isObject(arrays.textures) ? arrays.textures : null
   if (group && 'Array.skins' in group) return { error: `${controllerId} already has Array.skins.` }
   const entries = names.map(name => `Texture.${name}`)
-  let text: string | null = renderController.text
-  text = group
+  next = group
     ? appendJsoncObjectProperty(
-        text,
+        next,
         childPointer(childPointer(base, 'arrays'), 'textures'),
         'Array.skins',
         entries
       )
     : arrays
-      ? appendJsoncObjectProperty(text, childPointer(base, 'arrays'), 'textures', {
+      ? appendJsoncObjectProperty(next, childPointer(base, 'arrays'), 'textures', {
           'Array.skins': entries
         })
-      : appendJsoncObjectProperty(text, base, 'arrays', { textures: { 'Array.skins': entries } })
-  if (!text) return { error: `${controllerId} has no room for the array.` }
-  text = Array.isArray(controller.textures)
-    ? replaceJsoncValue(text, childPointer(base, 'textures'), ['Array.skins[query.variant]'])
-    : appendJsoncObjectProperty(text, base, 'textures', ['Array.skins[query.variant]'])
-  if (!text) return { error: `${controllerId} has no room for the array.` }
+      : appendJsoncObjectProperty(next, base, 'arrays', { textures: { 'Array.skins': entries } })
+  if (!next) return { error: `${controllerId} has no room for the array.` }
+  next = Array.isArray(controller.textures)
+    ? replaceJsoncValue(next, childPointer(base, 'textures'), ['Array.skins[query.variant]'])
+    : appendJsoncObjectProperty(next, base, 'textures', ['Array.skins[query.variant]'])
+  if (!next) return { error: `${controllerId} has no room for the array.` }
   return {
     created: [],
-    edited: [{ path: renderController.path, before: renderController.text, after: text }]
+    edited: [{ path: renderController.path, before: renderController.text, after: next.source }]
   }
 }
 
@@ -165,7 +168,8 @@ export function nameClipEdit(
   clipId: string,
   name: string
 ): { text: string; name: string } | { error: string } {
-  const root = jsoncNodeValue(entity.text, '')
+  const file = new Jsonc(entity.text)
+  const root = jsoncNodeValue(file, '')
   const owner = ownerKey(root)
   if (!owner) return { error: 'Only client entities and attachables name clips.' }
   const definition = (root as Json)[owner] as Json
@@ -176,10 +180,12 @@ export function nameClipEdit(
   let unique = name
   for (let index = 2; animations && unique in animations; index++) unique = `${name}_${index}`
   const base = childPointer(childPointer('', owner), 'description')
-  const text = animations
-    ? appendJsoncObjectProperty(entity.text, childPointer(base, 'animations'), unique, clipId)
-    : appendJsoncObjectProperty(entity.text, base, 'animations', { [unique]: clipId })
-  return text ? { text, name: unique } : { error: 'The entity file has no room for the clip.' }
+  const next = animations
+    ? appendJsoncObjectProperty(file, childPointer(base, 'animations'), unique, clipId)
+    : appendJsoncObjectProperty(file, base, 'animations', { [unique]: clipId })
+  return next
+    ? { text: next.source, name: unique }
+    : { error: 'The entity file has no room for the clip.' }
 }
 
 /**
@@ -191,7 +197,8 @@ export function unnameClipEdit(
   entity: TemplateFile,
   clipId: string
 ): { text: string; names: string[] } | { error: string } {
-  const root = jsoncNodeValue(entity.text, '')
+  const file = new Jsonc(entity.text)
+  const root = jsoncNodeValue(file, '')
   const owner = ownerKey(root)
   if (!owner) return { error: 'Only client entities and attachables name clips.' }
   const definition = (root as Json)[owner] as Json
@@ -202,20 +209,20 @@ export function unnameClipEdit(
     .map(([name]) => name)
   if (!names.length) return { text: entity.text, names }
   const base = childPointer(childPointer('', owner), 'description')
-  let text: string | null = entity.text
+  let next: Jsonc | null = file
   const scripts = isObject(description.scripts) ? description.scripts : {}
   const animate = Array.isArray(scripts.animate) ? scripts.animate : []
   // Last first, so earlier indices stay valid.
-  for (let index = animate.length - 1; index >= 0 && text; index--) {
+  for (let index = animate.length - 1; index >= 0 && next; index--) {
     const entry = animate[index]
     const name = typeof entry === 'string' ? entry : isObject(entry) ? Object.keys(entry)[0] : null
     if (name && names.includes(name))
-      text = removeJsoncNode(
-        text,
+      next = removeJsoncNode(
+        next,
         childPointer(childPointer(childPointer(base, 'scripts'), 'animate'), String(index))
       )
   }
   for (const name of names)
-    if (text) text = removeJsoncNode(text, childPointer(childPointer(base, 'animations'), name))
-  return text ? { text, names } : { error: 'The entity file could not be edited.' }
+    if (next) next = removeJsoncNode(next, childPointer(childPointer(base, 'animations'), name))
+  return next ? { text: next.source, names } : { error: 'The entity file could not be edited.' }
 }

@@ -1,11 +1,11 @@
-//! Bridge-core mcfunction command schema catalog.
+//! The command catalog a project sees: the bundle's flat table and one bit per
+//! command its target version, experiments and packs allow.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::ops::Range;
 
-use salp_bedrock_catalog::BedrockCatalog;
-use salp_bedrock_catalog::BedrockSchemaError;
-use salp_json::{JsonDocument, JsonNode};
+use crate::table::{extra, field, Column, Table, Values, NONE};
+use salp_bedrock_catalog::{BedrockSchemaError, IndexQuery};
+use salp_json::JsonDocument;
 use salp_project_config::{evaluate_requires, RequiresContext};
 use thiserror::Error;
 
@@ -17,8 +17,8 @@ pub enum CatalogError {
     Parse(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ArgumentType {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ArgumentType<'a> {
     Command,
     String,
     Number,
@@ -31,55 +31,516 @@ pub enum ArgumentType {
     Coordinate,
     Subcommand,
     IntegerRange,
-    Custom(Arc<str>),
+    /// A `$name` the catalog does not define.
+    Custom(&'a str),
 }
 
-impl ArgumentType {
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(raw: &str) -> Option<Self> {
-        Some(match raw {
-            "command" => Self::Command,
-            "string" => Self::String,
-            "number" => Self::Number,
-            "boolean" => Self::Boolean,
-            "selector" => Self::Selector,
-            "molang" => Self::Molang,
-            "blockState" => Self::BlockState,
-            "jsonData" => Self::JsonData,
-            "scoreData" => Self::ScoreData,
-            "coordinate" => Self::Coordinate,
-            "subcommand" => Self::Subcommand,
-            "integerRange" => Self::IntegerRange,
-            other if other.starts_with('$') => Self::Custom(other.into()),
-            _ => return None,
+/// The catalog's types by name; tables store the index.
+pub(crate) const TYPES: [(&str, ArgumentType<'static>); 12] = [
+    ("command", ArgumentType::Command),
+    ("string", ArgumentType::String),
+    ("number", ArgumentType::Number),
+    ("boolean", ArgumentType::Boolean),
+    ("selector", ArgumentType::Selector),
+    ("molang", ArgumentType::Molang),
+    ("blockState", ArgumentType::BlockState),
+    ("jsonData", ArgumentType::JsonData),
+    ("scoreData", ArgumentType::ScoreData),
+    ("coordinate", ArgumentType::Coordinate),
+    ("subcommand", ArgumentType::Subcommand),
+    ("integerRange", ArgumentType::IntegerRange),
+];
+
+impl<'a> ArgumentType<'a> {
+    pub(crate) fn parse(raw: &'a str) -> Option<Self> {
+        match TYPES.iter().find(|(name, _)| *name == raw) {
+            Some(&(_, found)) => Some(found),
+            None => raw.starts_with('$').then_some(Self::Custom(raw)),
+        }
+    }
+
+    /// The type's name in the catalog.
+    pub fn name(self) -> &'a str {
+        match self {
+            Self::Custom(name) => name,
+            _ => TYPES
+                .iter()
+                .find(|(_, found)| *found == self)
+                .map_or("", |(name, _)| name),
+        }
+    }
+}
+
+/// Bits of an argument's type field above the type's index.
+pub(crate) mod flags {
+    pub(crate) const OPTIONAL: u16 = 1 << 8;
+    pub(crate) const MULTIPLE: u16 = 1 << 9;
+    pub(crate) const NEGATION: u16 = 1 << 10;
+    pub(crate) const RELATIVE: u16 = 1 << 11;
+    pub const ARRAY: u16 = 1 << 12;
+}
+
+/// Every command a context allows: a table and which of its rows exist.
+#[derive(Debug, Clone)]
+pub struct CommandCatalog {
+    table: Table,
+    /// Which conditions hold.
+    conditions: Box<[u64]>,
+    /// Which commands and subcommands exist.
+    commands: Box<[u64]>,
+    /// Where the subcommands start.
+    subcommands: usize,
+    queries: Box<[Vec<IndexQuery>]>,
+}
+
+/// The bundle artifact the catalog is read from.
+pub(crate) const COMMANDS: &str = "commands.bin";
+
+fn bits(count: usize, set: impl Fn(usize) -> bool) -> Box<[u64]> {
+    let mut words = vec![0; count.div_ceil(64)].into_boxed_slice();
+    for at in (0..count).filter(|&at| set(at)) {
+        words[at / 64] |= 1 << (at % 64);
+    }
+    words
+}
+
+fn bit(words: &[u64], at: usize) -> bool {
+    words[at / 64] >> (at % 64) & 1 != 0
+}
+
+impl CommandCatalog {
+    fn new(table: Table, context: &RequiresContext) -> Result<Self, CatalogError> {
+        let mut failure = None;
+        let conditions = bits(table.rows(Column::Conditions), |at| {
+            table
+                .list(table.get(Column::Conditions, at, 0))
+                .all(
+                    |requires| match JsonDocument::parse_strict(requires, None) {
+                        Ok(requires) => evaluate_requires(requires.root(), context).ok,
+                        Err(_) => false,
+                    },
+                )
+        });
+        let queries = (0..table.rows(Column::Queries))
+            .map(|at| {
+                let queries = table.string(table.get(Column::Queries, at, 0));
+                serde_json::from_str(queries).unwrap_or_else(|error| {
+                    failure = Some(CatalogError::Parse(error.to_string()));
+                    Vec::new()
+                })
+            })
+            .collect();
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+        let rows = table.rows(Column::Commands);
+        let mut catalog = Self {
+            commands: bits(rows, |row| {
+                let condition = table.get(Column::Commands, row, 4);
+                bit(&conditions, usize::from(condition))
+            }),
+            subcommands: (0..rows)
+                .find(|&row| table.get(Column::Commands, row, 5) != NONE)
+                .unwrap_or(rows),
+            table,
+            conditions,
+            queries,
+        };
+        catalog.drop_legacy_overloads();
+        Ok(catalog)
+    }
+
+    /// Drop legacy overloads for commands that also expose a subcommand-chain form.
+    ///
+    /// When the catalog includes subcommands for a base command and at least one
+    /// overload starts with a `subcommand` argument, hide sibling overloads that
+    /// begin with a different leading argument type (e.g. legacy selector-first
+    /// `execute` vs modern subcommand-first `execute`).
+    fn drop_legacy_overloads(&mut self) {
+        for group in 0..self.table.rows(Column::Groups) {
+            let condition = self.table.get(Column::Groups, group, 1);
+            if !bit(&self.conditions, usize::from(condition)) {
+                continue;
+            }
+            let base = self.table.get(Column::Groups, group, 0);
+            let overloads = self.run(base, 1);
+            if !overloads.clone().any(Command::starts_with_subcommand) {
+                continue;
+            }
+            let legacy: Vec<usize> = overloads
+                .enumerate_rows()
+                .filter(|(_, command)| !command.starts_with_subcommand())
+                .map(|(row, _)| row)
+                .collect();
+            for row in legacy {
+                self.commands[row / 64] &= !(1 << (row % 64));
+            }
+        }
+    }
+
+    #[inline]
+    fn visible(&self, rows: Range<usize>) -> Commands<'_> {
+        Commands {
+            catalog: self,
+            first: rows.start,
+            rows: &self.table.columns().commands[rows],
+        }
+    }
+
+    /// The commands (`first` 1) or subcommands (`first` 3) of a name.
+    #[inline]
+    fn run(&self, name: u16, first: usize) -> Commands<'_> {
+        let Some(name) = self.table.columns().names.get(usize::from(name)) else {
+            return self.visible(0..0);
+        };
+        let start = usize::from(field(name, first));
+        self.visible(start..start + usize::from(field(name, first + 1)))
+    }
+
+    /// The subcommands called `name` of a base, both rows of `Names`.
+    #[inline]
+    fn subcommands_of_name(&self, base: u16, name: u16) -> impl Iterator<Item = Command<'_>> {
+        self.run(name, 3)
+            .filter(move |command| field(command.row, 5) == base)
+    }
+
+    #[inline]
+    fn arguments(&self, first: u16, count: u16) -> Arguments<'_> {
+        let first = usize::from(first);
+        Arguments {
+            catalog: self,
+            rows: &self.table.columns().arguments[first..first + usize::from(count)],
+        }
+    }
+
+    fn completion(&self, row: u16) -> CompletionSpec<'_> {
+        CompletionSpec {
+            table: &self.table,
+            row: usize::from(row),
+        }
+    }
+}
+
+/// The definitions of a range of rows that exist.
+#[derive(Clone)]
+struct Commands<'a> {
+    catalog: &'a CommandCatalog,
+    /// The number of the first of `rows`.
+    first: usize,
+    rows: &'a [[u8; 12]],
+}
+
+impl<'a> Commands<'a> {
+    /// The commands with the numbers of their rows.
+    fn enumerate_rows(mut self) -> impl Iterator<Item = (usize, Command<'a>)> {
+        std::iter::from_fn(move || {
+            let command = self.next()?;
+            Some((self.first - 1, command))
         })
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct AdditionalData {
-    pub values: Vec<String>,
-    pub schema_reference: Option<String>,
-    /// Dense index into [`CommandCatalog::schema_references`] for lock-free lookups.
-    pub schema_reference_id: Option<u16>,
+impl<'a> Iterator for Commands<'a> {
+    type Item = Command<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Command<'a>> {
+        let catalog = self.catalog;
+        while let Some((row, rest)) = self.rows.split_first() {
+            let at = self.first;
+            self.rows = rest;
+            self.first += 1;
+            if bit(&catalog.commands, at) {
+                return Some(Command { catalog, row });
+            }
+        }
+        None
+    }
+}
+
+/// One definition of a command or subcommand.
+#[derive(Clone, Copy)]
+pub struct Command<'a> {
+    catalog: &'a CommandCatalog,
+    row: &'a [u8; 12],
+}
+
+impl PartialEq for Command<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.row, other.row)
+    }
+}
+
+impl std::fmt::Debug for Command<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{:?}", self.name(), self.arguments())
+    }
+}
+
+impl<'a> Command<'a> {
+    pub fn name(self) -> &'a str {
+        let table = &self.catalog.table;
+        table.string(field(
+            &table.columns().names[usize::from(field(self.row, 0))],
+            0,
+        ))
+    }
+
+    pub fn description(self) -> &'a str {
+        self.catalog.table.string(field(self.row, 1))
+    }
+
+    #[inline]
+    pub fn arguments(self) -> Arguments<'a> {
+        self.catalog
+            .arguments(field(self.row, 2), field(self.row, 3))
+    }
+
+    #[inline]
+    pub(crate) fn starts_with_subcommand(self) -> bool {
+        self.arguments()
+            .get(0)
+            .is_some_and(|argument| argument.argument_type() == ArgumentType::Subcommand)
+    }
+}
+
+/// The arguments of one definition, in order.
+#[derive(Clone, Copy)]
+pub struct Arguments<'a> {
+    catalog: &'a CommandCatalog,
+    rows: &'a [[u8; 8]],
+}
+
+impl<'a> Arguments<'a> {
+    pub fn len(self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.rows.is_empty()
+    }
+
+    #[inline]
+    pub fn get(self, index: usize) -> Option<CommandArgument<'a>> {
+        let catalog = self.catalog;
+        self.rows
+            .get(index)
+            .map(|row| CommandArgument { catalog, row })
+    }
+
+    #[inline]
+    pub fn iter(self) -> impl Iterator<Item = CommandArgument<'a>> + Clone {
+        let catalog = self.catalog;
+        self.rows
+            .iter()
+            .map(move |row| CommandArgument { catalog, row })
+    }
+}
+
+impl std::fmt::Debug for Arguments<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// The arguments of selectors, or the named fields of one's structured value
+/// (for example `hasitem`). Unlike a command's, each has its own condition.
+#[derive(Clone, Copy)]
+pub struct Fields<'a>(Arguments<'a>);
+
+impl<'a> Fields<'a> {
+    pub fn iter(self) -> impl Iterator<Item = CommandArgument<'a>> + Clone {
+        self.0.iter().filter(|argument| argument.exists())
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// The first field called `name`, with a number no other field has.
+    pub(crate) fn find(self, name: &str) -> Option<(usize, CommandArgument<'a>)> {
+        let columns = self.0.catalog.table.columns();
+        let mut fields = self.0.iter().enumerate();
+        fields.find(|(_, field)| columns.is(field.field(0), name) && field.exists())
+    }
+}
+
+/// An argument of a command, or of a selector: they share one descriptor.
+#[derive(Clone, Copy)]
+pub struct CommandArgument<'a> {
+    catalog: &'a CommandCatalog,
+    row: &'a [u8; 8],
+}
+
+impl PartialEq for CommandArgument<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.row, other.row)
+    }
+}
+
+impl std::fmt::Debug for CommandArgument<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {:?}", self.name(), self.argument_type())
+    }
+}
+
+impl<'a> CommandArgument<'a> {
+    #[inline]
+    fn field(self, field: usize) -> u16 {
+        self::field(self.row, field)
+    }
+
+    fn flag(self, flag: u16) -> bool {
+        self.field(2) & flag != 0
+    }
+
+    /// Whether a type and texts are all the catalog says about this.
+    #[inline]
+    pub(crate) fn is_plain(self) -> bool {
+        self.field(3) == 0
+    }
+
+    #[inline]
+    fn extra(self, field: usize) -> u16 {
+        self::field(
+            &self.catalog.table.columns().extras[usize::from(self.field(3))],
+            field,
+        )
+    }
+
+    fn exists(self) -> bool {
+        bit(
+            &self.catalog.conditions,
+            usize::from(self.extra(extra::CONDITION)),
+        )
+    }
+
+    pub fn name(self) -> &'a str {
+        self.catalog.table.string(self.field(0))
+    }
+
+    pub fn description(self) -> &'a str {
+        self.catalog.table.string(self.field(1))
+    }
+
+    #[inline]
+    pub fn argument_type(self) -> ArgumentType<'a> {
+        match TYPES.get(usize::from(self.field(2) & 0xff)) {
+            Some(&(_, found)) => found,
+            None => self.custom_type(),
+        }
+    }
+
+    #[cold]
+    fn custom_type(self) -> ArgumentType<'a> {
+        let name = self.extra(extra::CUSTOM);
+        ArgumentType::Custom(self.catalog.table.maybe_string(name).unwrap_or_default())
+    }
+
+    pub fn is_optional(self) -> bool {
+        self.flag(flags::OPTIONAL)
+    }
+
+    pub(crate) fn allow_multiple(self) -> bool {
+        self.flag(flags::MULTIPLE)
+    }
+
+    pub(crate) fn supports_negation(self) -> bool {
+        self.flag(flags::NEGATION)
+    }
+
+    pub(crate) fn supports_relative(self) -> bool {
+        self.flag(flags::RELATIVE)
+    }
+
+    pub(crate) fn allow_array(self) -> bool {
+        self.flag(flags::ARRAY)
+    }
+
+    #[inline]
+    pub fn values(self) -> Values<'a> {
+        let list = match self.is_plain() {
+            true => 0,
+            false => self.extra(extra::VALUES),
+        };
+        self.catalog.table.list(list)
+    }
+
+    fn reference(self, field: usize) -> Option<(u16, &'a str)> {
+        let id = self.extra(field);
+        let table = &self.catalog.table;
+        (id != NONE).then(|| {
+            let string = table.get(Column::References, usize::from(id), 0);
+            (id, table.string(string))
+        })
+    }
+
+    pub fn schema_reference(self) -> Option<&'a str> {
+        self.reference(extra::SCHEMA_REFERENCE)
+            .map(|(_, reference)| reference)
+    }
+
+    /// Dense index into [`CommandCatalog::schema_references`] and the
+    /// reference there, for lock-free lookups.
+    pub(crate) fn schema_reference_id(self) -> Option<(u16, &'a str)> {
+        self.reference(extra::SCHEMA_REFERENCE)
+    }
+
+    /// Schema-backed keys of a structured value (for example score
+    /// objectives), with their index as for [`Self::schema_reference_id`].
+    pub(crate) fn key_reference(self) -> Option<(u16, &'a str)> {
+        self.reference(extra::KEY_REFERENCE)
+    }
+
     /// `salpReference` queries, with the fields of a JSON schema's
     /// `x-salp-reference`. They add project-backed values with their definition
     /// details to the values `schemaReference` supplies, and drive hover.
-    pub references: Vec<salp_bedrock_catalog::IndexQuery>,
+    pub fn references(self) -> &'a [IndexQuery] {
+        match self.extra(extra::QUERIES) {
+            NONE => &[],
+            id => &self.catalog.queries[usize::from(id)],
+        }
+    }
+
     /// Dense index into [`CommandCatalog::reference_queries`] for lock-free lookups.
-    pub references_id: Option<u16>,
-    pub multiple_instances_allowed: Option<String>,
-    pub supports_negation: bool,
-    pub supports_relative: bool,
-    pub completion: Option<CompletionSpec>,
+    pub(crate) fn references_id(self) -> Option<u16> {
+        let id = self.extra(extra::QUERIES);
+        (id != NONE).then_some(id)
+    }
+
+    pub(crate) fn multiple_instances_allowed(self) -> Option<&'a str> {
+        let id = self.extra(extra::MULTIPLE_INSTANCES);
+        self.catalog.table.maybe_string(id)
+    }
+
+    pub fn completion(self) -> Option<CompletionSpec<'a>> {
+        let id = self.extra(extra::COMPLETION);
+        (id != NONE).then(|| self.catalog.completion(id))
+    }
+
     /// Named fields of a selector's structured value (for example `hasitem`).
-    pub fields: Vec<SelectorArgument>,
-    /// Schema-backed keys of a structured value (for example score objectives).
-    pub key_reference: Option<String>,
-    /// Dense index into [`CommandCatalog::schema_references`] for `key_reference`.
-    pub key_reference_id: Option<u16>,
-    pub value_type: Option<ArgumentType>,
-    pub allow_array: bool,
+    pub fn fields(self) -> Fields<'a> {
+        let first = self.extra(extra::FIRST_FIELD);
+        Fields(self.catalog.arguments(first, self.extra(extra::FIELDS)))
+    }
+
+    pub(crate) fn value_type(self) -> Option<ArgumentType<'a>> {
+        let id = self.extra(extra::VALUE_TYPE);
+        self.catalog
+            .table
+            .maybe_string(id)
+            .and_then(ArgumentType::parse)
+    }
+
+    /// Whether both, of one catalog, offer the same completions under the same
+    /// name. A table stores equal contents once.
+    #[inline]
+    pub(crate) fn completes_like(self, other: Self) -> bool {
+        self.field(0) == other.field(0)
+            && (self.field(2) ^ other.field(2)) & 0xff == 0
+            && self.extra(extra::VALUES) == other.extra(extra::VALUES)
+            && self.extra(extra::CUSTOM) == other.extra(extra::CUSTOM)
+    }
 }
 
 /// Declarative completion metadata from the mcfunction command catalog.
@@ -88,867 +549,254 @@ pub struct AdditionalData {
 /// for primitive or structured arguments.  Those suggestions belong in the
 /// vendored schema so a catalog update can change both validation and editor
 /// behavior without a Rust code change.
-#[derive(Debug, Clone, Default)]
-pub struct CompletionSpec {
-    pub values: Vec<String>,
-    pub label: Option<String>,
-    pub detail: Option<String>,
-    pub kind: Option<String>,
-    pub insert_text: Option<String>,
-    pub insert_text_format: Option<String>,
-    pub sort_text: Option<String>,
+#[derive(Clone, Copy)]
+pub struct CompletionSpec<'a> {
+    table: &'a Table,
+    row: usize,
 }
 
-impl CompletionSpec {
+impl std::fmt::Debug for CompletionSpec<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.candidate_values()).finish()
+    }
+}
+
+impl<'a> CompletionSpec<'a> {
+    fn string(self, field: usize) -> Option<&'a str> {
+        let id = self.table.get(Column::Completions, self.row, field);
+        self.table.maybe_string(id)
+    }
+
+    pub fn values(self) -> Values<'a> {
+        self.table
+            .list(self.table.get(Column::Completions, self.row, 0))
+    }
+
+    pub fn label(self) -> Option<&'a str> {
+        self.string(1)
+    }
+
+    pub fn detail(self) -> Option<&'a str> {
+        self.string(2)
+    }
+
+    pub fn kind(self) -> Option<&'a str> {
+        self.string(3)
+    }
+
+    pub fn insert_text(self) -> Option<&'a str> {
+        self.string(4)
+    }
+
+    pub fn insert_text_format(self) -> Option<&'a str> {
+        self.string(5)
+    }
+
+    pub fn sort_text(self) -> Option<&'a str> {
+        self.string(6)
+    }
+
     /// Values represented by this completion entry. `values` is the
     /// multi-value form; `label` is the single-value form used by snippets
     /// and selector bases.
-    pub fn candidate_values(&self) -> Vec<String> {
-        if self.values.is_empty() {
-            self.label.clone().into_iter().collect()
-        } else {
-            self.values.clone()
-        }
+    pub(crate) fn candidate_values(self) -> impl Iterator<Item = &'a str> {
+        let values = self.values();
+        let label = self.label().filter(|_| values.is_empty());
+        values.chain(label)
     }
 
-    /// Whether `value` is one of [`Self::candidate_values`], without cloning them.
-    pub fn contains_candidate(&self, value: &str) -> bool {
-        if self.values.is_empty() {
-            self.label.as_deref() == Some(value)
-        } else {
-            self.values.iter().any(|candidate| candidate == value)
-        }
+    /// Whether `value` is one of [`Self::candidate_values`].
+    pub fn contains_candidate(self, value: &str) -> bool {
+        self.candidate_values().any(|candidate| candidate == value)
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct CommandArgument {
-    pub argument_name: String,
-    pub description: String,
-    pub argument_type: ArgumentType,
-    pub is_optional: bool,
-    pub allow_multiple: bool,
-    pub additional: AdditionalData,
-}
-
-#[derive(Debug, Clone)]
-pub struct Command {
-    pub command_name: String,
-    pub description: String,
-    pub arguments: Vec<CommandArgument>,
-}
-
-#[derive(Debug, Clone)]
-pub struct SubcommandGroup {
-    pub command_name: String,
-    pub commands: Vec<Command>,
-}
-
-/// Selector fields and command parameters share one catalog descriptor.
-pub type SelectorArgument = CommandArgument;
-
-#[derive(Debug, Clone, Default)]
-pub struct CommandCatalog {
-    /// Read with [`Self::commands`]; add with [`Self::push_command`], which
-    /// keeps `by_name` in step.
-    commands: Vec<Command>,
-    pub command_names: BTreeSet<String>,
-    pub selector_arguments: Vec<SelectorArgument>,
-    pub subcommands: BTreeMap<String, Vec<Command>>,
-    pub type_completions: BTreeMap<String, CompletionSpec>,
-    pub selector_completions: Vec<CompletionSpec>,
-    /// One borrowed lookup per command word. The index is never iterated
-    /// for presentation and each overload list preserves catalog order.
-    by_name: HashMap<Box<str>, Vec<u32>>,
-    /// Distinct `schemaReference` / `keyReference` strings across the catalog,
-    /// indexed by [`AdditionalData::schema_reference_id`] and `key_reference_id`.
-    schema_references: Vec<String>,
-    /// Distinct non-empty `salpReference` query lists across the catalog,
-    /// indexed by [`AdditionalData::references_id`].
-    reference_queries: Vec<Vec<salp_bedrock_catalog::IndexQuery>>,
-}
-
-static BUNDLED: OnceLock<Result<Arc<CommandCatalog>, CatalogError>> = OnceLock::new();
-
-/// Keep the immutable command document across default/project/seed activation.
-/// Filtering remains per context; replacement catalogs never enter this cache.
-fn bundled_document() -> Result<JsonNode<'static>, CatalogError> {
-    // Uninitialized data remains retryable. A malformed installed document
-    // is immutable, so concurrent callers share its parse result.
-    static DOCUMENT: OnceLock<Result<JsonDocument, CatalogError>> = OnceLock::new();
-    if let Some(document) = DOCUMENT.get() {
-        return document_root(document.as_ref().map_err(Clone::clone)?);
-    }
-    let source = BedrockCatalog::mcfunction_command_data()?;
-    let document = DOCUMENT
-        .get_or_init(|| parse_catalog(source))
-        .as_ref()
-        .map_err(Clone::clone)?;
-    document_root(document)
-}
-
-fn parse_catalog(source: impl Into<Arc<str>>) -> Result<JsonDocument, CatalogError> {
-    JsonDocument::parse_strict(source, None).map_err(|error| CatalogError::Parse(error.to_string()))
-}
-
-fn document_root(document: &JsonDocument) -> Result<JsonNode<'_>, CatalogError> {
-    document
-        .root()
-        .ok_or_else(|| CatalogError::Parse("empty command catalog".into()))
 }
 
 impl CommandCatalog {
+    pub(crate) fn from_data(
+        data: &salp_bedrock_data::BedrockData,
+        context: &RequiresContext,
+    ) -> Result<Self, CatalogError> {
+        let bytes = data.compiled(COMMANDS).map_err(BedrockSchemaError::from)?;
+        let table = Table::load(bytes).ok_or_else(|| {
+            CatalogError::Parse(format!(
+                "compiled/{COMMANDS} is from other code; rebuild with `cargo bedrock-data`"
+            ))
+        })?;
+        Self::new(table, context)
+    }
+
     /// Load a replacement command catalog, including declarative selector
     /// fields, completion metadata, and version/experiment requirements.
     pub fn from_jsonc(source: &str, context: &RequiresContext) -> Result<Self, CatalogError> {
-        let document = parse_catalog(source)?;
-        Self::from_value(document_root(&document)?, context)
+        let table = Table::load(crate::compiled::compile_table(source)?.into())
+            .ok_or_else(|| CatalogError::Parse("invalid table".into()))?;
+        Self::new(table, context)
     }
 
-    pub fn bundled() -> Result<Arc<Self>, CatalogError> {
-        if let Some(catalog) = BUNDLED.get() {
-            return catalog.clone();
-        }
-        salp_bedrock_data::BedrockDataHandle::current()
-            .map_err(salp_bedrock_catalog::BedrockSchemaError::from)?;
-        BUNDLED
-            .get_or_init(|| Self::load_bundled(&RequiresContext::modern_default()).map(Arc::new))
-            .clone()
+    /// The catalog without a project's context.
+    pub fn bundled() -> Result<Self, CatalogError> {
+        Self::for_context(&RequiresContext::modern_default())
     }
 
-    pub fn for_target_version(target_version: Option<&str>) -> Result<Arc<Self>, CatalogError> {
-        let Some(target_version) = target_version else {
-            return Self::bundled();
-        };
+    #[cfg(test)]
+    pub(crate) fn for_target_version(target_version: Option<&str>) -> Result<Self, CatalogError> {
         let mut context = RequiresContext::modern_default();
-        context.target_version = Some(target_version.to_owned());
+        if let Some(target_version) = target_version {
+            context.target_version = Some(target_version.to_owned());
+        }
         Self::for_context(&context)
     }
 
-    /// Build the catalog visible for `context`.
-    ///
-    /// The modern default is the bundled catalog, so callers share that `Arc`
-    /// instead of filtering the parsed document again. Any other context still
-    /// rebuilds from the cached document; this does not add a second cache.
-    pub fn for_context(context: &RequiresContext) -> Result<Arc<Self>, CatalogError> {
-        if context == &RequiresContext::modern_default() {
-            return Self::bundled();
-        }
-        Ok(Arc::new(Self::from_value(bundled_document()?, context)?))
-    }
-
-    fn load_bundled(context: &RequiresContext) -> Result<Self, CatalogError> {
-        Self::from_value(bundled_document()?, context)
-    }
-
-    fn from_value(value: JsonNode<'_>, context: &RequiresContext) -> Result<Self, CatalogError> {
-        let custom_types = parse_custom_types(value, context);
-        let mut catalog = Self {
-            type_completions: parse_type_completions(value.get("$completion")),
-            selector_completions: parse_completion_specs(
-                value
-                    .get("$completion")
-                    .and_then(|completion| completion.get("selectorBases")),
-            ),
-            ..Default::default()
-        };
-        let Some(entries) = value.get("vanilla").and_then(JsonNode::as_array) else {
-            return Ok(catalog);
-        };
-
-        for entry in entries {
-            if !evaluate_requires(entry.get("requires"), context).ok {
-                continue;
-            }
-            catalog.selector_arguments.extend(parse_selector_arguments(
-                entry.get("selectorArguments"),
-                context,
-            ));
-            for command in parse_commands(entry.get("commands"), &custom_types, context) {
-                catalog.command_names.insert(command.command_name.clone());
-                catalog.commands.push(command);
-            }
-            if let Some(groups) = entry.get("subcommands").and_then(JsonNode::as_array) {
-                for group in groups {
-                    if !evaluate_requires(group.get("requires"), context).ok {
-                        continue;
-                    }
-                    let Some(name) = group
-                        .get("commandName")
-                        .and_then(JsonNode::as_str)
-                        .map(str::to_owned)
-                    else {
-                        continue;
-                    };
-                    let commands = parse_commands(group.get("commands"), &custom_types, context);
-                    catalog
-                        .subcommands
-                        .entry(name)
-                        .or_default()
-                        .extend(commands);
-                }
-            }
-        }
-        filter_subcommand_overloads(&mut catalog.commands, &catalog.subcommands);
-        catalog.index_commands();
-        catalog.index_references();
-        Ok(catalog)
+    /// The bundle's catalog as `context` sees it. The table's bytes are shared
+    /// with every other context.
+    pub fn for_context(context: &RequiresContext) -> Result<Self, CatalogError> {
+        let data =
+            salp_bedrock_data::BedrockDataHandle::current().map_err(BedrockSchemaError::from)?;
+        Self::from_data(&data, context)
     }
 
     /// Distinct `schemaReference` and `keyReference` strings in this catalog.
-    pub fn schema_references(&self) -> &[String] {
-        &self.schema_references
+    pub fn schema_references(&self) -> impl ExactSizeIterator<Item = &str> {
+        (0..self.table.rows(Column::References))
+            .map(|at| self.table.string(self.table.get(Column::References, at, 0)))
     }
 
     /// Distinct non-empty `salpReference` query groups in this catalog.
-    pub fn reference_queries(&self) -> &[Vec<salp_bedrock_catalog::IndexQuery>] {
-        &self.reference_queries
+    pub fn reference_queries(&self) -> &[Vec<IndexQuery>] {
+        &self.queries
     }
 
-    /// Every command definition, in catalog order.
-    pub fn commands(&self) -> &[Command] {
-        &self.commands
-    }
-
-    /// Add a definition after the catalog's own, and its name.
-    pub fn push_command(&mut self, mut command: Command) {
-        self.index_command_references(&mut command);
-        self.command_names.insert(command.command_name.clone());
-        self.by_name
-            .entry(command.command_name.as_str().into())
-            .or_default()
-            .push(self.commands.len() as u32);
-        self.commands.push(command);
-    }
-
-    fn intern_schema_reference(&mut self, reference: &str) -> Option<u16> {
-        if let Some(pos) = self.schema_references.iter().position(|r| r == reference) {
-            return u16::try_from(pos).ok();
-        }
-        let id = u16::try_from(self.schema_references.len()).ok()?;
-        self.schema_references.push(reference.to_owned());
-        Some(id)
-    }
-
-    fn intern_reference_queries(
-        &mut self,
-        queries: &[salp_bedrock_catalog::IndexQuery],
-    ) -> Option<u16> {
-        if queries.is_empty() {
-            return None;
-        }
-        if let Some(pos) = self
-            .reference_queries
-            .iter()
-            .position(|existing| existing.as_slice() == queries)
-        {
-            return u16::try_from(pos).ok();
-        }
-        let id = u16::try_from(self.reference_queries.len()).ok()?;
-        self.reference_queries.push(queries.to_vec());
-        Some(id)
-    }
-
-    fn index_additional_references(&mut self, additional: &mut AdditionalData) {
-        additional.schema_reference_id = additional
-            .schema_reference
-            .as_deref()
-            .and_then(|reference| self.intern_schema_reference(reference));
-        additional.key_reference_id = additional
-            .key_reference
-            .as_deref()
-            .and_then(|reference| self.intern_schema_reference(reference));
-        additional.references_id = self.intern_reference_queries(&additional.references);
-        for field in &mut additional.fields {
-            self.index_additional_references(&mut field.additional);
-        }
-    }
-
-    fn index_command_references(&mut self, command: &mut Command) {
-        for argument in &mut command.arguments {
-            self.index_additional_references(&mut argument.additional);
-        }
-    }
-
-    fn index_references(&mut self) {
-        self.schema_references.clear();
-        self.reference_queries.clear();
-        let mut commands = std::mem::take(&mut self.commands);
-        for command in &mut commands {
-            self.index_command_references(command);
-        }
-        self.commands = commands;
-        let mut selectors = std::mem::take(&mut self.selector_arguments);
-        for selector in &mut selectors {
-            self.index_additional_references(&mut selector.additional);
-        }
-        self.selector_arguments = selectors;
-        let mut subcommands = std::mem::take(&mut self.subcommands);
-        for group in subcommands.values_mut() {
-            for command in group {
-                self.index_command_references(command);
-            }
-        }
-        self.subcommands = subcommands;
-    }
-
-    fn index_commands(&mut self) {
-        self.by_name.clear();
-        self.by_name.reserve(self.command_names.len());
-        for (index, definition) in self.commands.iter().enumerate() {
-            self.by_name
-                .entry(definition.command_name.as_str().into())
-                .or_default()
-                .push(index as u32);
-        }
+    /// Every command definition by name, overloads in catalog order.
+    pub fn commands(&self) -> impl Iterator<Item = Command<'_>> {
+        self.visible(0..self.subcommands)
     }
 
     /// Every definition named `name`, in catalog order.
-    pub(crate) fn named<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Command> + 'a {
-        self.by_name
-            .get(name)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .map(|&at| &self.commands[at as usize])
+    #[inline]
+    pub(crate) fn named(&self, name: &str) -> impl Iterator<Item = Command<'_>> + use<'_> {
+        self.run(self.table.name(name), 1)
     }
 
     /// Nested commands can introduce JSON even when the outer definition
-    /// has no JSON slot of its own. Check every overload, including extensions.
+    /// has no JSON slot of its own. Check every overload.
     pub(crate) fn may_embed_json(&self, name: &str) -> bool {
         self.named(salp_language_analysis::command_name(name))
             .any(|command| {
-                command.arguments.iter().any(|arg| {
+                command.arguments().iter().any(|argument| {
                     matches!(
-                        arg.argument_type,
+                        argument.argument_type(),
                         ArgumentType::JsonData | ArgumentType::Command | ArgumentType::Subcommand
                     )
                 })
             })
     }
 
-    pub fn command_definitions(&self, name: &str) -> Vec<&Command> {
+    pub fn command_definitions(&self, name: &str) -> Vec<Command<'_>> {
         self.named(name).collect()
     }
 
-    /// Overload filtering only needs the first argument. Keep lookup borrowed
-    /// so grammar alternatives do not allocate a temporary definition vector.
-    pub(crate) fn definitions_for_first<'a, 'n>(
-        &'a self,
-        command_name: &'n str,
+    /// Overload filtering only needs the first argument.
+    pub(crate) fn definitions_for_first(
+        &self,
+        command_name: &str,
         first: Option<&str>,
-    ) -> impl Iterator<Item = &'a Command> + 'n
-    where
-        'a: 'n,
-    {
-        let modern = first.filter(|word| !word.is_empty()).is_some_and(|word| {
-            self.subcommands_for(command_name)
-                .iter()
-                .any(|sub| sub.command_name == word)
+    ) -> impl Iterator<Item = Command<'_>> + use<'_> {
+        let command = self.table.name(command_name);
+        let modern = first.is_some_and(|word| {
+            let mut subcommands = self.subcommands_of_name(command, self.table.name(word));
+            subcommands.next().is_some()
         });
-        self.named(command_name)
-            .filter(move |definition| !modern || starts_with_subcommand(definition))
+        self.run(command, 1)
+            .filter(move |definition| !modern || definition.starts_with_subcommand())
     }
 
-    pub fn subcommands_for(&self, base: &str) -> &[Command] {
-        self.subcommands.get(base).map(Vec::as_slice).unwrap_or(&[])
+    /// The subcommands of `base` by name, overloads in catalog order.
+    pub fn subcommands_for(&self, base: &str) -> impl Iterator<Item = Command<'_>> + use<'_> {
+        let base = self.table.name(base);
+        self.visible(self.subcommands..self.table.columns().commands.len())
+            .filter(move |command| field(command.row, 5) == base)
     }
 
+    /// The subcommands of `command` called `name`, in catalog order.
+    #[inline]
+    pub(crate) fn subcommands_named(
+        &self,
+        command: Command<'_>,
+        name: &str,
+    ) -> impl Iterator<Item = Command<'_>> + use<'_> {
+        self.subcommands_of_name(field(command.row, 0), self.table.name(name))
+    }
+
+    pub(crate) fn has_command(&self, name: &str) -> bool {
+        self.named(name).next().is_some()
+    }
+
+    /// Every distinct command name, in order.
     pub fn all_command_names(&self) -> impl Iterator<Item = &str> {
-        self.command_names.iter().map(String::as_str)
+        let names = self.table.columns().names.iter().enumerate();
+        names
+            .filter(|&(name, _)| self.run(name as u16, 1).next().is_some())
+            .map(|(_, row)| self.table.string(field(row, 0)))
     }
 
-    pub fn completion_for_type(&self, argument_type: &ArgumentType) -> Option<&CompletionSpec> {
-        if let ArgumentType::Custom(name) = argument_type {
-            let normalized = name.trim_start_matches('$');
-            return self
-                .type_completions
-                .get(normalized)
-                .or_else(|| self.type_completions.get(name.as_ref()));
-        }
-        let key = match argument_type {
-            ArgumentType::Command => "command",
-            ArgumentType::String => "string",
-            ArgumentType::Number => "number",
-            ArgumentType::Boolean => "boolean",
-            ArgumentType::Selector => "selector",
-            ArgumentType::Molang => "molang",
-            ArgumentType::BlockState => "blockState",
-            ArgumentType::JsonData => "jsonData",
-            ArgumentType::ScoreData => "scoreData",
-            ArgumentType::Coordinate => "coordinate",
-            ArgumentType::Subcommand => "subcommand",
-            ArgumentType::IntegerRange => "integerRange",
-            ArgumentType::Custom(_) => unreachable!("custom completion handled above"),
+    /// The arguments a selector accepts in its brackets.
+    pub(crate) fn selector_arguments(&self) -> Fields<'_> {
+        let table = &self.table;
+        let run = |field| match table.rows(Column::Selectors) {
+            0 => 0,
+            _ => table.get(Column::Selectors, 0, field),
         };
-        self.type_completions.get(key)
+        Fields(self.arguments(run(0), run(1)))
     }
-}
 
-fn starts_with_subcommand(command: &Command) -> bool {
-    command
-        .arguments
-        .first()
-        .is_some_and(|arg| matches!(arg.argument_type, ArgumentType::Subcommand))
-}
-
-/// Drop legacy overloads for commands that also expose a subcommand-chain form.
-///
-/// When the catalog includes subcommands for a base command and at least one
-/// overload starts with a `subcommand` argument, remove sibling overloads that
-/// begin with a different leading argument type (e.g. legacy selector-first
-/// `execute` vs modern subcommand-first `execute`).
-fn filter_subcommand_overloads(
-    commands: &mut Vec<Command>,
-    subcommands: &BTreeMap<String, Vec<Command>>,
-) {
-    for base in subcommands.keys() {
-        let has_subcommand_chain = commands
-            .iter()
-            .any(|command| command.command_name == *base && starts_with_subcommand(command));
-        if !has_subcommand_chain {
-            continue;
-        }
-        commands.retain(|command| {
-            if command.command_name != *base {
-                return true;
-            }
-            starts_with_subcommand(command)
-        });
+    /// The selectors themselves, such as `@a`.
+    pub fn selector_completions(&self) -> impl Iterator<Item = CompletionSpec<'_>> {
+        let table = &self.table;
+        (0..table.rows(Column::Bases)).map(|at| self.completion(table.get(Column::Bases, at, 0)))
     }
-}
 
-fn parse_custom_types(
-    value: JsonNode<'_>,
-    context: &RequiresContext,
-) -> BTreeMap<String, Vec<CommandArgument>> {
-    let mut out = BTreeMap::new();
-    let Some(map) = value.get("$customTypes").and_then(JsonNode::as_object) else {
-        return out;
-    };
-    for (name, args) in map {
-        out.insert(
-            name.to_owned(),
-            args.as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| parse_argument(item, context))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
-        );
-    }
-    out
-}
-
-fn parse_type_completions(value: Option<JsonNode<'_>>) -> BTreeMap<String, CompletionSpec> {
-    value
-        .and_then(|value| value.get("types"))
-        .and_then(JsonNode::as_object)
-        .map(|types| {
-            types
-                .iter()
-                .filter_map(|(name, value)| {
-                    parse_completion_spec(value).map(|spec| (name.to_owned(), spec))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn parse_completion_specs(value: Option<JsonNode<'_>>) -> Vec<CompletionSpec> {
-    value
-        .and_then(JsonNode::as_array)
-        .map(|items| items.iter().filter_map(parse_completion_spec).collect())
-        .unwrap_or_default()
-}
-
-fn parse_completion_spec(value: JsonNode<'_>) -> Option<CompletionSpec> {
-    let values: Vec<String> = value
-        .get("values")
-        .and_then(JsonNode::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(JsonNode::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let label = value
-        .get("label")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    let detail = value
-        .get("detail")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    let kind = value
-        .get("kind")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    let insert_text = value
-        .get("insertText")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    let insert_text_format = value
-        .get("insertTextFormat")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    let sort_text = value
-        .get("sortText")
-        .and_then(JsonNode::as_str)
-        .map(str::to_owned);
-    if values.is_empty()
-        && label.is_none()
-        && detail.is_none()
-        && kind.is_none()
-        && insert_text.is_none()
-        && insert_text_format.is_none()
-        && sort_text.is_none()
-    {
-        return None;
-    }
-    Some(CompletionSpec {
-        values,
-        label,
-        detail,
-        kind,
-        insert_text,
-        insert_text_format,
-        sort_text,
-    })
-}
-
-fn parse_commands(
-    value: Option<JsonNode<'_>>,
-    custom_types: &BTreeMap<String, Vec<CommandArgument>>,
-    context: &RequiresContext,
-) -> Vec<Command> {
-    let Some(items) = value.and_then(JsonNode::as_array) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter(|item| evaluate_requires(item.get("requires"), context).ok)
-        .filter_map(|item| {
-            let command_name = item.get("commandName")?.as_str()?.to_owned();
-            let description = item
-                .get("description")
-                .and_then(JsonNode::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let arguments = expand_arguments(item.get("arguments"), custom_types, context);
-            Some(Command {
-                command_name,
-                description,
-                arguments,
-            })
-        })
-        .collect()
-}
-
-fn expand_arguments(
-    value: Option<JsonNode<'_>>,
-    custom_types: &BTreeMap<String, Vec<CommandArgument>>,
-    context: &RequiresContext,
-) -> Vec<CommandArgument> {
-    let Some(items) = value.and_then(JsonNode::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for item in items {
-        let Some(argument) = parse_argument(item, context) else {
-            continue;
+    pub fn completion_for_type(
+        &self,
+        argument_type: ArgumentType<'_>,
+    ) -> Option<CompletionSpec<'_>> {
+        let table = &self.table;
+        let columns = table.columns();
+        let find = |name: &str| {
+            let row = (0..table.rows(Column::Types))
+                .find(|&row| columns.is(table.get(Column::Types, row, 0), name))?;
+            Some(self.completion(table.get(Column::Types, row, 1)))
         };
-        if let ArgumentType::Custom(name) = &argument.argument_type {
-            if let Some(replacement) = custom_types.get(name.trim_start_matches('$')) {
-                for template in replacement {
-                    let mut cloned = template.clone();
-                    if argument.argument_name.is_empty() {
-                        cloned.argument_name = argument.argument_name.clone();
-                    }
-                    if argument.description.is_empty() {
-                        cloned.description = argument.description.clone();
-                    }
-                    cloned.is_optional = argument.is_optional;
-                    cloned.allow_multiple = argument.allow_multiple;
-                    if argument.additional.values.is_empty() {
-                        cloned.additional = argument.additional.clone();
-                    }
-                    out.push(cloned);
-                }
-                continue;
-            }
-        }
-        out.push(argument);
-    }
-    out
-}
-
-fn parse_selector_arguments(
-    value: Option<JsonNode<'_>>,
-    context: &RequiresContext,
-) -> Vec<SelectorArgument> {
-    let Some(items) = value.and_then(JsonNode::as_array) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter(|item| evaluate_requires(item.get("requires"), context).ok)
-        .filter_map(|item| {
-            let argument_name = item.get("argumentName")?.as_str()?.to_owned();
-            let description = item
-                .get("description")
-                .and_then(JsonNode::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let raw_type = item.get("type")?.as_str()?;
-            let argument_type = ArgumentType::from_str(raw_type)?;
-            Some(SelectorArgument {
-                is_optional: false,
-                allow_multiple: false,
-                argument_name,
-                description,
-                argument_type,
-                additional: parse_additional(item.get("additionalData"), context),
-            })
-        })
-        .collect()
-}
-
-fn parse_argument(value: JsonNode<'_>, context: &RequiresContext) -> Option<CommandArgument> {
-    let raw_type = value.get("type")?.as_str()?;
-    let argument_type = ArgumentType::from_str(raw_type)?;
-    Some(CommandArgument {
-        argument_name: value
-            .get("argumentName")
-            .and_then(JsonNode::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        description: value
-            .get("description")
-            .and_then(JsonNode::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        argument_type,
-        is_optional: value
-            .get("isOptional")
-            .and_then(JsonNode::as_bool)
-            .unwrap_or(false),
-        allow_multiple: value
-            .get("allowMultiple")
-            .and_then(JsonNode::as_bool)
-            .unwrap_or(false),
-        additional: parse_additional(value.get("additionalData"), context),
-    })
-}
-
-/// A single query or an array of them. Malformed declarations are skipped
-/// like other malformed optional metadata in this catalog.
-fn parse_references(value: Option<JsonNode<'_>>) -> Vec<salp_bedrock_catalog::IndexQuery> {
-    let Some(value) = value else {
-        return Vec::new();
-    };
-    let items: Vec<JsonNode<'_>> = match value.as_array() {
-        Some(items) => items.iter().collect(),
-        None => vec![value],
-    };
-    items
-        .into_iter()
-        .filter_map(|item| salp_json::from_node::<salp_bedrock_catalog::IndexQuery>(item).ok())
-        .filter(|query| {
-            query.provider.is_none()
-                && query.path.is_none()
-                && !query.kind.is_empty()
-                && !query.key.is_empty()
-        })
-        .collect()
-}
-
-fn parse_additional(value: Option<JsonNode<'_>>, context: &RequiresContext) -> AdditionalData {
-    let Some(value) = value else {
-        return AdditionalData::default();
-    };
-    AdditionalData {
-        references: parse_references(value.get("salpReference")),
-        references_id: None,
-        values: value
-            .get("values")
-            .and_then(JsonNode::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(JsonNode::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        schema_reference: value
-            .get("schemaReference")
-            .and_then(JsonNode::as_str)
-            .map(str::to_owned),
-        schema_reference_id: None,
-        multiple_instances_allowed: value
-            .get("multipleInstancesAllowed")
-            .and_then(JsonNode::as_str)
-            .map(str::to_owned),
-        supports_negation: value
-            .get("supportsNegation")
-            .and_then(JsonNode::as_bool)
-            .unwrap_or(false),
-        supports_relative: value
-            .get("supportsRelative")
-            .and_then(JsonNode::as_bool)
-            .unwrap_or(false),
-        completion: value.get("completion").and_then(parse_completion_spec),
-        fields: parse_selector_arguments(value.get("fields"), context),
-        key_reference: value
-            .get("keyReference")
-            .and_then(JsonNode::as_str)
-            .map(str::to_owned),
-        key_reference_id: None,
-        value_type: value
-            .get("valueType")
-            .and_then(JsonNode::as_str)
-            .and_then(ArgumentType::from_str),
-        allow_array: value
-            .get("allowArray")
-            .and_then(JsonNode::as_bool)
-            .unwrap_or(false),
+        let name = argument_type.name();
+        find(name.trim_start_matches('$')).or_else(|| find(name))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_project_config::RequiresContext;
+    use std::collections::BTreeMap;
 
     #[test]
     fn bundled_catalog_loads() {
         let catalog = CommandCatalog::bundled().expect("catalog");
-        assert!(catalog.commands.len() > 100);
-        assert!(catalog.command_names.contains("say"));
-        assert!(catalog.command_names.contains("execute"));
+        assert!(catalog.commands().count() > 100);
+        assert!(catalog.has_command("say"));
+        assert!(catalog.has_command("execute"));
     }
 
     #[test]
-    fn named_lookup_matches_a_catalog_scan_in_order() {
-        let catalog = CommandCatalog::bundled().expect("catalog");
-        let scan = |catalog: &CommandCatalog, name: &str| {
-            catalog
-                .commands()
-                .iter()
-                .filter(|command| command.command_name == name)
-                .map(|command| command as *const Command)
-                .collect::<Vec<_>>()
-        };
-        let lookup = |catalog: &CommandCatalog, name: &str| {
-            catalog
-                .command_definitions(name)
-                .into_iter()
-                .map(|command| command as *const Command)
-                .collect::<Vec<_>>()
-        };
-        for name in catalog
-            .command_names
-            .iter()
-            .map(String::as_str)
-            .chain(["", "zz", "a"])
-        {
-            assert_eq!(lookup(&catalog, name), scan(&catalog, name), "{name}");
-        }
-
-        // Pushed definitions follow the catalog's own, and new names are
-        // found too.
-        let mut extended = catalog.as_ref().clone();
-        let mut extra = extended.command_definitions("say")[0].clone();
-        extra.description = "pushed".into();
-        extended.push_command(extra.clone());
-        extra.command_name = "aaa_new".into();
-        extended.push_command(extra.clone());
-        extra.command_name = "zzz_new".into();
-        extended.push_command(extra);
-        for name in ["say", "aaa_new", "zzz_new", "execute"] {
-            assert_eq!(lookup(&extended, name), scan(&extended, name), "{name}");
-        }
-        assert_eq!(
-            extended
-                .command_definitions("say")
-                .last()
-                .unwrap()
-                .description,
-            "pushed"
-        );
-        assert!(extended.command_names.contains("aaa_new"));
-    }
-
-    #[test]
-    fn modern_default_context_reuses_the_bundled_catalog() {
-        let bundled = CommandCatalog::bundled().expect("catalog");
-        let modern =
-            CommandCatalog::for_context(&RequiresContext::modern_default()).expect("catalog");
-        assert!(Arc::ptr_eq(&bundled, &modern));
-        let legacy = CommandCatalog::for_context(&RequiresContext::with_target_version("1.19.0"))
-            .expect("catalog");
-        assert!(!Arc::ptr_eq(&bundled, &legacy));
-        let legacy_again =
-            CommandCatalog::for_context(&RequiresContext::with_target_version("1.19.0"))
-                .expect("catalog");
-        assert!(!Arc::ptr_eq(&legacy, &legacy_again));
-    }
-
-    #[test]
-    fn selector_candidate_lookup_matches_owned_values() {
-        let catalog = CommandCatalog::bundled().expect("catalog");
-        for completion in &catalog.selector_completions {
-            let owned = completion.candidate_values();
-            for value in &owned {
-                assert!(completion.contains_candidate(value), "{value}");
-            }
-            assert!(!completion.contains_candidate("not-a-selector-base"));
-        }
-        assert!(catalog
-            .selector_completions
-            .iter()
-            .any(|completion| completion.contains_candidate("@s")));
-    }
-
-    #[test]
-    fn bundled_document_is_shared_without_sharing_context_filters() {
-        let document = bundled_document().expect("command document");
-        let legacy = CommandCatalog::for_target_version(Some("1.21.130")).unwrap();
-        let stable = CommandCatalog::for_target_version(Some("1.26.50")).unwrap();
-        let bds = CommandCatalog::for_context(&RequiresContext {
-            target_version: Some("1.26.50".into()),
-            bds_project: Some(true),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(document, bundled_document().unwrap(), "one shared document");
-        assert!(!stable.command_definitions("packstack").is_empty());
-        assert!(!bds.command_definitions("serveridentity").is_empty());
-        // Creating another context cannot change an earlier filtered view.
-        assert!(legacy.command_definitions("packstack").is_empty());
-        assert!(stable.command_definitions("serveridentity").is_empty());
-    }
-
-    #[test]
-    fn replacement_documents_do_not_enter_the_bundled_cache() {
+    fn replacement_catalogs_stay_apart_from_the_bundled_one() {
         let replacement = r#"{"vanilla":[{"commands":[{"commandName":"custom_startup_command","description":"test","arguments":[]}]}]}"#;
         let context = RequiresContext::modern_default();
         let custom = CommandCatalog::from_jsonc(replacement, &context).unwrap();
-        assert!(custom.command_names.contains("custom_startup_command"));
+        assert!(custom.has_command("custom_startup_command"));
         assert!(!CommandCatalog::for_context(&context)
             .unwrap()
-            .command_names
-            .contains("custom_startup_command"));
+            .has_command("custom_startup_command"));
         assert!(CommandCatalog::from_jsonc("invalid", &context).is_err());
         assert!(CommandCatalog::from_jsonc(replacement, &context)
             .unwrap()
-            .command_names
-            .contains("custom_startup_command"));
+            .has_command("custom_startup_command"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -963,12 +811,8 @@ mod tests {
             salp_bedrock_data::initialize_bedrock_data(data).unwrap();
             assert!(CommandCatalog::for_context(&context)
                 .unwrap()
-                .command_names
-                .contains("say"));
-            assert!(CommandCatalog::bundled()
-                .unwrap()
-                .command_names
-                .contains("say"));
+                .has_command("say"));
+            assert!(CommandCatalog::bundled().unwrap().has_command("say"));
             return;
         }
         // A subprocess starts with empty process-wide data/catalog caches.
@@ -999,12 +843,12 @@ mod tests {
         let argument = catalog
             .command_definitions("tellraw")
             .into_iter()
-            .find_map(|command| command.arguments.get(1))
+            .find_map(|command| command.arguments().get(1))
             .expect("tellraw raw JSON argument");
-        assert!(matches!(argument.argument_type, ArgumentType::JsonData));
+        assert!(matches!(argument.argument_type(), ArgumentType::JsonData));
         assert_eq!(
-            argument.additional.schema_reference.as_deref(),
-            Some("/data/packages/minecraftBedrock/schema/general/tellraw.json")
+            argument.schema_reference(),
+            Some("/data/bedrock/schema/general/tellraw.json")
         );
     }
 
@@ -1014,12 +858,12 @@ mod tests {
         let tp = catalog
             .command_definitions("tp")
             .into_iter()
-            .find(|command| command.arguments.len() >= 3)
+            .find(|command| command.arguments().len() >= 3)
             .expect("tp command");
         let coords = tp
-            .arguments
+            .arguments()
             .iter()
-            .filter(|arg| matches!(arg.argument_type, ArgumentType::Coordinate))
+            .filter(|arg| matches!(arg.argument_type(), ArgumentType::Coordinate))
             .count();
         assert!(coords >= 3, "expected expanded coordinates, got {coords}");
     }
@@ -1037,12 +881,12 @@ mod tests {
         let modern_execute = modern
             .command_definitions("execute")
             .iter()
-            .filter(|command| starts_with_subcommand(command))
+            .filter(|command| command.starts_with_subcommand())
             .count();
         let legacy_execute = legacy
             .command_definitions("execute")
             .iter()
-            .filter(|command| !starts_with_subcommand(command))
+            .filter(|command| !command.starts_with_subcommand())
             .count();
 
         assert!(
@@ -1057,10 +901,12 @@ mod tests {
     fn a_missing_target_version_knows_the_commands_of_the_latest_stable() {
         let pauses = |catalog: &CommandCatalog| {
             catalog.command_definitions("time").iter().any(|command| {
-                command.arguments[0]
-                    .additional
-                    .values
-                    .contains(&"pause".into())
+                command
+                    .arguments()
+                    .get(0)
+                    .unwrap()
+                    .values()
+                    .contains("pause")
             })
         };
         assert!(pauses(&CommandCatalog::for_target_version(None).unwrap()));
@@ -1081,17 +927,16 @@ mod tests {
         assert!(poi
             .command_definitions("locate")
             .iter()
-            .any(|command| command.arguments[0]
-                .additional
-                .values
-                .contains(&"poi".into())));
+            .any(|command| command.arguments().get(0).unwrap().values().contains("poi")));
         assert!(!stable
             .command_definitions("time")
             .iter()
-            .any(|command| command.arguments[0]
-                .additional
-                .values
-                .contains(&"pause".into())));
+            .any(|command| command
+                .arguments()
+                .get(0)
+                .unwrap()
+                .values()
+                .contains("pause")));
         let preview = CommandCatalog::for_target_version(Some("1.26.60")).unwrap();
         let next = CommandCatalog::for_target_version(Some("1.26.70")).unwrap();
         for (command, argument) in [("locate", "poi"), ("gamerule", "invisiblearmor")] {
@@ -1099,33 +944,112 @@ mod tests {
                 .command_definitions(command)
                 .iter()
                 .any(|definition| {
-                    definition.arguments[0]
-                        .additional
-                        .values
-                        .iter()
-                        .any(|value| value == argument)
+                    definition
+                        .arguments()
+                        .get(0)
+                        .unwrap()
+                        .values()
+                        .contains(argument)
                 }));
             assert!(next.command_definitions(command).iter().any(|definition| {
-                definition.arguments[0]
-                    .additional
-                    .values
-                    .iter()
-                    .any(|value| value == argument)
+                definition
+                    .arguments()
+                    .get(0)
+                    .unwrap()
+                    .values()
+                    .contains(argument)
             }));
         }
         assert!(preview
             .command_definitions("time")
             .iter()
-            .any(|command| command.arguments[0]
-                .additional
-                .values
-                .contains(&"pause".into())));
+            .any(|command| command
+                .arguments()
+                .get(0)
+                .unwrap()
+                .values()
+                .contains("pause")));
         assert!(preview
             .command_definitions("time")
             .iter()
-            .any(|command| command.arguments[0]
-                .additional
-                .values
-                .contains(&"of".into())));
+            .any(|command| command.arguments().get(0).unwrap().values().contains("of")));
+    }
+
+    #[test]
+    fn contexts_filter_one_table() {
+        let stable = CommandCatalog::for_target_version(Some("1.26.50")).unwrap();
+        let legacy = CommandCatalog::for_target_version(Some("1.21.130")).unwrap();
+        let bds = CommandCatalog::for_context(&RequiresContext {
+            target_version: Some("1.26.50".into()),
+            bds_project: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(stable.table.shares_bytes_with(&bds.table));
+        assert!(stable.has_command("packstack") && !legacy.has_command("packstack"));
+        assert!(bds.has_command("serveridentity") && !stable.has_command("serveridentity"));
+    }
+
+    #[test]
+    fn lookups_match_a_scan_in_order() {
+        let context = RequiresContext::modern_default();
+        let overloads = r#"{"vanilla":[{"commands":[{"commandName":"b","description":"1"},{"commandName":"a"},{"commandName":"b","description":"2"}]}]}"#;
+        let overloads = CommandCatalog::from_jsonc(overloads, &context).unwrap();
+        let described: Vec<_> = overloads.named("b").map(Command::description).collect();
+        assert_eq!(described, ["1", "2"]);
+        for catalog in [CommandCatalog::bundled().unwrap(), overloads] {
+            let names: Vec<&str> = catalog.all_command_names().chain(["", "zz", "a"]).collect();
+            for name in names {
+                let scan: Vec<_> = catalog
+                    .commands()
+                    .filter(|command| command.name() == name)
+                    .collect();
+                assert_eq!(catalog.command_definitions(name), scan, "{name}");
+                assert_eq!(catalog.has_command(name), !scan.is_empty(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn reference_ids_index_the_catalogs_lists() {
+        let argument = |name: &str, kind: &str| {
+            format!(
+                r#"{{"commandName":"{name}","arguments":[{{"type":"string","additionalData":{{
+                    "schemaReference":"{name}.json","salpReference":{{"kind":"{kind}","key":"identifier"}}}}}}]}}"#
+            )
+        };
+        let source = format!(
+            r#"{{"vanilla":[{{"commands":[{},{},{}]}}]}}"#,
+            argument("two", "block"),
+            argument("one", "item"),
+            argument("one", "item"),
+        );
+        let catalog =
+            CommandCatalog::from_jsonc(&source, &RequiresContext::modern_default()).unwrap();
+        let references: Vec<_> = catalog.schema_references().collect();
+        assert_eq!(references, ["two.json", "one.json"]);
+        assert_eq!(catalog.reference_queries().len(), 2);
+        for command in catalog.commands() {
+            let argument = command.arguments().get(0).unwrap();
+            let (id, reference) = argument.schema_reference_id().unwrap();
+            assert_eq!(references[usize::from(id)], reference);
+            assert_eq!(reference, format!("{}.json", command.name()));
+            let id = usize::from(argument.references_id().unwrap());
+            assert_eq!(catalog.reference_queries()[id], argument.references());
+        }
+    }
+
+    #[test]
+    fn selector_bases_know_their_candidates() {
+        let catalog = CommandCatalog::bundled().expect("catalog");
+        for completion in catalog.selector_completions() {
+            for value in completion.candidate_values() {
+                assert!(completion.contains_candidate(value), "{value}");
+            }
+            assert!(!completion.contains_candidate("not-a-selector-base"));
+        }
+        assert!(catalog
+            .selector_completions()
+            .any(|completion| completion.contains_candidate("@s")));
     }
 }

@@ -5,10 +5,10 @@ import type {
   MachineTarget,
   MinecraftEdition,
   MinecraftInstall
-} from '@salpland/protocol'
-import { hostErrorFromUnknown, isCancellation } from '@salpland/ide-runtime/protocol'
-import { SerialQueue } from '@salpland/task-queue'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+} from '@salplabs/protocol'
+import { hostErrorFromUnknown, isCancellation } from '@salplabs/ide-runtime/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { NotificationSink } from '~/utils/notifications'
 
 /** This computer's setting for one edition. */
@@ -38,6 +38,13 @@ export function minecraftInstall(
     installs?.find(install => install.edition === edition && install.launcher === 'environment') ??
     installs?.find(install => install.edition === edition)
   )
+}
+
+/** The folder of an install, after the launcher profile it belongs to. */
+export function installPlace(install: MinecraftInstall | undefined) {
+  if (!install) return 'Not found on this computer'
+  const { launcher, profile, comMojang } = install
+  return launcher === 'blockintosh' ? `Blockintosh profile “${profile}”: ${comMojang}` : comMojang
 }
 
 /** Where builds for `edition` go on this computer. */
@@ -125,7 +132,7 @@ export function useMinecraftSync(options: {
       )
       .map(each => EDITION_LABEL[each])
   )
-  const native = () => import('@salpland/ide-runtime/desktop')
+  const native = () => import('@salplabs/ide-runtime/desktop')
 
   let loading: Promise<MinecraftInstall[]> | null = null
   let checkedAt = 0

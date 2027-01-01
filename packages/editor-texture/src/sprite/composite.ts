@@ -1,5 +1,5 @@
 import type { PixelRect } from '../pixelRegion'
-import type { BlendMode } from './packedColor'
+import { blendPixel, type BlendMode } from './packedColor'
 import { celKey, type Layer, type Sprite } from './sprite'
 import { clipRect, TILE_PIXELS, TILE_SHIFT, TILE_SIZE, type Tile } from './tiledImage'
 
@@ -74,6 +74,32 @@ export function compositeLayers(
   const clip = clipRect(rect, sprite.width, sprite.height)
   if (!clip) {
     out.fill(0)
+    return out
+  }
+
+  // A dab or hover would otherwise blend 1024 pixels per touched tile and
+  // build a 256-entry opacity table per layer. Keep the single-layer rule
+  // for hidden RGB under zero alpha (important when exporting a TGA).
+  if (rect.width * rect.height <= 64) {
+    out.fill(0, 0, rect.width * rect.height)
+    let count = 0
+    for (const layer of layers) {
+      if (layer.opacity <= 0) continue
+      const image = sprite.cels.get(celKey(layer.id, frameId))?.image
+      if (!image) continue
+      count++
+      for (let y = clip.y; y < clip.y + clip.height; y++) {
+        let index = (y - rect.y) * rect.width + clip.x - rect.x
+        for (let x = clip.x; x < clip.x + clip.width; x++, index++) {
+          const pixel = image.get(x, y)
+          const dst = out[index]!
+          out[index] =
+            count === 1 && layer.opacity === 255
+              ? pixel
+              : blendPixel(dst >>> 24 ? dst : 0, pixel, layer.opacity, layer.blend)
+        }
+      }
+    }
     return out
   }
 

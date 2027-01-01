@@ -40,7 +40,7 @@ pub fn feature_catalog(
         features
             .entry((namespace.to_owned(), stem.to_owned()))
             .or_default()
-            .push((version, path.clone(), identifier.to_owned()));
+            .push((version, path.to_owned(), identifier.to_owned()));
     }
     let mut entries: Vec<FeatureCatalogEntry> = features
         .into_values()
@@ -120,7 +120,7 @@ fn folder(path: &str, pack_roots: &[&str]) -> String {
 }
 
 /// `zombie_villager_v2.entity.json` reads as `Zombie Villager`.
-pub fn readable_file_name(path: &str) -> String {
+pub(crate) fn readable_file_name(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     let name = file.split('.').next().unwrap_or(file);
     let (stem, _) = versioned(name);

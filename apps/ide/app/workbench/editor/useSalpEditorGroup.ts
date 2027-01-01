@@ -1,4 +1,4 @@
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import { whenSettled } from '~/runtime/settled'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
 import { externalImportGroups } from './localActionSources'
@@ -13,7 +13,7 @@ import {
   untrack
 } from '@solidjs/signals'
 import { useToast } from '~/composables/useToast'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/protocol'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { EditorAction, EditorActionGroup } from './editorActions'
 import type {
   EditorPaneActionBridge,
@@ -35,7 +35,8 @@ import {
 import { createHistoryController, type HistoryController } from './history'
 import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { EditorGroup } from './ideGroups'
-import type { SerializedTabGroup } from './tabGroups'
+import type { SerializedTabGroup, TabGroupSection } from './tabGroups'
+import { keepUnchanged } from '~/utils/publication'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { isEditableTab, type TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -49,12 +50,11 @@ import { salpDrag, type SalpDragPayload } from '../drag'
 import { salpDropHover } from './dnd'
 import { tabCommandTargets, type EditorTabCommand } from './tabCommands'
 
-/** Leading tab glyph for non-text editors; `primary` marks Salp's visual editors. */
-const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], { icon: string; primary?: boolean }>> =
-  {
-    audio: { icon: 'i-lucide-audio-lines' },
-    diff: { icon: 'i-lucide-git-compare' }
-  }
+/** Leading tab glyph for non-text editors without a feature presentation. */
+const EDITOR_TAB_KIND_ICONS: Partial<Record<IdeTab['kind'], string>> = {
+  audio: 'i-lucide-audio-lines',
+  diff: 'i-lucide-git-compare'
+}
 /** Kind tags for tabs whose title carries a `Kind · name` prefix without a feature presentation. */
 const EDITOR_TAB_KIND_TAGS: Partial<Record<IdeTab['kind'], string>> = { diff: 'Diff' }
 
@@ -233,7 +233,7 @@ export function useSalpEditorGroup(
   const actionStateRevision = createSignal(0)
   const groupActionContext = (): ActionContext => ({
     hasProject: true,
-    dirtyCount: props.tabs.filter(tab => 'dirty' in tab && tab.dirty).length,
+    dirtyCount: props.tabHost.resources.unsavedCount(),
     editorGroupId: props.group.id,
     editorFocused: true,
     actionRevision: actionStateRevision[0]()
@@ -316,7 +316,7 @@ export function useSalpEditorGroup(
           openedTabId: item.id,
           openedTabLabel: record.label,
           icon: icon.name,
-          color: icon.style?.color,
+          color: icon.color,
           added: true,
           current: item.id === props.group.activeTabId,
           dirty: props.tabHost.readDirty(item.id)
@@ -352,21 +352,26 @@ export function useSalpEditorGroup(
     }
     return [...retained, ...projectFiles]
   })
-  const tabSections = createMemo(() => {
+  const groupRecords = createMemo(() => featureNavigation.state?.().read().groups ?? [])
+  // Selecting a tab rarely changes which sections there are, and opening one adds or replaces one.
+  const tabSections = createMemo<TabGroupSection[]>(before => {
     const groups = featureNavigation.state?.()
-    groups?.read()
-    return (
-      groups?.renderSections(props.group.id) ??
-      props.group.tabIds
-        .flatMap(id => props.tabs.find(tab => tab.id === id) ?? [])
-        .map(tab => ({ key: tab.id, group: null, tabs: [tab], collapsed: false }))
-    )
+    const { group, tabs } = props
+    const records = groupRecords()
+    const sections = groups
+      ? groups.renderSections(group.id).map(section => ({
+          ...section,
+          group: records.find(record => record.id === section.group?.id) ?? section.group
+        }))
+      : group.tabIds
+          .flatMap(id => tabs.find(tab => tab.id === id) ?? [])
+          .map(tab => ({ id: tab.id, group: null, tabs: [tab], collapsed: false }))
+    return keepUnchanged(before, sections, 'tabs')
   })
   const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
   const groupsByTab = createMemo(() => {
     const byTab = new Map<string, SerializedTabGroup>()
-    for (const group of featureNavigation.state?.().read().groups ?? [])
-      for (const id of group.tabIds) byTab.set(id, group)
+    for (const group of groupRecords()) for (const id of group.tabIds) byTab.set(id, group)
     return byTab
   })
   const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
@@ -394,15 +399,18 @@ export function useSalpEditorGroup(
     return groupTabs().findIndex(item => item.id === tab.id)
   }
 
+  let scrollFrame = 0
+  /** Measures once in the next frame, so a tab change lays the page out only for that frame. */
   function scrollActiveTabIntoView() {
-    void whenSettled(() => {
+    scrollFrame ||= requestAnimationFrame(() => {
+      scrollFrame = 0
       const list = tablistEl[0]()
       const active = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       if (!list || !active) return
 
-      const tabStart =
-        active.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft
-      const tabEnd = tabStart + active.getBoundingClientRect().width
+      const bounds = active.getBoundingClientRect()
+      const tabStart = bounds.left - list.getBoundingClientRect().left + list.scrollLeft
+      const tabEnd = tabStart + bounds.width
       const viewStart = list.scrollLeft
       const viewEnd = viewStart + list.clientWidth
 
@@ -413,6 +421,7 @@ export function useSalpEditorGroup(
       }
     })
   }
+  onCleanup(() => cancelAnimationFrame(scrollFrame))
 
   const activeTab = createMemo(() => {
     const id = props.group.activeTabId
@@ -453,20 +462,17 @@ export function useSalpEditorGroup(
     return { icon: 'i-lucide-file' }
   }
 
-  /** Icon binding for a tab's leading glyph (file type or editor kind). */
-  function tabIcon(tab: IdeTab) {
-    if (tab.readonly || isReadonlyResourcePath(tab.path))
-      return { name: 'i-lucide-lock-keyhole', class: 'size-3.5' }
+  /** A tab's leading glyph (file type or editor kind). */
+  function tabIcon(tab: IdeTab): { name: string; color?: string } {
+    if (tab.readonly || isReadonlyResourcePath(tab.path)) return { name: 'i-lucide-lock-keyhole' }
     if (featureNavigation.available(tab)) {
-      const appearance = featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
-      return {
-        name: appearance.icon,
-        class: 'size-3.5',
-        style: appearance.color ? { color: appearance.color } : undefined
-      }
+      const { icon, color } =
+        featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
+      return { name: icon, color }
     }
-    const kind = tab.presentation ?? EDITOR_TAB_KIND_ICONS[tab.kind] ?? { icon: 'i-lucide-file' }
-    return { name: kind.icon, class: kind.primary ? 'size-3.5 text-primary' : 'size-3.5' }
+    return {
+      name: tab.presentation?.icon ?? EDITOR_TAB_KIND_ICONS[tab.kind] ?? 'i-lucide-file'
+    }
   }
 
   function tabLabel(tab: IdeTab) {
@@ -1029,7 +1035,7 @@ export function useSalpEditorGroup(
 
     return menuSectionsFromActions(groups, {
       hasProject: true,
-      dirtyCount: groupTabs().filter(candidate => tabDirty(candidate)).length,
+      dirtyCount: props.tabHost.resources.unsavedCount(),
       editorFocused: props.focused,
       editorGroupId: props.group.id,
       target: tab

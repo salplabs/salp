@@ -1,5 +1,5 @@
 import { createMemo, untrack } from '@solidjs/signals'
-import type { DisplayFilter } from '@salpland/editor-texture/sprite'
+import type { DisplayFilter } from '@salplabs/editor-texture/sprite'
 import { useBiomeTintPreviewState } from '~/features/biome'
 import { createBiomeTintPreview } from '~/features/biome/biomeTintPreview'
 import {
@@ -7,7 +7,7 @@ import {
   type BiomeTintColor,
   type BiomeTintLayerSelection
 } from '~/features/biome/model/biomeTint'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 
@@ -50,9 +50,8 @@ export function createStudioBiomeTint(options: {
 
   let discovered: string | null = null
   /** Discover the project's biome palettes once the tint panel is opened for a texture. */
-  async function refresh(discover = false) {
+  async function refresh(discover = false, path = options.path()) {
     const context = options.context()
-    const path = options.path()
     if (discover && discovered === path) return
     if (discover) discovered = path
     await preview.refreshBiomeTints(

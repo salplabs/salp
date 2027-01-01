@@ -10,6 +10,8 @@ use lsp_types::{
 use crate::analysis::Analysis;
 use crate::documents::byte_range_with_index;
 use crate::features::Symbol;
+use crate::indexed_json::IndexedJson;
+use salp_language_analysis::is_function_path;
 
 /// What the usage view states about coverage. Every reference here is a
 /// value the project index resolved; what builds names at runtime is not.
@@ -49,8 +51,8 @@ pub struct FileReferenceSite {
 /// One file's text and line index, read once for all of its sites.
 struct SiteFile {
     path: String,
-    source: Option<std::sync::Arc<str>>,
-    json: Option<salp_bedrock::index_queries::ParsedDocument>,
+    source: Option<salp_revision::Revision>,
+    json: Option<IndexedJson>,
     lines: Option<salp_text::LineIndex>,
 }
 
@@ -77,25 +79,20 @@ impl Analysis {
         files.retain(|unused| {
             let source = project
                 .file(&unused.path)
-                .map(|file| file.content(&self.db));
+                .map(|file| file.revision(&self.db));
             !source
                 .and_then(|source| salp_language_analysis::ignores(&unused.path, source, None))
                 .is_some_and(|mut ignores| ignores.silence("std/asset/unreferenced", None))
         });
-        let scripts = *salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
+        let scripts = salp_bedrock::index_queries::project_has_scripts(&self.db, project.input);
         (files, scripts)
     }
 
     /// `path`'s incoming and outgoing references, unsaved buffers included.
     pub fn file_references(&self, path: &str) -> Option<FileReferenceReport> {
         let project = self.project.as_ref()?;
-        let references = salp_bedrock::index_queries::pack_file_references(
-            &self.db,
-            project.input,
-            path.to_owned(),
-        )
-        .references
-        .clone();
+        let references =
+            salp_bedrock::index_queries::pack_file_references(&self.db, project.input, path);
         let mut file: Option<SiteFile> = None;
         let mut link = |link: salp_bedrock::ReferenceLink, sites_in: &str| {
             let sites = link
@@ -145,10 +142,10 @@ impl Analysis {
         site: &salp_bedrock::ReferenceSite,
     ) -> Option<Range> {
         if file.as_ref().is_none_or(|file| file.path != path) {
-            let json = self.project_json(path);
+            let json = self.indexed_json(path);
             let source = json
                 .as_ref()
-                .map(|json| std::sync::Arc::clone(json.source()))
+                .map(|json| json.source.clone())
                 .or_else(|| self.project_source(path));
             *file = Some(SiteFile {
                 path: path.to_owned(),
@@ -160,13 +157,13 @@ impl Analysis {
         let file = file.as_ref()?;
         let source = file.source.as_deref()?;
         let lines = file.lines.as_ref()?;
-        let bytes = match &site.range {
-            Some(range) => range.clone(),
-            None => {
-                let document = &file.json.as_ref()?.document;
-                super::navigation::typed_value_range(document, &site.pointer, &site.value)
-                    .or_else(|| document.pointer_range(&site.pointer))?
-            }
+        let bytes = match (&file.json, &site.range) {
+            (Some(json), Some(range)) => json.place(range.clone())?,
+            (Some(json), None) => json.place(
+                super::navigation::typed_value_range(&json.document, &site.pointer, &site.value)
+                    .or_else(|| json.document.pointer_range(&site.pointer))?,
+            )?,
+            (None, range) => range.clone()?,
         };
         source
             .get(bytes.clone())
@@ -186,11 +183,11 @@ impl Analysis {
             Some(Symbol::Function { name, .. }) => {
                 let wanted = salp_mcfunction::normalize_function_name(&name);
                 let index = self.function_workspace_index_for(uri)?;
-                index.definition(&wanted)?.path.clone()
+                index.definition(&wanted)?.path.to_string()
             }
             _ => {
                 let path = self.relative_path(uri)?;
-                is_function(&path).then_some(path)?
+                is_function_path(&path).then_some(path)?
             }
         };
         Some(vec![self.call_hierarchy_item(&path)?])
@@ -229,7 +226,7 @@ impl Analysis {
             report
                 .outgoing
                 .into_iter()
-                .filter(|link| is_function(&link.path))
+                .filter(|link| is_function_path(&link.path))
                 .filter_map(|link| {
                     Some(CallHierarchyOutgoingCall {
                         from_ranges: site_ranges(&link.sites),
@@ -256,7 +253,7 @@ impl Analysis {
         );
         let selection = range;
         let file_name = path.rsplit('/').next().unwrap_or(path).to_owned();
-        let (name, kind) = match is_function(path)
+        let (name, kind) = match is_function_path(path)
             .then(|| salp_mcfunction::function_name_from_path(path))
             .flatten()
         {
@@ -286,41 +283,34 @@ fn site_ranges(sites: &[FileReferenceSite]) -> Vec<Range> {
     }
 }
 
-fn is_function(path: &str) -> bool {
-    const SUFFIX: &str = ".mcfunction";
-    path.len() >= SUFFIX.len()
-        && path.as_bytes()[path.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX.as_bytes())
-}
-
 #[derive(serde::Deserialize)]
 pub struct LensRequest {
     pub uri: String,
     pub rows: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug)]
 struct LensSites {
     value: String,
     files: Vec<LensFile>,
     spans_only: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Debug, Default)]
 struct LensFile {
     path: String,
     pointers: Vec<String>,
     span: Option<(usize, usize)>,
 }
 
-#[salsa::tracked(lru = 1024)]
 fn lens_sites(
-    db: &dyn crate::queries::Db,
+    db: &crate::queries::SalpDatabase,
     workspace: crate::queries::ProjectWorkspaceInput,
-    path: String,
+    path: &str,
     row: u32,
 ) -> Option<LensSites> {
-    let index = &crate::queries::project_index(db, workspace).index;
-    let refs = index.lens_references(&path, row)?;
+    let index = crate::queries::project_index(db, workspace);
+    let refs = index.lens_references(path, row)?;
     let mut files = std::collections::BTreeMap::<&str, LensFile>::new();
     let spans_only = refs.sites.is_empty();
     for (file, pointer) in refs.sites {
@@ -365,7 +355,7 @@ impl Analysis {
         let Some(path) = self.relative_path(uri) else {
             return places;
         };
-        if is_function(&path) {
+        if is_function_path(&path) {
             places.push(lsp_types::CodeLens {
                 range: Range::default(),
                 command: None,
@@ -380,15 +370,20 @@ impl Analysis {
             return places;
         };
         let snapshot = doc.effective_snapshot();
-        // The first request can precede diagnostics. Reuse the index's parse
-        // only if this file actually declares a lens.
+        // Only a file that declares a lens has to be parsed for it.
         let json = std::cell::LazyCell::new(|| {
-            doc.share_json_parse(&self.db);
-            snapshot.json_document_of(&doc.text)
+            let file = self.project.as_ref()?.file(&path)?;
+            doc.matches_content(file.revision(&self.db))
+                .then(|| IndexedJson::read(&self.db, file))
         });
         index.lens_places(&path, |row, pointer, value| {
-            let Some(json) = *json else { return };
-            if let Some(span) = super::navigation::typed_value_range(json, pointer, value) {
+            let span = match &*json {
+                Some(json) => json.place_of(pointer, value),
+                None => snapshot.json_document_of(&doc.text).and_then(|document| {
+                    super::navigation::typed_value_range(document, pointer, value)
+                }),
+            };
+            if let Some(span) = span {
                 let range = byte_range_with_index(&doc.text, span, &snapshot.line_index);
                 places.push(lsp_types::CodeLens {
                     range,
@@ -419,19 +414,22 @@ impl Analysis {
             let Some(file) = project.file(path) else {
                 continue;
             };
-            let source = file.content(&self.db);
-            let mut first = target.span.filter(|&(start, end)| {
-                source.get(start..end).is_some()
-                    && !project.indexes_transformed_text(&self.db, path)
-            });
+            let source = file.revision(&self.db);
+            let json = self.indexed_json(path);
+            let mut first = target
+                .span
+                .and_then(|(start, end)| match &json {
+                    Some(json) => json.place(start..end).map(|now| (now.start, now.end)),
+                    None => Some((start, end)),
+                })
+                .filter(|&(start, end)| {
+                    source.get(start..end).is_some()
+                        && !project.indexes_transformed_text(&self.db, path)
+                });
             if !target.pointers.is_empty() {
-                if let Some(json) = self.project_json(path) {
+                if let Some(json) = &json {
                     for pointer in &target.pointers {
-                        if let Some(span) = super::navigation::typed_value_range(
-                            &json.document,
-                            pointer,
-                            &sites.value,
-                        ) {
+                        if let Some(span) = json.place_of(pointer, &sites.value) {
                             if first.is_none_or(|(start, _)| span.start < start) {
                                 first = Some((span.start, span.end));
                             }
@@ -463,8 +461,8 @@ impl Analysis {
             return Vec::new();
         };
         let mut locations = Vec::new();
-        if let Some(sites) = lens_sites(&self.db, workspace, path, row) {
-            self.resolve_lens(sites, Some(&mut locations));
+        if let Some(sites) = lens_sites(&self.db, workspace, &path, row) {
+            self.resolve_lens(&sites, Some(&mut locations));
         }
         locations
     }
@@ -482,8 +480,8 @@ impl Analysis {
             .iter()
             .take(512)
             .map(|&row| {
-                let sites = lens_sites(&self.db, workspace, path.clone(), row).as_ref()?;
-                self.resolve_lens(sites, None)
+                let sites = lens_sites(&self.db, workspace, &path, row)?;
+                self.resolve_lens(&sites, None)
             })
             .collect()
     }
@@ -553,6 +551,25 @@ mod lens_tests {
             [Some(1)]
         );
         assert!(a.document(uri).unwrap().analysis.get().is_none());
+    }
+
+    #[test]
+    fn lens_uses_the_text_of_each_open_uri() {
+        let mut a = fixture(1);
+        let uri = "file:///lens/BP/entities/a.json";
+        let alias = "file:///lens/BP/entities/%61.json";
+        let source = format!("          {}", a.document(uri).unwrap().text.as_ref());
+        a.open_document(alias.into(), "json".into(), 1, source, true);
+        for uri in [uri, alias] {
+            let text = &a.document(uri).unwrap().text;
+            let places = a.lens_places(uri);
+            assert_eq!(places.len(), 1);
+            assert_eq!(
+                places[0].range.start.character as usize,
+                text.find("demo:cat").unwrap(),
+                "{uri}"
+            );
+        }
     }
 
     #[test]
@@ -707,7 +724,6 @@ say demo:cat
                 inputs: vec![],
                 global: false,
             }],
-            &[],
         );
         assert!(a.adopt_effective_outputs());
         let req = LensRequest {
@@ -874,13 +890,17 @@ say demo:cat
         check(&a, &[]);
 
         // A generated sibling exists in the index but has no editor target.
-        a.set_build(Some(&[salp_source::EffectiveOutput {
-            path: "RP/entity/generated.json".into(),
-            text: r#"{"minecraft:client_entity":{"description":{"identifier":"demo:cat"}}}"#.into(),
-            authored: None,
-            inputs: Vec::new(),
-            global: false,
-        }]));
+        a.set_build(Some(
+            &vec![salp_source::EffectiveOutput {
+                path: "RP/entity/generated.json".into(),
+                text: r#"{"minecraft:client_entity":{"description":{"identifier":"demo:cat"}}}"#
+                    .into(),
+                authored: None,
+                inputs: Vec::new(),
+                global: false,
+            }]
+            .into(),
+        ));
         let row = a.lens_places(uri)[0]
             .data
             .as_ref()

@@ -1,5 +1,4 @@
-import { useOptionalToast } from '@salpland/ui'
-import { type EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import { useOptionalToast } from '@salplabs/ui'
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import type { FeatureRuntime } from '../../../app/features/studio/runtime/featureRuntime'
 import {
@@ -41,28 +40,11 @@ export function useCanonicalFeature<P extends object>(model: CanonicalFeatureMod
     viewState: model.commands.viewState,
     updateViewState: model.commands.updateViewState,
     preview: usePreviewResourceBinding,
-    panels: (descriptors, saved, options) => {
-      const viewState = model.commands.viewState()
-      const initial =
-        saved ??
-        (viewState?.panels as Partial<EditorPanelLayoutState> | null | undefined) ??
-        model.commands.panelCache?.load()
-      return createEditorPanelLayout(
-        typeof descriptors === 'function' ? descriptors : () => descriptors,
-        initial,
-        {
-          ...options,
-          cache: model.commands.panelCache,
-          onChange: state => {
-            model.commands.updateViewState(draft => {
-              draft.panels = state
-            })
-            options?.onChange?.(state)
-          }
-        },
-        initial
-      )
-    },
+    panels: (descriptors, options) =>
+      createEditorPanelLayout(typeof descriptors === 'function' ? descriptors : () => descriptors, {
+        ...options,
+        memory: model.commands.panelMemory
+      }),
     footerHints: (read, provider) => {
       createEffect(read, value => value?.register(provider))
       return { invalidate: () => untrack(() => read()?.invalidate()) }

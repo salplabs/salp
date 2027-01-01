@@ -1,4 +1,4 @@
-import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import type { EditorPanelDescriptor } from '@salplabs/ui/editor-panel-model'
 import type { BiomeTintPreviewState } from '~/features/biome/model/biomeTintStore'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type {
@@ -16,12 +16,13 @@ export type Emit<T extends Record<string, unknown[]>> = <K extends keyof T>(
   ...args: T[K]
 ) => void
 export type ModelRuntime = {
+  /** Whether the studio shows. One that waits behind another tab stands still. */
+  isShown: Accessor<boolean>
   resource: Accessor<ModelResource | null | undefined>
   viewState: Accessor<Record<string, unknown> | null | undefined>
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
   panels(
     descriptors: readonly EditorPanelDescriptor[],
-    initial?: Partial<EditorPanelLayoutState>,
     options?: PanelLayoutOptions
   ): EditorPanelLayoutModel
   footerHints(

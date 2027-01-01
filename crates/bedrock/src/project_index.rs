@@ -1,6 +1,6 @@
-//! Immutable Bedrock project view materialized from Salsa file queries.
+//! Immutable Bedrock project view shared by the workspace and standalone sessions.
 
-use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
+use salp_bedrock_catalog::{BedrockProjectSettings, Names, PackRoots};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +44,7 @@ fn bundled_script_modules() -> &'static [RawScriptModule] {
     }
     let Some(text) = salp_bedrock_data::BedrockDataHandle::current()
         .ok()
-        .and_then(|data| data.text("fileDefinition/script.json").ok())
+        .and_then(|data| data.text("bedrock/fileDefinition/script.json").ok())
     else {
         return &[];
     };
@@ -63,11 +63,32 @@ fn bundled_script_modules() -> &'static [RawScriptModule] {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BedrockProjectFile {
     /// Path relative to the project root, using `/` separators.
     pub path: String,
-    pub source: Arc<str>,
+    #[serde(with = "file_text")]
+    pub source: salp_revision::Revision,
+}
+
+mod file_text {
+    use salp_revision::Revision;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(text: &Revision, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Revision, D::Error> {
+        String::deserialize(deserializer).map(Revision::from)
+    }
+}
+
+impl Hash for BedrockProjectFile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.path.hash(state);
+        self.source.hash(state);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,11 +163,6 @@ impl TranslationFile {
     pub(crate) fn iter(&self) -> impl Iterator<Item = BedrockTranslationView<'_>> {
         (0..self.entries.len()).map(|index| self.entry(index))
     }
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries
-            .iter()
-            .map(|&id| self.document.entry(id as usize).key())
-    }
 }
 impl PartialEq for TranslationFile {
     fn eq(&self, other: &Self) -> bool {
@@ -172,11 +188,8 @@ pub struct BedrockLanguageFile {
     pub locale: String,
 }
 
-/// Cross-file facts materialized from Salsa file queries. File bodies and
-/// parsed documents stay behind per-file queries, so an edit that changes no
-/// fact below yields an equal index and Salsa keeps every dependent result.
-/// This contains no mutation, invalidation, hydration state, or independently
-/// maintained cache.
+/// Immutable cross-file facts, independent of the source owner. Consumers can
+/// keep this snapshot while a session installs a newer set of declarations.
 #[derive(Debug, Clone)]
 pub struct BedrockProjectIndex {
     settings: BedrockProjectSettings,
@@ -190,9 +203,9 @@ pub struct BedrockProjectIndex {
     /// `salp.check.usedElsewhere`: what is used outside what the index sees.
     keep: Arc<salp_project_config::keep::KeepList>,
     /// Entity event names any project file uses; derived from `lightning`.
-    entity_event_uses: Arc<crate::SortedNames>,
+    entity_event_uses: Names,
     /// `identifier\0group` pairs transformations add; derived from `lightning`.
-    component_group_uses: Arc<crate::SortedNames>,
+    component_group_uses: Names,
     /// Entity properties the latest transformed build outputs declare, fresh
     /// or stale: a stale one is not in `lightning` until the next build.
     built_entity_properties: Arc<crate::SortedNames>,
@@ -212,7 +225,7 @@ pub struct BedrockProjectIndex {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BedrockLanguageInputs {
     pub(crate) documents: BTreeMap<String, Arc<crate::LangDocument>>,
-    pub(crate) catalogs: BTreeMap<String, Arc<str>>,
+    pub(crate) catalogs: BTreeMap<String, salp_revision::Revision>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -276,8 +289,7 @@ impl ProjectTranslations {
     }
 }
 
-/// The parts of a [`BedrockProjectIndex`], each shared with the Salsa query
-/// that derived it.
+/// Shared parts of a [`BedrockProjectIndex`].
 pub(crate) struct BedrockProjectIndexParts {
     pub(crate) settings: BedrockProjectSettings,
     pub(crate) pack_roots: PackRoots,
@@ -288,8 +300,8 @@ pub(crate) struct BedrockProjectIndexParts {
     pub(crate) lightning: Arc<LightningStore>,
     pub(crate) context: Arc<crate::BedrockSchemaContext>,
     pub(crate) keep: Arc<salp_project_config::keep::KeepList>,
-    pub(crate) entity_event_uses: Arc<crate::SortedNames>,
-    pub(crate) component_group_uses: Arc<crate::SortedNames>,
+    pub(crate) entity_event_uses: Names,
+    pub(crate) component_group_uses: Names,
     pub(crate) built_entity_properties: Arc<crate::SortedNames>,
     pub(crate) unreferenced_translations: Arc<crate::SortedNames>,
     pub(crate) unbuilt: Arc<crate::unbuilt::UnbuiltFiles>,
@@ -370,7 +382,7 @@ impl BedrockProjectIndex {
             has_scripts,
         } = parts;
         Self {
-            event_uses_open: unbuilt.may_use(Some(crate::index_queries::EVENT_USE_KEYS)),
+            event_uses_open: unbuilt.may_use(Some(crate::index_facts::EVENT_USE_KEYS)),
             unbuilt,
             settings,
             pack_roots,
@@ -442,7 +454,7 @@ impl BedrockProjectIndex {
         static VANILLA: OnceLock<crate::SortedNames> = OnceLock::new();
         let vanilla = catalog_values(&VANILLA, |catalog| {
             let values = catalog
-                .resolve_schema("general/vanilla/entityProperty.json", None)
+                .resolve_schema("bedrock/schema/general/vanilla/entityProperty.json", None)
                 .ok()
                 .and_then(|schema| schema.string_values().ok())
                 .unwrap_or_default();
@@ -450,13 +462,7 @@ impl BedrockProjectIndex {
         });
         let declared = vanilla.is_some_and(|values| values.contains(name))
             || self.built_entity_properties.contains(name)
-            || salp_bedrock_catalog::SchemaReferenceSource::project_values(
-                self.lightning.as_ref(),
-                "entity",
-                "property",
-            )
-            .binary_search_by(|value| value.as_str().cmp(name))
-            .is_ok();
+            || self.lightning.names_in("entity", "property").contains(name);
         Lookup::new(declared, self.may_change("entity"))
     }
 
@@ -523,6 +529,9 @@ impl BedrockProjectIndex {
                     value.hash(&mut hasher);
                 }
             }
+            for parent in entry.parent_rows() {
+                parent.hash(&mut hasher);
+            }
         }
         self.custom_components.hash(&mut hasher);
         for entry in self.translations.entries() {
@@ -547,7 +556,7 @@ impl BedrockProjectIndex {
     /// Whether `other` declares exactly what this index does: everything
     /// [`Self::declarations_fingerprint`] covers, compared rather than hashed.
     /// Shared parts compare by identity first.
-    pub fn same_declarations(&self, other: &Self) -> bool {
+    pub(crate) fn same_declarations(&self, other: &Self) -> bool {
         let lightning = Arc::ptr_eq(&self.lightning, &other.lightning)
             || self.lightning.same_data(&other.lightning);
         let translations = Arc::ptr_eq(&self.translations, &other.translations)
@@ -569,7 +578,7 @@ impl BedrockProjectIndex {
                 || self.languages.catalogs == other.languages.catalogs)
             && shared_eq(&self.keep, &other.keep)
             // Which transformation adds which group: not in the cache values.
-            && shared_eq(&self.component_group_uses, &other.component_group_uses)
+            && self.component_group_uses == other.component_group_uses
             // Stale build outputs are not in the cache values.
             && shared_eq(&self.built_entity_properties, &other.built_entity_properties)
             // Uses are any text of a file, not only its cache values.
@@ -613,10 +622,9 @@ impl BedrockProjectIndex {
         Self::build_with_roots(settings, files, PackRoots::default())
     }
 
-    /// Materialize an immutable index using the same Salsa queries as live
-    /// sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
+    /// Materialize an immutable index, by the same rules as live sessions. Use [`crate::ProjectIndexSession`] when file bodies, feature
     /// groups or jigsaw packs are needed as well.
-    pub fn build_with_roots(
+    pub(crate) fn build_with_roots(
         settings: BedrockProjectSettings,
         files: Vec<BedrockProjectFile>,
         pack_roots: PackRoots,
@@ -683,17 +691,6 @@ impl BedrockProjectIndex {
                 visit(i as u32, row.path, row.value);
             }
         }
-    }
-
-    pub fn lens_symbol(&self, path: &str, at: u32) -> Option<TypedSymbol> {
-        let entry = self.lightning.get(path)?;
-        let row = entry.row(at as usize)?;
-        let tables = group_tables();
-        let node = tables.lookup(&entry.file_type, row.cache_key)?;
-        tables.declarations[node].then(|| TypedSymbol {
-            group: tables.group[node],
-            value: row.value.to_string(),
-        })
     }
 
     /// A declaration also names its ownership siblings (for example an
@@ -788,9 +785,7 @@ impl BedrockProjectIndex {
 
     /// The file type the index classified `path` as.
     pub fn file_type(&self, path: &str) -> Option<&str> {
-        self.lightning
-            .get(path)
-            .map(|entry| entry.file_type.as_str())
+        self.lightning.get(path).map(|entry| &*entry.file_type)
     }
 
     /// Full controller IDs used by this controller's states. A file can
@@ -927,7 +922,7 @@ impl BedrockProjectIndex {
         for (file, entry) in self.lightning.entries() {
             occurrences.extend(entry.rows().filter(|row| wanted(file, row)).map(|row| {
                 PathOccurrence {
-                    file: file.clone(),
+                    file: file.to_owned(),
                     pointer: row.path.to_owned(),
                     range: row.range,
                     path: row.value.to_owned(),
@@ -957,13 +952,13 @@ impl BedrockProjectIndex {
 
     /// Share an immutable snapshot of the existing project and lightning index.
     /// No schemas are generated. Validators and completion share a semantic
-    /// context retained by Salsa while its indexed facts remain unchanged.
+    /// context kept while its indexed facts remain unchanged.
     pub fn schema_context(&self) -> Arc<crate::BedrockSchemaContext> {
         Arc::clone(&self.context)
     }
 
     /// Overlay an already-indexed project document using its stored lightning
-    /// entry, avoiding per-file Salsa memoization and re-extraction during
+    /// entry, avoiding per-file memoization and re-extraction during
     /// parallel workspace sweeps.
     pub fn schema_context_for_indexed(
         &self,
@@ -997,19 +992,19 @@ impl BedrockProjectIndex {
         let root = match document {
             Some(root) => Some(root),
             None if !active.source.is_empty() => {
-                parsed = salp_json::JsonDocument::parse(Arc::clone(&active.source));
+                parsed = salp_json::JsonDocument::parse(active.source.clone());
                 parsed.is_tolerant().then(|| parsed.root()).flatten()
             }
             None => None,
         };
         let entry = root.and_then(|root| {
-            let catalog = BedrockCatalog::bundled().ok()?;
+            let catalog = crate::index_facts::indexing_catalog()?;
             let file_type =
                 catalog.classify_with_pack_roots(&active.path, &active.source, &self.pack_roots)?;
             lightning_entry_for_file(
                 &active.path,
                 &active.source,
-                &catalog,
+                catalog,
                 file_type,
                 &self.pack_roots,
                 &self.known_files,
@@ -1036,7 +1031,8 @@ impl BedrockProjectIndex {
         ))
     }
 
-    pub fn custom_component_names(&self, kind: &str) -> Vec<String> {
+    #[cfg(test)]
+    pub(crate) fn custom_component_names(&self, kind: &str) -> Vec<String> {
         self.custom_components
             .get(kind)
             .into_iter()
@@ -1108,7 +1104,7 @@ fn catalog_values<T>(
     if let Some(values) = slot.get() {
         return Some(values);
     }
-    let catalog = crate::index_queries::indexing_catalog()?;
+    let catalog = crate::index_facts::indexing_catalog()?;
     Some(slot.get_or_init(|| build(catalog)))
 }
 
@@ -1148,9 +1144,9 @@ pub fn indexes_binary_contents(path: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lightning_entry_for_file(
     path: &str,
-    source: &Arc<str>,
+    source: &salp_revision::Revision,
     catalog: &BedrockCatalog,
-    file_type: &str,
+    file_type: &'static str,
     pack_roots: &PackRoots,
     known_files: &BTreeSet<String>,
     parsed: Option<salp_json::JsonNode<'_>>,
@@ -1170,48 +1166,37 @@ pub(crate) fn lightning_entry_for_file(
     let mut schemas = BTreeMap::new();
     if let Some(instructions) = compiled_lightning(catalog, file_type) {
         let embedded = parsed.and_then(|_| catalog.embedded_languages(file_type).ok());
-        schemas = crate::lightning_cache::extract_document_data(
-            &instructions,
-            parsed,
-            embedded.as_ref(),
-            lang,
-            path,
-            source,
+        let rules = crate::lightning_cache::Rules {
+            instructions: &instructions,
+            embedded: embedded.as_ref(),
+            file_path: path,
             commands,
-            pack_roots,
+            roots: pack_roots,
             known_files,
-            &mut entry,
-        );
+        };
+        schemas = rules.extract(parsed, lang, source, &mut entry);
         // A binary file's NBT, read only by file types with nbt.values rules.
         if let Some(bytes) = bytes.filter(|_| instructions.reads_nbt()) {
             if let Ok(document) = salp_bedrock_formats::NbtDocument::parse(bytes) {
                 let root = document.root();
-                let extract = |node, at: &[&'static str], entry: &mut _| {
-                    crate::lightning_cache::extract_nbt_data(
-                        &instructions,
-                        node,
-                        at,
-                        path,
-                        pack_roots,
-                        known_files,
-                        entry,
-                    )
-                };
-                extract(root, &[], &mut entry);
+                crate::lightning_cache::extract_nbt_data(&rules, root, &[], &mut entry);
                 // A compressed structure keeps its `structure` compound
                 // deflated; its rows read the same paths once inflated.
                 if let Ok(Some(inflated)) = salp_bedrock_formats::inflate_structure_payload(root) {
                     if let Ok(inner) = salp_bedrock_formats::NbtDocument::parse(&inflated) {
-                        extract(inner.root(), &["structure"], &mut entry);
+                        crate::lightning_cache::extract_nbt_data(
+                            &rules,
+                            inner.root(),
+                            &["structure"],
+                            &mut entry,
+                        );
                     }
                 }
             }
         }
     }
     if let Some(value) = parsed {
-        for declaration in catalog.schema_index_values(file_type, value) {
-            entry.push_distinct(&declaration);
-        }
+        entry.extend_distinct(&catalog.schema_index_values(file_type, value));
         let transformed = match file_type {
             "ui" => salp_bedrock_catalog::is_transformed_ui(source),
             _ => salp_bedrock_catalog::is_transformed(source),
@@ -1220,7 +1205,68 @@ pub(crate) fn lightning_entry_for_file(
             entry.mark(salp_bedrock_catalog::TRANSFORMED_KEY);
         }
     }
-    Some(entry.finish(file_type.to_owned(), schemas))
+    Some(entry.finish(file_type, schemas))
+}
+
+/// How many values an edit may change before the whole file is read.
+const MOST_PLACES: usize = 16;
+
+/// The rows of a JSON file after an edit of `old` made it `new`; see
+/// [`Rules::change`](crate::lightning_cache::Rules::change). `held` are those
+/// of `old`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn edited_lightning_entry(
+    path: &str,
+    held: &LightningFileEntry,
+    old: &salp_json::JsonDocument,
+    new: &salp_json::JsonDocument,
+    catalog: &BedrockCatalog,
+    pack_roots: &PackRoots,
+    known_files: &BTreeSet<String>,
+    commands: &dyn Fn(
+        Option<salp_json::NodeId>,
+        &str,
+    ) -> Arc<salp_language_analysis::CommandDocument>,
+) -> Result<Option<LightningFileEntry>, ()> {
+    if !old.is_tolerant() || !new.is_tolerant() {
+        return Err(());
+    }
+    let change = salp_json::DocumentChange::between(old, new);
+    let values = change.values(MOST_PLACES).ok_or(())?;
+    let kind = &*held.file_type;
+    let transformed = match kind {
+        "ui" => salp_bedrock_catalog::is_transformed_ui(new.source()),
+        _ => salp_bedrock_catalog::is_transformed_revision(new.revision()),
+    };
+    let marked = held.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some();
+    let instructions = compiled_lightning(catalog, kind).ok_or(())?;
+    if transformed != marked {
+        return Err(());
+    }
+    let embedded = catalog.embedded_languages(kind).ok();
+    let rules = crate::lightning_cache::Rules {
+        instructions: &instructions,
+        embedded: embedded.as_ref(),
+        file_path: path,
+        commands,
+        roots: pack_roots,
+        known_files,
+    };
+    let edited = rules.change(held, &change, &values)?;
+    // They come after the rows of rules, unless those have them already.
+    let (before, declared) = catalog.edited_schema_index_values(kind, &values);
+    if declared != before || edited.is_some() {
+        let entry = edited.as_ref().unwrap_or(held);
+        // One that is gone may have had a row of its own.
+        if !declared.iter().all(|row| entry.has_row(row))
+            || before
+                .iter()
+                .any(|row| !declared.contains(row) && entry.has_row(row))
+        {
+            return Err(());
+        }
+    }
+    Ok(edited)
 }
 
 /// Distinct indexed reference sites, ordered by file and JSON pointer.
@@ -1370,6 +1416,7 @@ pub(crate) type SymbolEdge = ((String, String), (String, String));
 #[cfg(any(test, feature = "compile"))]
 /// Groups of `(file type, cache key)` that name one symbol: the schema's
 /// reference edges plus one-per-feature PackSpider ownership.
+#[inline]
 pub(crate) fn compile_group_tables(
     schema_edges: Vec<SymbolEdge>,
     instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
@@ -1382,7 +1429,7 @@ pub(crate) fn compile_group_tables(
         .iter()
         .map(|(_, target)| target)
         .filter(|(kind, key)| {
-            !(crate::index_queries::EVENT_USE_KEYS.contains(&key.as_str())
+            !(crate::index_facts::EVENT_USE_KEYS.contains(&key.as_str())
                 || kind == "flipbookTexture" && key == "texture")
         })
         .cloned()
@@ -1498,6 +1545,7 @@ pub(crate) fn compile_group_tables(
 }
 
 #[cfg(any(test, feature = "compile"))]
+#[inline]
 fn lookup_sorted(
     file_types: &[Box<str>],
     cache_keys: &[Box<str>],
@@ -1524,6 +1572,7 @@ fn lookup_sorted(
 
 #[cfg(any(test, feature = "compile"))]
 /// Feature `connect` edges with `shouldFindMultiple: false`.
+#[inline]
 fn pack_spider_ownership_edges(
     instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
 ) -> Vec<SymbolEdge> {
@@ -1597,38 +1646,33 @@ fn union_find_nodes(
 }
 
 pub(crate) fn file_contribution(
-    file: &BedrockProjectFile,
-    lang: Option<&Arc<crate::LangDocument>>,
+    path: &str,
+    document: Arc<crate::LangDocument>,
 ) -> FileIndexContribution {
     let mut contribution = FileIndexContribution::default();
-    if ends_with_ignore_ascii_case(&file.path, ".lang") {
-        let document = lang
-            .cloned()
-            .unwrap_or_else(|| Arc::new(crate::LangDocument::parse(Arc::clone(&file.source))));
-        // Each key's last entry, in key order: the last of each run of the
-        // document's key order, which keeps a key's entries in file order.
-        let order = document.key_order();
-        let key = |index: u32| document.entry(index as usize).key();
-        let entries: Vec<u32> = order
-            .iter()
-            .enumerate()
-            .filter(|&(at, &index)| {
-                order
-                    .get(at + 1)
-                    .is_none_or(|&next| key(next) != key(index))
-            })
-            .map(|(_, &index)| index)
-            .collect();
-        if entries.is_empty() {
-            return contribution;
-        }
-        contribution.translations = Some(Arc::new(TranslationFile {
-            document,
-            entries,
-            path: normalize_slashes(&file.path),
-            locale: lang_locale(&file.path),
-        }));
+    // Each key's last entry, in key order: the last of each run of the
+    // document's key order, which keeps a key's entries in file order.
+    let order = document.key_order();
+    let key = |index: u32| document.entry(index as usize).key();
+    let entries: Vec<u32> = order
+        .iter()
+        .enumerate()
+        .filter(|&(at, &index)| {
+            order
+                .get(at + 1)
+                .is_none_or(|&next| key(next) != key(index))
+        })
+        .map(|(_, &index)| index)
+        .collect();
+    if entries.is_empty() {
+        return contribution;
     }
+    contribution.translations = Some(Arc::new(TranslationFile {
+        document,
+        entries,
+        path: normalize_slashes(path),
+        locale: lang_locale(path),
+    }));
     contribution
 }
 

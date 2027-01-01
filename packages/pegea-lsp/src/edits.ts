@@ -6,12 +6,12 @@ import {
   type Changes,
   type EditorView,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument, Snapshot } from './documents'
-import { offsetOf, positionOf, rangeOf } from './positions'
+import { offsetOf, rangeOf } from './positions'
 
 /** Turns edits for a text into changes of the current one, or null if they do not fit any more. */
 export function changesFrom(
@@ -21,15 +21,21 @@ export function changesFrom(
 ): Changes | null {
   if (!file.canCatchUp(about.version)) return null
   const { text } = file.document
-  return edits
-    .map(({ range, newText }) => {
-      const from = file.offsetAt(about, range.start, 1)
-      // What was typed right behind a range is not a part of it.
-      const isEmpty = offsetOf(about.text, range.start) === offsetOf(about.text, range.end)
-      const to = file.offsetAt(about, range.end, isEmpty ? 1 : -1)
-      return { from, to: Math.max(from, to), insert: text.create(newText) }
-    })
-    .toSorted((a, b) => a.from - b.from || a.to - b.to)
+  const changes = []
+  for (const { range, newText } of edits) {
+    const start = offsetOf(about.text, range.start)
+    const length = offsetOf(about.text, range.end) - start
+    const from = file.offsetAt(about, range.start, 1)
+    // What was typed right behind a range is not a part of it.
+    const to = length === 0 ? from : file.offsetAt(about, range.end, -1)
+    if (
+      to - from !== length ||
+      (text !== about.text && text.common(from, about.text, start, length) !== length)
+    )
+      return null
+    changes.push({ from, to, insert: text.create(newText) })
+  }
+  return changes.sort((a, b) => a.from - b.from || a.to - b.to)
 }
 
 export type FormatOptions = Pick<lsp.FormattingOptions, 'tabSize' | 'insertSpaces'>
@@ -43,18 +49,18 @@ export async function requestFormat(
 ): Promise<Changes | null> {
   const textDocument = { uri: file.uri }
   const about = file.snapshot()
-  const answer = await (
-    range
+  const [{ whitespaceChanges }, answer] = await Promise.all([
+    import('./details'),
+    (range
       ? connection.request('textDocument/rangeFormatting', { textDocument, options, range })
       : connection.request('textDocument/formatting', { textDocument, options })
-  ).orUndefined()
+    ).orUndefined()
+  ])
   // What the user typed meanwhile is worth more than the format.
   if (!answer?.length || file.document.version !== about.version) return null
   const changes = changesFrom(file, about, answer)
   const isLarge = changes?.some(({ from, to, insert }) => to > from && insert.length > 1)
   if (!isLarge) return changes
-  const { whitespaceChanges } = await import('./details')
-  if (file.document.version !== about.version) return null
   return changes!.flatMap(change => whitespaceChanges(about.text, change))
 }
 
@@ -71,10 +77,6 @@ export class FileCommands {
     private readonly connection: LspConnection,
     private readonly diagnostics: FileDiagnostics
   ) {}
-
-  private get textDocument(): lsp.TextDocumentIdentifier {
-    return { uri: this.file.uri }
-  }
 
   /** Formats the file or the selected part. Returns false if nothing was done. */
   async format(view: EditorView, onlySelection: boolean): Promise<boolean> {
@@ -109,10 +111,8 @@ export class FileCommands {
     const provider = this.connection.capabilities?.renameProvider
     if (!provider) return null
     if (typeof provider !== 'object' || !provider.prepareProvider) return nameAt(text, position)
-    const answer = await this.connection.request('textDocument/prepareRename', {
-      textDocument: this.textDocument,
-      position: positionOf(text, position)
-    }).answer
+    const place = this.file.placeOf(position)
+    const answer = await this.connection.request('textDocument/prepareRename', place).answer
     if (!answer) return null
     if ('defaultBehavior' in answer) return nameAt(text, position)
     const range = 'range' in answer ? answer.range : answer
@@ -123,15 +123,14 @@ export class FileCommands {
 
   references(position: number): Promise<lsp.Location[] | null> {
     return this.connection.request('textDocument/references', {
-      textDocument: this.textDocument,
-      position: positionOf(this.file.document.text, position),
+      ...this.file.placeOf(position),
       context: { includeDeclaration: true }
     }).answer
   }
 
   codeActions(from: number, to: number): Promise<(lsp.CodeAction | lsp.Command)[] | null> {
     return this.connection.request('textDocument/codeAction', {
-      textDocument: this.textDocument,
+      textDocument: { uri: this.file.uri },
       range: rangeOf(this.file.document.text, from, to),
       context: { diagnostics: this.diagnostics.forServer(from, to) }
     }).answer

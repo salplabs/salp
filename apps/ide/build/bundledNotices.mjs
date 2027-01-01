@@ -17,7 +17,9 @@ export const KNOWN_NOTICES = [
   'packages/model-viewer/LICENSE',
   'packages/ui/LICENSE-icons.txt',
   'packages/ui/LICENSE-mdi.txt',
-  'crates/bedrock/bedrock_data/LICENSE.bridge-core',
+  'packages/data/source/LICENSE',
+  'packages/data/source/LICENSE.bridge-core',
+  'packages/data/source/LICENSE-DOCS',
   'crates/typescript/licenses/LICENSE.tsrs',
   'crates/typescript/licenses/NOTICE.tsrs',
   'apps/ide/public/licenses/vgmstream.txt',
@@ -107,7 +109,7 @@ export function collectBundledNotices(
     const location = relative(root, directory).split(sep)
     const workspace =
       !location.includes('node_modules') &&
-      (id.startsWith('@salpland/') || location[0] === 'packages')
+      (id.startsWith('@salplabs/') || location[0] === 'packages')
     if (!full && !workspace) {
       if (!discover) {
         missing.add(`${id} (full license text)`)

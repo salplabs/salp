@@ -1,5 +1,5 @@
 import { createStore, getOwner, onCleanup, reconcile, untrack } from '@solidjs/signals'
-import type { EditorPanelCachePort } from './editorPanelLayoutCache'
+import type { EditorPanelMemory } from './editorPanelLayoutCache'
 import {
   clampEditorPanelSize,
   cloneEditorPanelLayoutState,
@@ -9,11 +9,13 @@ import {
   setEditorPanelOpen,
   type EditorPanelDescriptor,
   type EditorPanelLayoutState
-} from '@salpland/ui/editor-panel-model'
+} from '@salplabs/ui/editor-panel-model'
 
 export type PanelLayoutOptions = {
-  /** Explicit restored session state wins; otherwise use this file-scoped cache. */
-  cache?: EditorPanelCachePort
+  /** Where the panels are remembered. Without it, they last as long as the editor. */
+  memory?: EditorPanelMemory
+  /** Changes what was remembered, for a panel that depends on more than that. */
+  restore?(saved: Partial<EditorPanelLayoutState>): Partial<EditorPanelLayoutState>
   onResizeEnd?(): void
   onChange?(state: EditorPanelLayoutState): void
   onTransition?(transition: {
@@ -26,16 +28,15 @@ export type PanelLayoutOptions = {
 /** Canonical panel commands own a draft; native store publication serves presentation. */
 export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
   descriptors: () => readonly D[],
-  initialState?: Partial<EditorPanelLayoutState> | null,
-  options: PanelLayoutOptions = {},
-  saved?: Partial<EditorPanelLayoutState> | null
+  options: PanelLayoutOptions = {}
 ) {
   let active = true
   if (getOwner())
     onCleanup(() => {
       active = false
     })
-  const initial = saved ?? options.cache?.load() ?? initialState
+  const saved = options.memory?.load()
+  const initial = options.restore ? options.restore(saved ?? {}) : saved
   let current = createEditorPanelLayoutState(untrack(descriptors), initial)
   // Panels held closed only because they were empty; they open once content arrives unless the reader chose first.
   const waiting = new Set(
@@ -55,6 +56,8 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
   const visible = (state: EditorPanelLayoutState, id: string) =>
     !!descriptorFor(id) && state.open[id] === true && state.collapsed[id] !== true
   const snapshot = () => cloneEditorPanelLayoutState(current)
+  /** Another one shows while this one isn't there yet. */
+  let chosenMobileTab = initial?.activeMobileTab
   const retain = (
     prior: Partial<EditorPanelLayoutState> | null | undefined,
     current: EditorPanelLayoutState
@@ -62,7 +65,8 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     ...current,
     sizes: { ...prior?.sizes, ...current.sizes },
     collapsed: { ...prior?.collapsed, ...current.collapsed },
-    open: { ...prior?.open, ...current.open }
+    open: { ...prior?.open, ...current.open },
+    activeMobileTab: chosenMobileTab ?? current.activeMobileTab
   })
   let retained = retain(initial, snapshot())
   const change = (update: (state: EditorPanelLayoutState) => void) => {
@@ -73,7 +77,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     if (JSON.stringify(before) === JSON.stringify(next)) return
     publish(next)
     retained = retain(retained, next)
-    options.cache?.save(retained)
+    options.memory?.save(retained)
     for (const id of new Set([...Object.keys(before.open), ...Object.keys(next.open)])) {
       const wasVisible = before.open[id] === true && before.collapsed[id] !== true
       const isVisible = visible(next, id)
@@ -81,12 +85,6 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
         options.onTransition?.({ id, wasVisible, visible: isVisible, state: next })
     }
     options.onChange?.(next)
-  }
-  const sync = (saved?: Partial<EditorPanelLayoutState> | null) => {
-    const restored = saved ?? options.cache?.load()
-    const next = createEditorPanelLayoutState(untrack(descriptors), restored)
-    retained = retain(restored, next)
-    change(state => Object.assign(state, next))
   }
   const setSize = (id: string, value: number) => {
     const descriptor = descriptorFor(id)
@@ -108,7 +106,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     change(state => {
       setEditorPanelOpen(state, untrack(descriptors), id, true)
       if (editorPanelDescriptorsForMobile(untrack(descriptors)).some(panel => panel.id === id))
-        state.activeMobileTab = id
+        chosenMobileTab = state.activeMobileTab = id
     })
   }
   const toggle = (id: string) => {
@@ -126,17 +124,12 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     descriptors,
     state,
     snapshot,
-    sync,
     refreshDescriptors() {
-      const current = snapshot()
-      retained = {
-        sizes: { ...retained.sizes, ...current.sizes },
-        collapsed: { ...retained.collapsed, ...current.collapsed },
-        open: { ...retained.open, ...current.open },
-        activeMobileTab: current.activeMobileTab
-      }
-      sync(retained)
       const list = untrack(descriptors)
+      retained = retain(retained, snapshot())
+      const next = createEditorPanelLayoutState(list, retained)
+      retained = retain(retained, next)
+      change(state => Object.assign(state, next))
       for (const panel of list) {
         if (!waiting.has(panel.id) || panel.empty) continue
         waiting.delete(panel.id)

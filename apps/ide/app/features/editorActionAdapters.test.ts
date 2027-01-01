@@ -57,12 +57,8 @@ describe('editor action adapters', () => {
 
   it('keeps Visual Editor controls in the shared tab action bar', () => {
     const calls: string[] = []
-    let query = ''
     const capabilities = {
-      query: () => query,
-      setQuery: (value: string) => {
-        query = value
-      },
+      setSearch: (mode: string) => calls.push(mode),
       problemCount: () => 2,
       nextProblem: () => calls.push('problem'),
       showAllOptional: () => false,
@@ -79,18 +75,17 @@ describe('editor action adapters', () => {
       },
       jsonFormActionAdapter.getState({})
     )
-    const search = groups
-      .flatMap(group => group.entries ?? [])
-      .find(entry => 'type' in entry && entry.type === 'search')
-    expect(search).toMatchObject({ id: 'jsonForm.find', label: 'Find a setting' })
-    if (search && 'type' in search && search.type === 'search') search.onInput('health')
-    expect(query).toBe('health')
     const actions = flattenActionGroups(groups)
     const problems = actions.find(action => action.id === 'jsonForm.nextProblem')!
     expect(typeof problems.badge === 'function' ? problems.badge() : problems.badge).toBe(2)
-    for (const id of ['jsonForm.nextProblem', 'jsonForm.showAllOptional', 'jsonForm.openSource'])
+    for (const id of [
+      'jsonForm.find',
+      'jsonForm.nextProblem',
+      'jsonForm.showAllOptional',
+      'jsonForm.openSource'
+    ])
       actions.find(action => action.id === id)!.run?.()
-    expect(calls).toEqual(['problem', 'optional', 'code'])
+    expect(calls).toEqual(['find', 'problem', 'optional', 'code'])
   })
 
   it('round-trips the complete Flow pane state through the action adapter', () => {
@@ -138,7 +133,6 @@ describe('editor action adapters', () => {
     const current = session(viewState, 'document', null)
     particleActionAdapter.writeState(viewState, {
       view: 'scenario',
-      panels: {} as never,
       playing: false,
       time: 2,
       cameraView: 'front',
@@ -154,19 +148,11 @@ describe('editor action adapters', () => {
     expect(viewState).not.toHaveProperty('particleActionState')
   })
 
-  it('normalizes the initial particle panel layout before actions render', () => {
-    const viewState: EditorViewState = { view: 'file', panels: null }
+  it('falls back to the Recipe for a view this version does not know', () => {
+    const viewState: EditorViewState = { view: 'file' }
     const state = particleActionAdapter.getState(viewState, session(viewState, 'document', null))
 
-    // A view this version does not know falls back to the Recipe.
     expect(state.view).toBe('recipe')
-    expect(state.panels.open).toEqual({
-      preview: true,
-      parts: true,
-      recipe: true,
-      timeline: true
-    })
-    expect(state.panels.activeMobileTab).toBe('preview')
   })
 
   it('keeps texture action state with texture view preferences', () => {
@@ -187,13 +173,8 @@ describe('editor action adapters', () => {
     expect(viewState).not.toHaveProperty('textureActionState')
   })
 
-  it('reads tool ids stored before the studio redesign as studio tools', () => {
-    const viewState: EditorViewState = { textureView: { tool: 'brush' } }
-    expect(textureActionAdapter.getState(viewState).tool).toBe('pencil')
-  })
-
   it('exposes texture-set availability to the local panel actions', () => {
-    const viewState: EditorViewState = { textureView: { tool: 'brush' } }
+    const viewState: EditorViewState = { textureView: { tool: 'pencil' } }
     const current = session(viewState, 'binary', null, true)
     const state = textureActionAdapter.getState(viewState, current)
     expect(state.hasTextureSet).toBe(true)

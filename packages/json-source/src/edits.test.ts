@@ -1,5 +1,5 @@
-import { Strings } from '@salpland/columns'
-import { EditorDocument } from '@salpland/pegea/document'
+import { Strings } from '@salplabs/columns'
+import { EditorDocument } from '@salplabs/pegea/document'
 import { describe, expect, it } from 'vite-plus/test'
 import { Edits } from './edits'
 import { changesFor, type JsonEdit } from './jsonEdit'

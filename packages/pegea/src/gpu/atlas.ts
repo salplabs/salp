@@ -1,4 +1,4 @@
-import { isWebKit } from '@salpland/gpu'
+import { isWebKit } from '@salplabs/gpu'
 import { MOST_LINES, OWN_COLOR, packGlyph, WIDEST_GLYPH } from './shader'
 
 const WIDTH = 2048

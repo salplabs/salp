@@ -1,5 +1,5 @@
 //! Pure builtin transformations shared by the registry and direct graph evaluation.
-use crate::{ArrayMerge, ContentKind, ModuleContent, TransformCx};
+use crate::{ContentKind, ModuleContent, TransformCx};
 use salp_json::EditedValue;
 use salp_project_config::builtins::BuiltinTransformer;
 use serde_json::Value;
@@ -97,17 +97,6 @@ pub fn omit(
     Ok(content)
 }
 
-fn array_merge_from_options(options: &BTreeMap<String, Value>) -> ArrayMerge {
-    let opt = options
-        .get("array")
-        .or_else(|| options.get("replace_arrays"));
-    match opt {
-        Some(Value::Bool(true)) => ArrayMerge::Replace,
-        Some(Value::String(s)) if s == "replace" || s == "true" => ArrayMerge::Replace,
-        _ => ArrayMerge::Concat,
-    }
-}
-
 fn should_omit(options: &BTreeMap<String, Value>) -> bool {
     match options.get("omit") {
         Some(Value::Bool(true)) => true,
@@ -149,10 +138,10 @@ where
     D: IntoIterator<Item = (&'a str, M)>,
     F: FnMut(&'a str),
 {
-    if content.read().is_none() {
+    if content.kind() != crate::ContentKind::Json {
         return Err(TransformError("expected JSON content".into()));
     }
-    let replace_arrays = array_merge_from_options(options) == ArrayMerge::Replace;
+    let replace_arrays = options.get("array").and_then(Value::as_str) == Some("replace");
     let omit_deps = should_omit(options);
 
     // Deno: result = baseFirst ? {} : merge({}, fileContent). The file is
@@ -169,17 +158,17 @@ where
     };
 
     for (arg, dep) in deps {
-        let Some(source) = dep.borrow().edit_source() else {
+        let Some(source) = dep.borrow().open_json() else {
             continue;
         };
-        result.merge(source, replace_arrays);
+        result.merge(source.edit_source(), replace_arrays);
         if omit_deps {
             on_omit_dep(arg);
         }
     }
 
-    if let Some(source) = file.as_ref().and_then(ModuleContent::edit_source) {
-        result.merge(source, replace_arrays);
+    if let Some(source) = file.as_ref().and_then(ModuleContent::open_json) {
+        result.merge(source.edit_source(), replace_arrays);
     }
 
     Ok(ModuleContent::edited(result))
@@ -230,8 +219,8 @@ where
             ModuleContent::Lang(text) => file_text.extend(text),
             other => file_text.push_str(
                 &other
-                    .read()
-                    .and_then(|json| serde_json::to_string(&json).ok())
+                    .open_json()
+                    .and_then(|json| serde_json::to_string(&json.view()).ok())
                     .unwrap_or_default(),
             ),
         }

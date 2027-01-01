@@ -27,7 +27,7 @@ struct Shape<'s> {
     names: HashMap<(usize, Option<&'s str>), usize>,
     queue: VecDeque<Part<'s>>,
     budget: usize,
-    checkpoint: Option<&'s dyn Fn()>,
+    stopped: Option<Stopped<'s>>,
 }
 
 /// Adds what is below `property`. Every member, item and shared part takes one from the budget, and
@@ -40,7 +40,7 @@ pub(super) fn grow<'s>(
     base: &'s str,
     depth: usize,
     budget: &mut usize,
-    checkpoint: Option<&'s dyn Fn()>,
+    stopped: Option<Stopped<'s>>,
 ) -> BedrockSchemaProperty {
     let mut shape = Shape {
         catalog,
@@ -48,7 +48,7 @@ pub(super) fn grow<'s>(
             property,
             parent: 0,
             is_item: false,
-            parts: HashSet::new(),
+            parts: HashSet::default(),
         }],
         names: HashMap::new(),
         queue: VecDeque::from([Part {
@@ -58,7 +58,7 @@ pub(super) fn grow<'s>(
             depth,
         }]),
         budget: *budget - 1,
-        checkpoint,
+        stopped,
     };
     while let Some(part) = shape.queue.pop_front() {
         shape.describe(part);
@@ -76,8 +76,9 @@ impl<'s> Shape<'s> {
             base,
             depth,
         } = part;
-        if let Some(checkpoint) = self.checkpoint {
-            checkpoint();
+        if self.stopped.is_some_and(|stopped| stopped()) {
+            self.budget = 0;
+            self.queue.clear();
         }
         if self.budget == 0
             || depth >= MAX_RECURSIVE_SCHEMA_SHAPE_DEPTH
@@ -168,13 +169,13 @@ impl<'s> Shape<'s> {
             return;
         }
         self.budget -= 1;
-        let mut property = self.catalog.schema_property_depth_checked(
+        let mut property = self.catalog.schema_property_depth(
             name.unwrap_or("[]"),
             schema,
             base,
             depth,
             &mut 0,
-            self.checkpoint,
+            self.stopped,
         );
         property.required = is_required;
         let node = match self.names.entry((parent, name)) {
@@ -188,7 +189,7 @@ impl<'s> Shape<'s> {
                     property,
                     parent,
                     is_item: name.is_none(),
-                    parts: HashSet::new(),
+                    parts: HashSet::default(),
                 });
                 *place.insert(self.nodes.len() - 1)
             }

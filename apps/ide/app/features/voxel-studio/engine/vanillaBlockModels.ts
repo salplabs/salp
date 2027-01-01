@@ -1,7 +1,7 @@
-import type { BedrockGeometry, Vec3 } from '@salpland/model-viewer/core'
+import type { BedrockGeometry, Vec3 } from '@salplabs/model-viewer/core'
 import type { BlockModelDefinition, BlockModelMaterial } from './blockModels'
 import type { StudioBlock } from './studioTypes'
-import type { WorldBlockLibrary } from '@salpland/ide-runtime/protocol'
+import type { WorldBlockLibrary } from '@salplabs/ide-runtime/protocol'
 import { resolveVanillaSpecialModel } from './vanillaSpecialModels'
 import { combineBlockModelParts } from './blockModelParts'
 import { vanillaGeometries, vanillaModelCatalogLoaded } from '~/features/shared/vanillaModelCatalog'
@@ -9,7 +9,7 @@ import { vanillaGeometries, vanillaModelCatalogLoaded } from '~/features/shared/
 /**
  * Vanilla special shapes are ordinary Bedrock entity geometry. The JSON holds
  * the cuboids, double-sided planes and per-face material/UV rectangles (served
- * by the language service from `bedrock_data/studio/voxel`); this
+ * by the language service from `bedrock/studio/voxel` of the data); this
  * adapter only selects state variants and rotates bones. There is no second
  * geometry compiler or special-block tessellator.
  *

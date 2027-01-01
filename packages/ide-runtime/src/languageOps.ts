@@ -6,7 +6,7 @@ import type {
   StructureCreateRequest,
   StructureEditInput,
   WorldGenerator
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { createWorkerRpc, type WorkerRpc } from './workerRpc'
@@ -95,11 +95,12 @@ export async function languageClassifyBedrockFiles(files: FileToClassify[]) {
   ).kinds
 }
 export async function languageVanillaBlockModels() {
-  const { geometries, templates } = await statelessLanguageService().request({
-    domain: 'language',
-    request: { type: 'vanillaBlockModels' }
-  })
-  return { geometries, templates }
+  return (
+    await statelessLanguageService().request({
+      domain: 'language',
+      request: { type: 'vanillaBlockModels' }
+    })
+  ).models
 }
 export async function languageParseTextureSet(source: string): Promise<unknown> {
   return (
@@ -171,8 +172,8 @@ export async function languageScaffoldCatalog() {
 /** Archives arrive as frame blobs beside their allocation metadata. */
 export async function languageExport(
   root: FileSystemDirectoryHandle,
-  request: Omit<import('@salpland/protocol').ExportRequest, 'path'>
-): Promise<import('@salpland/protocol').ExportResult> {
+  request: Omit<import('@salplabs/protocol').ExportRequest, 'path'>
+): Promise<import('@salplabs/protocol').ExportResult> {
   const { type: _type, ...result } = await languageService(root, 'path').request({
     domain: 'build',
     request: { type: 'export', ...request, path: '' }

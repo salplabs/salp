@@ -1,4 +1,5 @@
-import { GraphView, GRID_STEP, neighbour, type Host, type Theme } from '@salpland/catena'
+import { type Jsonc } from '@salplabs/json-source'
+import { GraphView, GRID_STEP, neighbour, type Host, type Theme } from '@salplabs/catena'
 import {
   DIVIDED,
   Graph,
@@ -8,26 +9,28 @@ import {
   NONE,
   pinRow,
   rightPin,
+  kindOf,
   rowBits,
-  SELECTED
-} from '@salpland/catena/graph'
+  SELECTED,
+  type Texts
+} from '@salplabs/catena/graph'
 import {
   layoutControllerGraph,
   type controllerEdits,
   type ControllerGraph,
   type ControllerState,
   type StatePosition
-} from '@salpland/editor-model'
-import type { TransitionInspection } from '@salpland/model-viewer/core'
+} from '@salplabs/editor-model'
+import type { TransitionInspection } from '@salplabs/model-viewer/core'
 import { watchGpuPreference } from '~/utils/idePreferences'
-import { readGraphTheme, watchGraphTheme } from '@salpland/ui/graph-theme'
+import { readGraphTheme, watchGraphTheme } from '@salplabs/ui/graph-theme'
 
 type Edits = ReturnType<typeof controllerEdits>
 export type Positions = Record<string, StatePosition>
 
 export interface ControllerCanvasHost {
   /** Writes an edit. With `from`, only if the transitions of that state are still those shown. */
-  edit(change: (edits: Edits, source: string) => string | null, from?: string): void
+  edit(change: (edits: Edits, source: Jsonc) => Jsonc | null, from?: string): void
   select(state: string | null): void
   moved(positions: Positions): void
 }
@@ -74,10 +77,12 @@ export const stateHeight = (state: ControllerState) => heightOf(rowsOf(state))
  * An animation controller on a canvas. A state is a card, and each of its transitions is a row with
  * a wire to where it leads, in the order the game tries them.
  */
-export class ControllerCanvas implements Host {
+export class ControllerCanvas implements Host, Texts {
   readonly graph = new Graph()
   readonly view: GraphView
   private readonly nodes = new Map<string, number>()
+  /** The state that each card shows. */
+  private readonly states: ControllerState[] = []
   private shown: ControllerGraph | null = null
   private current: string | null = null
   private inspected: readonly TransitionInspection[] = []
@@ -86,7 +91,7 @@ export class ControllerCanvas implements Host {
   private readonly stops: (() => void)[] = []
 
   constructor(private readonly host: ControllerCanvasHost) {
-    this.view = new GraphView(this.graph, this)
+    this.view = new GraphView(this.graph, this, this)
     const { element } = this.view
     element.setAttribute('role', 'application')
     element.setAttribute('aria-label', 'Controller states')
@@ -152,33 +157,50 @@ export class ControllerCanvas implements Host {
 
   private write(state: ControllerState, { x, y }: StatePosition): void {
     const { graph, nodes } = this
-    const { strings } = graph
     let node = nodes.get(state.name)
     if (node === undefined) nodes.set(state.name, (node = graph.addNode(STATE)))
+    this.states[node] = state
     const count = rowsOf(state)
     graph.setRowCount(node, count)
     graph.sizeNode(node, WIDTH, heightOf(count))
     graph.moveNode(node, x, y)
-    const first = graph.firstRow[node]!
-    let row = first + 1
-    const put = (label: string, detail = '', bits = 0, tag = NONE) => {
-      graph.setRow(row, strings.id(label), strings.id(detail), bits)
+    graph.rewrite(node)
+    const before = count - state.transitions.length
+    for (let at = 1; at < count; at++) {
+      const row = graph.firstRow[node]! + at
+      const index = at < before ? NONE : at - before
+      graph.setRow(row, index === NONE ? 0 : rowBits(0, TRANSITION, index ? 0 : DIVIDED))
       // Rows move when one is added above, and only transitions have wires.
-      while (!bits && graph.firstWire[rightPin(row)] !== NONE)
+      while (index === NONE && graph.firstWire[rightPin(row)] !== NONE)
         graph.disconnect(graph.firstWire[rightPin(row)]!)
-      graph.rowTag[row++] = tag
+      graph.rowTag[row] = index
     }
+  }
+
+  label(row: number): string {
+    const { graph } = this
+    const state = this.states[graph.nodeOfRow(row)]!
     const { animations } = state
-    if (!animations.length) put('No animations')
-    const isLong = animations.length > MOST_ANIMATIONS
-    const shown = isLong ? MOST_ANIMATIONS - 1 : animations.length
-    for (let at = 0; at < shown; at++)
-      put(animations[at]!.name, short(animations[at]!.weight ?? ''))
-    if (isLong) put(`${animations.length - shown} more`)
-    if (hasScripts(state)) put('Scripts', `${state.onEntry.length} in · ${state.onExit.length} out`)
-    state.transitions.forEach(({ condition, target }, index) =>
-      put(short(condition), target, rowBits(0, TRANSITION, index ? 0 : DIVIDED), index)
-    )
+    const index = graph.indexOfRow(row)
+    if (!index) return state.name
+    if (graph.rowTag[row] !== NONE) return short(state.transitions[graph.rowTag[row]!]!.condition)
+    if (index > animationRows(state)) return 'Scripts'
+    if (index === MOST_ANIMATIONS && animations.length > MOST_ANIMATIONS)
+      return `${animations.length - MOST_ANIMATIONS + 1} more`
+    return animations[index - 1]?.name ?? 'No animations'
+  }
+
+  detail(row: number): string {
+    const { graph } = this
+    const node = graph.nodeOfRow(row)
+    const state = this.states[node]!
+    const index = graph.indexOfRow(row)
+    if (!index) return ['', 'initial', 'now'][kindOf(graph.look[node * 2]!)]!
+    if (graph.rowTag[row] !== NONE) return state.transitions[graph.rowTag[row]!]!.target
+    if (index > animationRows(state))
+      return `${state.onEntry.length} in · ${state.onExit.length} out`
+    const isMore = index === MOST_ANIMATIONS && state.animations.length > MOST_ANIMATIONS
+    return isMore ? '' : short(state.animations[index - 1]?.weight ?? '')
   }
 
   private wire(state: ControllerState): void {
@@ -212,16 +234,18 @@ export class ControllerCanvas implements Host {
 
   private colour(): void {
     const { graph, nodes, shown, current, inspected } = this
-    const { strings } = graph
     if (!shown) return
     for (const state of shown.states) {
       const node = nodes.get(state.name)!
       const isCurrent = state.name === current
       const isInitial = state.name === shown.initial
-      graph.setKind(node, isCurrent ? CURRENT : isInitial ? INITIAL : STATE)
-      const note = isCurrent ? 'now' : isInitial ? 'initial' : ''
-      const bits = rowBits(ENTRY, NEW_TRANSITION)
-      graph.setRow(graph.firstRow[node]!, strings.id(state.name), strings.id(note), bits)
+      const kind = isCurrent ? CURRENT : isInitial ? INITIAL : STATE
+      if (kindOf(graph.look[node * 2]!) !== kind) {
+        // The header says it too.
+        graph.setKind(node, kind)
+        graph.rewrite(node)
+      }
+      graph.setRow(graph.firstRow[node]!, rowBits(ENTRY, NEW_TRANSITION))
       for (let index = 0; index < state.transitions.length; index++) {
         const wire = graph.firstWire[this.pinOf(node, index)]!
         if (wire === NONE) continue
@@ -240,7 +264,7 @@ export class ControllerCanvas implements Host {
   // Selection
 
   private nameOf(node: number): string {
-    return this.graph.strings.text(this.graph.label[this.graph.firstRow[node]!]!)
+    return this.states[node]!.name
   }
 
   private selection(): number[] {
@@ -291,7 +315,7 @@ export class ControllerCanvas implements Host {
   private lead(
     from: number,
     target: string,
-    prepare?: (edits: Edits, text: string) => string | null
+    prepare?: (edits: Edits, text: Jsonc) => Jsonc | null
   ) {
     const { graph } = this
     const state = this.nameOf(graph.nodeOfRow(pinRow(from)))
@@ -329,7 +353,7 @@ export class ControllerCanvas implements Host {
   /** A wire that ends on the canvas leads to a new state there. */
   dropWire(pin: number, x: number, y: number): void {
     const name = this.freeName()
-    const add = (edits: Edits, source: string) => edits.addState(source, name)
+    const add = (edits: Edits, source: Jsonc) => edits.addState(source, name)
     this.placeNew(name, isRight(pin) ? x : x - WIDTH, y)
     if (isRight(pin)) this.lead(pin, name, add)
     else {
@@ -420,7 +444,7 @@ export class ControllerCanvas implements Host {
     if (!names.length) return
     this.host.select(null)
     this.host.edit((edits, source) =>
-      names.reduce<string | null>((text, name) => text && edits.removeState(text, name), source)
+      names.reduce<Jsonc | null>((text, name) => text && edits.removeState(text, name), source)
     )
   }
 

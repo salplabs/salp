@@ -1,6 +1,6 @@
 /**
  * Data-driven values Create Feature can change while copying a feature
- * (`crates/bedrock/bedrock_data/studio/feature/settings.json`), per member
+ * (`bedrock/studio/feature/settings.json` of the data), per member
  * kind: a feature's settings are those of every member it owns.
  *
  * A setting is found wherever its component appears: base components,
@@ -13,8 +13,8 @@
  * Edits replace values in place, so comments and formatting stay as written.
  */
 import {
+  Jsonc,
   appendJsoncObjectProperty,
-  blankJsoncComments,
   childPointer,
   decodePointerSegment,
   hasJsoncValue,
@@ -25,8 +25,8 @@ import {
   pointerSegments,
   replaceJsoncValue,
   valueAtPointer as valueAt
-} from '@salpland/json-source'
-import settingsData from '../../../../../crates/bedrock/bedrock_data/studio/feature/settings.json'
+} from '@salplabs/json-source'
+import settingsData from '@salplabs/data/bedrock/studio/feature/settings.json'
 import type {
   FeatureKindSettings,
   FeatureSetting,
@@ -102,11 +102,6 @@ function expandScope(root: unknown, scope: FeatureSettingScope): ScopeMatch[] {
       pointer: entry.pointer,
       label: fill(scope.label, entry)
     }))
-}
-
-/** JSONC parsed once with its comments blanked, so offsets and values agree. */
-function parse(text: string): unknown {
-  return jsoncNodeValue(blankJsoncComments(text), '')
 }
 
 /** Every scope of a parsed definition; ids repeated by two scopes get `#2`. */
@@ -195,7 +190,7 @@ function addableScopes(
 export function scanFeatureSettings(text: string, kind: string, member = ''): FeatureSetting[] {
   const data = featureKindSettings(kind)
   if (!data) return []
-  const root = parse(text)
+  const root = jsoncNodeValue(new Jsonc(text), '')
   const scopes = scopesOf(root, data)
   return data.settings.flatMap(definition => {
     const occurrences = occurrencesOf(root, scopes, definition, member).map(
@@ -334,11 +329,11 @@ export function applyFeatureSettings(
 ): string {
   const data = featureKindSettings(kind)
   if (!data || !Object.keys(edits).length) return text
-  let result = text
+  let result = new Jsonc(text)
   for (const definition of data.settings) {
     const everywhere = edits[definition.id]
     // Rescan per setting: an earlier one may have added a shared component.
-    const root = parse(result)
+    const root = jsoncNodeValue(result, '')
     const scopes = scopesOf(root, data)
     const found = occurrencesOf(root, scopes, definition, '')
     for (const occurrence of found) {
@@ -380,5 +375,5 @@ export function applyFeatureSettings(
       options.written?.push(childPointer(scope.pointer, key))
     }
   }
-  return result
+  return result.source
 }

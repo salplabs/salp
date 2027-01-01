@@ -1,8 +1,8 @@
 import { createSignal } from '@solidjs/signals'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { SidebarFeatureDuplicate, SidebarFeatureDuplicateSnapshot } from '~/shared/sidebarHost'
-import { fileTypeDuplicateLabel } from '@salpland/ide-runtime/browser/shell'
-import type { FeaturePlanner } from './featurePlanner'
+import { fileTypeDuplicateLabel } from '@salplabs/ide-runtime/browser/shell'
+import type { FeaturePlanner } from '~/shared/featurePlanning'
 import type { FeatureDuplicate } from './useFeatureStudio'
 
 const closed: SidebarFeatureDuplicateSnapshot = {

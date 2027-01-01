@@ -6,8 +6,8 @@ import {
   createUiExtensionHost,
   type FileReferences,
   type TabContribution
-} from '@salpland/ide-extension-api'
-import { DependencyView } from '@salpland/extension-feature-dependencies/dependency-view'
+} from '@salplabs/ide-extension-api'
+import { DependencyView } from '@salplabs/extension-feature-dependencies/dependency-view'
 import { bundledUiExtensions } from '../../app/extensions/bundledUi'
 
 const extension = bundledUiExtensions.find(item => item.manifest.id === 'feature-dependencies')!
@@ -50,6 +50,7 @@ async function setup() {
   // host does.
   const stored = new Map<string, string>()
   const files = {
+    icon: () => ({ icon: 'i-lucide-file' }),
     read: vi.fn(async (_path: string, _signal: AbortSignal): Promise<Uint8Array | null> => null),
     write: vi.fn(async (_files: unknown, _signal: AbortSignal) => {}),
     editText: vi.fn(async (path: string, change: (current: string | null) => string | null) => {

@@ -5,7 +5,7 @@ import {
   PerspectiveCamera,
   Scene,
   Vector3
-} from '@salpland/scene'
+} from '@salplabs/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import { bedrockToViewerPosition } from './core/math'

@@ -1,17 +1,24 @@
-/** Return whether a bone inherits a lock from any ancestor. */
-export function hasLockedAncestor(
-  name: string,
-  parents: ReadonlyMap<string, string | undefined>,
-  lockedBones: ReadonlySet<string>
-): boolean {
-  let parent = parents.get(name)
-  const seen = new Set<string>()
-  while (parent && !seen.has(parent)) {
-    if (lockedBones.has(parent)) return true
-    seen.add(parent)
-    parent = parents.get(parent)
+/** The bones that inherit a lock from an ancestor. */
+export function bonesUnderLocks(
+  bones: readonly { name: string; parent?: string }[],
+  locks: Readonly<Record<string, boolean>>
+): ReadonlySet<string> {
+  const inherited = new Set<string>()
+  if (!bones.some(bone => locks[bone.name] === true)) return inherited
+  const parents = new Map(bones.map(bone => [bone.name, bone.parent]))
+  for (const { name } of bones) {
+    const seen = new Set<string>()
+    let parent = parents.get(name)
+    while (parent && !seen.has(parent)) {
+      if (locks[parent] === true || inherited.has(parent)) {
+        inherited.add(name)
+        break
+      }
+      seen.add(parent)
+      parent = parents.get(parent)
+    }
   }
-  return false
+  return inherited
 }
 
 /** Toggle one session-only lock without mutating the input object. */

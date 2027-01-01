@@ -9,7 +9,7 @@ import {
   ViewportBarDivider,
   ViewportSlot,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { createSignal, For, Show } from 'solid-js'
 import type { DialogueButton } from '../../../app/features/dialogue/model'
 import type { DialogueController } from './DialogueChoices'

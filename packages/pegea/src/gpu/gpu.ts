@@ -1,4 +1,4 @@
-import { connectGpu as connectShared, type Gpu } from '@salpland/gpu'
+import { connectGpu as connectShared, type Gpu } from '@salplabs/gpu'
 import { FONT_SMOOTHING, GlyphAtlas } from './atlas'
 import { installStyle } from '../view/style'
 import { BOX_SIZE, GLYPH_FIELDS, SHADER } from './shader'
@@ -23,20 +23,26 @@ export let connected: TextGpu | null = null
 export function connectGpu(): Promise<TextGpu | null> {
   return (shared ??= connect()
     .catch(error => {
-      console.warn('The DOM draws the code editor, because the GPU did not start.', error)
+      console.warn('The code editor runs without the GPU.', error)
       return null
     })
-    .then(gpu => (connected = gpu)))
+    .then(gpu => {
+      connected = gpu
+      // The next editor tries again once there is no connection.
+      const release = () => {
+        shared = undefined
+        connected = null
+      }
+      if (gpu) void gpu.gpu.device.lost.then(release)
+      else release()
+      return gpu
+    }))
 }
 
 async function connect(): Promise<TextGpu | null> {
   const gpu = await connectShared()
   if (!gpu) return null
   const { device, format } = gpu
-  void device.lost.then(() => {
-    shared = undefined
-    connected = null
-  })
   const { VERTEX, FRAGMENT } = GPUShaderStage
   const layout = device.createBindGroupLayout({
     entries: [

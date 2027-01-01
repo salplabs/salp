@@ -8,7 +8,7 @@ import {
   type HostError,
   type ProtocolInfo,
   type SalpCapabilities
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export type { ErrorCode, HostError, ProtocolInfo, HostCapability }
 

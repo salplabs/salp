@@ -1,4 +1,4 @@
-import type { ModelAssetOwner, ModelAssets } from '@salpland/ide-runtime/protocol'
+import type { ModelAssetOwner, ModelAssets } from '@salplabs/ide-runtime/protocol'
 import type { ModelPreviewSeedKind } from './modelKinds'
 import {
   builtinBlockGeometry,
@@ -15,11 +15,12 @@ import type {
   ResolvedPreviewAssets
 } from './types'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { missingGeometries, type MissingAsset } from '~/shared/preview/missingAssets'
 import {
   geometryIdentifiersFromValue,
   parseGeometryJson,
   type GeometryEntry
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 
 /**
  * The layered index answers which owners bind which assets, with final paths
@@ -108,6 +109,7 @@ type ResolvedOwner = {
   geometryPaths: (string | null)[]
   texturePaths: string[]
   animationPaths: string[]
+  missing: MissingAsset[]
   attachableContext?: AttachablePreviewContext
   /** Seed identifiers a fallback lookup admitted this owner for; absent for indexed owners. */
   answers?: string[]
@@ -130,6 +132,7 @@ async function completeOwner(
     geometryPaths: owner.geometries.map(geometry => geometry.path ?? null),
     texturePaths: owner.texturePaths,
     animationPaths: owner.animationPaths,
+    missing: missingGeometries(owner),
     ...(attachable ? { attachableContext: attachable.context } : {})
   }
 }
@@ -271,6 +274,18 @@ function groupedOwner(owner: ResolvedOwner): AnimationOwner | null {
     })
   })
   return geometries.length > 0 ? { clientEntityPath: owner.path, geometries } : null
+}
+
+function missingAssets(
+  kind: string,
+  identifiers: string[],
+  owners: ResolvedOwner[]
+): MissingAsset[] {
+  // A geometry draws itself, whatever its owners lack.
+  if (kind === 'geometry') return []
+  if (kind === 'entity' && !owners.length)
+    return identifiers.slice(0, 1).map(name => ({ kind: 'clientEntity', name }))
+  return owners.flatMap(owner => owner.missing)
 }
 
 /**
@@ -461,12 +476,13 @@ export async function resolveBuiltinBlockPreviewAssets(
 /**
  * Resolve grouped geometry/texture pairs for model preview and entity-seed edit.
  * Geometry selection drives the texture list (union per geometry across owners).
+ * Null when the file names nothing to draw; `missing` is what it names in vain.
  */
 export async function resolveGroupedPreviewAssets(
   query: ModelAssetQuery,
   path: string,
   seedKind?: ModelPreviewSeedKind | null
-): Promise<ResolvedGroupedPreviewAssets | null> {
+): Promise<(ResolvedGroupedPreviewAssets & { missing: MissingAsset[] }) | null> {
   const kind = seedKind ?? (await resolveModelPreviewSeedKind(path))
   if (!kind) return null
   const { identifiers, owners } = await modelOwners(query, path, kind)
@@ -484,13 +500,15 @@ export async function resolveGroupedPreviewAssets(
         }))
       : owners.map(groupedOwner).filter((owner): owner is AnimationOwner => !!owner)
   const geometries = mergeGroupedGeometries(grouped)
-  if (geometries.length === 0) return null
+  const missing = missingAssets(kind, identifiers, owners)
+  if (geometries.length === 0 && !missing.length) return null
   const attachableContext = geometries.find(entry => entry.attachableContext)?.attachableContext
   return {
     seedPath: path,
     seedKind: kind,
     owners: grouped,
     geometries,
+    missing,
     ...(attachableContext ? { attachableContext } : {})
   }
 }

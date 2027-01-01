@@ -1,5 +1,5 @@
-import type { McStructureBlock } from '@salpland/ide-runtime/protocol'
-import { transformBlockStates, type BlockTransform } from '@salpland/ide-runtime/browser'
+import type { McStructureBlock } from '@salplabs/ide-runtime/protocol'
+import { transformBlockStates, type BlockTransform } from '@salplabs/ide-runtime/browser'
 
 export type BuilderTransform = BlockTransform
 

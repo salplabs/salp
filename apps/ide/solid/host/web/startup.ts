@@ -1,15 +1,25 @@
-import { prebootLastWebProject } from '@salpland/ide-runtime/browser/hub'
+import {
+  dataServerFromQuery,
+  followDataServer,
+  prebootLastWebProject
+} from '@salplabs/ide-runtime/browser/hub'
 import { isStaleChunkError } from '../../staleChunk'
 
 export const kind = 'web'
 export function startHost() {
+  // First, so no worker starts with the stored data.
+  const dataServer = dataServerFromQuery(location.search)
+  const unfollow = dataServer && followDataServer(dataServer, () => location.reload())
   try {
     prebootLastWebProject(localStorage.getItem('salp-last-workspace-id'))
   } catch {
     // Ignore restricted storage environments.
   }
   window.addEventListener('vite:preloadError', recoverStaleChunk)
-  import.meta.hot?.dispose(() => window.removeEventListener('vite:preloadError', recoverStaleChunk))
+  import.meta.hot?.dispose(() => {
+    window.removeEventListener('vite:preloadError', recoverStaleChunk)
+    if (unfollow) unfollow()
+  })
 }
 
 // Reload a stale deployment only once. Propagate application errors.

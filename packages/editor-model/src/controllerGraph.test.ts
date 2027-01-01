@@ -1,3 +1,4 @@
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
 import { controllerEdits, layoutControllerGraph, readControllerGraph } from './controllerGraph'
 
@@ -22,7 +23,7 @@ const source = `{
     }
   }
 }`
-const edits = controllerEdits('animation_controllers', 'controller.animation.pig.move')
+const edits = onTexts(controllerEdits('animation_controllers', 'controller.animation.pig.move'))
 
 describe('controller graphs', () => {
   it('reads states, weighted animations, ordered transitions and scripts', () => {

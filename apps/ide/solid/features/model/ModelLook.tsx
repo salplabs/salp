@@ -1,6 +1,7 @@
+import { type Jsonc } from '@salplabs/json-source'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { TooltipArea, Badge, Empty, EmptyState, InspectorSection, Switch } from '@salpland/ui'
-import { fieldLiteral, readRenderController, renderControllerEdits } from '@salpland/editor-model'
+import { TooltipArea, Badge, Empty, InspectorSection, Switch } from '@salplabs/ui'
+import { fieldLiteral, readRenderController, renderControllerEdits } from '@salplabs/editor-model'
 import { setDescriptionValue } from '../../../app/features/model/entityDescriptionEdits'
 import { shallowEqual } from '../../../app/utils/shallowEqual'
 import { ModelLookArrays } from './ModelLookArrays'
@@ -108,7 +109,7 @@ export function ModelLook(props: {
   const editable = (id: string) => exposed().canWriteProject() && !!targets()[id] && !locked(id)
   const [editError, setEditError] = createSignal<string | null>(null)
   /** Edit a render controller's file, save it and run the entity again. */
-  const edit = async (id: string, change: (text: string) => string | null) =>
+  const edit = async (id: string, change: (text: Jsonc) => Jsonc | null) =>
     setEditError(await exposed().editRenderController(id, change))
   const [duplicating, setDuplicating] = createSignal(false)
   const duplicate = async (id: string) => {
@@ -173,7 +174,7 @@ export function ModelLook(props: {
       <Show
         when={controllers().length}
         fallback={
-          <EmptyState
+          <Empty
             variant="sidebar"
             icon="layers"
             title="No render controllers"

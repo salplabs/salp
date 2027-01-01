@@ -3,11 +3,11 @@ import { createMemo, setContext } from '@solidjs/signals'
 
 import { mountOwner } from '../../../test/owner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { FeatureGroup } from '@salpland/ide-runtime/protocol'
+import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { animationEditorDataPath } from '@salpland/editor-model'
+import { animationEditorDataPath } from '@salplabs/editor-model'
 import { buildFeatureGroups } from '~/shared/featureGroups'
 import {
   FeatureTabProjectKey,
@@ -64,9 +64,7 @@ async function fixture() {
   const model = session.resources.find(resource => resource.kind === 'collection') as ModelResource
   model.bindSources({
     geometryPath,
-    animationPath,
-    parseGeometry: async () => null,
-    parseAnimation: async () => null
+    animationPath
   })
   await model.flush()
   const note = workspace.open({ path: 'notes.txt', content: 'notes', preview: false }).tab

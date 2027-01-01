@@ -190,16 +190,12 @@ fn molang_context_profiles_cover_catalog_argument_roles_and_resolve_sources() {
         }
         for signature in salp_molang::definitions::signatures() {
             if !signature.name.starts_with("query.")
-                || !salp_molang::definitions::query_allowed(&signature.name, &context)
+                || !salp_molang::definitions::query_allowed(signature.name, &context)
             {
                 continue;
             }
             for parameter in &signature.parameters {
-                if let Some(role) = parameter
-                    .source
-                    .as_ref()
-                    .filter(|role| role.as_str() != "literal")
-                {
+                if let Some(role) = parameter.source.filter(|role| *role != "literal") {
                     assert!(
                         context.arguments.contains_key(role),
                         "{}: missing {role}",
@@ -1059,7 +1055,7 @@ fn controller_files_report_what_the_schema_cannot() {
             .findings
             .iter()
             .filter(|finding| finding.rule.starts_with("std/controller/"))
-            .map(|finding| (finding.rule.clone(), finding.message.clone()))
+            .map(|finding| (finding.rule.to_string(), finding.message.clone()))
             .collect();
         found.sort();
         found

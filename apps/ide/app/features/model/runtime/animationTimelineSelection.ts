@@ -9,7 +9,7 @@ import {
   type AnimationDocument,
   type AnimationKeyframeSide,
   type AnimationTransformChannel
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { adjacentStudioTime } from '~/utils/studioInteractions'
 import type { ModelAnimationPreviewViewer } from '../modelAnimationBindingTypes'
 

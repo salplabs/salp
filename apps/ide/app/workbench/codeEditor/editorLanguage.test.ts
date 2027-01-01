@@ -40,7 +40,7 @@ it('discovers and colors an offline language without changing server routing', a
     expect(languageFromPath('sky.glsl', [])).toBe('plaintext')
     const language = codeLanguage('shader', editorLanguages())
     expect(language.indentUnit).toBe('   ')
-    const { EditorDocument, singleSelection, mainRange } = await import('@salpland/pegea')
+    const { EditorDocument, singleSelection, mainRange } = await import('@salplabs/pegea')
     const { text } = new EditorDocument('sky: // background', language)
     const caret = mainRange(singleSelection(text.length))
     expect(language.newline!(text, caret, '   ', true)?.insert).toBe('\n   ')

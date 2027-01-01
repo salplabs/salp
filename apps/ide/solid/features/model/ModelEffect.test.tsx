@@ -1,3 +1,4 @@
+import { editJsonc, type Jsonc } from '@salplabs/json-source'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
@@ -47,15 +48,15 @@ it('edits the identifier, says where it is declared and lists the keyframes that
     controllerFile: vi.fn(async (id: string) =>
       id === 'demo:smoke' ? 'RP/particles/smoke.json' : null
     ),
-    editEntity: async (change: (text: string) => string | null) => {
-      setText(change(text())!)
+    editEntity: async (change: (file: Jsonc) => Jsonc | null) => {
+      setText(editJsonc(text(), change)!)
       return null
     }
   }
   render(() => (
     <ModelEffect
       preview={{ exposed } as unknown as ModelPreviewController}
-      selection={{ setNotice: vi.fn() } as unknown as PartsSelection}
+      selection={{ tell: vi.fn() } as unknown as PartsSelection}
       effect={{ kind: 'particle', name: 'smoke' }}
       pickClip={pickClip}
       pickController={pickController}

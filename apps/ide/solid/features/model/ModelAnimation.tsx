@@ -10,7 +10,7 @@ import {
   Select,
   Slider,
   Switch
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { sameDocumentPath } from '../../../app/workbench/editor/documentIdentity'
 import type { ModelController } from './useModelRuntime'
 

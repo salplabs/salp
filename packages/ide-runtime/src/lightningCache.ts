@@ -7,7 +7,7 @@ import type {
   TranslationEntry,
   TranslationFile,
   VanillaVersion
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 import { runLanguageQuery, type LanguageQueryConnection } from './languageQueries'
 import { worldBlocksFromWire, type WorldBlocks } from './worldBlockLibraryColumns'
 
@@ -242,7 +242,7 @@ export async function requestLightningCacheData(
 /**
  * The values a schema location allows, as completion offers them there: its
  * enums and vanilla catalogs, and what the project index declares for its
- * references (`general/reference/material.json`). Sorted, each once.
+ * references (`bedrock/schema/general/reference/material.json`). Sorted, each once.
  */
 export async function requestSchemaValues(
   connection: LanguageQueryConnection,

@@ -48,6 +48,8 @@ wire_enum! {
         ScriptTypes,
         /// Extension modules, one partition per engine build.
         Extensions,
+        /// Salp's data sources for building Salp itself, one partition per commit.
+        DataSources,
         /// World preview snapshots.
         WorldPreview,
         /// Dedicated server instances and their runtime state.
@@ -105,11 +107,12 @@ pub struct StorageAreaInfo {
 
 impl StorageArea {
     /// Every area, in the order Settings lists them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Vanilla,
         Self::Bds,
         Self::ScriptTypes,
         Self::Extensions,
+        Self::DataSources,
         Self::WorldPreview,
         Self::PackIcons,
         Self::Thumbnails,
@@ -167,6 +170,15 @@ impl StorageArea {
                 Device,
                 Files,
                 "Compiled extensions",
+                true,
+                true,
+                true,
+            ),
+            Self::DataSources => (
+                "cache/data",
+                Device,
+                Files,
+                "Data for building Salp",
                 true,
                 true,
                 true,
@@ -402,7 +414,6 @@ pub struct StorageEntry {
     /// [`StorageAreaInfo::removable`].
     pub removable: bool,
     /// In use and not removable right now, e.g. a running server version.
-    #[serde(default)]
     pub in_use: bool,
 }
 
@@ -459,6 +470,7 @@ mod tests {
                 | StorageArea::Bds
                 | StorageArea::ScriptTypes
                 | StorageArea::Extensions
+                | StorageArea::DataSources
                 | StorageArea::WorldPreview
                 | StorageArea::Servers
                 | StorageArea::Ide
@@ -499,7 +511,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 21);
+        assert_eq!(seen.len(), 22);
         let paths: std::collections::HashSet<_> =
             StorageArea::ALL.iter().map(|area| area.path()).collect();
         assert_eq!(

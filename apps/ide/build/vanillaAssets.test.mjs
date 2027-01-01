@@ -11,7 +11,7 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'salp-world-assets-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  const source = join(root, 'crates/bedrock/bedrock_data')
+  const source = join(root, 'packages/data/source/bedrock')
   for (const prefix of [
     'schema',
     'fileDefinition',
@@ -53,7 +53,6 @@ test('retired snapshots, Bedrock data catalogs and emitted vanilla textures are 
   writeFileSync(join(output, 'app/textures/terrain_texture.json'), '{}')
   const failures = vanillaAssetFailures({ root, outputs: [output, join(root, 'missing')] })
   assert.deepEqual(failures, [
-    'retired vanilla snapshot exists: crates/bedrock/bedrock_data/world',
     'retired vanilla snapshot exists: apps/ide/public/world',
     'Bedrock data holds vanilla asset: blocks.json',
     `build output emits world assets: ${join(output, 'world')}`,

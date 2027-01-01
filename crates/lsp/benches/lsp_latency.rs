@@ -469,7 +469,16 @@ fn benchmark_texture_atlases(c: &mut Criterion) {
         });
         group.bench_function(format!("{entries}/json-editor-model"), |b| {
             let (server, uri, _) = texture_atlas_server(entries, false);
-            b.iter(|| black_box(server.analysis().json_editor_model(&uri, "", false)));
+            b.iter(|| {
+                let models = server.analysis().json_editor_models(
+                    &uri,
+                    &[String::new()],
+                    false,
+                    false,
+                    None,
+                );
+                black_box(serde_json::to_value(&models.models[0]).unwrap())
+            });
         });
     }
     group.finish();

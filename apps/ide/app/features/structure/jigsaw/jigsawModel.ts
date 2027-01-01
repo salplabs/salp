@@ -7,7 +7,7 @@ import type {
   JigsawGraphStructure,
   JigsawGraphStructureSet,
   JigsawGraphTemplate
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 
 /** What the inspector shows. Pieces in the preview resolve to elements. */
 export type JigsawSelection =

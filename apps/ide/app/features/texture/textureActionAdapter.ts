@@ -1,19 +1,12 @@
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import { storedActionState } from '~/workbench/editor/editorActionAdapters'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreation'
+import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
+import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
 import { isBiomeTintAlbedoPath } from '~/features/biome'
 import { createTextureEditorActions, type TextureActionState } from './textureActions'
-import { hasTextureClipboard } from '@salpland/editor-texture'
+import { hasTextureClipboard } from '@salplabs/editor-texture'
 import { storedTgaView } from './studio/studioTgaView'
-
-/** Studio tool names for the tool ids sessions stored before the redesign. */
-const STORED_TOOLS: Readonly<Record<string, string>> = {
-  brush: 'pencil',
-  pipette: 'pick',
-  select: 'marquee'
-}
 
 export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
   getState: (viewState, session) => {
@@ -23,9 +16,8 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
     ) as { isTextureSet?: boolean } | undefined
     const path = session?.tab.kind === 'image' ? session.tab.path : ''
     const blockTexture = !!path && textureCreateTargetForPath(path, 'file').mode === 'block'
-    const tool = typeof view.tool === 'string' ? view.tool : 'pencil'
     return {
-      tool: STORED_TOOLS[tool] ?? tool,
+      tool: typeof view.tool === 'string' ? view.tool : 'pencil',
       hasSelection: Boolean(view.hasSelection),
       clipboardReady: hasTextureClipboard(),
       showGrid: view.showGrid === undefined ? undefined : Boolean(view.showGrid),
@@ -35,7 +27,7 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
       // Block albedo textures can always simulate a tint, before the studio has looked.
       hasBiomeTint: Boolean(view.hasBiomeTint ?? (blockTexture && isBiomeTintAlbedoPath(path))),
       tgaView: storedTgaView(viewState),
-      panels: view.panelLayout as EditorPanelActionState | undefined
+      panels: editorPanelsOf(viewState)
     }
   },
   writeState: (viewState, state) => {
@@ -49,8 +41,7 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
       hasAnimation: state.hasAnimation,
       hasTextureSet: state.hasTextureSet,
       hasBiomeTint: state.hasBiomeTint,
-      tgaView: state.tgaView,
-      panelLayout: state.panels ?? view.panelLayout
+      tgaView: state.tgaView
     }
   },
   createGroups: (context, state) =>

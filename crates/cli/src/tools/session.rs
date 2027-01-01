@@ -5,12 +5,10 @@ use miette::Result;
 use salp_fs::ProjectFsExt;
 use salp_project_config::target::FALLBACK_TARGET;
 use salp_project_config::{TargetEntry, TargetName, TargetPlan};
-use salp_protocol::{
-    BuildRequest, BuildSessionChangesRequest, BuildSessionId, BuildSessionOpenRequest,
-    BuildSessionRequest, ExportRequest, ExportResult, TypedRequest,
-};
+use salp_protocol::{BuildSessionId, BuildSessionOpenRequest, ExportRequest, ExportResult};
 use salp_service::{Service, WatchedPath};
 
+use super::diagnostics::host_error_report;
 use super::{ui, BuildFlags, ProjectRoot};
 use crate::native_host::CliHost;
 
@@ -94,37 +92,42 @@ impl<'a> BuildSession<'a> {
         flags: &BuildFlags,
         target: SessionTarget,
     ) -> Result<Self> {
-        let request = BuildRequest::open_session(BuildSessionOpenRequest {
-            path: project.request_root(),
-            config_path: Some(project.config_file.to_string()),
-            options: salp_protocol::BuildOptions {
-                saved_only: None,
-                mode: flags.mode.map(Into::into),
-                strict: Some(target.strict),
-                profile: Some(flags.profile.clone()),
-                targets: (!flags.targets.is_empty()).then(|| flags.targets.clone()),
-                timings: Some(flags.timings),
-                no_cache: Some(flags.no_cache),
-                overwrite: (!flags.overwrite.is_empty()).then(|| flags.overwrite.clone()),
-                memory_outputs: Some(flags.memory_outputs),
-            },
-        });
-        let opened = call(service, request).await?;
+        let id = service
+            .open_build(BuildSessionOpenRequest {
+                path: project.request_root(),
+                config_path: Some(project.config_file.to_string()),
+                options: salp_protocol::BuildOptions {
+                    saved_only: None,
+                    mode: flags.mode.map(Into::into),
+                    strict: Some(target.strict),
+                    profile: Some(flags.profile.clone()),
+                    targets: (!flags.targets.is_empty()).then(|| flags.targets.clone()),
+                    timings: Some(flags.timings),
+                    no_cache: Some(flags.no_cache),
+                    overwrite: (!flags.overwrite.is_empty()).then(|| flags.overwrite.clone()),
+                    memory_outputs: Some(flags.memory_outputs),
+                },
+            })
+            .await
+            .map_err(host_error_report)?;
         Ok(Self {
             service,
-            id: opened.session_id,
+            id,
             target,
         })
     }
 
     /// Build every pending change and persist the build cache.
     pub(crate) async fn build(&self) -> Result<salp_project::BuildStats> {
-        let stats = call(
-            self.service,
-            BuildRequest::build_session(self.id.clone().into()),
-        )
-        .await?;
-        call(self.service, BuildRequest::flush_session(self.id_request())).await?;
+        let stats = self
+            .service
+            .run_build(self.id.clone().into())
+            .await
+            .map_err(host_error_report)?;
+        self.service
+            .flush_build(&self.id)
+            .await
+            .map_err(host_error_report)?;
         Ok(stats.into())
     }
 
@@ -134,61 +137,42 @@ impl<'a> BuildSession<'a> {
         project: &ProjectRoot,
         flags: &BuildFlags,
     ) -> Result<ExportResult> {
-        let request = BuildRequest::export(ExportRequest {
-            path: project.request_root(),
-            config_path: Some(project.config_file.to_string()),
-            profile: Some(flags.profile.clone()),
-            mode: flags.mode.map(Into::into),
-            format: None,
-            packs: None,
-            world_path: None,
-            channel: None,
-            for_device: true,
-            min_version: None,
-            item: None,
-            label: None,
-            strict: Some(self.target.strict),
-            session_id: Some(self.id.clone()),
-            export_ledger: None,
-        });
-        call(self.service, request).await
+        self.service
+            .export(ExportRequest {
+                path: project.request_root(),
+                config_path: Some(project.config_file.to_string()),
+                profile: Some(flags.profile.clone()),
+                mode: flags.mode.map(Into::into),
+                format: None,
+                packs: None,
+                world_path: None,
+                channel: None,
+                for_device: true,
+                min_version: None,
+                item: None,
+                label: None,
+                strict: Some(self.target.strict),
+                session_id: Some(self.id.clone()),
+                export_ledger: None,
+            })
+            .await
+            .map_err(host_error_report)
     }
 
     /// Mark watched paths as changed; the next [`Self::build`] picks them up.
     pub(crate) async fn apply_paths(&self, changed: &[WatchedPath]) -> Result<()> {
-        call(
-            self.service,
-            BuildRequest::apply_changes(BuildSessionChangesRequest {
-                session_id: self.id.clone(),
-                changes: changed.iter().map(WatchedPath::change).collect(),
-            }),
-        )
-        .await
-        .map(drop)
+        self.service
+            .apply_build_changes(&self.id, changed.iter().map(WatchedPath::change).collect())
+            .await
+            .map(drop)
+            .map_err(host_error_report)
     }
 
     /// Close the session, handing back what it built into.
     pub(crate) async fn dispose(self) -> SessionTarget {
-        let _ = call(
-            self.service,
-            BuildRequest::dispose_session(self.id_request()),
-        )
-        .await;
+        let _ = self.service.dispose_build(&self.id).await;
         self.target
     }
-
-    fn id_request(&self) -> BuildSessionRequest {
-        BuildSessionRequest {
-            session_id: self.id.clone(),
-        }
-    }
-}
-
-async fn call<T>(service: &CliService, request: TypedRequest<T>) -> Result<T> {
-    service
-        .request(request)
-        .await
-        .map_err(super::diagnostics::host_error_report)
 }
 
 /// Open a session and run its first build, disposing it if that build fails.

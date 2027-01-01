@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vite-plus/test'
 import { hostErrorFromUnknown, isHostError } from './protocol'
-import type { HostError } from '@salpland/protocol'
+import type { HostError } from '@salplabs/protocol'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -81,7 +81,7 @@ describe('package entry points', () => {
     for (const file of graph) {
       const source = readFileSync(join(root, file), 'utf8')
       expect(source, file).not.toMatch(/@tauri-apps\//)
-      expect(source, file).not.toMatch(/@salpland\/salp-wasm/)
+      expect(source, file).not.toMatch(/@salplabs\/salp-wasm/)
       expect(source, file).not.toMatch(/new Worker\(/)
       expect(source, file).not.toMatch(/from ['"](?:vue|@vue\/[^'"]+)['"]/)
     }

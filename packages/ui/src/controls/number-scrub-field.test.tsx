@@ -10,12 +10,27 @@ it('evaluates only finite arithmetic', () => {
   expect(evaluateNumberExpression('16/2+1')).toBe(9)
   expect(evaluateNumberExpression(' -(4 * 0.5) ')).toBe(-2)
   expect(evaluateNumberExpression('2^3^2')).toBe(512)
+  expect(evaluateNumberExpression('7 % 4 + .5')).toBe(3.5)
   expect(evaluateNumberExpression('1,5')).toBe(1.5)
-  expect(evaluateNumberExpression('1/0')).toBeNull()
-  expect(evaluateNumberExpression('alert(1)')).toBeNull()
-  expect(evaluateNumberExpression('2 3')).toBeNull()
+  for (const text of ['', '1/0', 'alert(1)', '2 3', '1 +', '(1', '1,5,2'])
+    expect(evaluateNumberExpression(text), text).toBeNull()
   expect(formatStudioNumber(-0.00001)).toBe('0')
   expect(formatStudioNumber(1 / 3)).toBe('0.3333')
+})
+
+it.each([
+  ['en-US', '1,000', 1000],
+  ['en-US', '1,000*2 + 0,5', 2000.5],
+  ['en-US', '1,000,000.5', 1000000.5],
+  ['en-US', '0.0000001e7+1', 2],
+  ['de-DE', '1.000,5', 1000.5],
+  ['de-DE', '1,125', 1.125],
+  // The field itself writes fractions with a point.
+  ['de-DE', '1.125', 1.125]
+])('reads numbers like the plain number field: %s %s', (language, typed, value) => {
+  const locale = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language)
+  expect(evaluateNumberExpression(typed)).toBe(value)
+  locale.mockRestore()
 })
 
 it('commits typed arithmetic once on Enter, steps with arrows and reverts on Escape', () => {

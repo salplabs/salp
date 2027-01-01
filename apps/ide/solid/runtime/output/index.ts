@@ -1,15 +1,13 @@
-import { createMemo, onCleanup, untrack } from '@solidjs/signals'
+import { onCleanup, untrack } from '@solidjs/signals'
 import type {
   DebuggerRequest,
   DebuggerResponse,
   MinecraftLinkState,
   MinecraftSetup
-} from '@salpland/ide-runtime/protocol'
-import { writeClipboardText } from '@salpland/ui'
+} from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
 
 import type { PanelHost } from '../../../app/components/panel/panelHost'
-import { trackKeybinds } from '../../../app/utils/actions'
-import { debuggerShortcuts } from '../../../app/workbench/debugger/debuggerActions'
 import type { ScriptDebugger } from '../../../app/workbench/debugger/scriptDebugger'
 
 /** Minecraft on this computer, which live reload, the debugger and Performance share. */
@@ -31,7 +29,7 @@ export type MinecraftLink = {
 async function performance(
   request: Extract<DebuggerRequest, { type: 'diagnostics' }>
 ): Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>> {
-  const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+  const { tauriServiceRequest } = await import('@salplabs/ide-runtime/desktop')
   const result = await tauriServiceRequest({ domain: 'debugger', request })
   if (result.type === 'diagnostics') return result
   throw new Error('Unexpected diagnostics response')
@@ -40,7 +38,7 @@ async function performance(
 /** What the output panels show: the services themselves, whose state they read where they show it. */
 export function createOutput(options: {
   host: PanelHost
-  debugger: ScriptDebugger
+  debugger: ScriptDebugger | null
   minecraft: MinecraftLink
   project: () => unknown
   /** The project now, before readers of `project` heard of a change. */
@@ -65,14 +63,6 @@ export function createOutput(options: {
     minecraft: options.minecraft,
     /** The panels start over with another project. */
     project: options.project,
-    /** The keys of each debugger command, as the user set them. */
-    shortcuts: createMemo(
-      () => {
-        trackKeybinds()
-        return debuggerShortcuts()
-      },
-      { lazy: true }
-    ),
     performance,
     run(operation: () => unknown) {
       const report = reporter()

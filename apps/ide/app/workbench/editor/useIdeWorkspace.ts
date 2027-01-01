@@ -1,11 +1,10 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
-import { materializeJson } from '@salpland/protocol'
 import {
   WorkspaceController,
   hasUnsavedResourceChanges,
   type WorkspaceProjectIdentity
-} from '@salpland/ide-core/workspace'
+} from '@salplabs/ide-core/workspace'
 import {
   createProjectDocumentResource,
   type DocumentResource,
@@ -20,16 +19,17 @@ import {
 } from './ideGroups'
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
-import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
+import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
+import { documentLocation, readJsonDocument } from './editorSessionFactories'
 import { TabHost } from './tabHost'
 import {
   flushResourceWork,
   hasPendingResourceWork,
   hasTrackedResourceWork
 } from '../resources/resourcePendingWork'
-import { createGenerationGate } from '@salpland/task-queue'
+import { createGenerationGate } from '@salplabs/task-queue'
 
 export type IdeWorkspaceOptions = {
   tabState?: TabStateStore
@@ -166,14 +166,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     >
   ): void {
     Object.assign(documentServices, services)
-    if (!services.parseJsonc) return
-    // Documents may be opened before the project parser is bound. Reparse the
-    // resource's current source without resetting its history or clean pointer.
-    for (const document of listDocuments()) {
-      if (!isJsonDocumentPath(document.path)) continue
-      const resource = getResource(document.path)
-      if (resource) void resource.load(resource.snapshot().source, false)
-    }
   }
 
   function openDocument(input: EditorDocumentInput, activate = true): EditorDocument {
@@ -184,38 +176,39 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     }
 
     const id = input.id ?? createDocumentId()
-    const documentRef: { current?: EditorDocument } = {}
-    const resourcePath = () => documentRef.current?.path ?? input.path
-    const parser = () => (isJsonDocumentPath(resourcePath()) ? 'json' : 'text')
-    const identity = () => `document:${parser()}:${normalizeDocumentPath(resourcePath())}`
+    const location = documentLocation(input.path, isJsonDocumentPath(input.path) ? 'json' : 'text')
     const document: EditorDocument = {
       id,
       path: input.path,
       language: input.language ?? languageFromPath(input.path),
-      isSameDocument: path => sameDocumentPath(documentRef.current?.path ?? input.path, path)
+      isSameDocument: path => sameDocumentPath(document.path, path)
     }
-    documentRef.current = document
     groups.registerDocument(document, activate)
     const ownedServices = documentServices
-    const resource = tabHost.retainDocumentResource(id, identity(), () =>
-      createProjectDocumentResource<unknown>({
-        identity: identity(),
+    const resource = tabHost.retainDocumentResource(id, location.identity, () => {
+      const created = createProjectDocumentResource<unknown>({
+        identity: location.identity,
         readonly: () => input.readonly === true,
         initialSource: input.content,
         initialDirty: input.dirty ?? false,
-        // Editors hold, edit, clone and freeze documents: decode the parser's
-        // lazy view into plain values once.
-        parse: async source =>
-          parser() === 'json'
-            ? ownedServices.parseJsonc
-              ? materializeJson(await ownedServices.parseJsonc(source))
-              : JSON.parse(source)
-            : source,
-        path: resourcePath,
+        load:
+          input.content === undefined ? () => controllerPorts.readText(location.path()) : undefined,
+        parse: async source => source,
+        // Asked for each time, as a rename can turn text into JSON and back.
+        get readValue() {
+          return location.isJson() ? readJsonDocument : undefined
+        },
+        path: location.path,
         services: ownedServices
       })
-    ) as DocumentResource<unknown>
-    if (!hasDirtyResource(input.path) && resource.snapshot().source !== input.content) {
+      created.remapPath = location.remapPath
+      return created
+    }) as DocumentResource<unknown>
+    if (
+      input.content !== undefined &&
+      !hasDirtyResource(input.path) &&
+      resource.snapshot().source !== input.content
+    ) {
       // A visual session may have created this resource before the document
       // metadata existed. Hydrate it without making the workspace its owner.
       void resource.load(input.content, true)
@@ -367,7 +360,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     patch: string
     original?: string | null
     modified?: string | null
-    texture?: import('@salpland/ide-runtime/protocol').GitTextureDiff | null
+    texture?: import('@salplabs/ide-runtime/protocol').GitTextureDiff | null
     staged: boolean
     title?: string
   }) {
@@ -714,23 +707,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       .list()
       .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
   }
-  const dirtyCountRead = createMemo(() => {
-    const inventory = resources.read()
-    // Resources can be acquired by visual editors after this computed has
-    // already been evaluated. Depend on the store inventory as well as on
-    // each resource's own dirty ref.
-    const dirtyPaths = new Set<string>()
-    for (const file of files()) {
-      if (resources.forPath(file.path).some(resource => resource.dirty.value))
-        dirtyPaths.add(normalizeDocumentPath(file.path))
-    }
-    for (const resource of inventory) {
-      if (!resource.dirty.value) continue
-      for (const path of resource.sourcePaths ?? []) dirtyPaths.add(normalizeDocumentPath(path))
-    }
-    return dirtyPaths.size
-  })
-  const dirtyCount = dirtyCountRead
 
   return {
     get controller() {
@@ -746,7 +722,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     resources,
     files,
     activeId,
-    dirtyCount,
+    dirtyCount: resources.unsavedCount,
     isDirty,
     savingIds,
     groups: groupList,
@@ -792,7 +768,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     adoptExternalPath,
     clear,
     tabGroups: groups.tabGroups,
-    featureTabs: groups.tabGroups,
     snapshot: () => groups.snapshot(),
     groupStore: groups,
     tabHost

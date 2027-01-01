@@ -1,4 +1,4 @@
-import type { BuildChange, ProjectFileSystem, ProjectSession } from '@salpland/ide-runtime/protocol'
+import type { BuildChange, ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
 import { StaleProjectOperation } from './projectOperation'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
@@ -69,7 +69,7 @@ export async function configuredWorldFilter(
   if (!paths.some(path => ambiguous(path) && !isWorldProjectAsset(path))) return isWorldProjectAsset
   // The mutation has already happened. An unreadable config can only withhold
   // ambiguous paths from the index, not turn that write into a reported failure.
-  const roots = await import('@salpland/ide-runtime/browser/shell')
+  const roots = await import('@salplabs/ide-runtime/browser/shell')
     .then(({ configuredWorldDirectories }) => configuredWorldDirectories(fs, 'throw'))
     .catch(() => {
       onUnavailable?.()

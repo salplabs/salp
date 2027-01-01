@@ -1,5 +1,6 @@
-import { decodeFrame, encodeFrame } from '@salpland/protocol'
+import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { frameCall, replyResponse } from './test/serviceFixtures'
+import { TestMessageChannel } from './test/messageChannel'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 
 const state = vi.hoisted(() => {
@@ -45,11 +46,13 @@ const state = vi.hoisted(() => {
   }
 })
 
+const offer = vi.hoisted(() => Promise.withResolvers<void>())
+vi.mock('./wasmModuleShare', () => ({ workspaceModuleOffered: offer.promise }))
 vi.mock('./wasmArtifacts', () => ({
-  loadWorkspaceWasm: async () => ({
+  loadWorkspaceWasm: vi.fn(async () => ({
     dispatch: state.dispatch,
     registerProjectRoot: state.registerProjectRoot
-  })
+  }))
 }))
 
 afterEach(() => {
@@ -58,7 +61,7 @@ afterEach(() => {
   vi.resetModules()
 })
 
-it('registers the root, forwards service requests and lets edits pass a pending seed', async () => {
+it('opens a project with one request, forwards service requests and lets edits pass a pending seed', async () => {
   const replies = new Map<
     number,
     (reply: { ok: boolean; result?: unknown; error?: string }) => void
@@ -83,25 +86,35 @@ it('registers the root, forwards service requests and lets edits pass a pending 
     return reply.ok ? { ...reply, result: replyResponse(reply.result) } : reply
   }
 
-  expect(await post({ kind: 'registerRoot', rootPath: 'browser-lsp' })).toMatchObject({
+  // The engine loads as soon as the page offers it, before any request.
+  const { loadWorkspaceWasm } = await import('./wasmArtifacts')
+  expect(loadWorkspaceWasm).not.toHaveBeenCalled()
+  offer.resolve()
+  await vi.waitFor(() => expect(loadWorkspaceWasm).toHaveBeenCalledOnce())
+
+  const message = '{"id":1,"method":"initialize"}'
+  const initialize = new TextEncoder().encode(message)
+  const opened = await post({
+    kind: 'open',
+    rootPath: 'browser-lsp',
+    rootUri: 'file:///workspace',
+    initialize,
+    port: new TestMessageChannel().port1
+  })
+  expect(loadWorkspaceWasm).toHaveBeenCalledOnce()
+  expect(state.registerProjectRoot).toHaveBeenCalledExactlyOnceWith('browser-lsp', {})
+  expect(opened).toMatchObject({
     ok: true,
-    result: null
+    result: { sessionId: 'lsp-1', rootUri: 'file:///workspace' }
   })
-  expect(state.registerProjectRoot).toHaveBeenCalledOnce()
-  const opened = await language({
-    type: 'openSession',
-    path: 'browser-lsp',
-    rootUri: 'file:///workspace'
-  })
-  expect(opened.result).toEqual({
+  expect(replyResponse((opened.result as { frame: ArrayBuffer }).frame)).toEqual({
     domain: 'language',
-    response: { type: 'sessionOpened', sessionId: 'lsp-1', rootUri: 'file:///workspace' }
+    response: { type: 'messages', messages: [initialize], pending: false }
   })
   let seeded = false
   const ready = language({ type: 'awaitWorkspaceSeed', sessionId: 'lsp-1' }).then(() => {
     seeded = true
   })
-  const message = '{"id":1,"method":"initialize"}'
   const sent = await language({ type: 'sendMessages', sessionId: 'lsp-1', messages: [message] })
   expect(sent.result).toEqual({
     domain: 'language',

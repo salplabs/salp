@@ -6,17 +6,17 @@ import { createSession, createSessionTools } from '~/workbench/editor/editorSess
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 import { acquireModelResource } from './modelEditorResource'
 import { supportsModelEdit } from './modelKinds'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 export function createModelEditSetup(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'model-edit')
     throw new Error('Model edit session factory received another tab kind.')
   const tab = context.tab
-  const { previewResource, sourceResource, readExternalText, parseJson, services } =
+  const { previewResource, sourceResource, readExternalText, services } =
     createSessionTools(context)
   const sourceDocument = (path: string) => {
     if (!path.startsWith('salp/animation-curves/'))
-      return sourceResource(path, 'json', parseJson, undefined, undefined, false, true)
+      return sourceResource(path, 'json', { readsTextOnly: true })
     const read = async (currentPath: string) => {
       try {
         return (await readExternalText(currentPath)) ?? ''
@@ -25,15 +25,12 @@ export function createModelEditSetup(context: EditorSessionFactoryContext): Edit
         throw cause
       }
     }
-    return sourceResource(
-      path,
-      'json',
-      source => (source ? parseJson(source) : null),
-      read,
-      read,
-      false,
-      true
-    )
+    return sourceResource(path, 'json', {
+      load: read,
+      revert: read,
+      allowEmpty: true,
+      readsTextOnly: true
+    })
   }
   const handle = acquireModelResource(
     tab.path,
@@ -60,12 +57,9 @@ export function createModelPreviewSession(
 ): EditorSessionSetup {
   if (context.tab.kind !== 'model-preview')
     throw new Error('Model preview session factory received another tab kind.')
-  const { sourceResource, previewResource, parseJson } = createSessionTools(context)
+  const { sourceResource, previewResource } = createSessionTools(context)
   return createSession(
-    [
-      sourceResource(context.tab.path, 'json', parseJson),
-      previewResource(context.tab.kind, context.tab.path)
-    ],
+    [sourceResource(context.tab.path, 'json'), previewResource(context.tab.kind, context.tab.path)],
     context,
     'model'
   )

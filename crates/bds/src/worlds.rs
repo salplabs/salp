@@ -12,7 +12,7 @@ use crate::{level, BdsError, Result};
 
 /// Server world folder names double as `level-name`, so keep them to one
 /// plain path segment.
-pub fn validate_world_name(name: &str) -> Result<()> {
+pub(crate) fn validate_world_name(name: &str) -> Result<()> {
     let trimmed = name.trim();
     let valid = !trimmed.is_empty()
         && trimmed == name
@@ -165,7 +165,7 @@ fn experiment_update(world: &Path, experiments: &[String]) -> Result<Option<Vec<
 }
 
 /// Project fixtures and installed Minecraft worlds that can be pushed.
-pub fn list_world_sources(project: &Path) -> Vec<BdsWorldSource> {
+pub(crate) fn list_world_sources(project: &Path) -> Vec<BdsWorldSource> {
     let listing = salp_world::list_worlds(project).unwrap_or_default();
     let project_worlds = listing
         .project_worlds

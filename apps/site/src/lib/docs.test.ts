@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { describe, it } from 'vite-plus/test'
 import {
   buildDocsNavigation,
@@ -40,14 +39,4 @@ describe('docs path helpers', () => {
     })
     assert.equal(nav[0]!.label, 'CLI')
   })
-})
-
-it('tells what to do with unused drafts before deleting the Flow layout file', () => {
-  const guide = readFileSync(
-    new URL('../../content/docs/2.app/3.studios/4.flow-studio.md', import.meta.url),
-    'utf8'
-  )
-  const storage = guide.slice(guide.indexOf('salp/flow-layouts.json'))
-  assert.match(storage, /responses that weren't connected/)
-  assert.match(storage, /add them back before you delete it/)
 })

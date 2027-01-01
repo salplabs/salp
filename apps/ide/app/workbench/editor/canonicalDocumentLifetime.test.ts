@@ -8,20 +8,11 @@ import { useSalpEditorWorkspace } from './useSalpEditorWorkspace'
 
 it('does not republish a pending canonical document after activation clear', async () => {
   const documents = useIdeWorkspace()
-  let finish!: (value: unknown) => void
-  let block = false
-  const parseJsonc = vi.fn((text: string) =>
-    block
-      ? new Promise(resolve => {
-          finish = resolve
-        })
-      : Promise.resolve(JSON.parse(text))
-  )
+  let finish!: (value: string) => void
   const publishOverlay = vi.fn()
   const props = {
     documents,
     ...workspaceDefaults(),
-    parseJsonc,
     publishOverlay,
     projectResourceServices: { readText: vi.fn(async () => '{}') }
   }
@@ -31,14 +22,17 @@ it('does not republish a pending canonical document after activation clear', asy
     documents.open({ path: 'same.json', content: '{}', preview: false })
     const resource = documents.getResource('same.json')!
     await resource.flush()
-    block = true
-    const editing = resource.commitSource('{"late":true}')
+    const editing = resource.transform(
+      () =>
+        new Promise<string>(resolve => {
+          finish = resolve
+        })
+    )
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     const clearing = documents.clear()
-    block = false
-    finish({ late: true })
-    const results = await Promise.allSettled([editing, clearing])
-    expect(results[0]?.status).toBe('rejected')
+    finish('{"late":true}')
+    const [late] = await Promise.allSettled([editing, clearing])
+    expect(late).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } })
     expect(publishOverlay).not.toHaveBeenCalled()
     expect(documents.files()).toEqual([])
 
@@ -46,10 +40,11 @@ it('does not republish a pending canonical document after activation clear', asy
     const fresh = documents.getResource('fresh.json')!
     await fresh.flush()
     await fresh.commitSource('{"current":true}')
-    expect(publishOverlay).toHaveBeenCalledExactlyOnceWith('fresh.json', '{"current":true}', true)
+    expect(
+      publishOverlay.mock.calls.map(([path, source, dirty]) => [path, `${source}`, dirty])
+    ).toEqual([['fresh.json', '{"current":true}', true]])
   } finally {
-    block = false
-    finish?.({})
+    finish?.('{}')
     owner.dispose()
     await documents.disposeActivation()
   }

@@ -1,10 +1,10 @@
-import { emptyProjectCapabilities } from '@salpland/agent-host/capabilities'
+import { emptyProjectCapabilities } from '@salplabs/agent-host/capabilities'
 // @vitest-environment jsdom
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { useToast } from '~/composables/useToast'
 import type { SidebarHost } from '~/shared/sidebarHost'
-import type { AgentEvent } from '@salpland/agent-host/protocol'
+import type { AgentEvent } from '@salplabs/agent-host/protocol'
 import type { AgentWorkspace } from './tools'
 import { executeIdeTool, scopeAgentWorkspace } from './tools'
 import { createAgentController, type AgentController } from './useAgentSidebar'
@@ -1807,6 +1807,17 @@ describe('agent changesets', () => {
       expect(agent.queuedEntriesOf(id).map(entry => entry.text)).toEqual(['follow up'])
     })
 
+    it('does not start a turn in a thread another window deleted', async () => {
+      const threads = createMemoryThreadStore()
+      const { agent, id } = setup(undefined, undefined, threads)
+      await flushPromises()
+      await threads.write('first', [], [id])
+      await agent.submit(id, 'Continue')
+      expect(streamAgentTurn).not.toHaveBeenCalled()
+      expect(threads.projects.get('first')!.has(id)).toBe(false)
+      expect(agent.snapshot().reviewStorageError).toMatch(/copy.*reopen/i)
+    })
+
     it('does not undo a deletion over a restored thread after retry', async () => {
       const threads = createMemoryThreadStore()
       threads.load = vi.fn(threads.load).mockRejectedValueOnce(new Error('locked'))
@@ -1818,9 +1829,11 @@ describe('agent changesets', () => {
       await flushPromises()
       const other = setup(undefined, undefined, threads).agent
       await flushPromises()
+      const original = threads.projects.get('first')!.get(id)!
       await agent.deleteThread(id)
       await flushPromises()
       vi.mocked(streamAgentTurn).mockResolvedValue(undefined)
+      await threads.write('first', [original], [])
       await other.submit(id, 'other window')
       await flushPromises()
       await agent.retryStorage()
@@ -1867,10 +1880,12 @@ describe('agent changesets', () => {
         const other = setup(undefined, undefined, threads).agent
         await flushPromises()
         if (fail) vi.spyOn(threads, 'write').mockRejectedValueOnce(new Error('disk full'))
+        const original = threads.projects.get('first')!.get(id)!
         await agent.deleteThread(id)
         await flushPromises()
         if (fail) expect(agent.snapshot().threadStorageError).toContain('disk full')
         vi.mocked(streamAgentTurn).mockResolvedValue(undefined)
+        if (!fail) await threads.write('first', [original], [])
         await other.submit(id, 'other window')
         await flushPromises()
         const saved = threads.projects.get('first')!.get(id)!
@@ -2839,6 +2854,42 @@ describe('the Desk', () => {
     await agent.useTake(titled(agent, 'Hat B').id)
     expect(paths(agent, titled(agent, 'Ghost').id).sort()).toEqual(['RP/body.json', 'RP/hat.json'])
     expect(titled(agent, 'Body A').picked).toEqual(['RP/body.json'])
+  })
+
+  it('leaves scheduled work and limit resets for the user after a long sleep', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const threads = createMemoryThreadStore()
+      const at = Date.now() + 60_000
+      const waiting = createAgentThread({
+        id: 'later',
+        provider: 'claude',
+        model: '',
+        effort: 'medium'
+      })
+      await threads.write(
+        'first',
+        [
+          { ...waiting, waits: { prompt: 'Do it later', after: [], at } },
+          { ...waiting, id: 'reset', resumeAt: at }
+        ],
+        []
+      )
+      const { agent } = setup(undefined, undefined, threads)
+      await flushPromises()
+      vi.setSystemTime(at + 25 * 3_600_000)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(streamAgentTurn).not.toHaveBeenCalled()
+      const saved = threads.projects.get('first')!
+      expect(saved.get('later')!.waits?.at).toBeNull()
+      expect(saved.get('reset')!.resumeAt).toBeUndefined()
+      expect(saved.get('reset')!.wokenAt).toBe(Date.now())
+      agent.wake('later')
+      await flushPromises()
+      expect(streamAgentTurn).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('starts work that came due while the project was closed, unless it is archived', async () => {

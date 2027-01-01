@@ -30,6 +30,9 @@ overrides:
   terser@5: 5.51.4
   '@vscode/vsce>minimatch': ^11.0.10
 
+patchedDependencies:
+  '@solidjs/signals@2.0.4': 2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165
+
 importers:
 
   .:
@@ -70,93 +73,93 @@ importers:
 
   apps/ide:
     dependencies:
-      '@jsquash/png':
-        specifier: ^3.1.1
-        version: 3.1.1
-      '@lunapaint/tga-codec':
-        specifier: ^0.2.0
-        version: 0.2.0
-      '@salpland/agent-host':
+      '@salplabs/agent-host':
         specifier: workspace:*
         version: link:../../packages/agent-host
-      '@salpland/asset-source':
+      '@salplabs/asset-source':
         specifier: workspace:*
         version: link:../../packages/asset-source
-      '@salpland/catena':
+      '@salplabs/catena':
         specifier: workspace:*
         version: link:../../packages/catena
-      '@salpland/columns':
+      '@salplabs/columns':
         specifier: workspace:*
         version: link:../../packages/columns
-      '@salpland/editor-flow':
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
+      '@salplabs/editor-flow':
         specifier: workspace:*
         version: link:../../packages/editor-flow
-      '@salpland/editor-json-form':
+      '@salplabs/editor-json-form':
         specifier: workspace:*
         version: link:../../packages/editor-json-form
-      '@salpland/editor-model':
+      '@salplabs/editor-model':
         specifier: workspace:*
         version: link:../../packages/editor-model
-      '@salpland/editor-particle':
+      '@salplabs/editor-particle':
         specifier: workspace:*
         version: link:../../packages/editor-particle
-      '@salpland/editor-texture':
+      '@salplabs/editor-texture':
         specifier: workspace:*
         version: link:../../packages/editor-texture
-      '@salpland/extension-blockbench':
+      '@salplabs/extension-blockbench':
         specifier: workspace:*
         version: link:../../extensions/blockbench
-      '@salpland/extension-feature-dependencies':
+      '@salplabs/extension-feature-dependencies':
         specifier: workspace:*
         version: link:../../extensions/feature-dependencies
-      '@salpland/extension-salp-vanilla-packs':
+      '@salplabs/extension-salp-vanilla-packs':
         specifier: workspace:*
         version: link:../../extensions/salp-vanilla-packs
-      '@salpland/ide-core':
+      '@salplabs/ide-core':
         specifier: workspace:*
         version: link:../../packages/ide-core
-      '@salpland/ide-extension-api':
+      '@salplabs/ide-extension-api':
         specifier: workspace:*
         version: link:../../packages/ide-extension-api
-      '@salpland/ide-runtime':
+      '@salplabs/ide-runtime':
         specifier: workspace:*
         version: link:../../packages/ide-runtime
-      '@salpland/json-source':
+      '@salplabs/image-codec':
+        specifier: workspace:*
+        version: link:../../packages/image-codec
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../../packages/json-source
-      '@salpland/model-viewer':
+      '@salplabs/model-viewer':
         specifier: workspace:*
         version: link:../../packages/model-viewer
-      '@salpland/molang':
+      '@salplabs/molang':
         specifier: workspace:*
         version: link:../../packages/molang
-      '@salpland/particle-renderer':
+      '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../../packages/particle-renderer
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../../packages/pegea
-      '@salpland/pegea-lsp':
+      '@salplabs/pegea-lsp':
         specifier: workspace:*
         version: link:../../packages/pegea-lsp
-      '@salpland/protocol':
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../../packages/pyrosome
-      '@salpland/scene':
+      '@salplabs/scene':
         specifier: workspace:*
         version: link:../../packages/scene
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../../packages/task-queue
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/web':
         specifier: 2.0.4
         version: 2.0.4(solid-js@2.0.4)
@@ -185,7 +188,7 @@ importers:
       '@iconify-json/simple-icons':
         specifier: ^1.2.107
         version: 1.2.107
-      '@salpland/example-ui-extension':
+      '@salplabs/example-ui-extension':
         specifier: workspace:*
         version: link:../../packages/example-ui-extension
       '@solidjs/testing-library':
@@ -248,24 +251,24 @@ importers:
       '@iconify-json/simple-icons':
         specifier: ^1.2.107
         version: 1.2.107
-      '@salpland/model-viewer':
+      '@salplabs/model-viewer':
         specifier: workspace:*
         version: link:../../packages/model-viewer
-      '@salpland/particle-renderer':
+      '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../../packages/particle-renderer
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../../packages/pyrosome
-      '@salpland/scene':
+      '@salplabs/scene':
         specifier: workspace:*
         version: link:../../packages/scene
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/web':
         specifier: 2.0.4
         version: 2.0.4(solid-js@2.0.4)
@@ -297,7 +300,10 @@ importers:
       '@fontsource/inter':
         specifier: ^5.3.2
         version: 5.3.2
-      '@salpland/protocol':
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
       '@solidjs/vite-plugin':
@@ -336,6 +342,9 @@ importers:
 
   apps/vscode:
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../../packages/data
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -372,7 +381,7 @@ importers:
 
   extensions/blockbench:
     devDependencies:
-      '@salpland/ide-extension-api':
+      '@salplabs/ide-extension-api':
         specifier: workspace:*
         version: link:../../packages/ide-extension-api
       '@typescript/native':
@@ -384,17 +393,17 @@ importers:
 
   extensions/feature-dependencies:
     dependencies:
-      '@salpland/catena':
+      '@salplabs/catena':
         specifier: workspace:*
         version: link:../../packages/catena
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../../packages/json-source
     devDependencies:
-      '@salpland/ide-extension-api':
+      '@salplabs/ide-extension-api':
         specifier: workspace:*
         version: link:../../packages/ide-extension-api
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@solidjs/web':
@@ -412,10 +421,10 @@ importers:
 
   extensions/salp-vanilla-packs:
     devDependencies:
-      '@salpland/ide-extension-api':
+      '@salplabs/ide-extension-api':
         specifier: workspace:*
         version: link:../../packages/ide-extension-api
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@solidjs/web':
@@ -436,30 +445,30 @@ importers:
       '@iconify-json/lucide':
         specifier: ^1.2.169
         version: 1.2.169
-      '@lunapaint/tga-codec':
-        specifier: ^0.2.0
-        version: 0.2.0
-      '@salpland/editor-model':
+      '@salplabs/editor-model':
         specifier: workspace:*
         version: link:../editor-model
-      '@salpland/model-viewer':
+      '@salplabs/image-codec':
+        specifier: workspace:*
+        version: link:../image-codec
+      '@salplabs/model-viewer':
         specifier: workspace:*
         version: link:../model-viewer
-      '@salpland/particle-renderer':
+      '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../particle-renderer
-      '@salpland/protocol':
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../pyrosome
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/vite-plugin':
         specifier: 3.0.1
         version: 3.0.1(@babel/core@7.29.7(supports-color@10.2.2))(@solidjs/web@2.0.4(solid-js@2.0.4))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1))(solid-js@2.0.4)
@@ -490,7 +499,7 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.358
         version: 0.3.358(@anthropic-ai/sdk@0.137.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../task-queue
     devDependencies:
@@ -518,14 +527,14 @@ importers:
 
   packages/catena:
     dependencies:
-      '@salpland/columns':
+      '@salplabs/columns':
         specifier: workspace:*
         version: link:../columns
-      '@salpland/gpu':
+      '@salplabs/gpu':
         specifier: workspace:*
         version: link:../gpu
     devDependencies:
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
       '@typescript/native':
@@ -544,21 +553,30 @@ importers:
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
 
+  packages/data:
+    devDependencies:
+      vite-plus:
+        specifier: catalog:vite-plus
+        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
   packages/editor-flow:
     dependencies:
-      '@salpland/catena':
+      '@salplabs/catena':
         specifier: workspace:*
         version: link:../catena
-      '@salpland/editor-json-form':
+      '@salplabs/columns':
+        specifier: workspace:*
+        version: link:../columns
+      '@salplabs/editor-json-form':
         specifier: workspace:*
         version: link:../editor-json-form
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
-      '@salpland/protocol':
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../protocol
     devDependencies:
@@ -571,21 +589,21 @@ importers:
 
   packages/editor-json-form:
     dependencies:
-      '@salpland/columns':
+      '@salplabs/columns':
         specifier: workspace:*
         version: link:../columns
-      '@salpland/editor-model':
-        specifier: workspace:*
-        version: link:../editor-model
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
-      '@salpland/protocol':
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salplabs/ui':
+        specifier: workspace:*
+        version: link:../ui
     devDependencies:
       '@typescript/native':
         specifier: npm:typescript@7.1.2
@@ -599,13 +617,13 @@ importers:
 
   packages/editor-model:
     dependencies:
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
-      '@salpland/model-viewer':
+      '@salplabs/model-viewer':
         specifier: workspace:*
         version: link:../model-viewer
-      '@salpland/molang':
+      '@salplabs/molang':
         specifier: workspace:*
         version: link:../molang
     devDependencies:
@@ -618,16 +636,19 @@ importers:
 
   packages/editor-particle:
     dependencies:
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
-      '@salpland/molang':
+      '@salplabs/molang':
         specifier: workspace:*
         version: link:../molang
-      '@salpland/particle-renderer':
+      '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../particle-renderer
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
@@ -637,7 +658,7 @@ importers:
 
   packages/editor-texture:
     dependencies:
-      '@salpland/asset-source':
+      '@salplabs/asset-source':
         specifier: workspace:*
         version: link:../asset-source
     devDependencies:
@@ -650,10 +671,10 @@ importers:
 
   packages/example-ui-extension:
     dependencies:
-      '@salpland/ide-extension-api':
+      '@salplabs/ide-extension-api':
         specifier: workspace:*
         version: link:../ide-extension-api
-      '@salpland/ui':
+      '@salplabs/ui':
         specifier: workspace:*
         version: link:../ui
       '@solidjs/web':
@@ -684,7 +705,7 @@ importers:
 
   packages/ide-core:
     dependencies:
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../task-queue
     devDependencies:
@@ -712,25 +733,25 @@ importers:
 
   packages/ide-runtime:
     dependencies:
-      '@salpland/agent-host':
+      '@salplabs/agent-host':
         specifier: workspace:*
         version: link:../agent-host
-      '@salpland/json-source':
+      '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
-      '@salpland/pegea-lsp':
+      '@salplabs/pegea-lsp':
         specifier: workspace:*
         version: link:../pegea-lsp
-      '@salpland/protocol':
+      '@salplabs/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@salpland/salp-wasm':
+      '@salplabs/salp-wasm':
         specifier: workspace:*
         version: link:../salp-wasm
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../task-queue
       '@tauri-apps/api':
@@ -753,12 +774,25 @@ importers:
         specifier: catalog:vite-plus
         version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(vue-tsc@3.3.13(@typescript/typescript6@6.0.2))(yaml@2.9.1)
 
+  packages/image-codec:
+    dependencies:
+      '@salplabs/asset-source':
+        specifier: workspace:*
+        version: link:../asset-source
+    devDependencies:
+      '@typescript/native':
+        specifier: npm:typescript@7.1.2
+        version: typescript@7.1.2
+      vite-plus:
+        specifier: catalog:vite-plus
+        version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
+
   packages/json-source:
     dependencies:
-      '@salpland/columns':
+      '@salplabs/columns':
         specifier: workspace:*
         version: link:../columns
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
     devDependencies:
@@ -771,19 +805,22 @@ importers:
 
   packages/model-viewer:
     dependencies:
-      '@salpland/molang':
+      '@salplabs/molang':
         specifier: workspace:*
         version: link:../molang
-      '@salpland/particle-renderer':
+      '@salplabs/particle-renderer':
         specifier: workspace:*
         version: link:../particle-renderer
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../pyrosome
-      '@salpland/scene':
+      '@salplabs/scene':
         specifier: workspace:*
         version: link:../scene
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -798,6 +835,10 @@ importers:
         version: 1.12.0(@astrojs/compiler-rs@0.6.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/ui@5.1.2)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@noble/hashes@2.5.1))(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1)
 
   packages/molang:
+    dependencies:
+      '@salplabs/asset-source':
+        specifier: workspace:*
+        version: link:../asset-source
     devDependencies:
       '@typescript/native':
         specifier: npm:typescript@7.1.2
@@ -811,20 +852,20 @@ importers:
 
   packages/particle-renderer:
     dependencies:
-      '@salpland/asset-source':
+      '@salplabs/asset-source':
         specifier: workspace:*
         version: link:../asset-source
-      '@salpland/molang':
+      '@salplabs/molang':
         specifier: workspace:*
         version: link:../molang
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../pyrosome
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../task-queue
     devDependencies:
-      '@salpland/scene':
+      '@salplabs/scene':
         specifier: workspace:*
         version: link:../scene
       '@typescript/native':
@@ -836,7 +877,7 @@ importers:
 
   packages/pegea:
     dependencies:
-      '@salpland/gpu':
+      '@salplabs/gpu':
         specifier: workspace:*
         version: link:../gpu
     devDependencies:
@@ -852,7 +893,7 @@ importers:
 
   packages/pegea-lsp:
     dependencies:
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
       marked:
@@ -883,11 +924,11 @@ importers:
 
   packages/pyrosome:
     dependencies:
-      '@salpland/gpu':
+      '@salplabs/gpu':
         specifier: workspace:*
         version: link:../gpu
     devDependencies:
-      '@salpland/pegea':
+      '@salplabs/pegea':
         specifier: workspace:*
         version: link:../pegea
       '@typescript/native':
@@ -899,6 +940,9 @@ importers:
 
   packages/salp-wasm:
     devDependencies:
+      '@salplabs/data':
+        specifier: workspace:*
+        version: link:../data
       adm-zip:
         specifier: ^0.6.1
         version: 0.6.1
@@ -911,7 +955,7 @@ importers:
 
   packages/scene:
     dependencies:
-      '@salpland/pyrosome':
+      '@salplabs/pyrosome':
         specifier: workspace:*
         version: link:../pyrosome
     devDependencies:
@@ -933,12 +977,12 @@ importers:
 
   packages/ui:
     dependencies:
-      '@salpland/task-queue':
+      '@salplabs/task-queue':
         specifier: workspace:*
         version: link:../task-queue
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.26
         version: 0.1.0-beta.26
@@ -2656,9 +2700,6 @@ packages:
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
 
-  '@jsquash/png@3.1.1':
-    resolution: {integrity: sha512-C10pc+0H6j0h8fENOfnGOvkXCmvpSQTDGlfGd0sHphZhPSGTyLjIrHba0FaZZdsKqA/wlmhYicUHb92vfZphaw==}
-
   '@keyv/bigmap@1.3.1':
     resolution: {integrity: sha512-WbzE9sdmQtKy8vrNPa9BRnwZh5UF4s1KTmSK0KUVLo3eff5BlQNNWDnFOouNpKfPKDnms9xynJjsMYjMaT/aFQ==}
     engines: {node: '>= 18'}
@@ -2667,9 +2708,6 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
-
-  '@lunapaint/tga-codec@0.2.0':
-    resolution: {integrity: sha512-NZBGWL6F9EvmGvns/45ehjhe8gI6mbfdIZXdpEIgwrjLCtRw0nCL/erChG+vbg7gIH2QxIFx1UiBDJK5gu/JNQ==}
 
   '@mdx-js/mdx@3.1.1':
     resolution: {integrity: sha512-f6ZO2ifpwAQIpzGWaBQT2TXxPv6z3RBzQKpVftEWN78Vl/YweF1uwussDx8ECAXVtr3Rs89fKyG9YlzUs9DyGQ==}
@@ -9180,8 +9218,6 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@jsquash/png@3.1.1': {}
-
   '@keyv/bigmap@1.3.1(keyv@5.6.0)':
     dependencies:
       hashery: 1.5.1
@@ -9191,8 +9227,6 @@ snapshots:
 
   '@keyv/serialize@1.1.1':
     optional: true
-
-  '@lunapaint/tga-codec@0.2.0': {}
 
   '@mdx-js/mdx@3.1.1(supports-color@10.2.2)':
     dependencies:
@@ -9816,7 +9850,7 @@ snapshots:
       '@solidjs/compiler-wasm32-wasi': 2.0.3
       '@solidjs/compiler-win32-x64-msvc': 2.0.3
 
-  '@solidjs/signals@2.0.4': {}
+  '@solidjs/signals@2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)': {}
 
   '@solidjs/testing-library@1.0.0-rc.2(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
@@ -13780,7 +13814,7 @@ snapshots:
 
   solid-js@2.0.4:
     dependencies:
-      '@solidjs/signals': 2.0.4
+      '@solidjs/signals': 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       seroval: 1.8.1
       seroval-plugins: 1.8.0(seroval@1.8.1)
 

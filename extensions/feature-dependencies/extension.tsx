@@ -4,7 +4,7 @@ import {
   useFiles,
   useReferences,
   useTabs
-} from '@salpland/ide-extension-api'
+} from '@salplabs/ide-extension-api'
 import { lazy, Loading } from 'solid-js'
 import type { DependencyMode } from './dependency-view'
 

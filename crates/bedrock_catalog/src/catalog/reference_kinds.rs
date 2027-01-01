@@ -26,6 +26,8 @@
 //! config.json lists them by, for names another add-on or a script defines.
 //! `*.key` stands for the key of every kind. The group reaches the runtime as
 //! the reference's `declare`.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -35,10 +37,10 @@ use super::namespaces::collect;
 use super::schema_reference_key;
 
 /// The table's path among the bundle sources.
-pub(crate) const REFERENCE_KINDS: &str = "referenceKinds.json";
+pub(crate) const REFERENCE_KINDS: &str = "bedrock/referenceKinds.json";
 const REFERENCE_KEYWORD: &str = "x-salp-reference";
 const INDEX_KEYWORD: &str = "x-salp-index";
-const VANILLA_LISTS: &str = "general/vanilla/";
+const VANILLA_LISTS: &str = "bedrock/schema/general/vanilla/";
 
 /// What happens to a name nothing defines; see the module's table.
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +54,7 @@ enum Unknown {
 }
 
 impl Unknown {
+    #[inline]
     fn reason(&self) -> Option<&str> {
         match self {
             Self::Report => None,
@@ -63,6 +66,7 @@ impl Unknown {
     }
 
     /// The runtime's `check` ([`crate::ReferenceCheck`]).
+    #[inline]
     fn check(&self) -> Option<&'static str> {
         match self {
             Self::Report | Self::ReportWithoutVanilla(_) => Some("exists"),
@@ -72,6 +76,7 @@ impl Unknown {
     }
 
     /// How much it reports.
+    #[inline]
     fn strength(&self) -> u8 {
         match self.check() {
             Some("exists") => 2,
@@ -103,10 +108,12 @@ struct Named<'a> {
 }
 
 impl ReferenceKinds {
+    #[inline]
     pub(super) fn parse(text: &str) -> Result<Self, String> {
         serde_json::from_str(text).map_err(|error| format!("{REFERENCE_KINDS}: {error}"))
     }
 
+    #[inline]
     fn entries(&self) -> impl Iterator<Item = (Entry, &Unknown)> {
         let names = self.names.iter().flat_map(|(kind, keys)| {
             keys.iter()
@@ -120,6 +127,7 @@ impl ReferenceKinds {
     }
 
     /// The `salp.check.definedElsewhere` list that holds names of `entry`.
+    #[inline]
     fn declared_as(&self, (section, name): &Entry) -> Option<&str> {
         let any = name.split_once('.').map(|(_, key)| format!("*.{key}"));
         self.declare
@@ -133,6 +141,7 @@ impl ReferenceKinds {
     }
 
     /// An error for each entry of `declare` that is not in the table.
+    #[inline]
     fn unknown_in_lists(&self) -> impl Iterator<Item = String> + '_ {
         let listed = |entry: &str| {
             self.entries().any(|((section, name), _)| {
@@ -151,6 +160,7 @@ impl ReferenceKinds {
             })
     }
 
+    #[inline]
     fn named(&self, reference: &Map<String, Value>) -> Result<Named<'_>, String> {
         if let Some(path) = reference.get("path") {
             let directory = path["directory"].as_str().ok_or("path needs a directory")?;
@@ -203,6 +213,7 @@ pub(super) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
+    #[inline]
     pub(super) fn new(table: &'a ReferenceKinds) -> Self {
         let blank =
             table
@@ -220,12 +231,14 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether `source` may hold a reference.
+    #[inline]
     pub(super) fn mentions(source: &str) -> bool {
         // A Unicode escape may spell any letter of the keyword.
         source.contains("\"x-salp-reference\"") || source.contains(r"\u")
     }
 
     /// Resolve every reference of `document`, stored at `key`.
+    #[inline]
     pub(super) fn resolve(&mut self, document: &mut Value, key: &str) {
         let mut pointers = Vec::new();
         collect(
@@ -250,15 +263,16 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 Ok(None) => {}
-                Err(message) => self.errors.push(format!(
-                    "schema/{key}#{pointer}: {REFERENCE_KEYWORD}: {message}"
-                )),
+                Err(message) => self
+                    .errors
+                    .push(format!("{key}#{pointer}: {REFERENCE_KEYWORD}: {message}")),
             }
         }
     }
 
     /// What the reference at `pointer` does, and the `salp.check.definedElsewhere` list for
     /// its names; `None` for a provider's, which names no indexed value.
+    #[inline]
     fn outcome(
         &mut self,
         document: &Value,
@@ -332,6 +346,7 @@ impl<'a> Resolver<'a> {
         Ok(Some((policy, group)))
     }
 
+    #[inline]
     pub(super) fn finish(mut self) -> Result<(), String> {
         // A reference with a mistake didn't count as a use.
         if self.errors.is_empty() {
@@ -352,6 +367,7 @@ impl<'a> Resolver<'a> {
     }
 }
 
+#[inline]
 fn blank(policy: &Unknown) -> bool {
     policy
         .reason()
@@ -359,6 +375,7 @@ fn blank(policy: &Unknown) -> bool {
 }
 
 /// Whether the union holding the schema at `pointer` lists vanilla's names.
+#[inline]
 fn beside_vanilla(document: &Value, key: &str, pointer: &str) -> bool {
     let Some((union, _)) = pointer
         .rsplit_once('/')
@@ -379,11 +396,13 @@ fn beside_vanilla(document: &Value, key: &str, pointer: &str) -> bool {
 }
 
 /// Whether `source` may declare an `x-salp-index`.
+#[inline]
 pub(super) fn mentions_index(source: &[u8]) -> bool {
     memchr::memmem::find(source, b"\"x-salp-index\"").is_some()
 }
 
 /// Every `x-salp-index` of `document`, as its kind, when it names one, and key.
+#[inline]
 pub(super) fn index_declarations(document: &Value) -> Vec<(Option<String>, String)> {
     let mut pointers = Vec::new();
     collect(document, INDEX_KEYWORD, &mut String::new(), &mut pointers);
@@ -414,7 +433,7 @@ mod tests {
 
     fn resolve(table: &ReferenceKinds, mut document: Value) -> Result<Value, String> {
         let mut resolver = Resolver::new(table);
-        resolver.resolve(&mut document, "general/reference/a.json");
+        resolver.resolve(&mut document, "bedrock/schema/general/reference/a.json");
         resolver.finish().map(|()| document)
     }
 
@@ -557,7 +576,7 @@ mod tests {
             (
                 once(),
                 json!({"x-salp-reference": {"kind": "fog", "key": "typo"}}),
-                "schema/general/reference/a.json#: x-salp-reference: fog.typo is not declared",
+                "bedrock/schema/general/reference/a.json#: x-salp-reference: fog.typo is not declared",
             ),
             (
                 once(),
@@ -567,13 +586,13 @@ mod tests {
             (
                 once(),
                 fog(json!({"check": "declared"})),
-                "`check` and `declare` come from referenceKinds.json",
+                "`check` and `declare` come from bedrock/referenceKinds.json",
             ),
             (once(), json!({"x-salp-reference": []}), "must be an object"),
             (
                 once(),
                 json!({}),
-                "referenceKinds.json: names fog.identifier: no schema refers to it",
+                "bedrock/referenceKinds.json: names fog.identifier: no schema refers to it",
             ),
             (
                 names(json!({"never": ""})),
@@ -587,7 +606,7 @@ mod tests {
     }
 
     fn source(path: &str) -> String {
-        let directory = salp_bedrock_data::checkout::source_directory();
+        let directory = salp_bedrock_data::checkout::source_directory().unwrap();
         std::fs::read_to_string(directory.join(path)).unwrap()
     }
 
@@ -613,56 +632,46 @@ mod tests {
     /// and the schema that also accepts vanilla's names.
     fn bundled_references() -> Vec<(Entry, Map<String, Value>, String)> {
         let table = bundled_table();
-        let root = salp_bedrock_data::checkout::source_directory().join("schema");
-        let mut directories = vec![root.clone()];
+        let root = salp_bedrock_data::checkout::source_directory().unwrap();
+        let sources = salp_bedrock_data::checkout::read_sources(&root).unwrap();
         let mut references = Vec::new();
-        while let Some(directory) = directories.pop() {
-            for entry in std::fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    directories.push(path);
+        for (key, text) in sources {
+            if !salp_bedrock_data::in_folder(&key, "schema/") {
+                continue;
+            }
+            let text = String::from_utf8(text).unwrap();
+            if !Resolver::mentions(&text) {
+                continue;
+            }
+            let document = salp_json::JsonDocument::parse(text);
+            let document = document.root().unwrap().to_value();
+            let mut pointers = Vec::new();
+            collect(
+                &document,
+                REFERENCE_KEYWORD,
+                &mut String::new(),
+                &mut pointers,
+            );
+            for pointer in pointers {
+                let reference = document.pointer(&pointer).unwrap()[REFERENCE_KEYWORD]
+                    .as_object()
+                    .unwrap()
+                    .clone();
+                if reference
+                    .get("provider")
+                    .is_some_and(|value| !value.is_null())
+                    || reference.contains_key("unknown")
+                {
                     continue;
                 }
-                let text = std::fs::read_to_string(&path).unwrap();
-                if !Resolver::mentions(&text) {
-                    continue;
-                }
-                let document = salp_json::JsonDocument::parse(text);
-                let document = document.root().unwrap().to_value();
-                let key = path
-                    .strip_prefix(&root)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .replace('\\', "/");
-                let mut pointers = Vec::new();
-                collect(
-                    &document,
-                    REFERENCE_KEYWORD,
-                    &mut String::new(),
-                    &mut pointers,
-                );
-                for pointer in pointers {
-                    let reference = document.pointer(&pointer).unwrap()[REFERENCE_KEYWORD]
-                        .as_object()
-                        .unwrap()
-                        .clone();
-                    if reference
-                        .get("provider")
-                        .is_some_and(|value| !value.is_null())
-                        || reference.contains_key("unknown")
-                    {
-                        continue;
+                let entry = table.named(&reference).unwrap().entry;
+                let union = match pointer.rsplit_once('/') {
+                    Some((union, _)) if union.ends_with("/anyOf") => {
+                        union.trim_end_matches("/anyOf")
                     }
-                    let entry = table.named(&reference).unwrap().entry;
-                    let union = match pointer.rsplit_once('/') {
-                        Some((union, _)) if union.ends_with("/anyOf") => {
-                            union.trim_end_matches("/anyOf")
-                        }
-                        _ => &pointer,
-                    };
-                    references.push((entry, reference, format!("{key}#{union}")));
-                }
+                    _ => &pointer,
+                };
+                references.push((entry, reference, format!("{key}#{union}")));
             }
         }
         references
@@ -682,8 +691,9 @@ mod tests {
             Default::default(),
         )
         .with_active_parts("file.json".into(), None, None);
-        let lists: Value = serde_json::from_str(&source("vanillaLists.json")).unwrap();
-        let definitions: Value = serde_json::from_str(&source("vanillaDefinitions.json")).unwrap();
+        let lists: Value = serde_json::from_str(&source("bedrock/vanillaLists.json")).unwrap();
+        let definitions: Value =
+            serde_json::from_str(&source("bedrock/vanillaDefinitions.json")).unwrap();
         // Vanilla's names of an entry, by what `cargo vanilla-names` collects.
         let vanilla = |(_, name): &Entry| {
             let mut names = Vec::new();
@@ -694,8 +704,7 @@ mod tests {
                 }
                 let (file, pointer) = list.split_once('#').unwrap_or((list, ""));
                 let file: Value =
-                    serde_json::from_str(&source(&format!("schema/{VANILLA_LISTS}{file}")))
-                        .unwrap();
+                    serde_json::from_str(&source(&format!("{VANILLA_LISTS}{file}"))).unwrap();
                 let list = file.pointer(pointer).unwrap()["enum"].clone();
                 let list = list.as_array().into_iter().flatten();
                 names.extend(list.map(|name| name.as_str().unwrap().to_owned()));
@@ -731,7 +740,7 @@ mod tests {
                         let owner = used.unwrap_or_else(|| identifier.clone());
                         // All geometries of a user have to be known.
                         let owned = project.owned_query(&query, &owner)?;
-                        let names = project.reference_values(&owned);
+                        let names = project.shared_reference_values(&owned);
                         Some((owned, names))
                     },
                 );
@@ -747,7 +756,7 @@ mod tests {
                     !project.admits_reference(&owner, &names, Some(MISSPELLED), &document),
                     "{schema}: {entry:?}"
                 );
-                for name in &names {
+                for name in names.iter() {
                     assert!(project.admits_reference(&owner, &names, Some(name), &document));
                 }
             } else if query.scope == crate::QueryScope::Document {
@@ -760,7 +769,12 @@ mod tests {
                     }),
                 );
                 assert!(
-                    !own.admits_reference(&query, &[], Some(MISSPELLED), &document),
+                    !own.admits_reference(
+                        &query,
+                        &crate::Names::default(),
+                        Some(MISSPELLED),
+                        &document
+                    ),
                     "{schema}: {entry:?}"
                 );
             } else {

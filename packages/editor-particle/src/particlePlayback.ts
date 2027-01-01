@@ -1,4 +1,4 @@
-import type { ParticleConfig } from '@salpland/particle-renderer/core'
+import type { ParticleConfig } from '@salplabs/particle-renderer/core'
 import { readParticleValue } from './effect/values'
 
 /** The longest a value can be when it is a number or a random range; formulas have no answer. */

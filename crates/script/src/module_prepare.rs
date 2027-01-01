@@ -65,7 +65,7 @@ impl LoweredModule {
 }
 
 /// Parse `source` as an ES module and strip its module syntax.
-pub fn lower_module(source: &str) -> Result<LoweredModule, ModuleError> {
+pub(crate) fn lower_module(source: &str) -> Result<LoweredModule, ModuleError> {
     lower(source, false)
 }
 

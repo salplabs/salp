@@ -1,6 +1,6 @@
 # Architecture
 
-The CLI, the web app and the desktop app all run the same Rust code. Each of them only decides how files are read, where work runs and how requests travel. [crates/README.md](../crates/README.md) lists every crate.
+The CLI, the web app and the desktop app run the same Rust code. They differ in filesystem access, threading and transport. [crates/README.md](../crates/README.md) lists every crate.
 
 ```text
 CLI ─────────────┐
@@ -8,54 +8,81 @@ Desktop (Tauri) ─┼─▶ salp_service ─▶ build, language, search and wor
 Web app (WASM) ──┘
 ```
 
-## Crates
+## Crate boundaries
 
-`cargo test -p salp_architecture` checks which crates may depend on which. These rules explain why:
+`cargo test -p salp_architecture` checks the allowed dependencies.
 
-- **Tauri stays in `apps/desktop`.** No crate depends on it.
-- **Builds and language features have separate Salsa databases.** Build queries live in `salp_project`, language queries in `salp_analysis`. Only `salp_source` defines source files.
-- **Reading a config stays cheap.** `salp_project` without its `build` feature must not pull in Salsa, schemas or the project index.
-- **Checks don't need a language server.** `salp_lint` calls `salp_analysis` directly.
-- **The wire format is written in Rust.** Change types in `salp_protocol`, then run `cargo protocol` to update the TypeScript. Never write the same type twice.
-- **Handle errors by their code**, such as `FsError::Unsupported`. Never match the message text.
+- Only `apps/desktop` depends on Tauri.
+- Build and language sessions share the source files of `salp_source`. Each session owns its snapshot and derived data.
+- `salp_project` without the `build` feature only reads configs. It must not depend on build code, schemas or the project index.
+- `salp_lint` calls `salp_analysis` directly, without a language server.
+- Protocol types are defined in `salp_protocol`. `cargo protocol` generates the TypeScript.
+- Match errors by code, such as `FsError::Unsupported`, not by message.
 
-## Queries
+## Language sessions
 
-Salsa remembers the result of each query and runs it again when its input changes.
+One thread owns the analysis state of a project and applies edits. Longer work runs in jobs on immutable snapshots.
 
-- A query must not read files or have other side effects. Load the content first and pass it in as an input.
-- Only the host changes inputs. A change waits until nothing else holds the database, and cancels queries that are running. So do slow work outside a query.
-- A plugin always runs outside queries, even if it replaces a builtin loader, because it can do anything.
+1. `packages/ide-runtime` sends an edit of one range to `crates/lsp` as a [binary message](lsp.md#binary-messages). Edits of several ranges and other clients use JSON.
+2. The edit is applied to the source database (`salp_source`), which gives the file a new stamp. A text is a `Revision` (`salp_revision`), a list of shared chunks, so an edit doesn't copy the file.
+3. Outdated jobs are cancelled at their next checkpoint. Any write cancels jobs that read the whole project, such as diagnostics and indexing. Indexing resumes with the next file. Semantic token requests depend only on their document and its configuration, so only changes to those cancel them.
+4. Queries derive their data on demand:
+   - The parser reuses the previous parse. Structural edits can require a full parse. `DocumentChange` in `salp_json` lists the changed values for the index and the checks.
+   - `Facts::apply` in `salp_bedrock` updates the index from the changed files and invalidates dependent results.
+   - While a file contains invalid JSON, the index keeps the names of its last valid version.
+5. Responses for an outdated revision are dropped.
+
+`key_cost` counts the instructions for each kind of key press. See [backend performance](backend-performance.md#measure).
+
+### Snapshots
+
+Snapshots are copy-on-write clones. A write copies only the affected page.
+
+- Tables with one row per file use `Paged` in `salp_bedrock`. Four structures have their own pages: the source database shares columns separately, readers fill in per-file results, saved sources are sorted by path and split and merge pages, and each page of the function index is a combined index over its files.
+- Texts and parses are freed with the last snapshot that uses them.
+- Only open files keep a JSON tree, which the editor and the index share. Builds share texts but not trees. A text records that it is valid JSON, so a debug build copies it without parsing.
+- Clones can be edited independently. Stamps come from one process-wide counter and are unique across clones.
+
+### Invariants
+
+- All changes go through `write()` of `LiveDatabase` (`salp_analysis`) or `IndexDatabase` (`salp_bedrock`). It cancels outdated jobs and returns mutable access to files and settings. No query can run until that is released.
+- Queries have no side effects and don't read files. Load the content first and pass it as an input.
+- Only the host publishes changes. Text changes and file list changes are separate.
+- Dependencies aren't tracked automatically. A result derived from several files needs an entry in `derived.rs` of `salp_bedrock` that defines its invalidation, and a comparison in `COMPARISONS` for the index tests. Both are enforced at compile time. The tests apply random edits and compare each result with one built from scratch.
+- The names in a file are only read through `file_facts.rs`. `ProjectIndexSession` is a standalone database for callers without a language session.
+- Plugins run outside this system, including plugins that replace a builtin loader.
 
 ## Builds
 
-1. **Load** the sources.
-2. **Transform** them.
-3. **Finalize** each pack once. Finalizers all see the same files and don't see each other's results.
-4. **Write** all changed files together.
+1. Load the sources.
+2. Transform them.
+3. Finalize each pack once. Finalizers see the same files and not each other's results.
+4. Write all changed files together.
 
-A build works on a snapshot. It may finish with old input, but it may only write if the project hasn't changed since. If a write fails, Salp restores the files it already replaced. A crash in the middle of writing can still leave a half-written pack, so build again after one.
+A build runs on a snapshot and may only write if the project hasn't changed since. If a write fails, Salp restores the files it already replaced. A crash while writing can leave an incomplete pack, which the next build repairs.
 
-The editor also runs builds in memory on unsaved text, to know which files a build would make. These never write anything.
+The editor also builds unsaved text in memory to find out which files a build would produce. These builds never write.
 
-## Where a file comes from
+## File lookup
 
-Previews, studios and go-to-definition look for a file in this order:
+Previews, studios and go-to-definition resolve a file in this order:
 
 1. The unsaved text in the editor
 2. The saved project file
-3. The vanilla pack the user selected
+3. The selected vanilla pack
 
-`salp_bedrock::Layers` does this. Use it, and don't look up its answers again: every path it returns is final. The app has the same order for images and other raw files in `apps/ide/app/shared/preview/layeredFiles.ts`.
+Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/shared/preview/layeredFiles.ts` does the same for images and other binary files in the app.
 
-## The app
+## App
 
-- `packages/ide-core` holds the workspace without any UI. `packages/editor-*` and `packages/ui` are libraries: they don't import the app, `ide-core` or `ide-runtime`. They get wire types from `@salpland/protocol`.
-- Features register themselves in `apps/ide/app/features`. Studios load only when someone opens one.
-- One owner holds each open file with its unsaved changes and undo history. Several views can show it. An edit that changes several files is one undo step.
-- When a project closes, everything still waiting for it is cancelled. A write that has started finishes, but its result never reaches the next project.
-- `apps/site` is a separate website and imports nothing from the app.
+- `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
+- Features are registered in `apps/ide/app/features`. Studios are loaded when they are opened.
+- Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
+- Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
+- `apps/site` is independent of the app.
 
-## Molang in previews
+## Images and Molang
 
-A preview runs Molang on every frame. `salp_molang_compiler` parses it once in WebAssembly, and `@salpland/molang` runs the result in JavaScript. It never uses `eval`. An expression with an error counts as `0`.
+`salp_image_codec` is the only PNG and TGA codec. The app loads it as a WebAssembly module through `@salplabs/image-codec`, because a canvas changes the colors of transparent pixels.
+
+For previews, `salp_molang_compiler` parses Molang once in WebAssembly and `@salplabs/molang` evaluates it in JavaScript without `eval`. Expressions with errors evaluate to `0`.

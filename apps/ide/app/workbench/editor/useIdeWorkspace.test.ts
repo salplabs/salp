@@ -1,4 +1,5 @@
-import { Text } from '@salpland/pegea/document'
+import { Tape } from '@salplabs/json-source/tape'
+import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo, createSignal } from '@solidjs/signals'
@@ -13,6 +14,8 @@ import { createDocumentResource, createProjectDocumentResource } from '../resour
 import type { DocumentResource } from '../resources/editorResourceTypes'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
+import { createFlowTab } from '~/features/flow/flowContracts'
+import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { hasPendingResourceWork, trackResourceWork } from '../resources/resourcePendingWork'
 import { createFileTab } from './ideTabs'
 import {
@@ -46,6 +49,19 @@ describe('useIdeWorkspace', () => {
       owner.dispose()
       await workspace.clear()
     }
+  })
+
+  it('reads a renamed file as what its new name says', async () => {
+    const workspace = useIdeWorkspace()
+    workspace.open({ path: 'a.json', content: '{}', preview: false })
+    await workspace.getResource('a.json')!.flush()
+    workspace.remapPath('a.json', 'a.txt')
+    await workspace.getResource('a.txt')!.commit('hello world {')
+    expect(workspace.getResource('a.txt')!.snapshot().source).toBe('hello world {')
+    expect(workspace.getResource('a.txt')!.sourceError.value).toBeNull()
+    workspace.remapPath('a.txt', 'b.json')
+    expect(await workspace.getResource('b.json')!.commit('hello {')).toBe(false)
+    await workspace.clear()
   })
 
   it('revokes the old activation and notifies service owners before asynchronous clear settles', async () => {
@@ -486,6 +502,15 @@ describe('useIdeWorkspace', () => {
     expect(workspace.getResource(opened.active.path)?.dirty.value).toBe(true)
   })
 
+  it('publishes a selection once', () => {
+    const workspace = useIdeWorkspace()
+    const { tab } = workspace.open({ path: 'a.json', content: '{}', preview: false })
+    workspace.open({ path: 'b.json', content: '{}', preview: false })
+    const publications = vi.spyOn(workspace.groupStore.tabGroups, 'snapshot')
+    workspace.setActiveTab(workspace.focusedGroupId(), tab.id)
+    expect(publications).toHaveBeenCalledOnce()
+  })
+
   it('derives a document dirty state from the host resource when one exists', async () => {
     const workspace = useIdeWorkspace()
     workspace.open({ path: 'a.json', content: '{}', preview: false })
@@ -519,6 +544,98 @@ describe('useIdeWorkspace', () => {
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
   })
 
+  describe('what is unsaved', () => {
+    async function twoViews() {
+      const host = new TabHost({ registry: createEditorDefinitionRegistry() })
+      const workspace = useIdeWorkspace([], { tabHost: host })
+      const text = workspace.open({ path: 'BP/a.json', content: '{}', preview: false })
+      const visual = workspace.openSourceEditor({ path: 'BP/a.json', content: '{}' }, document =>
+        createFlowTab({ path: document.path, documentId: document.id, preview: false })
+      )
+      // One view is mounted, and the other is a tab that nobody has looked at yet.
+      host.acquire(text.tab)
+      const other = workspace.open({ path: 'BP/b.json', content: '{}', preview: false })
+      const resource = workspace.getResource('BP/a.json')!
+      await resource.flush()
+      await settledTick()
+      const state = () => ({
+        files: Object.keys(workspace.resources.unsavedPaths),
+        count: workspace.dirtyCount(),
+        tabs: [text, visual, other]
+          .filter(({ tab }) => host.readDirty(tab.id))
+          .map(({ tab }) => tab.id)
+      })
+      return { workspace, resource, text: text.tab.id, visual: visual.tab.id, state }
+    }
+
+    it('marks every view of a file until it is saved or undone', async () => {
+      const { workspace, resource, text, visual, state } = await twoViews()
+      workspace.configureDocuments({ saveText: async () => true })
+      const clean = { files: [], count: 0, tabs: [] }
+      const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
+      expect(state()).toEqual(clean)
+      await resource.commitSource('{"a":1}')
+      await settledTick()
+      expect(state()).toEqual(unsaved)
+      await resource.undo()
+      await settledTick()
+      expect(state()).toEqual(clean)
+      await resource.commitSource('{"a":2}')
+      await resource.save()
+      await settledTick()
+      expect(state()).toEqual(clean)
+    })
+
+    it('goes along when an unsaved file gets another name', async () => {
+      const { workspace, resource, state } = await twoViews()
+      await resource.commitSource('{"a":1}')
+      await settledTick()
+      const { tabs } = state()
+      workspace.remapPath('BP/a.json', 'BP/moved.json')
+      await settledTick()
+      expect(state()).toEqual({ files: ['BP/moved.json'], count: 1, tabs })
+    })
+
+    it('forgets an unsaved file with its last tab', async () => {
+      const { workspace, resource, text, visual, state } = await twoViews()
+      await resource.commitSource('{"a":1}')
+      workspace.closeTab(text)
+      await workspace.tabHost.close(text)
+      await settledTick()
+      expect(state()).toEqual({ files: ['BP/a.json'], count: 1, tabs: [visual] })
+      workspace.closeTab(visual)
+      await settledTick()
+      expect(state()).toEqual({ files: [], count: 0, tabs: [] })
+    })
+
+    it('knows a file that only a visual editor holds', async () => {
+      const { workspace, state } = await twoViews()
+      const handle = workspace.resources.acquire('texture:cow', () =>
+        createDocumentResource({
+          identity: 'texture:cow',
+          sourcePath: './RP\\textures\\cow.png',
+          parse: async source => source
+        })
+      )
+      await handle.resource.load('0', true)
+      await handle.resource.commit('1')
+      await settledTick()
+      expect(state()).toEqual({ files: ['RP/textures/cow.png'], count: 1, tabs: [] })
+      handle.release()
+      await settledTick()
+      expect(state().count).toBe(0)
+    })
+
+    it('asks no tab while everything is saved', async () => {
+      const { workspace, text } = await twoViews()
+      const sources = vi.spyOn(workspace.tabHost, 'sourcePaths')
+      const lookups = vi.spyOn(workspace.resources, 'forPath')
+      expect(workspace.tabHost.readDirty(text)).toBe(false)
+      expect(sources).not.toHaveBeenCalled()
+      expect(lookups).not.toHaveBeenCalled()
+    })
+  })
+
   it('counts dirty background resources that have no open tab', async () => {
     const workspace = useIdeWorkspace()
     const background = workspace.openInBackground({ path: 'BP/hidden.json', content: '{}' })
@@ -550,7 +667,50 @@ describe('useIdeWorkspace', () => {
     expect(workspace.resources.forPath('lib/a.ts')).toContain(workspace.getResource('lib/a.ts'))
   })
 
-  it('recovers a shared JSON resource when the workspace parser is bound later', async () => {
+  it.each([
+    ['RP/particles/a.txt', 'RP/particles/a.json', '{"b":1}', { b: 1 }],
+    ['RP/particles/a.json', 'RP/particles/a.txt', '{"b":1}', '{"b":1}']
+  ])(
+    'keeps one document when %s becomes %s, and reads it as the new type',
+    async (from, to, text, value) => {
+      const workspace = useIdeWorkspace()
+      workspace.open({ path: from, content: '{}', preview: false })
+      const document = workspace.getResource(from)!
+      await document.flush()
+      await document.commit(text)
+      workspace.remapPath(from, to)
+
+      const kind = to.endsWith('.json') ? 'json' : 'text'
+      const studio = workspace.resources.acquire(
+        `document:${kind}:${to}`,
+        (): DocumentResource<unknown> => {
+          throw new Error('The file has a document already.')
+        }
+      )
+      await document.flush()
+      expect(studio.resource).toBe(document)
+      expect(workspace.resources.forPath(to)).toEqual([document])
+      expect(document.snapshot()).toMatchObject({ parsed: value, source: text, dirty: true })
+      await document.undo()
+      expect(document.snapshot()).toMatchObject({ source: '{}', dirty: false })
+      studio.release()
+    }
+  )
+
+  it('reads a document again that a studio still shows when its type changes', async () => {
+    const workspace = useIdeWorkspace()
+    workspace.open({ path: 'a.txt', content: '{"b":1}', preview: false })
+    const document = workspace.getResource('a.txt')!
+    const studio = workspace.resources.acquire(document.identity, () => document)
+    await document.flush()
+    expect(document.snapshot().parsed).toBe('{"b":1}')
+    workspace.remapPath('a.txt', 'a.json')
+    await document.flush()
+    expect(document.snapshot().parsed).toEqual({ b: 1 })
+    studio.release()
+  })
+
+  it('parses JSONC comments on a shared resource immediately via the shared tape', async () => {
     const workspace = useIdeWorkspace([
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }
     ])
@@ -563,12 +723,6 @@ describe('useIdeWorkspace', () => {
     )
     expect(resource).toBe(workspace.getResource(document.path))
     await resource.flush()
-    expect(resource.parsed.value).toBeNull()
-
-    workspace.configureDocuments({
-      parseJsonc: source => ({ value: source.includes('1') ? 1 : 0 })
-    })
-    await resource.flush()
 
     expect(resource.parsed.value).toEqual({ value: 1 })
     expect(resource.dirty.value).toBe(false)
@@ -576,45 +730,51 @@ describe('useIdeWorkspace', () => {
   })
 
   it('parses a document only while someone needs more than its text', async () => {
-    const workspace = useIdeWorkspace()
-    const parseJsonc = vi.fn((source: string) => JSON.parse(source))
-    workspace.configureDocuments({ parseJsonc })
-    workspace.openInBackground({ path: 'BP/demo.json', content: '{"value":1}' })
-    const resource = workspace.getResource('BP/demo.json')!
-    const type = (from: number, to: number, text: string) =>
-      resource.document.edit({ changes: [{ from, to, insert: Text.of(text) }] })
-    type(9, 10, '2')
-    await resource.flush()
-    expect(resource.source.value).toBe('{"value":2}')
-    expect(parseJsonc).not.toHaveBeenCalled()
+    const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
+    const updates = vi.spyOn(Tape.prototype, 'update')
+    try {
+      const workspace = useIdeWorkspace()
+      workspace.openInBackground({ path: 'BP/demo.json', content: '{"value":1}' })
+      const resource = workspace.getResource('BP/demo.json')!
+      const type = (from: number, to: number, text: string) =>
+        resource.document.edit({ changes: [{ from, to, insert: Text.of(text) }] })
+      type(9, 10, '2')
+      await resource.flush()
+      expect(resource.source.value).toBe('{"value":2}')
+      expect(wholeReads).not.toHaveBeenCalled()
 
-    // A structured edit still gets the value of the current text.
-    await resource.transform((_, parsed) => {
-      expect(parsed).toEqual({ value: 2 })
-      return null
-    })
-    type(9, 10, '3')
-    await resource.flush()
+      // A structured edit still gets the value of the current text.
+      await resource.transform((_, parsed) => {
+        expect(parsed).toEqual({ value: 2 })
+        return null
+      })
+      expect(wholeReads).toHaveBeenCalledTimes(1)
+      type(9, 10, '3')
+      await resource.flush()
 
-    const { release } = workspace.resources.acquire(
-      resource.identity,
-      (): DocumentResource<unknown> => {
-        throw new Error('The document has a resource already.')
-      }
-    )
-    expect(resource.snapshot()).toMatchObject({ parsed: null, loading: true })
-    await resource.flush()
-    expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
-    type(9, 11, '')
-    await resource.flush()
-    expect(resource.snapshot().sourceError).toBeTruthy()
+      const { release } = workspace.resources.acquire(
+        resource.identity,
+        (): DocumentResource<unknown> => {
+          throw new Error('The document has a resource already.')
+        }
+      )
+      await resource.flush()
+      expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
+      expect(wholeReads).toHaveBeenCalledTimes(1)
+      type(9, 11, '')
+      await resource.flush()
+      expect(resource.snapshot().sourceError).toBeTruthy()
 
-    release()
-    const { length } = parseJsonc.mock.calls
-    type(9, 9, '4}')
-    await resource.flush()
-    expect(parseJsonc).toHaveBeenCalledTimes(length)
-    expect(resource.snapshot().sourceError).toBeNull()
+      release()
+      const updatesBefore = updates.mock.calls.length
+      type(9, 9, '4}')
+      await resource.flush()
+      expect(updates).toHaveBeenCalledTimes(updatesBefore)
+      expect(resource.snapshot().sourceError).toBeNull()
+    } finally {
+      wholeReads.mockRestore()
+      updates.mockRestore()
+    }
   })
 
   it('hydrates document metadata from a preview-created source resource', async () => {

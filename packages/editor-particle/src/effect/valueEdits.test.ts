@@ -1,9 +1,13 @@
-import { jsoncNodeValue } from '@salpland/json-source'
+import { onTexts } from '@salplabs/json-source/testing'
+import * as jsonSource from '@salplabs/json-source'
 import { describe, expect, it } from 'vite-plus/test'
-import { applyParticleEffectEdit } from './effectEdits'
+import * as effectEdits from './effectEdits'
 import { particleField } from './fields'
 import { particleRandomSlot, particleValueEdit } from './valueEdits'
 import { particleValueContext, readParticleValue, type ParticleValue } from './values'
+
+const { jsoncNodeValue } = onTexts(jsonSource)
+const { applyParticleEffectEdit } = onTexts(effectEdits)
 
 const at = (path: string) => `/particle_effect/components/minecraft:${path}`
 const SIZE = at('particle_appearance_billboard/size/0')

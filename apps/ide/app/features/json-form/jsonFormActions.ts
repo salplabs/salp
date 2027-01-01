@@ -5,6 +5,9 @@ import type { EditorPaneCapabilities } from '~/workbench/editor/editorRegistry'
 /** Problems listed in the action bar's menu; the rest are reached with "next". */
 const MAX_LISTED_PROBLEMS = 40
 
+/** Its button is where the build settings open. */
+export const BUILD_ACTION = 'jsonForm.build'
+
 type JsonFormActionTarget = NonNullable<EditorPaneCapabilities['jsonForm']>
 
 /** The Visual Editor's controls, shown in the shared editor action bar. */
@@ -13,25 +16,24 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
   const groups: IdeActionGroup[] = [
     createJsonFormRowActionGroup(target),
     {
-      id: 'json-form-find',
-      actions: [],
-      entries: [
-        {
-          type: 'search',
-          id: 'jsonForm.find',
-          label: 'Find a setting',
-          placeholder: 'Find a setting…',
-          value: () => target.query?.() ?? '',
-          onInput: value => target.setQuery?.(value),
-          onKeydown: event => {
-            if (event.key === 'Escape') target.setQuery?.('')
-          }
-        }
-      ]
-    },
-    {
       id: 'json-form-view',
       actions: [
+        {
+          id: 'jsonForm.find',
+          title: 'Find a setting',
+          icon: 'i-lucide-search',
+          control: 'toggle',
+          pressed: () => !!target.searchMode?.(),
+          run: () => target.setSearch?.(target.searchMode?.() ? null : 'find')
+        },
+        {
+          id: 'jsonForm.replace',
+          title: 'Replace string values',
+          icon: 'i-lucide-replace',
+          surfaces: { tabBar: false },
+          disabled: () => !target.canReplace?.(),
+          run: () => target.setSearch?.('replace')
+        },
         {
           id: 'jsonForm.showAllOptional',
           title: 'Show every possible setting',
@@ -47,6 +49,20 @@ export function createJsonFormActionGroups(target: JsonFormActionTarget): IdeAct
           control: 'toggle',
           pressed: () => target.showKeys?.() ?? false,
           run: () => target.toggleShowKeys?.()
+        },
+        {
+          id: BUILD_ACTION,
+          title: 'Build settings',
+          icon: 'i-lucide-hammer',
+          keywords: ['transformer', 'import', 'extend', 'omit', 'debug', 'merge', 'template'],
+          surfaces: { tabBar: !target.build?.isAtBottom() },
+          control: 'toggle',
+          pressed: () => target.build?.isOpen() ?? false,
+          badge: () => (target.build?.isUnreadable() ? '!' : target.build?.count()),
+          badgeColor: () =>
+            target.build?.isUnreadable() ? 'error' : (target.build?.worstProblem() ?? 'neutral'),
+          disabled: () => !target.build?.isAvailable(),
+          run: () => target.build?.toggle()
         }
       ]
     },

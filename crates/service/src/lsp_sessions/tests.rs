@@ -1,6 +1,7 @@
 use super::registry::LanguageSessions;
-use super::session::{LspSessionState, SeedProgress};
+use super::session::LspSessionState;
 use super::*;
+use crate::host::{Host, HostConfig, HostFs, ProjectAdmit, WorkerTask};
 use crate::runtime::Actor;
 use crate::test_support::MemHost;
 use salp_lsp::{join_workspace_uri, Dispatcher, WorkspaceFileEntry, WorkspaceSnapshot};
@@ -9,7 +10,7 @@ use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -103,7 +104,7 @@ async fn seed_stamps_pair_captured_text_with_its_read_and_stat_assets() {
         .shared_text()
         .unwrap();
     let mut snapshot = test_snapshot("file:///salp/test", &[("BP/a.png", ""), ("BP/b.json", "")]);
-    snapshot.files[1].source = captured;
+    snapshot.files[1].source = captured.into();
     // A write racing seed installation must not stamp the old text as fresh.
     salp_fs::ProjectFs::write(&fs, path, b"changed")
         .await
@@ -529,43 +530,112 @@ async fn a_type_worker_that_cannot_start_keeps_the_batch_replies() {
     sessions.dispose_session(session_id).await.unwrap();
 }
 
+pub(super) struct PausedTypeHost {
+    pub(super) inner: MemHost,
+    pub(super) tasks: Mutex<Vec<WorkerTask>>,
+}
+
+impl ProjectAdmit for PausedTypeHost {
+    fn admit_project(&self, root: &str) -> Result<crate::host::AdmittedProject, HostError> {
+        self.inner.admit_project(root)
+    }
+}
+
+impl HostFs for PausedTypeHost {}
+
+impl Host for PausedTypeHost {
+    fn now_millis(&self) -> u64 {
+        self.inner.now_millis()
+    }
+
+    fn spawn_worker(&self, name: &str, task: WorkerTask) -> Result<(), HostError> {
+        assert!(matches!(
+            name,
+            "salp-type-acquisition" | "salp-lsp-languages"
+        ));
+        self.tasks.lock().unwrap().push(task);
+        Ok(())
+    }
+
+    fn config(&self) -> &HostConfig {
+        self.inner.config()
+    }
+    fn emit(&self, event: salp_protocol::Event) {
+        self.inner.emit(event);
+    }
+}
+
+#[tokio::test]
+async fn dropped_workers_release_the_session_and_allow_a_retry() {
+    let host = PausedTypeHost {
+        inner: MemHost::new(&[]),
+        tasks: Mutex::default(),
+    };
+    let (actor, _) = Actor::<LspSessionState>::spawn(&host.inner, "dropped-workers", || {
+        Box::pin(async move {
+            let mut state = test_state();
+            state.set_snapshot(test_snapshot(
+                "file:///salp/test",
+                &[("BP/scripts/main.ts", "export {};")],
+            ))?;
+            initialize(&mut state, serde_json::json!({}));
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let sessions = LanguageSessions::default();
+    let id = String::from("dropped-workers");
+    sessions
+        .insert_test_session(id.clone(), actor.clone())
+        .unwrap();
+
+    for started in [false, true] {
+        let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+        sessions
+            .schedule_types(&host, &id, &mut batch)
+            .await
+            .unwrap();
+        let installed = sessions
+            .reload_languages(&host, &id, &mut batch, false)
+            .await
+            .unwrap();
+        assert_eq!(host.tasks.lock().unwrap().len(), 2);
+        if started {
+            // A worker can unwind after taking its inputs.
+            actor
+                .call(|state| {
+                    Box::pin(async move {
+                        assert!(state.capture_type_sources().is_some());
+                    })
+                })
+                .await
+                .unwrap();
+        }
+        for task in host.tasks.lock().unwrap().drain(..) {
+            if started {
+                drop(task());
+            }
+        }
+        assert!(installed.await.is_err());
+        let reservations = actor
+            .call(|state| Box::pin(async move { (state.reloads, state.type_acquisition_running) }))
+            .await
+            .unwrap();
+        assert_eq!(reservations, (0, false));
+    }
+    let mut batch = sessions.poll(id.clone(), false).await.unwrap();
+    sessions
+        .schedule_types(&host, &id, &mut batch)
+        .await
+        .unwrap();
+    assert_eq!(host.tasks.lock().unwrap().len(), 1);
+    host.tasks.lock().unwrap().clear();
+    sessions.dispose_session(id).await.unwrap();
+}
+
 #[tokio::test]
 async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync() {
-    use crate::host::{Host, HostConfig, HostFs, ProjectAdmit, WorkerTask};
-    use std::sync::Mutex;
-
-    struct PausedTypeHost {
-        inner: MemHost,
-        tasks: Mutex<Vec<WorkerTask>>,
-    }
-
-    impl ProjectAdmit for PausedTypeHost {
-        fn admit_project(&self, root: &str) -> Result<crate::host::AdmittedProject, HostError> {
-            self.inner.admit_project(root)
-        }
-    }
-
-    impl HostFs for PausedTypeHost {}
-
-    impl Host for PausedTypeHost {
-        fn now_millis(&self) -> u64 {
-            self.inner.now_millis()
-        }
-
-        fn spawn_worker(&self, name: &str, task: WorkerTask) -> Result<(), HostError> {
-            assert_eq!(name, "salp-type-acquisition");
-            self.tasks.lock().unwrap().push(task);
-            Ok(())
-        }
-
-        fn config(&self) -> &HostConfig {
-            self.inner.config()
-        }
-        fn emit(&self, event: salp_protocol::Event) {
-            self.inner.emit(event);
-        }
-    }
-
     const MAIN: &str = "BP/scripts/main.ts";
     const DECLARATION: &str = "node_modules/installed-probe/index.d.ts";
     const TYPES: &str = "export declare const installed: true;";
@@ -824,6 +894,58 @@ fn deleting_a_directory_removes_its_children_from_the_shared_snapshot() {
 }
 
 #[test]
+fn deleting_a_folder_during_a_scan_supersedes_child_writes_and_saves() {
+    let root = "file:///salp/test";
+    for reload in [false, true] {
+        let mut state = test_state();
+        state.server.set_case_insensitive_paths(reload);
+        let scan = reload.then(|| {
+            state.set_snapshot(test_snapshot(root, &[])).unwrap();
+            state.begin_recapture().unwrap()
+        });
+        let saved = "BP/functions/saved.mcfunction";
+        let uri = join_workspace_uri(root, saved);
+        state.send_batch(vec![
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
+                "params":{"textDocument":{"uri":uri,"languageId":"mcfunction","version":1,"text":"say saved"}}}),
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        ]).unwrap();
+        let child = "BP/functions/nested/written.mcfunction";
+        let sibling = "BP/functions-old/keep.mcfunction";
+        for (path, text) in [
+            (child, Some("say written")),
+            (sibling, Some("say keep")),
+            ("BP/functions", None),
+        ] {
+            state
+                .apply_file_change(WorkspaceFileChangeDto {
+                    path: path.into(),
+                    source: text.map(Into::into),
+                    revision: None,
+                })
+                .unwrap();
+        }
+        let stale = test_snapshot(root, &[(saved, "say old"), (child, "say old")]);
+        let languages = salp_lsp::Languages::bundled();
+        if let Some(scan) = scan {
+            state.install_reload(scan, languages, Default::default(), Ok(Some(stale)));
+        } else {
+            state
+                .install_seed(stale, languages, Default::default(), 1)
+                .unwrap();
+        }
+        let analysis = state.server.analysis();
+        assert!(analysis.saved_project_source(saved).is_none());
+        assert!(analysis.saved_project_source(child).is_none());
+        assert_eq!(
+            analysis.saved_project_source(sibling).as_deref(),
+            Some("say keep")
+        );
+    }
+}
+
+#[test]
 fn initial_seed_preserves_file_changes_received_during_scan() {
     let mut state = test_state();
     let stale = test_snapshot(
@@ -935,8 +1057,7 @@ fn initialize(state: &mut LspSessionState, capabilities: Value) -> Vec<Blob> {
 #[test]
 fn seed_scan_reports_work_done_progress_after_initialize() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
 
     let messages = initialize(
         &mut state,
@@ -989,8 +1110,7 @@ fn seed_scan_reports_work_done_progress_after_initialize() {
 #[test]
 fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     let mut state = test_state();
-    let progress = Arc::new(SeedProgress::new());
-    state.track_seed(Arc::clone(&progress));
+    let progress = state.track_seed();
     assert!(progress_values(&initialize(&mut state, serde_json::json!({}))).is_empty());
     progress.record(5, 10);
     assert!(progress_values(&state.poll(false).unwrap().messages).is_empty());
@@ -998,7 +1118,7 @@ fn seed_progress_is_silent_without_client_support_and_ends_when_abandoned() {
     assert!(!state.poll(false).unwrap().pending);
 
     let mut state = test_state();
-    state.track_seed(Arc::new(SeedProgress::new()));
+    state.track_seed();
     initialize(
         &mut state,
         serde_json::json!({ "window": { "workDoneProgress": true } }),
@@ -1289,6 +1409,52 @@ async fn an_abandoned_seed_does_not_supply_lint_sources() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
+async fn binary_change_batches_deliver_queued_language_notifications() {
+    let host = MemHost::new(&[]);
+    let sessions = LanguageSessions::default();
+    let (actor, _) = Actor::<LspSessionState>::spawn(&host, "binary-notifications", || {
+        Box::pin(async move {
+            let mut state = test_state();
+            initialize(&mut state, serde_json::json!({}));
+            let reload = state.begin_reload()?;
+            state.install_reload(
+                reload,
+                salp_lsp::Languages::bundled(),
+                Default::default(),
+                Ok(Some(test_snapshot("file:///salp/test", &[]))),
+            );
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let id = String::from("binary-notifications");
+    sessions.insert_test_session(id.clone(), actor).unwrap();
+    let change = WorkspaceFileChangeDto {
+        path: "BP/structures/demo/root.mcstructure".into(),
+        source: None,
+        revision: None,
+    };
+    let batch = sessions
+        .apply_file_changes(&host, id.clone(), vec![change])
+        .await
+        .unwrap();
+    sessions.dispose_session(id).await.unwrap();
+    assert_eq!(
+        batch
+            .messages
+            .iter()
+            .filter(
+                |message| serde_json::from_slice::<Value>(message).unwrap()["method"]
+                    == "salp/languages"
+            )
+            .count(),
+        1
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
 async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
     let host = MemHost::new(&[]);
     let sessions = LanguageSessions::default();
@@ -1421,6 +1587,46 @@ impl crate::host::Host for NativeTempHost {
         let path = path.canonicalize().unwrap_or(path);
         salp_lsp::file_uri(&path)
     }
+}
+
+#[tokio::test]
+async fn unreadable_external_script_input_does_not_abort_workspace_startup() {
+    let sessions = LanguageSessions::default();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("BP/scripts")).unwrap();
+    fs::create_dir(root.join("fixtures")).unwrap();
+    fs::write(
+        root.join("config.json"),
+        r#"{"name":"Demo","packs":{"behaviorPack":"BP"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("BP/scripts/main.ts"),
+        "import data from '../../fixtures/bad.json';",
+    )
+    .unwrap();
+    fs::write(root.join("fixtures/bad.json"), [0xff]).unwrap();
+    let host = NativeTempHost {
+        root: root.to_path_buf(),
+        inner: MemHost::new(&[]),
+    };
+    let (id, _) = sessions
+        .open_session(&host, root.to_string_lossy().into_owned(), None)
+        .await
+        .unwrap();
+    let seed = sessions.await_seed(id.clone()).await;
+    let has_script = sessions
+        .with_analysis(&id, |analysis| {
+            analysis
+                .saved_project_source("BP/scripts/main.ts")
+                .is_some()
+        })
+        .await
+        .unwrap();
+    sessions.dispose_session(id).await.unwrap();
+    seed.unwrap();
+    assert!(has_script);
 }
 
 #[tokio::test]
@@ -1704,8 +1910,7 @@ async fn layered_visuals_follow_unsaved_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -1968,8 +2173,7 @@ async fn layered_biome_tints_follow_buffers_over_project_and_vanilla() {
                 resource_pack: Some("resource_pack".into()),
                 ..Default::default()
             },
-        )
-        .pack_layer(),
+        ),
     ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
@@ -2090,26 +2294,18 @@ async fn layered_definitions_follow_buffers_over_project_and_vanilla() {
             geometry("geometry.own"),
         ),
     ];
-    let sources: Vec<_> = files
-        .iter()
-        .map(|file| (file.path.clone(), Arc::clone(&file.source)))
-        .collect();
-    let vanilla = Arc::new(
-        VanillaLayer::new(
-            version.clone(),
-            ProjectIndexSession::from_files(
-                Default::default(),
-                files,
-                salp_bedrock_catalog::PackRoots {
-                    behavior_pack: Some("behavior_pack".into()),
-                    resource_pack: Some("resource_pack".into()),
-                    ..Default::default()
-                },
-            )
-            .pack_layer(),
-        )
-        .with_sources(sources),
-    );
+    let vanilla = Arc::new(VanillaLayer::new(
+        version.clone(),
+        ProjectIndexSession::from_files(
+            Default::default(),
+            files,
+            salp_bedrock_catalog::PackRoots {
+                behavior_pack: Some("behavior_pack".into()),
+                resource_pack: Some("resource_pack".into()),
+                ..Default::default()
+            },
+        ),
+    ));
     let host = NativeTempHost {
         root: root.to_path_buf(),
         inner: MemHost::new(&[]),
@@ -2654,7 +2850,7 @@ fn schema_values_offer_vanilla_project_and_unsaved_materials() {
     state.send_batch(vec![serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/RP/materials/glow.material","languageId":"json","version":1,"text":unsaved}}})]).unwrap();
     let salp_protocol::LanguageQueryResult::SchemaValues { values } = state
         .query(salp_protocol::LanguageQuery::SchemaValues {
-            reference: "general/reference/material.json".into(),
+            reference: "bedrock/schema/general/reference/material.json".into(),
         })
         .unwrap()
     else {
@@ -2703,8 +2899,12 @@ fn materials_resolve_over_vanilla_with_unsaved_edits() {
             .unwrap()
     };
     let ghost = find("ghost");
-    assert!(ghost.project && ghost.states.contains(&"Blending".to_owned()));
-    assert_eq!(ghost.blend_dst, "One");
+    assert!(ghost.project);
+    let additive = [
+        salp_protocol::MaterialLook::Blended,
+        salp_protocol::MaterialLook::Additive,
+    ];
+    assert!(ghost.looks.is_superset(&additive.into()));
     assert!(!find("entity_alphablend").project);
 }
 
@@ -2835,7 +3035,10 @@ fn editor_writes_follow_workspace_discovery() {
         .unwrap();
     let binary = "BP/.git/a.mcstructure";
     state
-        .apply_binary_changes(vec![(binary.into(), Some(Arc::from([1u8])), None)])
+        .apply_workspace_changes(
+            Vec::new(),
+            vec![(binary.into(), Some(Arc::from([1u8])), None)],
+        )
         .unwrap();
     let analysis = state.server.analysis();
     assert!(analysis.saved_project_source(kept).is_some());
@@ -3037,7 +3240,7 @@ export default files;"#
             found = sessions
                 .with_analysis(&session_id, move |analysis| {
                     analysis.commit_project_now();
-                    let job = analysis.prepare_project_diagnostics(&uri, Default::default());
+                    let job = analysis.prepare_project_diagnostics(&uri);
                     let findings = salp_analysis::run_diagnostics(job.unwrap()).findings;
                     let quoted = |finding: &salp_analysis::Finding| {
                         // `Expected …; found "name"…` or `"name" is not defined…`.
@@ -3245,7 +3448,6 @@ fn a_finished_build_is_reported_once() {
                 inputs: vec![("BP/mobs.gen.ts".into(), inputs.into())],
                 global: false,
             }],
-            &[],
         );
     };
     publish("mobs()");
@@ -3358,7 +3560,7 @@ async fn extension_reload_keeps_newer_languages_and_membership() {
     let analysis = state.server.analysis();
     let errors = analysis.languages().errors();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].0, "salp/extensions/new/manifest.json");
+    assert!(errors[0].contains("salp/extensions/new/"), "{errors:?}");
     assert!(analysis.saved_project_source("BP/file.new").is_some());
     assert!(analysis.saved_project_source("BP/file.old").is_none());
     assert_eq!(state.begin_reload().unwrap().files, Some(new_files));
@@ -3968,6 +4170,34 @@ mod startup_snapshots {
         assert_eq!(host.saves(), 2, "the changed file needs fresh diagnostics");
     }
 
+    /// The smallest guest that loads. Those of other `builds` do the same.
+    fn language_guest(build: u8) -> Vec<u8> {
+        let mut guest = b"\0asm\x01\0\0\0".to_vec();
+        let mut section = |id: u8, content: &[u8]| {
+            guest.extend([id, content.len() as u8]);
+            guest.extend(content);
+        };
+        // `() -> i32`, `(i32) -> i32` and `(i32, i32, i32) -> i32`.
+        section(
+            1,
+            b"\x03\x60\0\x01\x7f\x60\x01\x7f\x01\x7f\x60\x03\x7f\x7f\x7f\x01\x7f",
+        );
+        section(3, b"\x03\0\x01\x02");
+        section(5, b"\x01\0\x01");
+        section(
+            7,
+            b"\x04\x06memory\x02\0\x10salp_abi_version\0\0\x0asalp_alloc\0\x01\x09salp_call\0\x02",
+        );
+        // Each returns a number: the first the ABI version.
+        section(
+            10,
+            b"\x03\x04\0\x41\x06\x0b\x04\0\x41\0\x0b\x04\0\x41\0\x0b",
+        );
+        // A custom section, which nothing reads.
+        section(0, &[1, b'n', build]);
+        guest
+    }
+
     /// A manifest names its guest, but does not change when that is rebuilt.
     #[tokio::test]
     async fn the_next_start_checks_the_project_again_after_a_language_guest_changed() {
@@ -3977,14 +4207,14 @@ mod startup_snapshots {
         fs::write(extension.join("manifest.json"), language_manifest("demo")).unwrap();
         // `language_manifest` calls its guest this.
         let guest = extension.join("missing.wasm");
-        fs::write(&guest, "old").unwrap();
+        fs::write(&guest, language_guest(b'a')).unwrap();
         start(&host).await;
         assert_next_start_checks_nothing(&host, dir.path()).await;
-        // Of the same size, so that only its time tells them apart.
-        fs::write(&guest, "new").unwrap();
-        let rebuilt = std::time::SystemTime::now() + Duration::from_secs(60);
+        // Of the same size and time, so that only its bytes tell them apart.
+        let built = guest.metadata().unwrap().modified().unwrap();
+        fs::write(&guest, language_guest(b'b')).unwrap();
         let file = fs::File::options().write(true).open(&guest).unwrap();
-        file.set_modified(rebuilt).unwrap();
+        file.set_modified(built).unwrap();
         start(&host).await;
         assert_eq!(host.saves(), 2, "the project is checked again");
     }
@@ -4210,4 +4440,307 @@ fn raw_unicode_document_uris_propagate_saves_to_the_session() {
         sources.saved_text(camino::Utf8Path::new(path)).as_deref(),
         Some("{}")
     );
+}
+
+fn editor_frame(tag: u8, value: u32, start: u32, end: u32, text: &str) -> Blob {
+    let uri = "file:///salp/test/BP/0.json";
+    let mut bytes = vec![255, tag];
+    for field in [value, 0, start, 0, end, uri.len() as u32] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(uri.as_bytes());
+    bytes.extend(text.as_bytes());
+    Blob::from(bytes)
+}
+
+#[test]
+fn editor_frames_are_atomic_and_match_json_even_with_cancelled_waiters() {
+    use super::session::decode_messages;
+    use serde_json::json;
+    let uri = "file:///salp/test/BP/0.json";
+    let mut state = test_state();
+    let open = json!({"method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}});
+    let rpc = |v| Blob::from(serde_json::to_vec(&v).unwrap());
+    let edit = || editor_frame(1, 2, 8, 8, "雪");
+    let colors = |id| editor_frame(2, id, 0, 11, "");
+    for malformed in [Blob::from(vec![255]), editor_frame(2, 0, 0, 0, "tail"), {
+        let mut bytes = edit().to_vec();
+        bytes.pop();
+        Blob::from(bytes)
+    }] {
+        assert!(decode_messages(&[rpc(open.clone()), edit(), malformed]).is_err());
+    }
+    let batch = decode_messages(&[
+        rpc(open), edit(), editor_frame(1, 2, 6, 8, "stale"), colors(7), colors(8),
+        rpc(json!({"method":"$/cancelRequest","params":{"id":7}})),
+        rpc(json!({"id":9,"method":"textDocument/semanticTokens/range",
+            "params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":11}}}})),
+    ]).unwrap();
+    let mut replies = state.send_editor_batch(batch).unwrap().messages;
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .document_info(uri)
+            .unwrap()
+            .text
+            .as_ref(),
+        "{\"a\":\"😀雪\"}\r\n"
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while state.server.has_deferred_work() {
+        replies.extend(state.poll(true).unwrap().messages);
+        assert!(Instant::now() < until);
+        thread::yield_now();
+    }
+    let packed = replies.iter().find(|r| r.first() == Some(&255)).unwrap();
+    assert_eq!(&packed[..6], &[255, 1, 8, 0, 0, 0]);
+    assert!(packed.len() > 6);
+    let json: Vec<Value> = replies
+        .iter()
+        .filter_map(|r| serde_json::from_slice(r).ok())
+        .collect();
+    assert!(json
+        .iter()
+        .any(|r| r["id"] == 7 && r["error"]["code"] == -32800));
+    let full = json.iter().find(|r| r["id"] == 9).unwrap();
+    assert_eq!(full["result"]["data"], json!(&packed[6..]));
+}
+
+/// Exercise the service with real shared workspace overlays, including decoding.
+#[test]
+#[ignore = "release timing probe"]
+fn shared_overlay_cost() {
+    use std::time::Instant;
+    for typed in [false, true] {
+        for tabs in [1, 128, 1024] {
+            let mut state = test_state();
+            let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+            state.bind_sources(sources.clone(), "editor".into());
+            let open = (0..tabs).map(|i| serde_json::json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":format!("file:///salp/test/BP/{i}.json"),"languageId":"json","version":1,"text":"{\"a\":\"😀\"}\r\n"}}
+        })).collect();
+            state.send_batch(open).unwrap();
+            assert_eq!(sources.overlays_of("editor").len(), tabs);
+            let mut samples = Vec::new();
+            for i in 0..101 {
+                let frame = if typed {
+                    editor_frame(1, i + 2, 6, 6 + i % 2, if i % 2 == 0 { "x" } else { "" })
+                } else {
+                    salp_protocol::Blob::from(serde_json::to_vec(&serde_json::json!({
+                "method":"textDocument/didChange",
+                "params":{"textDocument":{"uri":"file:///salp/test/BP/0.json","version":i+2},
+                "contentChanges":[{"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":6+i%2}},"text":if i%2==0 {"x"} else {""}}]}
+            })).unwrap())
+                };
+                let start = Instant::now();
+                let batch = super::session::decode_messages(&[frame]).unwrap();
+                let decoded = start.elapsed();
+                state.send_editor_batch(batch).unwrap();
+                samples.push((decoded.as_nanos(), start.elapsed().as_nanos()));
+            }
+            let overlays = sources.overlays_of("editor");
+            assert_eq!(overlays.len(), tabs);
+            assert!(overlays
+                .values()
+                .any(|text| text.shared_text().as_deref() == Some("{\"a\":\"x😀\"}\r\n")));
+            for (decode, total) in samples {
+                let kind = if typed { "typed" } else { "overlay" };
+                println!("{kind} {tabs} {decode} {total}");
+            }
+        }
+    }
+}
+
+#[test]
+fn resolving_a_completion_leaves_shared_documents_alone() {
+    let mut state = test_state();
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state.bind_sources(sources.clone(), "editor".into());
+    sources.update_overlays(
+        "editor",
+        std::iter::once((
+            "BP/manifest.json".into(),
+            Some(salp_workspace::SourceContent::Text("{}".into())),
+        )),
+    );
+    state
+        .send_batch(vec![serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "completionItem/resolve",
+            "params": {"label": "format_version"}
+        })])
+        .unwrap();
+    assert!(sources.has_overlays("editor"));
+}
+
+#[test]
+fn shared_overlay_keeps_the_surviving_alias_after_a_single_path_edit() {
+    use serde_json::json;
+    let first = "file:///Work/Pack/BP/scripts/main.ts";
+    let second = "file:///Work/Pack/BP/scripts/Main.ts";
+    for closing in [first, second] {
+        let (mut state, sources) = folded_session(first);
+        let check = |expected| {
+            let overlay = sources.overlays_of("editor");
+            assert_eq!(overlay.len(), 1);
+            assert_eq!(
+                sources
+                    .snapshot(Some("editor"))
+                    .source(camino::Utf8Path::new("BP/scripts/main.ts")),
+                Some(expected)
+            );
+        };
+        state.send_batch(vec![json!({
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":second,"languageId":"typescript","version":1,"text":"second"}}
+        })]).unwrap();
+        check("second");
+        state.send_batch(vec![json!({
+            "method":"textDocument/didChange",
+            "params":{"textDocument":{"uri":first,"version":2},"contentChanges":[{"text":"latest"}]}
+        })]).unwrap();
+        check("latest");
+        let close = |uri: &str| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+        state.send_batch(vec![close(closing)]).unwrap();
+        check(if closing == first { "second" } else { "latest" });
+        state
+            .send_batch(vec![close(if closing == first { second } else { first })])
+            .unwrap();
+        assert!(sources.overlays_of("editor").is_empty());
+    }
+}
+
+#[test]
+fn build_snapshot_keeps_its_revision_as_two_sessions_edit_the_same_path() {
+    use serde_json::json;
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    let path = camino::Utf8Path::new("BP/0.json");
+    let uri = "file:///salp/test/BP/0.json";
+    let original = format!("{{\"a\":\"{}\"}}", "x".repeat(8192));
+    let mut clients = ["first", "second"].map(|owner| {
+        let mut state = test_state();
+        state.bind_sources(sources.clone(), owner.into());
+        state.send_batch(vec![json!({"method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":uri,"languageId":"json","version":1,"text":original}}})]).unwrap();
+        state
+    });
+    let edit = |state: &mut LspSessionState, version, insert| {
+        let batch =
+            super::session::decode_messages(&[editor_frame(1, version, 6, 6, insert)]).unwrap();
+        state.send_editor_batch(batch).unwrap();
+    };
+    edit(&mut clients[0], 2, "a");
+    let building = sources.snapshot(Some("first"));
+    edit(&mut clients[1], 2, "b");
+    edit(&mut clients[0], 3, "c");
+    for (view, prefix) in [
+        (building, "a"),
+        (sources.snapshot(Some("first")), "ca"),
+        (sources.snapshot(Some("second")), "b"),
+    ] {
+        let mut expected = original.clone();
+        expected.insert_str(6, prefix);
+        assert_eq!(view.source(path), Some(expected.as_str()));
+    }
+}
+
+#[test]
+fn seed_wakes_are_coalesced_and_never_schedule_an_idle_tick() {
+    let mut state = test_state();
+    let progress = state.track_seed();
+    let mut wake = state.server.background_wake().subscribe();
+    let waker = std::task::Waker::noop();
+    assert!(state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::from_secs(1)), None);
+    assert!(wake.poll(waker).is_pending());
+    let mut events = 0;
+    for read in 0..=3000 {
+        progress.record(read, 3000);
+        if wake.poll(waker).is_ready() {
+            events += 1;
+        }
+    }
+    assert_eq!(events, 51);
+    assert!(wake.poll(waker).is_pending());
+    state.abandon_seed();
+    assert!(wake.poll(waker).is_ready());
+    assert!(!state.poll(false).unwrap().pending);
+    assert_eq!(state.until_next_wake(Duration::ZERO), None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn an_edit_and_close_wake_a_sleeping_seed_waiter() {
+    use crate::host::{Host, HostFs, ProjectAdmit};
+    struct WaitingHost {
+        inner: MemHost,
+        waits: tokio::sync::mpsc::UnboundedSender<Duration>,
+    }
+    impl ProjectAdmit for WaitingHost {
+        fn admit_project(&self, path: &str) -> Result<crate::host::AdmittedProject, HostError> {
+            self.inner.admit_project(path)
+        }
+    }
+    impl HostFs for WaitingHost {}
+    impl Host for WaitingHost {
+        fn now_millis(&self) -> u64 {
+            0
+        }
+        fn config(&self) -> &crate::host::HostConfig {
+            self.inner.config()
+        }
+        fn emit(&self, _: salp_protocol::Event) {}
+        fn sleep(&self, duration: Duration) -> crate::host::BoxFuture<'static, ()> {
+            self.waits.send(duration).unwrap();
+            Box::pin(std::future::pending())
+        }
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let host = Arc::new(WaitingHost {
+        inner: MemHost::new(&[]),
+        waits: tx,
+    });
+    let sessions = Arc::new(LanguageSessions::default());
+    let (actor, ()) = Actor::spawn(host.as_ref(), "held-seed", || {
+        Box::pin(async {
+            let mut state = test_state();
+            state.track_seed();
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let id = String::from("editor");
+    sessions.insert_test_session(id.clone(), actor).unwrap();
+    let waiting = {
+        let (sessions, host, id) = (sessions.clone(), host.clone(), id.clone());
+        tokio::spawn(async move { sessions.await_messages(host.as_ref(), id).await })
+    };
+    let timeout = Duration::from_secs(5);
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            > Duration::from_secs(1)
+    );
+    sessions.send_batch(id.clone(),vec![serde_json::json!({
+        "method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/BP/entities/t.json","version":1,"languageId":"json","text":"{"}}
+    })]).await.unwrap();
+    assert!(
+        tokio::time::timeout(timeout, rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            < Duration::from_secs(1)
+    );
+    sessions.dispose_session(id).await.unwrap();
+    let error = tokio::time::timeout(timeout, waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Closed);
 }

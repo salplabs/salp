@@ -4,11 +4,11 @@ import { whenSettled } from '~/runtime/settled'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
 import { createProjectSearchRead } from './createProjectSearchRead'
-import { isOperationRetired } from '@salpland/ide-core/workspace'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import type { NotificationSink } from '~/utils/notifications'
 
-import { resolveWebProjectDirectoryHandle } from '@salpland/ide-runtime/browser/hub'
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { resolveFileIcon } from '~/utils/packAppearance'
 import {
   createProjectSearch,
@@ -21,7 +21,7 @@ import {
   type ExportedProject,
   type ProjectSearchMatch,
   type ProjectSearchQuery
-} from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/browser'
 import type { CommandBarSymbol } from '../components/commandBarItems'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import {
@@ -39,7 +39,7 @@ import {
   type IdeEditorActionsHandle,
   type PackArchiveFormat
 } from './useIdeAppActions'
-import type { ExportFormat } from '@salpland/ide-runtime/protocol'
+import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import { archiveDownloadName, type TemplateExportTarget } from '~/utils/templateExport'
 
 /** One export from the menu or the Export window. */
@@ -798,7 +798,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
           description: `The packs differ from the last ${reused.join('.')} export, and Minecraft doesn’t update an installed pack to the version it already has. Raise it in the manifests or with “salp version patch”.`,
           color: 'warning'
         })
-      const warnings = results.flatMap(({ result }) => result.report?.warnings ?? [])
+      const warnings = results.flatMap(({ result }) => result.report.warnings)
       if (warnings.length)
         toast.add({
           title: 'Large files in this export',
@@ -891,7 +891,6 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
     workspaceSymbols,
     workspaceSymbolsLoading,
     searchWorkspaceSymbols,
-    collectCommandSymbols,
     openCommandSymbol,
     searchLoading,
     searchError,

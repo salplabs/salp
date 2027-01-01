@@ -1,6 +1,6 @@
 import { createSignal, For, onSettled } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from '@salpland/ui'
+import { Icon } from '@salplabs/ui'
 
 type GalleryCategory = { id: string; label: string; icon: string; description: string }
 

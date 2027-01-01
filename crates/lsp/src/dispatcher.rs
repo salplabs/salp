@@ -10,21 +10,19 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::capabilities::initialize_result;
-use crate::completion::{CompletionRequestOrigin, ScriptCompletionOrigin};
+use crate::completion::{CompletionDefaults, ItemDefaults, ScriptCompletionOrigin};
 use crate::outbound::{Encoding, Outbound};
 use crate::rpc::decode;
-use crate::rpc::{
-    encoded_response, error_response, invalid_params, request_key, response, typed_response,
-};
+use crate::rpc::{encoded_response, error_response, invalid_params, response, typed_response};
 use crate::schedulers::{DiagnosticScheduler, SemanticScheduler, WorkspaceDiagnosticScheduler};
 use crate::AnalysisError;
-use salp_analysis::Analysis;
 use salp_analysis::WorkspaceSnapshot;
+use salp_analysis::{Analysis, CompletionOrigin, WorkspaceChanges};
 
 pub(crate) const MAX_COMPLETION_RESOLVE_REQUESTS: usize = 128;
 
 /// Work-done progress token for compiling extension guests.
-pub const EXTENSION_PROGRESS_TOKEN: &str = "salp/extensions";
+pub(crate) const EXTENSION_PROGRESS_TOKEN: &str = "salp/extensions";
 
 /// Server notification listing the extension languages the server reads.
 pub const LANGUAGES_NOTIFICATION: &str = "salp/languages";
@@ -56,7 +54,7 @@ pub fn extension_progress(enabled: bool, compiling: Option<&str>) -> Vec<Value> 
 }
 
 /// Work-done progress token for the initial workspace scan.
-pub const INDEXING_PROGRESS_TOKEN: &str = "salp/indexing";
+pub(crate) const INDEXING_PROGRESS_TOKEN: &str = "salp/indexing";
 
 /// A step of the initial workspace scan, reported to the client as
 /// work-done progress by [`Dispatcher::indexing_progress`].
@@ -94,14 +92,17 @@ pub struct Dispatcher {
     pub(crate) last_edit: Option<Instant>,
     /// When background work was last polled; paces cooperative index warmup.
     last_poll: Option<Instant>,
+    pub(crate) completion_defaults: CompletionDefaults,
     /// Completion requests whose items may still be resolved, by handle.
-    pub(crate) completion_origins: BTreeMap<u64, CompletionRequestOrigin>,
+    pub(crate) completion_origins: BTreeMap<u64, (CompletionOrigin, ItemDefaults)>,
     pub(crate) next_completion_origin: u64,
     /// The same for scripts. These outlive edits: clients keep filtering one
     /// list while its word is typed, and resolve items of it afterwards.
     pub(crate) script_completions: BTreeMap<u64, ScriptCompletionOrigin>,
-    /// Prior full semantic-token data by result id, for delta responses.
-    pub(crate) semantic_token_results: BTreeMap<String, (i32, Vec<u32>)>,
+    /// Session-wide so closing or reopening a document cannot reuse an old result ID.
+    pub(crate) next_token_result: u64,
+    /// Prior full semantic-token data by document, for delta responses.
+    pub(crate) semantic_token_results: BTreeMap<String, Vec<crate::semantic_tokens::TokenRevision>>,
     pub(crate) pending_responses: Vec<Value>,
     pub(crate) defer_diagnostics: bool,
     pub(crate) exiting: bool,
@@ -121,9 +122,11 @@ impl Dispatcher {
             reported_builds: 0,
             last_edit: None,
             last_poll: None,
+            completion_defaults: CompletionDefaults::default(),
             completion_origins: BTreeMap::new(),
             next_completion_origin: 0,
             script_completions: BTreeMap::new(),
+            next_token_result: 0,
             semantic_token_results: BTreeMap::new(),
             pending_responses: Vec::new(),
             defer_diagnostics: false,
@@ -145,7 +148,7 @@ impl Dispatcher {
 
     /// Replace the active workspace snapshot (project settings + pack files).
     ///
-    /// Only salsa inputs are written here; the project index is derived lazily
+    /// Only project inputs are written here; the project index is derived lazily
     /// (and warmed by the diagnostics worker), never built twice.
     pub fn set_workspace_snapshot(
         &mut self,
@@ -225,19 +228,12 @@ impl Dispatcher {
             .collect()
     }
 
-    pub fn languages_notification(&self) -> Value {
+    pub(crate) fn languages_notification(&self) -> Value {
         let languages = &self.analysis.languages();
-        let errors: Vec<Value> = languages
-            .errors()
-            .iter()
-            .map(
-                |(manifest, message)| serde_json::json!({"manifest": manifest, "message": message}),
-            )
-            .collect();
         serde_json::json!({
             "jsonrpc": "2.0",
             "method": LANGUAGES_NOTIFICATION,
-            "params": { "languages": self.language_registrations(), "errors": errors },
+            "params": { "languages": self.language_registrations(), "errors": languages.errors() },
         })
     }
 
@@ -258,24 +254,9 @@ impl Dispatcher {
     }
 
     /// Whether the client accepts server-initiated `$/progress`.
-    pub fn reports_progress(&self) -> bool {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    pub(crate) fn reports_progress(&self) -> bool {
         self.work_done_progress
-    }
-
-    /// Apply a host change to a binary file the index reads: its bytes, or
-    /// `None` when it was deleted.
-    pub fn apply_workspace_binary_change(
-        &mut self,
-        relative_path: &str,
-        bytes: Option<std::sync::Arc<[u8]>>,
-        revision: Option<u64>,
-    ) {
-        if self
-            .analysis
-            .apply_workspace_binary_change(relative_path, bytes, revision)
-        {
-            self.project_changed();
-        }
     }
 
     /// Apply a host file change. `revision` is the host's workspace revision
@@ -286,16 +267,51 @@ impl Dispatcher {
         source: Option<&str>,
         revision: Option<u64>,
     ) {
-        let mut changed = match source {
-            None => self.analysis.project_files_under(relative_path),
-            Some(_) => Vec::new(),
-        };
-        changed.push(relative_path.to_owned());
-        if self
-            .analysis
-            .apply_workspace_file_change(relative_path, source, revision)
-        {
-            for path in &changed {
+        let source = source.map(|text| self.analysis.reuse_saved_text(relative_path, text));
+        self.apply_workspace_file_revision(relative_path, source, revision)
+    }
+
+    /// Publish the host file without copying an existing revision.
+    pub fn apply_workspace_file_revision(
+        &mut self,
+        relative_path: &str,
+        source: Option<salp_revision::Revision>,
+        revision: Option<u64>,
+    ) {
+        let mut changes = WorkspaceChanges::default();
+        self.write_workspace_file(&mut changes, relative_path, source, revision);
+        self.commit_workspace_changes(changes);
+    }
+
+    /// See [`Analysis::write_workspace_file`].
+    pub fn write_workspace_file(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        source: Option<salp_revision::Revision>,
+        revision: Option<u64>,
+    ) {
+        self.analysis
+            .write_workspace_file(changes, relative_path, source, revision);
+    }
+
+    /// See [`Analysis::write_workspace_binary`].
+    pub fn write_workspace_binary(
+        &mut self,
+        changes: &mut WorkspaceChanges,
+        relative_path: &str,
+        bytes: Option<std::sync::Arc<[u8]>>,
+        revision: Option<u64>,
+    ) {
+        self.analysis
+            .write_workspace_binary(changes, relative_path, bytes, revision);
+    }
+
+    /// Publish a batch of writes: one file list, one project revision and
+    /// one round of open-document diagnostics, however many files changed.
+    pub fn commit_workspace_changes(&mut self, changes: WorkspaceChanges) {
+        if let Some(files) = self.analysis.commit_workspace_changes(changes) {
+            for path in &files {
                 if let Some(uri) = self.analysis.project_file_uri(path) {
                     if !self.analysis.is_open(&uri) {
                         self.workspace_diagnostics.file_changed(path);
@@ -354,7 +370,7 @@ impl Dispatcher {
 
     /// Project files the linter's language rules cover with their current
     /// text, including unsaved editor overlays.
-    pub fn lint_sources(&mut self) -> Vec<(String, std::sync::Arc<str>)> {
+    pub fn lint_sources(&mut self) -> Vec<(String, salp_revision::Revision)> {
         if self.analysis.has_pending_project_changes() {
             self.commit_project_query_inputs();
         }
@@ -370,17 +386,16 @@ impl Dispatcher {
     }
 
     /// See [`salp_analysis::ProjectDiagnostics::fingerprint`].
-    pub fn lint_fingerprint(&self) -> Option<u64> {
+    pub fn lint_fingerprint(&self) -> Option<salp_analysis::SweepFingerprint> {
         self.analysis.project_sweep_fingerprint()
     }
 
-    /// Prepare language diagnostics for `paths` against this session's salsa
-    /// database. Pending editor overlays are committed first, so unsaved
+    /// Prepare language diagnostics for `paths` against this session's
+    /// snapshot. Pending editor overlays are committed first, so unsaved
     /// buffers are linted as the editor shows them.
     ///
     /// Preparing is cheap; run the returned jobs off the session's thread.
-    /// They hold no database handle while queued, and any later edit to this
-    /// session cancels them instead of waiting ([`salp_analysis::LintJobs::run`]
+    /// A later edit to the session cancels queued jobs ([`salp_analysis::LintJobs::run`]
     /// returns `None`).
     pub fn prepare_lint(&mut self, paths: &[String]) -> salp_analysis::LintJobs {
         if self.analysis.has_pending_project_changes() {
@@ -438,6 +453,7 @@ impl Dispatcher {
     }
 
     fn initialize(&mut self, id: Option<Value>, params: Value) -> Vec<Value> {
+        self.completion_defaults = CompletionDefaults::from_initialize(&params);
         self.work_done_progress = params
             .pointer("/capabilities/window/workDoneProgress")
             .and_then(Value::as_bool)
@@ -488,23 +504,32 @@ impl Dispatcher {
             .seed_cached_diagnostics(entries, skip_sweep)
     }
 
-    /// Snapshot currently published closed-file diagnostic wire payloads for caching.
-    pub fn export_workspace_diagnostics(&self) -> Vec<(String, String, Vec<u8>)> {
+    /// Only a complete sweep can supply closed-file diagnostics for a startup snapshot.
+    pub fn export_workspace_diagnostics(&self) -> Option<Vec<(String, String, Vec<u8>)>> {
         self.workspace_diagnostics.export_published_diagnostics()
     }
 
     pub(crate) fn reschedule_open_diagnostics(&mut self) {
+        let now = Instant::now();
+        let resume = self.typing_pause();
         for (uri, version) in self.analysis.open_documents() {
-            self.diagnostics.schedule(uri.to_owned(), version);
+            self.diagnostics.reschedule(uri, version, now, resume);
         }
     }
 
-    /// Completion handles point at one document version; a new version
-    /// invalidates them. Semantic-token results survive edits because the
-    /// next delta request names the previous version's result id.
+    /// When typing counts as paused, or now when nobody typed.
+    fn typing_pause(&self) -> Instant {
+        self.last_edit.map_or_else(Instant::now, |edit| {
+            edit + crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE
+        })
+    }
+
+    /// Drop what resolves the items of earlier menus. An edit keeps it: a menu
+    /// of properties is filtered while its name is typed, and other items are
+    /// stale by their document version.
     pub(crate) fn forget_completions(&mut self, uri: &str) {
         self.completion_origins
-            .retain(|_, origin| origin.uri != uri);
+            .retain(|_, (origin, _)| origin.uri != uri);
     }
 
     /// Drop all protocol state for a closed document.
@@ -512,30 +537,7 @@ impl Dispatcher {
         self.forget_completions(uri);
         self.script_completions
             .retain(|_, origin| origin.uri != uri);
-        self.semantic_token_results
-            .retain(|result_id, _| !crate::semantic_tokens::result_id_belongs_to(result_id, uri));
-    }
-
-    /// Record a full token result for later deltas. A few recent results are
-    /// kept per document because a client may still diff against an older id
-    /// when responses cross an edit.
-    pub(crate) fn remember_semantic_tokens(&mut self, uri: &str, version: i32, data: Vec<u32>) {
-        const RESULTS_PER_DOCUMENT: usize = 4;
-        let mut versions = self
-            .semantic_token_results
-            .iter()
-            .filter(|(result_id, _)| crate::semantic_tokens::result_id_belongs_to(result_id, uri))
-            .map(|(result_id, (version, _))| (*version, result_id.clone()))
-            .collect::<Vec<_>>();
-        versions.sort();
-        let excess = (versions.len() + 1).saturating_sub(RESULTS_PER_DOCUMENT);
-        for (_, result_id) in versions.into_iter().take(excess) {
-            self.semantic_token_results.remove(&result_id);
-        }
-        self.semantic_token_results.insert(
-            crate::semantic_tokens::semantic_tokens_result_id(uri, version),
-            (version, data),
-        );
+        self.semantic_token_results.remove(uri);
     }
 
     pub(crate) fn next_completion_handle(&mut self) -> u64 {
@@ -544,9 +546,13 @@ impl Dispatcher {
     }
 
     /// Remember a completion request so its items can be resolved later.
-    pub(crate) fn remember_completion(&mut self, origin: CompletionRequestOrigin) -> u64 {
+    pub(crate) fn remember_completion(
+        &mut self,
+        origin: CompletionOrigin,
+        defaults: ItemDefaults,
+    ) -> u64 {
         let handle = self.next_completion_handle();
-        self.completion_origins.insert(handle, origin);
+        self.completion_origins.insert(handle, (origin, defaults));
         while self.completion_origins.len() > MAX_COMPLETION_RESOLVE_REQUESTS {
             self.completion_origins.pop_first();
         }
@@ -631,7 +637,7 @@ impl Dispatcher {
         self.last_poll = Some(started);
         let deadline = budget.and_then(|budget| started.checked_add(budget));
         let project_update_pending = self.analysis.has_pending_project_changes();
-        let project_changed = self.analysis.commit_project(deadline);
+        let project_changed = self.analysis.commit_project();
         if project_changed {
             self.project_changed();
         }
@@ -657,18 +663,21 @@ impl Dispatcher {
             .into_iter()
             .map(Outbound::value)
             .collect::<Vec<_>>();
+        // Give requested highlighting the first dispatch slot before background
+        // diagnostics can spend the turn's budget. Keep delivery order below.
+        let resume = self.typing_pause();
+        let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(self.diagnostics.poll(
             &self.analysis,
             diagnostic_force,
             dispatch_diagnostics,
             deadline,
+            resume,
             encoding,
         ));
         // Closed files only get the budget open documents left over, and
         // only once typing has paused.
-        let typing = self
-            .last_edit
-            .is_some_and(|edit| edit.elapsed() < crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE);
+        let typing = Instant::now() < resume;
         if typing
             && dispatch_diagnostics
             && !self.diagnostics.has_work()
@@ -687,19 +696,9 @@ impl Dispatcher {
             deadline,
             encoding,
         ));
-        let (errors, completed) = self.semantic_tokens.poll(&self.analysis, force, deadline);
         responses.extend(errors.into_iter().map(Outbound::value));
         for done in completed {
-            let tokens = self.finish_semantic_tokens(
-                Some(done.id),
-                &done.uri,
-                done.version,
-                done.tokens,
-                done.range,
-                done.previous_result_id,
-                encoding,
-            );
-            responses.extend(tokens);
+            responses.extend(self.finish_semantic_tokens(done, encoding));
         }
         responses
     }
@@ -730,20 +729,22 @@ impl Dispatcher {
             .map(|due| gate.map_or(due, |gate| due.max(gate)));
         // Closed-file work also waits for typing to pause and for open
         // documents to start, whose own deadlines are reported above.
-        let resume = self
-            .last_edit
-            .map(|edit| edit + crate::schedulers::WORKSPACE_DIAGNOSTICS_IDLE)
+        let resume = [Some(self.typing_pause()), gate, diagnostics]
             .into_iter()
-            .chain(gate)
-            .chain(diagnostics)
-            .max()
-            .unwrap_or(now);
+            .flatten()
+            .fold(now, Instant::max);
         let wake = [
             warmup,
             commit,
             diagnostics,
             self.semantic_tokens.next_due(),
-            self.workspace_diagnostics.next_due(resume),
+            // While another open file waits for a busy worker, only that
+            // worker can unblock the workspace queue. Its result wakes us.
+            if diagnostics.is_none() && self.diagnostics.has_pending() {
+                None
+            } else {
+                self.workspace_diagnostics.next_due(resume)
+            },
         ]
         .into_iter()
         .flatten()
@@ -782,7 +783,7 @@ impl Dispatcher {
                 // Synchronous requests have already completed by the time a
                 // cancellation can arrive. Unknown IDs must not become
                 // tombstones that accumulate or cancel a later reused ID.
-                return outbound(self.semantic_tokens.cancel(&request_key(cancelled_id)));
+                return outbound(self.semantic_tokens.cancel(cancelled_id));
             }
             return Vec::new();
         }
@@ -821,9 +822,13 @@ impl Dispatcher {
             // Hosts feed captured changes through apply_workspace_file_change.
             "workspace/didChangeWatchedFiles" => Vec::new(),
             "textDocument/didClose" => outbound(notify(params, |p| self.did_close(p))),
-            "textDocument/completion" => reply(id, params, encoding, |p| self.completion(p)),
+            "textDocument/completion" => match decode(params) {
+                Ok(params) => self.completion(params).response(id, encoding),
+                Err(_) => outbound(invalid_params(id)),
+            },
             "completionItem/resolve" => {
-                reply(id, params, encoding, |p| self.completion_item_resolve(p))
+                let text = params.get_mut("textEditText").map(Value::take);
+                reply(id, params, encoding, |p| self.resolve_completion(p, text))
             }
             "textDocument/hover" => reply(id, params, encoding, |p| self.analysis.hover(p)),
             "textDocument/signatureHelp" => {
@@ -869,10 +874,13 @@ impl Dispatcher {
             "textDocument/prepareRename" => {
                 reply(id, params, encoding, |p| self.analysis.prepare_rename(p))
             }
-            "textDocument/rename" => reply(id, params, encoding, |p| self.analysis.rename(p)),
-            "workspace/willRenameFiles" => {
-                reply(id, params, encoding, |p| self.analysis.will_rename_files(p))
-            }
+            "textDocument/rename" => reply(id, params, encoding, |p| {
+                self.analysis.with_sources(self.analysis.rename(p))
+            }),
+            "workspace/willRenameFiles" => reply(id, params, encoding, |p| {
+                self.analysis
+                    .with_sources(self.analysis.will_rename_files(p))
+            }),
             "textDocument/semanticTokens/full" => outbound(with_params(id, params, |id, p| {
                 self.semantic_tokens(id, p, None)
             })),
@@ -919,7 +927,8 @@ impl Dispatcher {
         }
     }
 
-    pub fn exiting(&self) -> bool {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    pub(crate) fn exiting(&self) -> bool {
         self.exiting
     }
 }

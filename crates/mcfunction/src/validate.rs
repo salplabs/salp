@@ -206,11 +206,11 @@ fn validate_bound_line(
         .then_some(&bound.expected)
         .into_iter()
         .flatten()
-        .find(|binding| !binding.argument.is_optional);
+        .find(|binding| !binding.argument.is_optional());
     let failure = bound.failure.clone().or_else(|| {
         missing.map(|binding| BindingFailure::Missing {
             at: tokens.len().saturating_sub(1),
-            command: binding.command.command_name.clone(),
+            command: binding.command.name().to_owned(),
         })
     });
     if let Some(failure) = failure {
@@ -248,7 +248,7 @@ fn validate_bound_line(
             .iter()
             .filter(|node| {
                 matches!(
-                    node.binding.argument.argument_type,
+                    node.binding.argument.argument_type(),
                     ArgumentType::Selector
                         | ArgumentType::BlockState
                         | ArgumentType::ScoreData
@@ -265,25 +265,21 @@ fn validate_bound_line(
             continue;
         };
         let target = node.binding.argument;
-        let decoded = (target.argument_type == ArgumentType::String)
+        let decoded = (target.argument_type() == ArgumentType::String)
             .then(|| salp_json::decode_string_literal(token.word))
             .flatten();
         let value = decoded.as_deref().unwrap_or(token.word);
         if matches!(
-            target.argument_type,
+            target.argument_type(),
             ArgumentType::Command | ArgumentType::Subcommand
         ) {
             continue;
         }
         // The shared binder already checked the argument's type and schema
         // match. Only domain constraints remain for the selected overload.
-        if target.argument_type != ArgumentType::Selector
-            && !target.additional.values.is_empty()
-            && !target
-                .additional
-                .values
-                .iter()
-                .any(|allowed| allowed == value)
+        if target.argument_type() != ArgumentType::Selector
+            && !target.values().is_empty()
+            && !target.values().contains(value)
         {
             findings.push(pos.diagnostic(
                 token,
@@ -292,27 +288,16 @@ fn validate_bound_line(
             ));
             continue;
         }
-        if target.argument_type == ArgumentType::Selector
-            && !target
-                .additional
-                .values
-                .iter()
-                .any(|value| value == token.word)
+        if target.argument_type() == ArgumentType::Selector && !target.values().contains(token.word)
         {
             findings.extend(validate_selector(token.word, pos, token, catalog, schema));
         }
-        if target.argument_type == ArgumentType::BlockState {
+        if target.argument_type() == ArgumentType::BlockState {
             if let Some(block) = node.token.checked_sub(1).and_then(|i| tokens.get(i)) {
                 findings.extend(validate_block_states(token, block.word, pos, schema));
             }
         }
-        findings.extend(unknown_reference(
-            &target.additional,
-            value,
-            pos,
-            token,
-            schema,
-        ));
+        findings.extend(unknown_reference(target, value, pos, token, schema));
     }
     append_syntax_findings(issues, issue_offset, &structured, &mut findings);
     findings
@@ -333,8 +318,7 @@ fn validate_selector(
     let base = selector.split('[').next().unwrap_or(selector);
 
     if !catalog
-        .selector_completions
-        .iter()
+        .selector_completions()
         .any(|completion| completion.contains_candidate(base))
     {
         warnings.push(pos.diagnostic(
@@ -371,7 +355,7 @@ fn validate_selector(
     };
     validate_selector_fields(
         filters,
-        &catalog.selector_arguments,
+        catalog.selector_arguments(),
         pos,
         catalog,
         schema,
@@ -384,7 +368,7 @@ fn validate_selector(
 /// selector, or the fields of a structured filter such as `hasitem`.
 fn validate_selector_fields(
     fields: crate::SyntaxNodeRef<'_>,
-    selector_args: &[crate::SelectorArgument],
+    selector_args: crate::catalog::Fields<'_>,
     pos: &LinePositionCtx,
     catalog: &CommandCatalog,
     schema: &dyn SchemaValueProvider,
@@ -414,10 +398,7 @@ fn validate_selector_fields(
         let value = raw_value.strip_prefix('!').unwrap_or(raw_value);
         let name_token = pos.syntax_token(key_node);
         let value_token = pos.syntax_token(value_node);
-        let Some(index) = selector_args
-            .iter()
-            .position(|item| item.argument_name == name)
-        else {
+        let Some((index, schema_arg)) = selector_args.find(name) else {
             warnings.push(pos.diagnostic(
                 &name_token,
                 format!("Unknown selector argument \"{name}\""),
@@ -425,7 +406,6 @@ fn validate_selector_fields(
             ));
             continue;
         };
-        let schema_arg = &selector_args[index];
         let repeated = if index < u64::BITS as usize {
             let bit = 1u64 << index;
             let repeated = used & bit != 0;
@@ -435,9 +415,8 @@ fn validate_selector_fields(
             !overflow.insert(index)
         };
         if repeated
-            && schema_arg.additional.multiple_instances_allowed.as_deref() != Some("always")
-            && !(schema_arg.additional.multiple_instances_allowed.as_deref() == Some("whenNegated")
-                && negated)
+            && schema_arg.multiple_instances_allowed() != Some("always")
+            && !(schema_arg.multiple_instances_allowed() == Some("whenNegated") && negated)
         {
             warnings.push(pos.diagnostic(
                 &name_token,
@@ -446,7 +425,7 @@ fn validate_selector_fields(
             ));
         }
 
-        if negated && !schema_arg.additional.supports_negation {
+        if negated && !schema_arg.supports_negation() {
             warnings.push(pos.diagnostic(
                 &value_token,
                 format!(
@@ -457,13 +436,13 @@ fn validate_selector_fields(
             continue;
         }
         let selector_arg = schema_arg;
-        let decoded = (selector_arg.argument_type == ArgumentType::String)
+        let decoded = (selector_arg.argument_type() == ArgumentType::String)
             .then(|| salp_json::decode_string_literal(value))
             .flatten();
         let value = decoded.as_deref().unwrap_or(value);
         let match_type = is_argument_type(value, selector_arg, None, catalog);
-        if schema_arg.argument_type == ArgumentType::ScoreData
-            && schema_arg.additional.value_type == Some(ArgumentType::IntegerRange)
+        if schema_arg.argument_type() == ArgumentType::ScoreData
+            && schema_arg.value_type() == Some(ArgumentType::IntegerRange)
         {
             warnings.extend(validate_scores(
                 &value_token,
@@ -480,19 +459,13 @@ fn validate_selector_fields(
                 format!("Invalid selector value \"{}\" for \"{name}\"", raw_value),
                 salp_text::Severity::Error,
             ));
-        } else if !schema_arg.additional.values.is_empty()
-            && !schema_arg
-                .additional
-                .values
-                .iter()
-                .any(|item| item == value)
-        {
+        } else if !schema_arg.values().is_empty() && !schema_arg.values().contains(value) {
             warnings.push(pos.diagnostic(
                 &value_token,
                 format!("Invalid selector value \"{}\"", raw_value),
                 salp_text::Severity::Error,
             ));
-        } else if !schema_arg.additional.fields.is_empty() {
+        } else if !schema_arg.fields().is_empty() {
             // One map of fields, or a list of such maps. Item and slot names
             // in them stay unchecked.
             let maps = if value_node.kind() == crate::SyntaxKind::Map {
@@ -506,7 +479,7 @@ fn validate_selector_fields(
             for map in maps {
                 validate_selector_fields(
                     map,
-                    &schema_arg.additional.fields,
+                    schema_arg.fields(),
                     pos,
                     catalog,
                     &crate::EmptySchemaProvider,
@@ -516,16 +489,11 @@ fn validate_selector_fields(
         } else {
             // Empty tag filters select entities with no tags (or any tags when negated).
             let empty_tag = value.is_empty()
-                && (schema_arg
-                    .additional
-                    .schema_reference
-                    .as_deref()
-                    .and_then(reference_name)
-                    == Some("tag")
-                    || queries_name(&schema_arg.additional.references) == Some("tag"));
+                && (schema_arg.schema_reference().and_then(reference_name) == Some("tag")
+                    || queries_name(schema_arg.references()) == Some("tag"));
             if !empty_tag {
                 warnings.extend(unknown_reference(
-                    &schema_arg.additional,
+                    schema_arg,
                     value,
                     pos,
                     &value_token,
@@ -539,26 +507,22 @@ fn validate_selector_fields(
 /// The warning for `value` when it is not among the argument's known
 /// project values and those values are authoritative.
 fn unknown_reference(
-    additional: &crate::catalog::AdditionalData,
+    argument: CommandArgument<'_>,
     value: &str,
     pos: &LinePositionCtx,
     token: &Token,
     schema: &dyn SchemaValueProvider,
 ) -> Option<salp_text::SourceDiagnostic> {
-    if let Some(reference) = additional.schema_reference.as_deref() {
-        let id = additional.schema_reference_id;
-        if let Some(missing) = schema.schema_value_missing(id, reference, value) {
+    if let Some((id, reference)) = argument.schema_reference_id() {
+        if let Some(missing) = schema.schema_value_missing(Some(id), reference, value) {
             return Some(unknown_name(reference, value, missing, pos, token));
         }
     }
-    let unknown = !additional.references.is_empty()
-        && schema.reference_value_is_unknown_id(
-            additional.references_id,
-            &additional.references,
-            value,
-        );
+    let queries = argument.references();
+    let unknown = !queries.is_empty()
+        && schema.reference_value_is_unknown_id(argument.references_id(), queries, value);
     unknown.then(|| {
-        let name = queries_name(&additional.references).unwrap_or("schema value");
+        let name = queries_name(queries).unwrap_or("schema value");
         pos.diagnostic(
             token,
             format!("Unknown {name} \"{value}\""),
@@ -597,7 +561,7 @@ fn unknown_name(
 
 fn validate_scores(
     token: &Token,
-    argument: &CommandArgument,
+    argument: CommandArgument<'_>,
     map: crate::SyntaxNodeRef<'_>,
     pos: &LinePositionCtx,
     schema: &dyn SchemaValueProvider,
@@ -612,7 +576,7 @@ fn validate_scores(
     if token.word[1..token.word.len() - 1].trim().is_empty() {
         return Vec::new();
     }
-    let reference = argument.additional.key_reference.as_deref();
+    let reference = argument.key_reference();
     let mut diagnostics = Vec::new();
     for field in map.fields() {
         let entry = pos.syntax_token(field.entry());
@@ -632,9 +596,8 @@ fn validate_scores(
                 "Expected scoreboard objective".into(),
                 salp_text::Severity::Error,
             ));
-        } else if let Some((reference, missing)) = reference.and_then(|reference| {
-            let id = argument.additional.key_reference_id;
-            let missing = schema.schema_value_missing(id, reference, name)?;
+        } else if let Some((reference, missing)) = reference.and_then(|(id, reference)| {
+            let missing = schema.schema_value_missing(Some(id), reference, name)?;
             Some((reference, missing))
         }) {
             let name_token = Token {
@@ -720,11 +683,13 @@ fn is_player_name(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{
-        AdditionalData, Command, CommandArgument, CompletionSpec, SelectorArgument,
-    };
     use crate::schema::EmptySchemaProvider;
     use salp_text::Severity;
+
+    fn catalog(source: &str) -> CommandCatalog {
+        let context = salp_project_config::RequiresContext::modern_default();
+        CommandCatalog::from_jsonc(source, &context).unwrap()
+    }
 
     #[test]
     fn validates_modern_execute_chain() {
@@ -785,17 +750,15 @@ mod tests {
 
     #[test]
     fn selector_duplicates_cross_the_inline_mask_boundary() {
-        let mut catalog = (*CommandCatalog::bundled().unwrap()).clone();
-        catalog.selector_arguments = (0..66)
-            .map(|i| SelectorArgument {
-                argument_name: format!("field{i}"),
-                argument_type: ArgumentType::String,
-                is_optional: false,
-                allow_multiple: false,
-                description: String::new(),
-                additional: AdditionalData::default(),
-            })
+        let fields: Vec<String> = (0..66)
+            .map(|i| format!(r#"{{"argumentName":"field{i}","type":"string"}}"#))
             .collect();
+        let catalog = catalog(&format!(
+            r#"{{"$completion":{{"selectorBases":[{{"label":"@e"}}]}},"vanilla":[{{
+                "selectorArguments":[{}],
+                "commands":[{{"commandName":"kill","arguments":[{{"type":"selector"}}]}}]}}]}}"#,
+            fields.join(",")
+        ));
         let findings = validate_line(
             "kill @e[field63=a,field64=b,field63=c,field64=d,field65=e]",
             &catalog,
@@ -816,32 +779,11 @@ mod tests {
 
     #[test]
     fn selector_validation_accepts_values_only_completion_specs() {
-        let mut catalog = CommandCatalog::default();
-        catalog.selector_completions.push(CompletionSpec {
-            values: vec!["@x".into()],
-            ..Default::default()
-        });
-        catalog.selector_arguments.push(SelectorArgument {
-            is_optional: false,
-            allow_multiple: false,
-            argument_name: "type".into(),
-            description: String::new(),
-            argument_type: ArgumentType::String,
-            additional: AdditionalData::default(),
-        });
-        catalog.push_command(Command {
-            command_name: "test".into(),
-            description: String::new(),
-            arguments: vec![CommandArgument {
-                argument_name: "target".into(),
-                description: String::new(),
-                argument_type: ArgumentType::Selector,
-                is_optional: false,
-                allow_multiple: false,
-                additional: AdditionalData::default(),
-            }],
-        });
-
+        let catalog = catalog(
+            r#"{"$completion":{"selectorBases":[{"values":["@x"]}]},"vanilla":[{
+                "selectorArguments":[{"argumentName":"type","type":"string"}],
+                "commands":[{"commandName":"test","arguments":[{"argumentName":"target","type":"selector"}]}]}]}"#,
+        );
         assert!(validate_line("test @x[type=zombie]", &catalog, &EmptySchemaProvider).is_empty());
     }
 }

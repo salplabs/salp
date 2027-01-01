@@ -15,6 +15,10 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+#[cfg(not(target_arch = "wasm32"))]
+mod rename;
+mod shared_source;
+pub use shared_source::SharedSource;
 mod subtree;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -24,14 +28,16 @@ pub use file_mutation::{caseless, FileMutation, FileMutationBatch, FileMutationE
 pub use host_error::{host_error_from_fs, io_error_code};
 pub use mem::MemFs;
 #[cfg(feature = "native")]
-pub use native::NativeFs;
+pub use native::{path_metadata, save_open_file, NativeFs};
 pub use path_key::{canonical_path_str, PathKey, PathMapExt, PathSetExt, PathStr};
 pub use path_table::{FileId, PathTable};
 pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
-pub use subtree::{any_within_sorted, is_below, is_within, PathSubtreeExt};
+#[cfg(not(target_arch = "wasm32"))]
+pub use rename::rename_exclusive;
+pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
 
@@ -168,6 +174,15 @@ pub trait ProjectFs: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// [`Self::read_shared_sources`] for files that source discovery just
+    /// listed: it followed their links, so that isn't done again.
+    fn read_listed_sources<'a>(
+        &'a self,
+        paths: &'a [Utf8PathBuf],
+    ) -> FsFuture<'a, Option<Vec<SharedRead>>> {
+        self.read_shared_sources(paths)
+    }
+
     /// Whether paths differing only in ASCII case name one file here (the
     /// default macOS and Windows volumes). Hosts then spell each file one way.
     fn case_insensitive(&self) -> FsFuture<'_, bool> {
@@ -242,6 +257,12 @@ pub trait ProjectFs: Send + Sync {
     /// Write bytes, creating parent directories as needed.
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()>;
 
+    /// [`Self::write`] for what the user saves: once it returns, the system has
+    /// the new text on the disk, or the file still has the old one.
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.write(path, bytes)
+    }
+
     /// Publish a new file or append to an existing one without truncating
     /// its original contents on failure. When present, `original_len` is
     /// the length of the original prefix of `bytes`. The caller supplies
@@ -295,16 +316,41 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
+    /// [`Self::save`] for each pair, with the rules of [`Self::write_batch`].
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        Box::pin(async move {
+            let saves = files
+                .iter()
+                .map(|(path, bytes)| self.save(path, bytes))
+                .collect();
+            Ok(in_flight(saves).await)
+        })
+    }
+
+    /// Add `bytes` to the end of a file that exists, in one write. Two
+    /// processes that append at once both keep what they add. The default
+    /// writes the whole file again.
+    fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let mut whole = self.read(path).await?;
+            whole.extend_from_slice(bytes);
+            self.write(path, &whole).await
+        })
+    }
+
     /// [`Self::write_batch`] taking shared byte allocations so native backends
     /// can pass buffers directly to blocking workers without copying.
     fn write_batch_shared<'a>(
         &'a self,
-        files: &'a [(&'a Utf8Path, std::sync::Arc<[u8]>)],
+        files: &'a [(&'a Utf8Path, SharedSource)],
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
         Box::pin(async move {
             let borrowed: Vec<(&Utf8Path, &[u8])> = files
                 .iter()
-                .map(|(path, bytes)| (*path, bytes.as_ref()))
+                .map(|(path, bytes)| (*path, bytes.bytes()))
                 .collect();
             self.write_batch(&borrowed).await
         })
@@ -354,11 +400,13 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
-    /// Publish a staged file only if no other writer has created the destination.
+    /// Move a file, or a folder where the backend can, but never onto anything:
+    /// an `AlreadyExists` error says that the new name is taken. Changing only
+    /// upper and lower case works on disks that ignore it, too.
     fn publish_new<'a>(&'a self, _from: &'a Utf8Path, _to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async {
             Err(FsError::Unsupported {
-                operation: "publish without replacing",
+                operation: "rename without replacing",
             })
         })
     }
@@ -412,7 +460,7 @@ pub trait ProjectFs: Send + Sync {
             Ok(FsMetadata {
                 is_dir,
                 len,
-                modified_ns: None,
+                ..FsMetadata::default()
             })
         })
     }
@@ -442,6 +490,15 @@ pub trait ProjectFs: Send + Sync {
 
     /// List immediate children (names only, not recursive).
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>>;
+
+    /// A listing and whether it may contain links, even broken ones left out
+    /// of the listing. Their targets can change without a folder timestamp.
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        Box::pin(async move { Ok((self.read_dir(path).await?, true)) })
+    }
 
     /// Recursively collect all file paths under `root` (files only).
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
@@ -478,19 +535,40 @@ pub trait ProjectFs: Send + Sync {
         &'a self,
         root: &'a Utf8Path,
         ignored_directory_names: &'a [&'a str],
-    ) -> FsFuture<'a, Vec<WalkFile>> {
+    ) -> FsFuture<'a, Walk> {
         Box::pin(async move {
             let paths = self
                 .walk_files_filtered(root, ignored_directory_names)
                 .await?;
             let physicals = self.canonicalize_batch(&paths).await?;
-            Ok(paths
+            let files: Vec<_> = paths
                 .into_iter()
                 .zip(physicals)
                 .map(|(path, physical)| WalkFile { path, physical })
-                .collect())
+                .collect();
+            let is_linked = |file: &&WalkFile| file.physical.as_ref() != Some(&file.path);
+            let linked = files.iter().filter(is_linked);
+            Ok(Walk {
+                links: linked.map(|file| file.path.clone()).collect(),
+                files,
+                folders: None,
+            })
         })
     }
+}
+
+/// The files [`ProjectFs::walk_files_with_identity`] found, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Walk {
+    pub files: Vec<WalkFile>,
+    /// Every folder the walk listed, with its modification time from just
+    /// before. While all of them stay, another walk finds the same files.
+    /// `None` where that isn't so: some time is unknown, or there is a link,
+    /// whose folder keeps its time when something changes behind it.
+    pub folders: Option<Vec<(Utf8PathBuf, u128)>>,
+    /// The links it met, also broken ones. What changes behind them has
+    /// another name.
+    pub links: Vec<Utf8PathBuf>,
 }
 
 /// An authored file path and its physical location at discovery time.
@@ -500,19 +578,56 @@ pub struct WalkFile {
     pub physical: Option<Utf8PathBuf>,
 }
 
-/// File contents shared by every reader: UTF-8 text, or other bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SharedSource {
-    Text(std::sync::Arc<str>),
-    Binary(std::sync::Arc<[u8]>),
-}
-
 /// Portable subset of filesystem metadata used by incremental callers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FsMetadata {
     pub is_dir: bool,
     pub len: u64,
     pub modified_ns: Option<u128>,
+    /// Where the system tells when anything about the file last changed. No
+    /// program can set that, so a copy that keeps its modification time shows here.
+    pub version: Option<FileVersion>,
+}
+
+/// Tells a file from what was or will be at its path: when it last changed, and
+/// its number on the disk, as many files can change in one tick of the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileVersion(pub u128);
+
+impl FileVersion {
+    /// `number` is 0 where the system tells none.
+    pub fn new(time_ns: u128, number: u64) -> Self {
+        let time_ns = time_ns.min(u64::MAX.into());
+        Self(time_ns << 64 | u128::from(number))
+    }
+
+    pub fn time_ns(self) -> u128 {
+        self.0 >> 64
+    }
+
+    pub fn number(self) -> u64 {
+        self.0 as u64
+    }
+
+    /// Half the size, for comparing alone. Two versions that differ only in
+    /// their time or only in their number still differ.
+    pub fn short(self) -> u64 {
+        self.time_ns() as u64 ^ self.number().rotate_right(24)
+    }
+}
+
+impl FsMetadata {
+    /// What tells whether a file changed. Programs can set a modification time
+    /// back, so it only counts where the system keeps no other.
+    pub fn version(&self) -> Option<FileVersion> {
+        let modified = || Some(FileVersion::new(self.modified_ns?, 0));
+        self.version.or_else(modified)
+    }
+
+    /// Whether both describe the same contents.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        (self.is_dir, self.len, self.version()) == (other.is_dir, other.len, other.version())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

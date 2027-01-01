@@ -10,12 +10,14 @@ import {
   ToolbarButton,
   classes,
   type SidebarAction
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import { baseName, consoleSegments } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 
 export function DebuggerConsole() {
-  const { debugger: debug, active } = useOutput()
+  const debug = useDebugger()
+  const { active } = useOutput()
   const [input, setInput] = createSignal('')
   let inputElement: HTMLInputElement | undefined
   const recall = createInputHistory({

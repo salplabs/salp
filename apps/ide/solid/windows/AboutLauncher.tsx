@@ -1,5 +1,5 @@
 import { Errored, lazy, Loading, Show } from 'solid-js'
-import { Button, Dialog } from '@salpland/ui'
+import { Button, Dialog } from '@salplabs/ui'
 import type { AboutDependencies } from '../runtime/serviceContracts'
 const AboutWindow = lazy(() => import('./AboutWindow'))
 export function AboutLauncher(props: { page: AboutDependencies }) {

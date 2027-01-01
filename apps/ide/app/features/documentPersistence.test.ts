@@ -1,12 +1,12 @@
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import {
-  createBinaryResource,
   createProjectDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -220,7 +220,7 @@ describe('useIdeDocumentPersistence', () => {
         writeFile: (path, operation) => documents.controller.write(path, operation),
         workspace: createTestProjectWorkspace({
           id: 'jigsaw',
-          session: { applyChanges: vi.fn(async () => {}) },
+          session: { applyChanges: vi.fn(async () => ({ revision: 42 })) },
           fs: { exists: async () => true, readText: async () => disk, writeText }
         }) as never,
         documents: documents as never,
@@ -248,6 +248,7 @@ describe('useIdeDocumentPersistence', () => {
         expect(writeText).not.toHaveBeenCalled()
         expect(notifyWorkspaceFileChange.mock.calls.at(-1)?.slice(0, 2)).toEqual([path, next])
         await handle.resource.save()
+        expect(notifyWorkspaceFileChange).toHaveBeenLastCalledWith(path, next, { revision: 42 })
         expect(disk).toBe(next)
         expect(document.dirty.value).toBe(false)
         expect(toastAdd).not.toHaveBeenCalled()
@@ -1207,10 +1208,10 @@ describe('Flow first sidecar persistence', () => {
         editor: createSignal(null)[0]
       })
       const edit =
-        '{"version":1,"layouts":{"BP/entities/demo.json":{"viewport":{"x":12,"y":34,"scale":1},"nodes":{},"groups":{}}}}'
+        '{"version":3,"layouts":{"BP/entities/demo.json":{"cards":{"/events/alert":[12,34]}}}}'
       await layout.commit(edit)
 
-      const external = '{"version":1,"layouts":{"external":{}}}'
+      const external = '{"version":3,"layouts":{"external":{"cards":{}}}}'
       if (externalAppeared) disk.set(layoutPath, external)
       if (externalAppeared) {
         await expect(flow.save()).rejects.toThrow('Could not save')

@@ -1,8 +1,8 @@
 // First, so a failing workbench module of a statically linked entry is shown.
 import { entryStarted, showBootFailure } from './bootFailure'
-import { createIconRegistry, type IconRegistry } from '@salpland/ui'
-import { installRuntimeKind } from '@salpland/ide-runtime/browser/hub'
-import { markPageUnloading } from '@salpland/ide-runtime/lifecycle'
+import { createIconRegistry, type IconRegistry } from '@salplabs/ui'
+import { installRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
+import { markPageUnloading } from '@salplabs/ide-runtime/lifecycle'
 import iconCollections from 'virtual:salp-solid-icons'
 import { loadIcon } from 'virtual:salp-solid-icon-loader'
 import {

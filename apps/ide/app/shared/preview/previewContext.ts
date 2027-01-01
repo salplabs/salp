@@ -1,13 +1,13 @@
-import type { CapturedOperation } from '@salpland/ide-core/workspace'
+import type { CapturedOperation } from '@salplabs/ide-core/workspace'
 import type {
   BiomeTints,
   FeatureVisual,
   ModelAssets,
   ResolvedMaterial
-} from '@salpland/ide-runtime/protocol'
-import type { RequestBlockTextures, WorldBlocks } from '@salpland/ide-runtime/browser'
+} from '@salplabs/ide-runtime/protocol'
+import type { RequestBlockTextures, WorldBlocks } from '@salplabs/ide-runtime/browser'
 import type { Accessor } from '@solidjs/signals'
-import type { AssetChangeListener, AssetRevision } from '@salpland/asset-source'
+import type { AssetChangeListener, AssetRevision } from '@salplabs/asset-source'
 import type { PreviewAssetStore } from './assetStore'
 import type { TexturePaletteStore } from '~/shared/assets/texturePalettes'
 
@@ -58,7 +58,7 @@ export type PreviewContextBase = {
   requestBiomeTints?: (path: string) => Promise<BiomeTints>
   /**
    * The values a schema location allows, as the editor's completion offers
-   * them (`general/reference/material.json`: vanilla's materials and the
+   * them (`bedrock/schema/general/reference/material.json`: vanilla's materials and the
    * project's). Rejects until the project's language session is indexed.
    */
   requestSchemaValues?: (reference: string) => Promise<string[]>

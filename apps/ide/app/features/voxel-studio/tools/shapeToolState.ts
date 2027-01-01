@@ -1,4 +1,4 @@
-import { assertPhase } from '@salpland/task-queue'
+import { assertPhase } from '@salplabs/task-queue'
 
 export type ShapeToolPhase = 'idle' | 'base' | 'height'
 

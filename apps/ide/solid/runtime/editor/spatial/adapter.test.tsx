@@ -2,7 +2,7 @@ import { createMemo, createSignal } from '@solidjs/signals'
 import { createLifetime } from '../../../../app/runtime/owner'
 import { whenSettled } from '../../../../app/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createEditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import { createEditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
 import { VOXEL_STUDIO_PANEL_DESCRIPTORS } from '../../../../app/features/voxel-studio/studioPanels'
 import type { EditorSession } from '../../../../app/workbench/editor/editorDefinitions'
@@ -96,7 +96,9 @@ async function fixture(ready = true) {
       binding: { showPane: vi.fn() }
     } satisfies NativePaneAdapterInput
     return {
-      adapter: useNativeSpatialPane(input),
+      adapter: useNativeSpatialPane(input, () => {
+        throw new Error('The adapter only passes this on.')
+      }),
       input,
       select(next: typeof first) {
         selected = next

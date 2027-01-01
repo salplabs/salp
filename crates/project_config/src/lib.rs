@@ -16,9 +16,7 @@ pub mod rules;
 pub mod target;
 pub use config::*;
 pub use naming::{archive_name, ArchiveName, ArchivePack, PackNaming};
-pub use profile::{
-    Profile, ProfileError, CI_PROFILE, DEVICE_PROFILE, DEV_PROFILE, RELEASE_PROFILE, SERVER_PROFILE,
-};
+pub use profile::{Profile, ProfileError, CI_PROFILE, DEV_PROFILE, RELEASE_PROFILE};
 pub use rules::RuleSet;
 pub use target::{
     strip_pack_root, OutputTargets, OverwriteRule, PackKind, TargetEntry, TargetName, TargetPlan,
@@ -29,9 +27,7 @@ mod requires;
 mod versions;
 
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 
@@ -61,15 +57,15 @@ pub struct StandardFormatConfig {
 }
 
 pub use requires::{
-    compare_versions, evaluate_requires, parse_version_parts, RequiresCacheKey, RequiresContext,
-    RequiresEvaluation, RequiresFailure,
+    compare_versions, evaluate_requires, RequiresCacheKey, RequiresContext, RequiresEvaluation,
+    RequiresFailure,
 };
-pub use versions::MinecraftVersions;
+pub use versions::latest_stable;
 
 /// Fields shared by editor and language tooling.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct StandardProjectConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "config::deserialize_authors")]
     pub authors: Option<Vec<StandardProjectAuthor>>,
     #[serde(
         default,
@@ -86,56 +82,15 @@ pub struct StandardProjectConfig {
     pub salp: Option<StandardSalpConfig>,
 }
 
-static PROJECT_CONFIG_CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<PathBuf>>>> = OnceLock::new();
-
 /// Find the closest project-standard `config.json` at or above `path`.
 ///
 /// `path` may name either a file in the project or a directory.
 pub fn find_project_config(path: &Path) -> Option<PathBuf> {
-    let lookup = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()?.to_path_buf()
-    };
-    if let Some(cached) = PROJECT_CONFIG_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .expect("project config cache lock")
-        .get(&lookup)
-        .cloned()
-    {
-        return cached;
-    }
-    let result = find_project_config_uncached(&lookup);
-    PROJECT_CONFIG_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .expect("project config cache lock")
-        .insert(lookup, result.clone());
-    result
-}
-
-fn find_project_config_uncached(path: &Path) -> Option<PathBuf> {
-    let mut directory = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()?.to_path_buf()
-    };
-    loop {
-        let candidate = directory.join("config.json");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        directory = directory.parent()?.to_path_buf();
-    }
-}
-
-/// Drop cached discovery results after a config file is created, removed, or
-/// renamed. Callers that watch the project can invalidate this once per batch.
-pub fn clear_project_config_cache() {
-    if let Some(cache) = PROJECT_CONFIG_CACHE.get() {
-        cache.lock().expect("project config cache lock").clear();
-    }
+    let folder = if path.is_dir() { path } else { path.parent()? };
+    folder
+        .ancestors()
+        .map(|folder| folder.join("config.json"))
+        .find(|config| config.is_file())
 }
 
 /// Read the standard language-tooling fields from the closest `config.json`.

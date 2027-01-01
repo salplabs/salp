@@ -4,8 +4,8 @@ import {
   particleCurveGraphAxisY,
   particleCurveGraphY,
   particleValueIdentity
-} from '@salpland/editor-particle'
-import { Button, Input, Select, ToolbarButton } from '@salpland/ui'
+} from '@salplabs/editor-particle'
+import { Button, Input, Select, ToolbarButton } from '@salplabs/ui'
 import { For, Show, untrack } from 'solid-js'
 import { createParticleCurveController } from '../../../app/features/particle/runtime/createParticleCurveController'
 import { useParticle } from './ParticleContext'

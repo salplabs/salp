@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { packRgba } from '@salpland/editor-texture/sprite'
+import { packRgba } from '@salplabs/editor-texture/sprite'
 import { pushRecentColor } from './studioRecentColors'
 
 describe('recent colors', () => {

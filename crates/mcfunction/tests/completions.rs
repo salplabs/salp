@@ -10,6 +10,7 @@ fn labels(line: &str, col: u32) -> Vec<String> {
         &CommandCatalog::bundled().unwrap(),
         &EmptySchemaProvider,
     )
+    .items
     .into_iter()
     .map(|i| i.label)
     .collect()
@@ -58,7 +59,8 @@ fn dedupe_prefers_documented_completion_items() {
         Position::new(0, 8),
         &catalog,
         &EmptySchemaProvider,
-    );
+    )
+    .items;
     let at_items: Vec<_> = items.iter().filter(|item| item.label == "at").collect();
     assert_eq!(at_items.len(), 1, "expected single at item: {at_items:?}");
     let doc = match &at_items[0].documentation {

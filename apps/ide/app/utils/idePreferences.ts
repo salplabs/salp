@@ -13,13 +13,7 @@ import {
   editorPanelLayoutCache
 } from '../workbench/panels/editorPanelLayoutCache'
 
-import {
-  browserStorage,
-  readStored,
-  removeStored,
-  writeStored,
-  type PersistentStorage
-} from './persistentStorage'
+import { browserStorage, readStored, removeStored, writeStored } from './persistentStorage'
 
 export type PreferenceValues = {
   editorPanelCacheCapacity: number
@@ -61,6 +55,7 @@ export type PreferenceValues = {
   formatOnSaveJson: boolean
   formatOnSaveJsonc: boolean
   formatOnSaveMcfunction: boolean
+  formatOnSaveScript: boolean
   worldRenderDistance: number
   worldFarDistance: number
   agentAccess: 'ask' | 'auto' | 'full'
@@ -178,7 +173,7 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     description: 'Wrap long lines at the edge of the editor instead of scrolling horizontally.',
     keywords: 'soft wrap line wrapping',
     kind: 'boolean',
-    default: true
+    default: false
   },
   editorActiveLine: {
     key: 'salp-ide-editor-active-line',
@@ -227,7 +222,7 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     description: 'Show the number of connected project files above each definition.',
     keywords: 'connected files references usage count calls',
     kind: 'boolean',
-    default: false
+    default: true
   },
   editorLinkedEditing: {
     key: 'salp-ide-editor-linked-editing',
@@ -247,7 +242,7 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     description: 'Show a miniature view of the code on wide screens.',
     keywords: 'map overview scroll marks',
     kind: 'boolean',
-    default: false
+    default: true
   },
   editorScrollbarMarks: {
     key: 'salp-ide-editor-scrollbar-marks',
@@ -289,7 +284,7 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
       'Keep the header lines of enclosing objects and functions at the top while scrolling.',
     keywords: 'pinned headers scope sticky lines',
     kind: 'boolean',
-    default: true
+    default: false
   },
   editorStickyScrollLines: {
     key: 'salp-ide-editor-sticky-scroll-lines',
@@ -370,6 +365,15 @@ export const IDE_PREFERENCES: { [K in PreferenceId]: PreferenceDefinition<Prefer
     group: 'formatting',
     label: 'Format mcfunction on save',
     keywords: 'commands format',
+    kind: 'boolean',
+    default: true
+  },
+  formatOnSaveScript: {
+    key: 'salp-ide-format-script-on-save',
+    section: 'editor',
+    group: 'formatting',
+    label: 'Format JavaScript and TypeScript on save',
+    keywords: 'js ts jsx tsx script oxfmt prettier format',
     kind: 'boolean',
     default: true
   },
@@ -841,28 +845,8 @@ function normalizePreference(definition: PreferenceDefinition, value: unknown) {
   return value
 }
 
-/**
- * Carries the old "Test builds" answer over: Build tests with a profile now,
- * so a chosen method becomes the default profile and isn't asked again.
- */
-function migrateBuildMethod(storage: PersistentStorage | null) {
-  const OLD = 'salp-ide-build-method'
-  const method = readStored(storage, OLD)
-  if (method === null) return
-  removeStored(storage, OLD)
-  const profile = ({ minecraft: 'dev', server: 'server', device: 'device' } as const)[
-    method as 'minecraft' | 'server' | 'device'
-  ]
-  if (!profile) return
-  if (readStored(storage, IDE_PREFERENCES.askBuildProfile.key) === null)
-    writeStored(storage, IDE_PREFERENCES.askBuildProfile.key, 'false')
-  if (readStored(storage, IDE_PREFERENCES.defaultBuildProfile.key) === null)
-    writeStored(storage, IDE_PREFERENCES.defaultBuildProfile.key, profile)
-}
-
 export function createPreferenceStore(storage = browserStorage(), parent: Owner | null = null) {
   const lifetime = createLifetime(parent)
-  migrateBuildMethod(storage)
   return lifetime.run(() => {
     let current = Object.fromEntries(
       Object.entries(IDE_PREFERENCES).map(([id, definition]) => [
@@ -897,7 +881,10 @@ export function createPreferenceStore(storage = browserStorage(), parent: Owner 
       }
     }
     function reset(id: PreferenceId) {
+      if (!lifetime.active) return
       update(id, IDE_PREFERENCES[id].default as never)
+      // Whoever goes back to the default also gets a later one.
+      removeStored(storage, IDE_PREFERENCES[id].key)
     }
     return {
       values,

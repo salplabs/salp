@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use salp_protocol::{BdsSettings, ReloadPolicy};
+use salp_protocol::BdsSettings;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -29,24 +29,13 @@ fn parse(bytes: &[u8]) -> serde_json::Result<BdsSettings> {
         return Ok(BdsSettings::default());
     }
     let stored: serde_json::Map<String, Value> = serde_json::from_slice(bytes)?;
-    // A value that this Salp doesn't know, such as a game mode of a newer one,
-    // only gives the default of its own setting.
     let known = stored
-        .iter()
-        .map(|(name, value)| serde_json::Map::from_iter([(name.clone(), value.clone())]))
+        .into_iter()
+        .map(|(name, value)| serde_json::Map::from_iter([(name, value)]))
         .filter(|setting| BdsSettings::deserialize(Value::Object(setting.clone())).is_ok())
         .flatten()
         .collect();
-    let mut settings = BdsSettings::deserialize(Value::Object(known))?;
-    if settings.reload_override.is_none() {
-        // The server's policy from before it followed the project's. It was
-        // always written, so only one that wasn't the default was chosen.
-        settings.reload_override = stored
-            .get("reloadPolicy")
-            .and_then(|policy| ReloadPolicy::deserialize(policy).ok())
-            .filter(|policy| *policy != ReloadPolicy::Smart);
-    }
-    Ok(settings)
+    BdsSettings::deserialize(Value::Object(known))
 }
 
 /// Write the settings. Returns the new path of the file that was there if it is
@@ -170,7 +159,7 @@ pub fn eula_accepted(root: &Path) -> bool {
     crate::paths::bds_root(root).join(EULA_FILE).is_file()
 }
 
-pub fn record_eula_acceptance(root: &Path) -> Result<()> {
+pub(crate) fn record_eula_acceptance(root: &Path) -> Result<()> {
     let root = crate::paths::bds_root(root);
     std::fs::create_dir_all(&root).map_err(BdsError::io("Could not create the BDS data folder"))?;
     write_atomic(
@@ -187,6 +176,26 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings longer than any pipe holds, so writing them to a named pipe ends
+    /// only while someone reads. A writer that closes earlier can go unnoticed on
+    /// macOS, and the reader then waits forever.
+    #[cfg(unix)]
+    fn longer_than_a_pipe(settings: &str) -> Vec<u8> {
+        let mut bytes = settings.as_bytes().to_vec();
+        bytes.resize(256 * 1024, b' ');
+        bytes
+    }
+
+    /// Write `settings` to the reader of the named pipe at `path`, which waits for
+    /// more until the returned file closes.
+    #[cfg(unix)]
+    fn feed_reader(path: &Path, settings: &[u8]) -> std::fs::File {
+        use std::io::Write;
+        let mut writer = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        writer.write_all(settings).unwrap();
+        writer
+    }
 
     #[test]
     fn concurrent_server_saves_publish_only_settings_that_succeeded() {
@@ -230,6 +239,7 @@ mod tests {
         let settings = BdsSettings {
             version: Some("1.21.120.4".into()),
             world: Some("Test World".into()),
+            reload_override: Some(salp_protocol::ReloadPolicy::Manual),
             port: 19200,
             ..BdsSettings::default()
         };
@@ -238,36 +248,10 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_chosen_before_the_project_had_one_becomes_the_override() {
-        let load_text = |text: &str| parse(text.as_bytes()).unwrap().reload_override;
-        assert_eq!(load_text(r#"{"port":19132}"#), None);
-        assert_eq!(load_text(r#"{"reloadPolicy":"smart"}"#), None);
-        assert_eq!(
-            load_text(r#"{"reloadPolicy":"manual"}"#),
-            Some(ReloadPolicy::Manual)
-        );
-        assert_eq!(
-            load_text(r#"{"reloadOverride":"smart"}"#),
-            Some(ReloadPolicy::Smart)
-        );
-        // Following the project again sticks: saving drops the old key.
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(SETTINGS_FILE),
-            r#"{"reloadPolicy":"manual"}"#,
-        )
-        .unwrap();
-        let mut settings = load(dir.path());
-        settings.reload_override = None;
-        save(dir.path(), &settings).unwrap();
-        assert_eq!(load(dir.path()).reload_override, None);
-    }
-
-    #[test]
     fn values_that_are_unknown_only_reset_their_own_setting() {
         let parsed = |text: &str| parse(text.as_bytes()).unwrap();
         assert_eq!(
-            parsed(r#"{"port":19200,"reloadPolicy":"later"}"#),
+            parsed(r#"{"port":19200,"reloadOverride":"later"}"#),
             BdsSettings {
                 port: 19200,
                 ..BdsSettings::default()
@@ -309,10 +293,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_repair_during_the_backup_recheck_is_not_overwritten() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SETTINGS_FILE);
         let other = dir.path().join("second");
+        let damaged = longer_than_a_pipe("{");
         assert!(std::process::Command::new("mkfifo")
             .arg(&path)
             .arg(&other)
@@ -321,15 +305,10 @@ mod tests {
             .success());
         let result = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let damaged = || {
-                let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-                writer.write_all(b"{").unwrap();
-                writer
-            };
-            let first = damaged();
+            let first = feed_reader(&path, &damaged);
             std::fs::rename(other, &path).unwrap();
             drop(first);
-            let second = damaged();
+            let second = feed_reader(&path, &damaged);
             write_atomic(&path, br#"{"port":19200}"#).unwrap();
             drop(second);
             saving.join().unwrap()
@@ -338,7 +317,7 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(
             std::fs::read(dir.path().join("salp_bds.damaged.json")).unwrap(),
-            b"{"
+            damaged
         );
     }
 
@@ -357,7 +336,7 @@ mod tests {
         let lock = std::fs::File::create(state.join("settings.lock")).unwrap();
         let locked = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let writer = feed_reader(&path, &longer_than_a_pipe("{}"));
             let locked = matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock));
             if !locked {
                 drop(lock.unlock());
@@ -373,9 +352,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_concurrent_repair_is_never_backed_up_as_damaged() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SETTINGS_FILE);
+        let damaged = longer_than_a_pipe("{");
         // Keep the first read open until the repaired settings have
         // replaced its directory entry. No timing assumptions are needed.
         assert!(std::process::Command::new("mkfifo")
@@ -385,14 +364,13 @@ mod tests {
             .success());
         let result = std::thread::scope(|scope| {
             let saving = scope.spawn(|| save(dir.path(), &BdsSettings::default()));
-            let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-            writer.write_all(b"{").unwrap();
+            let writer = feed_reader(&path, &damaged);
             write_atomic(&path, br#"{"port":19200}"#).unwrap();
             drop(writer);
             saving.join().unwrap()
         });
         if let Ok(Some(backup)) = result {
-            assert_eq!(std::fs::read(backup).unwrap(), b"{");
+            assert_eq!(std::fs::read(backup).unwrap(), damaged);
         }
         assert_eq!(load(dir.path()).port, 19200);
     }

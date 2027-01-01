@@ -1,13 +1,13 @@
-import { validateTextureOperation } from '@salpland/agent-host/textureContracts'
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { validateTextureOperation } from '@salplabs/agent-host/textureContracts'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import {
   extractRegion,
   floodFill,
   normalizeRect,
   pointInRect,
   rasterizeShape
-} from '@salpland/editor-texture'
-import { FACE_NAMES, parseGeometryDocument, type EditableGeometry } from '@salpland/editor-model'
+} from '@salplabs/editor-texture'
+import { FACE_NAMES, parseGeometryDocument, type EditableGeometry } from '@salplabs/editor-model'
 import { geometryFaceTexels } from './geometryFaces'
 import type {
   EditOutcome,

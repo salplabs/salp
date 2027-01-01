@@ -12,7 +12,9 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt};
 pub use salp_fs::FileMutationError as CommitError;
-use salp_fs::{caseless, FileMutation, FileMutationBatch, PathKey, PathMapExt, ProjectFs};
+use salp_fs::{
+    caseless, FileMutation, FileMutationBatch, PathKey, PathMapExt, ProjectFs, SharedSource,
+};
 use sha2::{Digest, Sha256};
 
 const OUTPUT_IO_PARALLELISM: usize = 16;
@@ -77,7 +79,7 @@ pub struct OutputDiff {
 }
 
 impl OutputDiff {
-    pub fn from_sets(previous: &EncodedOutputSet, next: &EncodedOutputSet) -> Self {
+    pub(crate) fn from_sets(previous: &EncodedOutputSet, next: &EncodedOutputSet) -> Self {
         // Equal bytes are what a matching fingerprint stands for; comparing
         // them directly spares hashing every output of both sets.
         let mut write = Vec::new();
@@ -117,7 +119,7 @@ pub struct CommitResult {
 /// Apply a prepare-time write/remove mutation against the live filesystem.
 pub async fn commit_pending(
     fs: &dyn ProjectFs,
-    writes: Vec<(Utf8PathBuf, Arc<[u8]>)>,
+    writes: Vec<(Utf8PathBuf, SharedSource)>,
     removals: &BTreeSet<PathKey>,
 ) -> Result<CommitResult, CommitError> {
     let published = publish_pending(fs, &writes, removals, &Default::default(), &[], false).await?;
@@ -129,7 +131,7 @@ pub async fn commit_pending(
                 let bytes = bytes?;
                 Some((
                     path.clone(),
-                    EncodedOutput::new(path.into_path_buf(), bytes),
+                    EncodedOutput::new(path.into_path_buf(), bytes.shared_bytes()),
                 ))
             })
             .collect(),
@@ -144,7 +146,7 @@ pub async fn commit_pending(
 /// A published pending mutation: every affected path in order with the
 /// bytes it now holds when it was written.
 pub(crate) struct Published {
-    pub(crate) affected: Vec<(PathKey, Option<Arc<[u8]>>)>,
+    pub(crate) affected: Vec<(PathKey, Option<SharedSource>)>,
     pub(crate) diff: OutputDiff,
     pub(crate) files_pruned: usize,
 }
@@ -156,7 +158,7 @@ pub(crate) struct Published {
 /// written back. Folders there get the case of the outputs they hold now.
 pub(crate) async fn publish_pending(
     fs: &dyn ProjectFs,
-    writes: &[(Utf8PathBuf, Arc<[u8]>)],
+    writes: &[(Utf8PathBuf, SharedSource)],
     removals: &BTreeSet<PathKey>,
     clones: &std::collections::BTreeMap<PathKey, crate::build::CloneSource>,
     respelled: &[PathKey],
@@ -164,7 +166,7 @@ pub(crate) async fn publish_pending(
 ) -> Result<Published, CommitError> {
     let mut writes = writes
         .iter()
-        .map(|(path, bytes)| (PathKey::from(path), Arc::clone(bytes)))
+        .map(|(path, bytes)| (PathKey::from(path), bytes.clone()))
         .collect::<Vec<_>>();
     if !writes.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         // A later write of the same path wins.
@@ -211,7 +213,7 @@ pub(crate) async fn publish_pending(
         let changed = match (next, &previous) {
             (Some(next), Some(previous))
                 if !rewrite
-                    && **next == previous[..]
+                    && next.bytes() == previous
                     && (removed_names.is_empty() || !removed_names.contains(&caseless(path))) =>
             {
                 diff.unchanged.push(path.to_path_buf());
@@ -260,11 +262,11 @@ pub(crate) async fn publish_pending(
                     from: source.from.clone(),
                     length: source.length,
                     modified_ns: source.modified_ns,
-                    bytes: bytes.as_ref(),
+                    bytes: bytes.bytes(),
                 },
                 None => FileMutation::WriteShared {
                     path: path.to_path_buf(),
-                    bytes: Arc::clone(bytes),
+                    bytes: bytes.clone(),
                 },
             }
         }))
@@ -345,13 +347,13 @@ async fn commit_inner(
         .chain(diff.write.iter().map(|path| {
             FileMutation::WriteShared {
                 path: path.clone(),
-                bytes: Arc::clone(
+                bytes: SharedSource::Binary(Arc::clone(
                     &next
                         .outputs
                         .get_path(path)
                         .expect("diff write path must exist in next")
                         .bytes,
-                ),
+                )),
             }
         }))
         .collect();
@@ -381,7 +383,7 @@ async fn commit_inner(
 
 async fn read_optional_batch(
     fs: &dyn ProjectFs,
-    affected: &[(PathKey, Option<Arc<[u8]>>)],
+    affected: &[(PathKey, Option<SharedSource>)],
 ) -> Result<Vec<Option<Vec<u8>>>, CommitError> {
     let mut results = vec![None; affected.len()];
     if affected.is_empty() {
@@ -549,7 +551,7 @@ mod tests {
         let fs = salp_fs::NativeFs::new(dir.path());
         fs.write(Utf8Path::new("pack/items"), b"old").await.unwrap();
         let child = Utf8Path::new("pack/items/sword.json");
-        let writes = vec![(child.into(), Arc::<[u8]>::from(b"new".as_slice()))];
+        let writes = vec![(child.into(), "new".into())];
         let result = commit_pending(&fs, writes, &BTreeSet::from([PathKey::from("pack/items")]))
             .await
             .unwrap();
@@ -564,7 +566,7 @@ mod tests {
             ("out/both.json", b"old"),
             ("out/gone.json", b"gone"),
         ]);
-        let bytes = |text: &str| Arc::<[u8]>::from(text.as_bytes());
+        let bytes = |text: &str| SharedSource::from(text);
         let writes = vec![
             ("out/z.json".into(), bytes("first")),
             ("out/same.json".into(), bytes("same")),
@@ -647,8 +649,8 @@ mod tests {
             ("d.json", b"old-d".as_slice()),
         ]));
         let writes = vec![
-            ("a.json".into(), Arc::<[u8]>::from(&b"new-a"[..])),
-            ("c.json".into(), Arc::<[u8]>::from(&b"new-c"[..])),
+            ("a.json".into(), "new-a".into()),
+            ("c.json".into(), "new-c".into()),
         ];
         let removals = BTreeSet::from([PathKey::from("d.json")]);
         let result = commit_pending(&fs, writes, &removals).await;
@@ -671,11 +673,11 @@ mod tests {
 
     #[tokio::test]
     async fn publish_pending_handles_absent_empty_and_populated_large_directories() {
-        let writes: Vec<(Utf8PathBuf, Arc<[u8]>)> = (0..12)
+        let writes: Vec<(Utf8PathBuf, SharedSource)> = (0..12)
             .map(|i| {
                 (
                     Utf8PathBuf::from(format!("BP/entities/e{i:02}.json")),
-                    Arc::<[u8]>::from(format!("{{\"id\":{i}}}").into_bytes()),
+                    format!("{{\"id\":{i}}}").into(),
                 )
             })
             .collect();

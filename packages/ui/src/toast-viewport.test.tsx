@@ -3,6 +3,7 @@ import { isOwnershipError } from '../test/diagnostics'
 import { createSignal, createStore, flush, OBSERVE } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
+import { Dialog } from './overlays'
 import { ToastViewport, type ToastView } from './toast-viewport'
 
 beforeEach(() => {
@@ -75,6 +76,46 @@ it('retains controlled notification and action identity through live updates and
   } finally {
     capture.stop()
   }
+})
+
+it('gives the focus back when a toast is dismissed', async () => {
+  const [items, setItems] = createSignal<ToastView<string>[]>([{ id: 'a', title: 'Not found' }])
+  const view = render(() => (
+    <>
+      <input aria-label="Editor" />
+      <ToastViewport items={items()} onDismiss={() => setItems([])} />
+    </>
+  ))
+  await settled()
+  const editor = view.getByLabelText('Editor')
+  editor.focus()
+  const button = view.getByRole('button', { name: 'Dismiss Not found' })
+  button.focus()
+  fireEvent.click(button)
+  await settled()
+  expect(toastOf('Not found')).toBeNull()
+  expect(document.activeElement).toBe(editor)
+})
+
+it('forgets a closed editor after trying to return focus to it', async () => {
+  const view = render(() => (
+    <>
+      <input aria-label="Editor" />
+      <ToastViewport items={[{ id: 'a', title: 'Saved' }]} onDismiss={() => {}} />
+    </>
+  ))
+  await settled()
+  const editor = view.getByLabelText('Editor')
+  const dismiss = view.getByRole('button', { name: 'Dismiss Saved' })
+  editor.focus()
+  dismiss.focus()
+  editor.remove()
+  const focus = vi.spyOn(editor, 'focus')
+  fireEvent.click(dismiss)
+  focus.mockClear()
+  // The owner can keep a toast around even after a dismissal request.
+  fireEvent.click(dismiss)
+  expect(focus).not.toHaveBeenCalled()
 })
 
 it('leaves expiry with its owner and releases pointer/focus pauses when removed', async () => {
@@ -160,4 +201,75 @@ it('keeps numeric and string IDs distinct for visible notifications and actions'
     fireEvent.click(view.getByRole('button', { name: 'Open ' + typeof id }))
     expect(action).toHaveBeenLastCalledWith(id, 'open')
   }
+})
+
+it('lets a toast leave on time while others report their progress', async () => {
+  vi.useFakeTimers()
+  document.documentElement.dataset.salpMotion = 'full'
+  const build = (progress: number) => ({ id: 'build', title: 'Building', progress })
+  const [items, setItems] = createSignal<ToastView<string>[]>([
+    { id: 'saved', title: 'Saved' },
+    build(0)
+  ])
+  const view = render(() => <ToastViewport items={items()} onDismiss={() => {}} />)
+  try {
+    flush()
+    for (let step = 1; step <= 4; step++) {
+      setItems([build(step)])
+      flush()
+      await vi.advanceTimersByTimeAsync(50)
+      flush()
+    }
+    expect(toastOf('Building')).not.toBeNull()
+    expect(toastOf('Saved')).toBeNull()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('takes presses over an open dialog without closing it', async () => {
+  const close = vi.fn()
+  const dismiss = vi.fn()
+  const view = render(() => (
+    <>
+      <Dialog open onOpenChange={close} title="Settings">
+        Content
+      </Dialog>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={dismiss} />
+    </>
+  ))
+  await settled()
+  const button = view.getByRole('button', { name: 'Dismiss Saved' })
+  const press = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', detail: 1 }
+  button.dispatchEvent(new PointerEvent('pointerdown', press))
+  button.dispatchEvent(new MouseEvent('click', press))
+  await settled()
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith('saved')
+  expect(close).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('comes back above a dialog that opens after it', async () => {
+  const [open, setOpen] = createSignal(false)
+  const view = render(() => (
+    <>
+      <ToastViewport items={[{ id: 'saved', title: 'Saved' }]} onDismiss={() => {}} />
+      <Dialog open={open()} onOpenChange={setOpen} title="Settings">
+        Content
+      </Dialog>
+    </>
+  ))
+  await settled()
+  setOpen(true)
+  await settled()
+  const region = view.getByRole('region', { name: 'Notifications' })
+  // jsdom has no top layer: what is in it, and that something else joined it, is told here.
+  vi.spyOn(region, 'matches').mockImplementation(selector => selector === ':popover-open')
+  const raised = vi.spyOn(region, 'showPopover')
+  const opened = new Event('toggle')
+  Object.assign(opened, { newState: 'open' })
+  view.getByRole('dialog').parentElement!.dispatchEvent(opened)
+  expect(raised).toHaveBeenCalledOnce()
+  view.unmount()
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { guidedTour, GUIDED_TOURS, type TourEnvironment } from './guidedTours'
+import { GUIDED_TOURS, type GuidedTourId } from './guidedTours'
+import { guidedTourSteps, type TourEnvironment } from './guidedTourSteps'
 
 const desktop: TourEnvironment = {
   desktop: true,
@@ -12,7 +13,7 @@ const desktop: TourEnvironment = {
 }
 
 const steps = (env: Partial<TourEnvironment>) =>
-  guidedTour('first-mob')!.steps({ ...desktop, ...env })
+  guidedTourSteps('first-mob', { ...desktop, ...env })
 const ids = (env: Partial<TourEnvironment>) => steps(env).map(step => step.id)
 const blocks = (step: { blocks: { text: string }[] }) =>
   step.blocks.map(block => block.text).join('\n')
@@ -125,16 +126,15 @@ describe('tour catalog', () => {
   it('gives each tour multiple steps with unique ids', () => {
     for (const tour of GUIDED_TOURS)
       for (const env of [desktop, { ...desktop, desktop: false, hasProject: false }]) {
-        const stepIds = tour.steps(env).map(step => step.id)
+        const stepIds = guidedTourSteps(tour.id, env).map(step => step.id)
         expect(new Set(stepIds).size, tour.id).toBe(stepIds.length)
         expect(stepIds.length, tour.id).toBeGreaterThan(1)
       }
   })
 
   it('offers every way in at once and runs none of them until one is picked', () => {
-    const start = guidedTour('get-started')!
-    expect(start.requiresProject).toBe(false)
-    const [first, ...rest] = start.steps({ ...desktop, hasProject: false })
+    expect(GUIDED_TOURS.find(tour => tour.id === 'get-started')!.requiresProject).toBe(false)
+    const [first, ...rest] = guidedTourSteps('get-started', { ...desktop, hasProject: false })
     expect(first!.actions?.map(action => action.command)).toEqual([
       { kind: 'action', id: 'file.openFolder' },
       { kind: 'action', id: 'pack.import' },
@@ -146,7 +146,9 @@ describe('tour catalog', () => {
         expect(action.then, `${step.id}/${action.id}`).toBe('finish')
       }
     expect(rest.map(step => step.id)).toEqual(['open', 'import', 'create'])
-    expect(start.steps(desktop)[0]!.actions?.at(-1)?.command).toEqual({ kind: 'library' })
+    expect(guidedTourSteps('get-started', desktop)[0]!.actions?.at(-1)?.command).toEqual({
+      kind: 'library'
+    })
   })
 
   it('lists getting-started tours before studio tours', () => {
@@ -168,7 +170,7 @@ describe('tour catalog', () => {
       'flow-studio': ['[aria-label="Flow ']
     } as const
     for (const [id, prefixes] of Object.entries(scoped))
-      for (const step of guidedTour(id)!.steps(desktop))
+      for (const step of guidedTourSteps(id as GuidedTourId, desktop))
         if (step.target)
           expect(
             prefixes.some(prefix => step.target!.startsWith(prefix)),
@@ -179,9 +181,9 @@ describe('tour catalog', () => {
   it('mentions linking a projects folder only on desktop', () => {
     const open = (isDesktop: boolean) =>
       blocks(
-        guidedTour('get-started')!
-          .steps({ ...desktop, desktop: isDesktop })
-          .find(step => step.id === 'open')!
+        guidedTourSteps('get-started', { ...desktop, desktop: isDesktop }).find(
+          step => step.id === 'open'
+        )!
       )
     expect(open(true)).toContain('Link a projects folder')
     expect(open(false)).not.toContain('Link a projects folder')

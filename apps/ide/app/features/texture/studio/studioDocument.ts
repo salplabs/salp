@@ -1,20 +1,17 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
-import { makeImageData } from '@salpland/asset-source/imageData'
-import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salpland/editor-texture'
-import {
-  appendFlipbookFileEntry,
-  flipbookJsonPathFor,
-  parseFlipbookFileEntries,
-  updateFlipbookFileEntry,
-  type FlipbookEntry
-} from '@salpland/editor-texture/flipbook-file'
+import { makeImageData } from '@salplabs/asset-source/imageData'
+import { resolveFlipbookForTexture, type ResolvedFlipbook } from '@salplabs/editor-texture'
+import { flipbookJsonPathFor, type FlipbookEntry } from '@salplabs/editor-texture/flipbook-file'
+import { valueOf } from '@salplabs/json-source/tape'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import { appendFlipbookEntryChanges, updateFlipbookEntryChanges } from '../flipbookDocument'
 import {
   decodeLayerFile,
   encodeLayerFile,
   layerFilePathFor,
   matchesFlatTexture,
   packRgba,
-  patchSpriteStrip,
+  spriteStripRegions,
   resizeOffset,
   spriteFromTexture,
   spriteNeedsLayerFile,
@@ -24,12 +21,15 @@ import {
   type LayerEncodings,
   type Sprite,
   type SpriteChange
-} from '@salpland/editor-texture/sprite'
+} from '@salplabs/editor-texture/sprite'
 import {
   decodeImageBytes,
-  imageDataToPngBytes,
-  imageDataToPreviewUrl
+  extensionOf,
+  imageBytesToPreviewUrl,
+  imageDataToPngBytes
 } from '~/shared/image/imageCodec'
+import { encodeTextureFile } from '../textureEncode'
+import { StudioDelta, StudioSnapshot } from '../model/texturePixels'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { ImageEditContext } from '~/shared/preview/previewContext'
 import {
@@ -97,6 +97,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   /** Undo back to the loaded document writes the file's own text, whatever its format version. */
   let loadedLayers: LoadedLayers | null = null
   let previewUrl: string | null = null
+  let previewJob: AbortController | undefined
   let previewTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   /** A texture-set resize is being written; nothing else may change the document. */
@@ -104,28 +105,15 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   /** The layer file is being matched to the loaded pixels; edits wait for it. */
   let restoring = false
   const [busy, setBusy] = createSignal(false)
-  /** Latest flattened strip for `token`, used to composite only dirty rects on commit. */
-  let lastStrip: { token: number; width: number; height: number; rgba: Uint8ClampedArray } | null =
-    null
-
-  function rememberStrip(revision: number, imageData: ImageData) {
-    lastStrip = {
-      token: revision,
-      width: imageData.width,
-      height: imageData.height,
-      rgba: imageData.data
-    }
-  }
+  /** Last submitted revision, including edits still in the resource queue. */
+  let lastStrip: TextureResourceState | null = null
 
   function adopt(state: TextureResourceState, layout: ResolvedFlipbook | null) {
     const { width, height, data } = state.imageData
     const exact =
       layout && (!layout.heuristic || isBlockTexture(options.path())) ? layout.layout : null
-    const resource = options.resource()
-    const loose = isOpenedFilePath(options.path())
     const next = new SpriteDocument(spriteFromTexture(width, height, data, exact), {
-      acceptStructure: sprite =>
-        (!loose && !resource?.rejectedLayers()) || !spriteNeedsLayerFile(sprite)
+      acceptStructure: layerFileRule(options.path(), options.resource())
     })
     publishing = false
     token = state.contentRevision ?? 0
@@ -133,7 +121,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     redoTokens = []
     layerEncodings = new WeakMap()
     loadedLayers = null
-    rememberStrip(token, state.imageData)
+    lastStrip = state
     if (bound) cancelPendingLayers(bound)
     setDocument(next)
     flipbookFrames = next.sprite.frames.map(frame => frame.id)
@@ -212,7 +200,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         redoTokens = kept.redoTokens
         layerEncodings = kept.layerEncodings
         loadedLayers = kept.loadedLayers
-        rememberStrip(token, state.imageData)
+        lastStrip = state
         setDocument(kept.document)
         flipbookFrames = kept.document.sprite.frames.map(frame => frame.id)
         options.replaced(kept.document.sprite)
@@ -320,6 +308,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   const layerWriteGen = new WeakMap<TextureResource, number>()
   let releaseLayerSync: (() => void) | null = null
   let flipbookWrite: Promise<void> = Promise.resolve()
+  /** Fields of the texture's flipbook entry that were edited here and aren't in the file yet. */
+  let unwrittenFields: Partial<FlipbookEntry> = {}
 
   function bumpLayerGen(resource: TextureResource): number {
     const next = (layerWriteGen.get(resource) ?? 0) + 1
@@ -372,7 +362,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         }
         const text = source ?? (await encodeLayerFile(sprite, path, encodings))
         if (layerWriteGen.get(resource) !== gen) return
-        if (target.read().source !== text) await commitSidecar(target, text)
+        if (target.snapshot().source !== text) await commitSidecar(target, text)
       })
       .catch(() => {
         // A failed layer write leaves the PNG saved; the next edit tries again.
@@ -406,12 +396,9 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         .filter((id): id is string => !!id && ids.includes(id))
         .map(id => ids.indexOf(id))
       const added = ids.flatMap((id, index) => (previous.includes(id) ? [] : [index]))
-      const edited: ResolvedFlipbook = {
-        ...resolved,
-        entry: { ...resolved.entry, frames: [...kept, ...added] }
-      }
-      setFlipbook(edited)
-      writeEntry(resource, edited)
+      const frames = [...kept, ...added]
+      setFlipbook({ ...resolved, entry: { ...resolved.entry, frames } })
+      writeEntry(resource, resolved, { frames })
       return
     }
     if (ids.length < 2) return
@@ -437,28 +424,31 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   }
 
   /**
-   * Queue a write of the texture's flipbook entry. It writes the entry as it is
-   * when it runs, so edits queued in between all land; after a texture set
-   * switched maps it writes `edited`, the entry it was queued for.
+   * Queue a write of edited fields of the texture's flipbook entry. Only these are written, as
+   * somebody may have changed others in the file. One write takes all that wait by then.
    */
-  function writeEntry(resource: TextureResource, edited: ResolvedFlipbook) {
-    const context = options.context()
-    if (!context) return
-    const owner = bound
+  function writeEntry(
+    resource: TextureResource,
+    { jsonPath, entryIndex, entry }: ResolvedFlipbook,
+    patch: Partial<FlipbookEntry>
+  ) {
+    if (!options.context()) return
+    // Each map of a texture set has its own.
+    const unwritten = Object.assign(unwrittenFields, patch)
     flipbookWrite = flipbookWrite
       .then(async () => {
-        const latest = bound === owner ? untrack(flipbook) : edited
-        if (!latest || latest.heuristic) return
-        const target = resource.setFlipbookDocument(latest.jsonPath)
+        const fields = { ...unwritten }
+        const target = resource.setFlipbookDocument(jsonPath)
         if (!target) return
         await target.flushEdits()
-        const next = await updateFlipbookFileEntry(
-          target.read().source,
-          latest.entryIndex,
-          latest.entry,
-          context.parseJsonc
+        const isWritten = await target.edit(
+          doc => updateFlipbookEntryChanges(doc, entry.flipbook_texture, entryIndex, fields),
+          { allowInvalid: true }
         )
-        await commitSidecar(target, next)
+        if (isWritten)
+          for (const key of Object.keys(fields) as (keyof FlipbookEntry)[])
+            if (unwritten[key] === fields[key]) delete unwritten[key]
+        cleanIfSaved(target)
       })
       .catch(() => {
         // The entry stays as the file has it; the next edit tries again.
@@ -475,7 +465,6 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const current = untrack(document)
     if (!context || !current) return
     const ids = current.sprite.frames.map(frame => frame.id)
-    const source = target.read().source
     const pack = jsonPath.slice(0, -'textures/flipbook_textures.json'.length)
     const stem = options
       .path()
@@ -487,17 +476,22 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       atlas_tile: stem.split('/').pop() || 'texture',
       ticks_per_frame: 10
     }
-    const next = await appendFlipbookFileEntry(
-      source.trim() ? source : null,
-      entry,
-      context.parseJsonc
+    let entryIndex = -1
+    const isAdded = await target.edit(
+      doc => {
+        const next = appendFlipbookEntryChanges(doc, entry)
+        entryIndex = next.entryIndex
+        return next.changes
+      },
+      { allowInvalid: true }
     )
-    await commitSidecar(target, next)
-    const entries = await parseFlipbookFileEntries(next, context.parseJsonc)
+    // Somebody changed the file first, so the texture still has no entry that edits could go to.
+    if (!isAdded) return
+    cleanIfSaved(target)
     setFlipbook({
       entry,
       jsonPath,
-      entryIndex: entries.length - 1,
+      entryIndex,
       layout: resolved?.layout ?? {
         imageWidth: current.sprite.width,
         imageHeight: current.sprite.height * ids.length,
@@ -520,9 +514,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const entry: FlipbookEntry = { ...resolved.entry, ...patch }
     for (const key of Object.keys(entry) as (keyof FlipbookEntry)[])
       if (entry[key] === undefined) delete entry[key]
-    const edited: ResolvedFlipbook = { ...resolved, entry }
-    setFlipbook(edited)
-    writeEntry(resource, edited)
+    setFlipbook({ ...resolved, entry })
+    writeEntry(resource, resolved, patch)
   }
 
   /** Add an entry for a texture whose strip only looks like a flipbook. */
@@ -578,6 +571,12 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       const result = await resolveFlipbookForTexture(options.path(), width, height, {
         readText: context.readText,
         parseJsonc: context.parseJsonc,
+        readOpenJson: jsonPath => {
+          const open = resource?.flipbookDocument.value
+          if (open && open.sourcePaths?.some(p => sameDocumentPath(p, jsonPath)))
+            return valueOf(open.document, open.document)
+          return undefined
+        },
         requestLightningFind: context.requestLightningFind
       })
       if (disposed || bound !== resource) return
@@ -620,26 +619,23 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     const resource = options.resource()
     const state = resource?.value.value
     if (!current || !resource || !state) return
-    const previousToken = token
-    const patched =
-      change && lastStrip && lastStrip.token === previousToken
-        ? patchSpriteStrip(current.sprite, lastStrip, change)
+    const previous = lastStrip
+    const regions =
+      change && !change.structure && previous && (previous.contentRevision ?? 0) === token
+        ? spriteStripRegions(current.sprite, change)
         : null
-    const strip = patched ?? spriteToStrip(current.sprite)
     recordStep(resource, current)
-    lastStrip = { token, width: strip.width, height: strip.height, rgba: strip.rgba }
+    if (previous && regions) {
+      lastStrip = new StudioDelta(previous, regions, token)
+    } else {
+      const strip = spriteToStrip(current.sprite)
+      lastStrip = new StudioSnapshot(makeImageData(strip.width, strip.height, strip.rgba), token)
+    }
     publishing = true
-    void resource.commit(
-      {
-        ...state,
-        imageData: makeImageData(strip.width, strip.height, strip.rgba),
-        contentRevision: token
-      },
-      patched ? { dirty: { fromRevision: previousToken, rect: patched.dirty } } : undefined
-    )
+    const published = resource.commit(lastStrip)
     writeLayers()
     syncFlipbook()
-    schedulePreview()
+    schedulePreview(published)
   }
 
   /**
@@ -692,7 +688,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       recordStep(resource, current, mine)
       options.changed(change)
       setDocument(current)
-      lastStrip = { token: mine, width: strip.width, height: strip.height, rgba: strip.rgba }
+      lastStrip = resource.value.value
       writeLayers()
       schedulePreview()
       return true
@@ -703,18 +699,33 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     }
   }
 
-  function schedulePreview() {
+  function schedulePreview(published?: Promise<boolean>) {
     clearTimeout(previewTimer)
-    previewTimer = setTimeout(() => {
-      const imageData = options.resource()?.value.value?.imageData
-      if (!imageData || disposed) return
-      void imageDataToPreviewUrl(imageData).then(url => {
-        if (disposed) return URL.revokeObjectURL(url)
-        if (previewUrl) URL.revokeObjectURL(previewUrl)
-        previewUrl = url
-        options.previewUpdated(url)
-      })
+    previewJob?.abort()
+    const resource = bound
+    const revision = token
+    const publication = published?.catch(() => false)
+    const timer = setTimeout(async () => {
+      // A slow encoder must not trigger a second synchronous PNG for the tab.
+      const ready = await publication
+      if (!resource || disposed || timer !== previewTimer || bound !== resource) return
+      const { value, bytes } = resource.snapshot()
+      if (!value) return
+      const path = options.path()
+      const job = new AbortController()
+      previewJob = job
+      const png =
+        ready && bytes && value.contentRevision === revision && extensionOf(path) === 'png'
+          ? bytes
+          : await encodeTextureFile('preview.png', value, job.signal).catch(() => null)
+      if (!png || job.signal.aborted) return
+      const url = await imageBytesToPreviewUrl('preview.png', png)
+      if (disposed || timer !== previewTimer || bound !== resource) return URL.revokeObjectURL(url)
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+      previewUrl = url
+      options.previewUpdated(url)
     }, 250)
+    previewTimer = timer
   }
 
   // Bind to the resource, and rebind when a texture set switches maps.
@@ -736,6 +747,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         })
       }
       setFlipbook(null)
+      unwrittenFields = {}
       flipbookFrames = null
       void load()
     })
@@ -776,10 +788,13 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         if (!state || !current || disposed || pending || resource !== bound) return
         const revision = state.contentRevision ?? 0
         if (resizing && revision === resizing) return
-        if (revision === token && (revision !== 0 || lastStrip?.rgba === state.imageData.data)) {
+        if (
+          revision === token &&
+          (revision !== 0 || lastStrip?.imageData.data === state.imageData.data)
+        ) {
           publishing = false
-          // Point our strip cache at the resource's settled buffer so no extra copy is retained.
-          rememberStrip(token, state.imageData)
+          // Keep the exact resource identity for the next history transition.
+          lastStrip = state
           return
         }
         // Queued edits can publish intermediate revisions whose sprite steps
@@ -796,7 +811,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
           (stepTo(current, revision, 'undo') || stepTo(current, revision, 'redo')) &&
           (revision !== 0 || showsPixels(current, state))
         ) {
-          rememberStrip(token, state.imageData)
+          lastStrip = state
           setDocument(current)
           writeLayers()
           syncFlipbook()
@@ -845,6 +860,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       disposed = true
       lastStrip = null
       clearTimeout(previewTimer)
+      previewJob?.abort()
       const outgoingRelease = releaseLayerSync
       releaseLayerSync = null
       const flushed = flushPendingLayers()
@@ -853,28 +869,40 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   }
 }
 
+/**
+ * Whether a sprite can be saved, as some need a layer file and not every texture can have one.
+ * It stands outside the studio because the document keeps it after the studio closed.
+ */
+function layerFileRule(path: string, resource: TextureResource | undefined) {
+  const loose = isOpenedFilePath(path)
+  return (sprite: Sprite) =>
+    (!loose && !resource?.rejectedLayers()) || !spriteNeedsLayerFile(sprite)
+}
+
 const BLANK_SIZE = 16
 const LAYER_WRITE_DEBOUNCE_MS = 300
 
-/**
- * Write a side file (layers, flipbook JSON). Its own history only counts
- * steps, so undoing a gesture rewrites the earlier text as a new edit and the
- * file would stay unsaved. Text that matches what is on disk is clean again,
- * unless the file was restored from a recovered draft.
- */
-export async function commitSidecar(
-  target: {
-    commitSource(source: string): Promise<boolean>
-    read(): { source: string; recovered: boolean }
-    observedDisk(): string | null
-    markClean(): void
-  },
-  text: string
-): Promise<void> {
+type Sidecar = {
+  commitSource(source: string): Promise<boolean>
+  snapshot(): { source: string; recovered: boolean }
+  observedDisk(): string | null
+  markClean(): void
+}
+
+/** Write a side file (layers, flipbook JSON). */
+export async function commitSidecar(target: Sidecar, text: string): Promise<void> {
   await target.commitSource(text)
-  const state = target.read()
-  if (!state.recovered && state.source === text && target.observedDisk() === text)
-    target.markClean()
+  cleanIfSaved(target)
+}
+
+/**
+ * The history of a side file only counts steps, so undoing a gesture rewrites the earlier text as a
+ * new edit and the file would stay unsaved. Text that matches what is on disk is clean again, unless
+ * the file was restored from a recovered draft.
+ */
+function cleanIfSaved(target: Sidecar) {
+  const { source, recovered } = target.snapshot()
+  if (!recovered && source === target.observedDisk()) target.markClean()
 }
 
 /** Fill the space a canvas resize uncovered on the bottom layer, in every frame. */

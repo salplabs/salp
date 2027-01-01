@@ -3,7 +3,7 @@ import { createNativePaneOwner } from '../nativePaneOwner'
 import { updatePreference } from '../../../../app/utils/idePreferences'
 import { useIdePrefs } from '../../../../app/composables/useIdePrefs'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
-import { editorPanelCacheForSession } from '../../../../app/workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '../../../../app/workbench/panels/editorPanelLayoutCache'
 import type { DocumentResource } from '../../../../app/workbench/resources/editorResources'
 import type { NativeFeaturePane } from '../../../editor/nativePane'
 import type {
@@ -94,7 +94,7 @@ export function useCanonicalFeaturePane(
         updateViewState(edit) {
           if (lifetime.active) session.updateViewState?.(edit)
         },
-        panelCache: editorPanelCacheForSession(session),
+        panelMemory: rememberEditorPanels(session),
         setLocale(locale) {
           if (current()) updatePreference('previewLocale', locale)
         },

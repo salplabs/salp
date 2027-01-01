@@ -39,7 +39,7 @@ fn samples_configured_pack_roots_override_ambiguous_scopes_and_folder_names() {
             Some("soundDefinition"),
         ),
         ("assets/subpacks/red/items/sword.jsonc", Some("clientItem")),
-        ("assets/textures/ui/button.json", None),
+        ("assets/textures/ui/button.json", Some("uiTexture")),
     ] {
         assert_eq!(catalog.classify(path, "{}"), kind, "relative {path}");
         assert_eq!(

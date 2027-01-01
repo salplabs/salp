@@ -50,6 +50,7 @@ const CATALOG_FORBIDDEN: &[&str] = &[
 const NEUTRAL_ANALYSIS_ALLOWED: &[&str] = &[
     "salp_language_analysis",
     "salp_fs",
+    "salp_revision",
     "salp_syntax",
     "salp_protocol",
     "salp_editor_types",
@@ -128,6 +129,9 @@ pub fn forbidden_domain_deps(krate: &str) -> Names {
             "salp_project",
             "salp_std",
             "salp_protocol",
+            // System calls belong to the hosts.
+            "libc",
+            "windows-sys",
         ]]),
         "salp_lsp" => set(&[&["salp_project", "salp_std", "salp_protocol"]]),
         "salp_project_config" => set(&[&[
@@ -155,10 +159,12 @@ pub fn forbidden_domain_deps(krate: &str) -> Names {
 }
 
 /// The Bedrock bundle compiler. It sits above every Bedrock crate and runs in
-/// `cargo bedrock-data` only, so no crate may depend on it on any edge.
+/// `cargo bedrock-data` and `salp data`, so only the CLI may depend on it.
 pub const BUNDLE_COMPILER: &str = "salp_bedrock_bundle";
+pub const BUNDLE_COMPILER_USER: &str = "salp_cli";
 /// `(crate, feature)` pairs that compile bundle artifacts. Only the bundle
-/// compiler enables them; runtime builds decode the artifacts instead.
+/// compiler, the feature anchor and tests of what it compiles enable them;
+/// other runtime builds decode the artifacts instead.
 pub const BUNDLE_COMPILE_FEATURES: &[(&str, &str)] = &[
     ("salp_bedrock", "compile"),
     ("salp_bedrock_catalog", "compile"),
@@ -176,12 +182,16 @@ pub const ALLOWED_DEV_DOMAIN_DEPS: &[&str] = &["salp_std:salp_project", "salp_bd
 pub fn foundation_allowed_domain_deps(krate: &str) -> Option<Names> {
     Some(match krate {
         "salp_protocol" => set(&[&["salp_editor_types"]]),
-        // The one JSON parse per source revision lives with the source input,
+        // The JSON parse of an open file lives with its source input,
         // below Bedrock semantics; the parser has no Bedrock dependency.
-        "salp_source" => set(&[&["salp_json"]]),
-        "salp_editor_types" | "salp_syntax" | "salp_bedrock_data" | "salp_host" => Names::new(),
-        "salp_bedrock_formats" => set(&[&["salp_protocol"]]),
-        "salp_language_analysis" => set(&[&["salp_fs", "salp_syntax"]]),
+        "salp_source" => set(&[&["salp_json", "salp_revision"]]),
+        "salp_editor_types" | "salp_syntax" | "salp_zstd" | "salp_host" | "salp_image_codec" => {
+            Names::new()
+        }
+        "salp_bedrock_data" => set(&[&["salp_zstd"]]),
+        "salp_bedrock_formats" => set(&[&["salp_protocol", "salp_image_codec"]]),
+        "salp_revision" => set(&[&["salp_syntax"]]),
+        "salp_language_analysis" => set(&[&["salp_fs", "salp_revision", "salp_syntax"]]),
         _ => return None,
     })
 }
@@ -202,7 +212,13 @@ pub const FORBIDDEN_SOURCE_PATTERNS: &[&str] = &[
 pub fn forbidden_owner_imports(folder: &str) -> Names {
     match folder {
         "bedrock_formats" => union(&[&format_forbidden()], &["rusty_leveldb", "std::fs"]),
-        "analysis" => set(&[&["salp_lsp", "salp_service", "salp_protocol"]]),
+        "analysis" => set(&[&[
+            "salp_lsp",
+            "salp_service",
+            "salp_protocol",
+            "libc",
+            "windows_sys",
+        ]]),
         "bedrock_catalog" => set(&[BEDROCK_CATALOG_FORBIDDEN]),
         "mcfunction" => set(&[&["salp_bedrock", "salsa"]]),
         "lint" => set(&[&["salp_lsp"]]),
@@ -218,23 +234,15 @@ pub const FINDING_COMPUTATION_FILES: &[&str] = &[
 pub const TOKEN_COMPUTATION_FILES: &[&str] =
     &["analysis/src/semantic_tokens.rs", "analysis/src/jobs.rs"];
 
-/// Production files that may construct `SourceFile` inputs. `salp_source`'s
-/// `SourceInputs` owns one input per resource identity; the others are a
-/// document outside any project, the separate vanilla-pack index database and
-/// the one-shot inventory helper. Any other constructor would be a second
-/// input (and parse) for a resource another owner already holds.
-pub const SOURCE_INPUT_CONSTRUCTORS: &[&str] = &[
-    "source/src/lib.rs",
-    "analysis/src/analysis.rs",
-    "bedrock/src/project_index_session.rs",
-    "project/src/queries/inventory.rs",
-];
+/// Only the workspace input owner and standalone editor documents may
+/// create source inputs. Pack indexes consume revisions directly.
+pub const SOURCE_INPUT_CONSTRUCTORS: &[&str] = &["source/src/lib.rs", "analysis/src/analysis.rs"];
 
 pub fn resolved_domain_allowlist(krate: &str) -> Option<Names> {
     Some(match krate {
         "salp_language_analysis" => set(&[NEUTRAL_ANALYSIS_ALLOWED]),
         "salp_host" => set(&[&["salp_host"]]),
-        "salp_source" => set(&[&["salp_source", "salp_json", "salp_syntax"]]),
+        "salp_source" => set(&[&["salp_source", "salp_json", "salp_revision", "salp_syntax"]]),
         "salp_protocol" => set(&[&["salp_protocol", "salp_editor_types"]]),
         "salp_editor_types" => set(&[&["salp_editor_types"]]),
         _ => return None,
@@ -252,7 +260,7 @@ pub struct QueryBoundary {
 const WASM: Option<&str> = Some("wasm32-unknown-unknown");
 
 pub const WASM_FORBIDDEN_PACKAGE_PREFIXES: &[&str] = &["rquickjs", "tauri", "wasmtime"];
-const WASM_NATIVE_DEPS: &[&str] = &["notify", "salp_bds", "tokio"];
+const WASM_NATIVE_DEPS: &[&str] = &["notify", "salp_bds", "salp_bedrock_bundle", "tokio", "zstd"];
 
 pub const SHIPPED_CLI_DEPS: &[&str] = &[
     "salp_analysis",
@@ -371,6 +379,11 @@ pub fn query_boundaries() -> Vec<QueryBoundary> {
             set(&[BUILD_DEPS, LANGUAGE_DEPS, WASM_NATIVE_DEPS]),
         ),
     ]);
+    // Check transitive dependencies too. A host or feature must not pull
+    // the retired query runtime back into either shipped engine.
+    for boundary in &mut boundaries {
+        boundary.forbidden.insert("salsa");
+    }
     boundaries
 }
 

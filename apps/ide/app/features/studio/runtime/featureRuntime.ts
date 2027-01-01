@@ -1,5 +1,5 @@
-import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
-import type { EditorPanelDescriptor, EditorPanelLayoutState } from '@salpland/ui/editor-panel-model'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
+import type { EditorPanelDescriptor } from '@salplabs/ui/editor-panel-model'
 import type {
   EditorPanelLayoutModel,
   PanelLayoutOptions
@@ -28,9 +28,9 @@ export type FeatureRuntime = {
   viewState: Accessor<Readonly<Record<string, unknown>> | null | undefined>
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
   preview<T>(read: () => PreviewResource<T>): PreviewBinding<T>
+  /** The panels of the studio, as they were left in this tab or the last one of its file. */
   panels(
     descriptors: readonly EditorPanelDescriptor[] | (() => readonly EditorPanelDescriptor[]),
-    saved?: Partial<EditorPanelLayoutState> | null,
     options?: PanelLayoutOptions
   ): EditorPanelLayoutModel
   footerHints(

@@ -1,18 +1,20 @@
-import type { EditorDocument, EditorView } from '@salpland/pegea'
+import { LabelSet, type EditorDocument, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { Completion, type CompletionOptions } from './completion'
 import { LspConnection, type ConnectionOptions, type Transport } from './connection'
 import { Diagnostics } from './diagnostics'
 import { renderDocumentation, type DocumentationHost } from './documentation'
 import { LspDocuments, type OpenDocument } from './documents'
-import { positionOf } from './positions'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
-import { Hover, ServerHover, type HoverHost } from './hover'
+import { Hover, ServerHover, textSurface, type HoverHost } from './hover'
 import type { Local } from './local'
 import { attachLinks } from './links'
 import { SemanticColors } from './semanticColors'
 import { SignatureHelp } from './signature'
 import { Snippets } from './snippet'
+
+/** Where a name comes from, and which part of the text the name is, if the server says so. */
+export type FoundLocation = lsp.Location & Pick<lsp.LocationLink, 'originSelectionRange'>
 
 /** What the application does for the features. */
 export interface LanguageHost
@@ -102,16 +104,15 @@ export class LanguageClient {
     file: OpenDocument,
     position: number,
     signal?: AbortSignal
-  ): Promise<readonly lsp.Location[]> {
+  ): Promise<readonly FoundLocation[]> {
     if (signal?.aborted) return []
-    const call = this.connection.request('textDocument/definition', {
-      textDocument: { uri: file.uri },
-      position: positionOf(file.document.text, position)
-    })
+    const call = this.connection.request('textDocument/definition', file.placeOf(position))
     const answer = await call.orUndefined(signal)
     const list = answer ? (Array.isArray(answer) ? answer : [answer]) : []
     return list.map(found =>
-      'targetUri' in found ? { uri: found.targetUri, range: found.targetSelectionRange } : found
+      'targetUri' in found
+        ? { ...found, uri: found.targetUri, range: found.targetSelectionRange }
+        : found
     )
   }
 
@@ -134,6 +135,9 @@ export class LanguageFeatures {
   /** Only there while the server is. */
   private colors: SemanticColors | undefined
   local?: Local
+  /** @internal */
+  hints!: LabelSet
+  #hideLabels: (() => void)[] = []
   #generation = 0
 
   constructor(
@@ -173,7 +177,7 @@ export class LanguageFeatures {
       },
       () => this.hover.hide()
     )
-    this.hover = new Hover(view, explanations)
+    this.hover = new Hover(textSurface(view), explanations)
     this.links = attachLinks(view, file, client, options)
     this.#hideProblems = diagnostics.show(view, file)
     view.keyHandlers.push(this.#onKey)
@@ -183,13 +187,17 @@ export class LanguageFeatures {
 
   /** @internal */
   start(): void {
+    const { file, view } = this
     const { connection } = this.client
     this.stop()
+    // They take up room, so what is known of them has to be there with the text.
+    this.hints = file.hints.listeners.length ? new LabelSet() : file.hints
+    this.#hideLabels = [view.showLabels(this.hints), view.showLabels(file.swatches)]
     const { semanticTokensProvider } = connection.capabilities!
     if (semanticTokensProvider)
       this.colors = new SemanticColors(
-        this.view,
-        this.file,
+        view,
+        file,
         connection,
         semanticTokensProvider.legend.tokenTypes
       )
@@ -203,6 +211,7 @@ export class LanguageFeatures {
   /** @internal */
   stop(): void {
     this.colors?.dispose()
+    for (const hide of this.#hideLabels) hide()
     this.#generation++
     this.local?.dispose()
     this.colors = this.local = undefined

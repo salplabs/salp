@@ -1,61 +1,58 @@
-const CATEGORIES = 'devtools.timeline,disabled-by-default-devtools.timeline,toplevel'
 const PRESSES = new Set(['keydown', 'mousedown', 'wheel'])
+/** What makes something happen. A frame between a press and its click only shows the press. */
+const ACTIONS = new Set(['keydown', 'click', 'contextmenu', 'wheel'])
 
-async function traceEvents(browser, step) {
-  const events = []
-  const complete = new Promise(resolve => {
-    browser.onevent = ({ method, params }) => {
-      if (method === 'Tracing.dataCollected') events.push(...params.value)
-      else if (method === 'Tracing.tracingComplete') resolve()
-    }
-  })
-  await browser.send('Tracing.start', { transferMode: 'ReportEvents', categories: CATEGORIES })
-  await step()
-  await browser.send('Tracing.end')
-  await complete
-  browser.onevent = undefined
-  return events
+/** The outermost tasks: others run inside of them. */
+function outermost(tasks) {
+  const outer = []
+  let end = -Infinity
+  for (const task of tasks.toSorted((left, right) => left.start - right.start)) {
+    if (task.end <= end) continue
+    // The records of WebKit can overlap by a little.
+    outer.push([Math.max(task.start, end), task.end])
+    end = task.end
+  }
+  return outer
+}
+
+/** How long the main thread works during `step`, in milliseconds. */
+export async function traceWork(browser, step) {
+  const { tasks } = await browser.trace(step)
+  return outermost(tasks).reduce((sum, [start, end]) => sum + end - start, 0)
 }
 
 /**
- * How long the main thread works from the input to the first frame that shows it, and for the
- * slowest frame after that. A display at 120 Hz leaves 8.3 ms for each, a little of it for others.
+ * How long the main thread works from the input to the first frame that shows it (`first`), for the
+ * slowest frame after that and in total (`work`). In WebKit, `wait` is how long another process then
+ * takes to draw the first one. A display at 120 Hz leaves 8.3 ms for a frame, a
+ * little of it for others.
  */
 export async function traceFrames(browser, step) {
-  const events = await traceEvents(browser, step)
-  const main = events.find(
-    event => event.name === 'thread_name' && event.args.name === 'CrRendererMain'
-  )
-  const own = events
-    .filter(event => event.ph === 'X' && event.pid === main.pid && event.tid === main.tid)
-    .sort((left, right) => left.ts - right.ts)
-  const inputs = own.filter(event => event.name === 'EventDispatch')
-  const input = inputs.find(event => PRESSES.has(event.args.data.type)) ?? inputs[0]
+  const { tasks, events, frames, waits } = await browser.trace(step)
+  const input = events.find(event => PRESSES.has(event.type)) ?? events[0]
   if (!input) return undefined
-
-  // Tasks contain other events: count only the outermost.
-  const tasks = []
-  let end = 0
-  for (const event of own) {
-    if (!event.dur || event.ts < end) continue
-    end = event.ts + event.dur
-    if (end > input.ts) tasks.push([Math.max(event.ts, input.ts), end])
+  const action = events.find(event => ACTIONS.has(event.type)) ?? input
+  const outer = outermost(tasks)
+  const busyBetween = (from, until) =>
+    outer.reduce(
+      (sum, [start, end]) => sum + Math.max(0, Math.min(end, until) - Math.max(start, from)),
+      0
+    )
+  let from = input.start
+  let first
+  let wait
+  let slowest = 0
+  for (const [index, frame] of frames.entries()) {
+    if (frame < action.start) continue
+    const busy = busyBetween(from, frame)
+    if (first === undefined) {
+      first = busy
+      wait = waits?.[index]
+    } else slowest = Math.max(slowest, busy)
+    from = frame
   }
-  const response = { first: 0, slowest: 0 }
-  let from = input.ts
-  let first = true
-  for (const event of own) {
-    if (event.name !== 'Commit' || event.ts < input.ts) continue
-    const until = event.ts + event.dur
-    let busy = 0
-    for (const [start, stop] of tasks)
-      busy += Math.max(0, Math.min(stop, until) - Math.max(start, from))
-    if (first) response.first = busy / 1000
-    else response.slowest = Math.max(response.slowest, busy / 1000)
-    first = false
-    from = until
-  }
-  return first ? undefined : response
+  if (first === undefined) return undefined
+  return { first, slowest, wait, work: busyBetween(-Infinity, Infinity) }
 }
 
 /** What scripts allocate during `run`, in KiB, whether or not it is still needed afterwards. */
@@ -74,6 +71,19 @@ export async function measureAllocations({ send }, run) {
     nodes.push(...node.children)
   }
   return bytes / 1024
+}
+
+/** How many functions run during `step`. Unlike a time, it doesn't depend on what else the computer does. */
+export async function countCalls({ send }, step) {
+  await send('Profiler.enable')
+  await send('Profiler.startPreciseCoverage', { callCount: true, detailed: false })
+  await step()
+  const { result } = await send('Profiler.takePreciseCoverage')
+  await send('Profiler.stopPreciseCoverage')
+  await send('Profiler.disable')
+  let calls = 0
+  for (const { functions } of result) for (const { ranges } of functions) calls += ranges[0].count
+  return calls
 }
 
 /** What scripts keep in memory, in MiB. */

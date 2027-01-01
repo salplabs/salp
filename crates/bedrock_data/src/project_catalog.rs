@@ -50,15 +50,31 @@ fn read<T: serde::de::DeserializeOwned>(
     .map_err(Clone::clone)
 }
 
+/// The latest Minecraft versions the data covers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MinecraftVersions {
+    /// What counts where nobody chose a version.
+    pub stable: String,
+    /// The newest version the data knows anything about.
+    pub preview: String,
+}
+
+/// `minecraftVersions.json`, the only place that names the latest versions.
+pub fn minecraft_versions() -> Result<&'static MinecraftVersions, crate::BedrockDataError> {
+    static VERSIONS: OnceLock<Result<MinecraftVersions, crate::BedrockDataError>> = OnceLock::new();
+    read(&VERSIONS, "bedrock/minecraftVersions.json")
+}
+
 fn pack_catalog() -> Result<&'static Vec<PackDefinition>, crate::BedrockDataError> {
     static PACKS: OnceLock<Result<Vec<PackDefinition>, crate::BedrockDataError>> = OnceLock::new();
-    read(&PACKS, "packDefinitions.json")
+    read(&PACKS, "bedrock/packDefinitions.json")
 }
 
 fn format_catalog() -> Result<&'static FormatVersionCatalog, crate::BedrockDataError> {
     static FORMATS: OnceLock<Result<FormatVersionCatalog, crate::BedrockDataError>> =
         OnceLock::new();
-    read(&FORMATS, "formatVersions.json")
+    read(&FORMATS, "bedrock/formatVersions.json")
 }
 
 pub fn pack_definitions() -> Result<Vec<PackDefinition>, crate::BedrockDataError> {
@@ -144,12 +160,17 @@ pub fn experimental_gameplay_definitions(
     static EXPERIMENTS: OnceLock<
         Result<Vec<ExperimentalGameplayDefinition>, crate::BedrockDataError>,
     > = OnceLock::new();
-    read(&EXPERIMENTS, "experimentalGameplay.json").cloned()
+    read(&EXPERIMENTS, "bedrock/experimentalGameplay.json").cloned()
 }
 
 /// Every format version the data covers, oldest first.
 pub fn format_versions() -> Result<Vec<String>, crate::BedrockDataError> {
-    Ok(format_catalog()?.format_versions.clone())
+    format_version_slice().map(<[String]>::to_vec)
+}
+
+/// Borrow the installed versions for read-only schema and lint queries.
+pub fn format_version_slice() -> Result<&'static [String], crate::BedrockDataError> {
+    Ok(&format_catalog()?.format_versions)
 }
 
 #[cfg(test)]

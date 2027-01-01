@@ -1,4 +1,4 @@
-import { Icon } from '@salpland/ui'
+import { Icon } from '@salplabs/ui'
 import { For } from 'solid-js'
 import type { EffectFiring } from '../../../app/features/shared/effectFirings'
 

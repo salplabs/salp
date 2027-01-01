@@ -1,0 +1,4 @@
+# What cargo fuzz writes
+artifacts/
+corpus/
+coverage/

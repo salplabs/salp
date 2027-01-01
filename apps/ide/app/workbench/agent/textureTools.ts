@@ -1,4 +1,4 @@
-import { makeImageData } from '@salpland/asset-source/imageData'
+import { makeImageData } from '@salplabs/asset-source/imageData'
 import { parseJsonc } from './jsonc'
 import {
   regionLabel,
@@ -9,7 +9,7 @@ import {
 } from './textureToolkit'
 import { projectPath } from './projectPaths'
 import type { AgentWorkspace, ToolOutput } from './tools'
-import { escapeRegExp } from '@salpland/json-source'
+import { escapeRegExp } from '@salplabs/json-source'
 
 /** What the texture tools need from the IDE: the editor's image codec and a canvas to draw previews. */
 export type AgentTextureHost = {

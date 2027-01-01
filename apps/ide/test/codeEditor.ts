@@ -1,5 +1,5 @@
-import { EditorDocument, singleSelection, Text } from '@salpland/pegea'
-import { TestServer } from '@salpland/pegea-lsp/testServer'
+import { EditorDocument, singleSelection, Text } from '@salplabs/pegea'
+import { TestServer } from '@salplabs/pegea-lsp/testServer'
 import { vi } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
@@ -7,6 +7,20 @@ import type { CodeEditorInput, CodeEditorOptions } from '~/workbench/codeEditor/
 import { IdeLanguageClient, type LanguageClientOptions } from '~/workbench/lsp/ideLanguageClient'
 
 const cleanups: (() => void)[] = []
+
+/** Tells an editor when it is on the page, like a browser does. Only editors have a size in tests. */
+class PageObserver {
+  #timer: ReturnType<typeof setTimeout> | undefined
+  constructor(private readonly report: () => void) {}
+  observe(element: Element): void {
+    if (!element.classList.contains('salp-code')) return
+    this.#timer = setTimeout(() => (element.isConnected ? this.report() : this.observe(element)))
+  }
+  unobserve(): void {}
+  disconnect(): void {
+    clearTimeout(this.#timer)
+  }
+}
 
 /** Call it after each test. */
 export function closeEditors(): void {
@@ -21,6 +35,7 @@ export function openEditor(
   options: Partial<Omit<CodeEditorOptions, 'input'>> = {}
 ) {
   let current = input
+  vi.stubGlobal('ResizeObserver', PageObserver)
   const host = createCodeEditor({ ...options, input: () => current })
   const parent = document.body.appendChild(document.createElement('div'))
   host.mount(parent)
@@ -70,6 +85,7 @@ export async function connectProject(
     toProjectPath: (uri: string) =>
       uri.startsWith('file:///project/') ? uri.slice('file:///project/'.length) : null,
     documentOf: (path: string) => documents.get(path),
+    workspaceDocuments: () => documents,
     loadFile: vi.fn(async (path: string) =>
       path in files ? { path, content: files[path]! } : null
     ),
@@ -80,6 +96,7 @@ export async function connectProject(
     }),
     openLocation: vi.fn(),
     onDiagnostics: vi.fn(),
+    knownProblems: vi.fn((): readonly lsp.Diagnostic[] => []),
     onServerLog: vi.fn(),
     storeText: vi.fn(),
     renameFile: vi.fn(async () => true),

@@ -1,5 +1,5 @@
 {
-  "name": "@salpland/ui",
+  "name": "@salplabs/ui",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
+    "./key-set": "./src/key-set.ts",
     "./motion": "./src/motion.ts",
+    "./number-expression": "./src/controls/number-expression.ts",
     "./sidebar-types": "./src/sidebar-types.ts",
     "./editor-panels": "./src/editor-panels/index.ts",
     "./editor-panel-model": "./src/editor-panels/model.ts",
@@ -28,7 +30,7 @@
     "preview:gallery": "vp preview --config gallery/vite.config.mjs"
   },
   "dependencies": {
-    "@salpland/task-queue": "workspace:*",
+    "@salplabs/task-queue": "workspace:*",
     "@solidjs/signals": "2.0.4",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/solid": "0.1.0-beta.26",

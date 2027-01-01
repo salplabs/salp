@@ -1,9 +1,9 @@
-import { FRAME, FRAME_HEADER, type Graph, HEADER, ROW, SLOT_BITS } from '../graph'
-import { FONT_SIZE, TEXT_INSET } from '../scene'
-import { grown } from '@salpland/columns'
+import { FRAME, type Graph, leftPin, SLOT_BITS, type Texts } from '../graph'
+import { FONT_SIZE, MOST_DETAIL, MUTED, TEXT, TEXT_INSET } from '../scene'
+import { grown } from '@salplabs/columns'
 import { Ranges, type SlotSet } from '../slots'
 import { BOLD, type Glyphs } from '../text'
-import { GLYPH, MUTED, PARTS, SMALL, TEXT } from './shader'
+import { GLYPH, PARTS, SMALL } from './shader'
 
 /** Sending letters that did not change is cheaper than another upload up to this many. */
 const NEAR = 512
@@ -31,7 +31,10 @@ export class Letters {
   #staged = new Int32Array(GLYPH * 128)
   #written = 0
 
-  constructor(private readonly graph: Graph) {}
+  constructor(
+    private readonly graph: Graph,
+    private readonly texts: Texts
+  ) {}
 
   /** Notes which nodes have other texts than before. */
   change({ list, count }: Pick<SlotSet, 'list' | 'count'>): void {
@@ -60,33 +63,25 @@ export class Letters {
   }
 
   #layoutNode(node: number, glyphs: TextGlyphs): void {
-    const { graph } = this
+    const { graph, texts } = this
     const rows = graph.rowCount[node]!
     const firstRow = graph.firstRow[node]!
     this.#written = 0
     const width = graph.box[node * 4 + 2]!
     const isFrame = graph.hasFlag(node, FRAME)
-    const header = isFrame ? FRAME_HEADER : HEADER
     for (let index = 0; index < rows; index++) {
       const row = firstRow + index
-      const top = index ? header + (index - 0.5) * ROW : header / 2
+      const top = graph.pinY(leftPin(row)) - graph.box[node * 4 + 1]!
       const small = index ? SMALL : 0
-      const label = graph.strings.text(graph.label[row]!)
-      const detail = graph.strings.text(graph.detail[row]!)
+      const label = texts.label(row)
+      const room = width - TEXT_INSET * 2
       // Both get what they need, but the detail at most half of the row.
-      let used = 0
-      if (detail) {
-        const most = (width - TEXT_INSET * 2) * (label ? 0.55 : 1)
-        const count = glyphs.layout(detail, 0, most, this.#line)
-        used = glyphs.width
-        this.#write(node, count, width - TEXT_INSET - used, top, MUTED | small, glyphs.advances)
-        used += 8
-      }
-      const weight = index ? 0 : BOLD
-      const count = glyphs.layout(label, weight, width - TEXT_INSET * 2 - used, this.#line)
+      const most = room * (label ? MOST_DETAIL : 1)
+      const right = width - TEXT_INSET
+      const used = this.#write(node, glyphs, texts.detail(row), 0, most, top, MUTED | small, right)
       const paint = (index ? MUTED : TEXT) | small
-      const name = isFrame && !index ? Math.ceil(glyphs.width) << 16 : 0
-      this.#write(node, count, TEXT_INSET, top, paint, glyphs.advances, name)
+      const rest = room - (used && used + 8)
+      this.#write(node, glyphs, label, index ? 0 : BOLD, rest, top, paint, 0, isFrame && !index)
     }
     const needed = Math.max(8, this.#written)
     if (needed > this.#room[node]!) this.#move(node, needed)
@@ -121,35 +116,42 @@ export class Letters {
     if (last <= first) return
     const { changed } = this
     const at = changed.length - 2
-    const isNear = at >= 0 && first <= changed[at + 1]! + NEAR && last >= changed[at]! - NEAR
+    const isNear = first <= changed[at + 1]! + NEAR && last >= changed[at]! - NEAR
     if (isNear || at === (MOST_UPLOADS - 1) * 2) {
       changed[at] = Math.min(changed[at]!, first)
       changed[at + 1] = Math.max(changed[at + 1]!, last)
     } else changed.push(first, last)
   }
 
+  /** Lays out a text that begins at the left or ends at `right`, and returns how wide it is. */
   #write(
     node: number,
-    count: number,
-    left: number,
+    glyphs: TextGlyphs,
+    text: string,
+    weight: number,
+    most: number,
     middle: number,
     paint: number,
-    advances: ArrayLike<number>,
-    name = 0
-  ): void {
+    right = 0,
+    isName = false
+  ): number {
+    const line = this.#line
+    const count = glyphs.layout(text, weight, most, line)
+    const { width, advances } = glyphs
+    let left = right ? right - width : TEXT_INSET
     let at = this.#written * GLYPH
     this.#written += count
     if (this.#written * GLYPH > this.#staged.length)
       this.#staged = grown(this.#staged, this.#written * GLYPH)
     const data = this.#staged
-    const line = this.#line
     const top = Math.round((middle + FONT_SIZE * 0.36) * PARTS) << 16
     for (let index = 0; index < count; index++) {
       const glyph = line[index]!
       data[at++] = node | (paint << SLOT_BITS)
       data[at++] = Math.max(0, Math.round(left * PARTS)) | top
-      data[at++] = glyph | name
+      data[at++] = isName ? glyph | (Math.ceil(width) << 16) : glyph
       left += advances[glyph]!
     }
+    return width
   }
 }

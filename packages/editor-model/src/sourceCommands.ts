@@ -1,4 +1,5 @@
 import {
+  Jsonc,
   appendJsoncArrayItem,
   cloneJson,
   appendJsoncObjectProperty,
@@ -9,13 +10,9 @@ import {
   removeJsoncNode,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 import { parseGeometryDocument } from './geometryEditor'
-import {
-  isKeyframeMap,
-  parseAnimationDocument,
-  setBoneKeyframeChannelValue
-} from './animationEditor'
+import { isKeyframeMap, parseAnimationValue, setBoneKeyframeChannelValue } from './animationEditor'
 import type { Vec3 } from './geometryEditor'
 
 type ModelSourceCommand =
@@ -52,7 +49,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const own = (value: Record<string, unknown>, key: string) =>
   Object.hasOwn(value, key) ? value[key] : undefined
 const unsafe = (name: string) => ['__proto__', 'constructor', 'prototype'].includes(name)
-function property(source: string, parent: string, key: string, value: unknown): string {
+function property(source: Jsonc, parent: string, key: string, value: unknown): Jsonc {
   const pointer = `${parent}/${escapePointerSegment(key)}`
   const next = hasJsoncValue(source, pointer)
     ? replaceJsoncValue(source, pointer, value)
@@ -88,12 +85,12 @@ export function editModelSource(
     geometry.bones.length > 256
   )
     throw new Error('The selected geometry has an unsupported bone container or exceeds 256 bones.')
-  let next = source
+  let next = new Jsonc(source)
   const raw = cloneJson(parsed)
   const rawGeometry = (raw['minecraft:geometry'] as Record<string, unknown>[])[index]!
   const rawBones = (rawGeometry.bones ??= []) as Record<string, unknown>[]
   if (!rawBones.every(record)) throw new Error('The bone array contains malformed entries.')
-  const patched = (value: string | null) => {
+  const patched = (value: Jsonc | null) => {
     if (value === null) throw new Error('Cannot preserve the selected source. Nothing was written.')
     return value
   }
@@ -221,7 +218,7 @@ export function editModelSource(
     }
     next = property(next, pointer, command.field, command.value)
   }
-  return next
+  return next.source
 }
 
 /** Reuse canonical keyframe writes, retaining surrounding keys/comments and unrelated clip data. */
@@ -241,9 +238,9 @@ export async function editAnimationSource(
       (typeof raw.animation_length !== 'number' || !Number.isFinite(raw.animation_length)))
   )
     throw new Error('The clip has unsupported bones or animation_length.')
-  const document = await parseAnimationDocument('', async () => ({ animations: { clip: raw } }))
+  const document = parseAnimationValue({ animations: { clip: raw } })
   let clip = document.animations.clip!
-  let next = source
+  let next = new Jsonc(source)
   const base = `/animations/${escapePointerSegment(identifier)}`
   for (const command of commands) {
     const time = Math.round(command.time * 100) / 100
@@ -310,7 +307,10 @@ export async function editAnimationSource(
       const location = jsoncNodeLocation(next, channelPointer)
       if (!location) throw new Error('Cannot preserve the existing animation expression.')
       const { valueStart, end } = location
-      next = `${next.slice(0, valueStart)}{"0.0": ${next.slice(valueStart, end)}}${next.slice(end)}`
+      const { source } = next
+      next = new Jsonc(
+        `${source.slice(0, valueStart)}{"0.0": ${source.slice(valueStart, end)}}${source.slice(end)}`
+      )
       next = property(next, channelPointer, String(time), written)
     } else if (!map) next = property(next, parent, command.channel, updatedChannel)
     else {
@@ -323,5 +323,5 @@ export async function editAnimationSource(
       next = property(next, base, 'animation_length', updated.animation_length)
     clip = updated
   }
-  return next
+  return next.source
 }

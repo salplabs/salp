@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { StudioDelta, StudioSnapshot } from './texturePixels'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createTextureSetRenderer } from './textureSetRenderer'
-import { openMaterial } from '@salpland/pyrosome/material'
+import { openMaterial } from '@salplabs/pyrosome/material'
 
-vi.mock('@salpland/pyrosome/material', () => ({ openMaterial: vi.fn() }))
+// jsdom calls itself WebKit, where the last frame is drawn more than once.
+vi.hoisted(() => Object.defineProperty(navigator, 'userAgent', { value: 'jsdom' }))
+vi.mock('@salplabs/pyrosome/material', () => ({ openMaterial: vi.fn() }))
 const draw = vi.fn((_params: Float32Array) => {})
 const upload = vi.fn(),
   dispose = vi.fn(),
@@ -150,4 +153,84 @@ it('advances all strip layers by offset without copying pixels or resending repe
   renderer.render()
   expect(upload).toHaveBeenCalledTimes(4)
   renderer.dispose()
+})
+
+it('only patches a matching material frame, falling back after skipped edits or frame changes', async () => {
+  const { renderer } = await setup()
+  function show(pixels: ImageData) {
+    renderer.update({ frame: 1, color: { imageData: pixels } })
+    renderer.render()
+  }
+  function paint(previous: ImageData, y: number) {
+    const next = image(4, 12) as ImageData
+    return new StudioSnapshot(next, 3, previous.data, { x: 1, y, width: 2, height: 3 }).imageData
+  }
+  const start = image(4, 12) as ImageData
+  show(start)
+  const outside = paint(start, 0)
+  show(outside)
+  expect(upload).toHaveBeenCalledOnce()
+  const clipped = paint(outside, 3)
+  show(clipped)
+  expect(upload).toHaveBeenLastCalledWith(0, clipped, 1, { left: 1, top: 0, right: 3, bottom: 2 })
+  const skipped = paint(paint(clipped, 5), 6)
+  show(skipped)
+  expect(upload).toHaveBeenLastCalledWith(0, skipped, 1)
+  renderer.setFrame(0)
+  renderer.render()
+  expect(upload).toHaveBeenLastCalledWith(0, skipped, 0)
+  renderer.dispose()
+})
+
+it('borrows only the live history cursor and clips distant linked edits to the selected slot', async () => {
+  const { renderer } = await setup()
+  const cursor = image(4, 400) as ImageData
+  let active: StudioDelta
+  const owner = { pixelsFor: (delta: StudioDelta) => (delta === active ? cursor : undefined) }
+  const start = { imageData: image(4, 400) as ImageData }
+  const region = (y: number, color: number) => ({
+    rect: { x: 1, y, width: 1, height: 1 },
+    pixels: Uint32Array.of(color)
+  })
+  const first = new StudioDelta(start, [region(1, 11), region(397, 22)], 1)
+  const second = new StudioDelta(first, [region(397, 33)], 2)
+  try {
+    renderer.update({ frame: 99, color: { imageData: start.imageData } })
+    renderer.render()
+    active = first
+    first.bindCursor(owner)
+    cursor.data[(397 * 4 + 1) * 4] = 22
+    renderer.update({ frame: 99, color: { imageData: first } })
+    renderer.render()
+    const offset = (397 * 4 + 1) * 4
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(upload.mock.calls[1]![3]).toEqual({ left: 1, top: 1, right: 2, bottom: 2 })
+    expect(upload.mock.calls[1]![1].data[offset]).toBe(22)
+    expect(first.previous).toBe(start)
+    active = second
+    second.bindCursor(owner)
+    cursor.data[offset] = 33
+    renderer.update({ frame: 99, color: { imageData: second } })
+    renderer.render()
+    expect(upload.mock.calls[2]![1].data[offset]).toBe(33)
+    expect(second.previous).toBe(first)
+    const third = new StudioDelta(second, [region(398, 44)], 3)
+    const fourth = new StudioDelta(third, [region(399, 55)], 4)
+    active = fourth
+    fourth.bindCursor(owner)
+    cursor.data[offset + 16] = 44
+    cursor.data[offset + 32] = 55
+    renderer.update({ frame: 99, color: { imageData: fourth } })
+    renderer.render()
+    expect(upload.mock.calls.slice(3).map(call => call[3]?.top)).toEqual([3, 2])
+    expect(third.previous).toBe(second)
+    expect(first.previous).toBe(start)
+    renderer.update({ frame: 99, color: { imageData: first } })
+    renderer.render()
+    expect(upload.mock.calls.at(-1)![1].data[offset]).toBe(22)
+    expect(start.imageData.data[offset]).toBe(0)
+    expect(second.imageData.data[offset]).toBe(33)
+  } finally {
+    renderer.dispose()
+  }
 })

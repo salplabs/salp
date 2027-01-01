@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { SceneBinaryReader, expandQuadRecords, readVoxelGpuMesh } from './sceneBinary'
+import { SceneBinaryReader, readVoxelGpuMesh } from './sceneBinary'
+import { expandQuadRecords } from './voxelQuads'
 
 class FixtureReader extends SceneBinaryReader {
   constructor(bytes: Uint8Array) {
@@ -72,5 +73,13 @@ describe('voxel mesh transport', () => {
     // The first group's quad count follows its palette, direction, class, flag and color.
     data[4 + 11] = (data[4 + 11]! + 1) & 0xff
     expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('lengths')
+  })
+
+  it('rejects vertex groups', () => {
+    const data = new Uint8Array(68)
+    data[0] = 1 // one group
+    data[15] = 1 // one quad
+    data[28] = 4 // four vertices
+    expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('group')
   })
 })

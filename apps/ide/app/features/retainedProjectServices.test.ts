@@ -4,7 +4,7 @@ import { workspaceDefaults } from '../../test/editorWorkspace'
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { useSalpEditorWorkspace } from '~/workbench/editor/useSalpEditorWorkspace'
-import type { McStructurePreview, McStructureSession } from '@salpland/ide-runtime/protocol'
+import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
 import { createStructureTab } from '~/features/structure/structureContracts'
 import type {

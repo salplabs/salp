@@ -1,7 +1,8 @@
 /** Repository lint rules that built-in Oxlint rules cannot express. */
+import { posix } from 'node:path'
 import { definePlugin, defineRule } from 'vite-plus/lint/plugins'
 
-const DESKTOP = '@salpland/ide-runtime/desktop'
+const DESKTOP = '@salplabs/ide-runtime/desktop'
 
 const typeOnly = node =>
   node.importKind === 'type' ||
@@ -34,7 +35,7 @@ const noEagerDesktopImport = defineRule({
 // Solid splits a list into its names each time it applies the element's attributes.
 const noClassList = defineRule({
   meta: {
-    messages: { list: 'Join class names with `classes(...)` from @salpland/ui instead of a list.' }
+    messages: { list: 'Join class names with `classes(...)` from @salplabs/ui instead of a list.' }
   },
   create(context) {
     return {
@@ -97,12 +98,75 @@ const noRowSpread = defineRule({
   }
 })
 
+// `const busy = createSignal(false)` makes every reader write `busy[0]()`.
+const noSignalTuple = defineRule({
+  meta: {
+    messages: {
+      tuple:
+        'Name both parts where you make the signal: `const [busy, setBusy] = createSignal(false)`.'
+    }
+  },
+  create(context) {
+    if (!context.sourceCode.text.includes('createSignal')) return {}
+    const names = new Set()
+    return {
+      ImportSpecifier(node) {
+        if (node.imported.name === 'createSignal') names.add(node.local.name)
+      },
+      CallExpression(node) {
+        if (!names.has(node.callee.name)) return
+        let { parent } = node
+        while (/^TS|^Parenthesized/.test(parent.type)) parent = parent.parent
+        if ((parent.id ?? parent.left)?.type !== 'ArrayPattern')
+          context.report({ node, messageId: 'tuple' })
+      }
+    }
+  }
+})
+
+const APP = '/apps/ide/app/'
+const SOLID = '/apps/ide/solid/'
+
+// State and logic must work without the components that show them.
+const noSolidInApp = defineRule({
+  meta: {
+    messages: {
+      solid:
+        '`app/` holds state and logic and knows no components. Move this code to `solid/`, or pass in what it needs.'
+    }
+  },
+  create(context) {
+    const file = context.filename.replaceAll('\\', '/')
+    const start = file.lastIndexOf(APP)
+    if (start < 0) return {}
+    const app = file.slice(0, start + APP.length)
+    const solid = file.slice(0, start) + SOLID
+    const check = node => {
+      const path = node.source?.value
+      if (typeof path !== 'string') return
+      const target = /^[~@]\//.test(path)
+        ? posix.join(app, path.slice(2))
+        : posix.join(posix.dirname(file), path)
+      if (target.startsWith(solid)) context.report({ node, messageId: 'solid' })
+    }
+    return {
+      ImportDeclaration: check,
+      ExportNamedDeclaration: check,
+      ExportAllDeclaration: check,
+      ImportExpression: check,
+      TSImportType: check
+    }
+  }
+})
+
 export default definePlugin({
   meta: { name: 'salp' },
   rules: {
     'no-class-list': noClassList,
     'no-eager-desktop-import': noEagerDesktopImport,
     'no-row-spread': noRowSpread,
+    'no-signal-tuple': noSignalTuple,
+    'no-solid-in-app': noSolidInApp,
     'no-state-copy': noStateCopy
   }
 })

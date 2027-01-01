@@ -1,10 +1,10 @@
 /**
- * Draws the pictures that the READMEs show: the heroes of Salp, its GitHub Actions and Pegea,
- * the code editor, with a diagram for each. The docs share the one of the engine. Run
+ * Draws the pictures that the READMEs show: the heroes of Salp, its GitHub Actions, Catena,
+ * the graph canvas, and Pegea, the code editor, with diagrams. The docs share the one of the engine. Run
  * `pnpm -C apps/site art` after changing their text, or add names from `pictures` below to
  * draw only those (the heroes take minutes). Run it with `screenshots` after changing a
  * picture that a README shares with the site, as GitHub needs a copy with rounded corners.
- * Pegea's hero needs a browser based on Chromium, which `CHROME_PATH` picks. Its screenshot
+ * The heroes of Catena and Pegea need a browser based on Chromium, which `CHROME_PATH` picks. Pegea's screenshot
  * comes from the demo, which you build and serve first: take it with Edge in dark mode at 2x
  * (`?paint=gpu&sample=1gb` and a jump to line 9300000), and set `PEGEA_SHOTS` to the folder
  * with it as `big.png`.
@@ -23,6 +23,8 @@ import { at, box, fonts, INK, lilyPad, logo, NIGHT, ORANGE, site } from './art.m
 const readmeImages = fileURLToPath(new URL('../../../docs/images/readme/', import.meta.url))
 
 const actionsImages = fileURLToPath(new URL('../../../packages/actions/images/', import.meta.url))
+
+const catenaImages = fileURLToPath(new URL('../../../packages/catena/images/', import.meta.url))
 
 const pegeaImages = fileURLToPath(new URL('../../../packages/pegea/images/', import.meta.url))
 
@@ -71,7 +73,7 @@ async function traceBreath(period, frameCount) {
     optimizeDeps: { noDiscovery: true }
   })
   try {
-    const { ParticleRuntime } = await vite.ssrLoadModule('@salpland/particle-renderer')
+    const { ParticleRuntime } = await vite.ssrLoadModule('@salplabs/particle-renderer')
     const steps = 6
     const interval = period / frameCount
     const runtime = new ParticleRuntime({ seed: 7, fixedStep: interval / steps })
@@ -443,8 +445,8 @@ async function drawActions() {
   await writeLoop(frames, (period * 1000) / frames.length, `${actionsImages}hero.webp`)
 }
 
-/** Renders the scene of `pegea-hero` in a browser. Returns a PNG. */
-async function renderPegea() {
+/** Renders the scene of a folder in a browser. Returns a PNG. */
+async function renderScene(folder) {
   const browser = [
     process.env.CHROME_PATH,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -461,7 +463,7 @@ async function renderPegea() {
     appType: 'mpa',
     logLevel: 'error',
     server: { hmr: false, host: '127.0.0.1' },
-    optimizeDeps: { entries: ['scripts/pegea-hero/index.html'] },
+    optimizeDeps: { entries: [`scripts/${folder}/index.html`] },
     plugins: [
       {
         name: 'picture',
@@ -480,7 +482,7 @@ async function renderPegea() {
   let timeout
   try {
     await vite.listen()
-    const url = `http://127.0.0.1:${vite.httpServer.address().port}/scripts/pegea-hero/index.html`
+    const url = `http://127.0.0.1:${vite.httpServer.address().port}/scripts/${folder}/index.html`
     child = spawn(
       browser,
       ['--headless=new', '--enable-gpu', `--user-data-dir=${profile}`, '--no-first-run', url],
@@ -500,8 +502,8 @@ async function renderPegea() {
   }
 }
 
-/** A chain of glowing salps above a sea of code. A still, as a loop of so much text takes 17 MB. */
-async function drawPegea() {
+/** A chain of glowing salps above a sea. A still, as a loop of so much text takes 17 MB. */
+async function drawEngineHero(name, folder, images, ...title) {
   const text = await raster(
     await satori(
       box(
@@ -511,7 +513,7 @@ async function drawPegea() {
           44,
           { alignItems: 'center', fontSize: 40, fontWeight: 600, letterSpacing: '-0.03em' },
           await logo(56),
-          box({ marginLeft: 16 }, 'Pegea')
+          box({ marginLeft: 16 }, name)
         ),
         at(
           64,
@@ -523,23 +525,27 @@ async function drawPegea() {
             letterSpacing: '-0.052em',
             lineHeight: 0.98
           },
-          box({}, 'Where the'),
-          box({}, 'typing happens')
+          ...title.map(line => box({}, line))
         )
       ),
       { width, height, fonts }
     )
   )
-  const picture = await sharp(await renderPegea())
+  const picture = await sharp(await renderScene(folder))
     .resize(px(width), px(height))
     .png()
     .toBuffer()
-  await mkdir(pegeaImages, { recursive: true })
+  await mkdir(images, { recursive: true })
   await sharp(picture)
     .composite([{ input: text }, { input: await roundCorners(), blend: 'dest-in' }])
     .webp({ quality: 88, effort: 6 })
-    .toFile(`${pegeaImages}hero.webp`)
+    .toFile(`${images}hero.webp`)
 }
+
+const drawPegea = () =>
+  drawEngineHero('Pegea', 'pegea-hero', pegeaImages, 'Just a fancy', 'text box, really')
+const drawCatena = () =>
+  drawEngineHero('Catena', 'catena-hero', catenaImages, 'Some strings', 'attached')
 
 // The parts of the diagrams.
 const panel = (left, top, panelWidth, panelHeight, style, ...children) =>
@@ -1116,6 +1122,7 @@ const pictures = {
   actions: drawActions,
   'actions-flow': drawActionsFlow,
   screenshots: roundScreenshots,
+  catena: drawCatena,
   pegea: drawPegea,
   'pegea-flow': drawPegeaFlow,
   'pegea-screenshot': drawPegeaScreenshot

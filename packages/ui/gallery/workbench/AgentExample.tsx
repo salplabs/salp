@@ -24,7 +24,7 @@ import {
   TextTriggerMenu,
   ToolbarButton,
   ToolbarToggleButton
-} from '@salpland/ui'
+} from '@salplabs/ui'
 
 /** Public agent parts, including the same review-card and prompt surfaces used in the workbench. */
 export function AgentExample() {

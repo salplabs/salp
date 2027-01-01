@@ -1,10 +1,10 @@
-import { isTextFilePath, requestInstalledVanillaCatalog } from '@salpland/ide-runtime/browser'
+import { isTextFilePath, requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
-import type { VanillaVersion } from '@salpland/ide-runtime/protocol'
-import type { ReadonlyResourceHost } from '@salpland/ide-extension-api'
+} from '@salplabs/ide-runtime/vanilla-resource'
+import type { VanillaVersion } from '@salplabs/ide-runtime/protocol'
+import type { ReadonlyResourceHost } from '@salplabs/ide-extension-api'
 import { readVanillaFile } from '~/shared/vanillaSource'
 import { vanillaPacks, type VanillaPacks } from '~/shared/vanillaPacks'
 import { vanillaImportTarget } from '~/shared/vanillaImport'
@@ -78,7 +78,7 @@ export function useVanillaResources(
     options.documents.adoptExternalPath(resource, path)
     options.imported?.([path])
   }
-  const host: ReadonlyResourceHost = {
+  const host: Omit<ReadonlyResourceHost, 'packsStatus' | 'PacksNotice'> = {
     /** Only the release the settings select, as the service resolves it. */
     async listPacks() {
       const status = await (options.selectedRelease ?? vanillaPacks).ensure()

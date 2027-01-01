@@ -1,7 +1,7 @@
 import { createSignal, type Accessor } from '@solidjs/signals'
-import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salpland/particle-renderer/core'
-import type { ParticleEffectInstance, ParticlePath } from '@salpland/particle-renderer'
-import type { Line, Matrix4 } from '@salpland/scene'
+import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salplabs/particle-renderer/core'
+import type { ParticleEffectInstance, ParticlePath } from '@salplabs/particle-renderer'
+import type { Line, Matrix4 } from '@salplabs/scene'
 import type { ThreeModule } from './particlePreviewContracts'
 
 type Scene = InstanceType<ThreeModule['Scene']>
@@ -111,9 +111,10 @@ export function createParticlePicking(bindings: {
     line = new three.Line(
       new three.BufferGeometry().setAttribute('position', new three.BufferAttribute(coords, 3)),
       new three.LineBasicMaterial({
-        color: 0xffffff,
+        // Readable on the light and the dark theme.
+        color: 0x94a3b8,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.95,
         depthTest: false
       })
     )

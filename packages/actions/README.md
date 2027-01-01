@@ -12,7 +12,7 @@ Give a mob a gold tooth, open a pull request and let your whole team meet it in 
 [**Quick start**](#quick-start) ·
 [Guide](https://salp.app/guides/pull-request-previews) ·
 [Docs](https://salp.app/docs/cli/ci) ·
-[Salp](https://github.com/salpland/salp)
+[Salp](https://github.com/salplabs/salp)
 
 > [!WARNING]
 > Salp is in **alpha**. Expect bugs and breaking changes.
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: salpland/actions/build@main
+      - uses: salplabs/actions/build@main
 ```
 
 The second one writes the comment. It never runs code from the pull request.
@@ -127,7 +127,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: salpland/actions/preview@main
+      - uses: salplabs/actions/preview@main
 ```
 
 </details>
@@ -141,7 +141,7 @@ jobs:
 | [**`release`**](release/action.yml) | Attaches the files to a GitHub release |
 | [**`setup`**](setup/action.yml)     | Installs `salp` for your own workflows |
 
-Use one with `salpland/actions/build@main`.
+Use one with `salplabs/actions/build@main`.
 
 ### Then make it yours
 
@@ -151,10 +151,10 @@ Use one with `salpland/actions/build@main`.
 
 ## Contributing
 
-This repository is a copy that every stable Salp release updates. Found a bug or want to improve something? [Open an issue](https://github.com/salpland/salp/issues) or a pull request in [`salpland/salp`](https://github.com/salpland/salp), where the actions live in `packages/actions`.
+This repository is a copy that every stable Salp release updates. Found a bug or want to improve something? [Open an issue](https://github.com/salplabs/salp/issues) or a pull request in [`salplabs/salp`](https://github.com/salplabs/salp), where the actions live in `packages/actions`.
 
 ## License
 
-Salp is open source under the [GNU AGPL 3.0](https://github.com/salpland/salp/blob/main/LICENSE). **Anything you make with it is yours to sell.**
+Salp is open source under the [GNU AGPL 3.0](https://github.com/salplabs/salp/blob/main/LICENSE). **Anything you make with it is yours to sell.**
 
 <sub>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</sub>

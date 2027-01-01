@@ -374,7 +374,8 @@ mod result_tests {
     fn validate_shared_reflects_positive_negative_and_unchanged_semantic_answers() {
         let catalog = BedrockCatalog::bundled().unwrap();
         let instance = document(json!("demo:new"));
-        let target = "general/reference/identifiers.json#/definitions/entity_identifiers";
+        let target =
+            "bedrock/schema/general/reference/identifiers.json#/definitions/entity_identifiers";
         let check = |context| {
             let context = catalog.validation_context(Arc::new(context));
             let schema = catalog.resolve_schema(target, Some(&context)).unwrap();
@@ -391,6 +392,7 @@ mod result_tests {
         // Without an index nothing can be missing. Reading the project, even
         // an empty one, must invalidate that formerly unconstrained result.
         assert!(check(context(&[]).without_index()).is_empty());
+        assert!(check(context(&["demo:other"]).without_index()).is_empty());
         assert!(!check(context(&[])).is_empty());
         assert!(!check(context(&["demo:other"])).is_empty());
     }
@@ -443,7 +445,8 @@ mod result_tests {
     fn validate_cached_reuses_unchanged_answers_and_invalidates_on_changes() {
         let catalog = BedrockCatalog::bundled().unwrap();
         let instance = document(json!("demo:new"));
-        let target = "general/reference/identifiers.json#/definitions/entity_identifiers";
+        let target =
+            "bedrock/schema/general/reference/identifiers.json#/definitions/entity_identifiers";
         let slot = std::sync::Mutex::new(None);
         let check = |context| {
             let context = catalog.validation_context(Arc::new(context));

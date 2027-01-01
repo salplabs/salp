@@ -14,16 +14,16 @@ export interface ListRow {
   readonly detail: HTMLElement
 }
 
-/** A list with a selected row, which only has elements for the rows that are visible. */
+/** Only the visible items and the selection need elements. */
 export class VirtualList {
   readonly element = document.createElement('div')
   selected = 0
-  private count = 0
+  #count = 0
   /** How far it is scrolled. Asking the element would lay out the page. */
-  private top = 0
-  private readonly spacer = document.createElement('div')
-  private readonly rows: ListRow[] = []
-  private readonly id = `salp-list-${++lastId}`
+  #top = 0
+  readonly #spacer = document.createElement('div')
+  readonly #rows: ListRow[] = []
+  readonly #id = `salp-list-${++lastId}`
 
   constructor(
     private readonly render: RenderRow,
@@ -32,56 +32,56 @@ export class VirtualList {
   ) {
     const { element } = this
     element.className = 'salp-list'
-    element.id = this.id
+    element.id = this.#id
     element.setAttribute('role', 'listbox')
-    element.append(this.spacer)
+    element.append(this.#spacer)
     element.addEventListener(
       'scroll',
       () => {
         // Some browsers scroll beyond the ends for a moment, where there are no rows.
-        const end = Math.max(0, this.contentHeight - this.height)
+        const end = Math.max(0, this.#contentHeight - this.#height)
         const top = Math.max(0, Math.min(element.scrollTop, end))
-        if (this.top === top) return
-        this.top = top
-        this.draw()
+        if (this.#top === top) return
+        this.#top = top
+        this.#draw(true)
       },
       { passive: true }
     )
     element.addEventListener('click', event => {
-      const y = event.clientY - element.getBoundingClientRect().top + this.top
+      const y = event.clientY - element.getBoundingClientRect().top + this.#top
       const index = Math.floor((y - PADDING) / ROW_HEIGHT)
-      if (index >= 0 && index < this.count) this.onPick(index)
+      if (index >= 0 && index < this.#count) this.onPick(index)
     })
   }
 
   /** The id of the selected row, for `aria-activedescendant`. */
   get selectedId(): string {
-    return `${this.id}-${this.selected % this.rows.length}`
+    return this.#rows[0]!.element.id
   }
 
   /** Shows other items, from the first one on. */
   reset(count: number): void {
-    this.count = count
+    this.#count = count
     this.selected = 0
-    this.element.style.height = `${this.height}px`
-    this.spacer.style.height = `${this.contentHeight}px`
-    this.scrollTo(0)
-    this.draw()
+    this.element.style.height = `${this.#height}px`
+    this.#spacer.style.height = `${this.#contentHeight}px`
+    this.#scrollTo(0)
+    this.#draw()
   }
 
-  private get height(): number {
-    return Math.min(this.count, ROWS_SHOWN) * ROW_HEIGHT + 2 * PADDING
+  get #height(): number {
+    return Math.min(this.#count, ROWS_SHOWN) * ROW_HEIGHT + 2 * PADDING
   }
 
-  private get contentHeight(): number {
-    return this.count * ROW_HEIGHT + 2 * PADDING
+  get #contentHeight(): number {
+    return this.#count * ROW_HEIGHT + 2 * PADDING
   }
 
   /** Moves the selection. A single step goes around the ends. */
   move(step: number): void {
-    const { count } = this
+    const count = this.#count
     const next = this.selected + step
-    this.select(
+    this.#select(
       Math.abs(step) === 1 ? (next + count) % count : Math.max(0, Math.min(count - 1, next))
     )
   }
@@ -90,37 +90,46 @@ export class VirtualList {
     this.move(direction * (ROWS_SHOWN - 1))
   }
 
-  private select(index: number): void {
+  #select(index: number): void {
     this.selected = index
     const start = index * ROW_HEIGHT
-    const lowest = start + ROW_HEIGHT + 2 * PADDING - this.height
-    this.scrollTo(Math.max(lowest, Math.min(start, this.top)))
-    this.draw()
+    const lowest = start + ROW_HEIGHT + 2 * PADDING - this.#height
+    this.#scrollTo(Math.max(lowest, Math.min(start, this.#top)))
+    this.#draw()
     this.onSelect(index)
   }
 
-  private scrollTo(top: number): void {
-    if (top === this.top) return
-    this.top = top
+  #scrollTo(top: number): void {
+    if (top === this.#top) return
+    this.#top = top
     this.element.scrollTop = top
   }
 
-  private draw(): void {
-    const first = Math.max(0, Math.floor((this.top - PADDING) / ROW_HEIGHT))
+  #draw(scrolling = false): void {
+    const first = Math.max(0, Math.floor((this.#top - PADDING) / ROW_HEIGHT))
     // One more than fits, because the first and the last may both be cut off.
-    const last = Math.min(this.count, first + ROWS_SHOWN + 1)
-    while (this.rows.length < Math.min(this.count, ROWS_SHOWN + 1)) this.addRow()
-    for (const { element } of this.rows) element.hidden = true
-    for (let index = first; index < last; index++) {
-      const row = this.rows[index % this.rows.length]!
-      row.element.hidden = false
-      row.element.style.transform = `translateY(${index * ROW_HEIGHT + PADDING}px)`
-      row.element.setAttribute('aria-selected', String(index === this.selected))
-      this.render(row, index)
+    const last = Math.min(this.#count, first + ROWS_SHOWN + 1)
+    // Keep the active descendant in its own row, even when it scrolls out of sight.
+    let used = 0
+    if (this.#count) {
+      if (!scrolling) this.#drawRow(0, this.selected)
+      used++
     }
+    for (let index = first; index < last; index++)
+      if (index !== this.selected) this.#drawRow(used++, index)
+    for (; used < this.#rows.length; used++) this.#rows[used]!.element.hidden = true
   }
 
-  private addRow(): void {
+  #drawRow(slot: number, index: number): void {
+    if (slot === this.#rows.length) this.#addRow()
+    const row = this.#rows[slot]!
+    row.element.hidden = false
+    row.element.style.transform = `translateY(${index * ROW_HEIGHT + PADDING}px)`
+    if (!slot) row.element.id = `${this.#id}-${index}`
+    this.render(row, index)
+  }
+
+  #addRow(): void {
     const create = (name: string, parent: HTMLElement) => {
       const created = document.createElement('div')
       created.className = `salp-list-${name}`
@@ -128,9 +137,9 @@ export class VirtualList {
       return created
     }
     const element = create('row', this.element)
-    element.id = `${this.id}-${this.rows.length}`
+    element.setAttribute('aria-selected', String(!this.#rows.length))
     element.setAttribute('role', 'option')
-    this.rows.push({
+    this.#rows.push({
       element,
       icon: create('icon', element),
       label: create('label', element),

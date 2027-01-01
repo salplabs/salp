@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { isBedrockDataMessage } from './bedrockDataShare'
 import { openWebWorldSession } from './webAdapter'
-import { encodeFrame, MAX_WORLD_EDITS_PER_REQUEST } from '@salpland/protocol'
+import { encodeFrame, MAX_WORLD_EDITS_PER_REQUEST } from '@salplabs/protocol'
 
 class WorldWorker {
   static instance: WorldWorker

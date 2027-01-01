@@ -20,8 +20,8 @@ import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { SolidEditorWorkspace } from '../../editor/SolidEditorWorkspace'
 
 // Keep the worker transport deterministic; all document/session/action owners are real.
-vi.mock('@salpland/ide-runtime/browser/shell', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/ide-runtime/browser/shell')>()),
+vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/shell')>()),
   parseJsonc: async (source: string) => JSON.parse(source)
 }))
 vi.mock('~/utils/bedrockFileTypes', () => ({

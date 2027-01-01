@@ -1,8 +1,11 @@
+import { rememberEditorPanels } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
+import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { ModelStudioView } from './ModelEditor'
-import { flush, Loading, OBSERVE } from 'solid-js'
+import { createSignal, flush, Loading, OBSERVE } from 'solid-js'
+import { ViewShown } from '@salplabs/ui'
 import { createEffect as observeEffect } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -10,7 +13,7 @@ import {
   animationEvents,
   parseAnimationDocument,
   parseGeometryDocument
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { acquireLinkedFiles } from '../../../app/workbench/editor/linkedFiles'
 import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
 import {
@@ -20,10 +23,12 @@ import {
 } from '../../../app/workbench/resources/editorResources'
 import {
   acquireModelResource,
-  createModelResourceState
+  snapshotModelResourceState
 } from '../../../app/features/model/modelEditorResource'
 import type { ModelPaneModel, ModelPaneSnapshot } from './contracts'
 import { createPartActions, type PartsSelection } from './ModelParts'
+import { loadModelViewer } from '../../../app/features/model/loadModelViewer'
+import { opens } from '../studio/opens.fixture'
 import { useModelRuntime } from './useModelRuntime'
 import { ModelViewport } from './ModelViewport'
 import type { ViewerHandle } from '../../../app/features/model/runtime/useModelPreviewPanel'
@@ -33,10 +38,13 @@ const viewers: Array<{
   updateGeometry: ReturnType<typeof vi.fn>
   loadAnimations: ReturnType<typeof vi.fn>
   onRender: () => void
+  isShown: () => boolean
+  requestRendering: ReturnType<typeof vi.fn>
   states: Record<string, string>
+  viewport: unknown
 }> = []
 vi.mock('../../../app/features/model/loadModelViewer', () => ({
-  loadModelViewer: async () => ({
+  loadModelViewer: vi.fn(async () => ({
     ModelEditorViewport: class {
       loadedModel = Promise.resolve()
       dispose = vi.fn()
@@ -48,14 +56,16 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         this.clips = clips
       })
       onRender: () => void
+      isShown: () => boolean
       states: Record<string, string> = {}
       constructor(
         _canvas: unknown,
         _model: unknown,
         _texture: unknown,
-        options: { onRender: () => void }
+        options: { onRender: () => void; isShown: () => boolean }
       ) {
         this.onRender = options.onRender
+        this.isShown = options.isShown
         viewers.push(this)
       }
 
@@ -67,8 +77,17 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         }
       }
 
-      positionCamera() {}
-      requestRendering() {}
+      viewport: unknown = null
+      positionCamera() {
+        this.viewport = 'framed'
+      }
+      getViewport() {
+        return this.viewport
+      }
+      setViewport(viewport: unknown) {
+        this.viewport = viewport
+      }
+      requestRendering = vi.fn()
       setSize() {}
       setEditing() {}
       setTransformEndListener() {}
@@ -113,11 +132,11 @@ vi.mock('../../../app/features/model/loadModelViewer', () => ({
         }
       }
     }
-  })
+  }))
 }))
 vi.mock('../../../app/features/model/previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
-  resolveGroupedPreviewAssets: async () => null
+  resolveGroupedPreviewAssets: vi.fn(async () => null)
 }))
 vi.mock('../../../app/utils/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
@@ -223,6 +242,11 @@ async function fixture(
     entity?: string
     /** Opens this block, whose materials are these, instead of the geometry file. */
     block?: Record<string, unknown>
+    /** What the project answers differently. */
+    context?: Record<string, unknown>
+    isViewerBroken?: boolean
+    /** Whether the studio shows, or waits behind another tab. */
+    isShown?: () => boolean
   } = {}
 ) {
   const extraAnimationPath = 'RP/animations/extra.animation.json'
@@ -290,7 +314,7 @@ async function fixture(
   cleanups.push(owner.release)
   const resource = owner.resource
   await resource.load(
-    createModelResourceState({
+    snapshotModelResourceState({
       geometry: parseGeometryDocument(JSON.parse(geometrySource)),
       geometrySourceSnapshot: geometrySource,
       geometryPath,
@@ -385,7 +409,8 @@ async function fixture(
               files: { blocks: {}, terrain: {}, geometries: {} }
             })
           }
-        : {})
+        : {}),
+      ...options.context
     },
     animationPath,
     initialTool: null,
@@ -425,6 +450,11 @@ async function fixture(
       resource: () => resource,
       viewState: () => viewState,
       updateViewState: edit => edit(viewState),
+      panelMemory: rememberEditorPanels({
+        viewState,
+        updateViewState: edit => edit(viewState),
+        tab: { kind: 'model-edit', path: geometryPath }
+      }),
       emit() {},
       connect(value) {
         handle = value
@@ -455,7 +485,11 @@ async function fixture(
     )
   }
   const mount = () => {
-    const result = render(() => <Probe />)
+    const result = render(() => (
+      <ViewShown value={options.isShown ?? (() => true)}>
+        <Probe />
+      </ViewShown>
+    ))
     cleanups.push(result.unmount)
     return result
   }
@@ -464,7 +498,7 @@ async function fixture(
     flush()
     await settledTick()
     expect(runtime.api?.loading[0]()).toBe(false)
-    expect(preview.current.value).toBeTruthy()
+    if (!options.isViewerBroken) expect(preview.current.value).toBeTruthy()
   })
   return {
     runtime: () => runtime,
@@ -480,6 +514,29 @@ async function fixture(
     handle: () => handle
   }
 }
+it('names a missing geometry and opens the model once a vanilla release brings it', async () => {
+  const [revision, setRevision] = createSignal(0)
+  const missing = [{ kind: 'geometry', name: 'geometry.test' }]
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({ geometries: [], missing } as never)
+  cleanups.push(() => vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null))
+  const f = await fixture(true, { block: {}, context: { revision } })
+  const api = f.runtime().api!
+  await api.exposed.reload()
+  // The fixture's own geometry; a file that names a missing one has none.
+  api.document[1](null)
+  flush()
+  expect(await f.result.findByText('Missing geometry: geometry.test')).toBeTruthy()
+
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
+    geometries: [{ geometryId: 'geometry.test', geometryPath, texturePaths: [] }]
+  } as never)
+  setRevision(1)
+  await vi.waitFor(() => {
+    flush()
+    expect(api.missingAssets[0]()).toEqual([])
+    expect(api.missingGeometry[0]()).toBe(false)
+  })
+})
 it('owns one native viewer/controller and preserves canonical geometry gesture undo, redo, and save', async () => {
   const f = await fixture(),
     api = f.runtime().api!
@@ -510,6 +567,48 @@ it('owns one native viewer/controller and preserves canonical geometry gesture u
   expect(f.resource.dirty.value).toBe(false)
   expect(f.setups()).toBe(1)
   expect(viewers.length).toBe(1)
+})
+it('stands still and leaves the keyboard alone while it waits behind another tab', async () => {
+  const [isShown, show] = createSignal(true)
+  const f = await fixture(false, { isShown })
+  const api = f.runtime().api!
+  const viewer = viewers[0]!
+  const press = () => {
+    const event = new KeyboardEvent('keydown', { key: 'Backspace', cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  show(false)
+  flush()
+  expect(viewer.isShown()).toBe(false)
+  expect(press()).toBe(false)
+  expect(api.currentCube()).toBeTruthy()
+  viewer.requestRendering.mockClear()
+  show(true)
+  flush()
+  expect(viewer.requestRendering).toHaveBeenCalledTimes(1)
+  expect(press()).toBe(true)
+})
+it('reads no time from a hidden viewer, and goes on when it shows again', async () => {
+  const [isShown, show] = createSignal(true)
+  const f = await fixture(false, { isShown })
+  const api = f.runtime().api!
+  await openTimeline(api)
+  await api.exposed.capabilities.model.toggleAnimatePlayback()
+  await settledTick()
+  const read = vi.spyOn(
+    viewers[0] as unknown as { getAnimationState(): unknown },
+    'getAnimationState'
+  )
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+  show(false)
+  flush()
+  read.mockClear()
+  await new Promise(resolve => setTimeout(resolve, 250))
+  expect(read).not.toHaveBeenCalled()
+  show(true)
+  flush()
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
 })
 it('reads the running entity along with drawn frames, and never while the model stands still', async () => {
   const f = await fixture(),
@@ -926,7 +1025,7 @@ it.each([
     const parts = createPartActions({
       api,
       preview: f.runtime().preview,
-      selection: { setNotice: message => void notices.push(message) } as PartsSelection
+      selection: { tell: message => void notices.push(message) } as PartsSelection
     })
     const animationBefore = f.disk.get(animationPath)
     // Another file of the project already declares the open file's first choice.
@@ -977,7 +1076,7 @@ it('adds a clip named after the entity to another open file', async () => {
   const parts = createPartActions({
     api,
     preview: f.runtime().preview,
-    selection: { setNotice: vi.fn() } as unknown as PartsSelection
+    selection: { tell: vi.fn() } as unknown as PartsSelection
   })
   expect(parts.clipItems().map(item => item.label)).toEqual(['Clip in test.animation.json'])
   vi.spyOn(exposed, 'identifiersOf').mockResolvedValue(['animation.other.idle'])
@@ -1050,6 +1149,25 @@ it('closes and brings back the dock with the inspector while on a clip or contro
   expect(layout.state.open.dock).toBe(false)
 })
 
+it.each([false, true])('shows the keys of a clip again unless closed: %s', async isClosed => {
+  const f = await fixture(true)
+  const { modelPanelLayout, studioFocus } = f.runtime().api!
+  modelPanelLayout.setOpen('inspector', true)
+  studioFocus[1]('motion')
+  flush()
+  if (isClosed) modelPanelLayout.setCollapsed('inspector', true)
+  flush()
+  f.result.unmount()
+  f.mount()
+  await vi.waitFor(async () => {
+    flush()
+    await settledTick()
+    expect(f.runtime().api?.loading[0]()).toBe(false)
+  })
+  expect(f.runtime().api!.studioFocus[0]()).toBe('motion')
+  expect(f.runtime().api!.modelPanelLayout.state.open.dock).toBe(!isClosed)
+})
+
 it('discovers project tints when the model biome picker opens', async () => {
   const f = await fixture()
   f.disk.set(
@@ -1076,4 +1194,41 @@ it('discovers project tints when the model biome picker opens', async () => {
         .find(tint => tint.biomeId === 'demo')
     ).toMatchObject({ colorHex: '#123456' })
   })
+})
+
+it('looks from the same place when its tab opens in another pane', async () => {
+  const f = await fixture()
+  expect(viewers.at(-1)!.viewport).toBe('framed')
+  viewers.at(-1)!.viewport = 'orbited'
+  f.result.unmount()
+  const opened = viewers.length
+  f.mount()
+  await vi.waitFor(async () => {
+    flush()
+    await settledTick()
+    expect(viewers.length).toBeGreaterThan(opened)
+    expect(viewers.at(-1)!.viewport).toBe('orbited')
+  })
+})
+
+const gone = () => Promise.reject(new Error('gone'))
+it.each([
+  ['an entity that cannot be read', { readText: gone, readBytes: gone }],
+  ['an index that cannot answer', { requestFeatureVisual: gone, requestModelAssets: gone }],
+  [
+    'a project that is still indexed',
+    { indexReady: () => false, requestFeatureVisual: () => new Promise(() => {}) }
+  ]
+])('opens with %s', async (_what, context) => {
+  const f = await fixture(true, { entity: 'demo:test', context })
+  await opens(() => f.result.queryByRole('status', { name: 'Loading Model Studio' }))
+})
+
+it('opens when the viewport cannot start', async () => {
+  const load = vi.mocked(loadModelViewer)
+  const working = load.getMockImplementation()!
+  cleanups.push(() => load.mockImplementation(working))
+  load.mockRejectedValue(new Error('no graphics card'))
+  const f = await fixture(true, { entity: 'demo:test', isViewerBroken: true })
+  await opens(() => f.result.queryByRole('status', { name: 'Loading Model Studio' }))
 })

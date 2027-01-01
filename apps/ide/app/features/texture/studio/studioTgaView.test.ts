@@ -1,6 +1,6 @@
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it } from 'vitest'
-import { packRgba } from '@salpland/editor-texture/sprite'
+import { packRgba } from '@salplabs/editor-texture/sprite'
 import { createStudioTgaView, storedTgaView } from './studioTgaView'
 
 function setup(initial: string) {

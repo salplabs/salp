@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import { dataEnvironment } from './data'
 import { execFile } from 'node:child_process'
 import { cliError, findings, profiles } from './workflow'
 
@@ -76,7 +77,10 @@ export class ProjectActions {
       this.folder,
       args.join(' '),
       'Salp',
-      new vscode.ProcessExecution(this.cli, args, { cwd: this.folder.uri.fsPath })
+      new vscode.ProcessExecution(this.cli, args, {
+        cwd: this.folder.uri.fsPath,
+        env: dataEnvironment()
+      })
     )
     task.isBackground = action === 'dev'
     task.group = vscode.TaskGroup.Build
@@ -127,7 +131,12 @@ export class ProjectActions {
             execFile(
               this.cli,
               ['check', '--json'],
-              { cwd: this.folder.uri.fsPath, signal: run.signal, maxBuffer: 64 * 1024 * 1024 },
+              {
+                cwd: this.folder.uri.fsPath,
+                env: { ...process.env, ...dataEnvironment() },
+                signal: run.signal,
+                maxBuffer: 64 * 1024 * 1024
+              },
               (error, stdout, stderr) => {
                 // Findings that fail the check still produce a complete JSON report.
                 if (error && !(error.code === 1 && stdout.trim()))

@@ -1,5 +1,5 @@
 import { createEffect, createSignal } from 'solid-js'
-import { classes, MediaThumb } from '@salpland/ui'
+import { classes, MediaThumb } from '@salplabs/ui'
 import type { FeatureBase } from '~/shared/featurePlanning'
 import type { FeatureThumbnailImage } from './featureStudioContracts'
 

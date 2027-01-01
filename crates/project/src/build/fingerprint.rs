@@ -1,73 +1,65 @@
 //! Inventory hashing helpers for the build pipeline.
 
 use salp_cache::ProjectFileState;
+use salp_fs::{FsMetadata, SharedSource};
 
-pub(crate) fn metadata_unchanged(
-    state: &ProjectFileState,
-    len: u64,
-    modified_ns: Option<u128>,
-) -> bool {
-    state.length == len && state.modified_ns.is_some() && state.modified_ns == modified_ns
+pub(crate) fn metadata_unchanged(state: &ProjectFileState, found: &FsMetadata) -> bool {
+    state.length == found.len && state.version.is_some() && state.version == found.version()
 }
 
-pub(crate) fn inventory_fingerprint(
-    bytes: &[u8],
-    modified_ns: Option<u128>,
-    previous: Option<&ProjectFileState>,
-) -> String {
-    if let Some(old) = previous {
-        if old.length == bytes.len() as u64
-            && old.modified_ns.is_some()
-            && old.modified_ns == modified_ns
-        {
-            return old.fingerprint.clone();
-        }
-    }
-    salp_cache::hash(bytes)
-}
-
-pub(crate) fn source_state_from_bytes(
-    bytes: &[u8],
-    modified_ns: Option<u128>,
-    previous: Option<&ProjectFileState>,
+/// Capture a changed source without requiring a contiguous representation.
+/// `file` is what it was read from, if not an editor.
+pub(crate) fn source_state_from_source(
+    source: &SharedSource,
+    file: Option<&FsMetadata>,
 ) -> ProjectFileState {
-    ProjectFileState {
-        length: bytes.len() as u64,
-        fingerprint: inventory_fingerprint(bytes, modified_ns, previous),
-        modified_ns,
+    match source {
+        SharedSource::Text(text) => state(text.len() as u64, salp_cache::hash_revision(text), file),
+        SharedSource::Binary(bytes) => source_state_from_bytes(bytes, file),
     }
+}
+
+pub(crate) fn source_state_from_bytes(bytes: &[u8], file: Option<&FsMetadata>) -> ProjectFileState {
+    state(bytes.len() as u64, salp_cache::hash(bytes), file)
+}
+
+fn state(length: u64, fingerprint: String, file: Option<&FsMetadata>) -> ProjectFileState {
+    let mut state = ProjectFileState {
+        length,
+        fingerprint,
+        ..Default::default()
+    };
+    state.set_times(file);
+    state
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use salp_fs::FileVersion;
 
     #[test]
-    fn inventory_fingerprint_reuses_hash_when_metadata_matches() {
-        let previous = ProjectFileState {
-            length: 4,
-            fingerprint: "abc".into(),
-            modified_ns: Some(42),
+    fn metadata_unchanged_requires_a_matching_time() {
+        let found = |modified_ns, version| FsMetadata {
+            len: 4,
+            modified_ns,
+            version,
+            ..Default::default()
         };
-        assert_eq!(
-            inventory_fingerprint(b"test", Some(42), Some(&previous)),
-            "abc"
-        );
-        assert_ne!(
-            inventory_fingerprint(b"test!", Some(42), Some(&previous)),
-            "abc"
-        );
-    }
-
-    #[test]
-    fn metadata_unchanged_requires_matching_mtime() {
-        let state = ProjectFileState {
-            length: 4,
-            fingerprint: "abc".into(),
-            modified_ns: Some(99),
-        };
-        assert!(metadata_unchanged(&state, 4, Some(99)));
-        assert!(!metadata_unchanged(&state, 4, Some(100)));
-        assert!(!metadata_unchanged(&state, 4, None));
+        let state = |file| source_state_from_bytes(b"test", Some(&file));
+        let old = state(found(Some(99), None));
+        assert!(metadata_unchanged(&old, &found(Some(99), None)));
+        assert!(!metadata_unchanged(&old, &found(Some(100), None)));
+        assert!(!metadata_unchanged(&old, &found(None, None)));
+        assert!(!metadata_unchanged(
+            &state(found(None, None)),
+            &found(None, None)
+        ));
+        // Other files with the same modification time.
+        let version = |time, number| found(Some(99), Some(FileVersion::new(time, number)));
+        let old = state(version(100, 1));
+        assert!(metadata_unchanged(&old, &version(100, 1)));
+        assert!(!metadata_unchanged(&old, &version(101, 1)));
+        assert!(!metadata_unchanged(&old, &version(100, 2)));
     }
 }

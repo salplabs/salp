@@ -1,4 +1,4 @@
-import { mapConcurrent } from '@salpland/task-queue'
+import { mapConcurrent } from '@salplabs/task-queue'
 import {
   captureOwnedOperation,
   OperationRetiredError,
@@ -84,10 +84,15 @@ export class WorkspaceController {
   private storageGeneration = 0
   private generation = 0
   private activation = new AbortController()
-  private historyScope = {}
-  private readonly historyDocuments = new Set<WorkspaceDocument>()
+  /** The registry owns the documents, including any peers still needed for undo. */
+  private historyScope = new WeakSet<object>()
+  private readonly historyDocuments = () =>
+    this.ports
+      .resources()
+      .filter((resource): resource is WorkspaceDocument => this.historyScope.has(resource))
+
   private get history() {
-    return resourceHistory(() => [...this.historyDocuments], this.historyScope)
+    return resourceHistory(this.historyDocuments, this.historyScope)
   }
   private closed = false
   private projectOwner: WorkspaceProjectIdentity | null = null
@@ -155,8 +160,7 @@ export class WorkspaceController {
     this.sourceOwner = new WorkspaceSources()
     this.writes.clear()
     this.storageEffects.clear()
-    this.historyDocuments.clear()
-    this.historyScope = {}
+    this.historyScope = new WeakSet<object>()
     this.ports.historyChanged?.()
   }
 
@@ -400,7 +404,7 @@ export class WorkspaceController {
     })
     if (edits.length === 0) return 0
     this.stage(edits)
-    for (const edit of edits) this.historyDocuments.add(edit.document)
+    for (const edit of edits) this.historyScope.add(edit.document)
     this.ports.historyChanged?.()
     await this.publish(edits, onProgress)
     return edits.length
@@ -628,7 +632,7 @@ export class WorkspaceController {
   private async move(direction: 'undo' | 'redo'): Promise<void> {
     const generation = this.generation
     this.assertCurrent(generation)
-    await Promise.all([...this.historyDocuments].map(document => document.flush()))
+    await Promise.all(this.historyDocuments().map(document => document.flush()))
     this.assertCurrent(generation)
     const transaction = this.history.peek(direction)
     if (!transaction) return

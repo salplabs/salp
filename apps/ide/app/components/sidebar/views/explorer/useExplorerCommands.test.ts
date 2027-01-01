@@ -5,7 +5,7 @@ import { createSignal, createRoot, flush } from '@solidjs/signals'
 
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
 import { createEmptyDocuments } from '../../../../../test/emptyDocuments'
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { createExplorerClipboardStore } from '~/utils/explorerClipboard'
 import type { FileTreeEntry } from '~/utils/fileTree'
@@ -14,8 +14,8 @@ import type { useExplorerTree } from './useExplorerTree'
 import { useExplorerCommands } from './useExplorerCommands'
 
 const trashMocks = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), purge: vi.fn() }))
-vi.mock('@salpland/ide-runtime/browser/shell', async original => ({
-  ...(await original<typeof import('@salpland/ide-runtime/browser/shell')>()),
+vi.mock('@salplabs/ide-runtime/browser/trash', async original => ({
+  ...(await original<typeof import('@salplabs/ide-runtime/browser/trash')>()),
   listProjectTrash: trashMocks.list,
   restoreProjectTrash: trashMocks.restore,
   purgeProjectTrash: trashMocks.purge
@@ -309,7 +309,7 @@ it('ignores a connected-file lookup after the delete selection is replaced', asy
   f.host.listProjectFiles = vi.fn(() => ['RP/texture.png'])
 
   const old = f.commands.requestDelete([file('BP/seed.json')])
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   await f.commands.requestDelete([file('BP/other.json')])
   lookup.resolve(['RP/texture.png'])
   await old
@@ -336,7 +336,7 @@ it('revokes the captured dirty-delete callback immediately on Close, before sign
   })
   f.commands.requestDelete([file('a.json')])
   const pending = f.commands.confirmDelete()
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   f.commands.requestDelete([file('b.json')])
   decision.resolve()
   await pending
@@ -357,7 +357,7 @@ it('stops remaining targets when Close revokes an already admitted bulk deletion
   f.commands.requestDelete([file('a.json'), file('b.json')])
   const pending = f.commands.confirmDelete()
   expect(f.applied.mock.calls[0]![0].isCurrent?.()).toBe(true)
-  f.commands.setDeleteOpen(false)
+  f.commands.closeDelete()
   expect(f.applied.mock.calls[0]![0].isCurrent?.()).toBe(false)
   first.resolve(undefined)
   await pending
@@ -402,7 +402,7 @@ it('admits only one Trash writer before reactive pending state settles', async (
   const pending = f.commands.restoreTrash('old-item')
   await f.commands.restoreTrash('old-item')
   await f.commands.purgeTrash('old-item')
-  expect(trashMocks.restore).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(trashMocks.restore).toHaveBeenCalledOnce())
   expect(trashMocks.purge).not.toHaveBeenCalled()
   disk.resolve('a.json')
   await pending
@@ -494,7 +494,7 @@ it('refuses publication when a destination editor opens during physical restorat
   expect(f.notify).not.toHaveBeenCalled()
   expect(f.reveal).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('preserves open destination drafts before admitting a restore', async () => {
@@ -505,7 +505,7 @@ it('preserves open destination drafts before admitting a restore', async () => {
   await f.commands.restoreTrash('old-item', 'nested')
   expect(trashMocks.restore).not.toHaveBeenCalled()
   await whenSettled()
-  expect(f.commands.trashError[0]()).toContain('drafts will be preserved')
+  expect(f.commands.trashError()).toContain('drafts will be preserved')
 })
 
 it('respects the existing dirty guard before retaining selected saved files', async () => {
@@ -653,6 +653,31 @@ it('renames to the name typed when it repeats the extension the field kept', asy
     kind: 'rename',
     path: 'RP/textures/old.png',
     to: 'RP/textures/new.png'
+  })
+})
+
+it('does not rename onto a file in another folder, but changes the case of a name', async () => {
+  const f = fixture()
+  f.fs.exists.mockResolvedValue(true)
+  const rename = async (name: string) => {
+    f.commands.startRename(file('a.json'))
+    f.commands.inputValue[1](name)
+    await whenSettled()
+    await f.commands.commitRename()
+  }
+  await rename('archive/a.json')
+  expect(f.applied).not.toHaveBeenCalled()
+  expect(f.add).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: 'Rename failed',
+      description: '“archive/a.json” already exists.'
+    })
+  )
+  await rename('A.json')
+  expect(f.applied).toHaveBeenCalledExactlyOnceWith({
+    kind: 'rename',
+    path: 'a.json',
+    to: 'A.json'
   })
 })
 

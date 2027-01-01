@@ -11,15 +11,15 @@ import {
   ReorderList,
   Select,
   ToolbarButton
-} from '@salpland/ui'
-import { bonePatternMatcher } from '@salpland/model-viewer/core'
+} from '@salplabs/ui'
+import { bonePatternMatcher } from '@salplabs/model-viewer/core'
 import {
   canMoveBoneRules,
   renderControllerEdits,
   type BoneRule,
   type BoneRuleEdits,
   type RenderControllerRuleKey
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { ModelExpressionField } from './ModelExpressionField'
 import { IdentifierField } from './ModelIdentifierField'
 import { NameField } from './ModelLookCard'

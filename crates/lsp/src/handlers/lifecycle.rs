@@ -17,14 +17,10 @@ impl Dispatcher {
         if let Some(path) = self.analysis.project_relative_path(&uri) {
             self.workspace_diagnostics.document_opened(&path);
         }
-        // Opening a tab (including restored tabs at startup) is not active typing:
-        // cancel in-flight background jobs so open_document does not block waiting for
-        // database handles, but do not arm the 400ms closed-file idle gate or debounce
-        // its first diagnostics pass.
+        // Opening a tab (including restored tabs at startup) is not typing: it
+        // keeps no closed file waiting, and its own first check starts at once.
         self.forget_completions(&uri);
-        self.diagnostics.cancel_in_flight(&uri);
         let mut responses = self.semantic_tokens.cancel_document(&uri);
-        self.workspace_diagnostics.yield_to_edit();
         self.analysis.open_document(
             uri.clone(),
             item.language_id,
@@ -76,7 +72,7 @@ impl Dispatcher {
         };
         let (language_id, version) = (document.language_id.clone(), document.version);
         let responses = match params.text {
-            Some(text) if text != document.text.as_ref() => {
+            Some(text) if !document.text.equals(&text) => {
                 self.update_document(uri.clone(), language_id, version, text)
             }
             _ if self.defer_diagnostics => {
@@ -93,13 +89,9 @@ impl Dispatcher {
         responses
     }
 
-    /// Stop what works on the text before the edit. The edit would wait for
-    /// the database handles of running jobs. Answers their requests.
+    /// Answer the token requests for the text before the edit.
     fn before_edit(&mut self, uri: &str) -> Vec<Value> {
-        self.forget_completions(uri);
         self.last_edit = Some(web_time::Instant::now());
-        self.diagnostics.cancel_in_flight(uri);
-        self.workspace_diagnostics.yield_to_edit();
         self.semantic_tokens.cancel_document(uri)
     }
     fn update_document(
@@ -109,6 +101,8 @@ impl Dispatcher {
         version: i32,
         text: String,
     ) -> Vec<Value> {
+        // The text changes, but not its version.
+        self.forget_completions(&uri);
         let mut responses = self.before_edit(&uri);
         self.analysis.open_document(
             uri.clone(),
@@ -150,8 +144,7 @@ impl Dispatcher {
         if !self.analysis.is_open(&uri) {
             return Vec::new();
         }
-        // Closing commits the disk version back into Salsa. Cancel queued
-        // jobs before that write waits for their database handles.
+        // Cancel work for the overlay before publishing the disk version.
         self.diagnostics.cancel_document(&uri);
         let mut responses = self.semantic_tokens.cancel_document(&uri);
         // The file an editor shares can have another spelling than its URI.

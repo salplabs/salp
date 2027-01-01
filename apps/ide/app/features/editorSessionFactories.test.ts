@@ -3,11 +3,12 @@ import { createModelEditTab, createModelPreviewTab } from '~/features/model/mode
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { createFlowTab } from './flow/flowContracts'
 import { describe, expect, it, vi } from 'vitest'
-import { HostFailure } from '@salpland/ide-runtime/protocol'
+import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import {
   createAudioSession,
   createDiffSession,
-  createFileSession
+  createFileSession,
+  createSessionTools
 } from '~/workbench/editor/editorSessionFactories'
 import { createServerPreviewSession } from '~/features/serverPreview/serverPreviewSession'
 import { createTextureSession } from '~/features/texture/textureSession'
@@ -137,9 +138,7 @@ describe('editor session factories', () => {
     const modelResource = model.resources[0]?.resource as ModelResource
     modelResource.bindSources({
       geometryPath: 'BP/shared.json',
-      animationPath: null,
-      parseGeometry: async () => null,
-      parseAnimation: async () => null
+      animationPath: null
     })
     expect(modelResource.sourceDocument('BP/shared.json')).toBe(resource)
 
@@ -167,9 +166,7 @@ describe('editor session factories', () => {
 
     model.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
     await model.load(
       {
@@ -270,9 +267,7 @@ describe('editor session factories', () => {
     const modelResource = model.resources?.[0]?.resource as ModelResource
     modelResource.bindSources({
       geometryPath: 'BP/demo.json',
-      animationPath: null,
-      parseGeometry: async () => null,
-      parseAnimation: async () => null
+      animationPath: null
     })
     expect(modelResource.sourceDocument('BP/demo.json')).toBe(file.resources?.[0]?.resource)
     expect(modelPreviewOne.resources?.[0]?.resource).toBe(modelPreviewTwo.resources?.[0]?.resource)
@@ -409,7 +404,7 @@ describe('editor session factories', () => {
         readExternalText: async path => {
           if (path === 'salp/flow-layouts.json') {
             if (rejectLayout) throw failure
-            return '{"version":1,"layouts":{}}\n'
+            return '{"version":3,"layouts":{}}\n'
           }
           return '{"minecraft:entity":{"components":{}}}'
         }
@@ -419,8 +414,7 @@ describe('editor session factories', () => {
       .resource as import('~/features/flow/flowEditorResource').FlowResource
     const layout = flow.sourceDocuments.value.layout!
     await layout.flush()
-    const edit =
-      '{"version":1,"layouts":{"demo":{"viewport":{"x":12,"y":34,"scale":1},"nodes":{},"groups":{}}}}'
+    const edit = '{"version":3,"layouts":{"demo":{"cards":{"/events/alert":[12,34]}}}}'
     await layout.commit(edit)
     rejectLayout = true
 
@@ -530,6 +524,20 @@ describe('editor session factories', () => {
 
     expect(writes).toContain('RP/animations/cow.animation.json')
     animationDocument.release()
+    resources.clear()
+  })
+
+  it('lets a JSON file that may be empty be emptied again', async () => {
+    const resources = new EditorResourceRegistry()
+    const { sourceResource } = createSessionTools({
+      resources,
+      services: { readExternalText: async () => '' }
+    })
+    const { resource } = sourceResource('curves.json', 'json', { allowEmpty: true })
+    await resource.flush()
+    expect(await resource.commit('{}')).toBe(true)
+    expect(await resource.commit('')).toBe(true)
+    expect(resource.snapshot()).toMatchObject({ source: '', error: null, parsed: null })
     resources.clear()
   })
 })

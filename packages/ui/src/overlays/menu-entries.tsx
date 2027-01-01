@@ -1,19 +1,9 @@
-import { createMemo, createUniqueId, For, Show, untrack } from 'solid-js'
+import { createMemo, createUniqueId, For, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import {
-  MenuCheckboxItem,
-  MenuGroup as UiMenuGroup,
-  MenuGroupLabel,
-  MenuItem as UiMenuItem,
-  MenuItemIndicator,
-  MenuSeparator,
-  MenuSub,
-  MenuSubContent,
-  MenuSubTrigger
-} from '@ui-sdk/solid/menu'
 import { overlayStyles as o } from '../overlays.styles'
-import { Badge, Icon, Kbd, Spinner, type Size } from '../primitives'
-import type { MenuDensity, MenuItem } from './menu-types'
+import { Badge, Icon, Kbd, Spinner } from '../primitives'
+import { MenuContext, MenuPopup } from './menu-popup'
+import type { MenuItem } from './menu-types'
 
 const hasBadge = (item: MenuItem) => item.badge !== undefined && item.badge !== ''
 
@@ -83,137 +73,137 @@ export function MenuItemContent(props: {
   )
 }
 
-function MenuEntry(props: {
-  item: MenuItem
-  size?: Size
-  density?: MenuDensity
-  onSelect?: (id: string) => void
-  path: readonly string[]
-  dispatch?: (path: readonly string[], item: MenuItem, run: () => void) => void
-}) {
-  const descriptionId = `salp-menu-description-${createUniqueId()}`
-  const disabled = () => props.item.disabled || props.item.loading
-  const select = () => {
-    if (disabled()) return
-    const run = () =>
-      untrack(() => {
-        if (!disabled()) {
+/** What an item of any kind does when it is chosen. */
+export function useMenuItem(props: { item: MenuItem; path: readonly string[] }) {
+  const menu = useContext(MenuContext)!
+  const disabled = () => !!(props.item.disabled || props.item.loading)
+  const checkable = () => props.item.checked !== undefined
+  const choose = () =>
+    untrack(() => {
+      const { item } = props
+      if (disabled()) return
+      if (checkable()) item.onCheckedChange?.(!item.checked)
+      const run = () =>
+        untrack(() => {
+          if (disabled()) return
           props.item.onSelect?.()
-          props.onSelect?.(props.item.id)
-        }
-      })
-    if (props.dispatch) props.dispatch(props.path, props.item, run)
-    else run()
+          menu.onSelect?.(props.item.id)
+        })
+      // Read before the command, which can replace the item or close the menu.
+      const closes = item.closeOnSelect ?? !checkable()
+      if (menu.dispatch) menu.dispatch(props.path, item, run)
+      else run()
+      if (closes) menu.close()
+    })
+  return {
+    disabled,
+    choose,
+    /** Highlights the item under the pointer. Focus is the highlight. */
+    point: (event: PointerEvent & { currentTarget: HTMLElement }) => {
+      if (event.pointerType !== 'touch' && document.activeElement !== event.currentTarget)
+        menu.point(event.currentTarget)
+    }
   }
+}
+
+function MenuEntry(props: { item: MenuItem; path: readonly string[] }) {
+  const menu = useContext(MenuContext)!
+  const descriptionId = `salp-menu-description-${createUniqueId()}`
+  const { disabled, choose, point } = useMenuItem(props)
   // A disabled submenu keeps its indicator even while it has nothing to open.
   const hasChildren = () =>
     !!props.item.children &&
     (props.item.children.some(group => group.length) || !!props.item.disabled)
-  const shared = {
-    class: o.menuItem,
-    get 'data-density'() {
-      return props.density ?? 'default'
-    },
-    get label() {
-      return props.item.label
-    },
-    get 'aria-label'() {
-      return props.item.label
-    },
-    get 'aria-describedby'() {
-      return menuItemDescribedBy(props.item, descriptionId)
-    },
-    get 'data-tone'() {
-      return props.item.tone
-    },
-    get 'data-danger'() {
-      return props.item.danger ? '' : undefined
-    },
-    get 'data-loading'() {
-      return props.item.loading ? '' : undefined
-    },
-    get 'aria-busy'() {
-      return props.item.loading ? ('true' as const) : undefined
-    }
+  const checkable = () => !hasChildren() && props.item.checked !== undefined
+  let trigger: HTMLElement
+  const submenu = () => {
+    const open = menu.submenu()
+    return open?.trigger === trigger ? open : undefined
   }
+  trigger = (
+    <div
+      role={checkable() ? 'menuitemcheckbox' : 'menuitem'}
+      tabindex="-1"
+      class={o.menuItem}
+      data-density={menu.density ?? 'default'}
+      data-tone={props.item.tone}
+      data-danger={props.item.danger ? '' : undefined}
+      data-loading={props.item.loading ? '' : undefined}
+      data-disabled={disabled() ? '' : undefined}
+      aria-label={props.item.label}
+      aria-describedby={menuItemDescribedBy(props.item, descriptionId)}
+      aria-busy={props.item.loading ? 'true' : undefined}
+      aria-disabled={disabled() ? 'true' : undefined}
+      aria-checked={checkable() ? (props.item.checked ? 'true' : 'false') : undefined}
+      aria-haspopup={hasChildren() ? 'menu' : undefined}
+      aria-expanded={hasChildren() ? (submenu() ? 'true' : 'false') : undefined}
+      onPointerMove={point}
+      onClick={event => {
+        event.stopPropagation()
+        if (!hasChildren()) choose()
+        // Enter and Space click without a position, and then go on by keyboard.
+        else if (!disabled()) menu.openSubmenu(trigger, event.detail ? 'menu' : 'first')
+      }}
+    >
+      <MenuItemContent item={props.item} descriptionId={descriptionId}>
+        <Show when={checkable() && props.item.checked}>
+          <span class={o.menuIndicator} aria-hidden="true">
+            <Icon name="check" />
+          </span>
+        </Show>
+        <Show when={hasChildren()}>
+          <span class={o.menuSubIndicator} aria-hidden="true">
+            <Icon name="chevron-right" />
+          </span>
+        </Show>
+      </MenuItemContent>
+    </div>
+  ) as HTMLElement
   return (
-    <Show
-      when={hasChildren()}
-      fallback={
-        <Show
-          when={props.item.checked !== undefined}
-          fallback={
-            <UiMenuItem
-              {...shared}
-              value={props.item.id}
-              disabled={disabled()}
-              destructive={props.item.danger}
-              closeOnSelect={props.item.closeOnSelect ?? true}
-              onSelect={select}
-            >
-              <MenuItemContent item={props.item} descriptionId={descriptionId} />
-            </UiMenuItem>
-          }
-        >
-          <MenuCheckboxItem
-            {...shared}
-            value={props.item.id}
-            checked={props.item.checked}
-            disabled={disabled()}
-            closeOnSelect={props.item.closeOnSelect ?? false}
-            onCheckedChange={checked => {
-              if (disabled()) return
-              props.item.onCheckedChange?.(checked)
-              select()
+    <>
+      {trigger}
+      <Show when={submenu()}>
+        {open => (
+          <MenuPopup
+            anchor={() => trigger}
+            placement={{ side: 'right', align: 'start', offset: 4 }}
+            focus={open().focus}
+            ariaLabel={props.item.label}
+            size={menu.size}
+            density={menu.density}
+            onSelect={menu.onSelect}
+            dispatch={menu.dispatch}
+            choosesOnRelease={menu.choosesOnRelease}
+            owner={target => trigger.contains(target)}
+            onClose={() => {
+              trigger.focus({ preventScroll: true })
+              menu.closeSubmenu()
             }}
           >
-            <MenuItemContent item={props.item} descriptionId={descriptionId}>
-              <MenuItemIndicator class={o.menuIndicator} aria-hidden="true">
-                <Icon name="check" />
-              </MenuItemIndicator>
-            </MenuItemContent>
-          </MenuCheckboxItem>
-        </Show>
-      }
-    >
-      <MenuSub>
-        <MenuSubTrigger {...shared} disabled={disabled()}>
-          <MenuItemContent item={props.item} descriptionId={descriptionId}>
-            <span class={o.menuSubIndicator} aria-hidden="true">
-              <Icon name="chevron-right" />
-            </span>
-          </MenuItemContent>
-        </MenuSubTrigger>
-        <MenuSubContent
-          class={o.menuSubContent}
-          data-size={props.size ?? 'sm'}
-          sideOffset={4}
-          collisionPadding={8}
-        >
-          <MenuEntries
-            groups={props.item.children ?? []}
-            size={props.size}
-            density={props.density}
-            onSelect={props.onSelect}
-            path={props.path}
-            dispatch={props.dispatch}
-          />
-        </MenuSubContent>
-      </MenuSub>
-    </Show>
+            <MenuEntries groups={props.item.children ?? []} path={props.path} />
+          </MenuPopup>
+        )}
+      </Show>
+    </>
+  )
+}
+
+export function MenuSeparator() {
+  return (
+    <div
+      role="separator"
+      class="salp-menu-separator mx-1 my-1 h-px bg-[var(--salp-divider-color)]"
+    />
   )
 }
 
 export function MenuEntries(props: {
   groups: readonly (readonly MenuItem[])[]
-  size?: Size
-  density?: MenuDensity
-  onSelect?: (id: string) => void
   path?: readonly string[]
-  dispatch?: (path: readonly string[], item: MenuItem, run: () => void) => void
   /** A name above each group, by the group's index in `groups`. */
   labels?: readonly (string | undefined)[]
 }) {
+  const id = createUniqueId()
   const groups = createMemo(() => props.groups.filter(group => group.length))
   const labels = createMemo(() => {
     const { labels } = props
@@ -226,26 +216,23 @@ export function MenuEntries(props: {
     <For each={groups()} keyed={false}>
       {(group, groupIndex) => (
         <>
-          <Show when={groupIndex > 0}>
-            <MenuSeparator class="salp-menu-separator mx-1 my-1 h-px bg-[var(--salp-divider-color)]" />
-          </Show>
-          <UiMenuGroup class={o.menuGroup}>
+          {groupIndex > 0 && <MenuSeparator />}
+          <div
+            role="group"
+            class={o.menuGroup}
+            aria-labelledby={labels()[groupIndex] ? `${id}-${groupIndex}` : undefined}
+          >
             <Show when={labels()[groupIndex]}>
-              {label => <MenuGroupLabel class={o.menuGroupLabel}>{label()}</MenuGroupLabel>}
+              {label => (
+                <div id={`${id}-${groupIndex}`} class={o.menuGroupLabel}>
+                  {label()}
+                </div>
+              )}
             </Show>
             <For each={group()} keyed={item => item.id}>
-              {item => (
-                <MenuEntry
-                  item={item()}
-                  size={props.size}
-                  density={props.density}
-                  onSelect={props.onSelect}
-                  path={[...(props.path ?? []), item().id]}
-                  dispatch={props.dispatch}
-                />
-              )}
+              {item => <MenuEntry item={item()} path={[...(props.path ?? []), item().id]} />}
             </For>
-          </UiMenuGroup>
+          </div>
         </>
       )}
     </For>

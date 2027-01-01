@@ -77,7 +77,7 @@ pub struct LintRunRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "typescript", ts(as = "Option<Vec<LintOverlay>>", optional))]
     pub overlays: Vec<LintOverlay>,
-    /// Ignore and do not update `salp/.local/cache/lint`.
+    /// Ignore and do not update `salp/.local/cache/db/lint.json`.
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(as = "Option<bool>", optional))]
     pub no_cache: bool,

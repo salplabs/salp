@@ -19,7 +19,7 @@ export {
   NATIVE_CLOSE_REQUESTED_EVENT,
   type Request,
   type Response
-} from '@salpland/protocol'
+} from '@salplabs/protocol'
 
 export { takeStartupCatalog } from './nativeStartup'
 
@@ -88,6 +88,7 @@ export {
   pickNativeFiles,
   pickNativeImportDirectory,
   readNativeOpenedFile,
+  releaseNativeOpenedFile,
   writeNativeOpenedFile,
   NATIVE_FILE_OPEN_EVENT,
   type NativeOpenedFile

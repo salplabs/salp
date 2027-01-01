@@ -4,9 +4,9 @@ import { trackLifetimes } from '../../test/lifetimes'
 import { createSignal } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { CommandBarDependencies } from './serviceContracts'
-import type { FeatureGroupView } from '../../app/shared/featureGroups'
+import { buildFeatureGroups, type FeatureGroupView } from '../../app/shared/featureGroups'
 import { createCommandBar, type CommandBar } from './commandBar'
-import { vanillaResourcePath } from '@salpland/ide-runtime/vanilla-resource'
+import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 
 vi.mock('~/shared/vanillaPacks', () => ({
@@ -41,20 +41,15 @@ async function fixture(options: { open?: boolean; mode?: 'quickOpen' | 'commands
   const searchSymbols = vi.fn()
   const color = createSignal('#00aa00')
   const resolveIcon = vi.fn(() => ({ icon: 'i-mdi-code-json', color: color[0]() }))
-  const featureGroups = createSignal<FeatureGroupView[]>([
-    {
-      key: 'feature:cow',
-      label: 'demo:cow',
-      category: 'Entities',
-      categoryKey: 'entity',
-      kind: 'entity',
-      seedPath: 'BP/cow.json',
-      members: [],
-      memberViews: new Map(),
-      memberGroupCounts: new Map(),
-      paths: ['BP/cow.json']
-    }
-  ])
+  const featureGroups = createSignal(
+    buildFeatureGroups([
+      {
+        seedPath: 'BP/cow.json',
+        seedIdentifier: 'demo:cow',
+        members: [{ path: 'BP/cow.json', kind: 'entity', role: 'seed', identifiers: [] }]
+      }
+    ])
+  )
   const featureReady = createSignal(true)
   const mode = createSignal<'quickOpen' | 'commands'>(options.mode ?? 'commands')
   const open = createSignal(options.open ?? true)
@@ -141,6 +136,22 @@ describe('command bar', () => {
     expect(title).toHaveBeenCalled()
   })
 
+  it('reads the features only for the feature search', async () => {
+    const test = await fixture({ mode: 'commands' })
+    const features = vi.spyOn(test.page.command, 'featureGroups', 'get')
+    void test.bar.items()
+    test.bar.setQuery('save')
+    await whenSettled()
+    expect(rows(test).map(item => item.id)).toEqual(['action:save'])
+    expect(test.bar.featureTypes()).toEqual([])
+    expect(features).not.toHaveBeenCalled()
+    test.bar.show('quickOpen')
+    test.bar.setQuery('.')
+    await whenSettled()
+    expect(rows(test)).toHaveLength(1)
+    expect(features).toHaveBeenCalled()
+  })
+
   it('keeps the closed snapshot empty and leaves out how files look, which each row reads by itself', async () => {
     const test = await fixture({ open: false, mode: 'quickOpen' })
     const closed = test.bar.items()
@@ -175,10 +186,11 @@ describe('command bar', () => {
     expect(rows(test)[0]?.label).toBe('Fox')
     const symbolId = rows(test)[0]!.id
     test.bar.select(symbolId)
+    test.bar.afterClose()
+    await whenSettled()
     expect(test.openSymbol).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Fox', line: 7, column: 3 })
     )
-    await whenSettled()
     expect(test.page.command.open).toBe(false)
     test.bar.show('quickOpen')
     await whenSettled()
@@ -195,8 +207,25 @@ describe('command bar', () => {
     expect(test.page.command.refreshFeatureGroups).toHaveBeenCalledOnce()
     expect(test.bar.scope()).toBe('features')
     expect(rows(test).map(item => item.label)).toEqual(['demo:cow'])
-    test.bar.select('feature:cow')
-    expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith('feature:cow', 'BP/cow.json')
+    const { key } = test.page.command.featureGroups[0]!
+    test.bar.select(key)
+    test.bar.afterClose()
+    await whenSettled()
+    expect(test.page.command.openFeatureGroup).toHaveBeenCalledWith(key, 'BP/cow.json')
+  })
+
+  it('opens a file only after the palette gave the focus back', async () => {
+    const test = await fixture({ mode: 'quickOpen' })
+    test.bar.setQuery('entities/12.json')
+    await whenSettled()
+    test.bar.select(rows(test)[0]!.id)
+    await whenSettled()
+    expect(test.page.command.open).toBe(false)
+    // An opening asks where the focus is. Before this, it would still find the palette.
+    expect(test.page.command.openFile).not.toHaveBeenCalled()
+    test.bar.afterClose()
+    await whenSettled()
+    expect(test.page.command.openFile).toHaveBeenCalledExactlyOnceWith('BP/entities/12.json')
   })
 
   it('waits for project analysis before discovering features', async () => {
@@ -262,29 +291,29 @@ describe('command bar', () => {
 it('derives type filters and icons from discovered features and combines toggles with search', async () => {
   const test = await fixture({ mode: 'quickOpen' })
   const cow = test.page.command.featureGroups[0]!
+  const like = (changes: Partial<FeatureGroupView>): FeatureGroupView =>
+    Object.assign(Object.create(Object.getPrototypeOf(cow)), cow, changes)
   test.featureGroups[1]([
-    ...test.page.command.featureGroups,
-    {
-      ...cow,
+    cow,
+    like({
       key: 'feature:item',
       kind: 'item',
       category: 'Items',
       label: 'demo:apple',
       seedPath: 'BP/items/apple.json'
-    },
-    {
-      ...cow,
+    }),
+    like({
       key: 'feature:custom',
       kind: 'customMachine',
       category: 'Custom Machines',
       label: 'demo:machine'
-    },
-    { ...cow, key: 'feature:pig', label: 'demo:pig' }
+    }),
+    like({ key: 'feature:pig', label: 'demo:pig' })
   ])
   test.bar.setQuery('.')
   await whenSettled()
   expect(test.bar.featureTypes()).toEqual([
-    { kind: 'entity', label: 'Entities', icon: 'i-mdi-minecraft', selected: false },
+    { kind: 'entity', label: cow.category, icon: 'i-mdi-minecraft', selected: false },
     { kind: 'item', label: 'Items', icon: 'i-mdi-sword', selected: false },
     expect.objectContaining({ kind: 'customMachine', label: 'Custom Machines', selected: false })
   ])
@@ -347,12 +376,16 @@ it('searches only the vanilla release the service selects', async () => {
     files: [{ path: 'behavior_pack/entities/bee.json', size: 1 }]
   } as never)
   const test = await fixture({ mode: 'quickOpen' })
+  // The project's own files don't need it.
+  expect(vanillaPacks.installedCatalog).not.toHaveBeenCalled()
   test.bar.setFileSource('vanilla')
-  await whenSettled()
+  await vi.waitFor(async () => {
+    await whenSettled()
+    expect(JSON.stringify(rows(test))).toContain(
+      vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
+    )
+  })
   expect(vanillaPacks.installedCatalog).toHaveBeenCalledTimes(1)
-  expect(JSON.stringify(rows(test))).toContain(
-    vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
-  )
 })
 
 it('retires the project symbol search when switching to document symbols', async () => {

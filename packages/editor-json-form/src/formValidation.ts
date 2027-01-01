@@ -1,4 +1,4 @@
-import type { JsonEdit } from '@salpland/json-source/tape'
+import type { JsonEdit } from '@salplabs/json-source/tape'
 import type { FormDynamicProperties } from './formSchema'
 
 /**
@@ -11,7 +11,8 @@ export type FormIssueSeverity = 'error' | 'warning' | 'info'
 /** A quick fix from the language server. */
 export type FormFix = { title: string; edit: JsonEdit }
 
-export type FormIssue = {
+/** With the rule that it breaks, and where that is explained. */
+export type FormIssue = Pick<FormLspDiagnostic, 'source' | 'code' | 'codeDescription'> & {
   message: string
   severity: FormIssueSeverity
   /** Longer guidance, when the server has some. */
@@ -19,12 +20,28 @@ export type FormIssue = {
   fixes?: FormFix[]
 }
 
+/** A problem of the comment at the top of a file, which says what a build does with the file. */
+export type TransformerIssue = FormIssue & {
+  /** The name of the statement, unless the comment can't be read. */
+  transformer: string | null
+  /** The check that found it, such as `std/transformer/missing-file`. */
+  rule: string
+  /** The text that it is about: a statement, or one of its values. */
+  about: string
+}
+
+type FormLspPosition = { readonly line: number; readonly character: number }
+type FormLspRange = { readonly start: FormLspPosition; readonly end: FormLspPosition }
+
 /** The subset of an LSP diagnostic the form reads. */
 export type FormLspDiagnostic = {
   message: string | { value: string }
   severity?: number
+  source?: string
+  code?: number | string
+  codeDescription?: { readonly href: string }
   data?: unknown
-  range?: { readonly start: { readonly line: number; readonly character: number } }
+  range?: FormLspRange
 }
 
 function lspFixes(data: Record<string, unknown>): FormFix[] {
@@ -44,22 +61,25 @@ function lspFixes(data: Record<string, unknown>): FormFix[] {
   })
 }
 
+const TRANSFORMER_RULES = 'std/transformer/'
+
 /**
  * Group published LSP diagnostics by the JSON Pointer the server attached
  * (`data.pointer`). Diagnostics without one belong to the document (`''`);
- * transformer findings (`data.transformer`) are returned separately because
- * they describe the top-level comment, not a value. `placeOf` can find a better
- * pointer from where the problem is in the text.
+ * findings of transformers are returned separately because they describe the
+ * top-level comment, not a value. `placeOf` can find a better pointer from where
+ * the problem is in the text, and `textOf` reads that text.
  */
 export function formIssuesFromLsp(
   diagnostics: Iterable<FormLspDiagnostic>,
-  placeOf?: (pointer: string, line: number, character: number) => string
+  placeOf?: (pointer: string, line: number, character: number) => string,
+  textOf?: (range: FormLspRange) => string
 ): {
   issues: Map<string, FormIssue[]>
-  transformers: Array<FormIssue & { transformer: string }>
+  transformers: TransformerIssue[]
 } {
   const issues = new Map<string, FormIssue[]>()
-  const transformers: Array<FormIssue & { transformer: string }> = []
+  const transformers: TransformerIssue[] = []
   for (const diagnostic of diagnostics) {
     const data =
       diagnostic.data && typeof diagnostic.data === 'object'
@@ -76,14 +96,21 @@ export function formIssuesFromLsp(
         typeof diagnostic.message === 'string' ? diagnostic.message : diagnostic.message.value,
       severity,
       ...(typeof data.help === 'string' && data.help ? { help: data.help } : {}),
-      fixes: lspFixes(data)
+      fixes: lspFixes(data),
+      source: diagnostic.source,
+      code: diagnostic.code,
+      codeDescription: diagnostic.codeDescription
     }
-    if (typeof data.transformer === 'string') {
-      transformers.push({ ...issue, transformer: data.transformer })
+    const { range } = diagnostic
+    const rule = typeof data.rule === 'string' ? data.rule : ''
+    // A missing file or a comment that can't be read comes without the name of a transformer.
+    const transformer = typeof data.transformer === 'string' ? data.transformer : null
+    if (transformer !== null || rule.startsWith(TRANSFORMER_RULES)) {
+      const about = (range && textOf?.(range)) ?? ''
+      transformers.push({ ...issue, transformer, rule, about })
       continue
     }
     let pointer = typeof data.pointer === 'string' ? data.pointer : ''
-    const { range } = diagnostic
     if (placeOf && range) pointer = placeOf(pointer, range.start.line, range.start.character)
     const existing = issues.get(pointer)
     if (existing) existing.push(issue)
@@ -92,21 +119,13 @@ export function formIssuesFromLsp(
   return { issues, transformers }
 }
 
-const MAX_PATTERN_CACHE = 512
-const patternCache = new Map<string, RegExp | null>()
-
 function compilePattern(pattern: string): RegExp | null {
-  if (patternCache.has(pattern)) return patternCache.get(pattern)!
-  let compiled: RegExp | null
   try {
-    compiled = new RegExp(pattern, 'u')
+    return new RegExp(pattern, 'u')
   } catch {
-    // Schema regex dialects (e.g. ECMA-262 vs. PCRE) differ; skip what JS cannot compile.
-    compiled = null
+    // The schema may use a regex dialect that JavaScript cannot compile.
+    return null
   }
-  if (patternCache.size >= MAX_PATTERN_CACHE) patternCache.clear()
-  patternCache.set(pattern, compiled)
-  return compiled
 }
 
 /** Whether `key` is accepted as a new dynamic object key. Returns an error message or null. */
@@ -116,11 +135,14 @@ export function validateDynamicKey(
     FormDynamicProperties,
     'keyPatterns' | 'keyPatternRequired' | 'namePatterns'
   > | null,
-  existing: Iterable<string>
+  existing: Iterable<string> | ((name: string) => boolean)
 ): string | null {
   const name = key.trim()
   if (!name) return 'Enter a name.'
-  for (const entry of existing) if (entry === name) return 'An entry with that name already exists.'
+  const duplicate = 'An entry with that name already exists.'
+  if (typeof existing === 'function') {
+    if (existing(name)) return duplicate
+  } else for (const entry of existing) if (entry === name) return duplicate
   if (!dynamic) return null
   const matches = (pattern: string) => compilePattern(pattern)?.test(name) ?? true
   const broken = dynamic.namePatterns.find(entry => !matches(entry.pattern))

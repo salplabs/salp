@@ -7,7 +7,7 @@ import {
   particleCurveHandlePoint,
   particleCurveSlopeFromHandle,
   particleValueIdentity
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 import { studioGraphNudge, studioLiteralNumber } from '~/utils/studioInteractions'
 import { PARTICLE_CURVE_TYPES } from '../particleStudioData'
 

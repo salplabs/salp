@@ -1,6 +1,7 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { Accessor, createMemo, markRaw, onCleanup } from '@solidjs/signals'
 
-import { parseJsonc, parseTextureSet } from '@salpland/ide-runtime/browser'
+import { parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
 import { isOpenedFilePath, type OpenedFileStore } from '~/utils/openedFiles'
 import type { IdeDocuments } from './useIdeDocuments'
 import { useOpenedFileConflicts } from './useOpenedFileConflicts'
@@ -13,7 +14,7 @@ import {
   type ImageEditContext
 } from '~/shared/preview/previewContext'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
-import type { ProjectFileSystem } from '@salpland/ide-runtime/protocol'
+import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 
 type ProjectContexts = {
   model: Accessor<ModelPreviewContext | null>
@@ -77,12 +78,11 @@ export function useOpenedFileServices(
           if (operation.isCurrent() && bytes) listener(bytes)
         }),
       publishBinaryOverlay,
-      publishOverlay: (path: string, source: string, dirty: boolean) =>
-        publishBinaryOverlay(path, new TextEncoder().encode(source), dirty)
+      publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
+        publishBinaryOverlay(path, new TextEncoder().encode(source.toString()), dirty)
     }
   })
   const mixedReaders = createMemo(() => {
-    files.resourceRevision()
     const local = readers()
     const resourceContext = project?.resources()
     const modelContext = project?.model()
@@ -280,7 +280,7 @@ export function useOpenedFileServices(
     saveBytes: (path: string, bytes: Uint8Array) => readers().saveBytes(path, bytes),
     publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
       readers().publishBinaryOverlay(path, bytes, dirty),
-    publishOverlay: (path: string, source: string, dirty: boolean) =>
+    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
       readers().publishOverlay(path, source, dirty)
   }
 }

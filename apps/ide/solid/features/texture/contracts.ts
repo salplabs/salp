@@ -1,4 +1,4 @@
-import type { EditorPanelCachePort } from '../../../app/workbench/panels/editorPanelLayoutCache'
+import type { EditorPanelMemory } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import type {
@@ -18,7 +18,7 @@ export type TextureMaterialSnapshot = {
   sourceError: string | null
   activeLayer: string | null
   layers: readonly string[]
-  images: Readonly<Record<string, ImageData | null>>
+  images: Readonly<Record<string, ReturnType<TextureSetResource['materialForLayer']>>>
   animation: TextureSetAnimationState | null
   revision: number
   sourceRevision: number
@@ -33,8 +33,10 @@ export type TexturePaneModel = {
   getSnapshot(): { props: ImageEditPanelProps }
   subscribe(listener: () => void): () => void
   commands: {
-    panelCache?: EditorPanelCachePort
+    panelMemory?: EditorPanelMemory
     resource(): TextureResource | TextureSetResource | undefined
+    viewState(): Readonly<Record<string, unknown>> | null | undefined
+    updateViewState(edit: (draft: Record<string, unknown>) => void): void
     isCurrent(): boolean
     emit<K extends keyof ImageEditPanelEmits>(event: K, ...args: ImageEditPanelEmits[K]): void
     connect(handle: EditorPaneHandle, panels: EditorPanelLayoutModel): () => void

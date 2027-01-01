@@ -1,4 +1,4 @@
-import type * as Three from '@salpland/scene'
+import type * as Three from '@salplabs/scene'
 import type { VoxelRenderer } from './voxelRenderer'
 import { boxSize, type Box, type CameraView, type Cell } from './studioTypes'
 import {
@@ -623,11 +623,11 @@ export function createNavigation(options: {
       return true
     }
     cancelTransition()
-    const { intent, started } = classifier.classify(event)
+    const { intent, device, started } = classifier.classify(event)
     if (intent === 'zoom') {
       // Pinch reports small deltas; scale them so pinching feels direct.
       const amount = -pixels.y * (event.ctrlKey ? 5 : 1)
-      const smooth = prefs().smooth && classifier.device(event) === 'wheel' && !event.ctrlKey
+      const smooth = prefs().smooth && device === 'wheel' && !event.ctrlKey
       if (smooth) {
         // Notched wheels jump; spread each notch over a few frames.
         pendingZoom = {
@@ -642,8 +642,9 @@ export function createNavigation(options: {
       return true
     }
     if (started) pivot = pivotAt(intent, event.clientX, event.clientY)
+    // The view follows the fingers, as it follows a drag.
     if (intent === 'pan') pan(-pixels.x, -pixels.y)
-    else orbit(pixels.x * 0.6, pixels.y * 0.6)
+    else orbit(-pixels.x * 0.6, -pixels.y * 0.6)
     sync()
     return true
   }

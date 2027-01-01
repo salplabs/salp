@@ -1,16 +1,20 @@
-//! Retained project search. File contents survive queries; metadata and directory
-//! membership are rechecked, and overlays are authoritative only for one request.
+//! Retained project search. File contents survive queries. While a watcher reports
+//! every change, a query reads only what changed; otherwise it rechecks metadata and
+//! directory membership. Overlays are authoritative only for one request.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
+use camino::Utf8Path;
 use salp_fs::{FsError, ProjectFs};
 use salp_protocol::{HostError, SearchRequest, SearchResponse, SearchSessionRequest};
+use salp_revision::Revision;
 use salp_workspace::{
-    discover_search_files_with_ignore, SearchMatcher, SourceContent, WorkspaceSources,
+    discover_search_files_with_ignore, Found, SearchMatcher, Searched, SourceContent,
+    SourceExclusions, Trust, Unverified, WorkspaceSources,
 };
 
 use crate::{
@@ -23,6 +27,8 @@ use crate::{
 const MAX_SEARCH_SESSIONS: usize = 32;
 /// Files read at once; a newer query waits for one batch at most.
 const SEARCH_READ_BATCH: usize = 512;
+/// How often to read files that keep changing before walking the project.
+const MAX_REFRESHES: usize = 4;
 
 pub(crate) struct SearchSessions {
     sessions: SessionRegistry<String, SearchSession>,
@@ -31,8 +37,7 @@ pub(crate) struct SearchSessions {
 
 struct SearchSession {
     actor: Actor<SearchState>,
-    /// Monotonic supersede gate: bump retires in-flight opted-in queries.
-    generation: Arc<AtomicU64>,
+    signal: Arc<SearchSignal>,
     latest_client_generation: Mutex<Option<u64>>,
 }
 
@@ -40,56 +45,55 @@ impl SearchSession {
     fn new(actor: Actor<SearchState>) -> Self {
         Self {
             actor,
-            generation: Arc::new(AtomicU64::new(0)),
+            signal: Arc::default(),
             latest_client_generation: Mutex::new(None),
         }
     }
-
-    /// Bump the session generation gate and return a token for the new query.
-    fn begin_supersede(&self) -> SearchCancellation {
-        let expected = self
-            .generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        SearchCancellation {
-            generation: Arc::clone(&self.generation),
-            expected,
-        }
-    }
-
-    /// Retire every in-flight query when the session closes.
-    fn bump_generation(&self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
 }
 
-/// Opted-in queries invalidate earlier interactive work without waiting for actor I/O.
-/// Mirrors the TS `createGenerationGate` pattern: hold `expected`, cancel when the
-/// shared counter advances.
+/// One actor runs one query at a time, so only one pending read needs waking.
+#[derive(Default)]
+struct SearchSignal {
+    generation: AtomicU64,
+    closed: AtomicBool,
+    pending: futures_util::task::AtomicWaker,
+}
+
 #[derive(Default)]
 struct SearchCancellation {
-    generation: Arc<AtomicU64>,
-    expected: u64,
+    signal: Arc<SearchSignal>,
+    /// Only interactive queries supersede one another.
+    expected: Option<u64>,
 }
 
 impl SearchCancellation {
-    fn is_cancelled(&self) -> bool {
-        self.generation.load(Ordering::Relaxed) != self.expected
-    }
-
     // After supersession do not poll a pending operation into its next
     // filesystem stage, such as another ancestor lookup or a content read.
     async fn run<T>(&self, operation: impl Future<Output = T>) -> Result<T, HostError> {
         futures_util::pin_mut!(operation);
-        std::future::poll_fn(|cx| match self.check() {
-            Ok(()) => operation.as_mut().poll(cx).map(Ok),
-            Err(error) => Poll::Ready(Err(error)),
+        std::future::poll_fn(|cx| {
+            self.check()?;
+            if let Poll::Ready(value) = operation.as_mut().poll(cx) {
+                return Poll::Ready(Ok(value));
+            }
+            self.signal.pending.register(cx.waker());
+            self.check()?;
+            Poll::Pending
         })
         .await
     }
 
     fn check(&self) -> Result<(), HostError> {
-        if self.is_cancelled() {
+        if self.signal.closed.load(Ordering::Acquire) {
+            return Err(HostError::new(
+                salp_protocol::ErrorCode::Cancelled,
+                "search session was closed",
+            ));
+        }
+        if self
+            .expected
+            .is_some_and(|expected| self.signal.generation.load(Ordering::Relaxed) != expected)
+        {
             return Err(HostError::new(
                 salp_protocol::ErrorCode::Cancelled,
                 "search was superseded by a newer query",
@@ -120,6 +124,16 @@ impl SearchSessions {
     pub(crate) fn open_ids(&self) -> Vec<String> {
         self.sessions.ids()
     }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn sources_of(&self, root: &str) -> Arc<WorkspaceSources> {
+        self.sources.get(root).unwrap()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn owners(&self) -> usize {
+        self.sources.len()
+    }
 }
 
 struct SearchState {
@@ -142,12 +156,30 @@ impl SearchState {
         let revision = req.live_revision.unwrap_or(0);
         salp_workspace::assert_search_revision(&req.query, revision).map_err(search_error)?;
         let matcher = SearchMatcher::new(&req.query).map_err(search_error)?;
+        let changed = self.revision.is_some_and(|previous| previous != revision);
+        self.revision = Some(revision);
+        let mut overlays = BTreeMap::new();
+        for document in req.overlays {
+            cancellation.check()?;
+            let path = crate::paths::normalize_relative(&document.path)?;
+            if matcher.includes_path(&path) && salp_workspace::is_search_source_path(&path) {
+                overlays.insert(path.into_string(), document.source);
+            }
+        }
+        let needs_text =
+            |path: &Utf8Path| matcher.includes_path(path) && !overlays.contains_key(path.as_str());
+        if let Some((exclusions, files)) = self.refresh_watched(needs_text, cancellation).await? {
+            let known = |path: &Utf8Path| self.sources.is_searched(path);
+            self.filter_overlays(&mut overlays, &exclusions, known, cancellation)
+                .await?;
+            return find_in(&matcher, files.texts(), &overlays, cancellation);
+        }
         // Explicit workspace mutations invalidate even filesystems whose timestamps
         // cannot distinguish same-length edits. Unknown timestamps are never reused.
-        if self.revision.is_some_and(|previous| previous != revision) {
-            self.sources.invalidate(camino::Utf8Path::new(""));
+        if changed {
+            self.sources.invalidate(Utf8Path::new(""));
         }
-        self.revision = Some(revision);
+        let start = self.sources.walk_start();
         let exclusions = cancellation
             .run(self.sources.current_exclusions(self.fs.as_ref()))
             .await?;
@@ -164,7 +196,10 @@ impl SearchState {
                 .await?
                 .unwrap_or(false);
         let insensitive = ignores_case.then_some(self.fs.as_ref());
+        // Changes behind a link have the name of its target, if any.
+        let has_links = (discovered.links.iter()).any(|link| !exclusions.contains_path(link));
         let paths = discovered
+            .files
             .into_iter()
             .filter(|file| !exclusions.contains_search_file(file, insensitive))
             .map(|file| {
@@ -178,36 +213,14 @@ impl SearchState {
             .collect::<Vec<_>>();
         cancellation.check()?;
         let present: BTreeSet<_> = paths.iter().cloned().collect();
-        self.sources.retain_saved(|path| {
-            !salp_workspace::is_search_source_path(path) || present.contains(path)
-        });
-        let mut overlays = BTreeMap::new();
-        for document in req.overlays {
-            cancellation.check()?;
-            let path = crate::paths::normalize_relative(&document.path)?;
-            if !matcher.includes_path(&path) {
-                continue;
-            }
-            // Unsaved new files need not appear in the walk, but must pass
-            // the same exclusions as their saved counterparts.
-            if present.contains(&path)
-                || (salp_workspace::is_search_source_path(&path)
-                    && !cancellation
-                        .run(exclusions.contains_overlay(self.fs.as_ref(), &path))
-                        .await?)
-            {
-                overlays.insert(salp_fs::normalize_slashes(path.as_str()), document.source);
-            }
-        }
-        let selected = paths
+        let known = |path: &Utf8Path| present.contains(path);
+        let (selected, unread) = paths
             .into_iter()
-            .filter(|path| {
-                !salp_workspace::is_binary_path(path)
-                    && matcher.includes_path(path)
-                    && !overlays.contains_key(path.as_str())
-            })
-            .collect::<Vec<_>>();
-        let mut captured = BTreeMap::new();
+            .filter(|path| !salp_workspace::is_binary_path(path))
+            .partition::<Vec<_>, _>(|path| needs_text(path));
+        self.filter_overlays(&mut overlays, &exclusions, known, cancellation)
+            .await?;
+        let mut captured = Vec::with_capacity(selected.len());
         for paths in selected.chunks(SEARCH_READ_BATCH) {
             let sources = cancellation
                 .run(self.sources.read_shared_found(self.fs.as_ref(), paths))
@@ -215,26 +228,179 @@ impl SearchState {
                 .map_err(crate::error::fs)?;
             for (path, source) in paths.iter().zip(sources) {
                 match source {
-                    Ok((SourceContent::Text(source), _)) => {
-                        captured.insert(path.as_str(), source);
-                    }
+                    Ok((SourceContent::Text(source), _)) => captured.push((path, source)),
                     Ok(_) | Err(FsError::InvalidUtf8 { .. } | FsError::NotFound { .. }) => {}
                     Err(error) => return Err(crate::error::fs(error)),
                 }
             }
         }
         cancellation.check()?;
-        let mut sources = captured
-            .iter()
-            .map(|(path, source)| (*path, source.as_ref()))
-            .collect::<BTreeMap<_, _>>();
-        sources.extend(
-            overlays
-                .iter()
-                .map(|(path, source)| (path.as_str(), source.as_str())),
+        let read = captured.iter().map(|(path, text)| (path.as_path(), text));
+        self.sources.finish_walk(
+            start,
+            known,
+            (!has_links).then_some(exclusions),
+            read,
+            unread.into_iter(),
         );
-        matcher.find_cancellable(sources, || cancellation.check())
+        let texts = captured.iter().map(|(path, text)| (path.as_str(), text));
+        find_in(&matcher, texts, &overlays, cancellation)
     }
+
+    /// The files of the last walk with every change since, if a watcher
+    /// reported them all. Reads only the changed ones, and those no search has
+    /// needed so far.
+    async fn refresh_watched(
+        &self,
+        needs_text: impl Fn(&Utf8Path) -> bool,
+        cancellation: &SearchCancellation,
+    ) -> Result<Option<(Arc<SourceExclusions>, Searched)>, HostError> {
+        let fs = self.fs.as_ref();
+        for _ in 0..MAX_REFRESHES {
+            let (epoch, exclusions, paths) = match self.sources.trust(&needs_text) {
+                Trust::None => return Ok(None),
+                Trust::All { exclusions, files } => return Ok(Some((exclusions, files))),
+                Trust::Except {
+                    epoch,
+                    exclusions,
+                    paths,
+                } => (epoch, exclusions, paths),
+            };
+            let changed = paths
+                .iter()
+                .filter(|(_, reason)| *reason != Unverified::Unread)
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>();
+            // A timestamp can hide a change that an event told about.
+            self.sources
+                .reread(changed.iter().map(|path| path.as_path()));
+            let metadata = cancellation
+                .run(fs.metadata_batch(&changed))
+                .await?
+                .map_err(crate::error::fs)?;
+            let mut metadata = metadata.into_iter();
+            let mut found = Vec::with_capacity(paths.len());
+            let mut wanted = Vec::new();
+            for (path, reason) in paths {
+                if reason != Unverified::Unread {
+                    match metadata.next().flatten() {
+                        Some(metadata)
+                            if !metadata.is_dir && !self.sources.has_files_below(&path) => {}
+                        // Walk what a folder brought along, or took with it
+                        // when a file replaced it.
+                        Some(_) => return Ok(self.distrust()),
+                        None => {
+                            let metadata = cancellation.run(fs.metadata(&path)).await?;
+                            let is_gone = matches!(metadata, Err(FsError::NotFound { .. }));
+                            // No event tells when a broken link gets its target.
+                            let is_link = cancellation.run(fs.is_link(&path)).await?;
+                            if !is_gone || is_link.unwrap_or(true) {
+                                return Ok(self.distrust());
+                            }
+                            found.push((path, reason, Found::Nothing));
+                            continue;
+                        }
+                    }
+                    // Its events have another name, as for links in a walk.
+                    if cancellation
+                        .run(fs.canonicalize(&path))
+                        .await?
+                        .ok()
+                        .as_ref()
+                        != Some(&path)
+                    {
+                        return Ok(self.distrust());
+                    }
+                    if salp_workspace::is_binary_path(&path)
+                        || cancellation
+                            .run(exclusions.contains_overlay(fs, &path))
+                            .await?
+                    {
+                        found.push((path, reason, Found::Other));
+                        continue;
+                    }
+                    if !needs_text(&path) {
+                        found.push((path, reason, Found::Unread));
+                        continue;
+                    }
+                }
+                wanted.push((path, reason));
+            }
+            for wanted in wanted.chunks(SEARCH_READ_BATCH) {
+                let paths = wanted
+                    .iter()
+                    .map(|(path, _)| path.clone())
+                    .collect::<Vec<_>>();
+                let sources = cancellation
+                    .run(self.sources.read_shared_found(fs, &paths))
+                    .await?
+                    .map_err(crate::error::fs)?;
+                for ((path, (_, reason)), source) in paths.into_iter().zip(wanted).zip(sources) {
+                    let source = match source {
+                        Ok((SourceContent::Text(text), _)) => Found::Text(text),
+                        Ok(_) | Err(FsError::InvalidUtf8 { .. }) => Found::Other,
+                        Err(FsError::NotFound { .. }) => Found::Nothing,
+                        Err(error) => return Err(crate::error::fs(error)),
+                    };
+                    found.push((path, *reason, source));
+                }
+            }
+            self.sources.settle(epoch, found);
+        }
+        Ok(self.distrust())
+    }
+
+    fn distrust<T>(&self) -> Option<T> {
+        self.sources.watched_loss();
+        None
+    }
+
+    /// Unsaved new files need not appear in the walk, but must pass
+    /// the same exclusions as their saved counterparts.
+    async fn filter_overlays(
+        &self,
+        overlays: &mut BTreeMap<String, String>,
+        exclusions: &SourceExclusions,
+        known: impl Fn(&Utf8Path) -> bool,
+        cancellation: &SearchCancellation,
+    ) -> Result<(), HostError> {
+        let mut excluded = Vec::new();
+        for key in overlays.keys() {
+            cancellation.check()?;
+            let path = Utf8Path::new(key);
+            if !known(path)
+                && cancellation
+                    .run(exclusions.contains_overlay(self.fs.as_ref(), path))
+                    .await?
+            {
+                excluded.push(key.clone());
+            }
+        }
+        for key in excluded {
+            overlays.remove(&key);
+        }
+        Ok(())
+    }
+}
+
+/// Search `texts` in the order of their paths, with `overlays` instead of or
+/// between them.
+fn find_in<'a>(
+    matcher: &SearchMatcher,
+    texts: impl Iterator<Item = (&'a str, &'a Revision)>,
+    overlays: &'a BTreeMap<String, String>,
+    cancellation: &SearchCancellation,
+) -> Result<Vec<salp_protocol::SearchMatch>, HostError> {
+    let overlaid = overlays
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()));
+    let mut sources = texts
+        .filter(|(path, _)| !overlays.contains_key(*path))
+        .map(|(path, text)| (path, text.as_ref()))
+        .chain(overlaid)
+        .collect::<Vec<(&str, &str)>>();
+    sources.sort_by_key(|(path, _)| *path);
+    matcher.find_cancellable(sources, || cancellation.check())
 }
 
 pub(crate) async fn handle<H: Host>(
@@ -285,7 +451,7 @@ pub(crate) async fn handle<H: Host>(
                 .ok_or_else(|| crate::error::closed("search session is closed"))?;
             // Ordering and cancellation allocation share one lock, so delayed
             // older RPCs cannot cancel newer client intents.
-            let cancellation = if req.supersede.unwrap_or(false) {
+            let expected = if req.supersede.unwrap_or(false) {
                 let mut latest = lease
                     .latest_client_generation
                     .lock()
@@ -299,9 +465,19 @@ pub(crate) async fn handle<H: Host>(
                     }
                     *latest = Some(incoming);
                 }
-                lease.begin_supersede()
+                Some(
+                    lease
+                        .signal
+                        .generation
+                        .fetch_add(1, Ordering::Relaxed)
+                        .wrapping_add(1),
+                )
             } else {
-                SearchCancellation::default()
+                None
+            };
+            let cancellation = SearchCancellation {
+                signal: lease.signal.clone(),
+                expected,
             };
             let actor = lease.actor.clone();
             let matches = actor
@@ -325,7 +501,8 @@ pub(crate) async fn handle<H: Host>(
             {
                 if close.is_leader() {
                     if let Some(session) = close.value() {
-                        session.bump_generation();
+                        session.signal.closed.store(true, Ordering::Release);
+                        session.signal.pending.wake();
                     }
                     crate::runtime::owned(async move {
                         close.drained().await;

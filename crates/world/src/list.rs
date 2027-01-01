@@ -44,6 +44,7 @@ pub(crate) fn world_dirs<'a>(
                 name,
                 path,
                 display_name: None,
+                belongs_to_project: None,
                 edition: None,
             })),
             Ok(_) => None,
@@ -298,6 +299,7 @@ mod tests {
             path: root.path().to_path_buf(),
             chosen: false,
             preview: true,
+            install: 0,
         });
         let names: Vec<_> = worlds
             .iter()

@@ -1,5 +1,6 @@
 //! File System Access API backed [`salp_fs::ProjectFs`].
 
+use crate::handles::forget_subtree;
 use camino::{Utf8Path, Utf8PathBuf};
 use js_sys::{Array, Function, IteratorNext, Reflect, Uint8Array};
 use salp_fs::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, WriteLock};
@@ -274,18 +275,19 @@ impl FsaFs {
     }
 
     fn forget_directories(&self, path: &Utf8Path) {
-        let prefix = format!("{path}/");
-        self.directories
-            .borrow_mut()
-            .retain(|key, _| key != path.as_str() && !key.starts_with(&prefix));
+        forget_subtree(&mut self.directories.borrow_mut(), path.as_str());
     }
 
     fn forget_files(&self, path: &Utf8Path) {
-        let prefix = format!("{path}/");
-        self.files
-            .borrow_mut()
-            .retain(|key, _| key != path.as_str() && !key.starts_with(&prefix));
+        forget_subtree(&mut self.files.borrow_mut(), path.as_str());
     }
+}
+
+async fn read_bytes(file: &File, path: &Utf8Path) -> Result<Vec<u8>, FsError> {
+    let buf = JsFuture::from(file.array_buffer())
+        .await
+        .map_err(js_err("arrayBuffer", path))?;
+    Ok(Uint8Array::new(&buf).to_vec())
 }
 
 fn exclusive_options(path: &Utf8Path) -> Result<FileSystemCreateWritableOptions, FsError> {
@@ -371,17 +373,17 @@ impl ProjectFs for FsaFs {
     }
 
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
-        Box::pin(async move { self.read_with_metadata(path).await.map(|(bytes, _)| bytes) })
+        Box::pin(async move {
+            let file = self.file_snapshot(path).await?;
+            read_bytes(&file, path).await
+        })
     }
 
     fn read_with_metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, (Vec<u8>, FsMetadata)> {
         Box::pin(async move {
             let file = self.file_snapshot(path).await?;
             let metadata = file_metadata(&file);
-            let buf = JsFuture::from(file.array_buffer())
-                .await
-                .map_err(js_err("arrayBuffer", path))?;
-            Ok((Uint8Array::new(&buf).to_vec(), metadata))
+            Ok((read_bytes(&file, path).await?, metadata))
         })
     }
 
@@ -605,6 +607,7 @@ fn file_metadata(file: &File) -> FsMetadata {
             .try_into()
             .ok()
             .map(|millis: u64| (millis as u128) * 1_000_000),
+        version: None,
     }
 }
 

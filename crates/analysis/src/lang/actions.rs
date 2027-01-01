@@ -5,7 +5,6 @@ use lsp_types::{
 };
 
 use crate::{analysis::Analysis, documents::Document};
-use std::sync::Arc;
 
 pub(crate) fn code_actions(
     analysis: &Analysis,
@@ -159,11 +158,11 @@ fn register_locale(analysis: &Analysis, document: &Document) -> Option<CodeActio
     let uri = analysis.project_file_uri(&catalog_path)?;
     let open = analysis.document(&uri);
     let catalog = match open {
-        Some(document) => Arc::clone(&document.text),
+        Some(document) => document.text.clone(),
         None => analysis.project_source(&catalog_path)?,
     };
     let source = catalog.as_ref();
-    let document = salp_json::JsonDocument::parse_strict(source, None).ok()?;
+    let document = salp_json::JsonDocument::parse_strict(catalog.clone(), None).ok()?;
     let locales = document.root()?.as_array()?;
     if locales.iter().any(|value| value.as_str() == Some(locale)) {
         return None;

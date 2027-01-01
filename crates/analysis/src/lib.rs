@@ -14,13 +14,16 @@ mod findings;
 mod formatting;
 mod geometry_lints;
 mod handlers;
+mod ignore_completion;
 mod ignore_hover;
 mod index_warmup;
+mod indexed_json;
 mod jobs;
 mod json_document;
 mod lang;
 mod languages;
 mod lifecycle;
+mod live_database;
 mod lsp_findings;
 mod material_hover;
 mod material_lints;
@@ -54,15 +57,18 @@ pub static SCRIPT_FILES_AT_ENQUEUE: std::sync::atomic::AtomicUsize =
 
 mod workspace;
 pub use crate::queries::JsonEditorModel;
-pub use analysis::{Analysis, DocumentInfo, SweepInputs};
+pub use analysis::{
+    reads_script_inputs, Analysis, DocumentInfo, SweepFingerprint, SweepInputs, WorkspaceChanges,
+};
 pub use batch::{LintJobs, ProjectDiagnostics};
-pub use completion::CompletionOrigin;
+pub use completion::{CompletionItems, CompletionOrigin, PropertyMenu, TRIGGER_SUGGEST};
 pub use documents::{file_uri, file_uri_path, DocumentSnapshot, Language};
 pub use editor_models::{JsonEditorModelError, JsonEditorModelJob, JsonEditorModels};
 pub use findings::{
     FileFindings, Finding, FindingContext, FindingEdit, FindingFix, FindingRelated, Severity,
 };
 pub use formatting::{format_source, FormatError};
+pub use handlers::edit_sources::SourcedEdit;
 pub use handlers::navigation::{ProvenanceReferences, ReferenceKind};
 pub use handlers::queries::{
     SourceTransformerComment, SourceTransformerStatement, TranslationFile, TranslationMatch,
@@ -74,12 +80,11 @@ pub use handlers::usages::{
 };
 pub use jobs::{
     run_diagnostics, run_index, run_semantic_tokens, DiagnosticJob, DiagnosticResult, IndexJob,
-    IndexResult, SemanticJob, SemanticResult,
+    IndexResult, JobStop, SemanticJob, SemanticResult,
 };
 pub use languages::Languages;
 pub use lifecycle::{DocumentChange, DocumentContentChange, SourcePosition, SourceRange};
 pub use lsp_findings::{findings_to_lsp, PublishDiagnostics};
-pub use rules::rule_id_for;
 pub use salp_bedrock::{indexes_binary_contents, FeatureGroup, UnusedFile};
 use salp_bedrock_catalog::BedrockSchemaError;
 pub(crate) use salp_text::LineIndex;
@@ -142,7 +147,13 @@ mod tests;
 mod feature_group_tests;
 
 #[cfg(test)]
+mod broken_file_tests;
+#[cfg(test)]
+mod command_menu_tests;
+#[cfg(test)]
 mod entity_lint_tests;
+#[cfg(test)]
+mod inherited_geometry_tests;
 #[cfg(test)]
 mod molang_context_tests;
 #[cfg(test)]
@@ -158,4 +169,6 @@ mod unshared_name_tests;
 mod source_identity_tests;
 
 /// The per-root parse store the build and language engines share.
-pub use salp_source::{ArtifactStore, EffectiveOutput, EffectiveOutputs, OutputProvenance};
+pub use salp_source::{
+    ArtifactStore, EffectiveOutput, EffectiveOutputs, OutputList, OutputProvenance,
+};

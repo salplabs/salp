@@ -8,8 +8,7 @@ import {
   type GeometryDocument,
   type ModelElementRef,
   snapToStep
-} from '@salpland/editor-model'
-import type { EditorPanelLayoutState } from '~/workbench/panels/editorPanels'
+} from '@salplabs/editor-model'
 import type { ModelSelectionSnapshot } from '../modelEditorResource'
 
 // Drops and viewport transforms identify bones by name. Never edit an arbitrary match.
@@ -107,7 +106,6 @@ type ModelSelectionPersistSnapshot = {
   uvPxPerTexel: number
   expandedBones: Record<string, boolean>
   hiddenBones: Record<string, boolean>
-  layout: EditorPanelLayoutState
   selectedAnimation: string | null
   animateTime: number
 }
@@ -123,7 +121,6 @@ type ModelSelectionStateOptions = {
   getViewPersistExtras: () => {
     texturePath: string | null
     uvPxPerTexel: number
-    layout: EditorPanelLayoutState
     selectedAnimation: string | null
     animateTime: number
   }
@@ -138,9 +135,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   )
     ? (String(storedModelView.sidePanel) as ModelSidePanel)
     : 'none'
-  const restoredPanelLayout = storedRecord(
-    storedModelView.layout
-  ) as Partial<EditorPanelLayoutState>
 
   const selectedGeometryIndex = ref(0)
   const selectedBoneName = ref<string | null>(null)
@@ -581,7 +575,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
       uvPxPerTexel: extras.uvPxPerTexel,
       expandedBones: { ...expandedBones[0]() },
       hiddenBones: { ...hiddenBones[0]() },
-      layout: extras.layout,
       selectedAnimation: extras.selectedAnimation,
       animateTime: extras.animateTime
     })
@@ -640,7 +633,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
 
   return {
     restoredSidePanel,
-    restoredPanelLayout,
     selectedGeometryIndex,
     selectedBoneName,
     selectedBoneGroup,

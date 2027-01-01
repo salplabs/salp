@@ -1,6 +1,6 @@
 import { createEffect } from 'solid-js'
 import type { JigsawEditor } from '../../../../app/features/structure/jigsaw/createJigsawEditor'
-import type { JigsawGraphElement } from '@salpland/ide-runtime/protocol'
+import type { JigsawGraphElement } from '@salplabs/ide-runtime/protocol'
 import {
   selectionKey,
   shortIdentifier,

@@ -8,7 +8,7 @@ export function pause(run: (signal: AbortSignal) => void) {
     run(controller.signal)
   }
   return (delay?: number) => {
-    if (timer !== undefined) clearTimeout(timer)
+    clearTimeout(timer)
     controller?.abort()
     controller = undefined
     timer = delay === undefined ? undefined : setTimeout(start, delay)

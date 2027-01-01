@@ -1,5 +1,5 @@
-import { detectRuntimeKind } from '@salpland/ide-runtime/browser/hub'
-import type { NativeOpenedFile } from '@salpland/ide-runtime/desktop'
+import { detectRuntimeKind } from '@salplabs/ide-runtime/browser/hub'
+import type { NativeOpenedFile } from '@salplabs/ide-runtime/desktop'
 import type { OpenedFile } from './openedFiles'
 import { pickBrowserFiles } from './pickBrowserFile'
 import { fromFile, fromHandle } from './browserOpenedFiles'
@@ -46,14 +46,22 @@ function browserWindow(): FileLaunchWindow | undefined {
 
 function fromNative(
   file: NativeOpenedFile,
-  native: typeof import('@salpland/ide-runtime/desktop')
+  native: typeof import('@salplabs/ide-runtime/desktop')
 ): OpenedFile {
+  let released = false
   return {
     id: `native:${file.id}`,
     name: file.name,
     path: file.path,
     read: () => native.readNativeOpenedFile(file.id),
-    write: bytes => native.writeNativeOpenedFile(file.id, bytes)
+    write: bytes => native.writeNativeOpenedFile(file.id, bytes),
+    release() {
+      if (released) return
+      released = true
+      void native
+        .releaseNativeOpenedFile(file.id)
+        .catch(error => console.error('Could not release opened file', error))
+    }
   }
 }
 
@@ -101,7 +109,7 @@ export async function listenFileLaunch(
   let disposeNative: (() => void) | undefined
   if (detectRuntimeKind() === 'tauri') {
     try {
-      const native = await import('@salpland/ide-runtime/desktop')
+      const native = await import('@salplabs/ide-runtime/desktop')
       disposeNative = await native.listenNativeFileOpen(files =>
         enqueueLaunch(files.map(file => fromNative(file, native)))
       )
@@ -126,7 +134,7 @@ export async function listenFileLaunch(
 /** Pick loose files or project archives without requiring an active project. */
 export async function pickOpenedFiles(): Promise<OpenedFile[]> {
   if (detectRuntimeKind() === 'tauri') {
-    const native = await import('@salpland/ide-runtime/desktop')
+    const native = await import('@salplabs/ide-runtime/desktop')
     return (await native.pickNativeFiles()).map(file => fromNative(file, native))
   }
   const browser = browserWindow()

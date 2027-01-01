@@ -1,4 +1,4 @@
-import { cloneJson } from '@salpland/json-source'
+import { cloneJson } from '@salplabs/json-source'
 import type { Accessor, Signal } from '@solidjs/signals'
 import {
   animationChannelLanes,
@@ -17,8 +17,8 @@ import {
   type FaceName,
   type ModelElementRef,
   type Vec3
-} from '@salpland/editor-model'
-import type { GeometryChange } from '@salpland/model-viewer/editor'
+} from '@salplabs/editor-model'
+import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import { uniqueBone, type ModelSidePanel, type SelectedCube } from './useModelSelectionState'
 import { cubeCenter } from './useModelElementCommands'
 
@@ -286,7 +286,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       const posedBoneNamesValue4 = animate.posedBoneNames[0]()
       const playingAnimationIdsValue3 = animate.playingAnimationIds[0]()
       const selectedAnimationValue2 = animate.selectedAnimation[0]()
-      // TransformControls already moved the Three.js bone. Keep the visual pose;
+      // TransformControls already moved the bone in the scene. Keep the visual pose;
       // do not mutate geometry — keyframing captures bone transforms relative to rest.
       if (animate.playing()) {
         const id = selectedAnimationValue2

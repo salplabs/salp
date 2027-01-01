@@ -285,7 +285,7 @@ pub fn names_pack(inside: &str) -> bool {
 }
 
 /// Whether `inside`, a path inside a pack folder, is one of its language files.
-pub fn is_lang(inside: &str) -> bool {
+pub(crate) fn is_lang(inside: &str) -> bool {
     inside
         .strip_prefix("texts/")
         .is_some_and(|file| file.ends_with(".lang") && !file.contains('/'))

@@ -51,12 +51,14 @@ const GROUP = {
   canSplit: true,
   fontSize: 13,
   kind: 'unsupported',
+  editor: 'file',
   pane: null,
   code: null,
   dropHint: null,
   renaming: null,
   toolbar: [],
   controls: [],
+  keepsToolbar: false,
   actionContext: { hasProject: true, dirtyCount: 0 }
 }
 const HEADER = { expanded: true, dirty: false, color: undefined }
@@ -105,6 +107,17 @@ export function featureMenuActions() {
     detachFile: vi.fn<FeatureMenu['detachFile']>()
   }
 }
+export const testFeatureMenu = (
+  shown: () => FeatureMenuContent | null,
+  actions: Partial<ReturnType<typeof featureMenuActions>> = {}
+) =>
+  testModel<FeatureMenu>(() => ({ shown: shown() }), {
+    ...actions,
+    shownFor(tabId: string, group = false) {
+      const menu = shown()
+      return menu?.tabId === tabId && menu.group === group ? menu : null
+    }
+  })
 export type EditorGroupActions = ReturnType<typeof editorGroupActions>
 
 /** A group that shows these values. A test changes them through the store or signal it gives. */
@@ -112,7 +125,7 @@ export function testEditorGroup(
   values: () => GroupValues,
   actions: Partial<EditorGroupActions> = editorGroupActions()
 ): EditorGroup {
-  const menu = testModel<FeatureMenu>(() => ({ shown: values().shown ?? null }), actions.menu)
+  const menu = testFeatureMenu(() => values().shown ?? null, actions.menu)
   return testModel<EditorGroup>(
     () => ({ ...GROUP, ...values(), sections: (values().sections ?? []).map(section) }),
     { ...actions, menu, renderer: () => undefined },

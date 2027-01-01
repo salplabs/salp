@@ -1,4 +1,4 @@
-import type { FlowAlignment } from '@salpland/editor-flow'
+import type { FlowAlignment } from '@salplabs/editor-flow'
 import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeFlowTab extends IdeTabBase {
@@ -49,6 +49,7 @@ export interface FlowEditorCapabilities {
   toggleSnapping(): void
   toggleKeys(): void
   add(): void
+  addInside(): void
   addEvent(): void
   addGroup(): void
   align(alignment: FlowAlignment): void
@@ -59,6 +60,7 @@ export interface FlowEditorCapabilities {
   copy(): void
   paste(): void
   canEdit(): boolean
+  canAddInside(): boolean
   canAlign(): boolean
   canDelete(): boolean
   hasSelection(): boolean

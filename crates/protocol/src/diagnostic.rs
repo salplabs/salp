@@ -70,12 +70,8 @@ mod tests {
         let wire = serde_json::to_vec(&error).unwrap();
         let decoded: HostError = serde_json::from_slice(&wire).unwrap();
         assert_eq!(decoded, error);
-        let legacy: HostError = serde_json::from_str(
-            r#"{"code":"invalid-input","message":"legacy","paths":[],"causes":[]}"#,
-        )
-        .unwrap();
-        assert!(legacy.diagnostic.is_none());
-        assert!(serde_json::to_value(legacy)
+        let plain = HostError::new(ErrorCode::InvalidInput, "bad input");
+        assert!(serde_json::to_value(plain)
             .unwrap()
             .get("diagnostic")
             .is_none());

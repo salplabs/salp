@@ -1,4 +1,4 @@
-import type { VersionedMolangExpression } from '@salpland/molang/json'
+import type { VersionedMolangExpression } from '@salplabs/molang/json'
 
 export type AnimationExpression = string | VersionedMolangExpression
 type ChannelValue = number | AnimationExpression

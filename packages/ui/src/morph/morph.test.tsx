@@ -258,7 +258,7 @@ it('uses interrupted child frames and returns both directions to their CSS-drive
   })
   await settle()
   const surface = view.container.querySelector<HTMLElement>('[data-morph-surface]')!
-  await advance(200)
+  await advance(100)
   const panel = view.container.querySelector<HTMLElement>('[data-morph-panel]')!
   panel.style.opacity = '.65'
   expand(false)
@@ -462,6 +462,8 @@ it('keeps the expanded header laid out while folding and targets its compact hei
   await advance(300)
   const panel = view.container.querySelector<HTMLElement>('[data-morph-panel]')!
   expect(view.container.querySelector('[data-expanded-row]')).not.toBeNull()
+  view.container.querySelector<HTMLElement>('[data-morph-surface]')!.getBoundingClientRect = () =>
+    new DOMRect(40, 50, 320, 257)
   animate.mockClear()
   expand(false)
   await settle()
@@ -501,16 +503,19 @@ it('withdraws an open surface in place instead of folding it into its pill when 
   await settle()
   await advance(600)
   expect(phases.at(-1)).toBe('expanded')
+  const resizes = () =>
+    animate.mock.calls.some(
+      ([, frames]) => 'height' in (frames as object) || 'width' in (frames as object)
+    )
+  // It had no shape to grow from either, so it opened the same way.
+  expect(animate).toHaveBeenCalled()
+  expect(resizes()).toBe(false)
   animate.mockClear()
   setOpen(false)
   await settle()
   await advance(400)
   // Only a fade toward the origin plays; no frame resizes the surface back to its pill.
-  expect(
-    animate.mock.calls.some(
-      ([, frames]) => 'height' in (frames as object) || 'width' in (frames as object)
-    )
-  ).toBe(false)
+  expect(resizes()).toBe(false)
   expect(view.container.querySelector('[data-morph-surface]')).toBeNull()
 })
 

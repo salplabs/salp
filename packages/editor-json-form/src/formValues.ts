@@ -43,7 +43,7 @@ function clone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
 }
 
-export function emptyValueForType(
+function emptyValueForType(
   type: FormJsonType | string | null | undefined,
   schema?: FormSchema
 ): unknown {
@@ -55,7 +55,7 @@ export function emptyValueForType(
     )
   }
   if (type === 'array') {
-    const minimum = schema?.constraints.minItems ?? 0
+    const minimum = schema?.constraints.min_items ?? 0
     const items: unknown[] = []
     while (items.length < minimum && schema?.items) items.push(starterValue(schema.items))
     return items
@@ -72,8 +72,8 @@ function clampNumber(value: number, schema?: FormSchema): number {
   let result = value
   if (constraints.minimum !== undefined && result < constraints.minimum)
     result = constraints.minimum
-  if (constraints.exclusiveMinimum !== undefined && result <= constraints.exclusiveMinimum) {
-    result = constraints.exclusiveMinimum + (constraints.multipleOf ?? 1)
+  if (constraints.exclusive_minimum !== undefined && result <= constraints.exclusive_minimum) {
+    result = constraints.exclusive_minimum + (constraints.multiple_of ?? 1)
   }
   if (constraints.maximum !== undefined && result > constraints.maximum)
     result = constraints.maximum
@@ -105,9 +105,21 @@ function newestVersion(values: readonly unknown[]): string | undefined {
 }
 
 /**
+ * Whether `value` is a filled list of names or objects. Its items are picked one
+ * by one; numbers in a list are the parts of one value, such as a color.
+ */
+function listsChoices(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.some(item => typeof item === 'string' || jsonValueType(item) === 'object')
+  )
+}
+
+/**
  * The value a newly enabled property starts with, in precedence order:
  * default, first snippet, first known value, then an empty value of its type.
- * A `null` default is skipped when the schema accepts non-null values.
+ * A `null` default is skipped when the schema accepts non-null values, and a
+ * list of names or objects starts empty.
  */
 export function starterValue(
   schema: FormSchema | null,
@@ -120,15 +132,22 @@ export function starterValue(
       ...schema.snippets,
       ...schema.options.map(option => option.value)
     ].find(
-      candidate => candidate !== undefined && typeAccepts(preferredType, jsonValueType(candidate))
+      candidate =>
+        candidate !== undefined &&
+        !listsChoices(candidate) &&
+        typeAccepts(preferredType, jsonValueType(candidate))
     )
     return typed !== undefined ? clone(typed) : emptyValueForType(preferredType, schema)
   }
   const types = schemaValueTypes(schema)
   const hasNonNullType = types.some(type => type !== 'null')
-  if (schema.default !== undefined && !(schema.default === null && hasNonNullType))
+  if (
+    schema.default !== undefined &&
+    !(schema.default === null && hasNonNullType) &&
+    !listsChoices(schema.default)
+  )
     return clone(schema.default)
-  if (schema.snippets.length) return clone(schema.snippets[0])
+  if (schema.snippets.length && !listsChoices(schema.snippets[0])) return clone(schema.snippets[0])
   if (schema.options.length)
     return clone(
       newestVersion(schema.options.map(option => option.value)) ?? schema.options[0]!.value
@@ -138,27 +157,6 @@ export function starterValue(
     schema.types[0] ??
     (schema.properties.length || schema.dynamic ? 'object' : schema.items ? 'array' : null)
   return emptyValueForType(type, schema)
-}
-
-export function jsonEqual(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null)
-    return false
-  if (Array.isArray(left) !== Array.isArray(right)) return false
-  if (Array.isArray(left)) {
-    const other = right as unknown[]
-    return (
-      left.length === other.length && left.every((item, index) => jsonEqual(item, other[index]))
-    )
-  }
-  const leftKeys = Object.keys(left)
-  const rightRecord = right as Record<string, unknown>
-  if (leftKeys.length !== Object.keys(rightRecord).length) return false
-  return leftKeys.every(
-    key =>
-      Object.prototype.hasOwnProperty.call(rightRecord, key) &&
-      jsonEqual((left as Record<string, unknown>)[key], rightRecord[key])
-  )
 }
 
 /** Label for a property key: `minecraft:collision_box` → `Collision box`. */

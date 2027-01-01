@@ -13,7 +13,7 @@ import {
 import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
 import { whenSettled } from '~/runtime/settled'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from './useIdeDocuments'
 import type {
   AnyEditorResource,
@@ -21,26 +21,29 @@ import type {
   BinaryResource
 } from '~/workbench/resources/editorResources'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
-import type {
-  EditorTabRecoveryContext,
-  SerializedEditorTab
+import {
+  isRecoveryPath as validRelativeRecoveryPath,
+  type EditorTabRecoveryContext,
+  type SerializedEditorTab
 } from '~/workbench/editor/editorTabRecovery'
 import {
   createWorkspaceRecoveryStore,
-  validRecoveryPath as validRelativeRecoveryPath,
   sameRecoveryBytes,
+  type CapturedDraft,
+  type CapturedSnapshot,
   type RecoveryDraft,
-  type WorkspaceRecoverySnapshot,
   type WorkspaceRecoveryStore
 } from '~/workbench/editor/workspaceRecovery'
+import { storableSource } from '~/workbench/editor/sourceText'
 import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
 import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import {
   assertPhase,
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
 /** Private recovery session phase. Host commands own begin/finish; callers see `run(project, ctx => …)` with `ctx.isCurrent()` only. */
 
@@ -163,7 +166,7 @@ const isExternalPath = (path: unknown): boolean =>
 const validRecoveryPath = (path: unknown): path is string =>
   validRelativeRecoveryPath(path) && !isExternalPath(path)
 
-function projectOnlySnapshot(snapshot: WorkspaceRecoverySnapshot): WorkspaceRecoverySnapshot {
+function projectOnlySnapshot<T extends CapturedSnapshot>(snapshot: T): T {
   const tabs = snapshot.tabs.filter(tab => !isExternalPath(tab.path))
   const ids = new Set(tabs.map(tab => tab.id))
   return {
@@ -180,7 +183,7 @@ function projectOnlySnapshot(snapshot: WorkspaceRecoverySnapshot): WorkspaceReco
           group.activeTabId && ids.has(group.activeTabId) ? group.activeTabId : (tabIds[0] ?? null)
       }
     }),
-    tabGroups: snapshot.tabGroups?.map(group => ({
+    tabGroups: snapshot.tabGroups.map(group => ({
       ...group,
       tabIds: group.tabIds.filter(id => ids.has(id)),
       recentTabIds: group.recentTabIds.filter(id => ids.has(id))
@@ -195,6 +198,13 @@ const isDocument = (resource: AnyEditorResource): resource is DocumentResource<u
   resource.kind === 'document' && 'source' in resource && 'observedDisk' in resource
 const isBinary = (resource: AnyEditorResource): resource is BinaryResource<unknown> =>
   resource.kind === 'binary' && 'captureDraft' in resource && 'restoreDraft' in resource
+
+/** A replaced session fails the work it had, once. That says nothing about the drafts, so ask again. */
+const repeatRetired = (work: () => Promise<void>) =>
+  work().catch(cause => {
+    if (!isOperationRetired(cause)) throw cause
+    return work()
+  })
 
 /** Durable working copies; project files are only written by normal Save. */
 export function useWorkspaceRecovery(options: RecoveryOptions) {
@@ -214,7 +224,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   const recovery = createWorkspaceRecoverySession()
   let timer: ReturnType<typeof setTimeout> | null = null
   let tail: Promise<void> = Promise.resolve()
-  let previous: WorkspaceRecoverySnapshot | null = null
+  let previous: CapturedSnapshot | null = null
   let retained = new Map<number, RecoveryDraft>()
   const discardedResources = new Map<string, number>()
   // The workbench is usable while it restores, so a replaced layout may hold tabs
@@ -269,7 +279,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
-      void checkpoint().catch(fail)
+      void repeatRetired(checkpoint).catch(fail)
     }, 200)
   }
 
@@ -307,10 +317,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     // Every edit changes this one, so it must not walk the layout below.
     createEffect(
       () => {
-        for (const resource of options.documents.resources.read()) {
-          void resource.revision.value
-          void resource.dirty.value
-        }
+        for (const resource of options.documents.resources.unsaved()) void resource.revision.value
         return {}
       },
       () => {
@@ -390,19 +397,27 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     }
   }
 
-  function tabRecoveryContext(project: OpenedProject, token: number): EditorTabRecoveryContext {
+  function tabRecoveryContext(
+    project: OpenedProject,
+    isCurrent: () => boolean
+  ): EditorTabRecoveryContext {
     return {
       projectPath: project.locationKey,
-      isCurrent: () => current(project, token),
+      isCurrent,
+      keepsUnreadTabs: true,
       async readBytes(path) {
         if (!validRecoveryPath(path)) return null
-        const disk = await readBytes(project, path)
-        if (disk !== null) return disk
-        // A missing asset can still retain its saved tab and view state.
-        const draft = [...retained.values()]
-          .reverse()
-          .find(draft => draft.kind === 'binary' && draft.path === path)
-        return draft?.kind === 'binary' ? new Uint8Array(draft.bytes) : null
+        try {
+          return new Uint8Array(await project.fs.readBytes(path))
+        } catch (cause) {
+          // A missing asset can still retain its saved tab and view state.
+          const draft = [...retained.values()]
+            .reverse()
+            .find(draft => draft.kind === 'binary' && draft.path === path)
+          if (draft?.kind === 'binary') return new Uint8Array(draft.bytes)
+          if (isNotFound(cause)) return null
+          throw cause
+        }
       }
     }
   }
@@ -443,7 +458,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     token: number
   ): Promise<void> {
     const host = options.documents.tabHost
-    const candidate = await host.openDraft(draft, tabRecoveryContext(project, token))
+    const candidate = await host.openDraft(
+      draft,
+      tabRecoveryContext(project, () => current(project, token))
+    )
     if (!candidate) return
     if (!current(project, token)) {
       host.releaseRecoveryTab(candidate)
@@ -465,24 +483,19 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     }
   }
 
-  async function capture(
-    project: OpenedProject,
-    token: number
-  ): Promise<WorkspaceRecoverySnapshot | null> {
+  async function capture(project: OpenedProject, token: number): Promise<CapturedSnapshot | null> {
     const controller = options.documents.controller
     await options.flushEditors?.()
     if (!current(project, token)) return null
     await controller.flush()
     if (!current(project, token)) return null
     const documents = options.documents
-    const drafts = new Map<string | number, RecoveryDraft>(retained)
+    const drafts = new Map<string | number, CapturedDraft>(retained)
     const resourceDraftGroups = await Promise.all(
-      documents.resources
-        .list()
-        .map(async (resource): Promise<Array<[string, RecoveryDraft]> | null> => {
+      [...untrack(documents.resources.unsaved)].map(
+        async (resource): Promise<Array<[string, CapturedDraft]> | null> => {
           const paths = resource.sourcePaths ?? []
           if (paths.length && paths.every(path => !validRecoveryPath(path))) return []
-          if (!resource.dirty.value) return []
           if (discardedResources.get(resource.identity) === resource.revision.value) return []
           if (resource.captureSessionDraft) {
             if (paths.some(path => !validRecoveryPath(path))) return []
@@ -500,7 +513,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               .filter(draft => validRecoveryPath(draft.path))
               .map(draft => [draft.path, { kind: 'binary', ...draft }])
           }
-          const entries: Array<[string, RecoveryDraft]> = []
+          const entries: Array<[string, CapturedDraft]> = []
           for (const path of paths) {
             if (!validRecoveryPath(path)) continue
             if (isDocument(resource)) {
@@ -509,7 +522,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 {
                   kind: 'text',
                   path,
-                  source: resource.source.value,
+                  source: storableSource(resource.snapshot()),
                   baseline: resource.diskBaseline()
                 }
               ])
@@ -524,7 +537,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             }
           }
           return entries
-        })
+        }
+      )
     )
     if (!current(project, token)) return null
     for (const group of resourceDraftGroups) {
@@ -708,7 +722,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
             const missing = new Set<string>()
             // Disk reads are independent; start them together and process in order.
             const documentReads = snapshot.documents.map(document =>
-              validRecoveryPath(document.path) ? readText(project, document.path) : null
+              validRecoveryPath(document.path) ? readTextOnDisk(project, document.path) : null
             )
             const draftReads = draftsToRestore.map(draft =>
               draft.kind === 'text' && validRecoveryPath(draft.path)
@@ -731,7 +745,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
               const opened = options.documents.openInBackground({
                 id: document.id,
                 path: document.path,
-                content: disk ?? '',
+                // Unlike a missing file, one that cannot be read right now keeps its tab.
+                content: disk ?? (draft ? '' : undefined),
                 dirty: false
               })
               documentIds.set(document.id, opened.id)
@@ -775,21 +790,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 descriptors.push(descriptor)
               }
               // Tab restores are independent disk and module loads: start them together and adopt in stored order.
+              const tabContext = tabRecoveryContext(project, () => ctx.isCurrent())
               const restores = await Promise.allSettled(
                 descriptors.map(descriptor =>
-                  options.documents.tabHost.restoreTab(descriptor, {
-                    projectPath: project.locationKey,
-                    isCurrent: () => ctx.isCurrent(),
-                    async readBytes(path) {
-                      if (!validRecoveryPath(path)) return null
-                      const disk = await readBytes(project, path)
-                      if (disk !== null) return disk
-                      const draft = [...retained.values()]
-                        .reverse()
-                        .find(draft => draft.kind === 'binary' && draft.path === path)
-                      return draft?.kind === 'binary' ? new Uint8Array(draft.bytes) : null
-                    }
-                  })
+                  options.documents.tabHost.restoreTab(descriptor, tabContext)
                 )
               )
               const settled: (IdeTab | null)[] = restores.map(result =>
@@ -855,7 +859,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
                 fail(cause)
               }
             }
-            await options.documents.controller.flush()
+            await repeatRetired(() => options.documents.controller.flush())
             if (!ctx.isCurrent()) return
             for (const draft of draftsToRestore) {
               if (draft.kind !== 'binary' || !validRecoveryPath(draft.path)) continue
@@ -989,7 +993,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     await withGeneration(async isCurrent => {
       if (!isCurrent()) return
       const pending = new Map(retained)
-      const pendingDrafts = new Set(pending.values())
+      const pendingDrafts = new Set<CapturedDraft>(pending.values())
       const previousSnapshot = previous
       try {
         retained.clear()
@@ -1085,11 +1089,11 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   const background = () => {
     if (typeof document === 'undefined' || document.visibilityState === 'hidden')
-      void checkpoint().catch(fail)
+      void repeatRetired(checkpoint).catch(fail)
   }
   const leaving = () => {
     if (active && recovery.ownerReady)
-      leavePlaces(key(active), options.documents.tabState.textPlaces())
+      leavePlaces(key(active), options.documents.tabState.openPlaces())
     background()
   }
   function dispose() {
@@ -1104,11 +1108,12 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   }
   if (getOwner()) {
     onSettled(() => {
-      if (typeof window !== 'undefined') window.addEventListener('pagehide', leaving)
+      // Capture before the entry point disposes this owner and its editors.
+      if (typeof window !== 'undefined') window.addEventListener('pagehide', leaving, true)
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', background)
     })
     onCleanup(() => {
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leaving)
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leaving, true)
       if (typeof document !== 'undefined')
         document.removeEventListener('visibilitychange', background)
       // Owner disposal does not await async cleanup. Child editors revoke their services

@@ -3,7 +3,8 @@ import type { IdeTabBase } from './ideTabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { createBinaryResource, type BinaryResource } from '../resources/editorResources'
+import { createBinaryResource } from '../resources/binaryResource'
+import type { BinaryResource } from '../resources/editorResources'
 
 interface RenameProbeTab extends IdeTabBase {
   kind: 'rename-probe'

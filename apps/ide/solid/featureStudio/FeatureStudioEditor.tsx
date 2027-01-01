@@ -4,7 +4,7 @@
  * The view model owns the state; these components only show it.
  */
 import { createSignal, Match, onSettled, Switch as SwitchCase, untrack } from 'solid-js'
-import { ConfirmationDialog } from '@salpland/ui'
+import { ConfirmationDialog } from '@salplabs/ui'
 import { BrowseView } from './BrowseView'
 import { ConfigureView } from './ConfigureView'
 import { createFeatureStudio } from './createFeatureStudio'
@@ -33,8 +33,10 @@ export function FeatureStudioEditor(props: { model: FeatureStudioPaneModel }) {
   onSettled(() => {
     if (!root) return
     const measure = () => setCompact(root!.clientWidth < WIDE)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') {
+      measure()
+      return
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(root)
     return () => observer.disconnect()

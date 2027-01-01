@@ -37,11 +37,9 @@ describe('color slider parts', () => {
     fireEvent.input(hueInput, { target: { value: '120' } })
     flush()
     expect(hue()).toBe(120)
-    // ui-sdk commits when the interaction ends, like a key coming up.
-    hueInput.focus()
-    fireEvent.keyDown(hueInput, { key: 'ArrowRight' })
+    fireEvent.input(hueInput, { target: { value: '121' } })
+    fireEvent.change(hueInput)
     flush()
-    fireEvent.keyUp(hueInput, { key: 'ArrowRight' })
     expect(hue()).toBe(121)
     expect(committed).toHaveBeenCalledExactlyOnceWith(121)
     fireEvent.input(alphaInput, { target: { value: '100' } })
@@ -52,7 +50,7 @@ describe('color slider parts', () => {
     flush()
     expect(view.getByRole('slider', { name: 'Paint opacity' })).toBe(alphaInput)
     expect(
-      alphaInput.closest('[data-slot="slider-track"]')?.querySelector('[aria-hidden="true"]')
+      alphaInput.closest('[data-slot="slider"]')?.querySelector('[data-slot="slider-track"]')
         ?.textContent
     ).toBe('')
     expect(
@@ -95,10 +93,7 @@ describe('color slider parts', () => {
     const hue = view.getByRole('slider', { name: 'Vertical hue' }) as HTMLInputElement
     expect(hue.getAttribute('aria-orientation')).toBe('vertical')
     hue.focus()
-    const arrow = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
-    hue.dispatchEvent(arrow)
-    // ui-sdk steps the value itself, upward on a vertical slider.
-    expect(arrow.defaultPrevented).toBe(true)
+    fireEvent.input(hue, { target: { value: '181' } })
     expect(changed).toHaveBeenLastCalledWith(181)
     expect(document.activeElement).toBe(hue)
     changed.mockClear()

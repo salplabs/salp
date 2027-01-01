@@ -2,7 +2,7 @@ import { whenSettled } from '~/runtime/settled'
 import { createEffect, createRoot } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { TabHost } from './tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'

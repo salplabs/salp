@@ -44,11 +44,24 @@ export function installMemoryCaches(methods: 'basic' | 'withDelete' | 'full' = '
   return stores
 }
 
+/** Exclusive locks take turns. Returns the names of the shared ones, which nobody waits for. */
 export function installLockQueue() {
   let chain: Promise<unknown> = Promise.resolve()
+  const shared: string[] = []
   vi.stubGlobal('navigator', {
     locks: {
-      request<T>(_name: string, callback: () => Promise<T> | T): Promise<T> {
+      async query() {
+        return { held: shared.map(name => ({ name, mode: 'shared' })) }
+      },
+      request<T>(
+        name: string,
+        options: LockOptions | (() => Promise<T> | T),
+        callback = options as () => Promise<T> | T
+      ): Promise<T> {
+        if (typeof options === 'object' && options.mode === 'shared') {
+          shared.push(name)
+          return Promise.resolve(callback())
+        }
         const run = chain.then(() => callback())
         chain = run.then(
           () => undefined,
@@ -58,4 +71,5 @@ export function installLockQueue() {
       }
     }
   })
+  return shared
 }

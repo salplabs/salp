@@ -1,24 +1,35 @@
 //! Native stdio owns filesystem effects; the dispatcher consumes captured inputs.
 
-use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use futures_util::{
+    future::{self, BoxFuture},
+    stream, FutureExt, StreamExt,
+};
 use salp_analysis::{
     capture, file_uri, file_uri_path, relative_path_from_workspace_uri, CapturePolicy,
     WorkspacePathKind,
 };
 use salp_fs::{FsError, NativeFs, ProjectFs};
 use salp_project_config::ProjectConfig;
+use salp_workspace::ExtensionManifests;
 use salp_workspace::{ProjectLoaders, SourceContent, SourceExclusions, WorkspaceSources};
 use serde_json::Value;
 
 use crate::Dispatcher;
 
+const MAX_WATCHED_FILE_REQUESTS: usize = 16;
+
 /// Stdio host that captures filesystem inputs before the pure dispatcher.
 #[derive(Default)]
 pub struct NativeWorkspace {
     sources: Arc<WorkspaceSources>,
+    /// The folder the editor opened, until its project is loaded.
+    folder: Option<PathBuf>,
+    /// The first local document may belong to a nested project.
+    preloaded: bool,
     filesystem: Option<NativeFs>,
     root_uri: Option<String>,
     /// File endings of the project's extension languages, for watched files.
@@ -28,6 +39,9 @@ pub struct NativeWorkspace {
     config: Option<ProjectConfig>,
     /// The project needs another capture, as soon as its config can be parsed.
     outdated: bool,
+    /// Two URI spellings can decode to the same overlay path. In that case
+    /// retain the full map's deterministic URI ordering until one closes.
+    aliased_overlays: bool,
 }
 
 impl NativeWorkspace {
@@ -40,76 +54,49 @@ impl NativeWorkspace {
         emit: &mut (dyn FnMut(Value) + Send),
     ) {
         match message["method"].as_str() {
-            Some("textDocument/didOpen") if server.workspace_root_uri().is_none() => {
+            Some("initialize") => self.folder = opened_folder(&message["params"]),
+            // Load the project before a document needs it. Messages that
+            // arrive meanwhile wait for this load, so none starts another.
+            Some("initialized") if server.workspace_root_uri().is_none() => {
+                if let Some(root) = self.folder.take().filter(|folder| is_project(folder)) {
+                    self.load(server, &root, emit).await;
+                    self.preloaded = self.filesystem.is_some();
+                }
+            }
+            Some("textDocument/didOpen")
+                if self.preloaded || server.workspace_root_uri().is_none() =>
+            {
                 let Some(path) = message["params"]["textDocument"]["uri"]
                     .as_str()
                     .and_then(file_uri_path)
                 else {
                     return;
                 };
-                let Some(config) = salp_project_config::find_project_config(&path) else {
-                    return;
-                };
-                let Some(root) = config.parent() else { return };
-                let fs = NativeFs::new(root);
-                server.set_case_insensitive_paths(fs.case_insensitive().await.unwrap_or(false));
-                let root_uri = file_uri(root);
-                let config_path = Utf8Path::new("config.json");
-                match capture(
-                    &self.sources,
-                    &fs,
-                    &root_uri,
-                    CapturePolicy::packs(config_path, true),
-                    |_, _| {},
-                )
-                .await
-                {
-                    Ok(snapshot) => {
-                        let config =
-                            salp_project_config::parse_project_config(&snapshot.config_source).ok();
-                        match server.set_workspace_snapshot(snapshot) {
-                            Ok(()) => {
-                                self.extension_files =
-                                    salp_workspace::ExtensionFiles::load(&fs).await;
-                                self.loaders = config
-                                    .as_ref()
-                                    .map(|config| {
-                                        ProjectLoaders::new(config, &self.extension_files)
-                                    })
-                                    .unwrap_or_default();
-                                self.config = config;
-                                load_languages(server, &fs, emit).await;
-                                self.filesystem = Some(fs);
-                                self.root_uri = Some(root_uri);
-                            }
-                            Err(error) => eprintln!("LSP workspace config: {error}"),
-                        }
+                self.preloaded = false;
+                let config = salp_project_config::find_project_config(&path);
+                if let Some(root) = config.as_deref().and_then(Path::parent) {
+                    if self.filesystem.as_ref().is_some_and(|fs| fs.root() == root) {
+                        return;
                     }
-                    Err(error) => eprintln!("LSP workspace capture: {error}"),
+                    self.load(server, root, emit).await;
                 }
             }
             Some("workspace/didChangeWatchedFiles") => {
                 let Some(changes) = message["params"]["changes"].as_array() else {
                     return;
                 };
-                if changes.iter().any(|change| {
-                    change["uri"]
-                        .as_str()
-                        .is_some_and(|uri| uri.ends_with("/config.json"))
-                }) {
-                    salp_project_config::clear_project_config_cache();
-                }
                 let (Some(fs), Some(root)) = (&self.filesystem, &self.root_uri) else {
                     return;
                 };
                 let config_path = Utf8Path::new("config.json");
-                if changes.iter().any(|change| {
-                    change["uri"]
-                        .as_str()
-                        .and_then(|uri| relative_path_from_workspace_uri(root, uri))
-                        .as_deref()
-                        == Some("config.json")
-                }) {
+                let paths: Vec<_> = changes
+                    .iter()
+                    .filter_map(|change| {
+                        let path = relative_path_from_workspace_uri(root, change["uri"].as_str()?)?;
+                        (!path.is_empty()).then(|| (path, change["type"].as_u64()))
+                    })
+                    .collect();
+                if paths.iter().any(|(path, _)| path == "config.json") {
                     self.sources.invalidate(config_path);
                 }
                 let config_source = self.sources.read_shared(fs, config_path).await.ok();
@@ -119,13 +106,6 @@ impl NativeWorkspace {
                     .and_then(|source| salp_project_config::parse_project_config(source).ok());
                 let excluded = SourceExclusions::new(fs, config.as_ref()).await;
                 let pruned = excluded.ignore().prune_rules();
-                let paths: Vec<_> = changes
-                    .iter()
-                    .filter_map(|change| {
-                        let path = relative_path_from_workspace_uri(root, change["uri"].as_str()?)?;
-                        (!path.is_empty()).then(|| (path, change["type"].as_u64()))
-                    })
-                    .collect();
                 // A whole installation can be reported as a single folder.
                 // Recapture through the manifest and import resolvers instead
                 // of recursively adding everything under salp or node_modules.
@@ -139,43 +119,53 @@ impl NativeWorkspace {
                     if extensions.starts_with(file) || file.parent() == Some(extensions) {
                         extension_install = true;
                         self.sources.invalidate(file);
-                    } else if is_installed(path)
-                        && !file.iter().any(|part| part == ".git")
-                        && (file.file_name() == Some("node_modules")
-                            || file
-                                .parent()
-                                .and_then(Utf8Path::file_name)
-                                .is_some_and(|parent| {
-                                    parent == "node_modules" || parent.starts_with('@')
-                                })
-                            || path.ends_with("/package.json")
-                            || path.ends_with(".d.ts")
-                            || path.ends_with(".d.mts")
-                            || path.ends_with(".d.cts"))
-                    {
+                    } else if changes_installed_packages(file) {
                         self.outdated = true;
                     }
                 }
                 self.outdated |= extension_install;
                 // Batch the metadata reads: even a path ending in .json can be
                 // a folder, and a single notification may create many files.
+                let paths: Vec<_> = paths
+                    .into_iter()
+                    .map(|(path, kind)| {
+                        let created = kind == Some(1)
+                            && !salp_fs::is_pruned_directory(Utf8Path::new(&path), &pruned);
+                        (path, kind, created)
+                    })
+                    .collect();
                 let created: Vec<_> = paths
                     .iter()
-                    .filter(|(path, kind)| {
-                        *kind == Some(1)
-                            && !salp_fs::is_pruned_directory(Utf8Path::new(path), &pruned)
-                    })
-                    .map(|(path, _)| Utf8PathBuf::from(path))
+                    .filter(|(_, _, created)| *created)
+                    .map(|(path, ..)| Utf8PathBuf::from(path))
                     .collect();
                 let metadata = fs.metadata_batch(&created).await.unwrap_or_default();
-                let folders: std::collections::BTreeSet<_> = created
-                    .iter()
-                    .zip(metadata)
-                    .filter(|(_, meta)| meta.as_ref().is_some_and(|entry| entry.is_dir))
-                    .map(|(path, _)| path.as_str())
-                    .collect();
+                // Metadata is in request order, so a cursor replaces the
+                // path set. Walk independent folders concurrently and publish
+                // in notification order even when their reads finish out of order.
+                let mut metadata = metadata.into_iter();
+                let mut folders = stream::iter(paths)
+                    .map(|(path, kind, created)| {
+                        // Only created paths have an entry to take.
+                        let directory =
+                            created && metadata.next().flatten().is_some_and(|meta| meta.is_dir);
+                        let pruned = &pruned;
+                        async move {
+                            let files = if directory {
+                                Some(
+                                    fs.walk_files_filtered(Utf8Path::new(&path), pruned)
+                                        .await
+                                        .unwrap_or_default(),
+                                )
+                            } else {
+                                None
+                            };
+                            (path, kind, files)
+                        }
+                    })
+                    .buffered(MAX_WATCHED_FILE_REQUESTS);
                 let mut changed = Vec::new();
-                for (path, kind) in paths {
+                while let Some((path, kind, files)) = folders.next().await {
                     if kind == Some(3) {
                         // A deleted folder is one change, without its files.
                         // Read what is there: the folder can be back already.
@@ -187,13 +177,11 @@ impl NativeWorkspace {
                         }
                     }
                     // A new folder, such as a renamed one, can be one change too.
-                    if kind == Some(1) && folders.contains(path.as_str()) {
+                    if let Some(files) = files {
                         // This directory may have replaced a saved file of the same name.
                         changed.push((path.clone(), Some(3)));
-                        let files = fs.walk_files_filtered(Utf8Path::new(&path), &pruned).await;
                         changed.extend(
                             files
-                                .unwrap_or_default()
                                 .into_iter()
                                 .filter(|file| *file != path)
                                 .map(|file| (file.into_string(), kind)),
@@ -209,13 +197,18 @@ impl NativeWorkspace {
                 // New file endings, loaders or pack folders make files the
                 // last capture skipped part of the project, so capture it
                 // again.
-                if extension_changed {
-                    let files = salp_workspace::ExtensionFiles::load(fs).await;
-                    self.outdated |= files != self.extension_files;
-                    self.extension_files = files;
-                }
+                let manifests = if extension_changed {
+                    let manifests = ExtensionManifests::load(fs).await;
+                    self.outdated |= manifests.files != self.extension_files;
+                    Some(manifests)
+                } else {
+                    None
+                };
+                let extensions = manifests
+                    .as_ref()
+                    .map_or(&self.extension_files, |m| &m.files);
                 if let Some(config) = &config {
-                    self.loaders = ProjectLoaders::new(config, &self.extension_files);
+                    self.loaders = ProjectLoaders::new(config, extensions);
                     self.outdated |= self.config.as_ref() != Some(config);
                 }
                 // Resolve paths first, then overlap independent exclusion checks
@@ -228,10 +221,7 @@ impl NativeWorkspace {
                         continue;
                     }
                     let path = Utf8PathBuf::from(path);
-                    let kind = match salp_workspace::classify_workspace_path_in(
-                        &path,
-                        &self.extension_files,
-                    ) {
+                    let kind = match salp_workspace::classify_workspace_path_in(&path, extensions) {
                         WorkspacePathKind::Skip if self.loaders.reads(&path) => {
                             WorkspacePathKind::Text
                         }
@@ -249,29 +239,36 @@ impl NativeWorkspace {
                     true,
                 )
                 .await;
+                let mut changes = salp_analysis::WorkspaceChanges::default();
                 for (path, source) in loaded {
                     self.sources.set_saved(path.clone(), source.clone());
                     if salp_analysis::indexes_binary_contents(path.as_str()) {
-                        server.apply_workspace_binary_change(
+                        server.write_workspace_binary(
+                            &mut changes,
                             path.as_str(),
                             source.as_ref().map(SourceContent::shared_bytes),
                             None,
                         );
                         continue;
                     }
-                    server.apply_workspace_file_change(
+                    server.write_workspace_file(
+                        &mut changes,
                         path.as_str(),
-                        source.as_ref().and_then(SourceContent::text),
+                        source.as_ref().and_then(SourceContent::revision).cloned(),
                         None,
                     );
                 }
+                server.commit_workspace_changes(changes);
                 if self.outdated && config.is_some() {
+                    let policy = CapturePolicy::packs(config_path, true);
                     match capture(
                         &self.sources,
                         fs,
                         root,
-                        CapturePolicy::packs(config_path, true),
-                        |_, _| {},
+                        manifests
+                            .as_ref()
+                            .map_or(policy, |m| policy.with_manifests(m)),
+                        &|_, _| {},
                     )
                     .await
                     {
@@ -285,13 +282,85 @@ impl NativeWorkspace {
                         Err(error) => eprintln!("LSP workspace capture: {error}"),
                     }
                 }
-                if extension_changed {
-                    load_languages(server, fs, emit).await;
+                if let Some(manifests) = manifests {
+                    load_languages(server, fs, &manifests, emit).await;
+                    self.extension_files = manifests.files;
                 }
             }
             _ => {}
         }
     }
+
+    /// Capture the project in the folder `root` as the server's workspace.
+    async fn load(
+        &mut self,
+        server: &mut Dispatcher,
+        root: &Path,
+        emit: &mut (dyn FnMut(Value) + Send),
+    ) {
+        let fs = NativeFs::new(root);
+        // Saved sources and ignore rules belong to a single project root.
+        let sources = if self.filesystem.is_some() {
+            Arc::default()
+        } else {
+            Arc::clone(&self.sources)
+        };
+        // One manifest revision drives discovery, loaders and languages.
+        let (case, manifests) = future::join(
+            fs.case_insensitive(),
+            ExtensionManifests::capture(&fs, Some(&sources)),
+        )
+        .await;
+        server.set_case_insensitive_paths(case.unwrap_or(false));
+        let root_uri = file_uri(root);
+        let policy = CapturePolicy::packs(Utf8Path::new("config.json"), true);
+        let captured = capture(
+            &sources,
+            &fs,
+            &root_uri,
+            policy.with_manifests(&manifests),
+            &|_, _| {},
+        )
+        .await;
+        let snapshot = match captured {
+            Ok(snapshot) => snapshot,
+            Err(error) => return eprintln!("LSP workspace capture: {error}"),
+        };
+        let config = salp_project_config::parse_project_config(&snapshot.config_source).ok();
+        if let Err(error) = server.set_workspace_snapshot(snapshot) {
+            return eprintln!("LSP workspace config: {error}");
+        }
+        load_languages(server, &fs, &manifests, emit).await;
+        self.sources = sources;
+        self.outdated = false;
+        self.extension_files = manifests.files;
+        self.loaders = config
+            .as_ref()
+            .map(|config| ProjectLoaders::new(config, &self.extension_files))
+            .unwrap_or_default();
+        self.config = config;
+        self.filesystem = Some(fs);
+        self.root_uri = Some(root_uri);
+    }
+}
+
+/// The one folder an editor opened. Of several, only a document tells which
+/// project is meant.
+fn opened_folder(initialize: &Value) -> Option<PathBuf> {
+    let uri = match initialize["workspaceFolders"].as_array().map(Vec::as_slice) {
+        Some([folder]) => &folder["uri"],
+        Some([_, ..]) => return None,
+        _ => &initialize["rootUri"],
+    };
+    // Collected from its parts, the path has no slash at its end.
+    Some(file_uri_path(uri.as_str()?)?.components().collect())
+}
+
+/// Whether `folder` has a project's config. Other tools have a `config.json`
+/// too, but not a valid one.
+fn is_project(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join("config.json"))
+        .is_ok_and(|source| salp_project_config::parse_project_config(&source).is_ok())
 }
 
 /// Whether `path` is in an installed package.
@@ -299,16 +368,31 @@ fn is_installed(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
+/// Whether a new or removed `path` can mean that packages were installed or
+/// removed, which imports have to be resolved again for.
+pub fn changes_installed_packages(path: &Utf8Path) -> bool {
+    let parent = path.parent().and_then(Utf8Path::file_name);
+    is_installed(path.as_str())
+        && !path.iter().any(|part| part.starts_with('.'))
+        && (path.file_name() == Some("node_modules")
+            || parent.is_some_and(|parent| parent == "node_modules" || parent.starts_with('@'))
+            || path.file_name() == Some("package.json")
+            || [".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|end| path.as_str().ends_with(end)))
+}
+
 /// Load the project's extension languages, reporting guest compiles as
 /// progress, and install them.
 async fn load_languages(
     server: &mut Dispatcher,
     fs: &NativeFs,
+    manifests: &ExtensionManifests,
     emit: &mut (dyn FnMut(Value) + Send),
 ) {
     let reports = server.reports_progress();
     let mut compiled = false;
-    let languages = salp_analysis::Languages::load_reporting(fs, &mut |extension| {
+    let languages = salp_analysis::Languages::load_captured(fs, manifests, &mut |extension| {
         compiled = true;
         for message in crate::dispatcher::extension_progress(reports, Some(extension)) {
             emit(message);
@@ -329,17 +413,27 @@ async fn load_languages(
 ///
 /// `parallel` overlaps independent awaits (production). The sequential path is
 /// kept for criterion comparison against the previous host loop.
-pub async fn load_watched_file_batch(
-    sources: &Arc<WorkspaceSources>,
-    fs: &NativeFs,
+///
+/// Boxed, so that its callers share one copy of the code.
+pub fn load_watched_file_batch<'a>(
+    sources: &'a Arc<WorkspaceSources>,
+    fs: &'a dyn ProjectFs,
+    config_path: &'a Utf8Path,
+    excluded: &'a SourceExclusions,
+    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
+    parallel: bool,
+) -> BoxFuture<'a, Vec<(Utf8PathBuf, Option<SourceContent>)>> {
+    load_batch(sources, fs, config_path, excluded, planned, parallel).boxed()
+}
+
+async fn load_batch(
+    sources: &WorkspaceSources,
+    fs: &dyn ProjectFs,
     config_path: &Utf8Path,
     excluded: &SourceExclusions,
     planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
     parallel: bool,
 ) -> Vec<(Utf8PathBuf, Option<SourceContent>)> {
-    use futures_util::{stream, StreamExt};
-
-    const MAX_WATCHED_FILE_REQUESTS: usize = 16;
     let loads = if parallel {
         stream::iter(planned)
             .map(|entry| async move {
@@ -402,7 +496,7 @@ pub async fn load_watched_file_batch(
 
 async fn read_watched_source(
     sources: &WorkspaceSources,
-    fs: &NativeFs,
+    fs: &dyn ProjectFs,
     path: &Utf8Path,
     change_type: Option<u64>,
     kind: WorkspacePathKind,
@@ -411,13 +505,13 @@ async fn read_watched_source(
         return Ok(None);
     }
     Ok(match kind {
-        WorkspacePathKind::Text => match sources.read_shared(fs, path).await?.shared_text() {
-            Some(text) => Some(SourceContent::Text(text)),
+        WorkspacePathKind::Text => match sources.read_shared(fs, path).await? {
+            text @ SourceContent::Text(_) => Some(text),
             // A project loader may read types the built-in capture doesn't know.
-            None if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
+            _ if salp_workspace::classify_workspace_path(path) == WorkspacePathKind::Skip => {
                 Some(SourceContent::from(""))
             }
-            None => None,
+            _ => None,
         },
         WorkspacePathKind::Asset if salp_analysis::indexes_binary_contents(path.as_str()) => {
             Some(sources.read_shared(fs, path).await?)
@@ -428,50 +522,62 @@ async fn read_watched_source(
 }
 
 impl NativeWorkspace {
-    /// Record saved bytes and this client's overlay lane after lifecycle updates.
-    pub(crate) fn record_documents(
-        &self,
-        server: &Dispatcher,
-        method: &str,
-        saved_uri: Option<&str>,
-    ) {
-        let Some(root) = &self.root_uri else { return };
-        if method == "textDocument/didSave" {
-            if let Some(uri) = saved_uri {
-                if let (Some(path), Some(document)) = (
-                    relative_path_from_workspace_uri(root, uri),
-                    server.analysis().document_info(uri),
-                ) {
-                    self.sources
-                        .set_saved(path.into(), Some(SourceContent::Text(document.text)));
+    /// Capture just the lifecycle data needed after dispatch consumes the message.
+    pub(crate) fn dispatch<T>(
+        &mut self,
+        server: &mut Dispatcher,
+        message: Value,
+        send: impl FnOnce(&mut Dispatcher, Value) -> Vec<T>,
+    ) -> Vec<T> {
+        let Some(root) = &self.root_uri else {
+            return send(server, message);
+        };
+        let method = message["method"].as_str();
+        let save = method == Some("textDocument/didSave");
+        let edited = match method {
+            Some("textDocument/didSave" | "textDocument/didChange") => message["params"]
+                ["textDocument"]["uri"]
+                .as_str()
+                .map(|uri| crate::dispatcher::escape_non_ascii_uri(uri).into_owned()),
+            Some("textDocument/didOpen" | "textDocument/didClose") => None,
+            _ => return send(server, message),
+        };
+        let responses = send(server, message);
+        if let Some(uri) = edited {
+            if let Some((path, document)) = relative_path_from_workspace_uri(root, &uri)
+                .zip(server.analysis().document_revision(&uri))
+            {
+                let source = SourceContent::Text(document.clone());
+                if save {
+                    self.sources.set_saved(
+                        path.clone().into(),
+                        Some(SourceContent::Text(document.clone())),
+                    );
+                }
+                if !self.aliased_overlays
+                    && self
+                        .sources
+                        .replace_overlay("stdio", Utf8Path::new(&path), source)
+                {
+                    return responses;
                 }
             }
         }
-        if matches!(
-            method,
-            "textDocument/didOpen"
-                | "textDocument/didChange"
-                | "textDocument/didSave"
-                | "textDocument/didClose"
-        ) {
-            let overlays = server
-                .analysis()
-                .open_documents()
-                .filter_map(|(uri, _)| {
-                    let path = relative_path_from_workspace_uri(root, uri)?;
-                    let document = server.analysis().document_info(uri)?;
-                    Some((path.into(), SourceContent::Text(document.text)))
-                })
-                .collect::<BTreeMap<_, _>>();
-            self.sources.set_overlays("stdio", overlays);
-        }
+        // Only membership changes (or aliases) need a full reconciliation.
+        let analysis = server.analysis();
+        let documents = analysis.open_documents().filter_map(|(uri, _)| {
+            let path = relative_path_from_workspace_uri(root, uri)?;
+            let document = analysis.document_revision(uri).expect("open document");
+            Some((path.into(), document, None))
+        });
+        self.aliased_overlays = self.sources.sync_documents("stdio", documents);
+        responses
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_fs::PathMapExt;
     use serde_json::json;
 
     struct Fixture(std::path::PathBuf);
@@ -525,21 +631,67 @@ mod tests {
         message: Value,
     ) -> Vec<Value> {
         host.prepare(server, &message, &mut |_| {}).await;
-        let method = message["method"].as_str().unwrap_or_default().to_owned();
-        let saved_uri = message["params"]["textDocument"]["uri"]
-            .as_str()
-            .map(str::to_owned);
-        let responses = server.handle(message);
-        host.record_documents(server, &method, saved_uri.as_deref());
-        responses
+        host.dispatch(server, message, Dispatcher::handle)
     }
     fn source(host: &NativeWorkspace, owner: Option<&str>, path: &str) -> Option<String> {
         host.sources
             .snapshot(owner)
-            .sources()
-            .get_path(Utf8Path::new(path))
+            .content(Utf8Path::new(path))
             .and_then(SourceContent::text)
             .map(str::to_owned)
+    }
+
+    #[tokio::test]
+    async fn incremental_overlays_keep_other_tabs_and_reconcile_uri_aliases() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/a.molang", "0");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        let uri = fixture.uri("BP/a.molang");
+        let alias = uri.replace("/a.molang", "/%61.molang");
+        let change = |uri: &str, version: i32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}});
+        handle(&mut host, &mut server, open(&uri, "1")).await;
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/b.molang"), "2"),
+        )
+        .await;
+        handle(&mut host, &mut server, change(&uri, 2, "3")).await;
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/b.molang").as_deref(),
+            Some("2")
+        );
+        let revision = host.sources.snapshot(None).revision;
+        handle(&mut host, &mut server, change(&uri, 1, "stale")).await;
+        assert_eq!(host.sources.snapshot(None).revision, revision);
+        handle(&mut host, &mut server, open(&alias, "4")).await;
+        assert!(host.aliased_overlays);
+        handle(&mut host, &mut server, change(&alias, 2, "5")).await;
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("3")
+        );
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+        )
+        .await;
+        assert!(!host.aliased_overlays);
+        assert_eq!(
+            source(&host, Some("stdio"), "BP/a.molang").as_deref(),
+            Some("5")
+        );
+        assert_eq!(source(&host, None, "BP/a.molang").as_deref(), Some("0"));
     }
 
     #[tokio::test]
@@ -617,23 +769,114 @@ mod tests {
         let saved = host.sources.snapshot(None);
         assert_eq!(
             saved
-                .sources()
-                .get_path(Utf8Path::new("BP/nested/example.molang"))
+                .content(Utf8Path::new("BP/nested/example.molang"))
                 .unwrap()
                 .text(),
             Some("0")
         );
         let overlay = host.sources.snapshot(Some("stdio"));
         let document = server.analysis().document_info(&uri).unwrap();
-        assert!(Arc::ptr_eq(
-            &overlay
-                .sources()
-                .get_path(Utf8Path::new("BP/nested/example.molang"))
-                .unwrap()
-                .shared_text()
-                .unwrap(),
-            &document.text
-        ));
+        assert!(overlay
+            .content(Utf8Path::new("BP/nested/example.molang"))
+            .unwrap()
+            .revision()
+            .unwrap()
+            .same(&document.text));
+    }
+
+    /// `initialize` and `initialized` for an editor that opened `folders`.
+    async fn start(host: &mut NativeWorkspace, server: &mut Dispatcher, folders: &[&Fixture]) {
+        let folders: Vec<_> = folders
+            .iter()
+            .map(|folder| json!({"name":"project","uri":folder.uri("")}))
+            .collect();
+        for message in [
+            json!({"method":"initialize","params":{"workspaceFolders":folders}}),
+            json!({"method":"initialized","params":{}}),
+        ] {
+            handle(host, server, message).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_document_selects_its_nested_project() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"parent","targetVersion":"1.21.130","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write(
+            "child/config.json",
+            r#"{"name":"child","targetVersion":"1.17.30","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        fixture.write("child/BP/example.molang", "2");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        start(&mut host, &mut server, &[&fixture]).await;
+        let uri = fixture.uri("child/BP/example.molang");
+        let responses = handle(&mut host, &mut server, open(&uri, "query.anger_level")).await;
+        assert!(responses[0]["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == "std/molang/query-unavailable"));
+        assert_eq!(
+            source(&host, None, "BP/example.molang").as_deref(),
+            Some("2")
+        );
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        assert_eq!(server.workspace_root_uri(), Some(fixture.uri("child")));
+    }
+
+    #[tokio::test]
+    async fn an_opened_project_loads_once_and_before_its_first_document() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        start(&mut host, &mut server, &[&fixture]).await;
+        assert_eq!(
+            server.workspace_root_uri().as_deref(),
+            Some(file_uri(&fixture.0).as_str())
+        );
+        // A second load would find this file.
+        fixture.write("BP/later.molang", "2");
+        let uri = fixture.uri("BP/example.molang");
+        handle(&mut host, &mut server, open(&uri, "3")).await;
+        assert_eq!(
+            source(&host, None, "BP/example.molang").as_deref(),
+            Some("1")
+        );
+        assert_eq!(source(&host, None, "BP/later.molang"), None);
+    }
+
+    #[tokio::test]
+    async fn only_one_opened_folder_with_a_projects_config_loads_at_the_start() {
+        let project = Fixture::new();
+        project.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        let plain = Fixture::new();
+        let other_tool = Fixture::new();
+        other_tool.write("config.json", r#"{"port":8080}"#);
+        for folders in [&[][..], &[&plain], &[&other_tool], &[&plain, &project]] {
+            let mut host = NativeWorkspace::default();
+            let mut server = Dispatcher::try_new().unwrap();
+            start(&mut host, &mut server, folders).await;
+            assert!(server.workspace_root_uri().is_none());
+            assert!(host.filesystem.is_none());
+        }
     }
 
     #[tokio::test]
@@ -841,6 +1084,51 @@ mod tests {
             .transformer_catalog()
             .iter()
             .any(|entry| entry.name == "replacement"));
+    }
+
+    #[tokio::test]
+    async fn watched_folder_metadata_stays_aligned_across_mixed_changes() {
+        let fixture = Fixture::new();
+        fixture.write(
+            "config.json",
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        );
+        fixture.write("BP/example.molang", "1");
+        let mut host = NativeWorkspace::default();
+        let mut server = Dispatcher::try_new().unwrap();
+        handle(
+            &mut host,
+            &mut server,
+            open(&fixture.uri("BP/example.molang"), "1"),
+        )
+        .await;
+        for path in ["BP/one/a.json", "BP/new.json", "BP/two/b.json"] {
+            fixture.write(path, "{}");
+        }
+        fixture.write("salp/a.json", "{}");
+        fixture.write("BP/.git/a.json", "{}");
+        let changes = [
+            ("salp/a.json", 1),
+            ("BP/one", 1),
+            ("BP/.git", 1),
+            ("BP/example.molang", 2),
+            ("BP/new.json", 1),
+            ("BP/missing.json", 3),
+            ("BP/two", 1),
+        ]
+        .map(|(path, kind)| json!({"uri":fixture.uri(path),"type":kind}));
+        handle(
+            &mut host,
+            &mut server,
+            json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":changes}}),
+        )
+        .await;
+        for path in ["BP/one/a.json", "BP/new.json", "BP/two/b.json"] {
+            assert!(
+                server.analysis().contains_project_file(&fixture.uri(path)),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -3,7 +3,6 @@ import {
   acquireModelResource,
   snapshotModelResourceState,
   commitModelResourceTransition,
-  createModelResourceState,
   geometrySourceSnapshotForCapture,
   type ModelResourceState
 } from './modelEditorResource'
@@ -15,7 +14,6 @@ import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import type { GeometryDocument } from '@salpland/editor-model'
 
 function state(
   geometrySourceSnapshot: string,
@@ -52,14 +50,14 @@ function documentFactory(
         initialSource: initial[path] ?? '',
         parse: async source => source,
         sourcePath: path,
-        onOverlay: ({ source, dirty }) => overlay?.(path, source, dirty),
+        onOverlay: ({ source, dirty }) => overlay?.(path, source.toString(), dirty),
         revert: async () => initial[path] ?? ''
       })
     ) as EditorResourceHandle<DocumentResource<unknown>>
 }
 
 function emptyModelState(authored: string) {
-  return createModelResourceState({
+  return snapshotModelResourceState({
     geometry: { formatVersion: '1.21.0', geometries: [], extras: {}, legacy: false },
     geometrySourceSnapshot: authored,
     geometryPath: 'RP/models/cow.geo.json',
@@ -114,15 +112,13 @@ describe('Model Studio resource', () => {
       store,
       factory,
       (path, source, dirty) => {
-        overlays.push({ path, source, dirty })
+        overlays.push({ path, source: source.toString(), dirty })
       }
     )
     const initial = emptyModelState(authored)
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
 
     expect(await handle.resource.load(initial, { publish: false })).toBe(true)
@@ -168,10 +164,11 @@ describe('Model Studio resource', () => {
   })
 
   it('hydrates a clean linked animation without dirtying the model', async () => {
+    const walk = '{"animations":{"animation.walk":{"loop":true}}}'
     const store = new EditorResourceRegistry()
     const factory = documentFactory(store, {
       'RP/models/cow.geo.json': 'geometry 1',
-      'RP/animations/cow.animation.json': 'animation 1'
+      'RP/animations/cow.animation.json': walk
     })
     const geometry = factory('RP/models/cow.geo.json')
     const animation = factory('RP/animations/cow.animation.json')
@@ -185,7 +182,7 @@ describe('Model Studio resource', () => {
       store,
       factory,
       (path, source, dirty) => {
-        overlays.push({ path, source, dirty })
+        overlays.push({ path, source: source.toString(), dirty })
       }
     )
     await handle.resource.load(
@@ -200,15 +197,15 @@ describe('Model Studio resource', () => {
     )
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: 'RP/animations/cow.animation.json',
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async source => ({ source }) as never
+      animationPath: 'RP/animations/cow.animation.json'
     })
 
     await handle.resource.flush()
 
-    expect(handle.resource.value.value?.animation).toEqual({ source: 'animation 1' })
-    expect(handle.resource.value.value?.animationSourceSnapshot).toBe('animation 1')
+    expect(handle.resource.value.value?.animation).toMatchObject({
+      animations: { 'animation.walk': { loop: true } }
+    })
+    expect(handle.resource.value.value?.animationSourceSnapshot).toBe(walk)
     expect(handle.resource.dirty.value).toBe(false)
     expect(animation.resource.dirty.value).toBe(false)
     expect(overlays).toEqual([])
@@ -328,9 +325,7 @@ describe('Model Studio resource', () => {
     await handle.resource.load(state('geometry 1', 'animation 1'))
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: 'RP/animations/cow.animation.json',
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async source => ({ source }) as never
+      animationPath: 'RP/animations/cow.animation.json'
     })
     await handle.resource.commit(state('geometry 2', 'animation 2'))
 
@@ -376,9 +371,7 @@ describe('Model Studio resource', () => {
     await handle.resource.load(initial, { publish: false })
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
 
     await geometry.resource.commit('geometry 2')
@@ -425,9 +418,7 @@ describe('Model Studio resource', () => {
     await handle.resource.load(clean)
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: 'RP/animations/cow.animation.json',
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async source => ({ source }) as never
+      animationPath: 'RP/animations/cow.animation.json'
     })
     await geometry.resource.commit('geometry edited')
     await animation.resource.commit('animation edited')
@@ -475,6 +466,7 @@ describe('Model Studio resource', () => {
   })
 
   it('propagates code editor document commits through reactive dependencies', async () => {
+    const pig = '{"minecraft:geometry":[{"description":{"identifier":"geometry.pig"}}]}'
     const store = new EditorResourceRegistry()
     const factory = documentFactory(store, { 'RP/models/cow.geo.json': 'geometry 1' })
     const document = factory('RP/models/cow.geo.json')
@@ -490,18 +482,16 @@ describe('Model Studio resource', () => {
     await handle.resource.load(initial)
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
 
-    await document.resource.commit('geometry 2')
+    await document.resource.commit(pig)
 
-    await vi.waitFor(() =>
-      expect(handle.resource.value.value?.geometrySourceSnapshot).toBe('geometry 2')
-    )
+    await vi.waitFor(() => expect(handle.resource.value.value?.geometrySourceSnapshot).toBe(pig))
     expect(handle.resource.conflict.value).toBe(false)
-    expect(handle.resource.value.value?.geometry).toEqual({ source: 'geometry 2' })
+    expect(handle.resource.value.value?.geometry?.geometries).toMatchObject([
+      { description: { identifier: 'geometry.pig' } }
+    ])
 
     document.release()
     handle.release()
@@ -523,9 +513,7 @@ describe('Model Studio resource', () => {
     await handle.resource.load(initial)
     handle.resource.bindSources({
       geometryPath: 'RP/models/cow.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
+      animationPath: null
     })
 
     await handle.resource.commit({
@@ -538,56 +526,6 @@ describe('Model Studio resource', () => {
     expect(handle.resource.conflict.value).toBe(false)
     expect(handle.resource.value.value?.geometrySourceSnapshot).toBe('geometry 2')
     document.release()
-    handle.release()
-  })
-
-  it('ignores a source projection that finishes after the binding changes', async () => {
-    const store = new EditorResourceRegistry()
-    const factory = documentFactory(store, {
-      'RP/models/old.geo.json': 'old 1',
-      'RP/models/new.geo.json': 'new 1'
-    })
-    const oldDocument = factory('RP/models/old.geo.json')
-    const handle = acquireModelResource('RP/models/old.geo.json', null, store, factory)
-    await handle.resource.load({
-      ...state('old 1', 'animation 1'),
-      animation: null,
-      animationPath: null,
-      animationSourceSnapshot: null,
-      geometry: { source: 'old 1' } as never,
-      animationDirty: false
-    })
-
-    let resolveOldParse: ((value: GeometryDocument | null) => void) | undefined
-    handle.resource.bindSources({
-      geometryPath: 'RP/models/old.geo.json',
-      animationPath: null,
-      parseGeometry: async source =>
-        await new Promise<GeometryDocument | null>(resolve => {
-          resolveOldParse = resolve
-          void source
-        }),
-      parseAnimation: async () => null
-    })
-    await oldDocument.resource.commit('old 2')
-    await vi.waitFor(() => expect(resolveOldParse).toBeTypeOf('function'))
-
-    handle.resource.bindSources({
-      geometryPath: 'RP/models/new.geo.json',
-      animationPath: null,
-      parseGeometry: async source => ({ source }) as never,
-      parseAnimation: async () => null
-    })
-    await vi.waitFor(() =>
-      expect(handle.resource.value.value?.geometrySourceSnapshot).toBe('new 1')
-    )
-
-    resolveOldParse?.({ source: 'stale old projection' } as never)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(handle.resource.value.value?.geometrySourceSnapshot).toBe('new 1')
-
-    oldDocument.release()
     handle.release()
   })
 })

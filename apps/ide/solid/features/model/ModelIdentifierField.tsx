@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
-import { Combobox } from '@salpland/ui'
+import { Combobox } from '@salplabs/ui'
 import type { ModelPreviewController } from './useModelRuntime'
 
 /**

@@ -1,6 +1,4 @@
-import { STORAGE_AREAS } from '@salpland/ide-runtime/protocol'
-import { browserStorage, readStored, removeStored } from '~/utils/persistentStorage'
-import type { PersistentStorage } from '~/utils/persistentStorage'
+import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
 import { draftIdOf } from './drafts'
 import { createProjectRecords, recordPrefix } from './projectRecords'
 import { sanitizeThread, type AgentThread } from './threads'
@@ -39,51 +37,16 @@ function readThreads(values: readonly unknown[]): AgentThread[] {
   return values.map(sanitizeThread).filter((thread): thread is AgentThread => !!thread)
 }
 
-/** Where threads lived before they had a database: one localStorage list per project. */
-const legacyKey = (projectKey: string) => `salp-ide-agent:${projectKey}`
-
-function legacyThreads(storage: PersistentStorage | null, projectKey: string): AgentThread[] {
-  const raw = readStored(storage, legacyKey(projectKey))
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? readThreads(parsed) : []
-  } catch {
-    return []
-  }
-}
-
 /** Without IndexedDB (tests, locked-down browsers) threads last as long as the page. */
-export function createBrowserThreadStore(
-  legacy: PersistentStorage | null = browserStorage()
-): ThreadStore {
+export function createBrowserThreadStore(): ThreadStore {
   const records = createProjectRecords(STORAGE_AREAS.agentThreads.path, 'threads')
   return {
     async load(projectKey) {
-      const earlier = legacyThreads(legacy, projectKey)
-      if (!records.available()) return earlier
-      const prefix = recordPrefix(projectKey)
+      if (!records.available()) return []
       const stored: unknown[] = []
-      const keys = new Set<IDBValidKey>()
-      await records.transact(earlier.length ? 'readwrite' : 'readonly', store =>
-        records.scan(
-          store,
-          prefix,
-          cursor => {
-            stored.push(cursor.value)
-            keys.add(cursor.key)
-          },
-          () => {
-            for (const thread of earlier) {
-              if (keys.has(prefix + thread.id)) continue
-              store.put(thread, prefix + thread.id)
-              stored.push(thread)
-            }
-          }
-        )
+      await records.transact('readonly', store =>
+        records.scan(store, recordPrefix(projectKey), cursor => stored.push(cursor.value))
       )
-      // Only now are the moved threads durable.
-      if (earlier.length) removeStored(legacy, legacyKey(projectKey))
       return readThreads(stored)
     },
     async write(projectKey, changed, removed, accept) {
@@ -142,7 +105,7 @@ export function createThreadPersistence(
   type Save = { threads: readonly AgentThread[]; complete: boolean }
   type Project = {
     saved: Map<string, AgentThread>
-    /** After a storage failure, guard retries and queued changes until the project reopens. */
+    /** Reopening after a storage failure discards uncommitted deletions. */
     recovering: boolean
     conflicts: Map<string, string>
     latest: Save | null
@@ -200,11 +163,8 @@ export function createThreadPersistence(
     // Nothing left to write also ends an earlier failure.
     if (!changed.length && !removed.length) return settled(key, null)
     try {
-      await store.write(
-        key,
-        readThreads(changed),
-        removed,
-        project.recovering ? (id, current) => matches(project, id, current) : undefined
+      await store.write(key, readThreads(changed), removed, (id, current) =>
+        matches(project, id, current)
       )
       for (const id of removed) {
         if (!conflicts.has(id)) saved.delete(id)
@@ -283,8 +243,7 @@ export function createThreadPersistence(
         project.latest = { threads: [...threads, ...others], complete: queued.complete }
       } else project.latest = { threads, complete }
       if (!queued) project.pending = project.pending.then(() => flush(key, project))
-      // Only recovery writes must be checked before an automatic turn can start.
-      return project.recovering ? project.pending : undefined
+      return project.pending
     },
     /** Forget deleted threads with the next save, unless it has them again. */
     remove(key: string, ids: Iterable<string>): void {

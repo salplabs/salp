@@ -1,10 +1,9 @@
-import { reserveOverview } from '@salpland/pegea/features'
-import { guides } from '@salpland/pegea/extensions/guides'
-import { selectionMatches } from '@salpland/pegea/extensions/selectionMatches'
-import { showDirectives } from '@salpland/pegea/extensions/directives'
-import { stickyLines } from '@salpland/pegea/extensions/stickyLines'
+import { guides } from '@salplabs/pegea/extensions/guides'
+import { selectionMatches } from '@salplabs/pegea/extensions/selectionMatches'
+import { showDirectives } from '@salplabs/pegea/extensions/directives'
+import { stickyLines } from '@salplabs/pegea/extensions/stickyLines'
 import { editorLanguages, followEditorLanguages } from '../../extensions/languages'
-import { announce } from '@salpland/ui'
+import { announce } from '@salplabs/ui'
 import {
   changesTo,
   editorCommands,
@@ -16,20 +15,21 @@ import {
   type EditorViewOptions,
   type Selection,
   type Text
-} from '@salpland/pegea'
+} from '@salplabs/pegea'
 import {
   copyToClipboard,
   cutToClipboard,
   hasSelection,
   pasteFromClipboard
-} from '@salpland/pegea/features'
+} from '@salplabs/pegea/features'
 import {
   Hover,
   renderDocumentation,
   sectionHover,
+  textSurface,
   type LanguageFeatures,
   type OpenDocument
-} from '@salpland/pegea-lsp'
+} from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
 import {
   preferenceSnapshot,
@@ -37,6 +37,7 @@ import {
   type PreferenceId,
   type PreferenceValues
 } from '../../utils/idePreferences'
+import { showError } from '~/utils/showMessage'
 import {
   DOCUMENTATION_HOST,
   serverLanguageOf,
@@ -50,6 +51,7 @@ import { LanguageCommands } from './languageCommands'
 import { codeLanguage } from './languages'
 import { editorMenu } from './menus'
 import { EditorPanels, type EditorPanelsSnapshot } from './panels'
+import { OverviewStrip } from './overviewStrip'
 import { texturePreview } from './texturePreview'
 import type {
   CodeEditorHandle,
@@ -159,8 +161,6 @@ export class CodeEditor {
     // Restoring it before the view exists saves the work for a place that nobody sees.
     if (saved.selection) this.model.select(saved.selection)
     const hasOtherFont = this.applyFontSize(parent)
-    if (!input.isField && !matchMedia('(pointer: coarse)').matches)
-      reserveOverview(parent, this.overviewMode(parent))
     if (reused) {
       this.view = reused
       reused.open(this.model, this.viewOptions(), saved.scroll ?? undefined)
@@ -192,7 +192,7 @@ export class CodeEditor {
       !input.isField &&
       (!this.view.nativeSelection || matchMedia('(any-pointer: fine)').matches)
     ) {
-      void import('@salpland/pegea/extensions/drag').then(({ drag }) => {
+      void import('@salplabs/pegea/extensions/drag').then(({ drag }) => {
         if (!this.isDisposed) this.cleanups.push(this.view.use(drag))
       })
     }
@@ -224,16 +224,6 @@ export class CodeEditor {
     try {
       this.updateSticky()
       this.updateDirectives()
-      if (!input.isField && !this.view.nativeSelection) {
-        const resize = new ResizeObserver(() => this.updateOverview())
-        resize.observe(parent)
-        this.cleanups.push(() => {
-          resize.disconnect()
-          this.overview?.()
-          reserveOverview(parent, '')
-        })
-        this.updateOverview()
-      }
       if (options.texturePreview) this.cleanups.push(texturePreview(options.texturePreview)(this))
       this.startFeatures()
       // Its keys come before all others, because its popups are above everything else.
@@ -332,17 +322,22 @@ export class CodeEditor {
     try {
       return await this.commands.format(scope)
     } catch (error) {
-      if (!this.isDisposed) this.panels.showError(error, 'Could not format')
+      if (!this.isDisposed) showError('code', 'Could not format', error)
       return false
     }
   }
 
-  /** Selects a place, shows it in the middle and continues there. */
-  goTo(from: number, to = from): void {
+  /** Selects a place and shows it in the middle. */
+  show(from: number, to = from): void {
     if (this.isDisposed) return
     this.model.select({ ranges: [{ anchor: from, head: to }], main: 0 })
     this.view.reveal(from)
-    this.view.focus()
+  }
+
+  /** Shows a place and continues there. */
+  goTo(from: number, to = from): void {
+    this.show(from, to)
+    if (!this.isDisposed) this.view.focus()
   }
 
   // Options
@@ -358,7 +353,8 @@ export class CodeEditor {
       closeBrackets: values.editorCloseBrackets,
       bracketColors: values.editorBracketPairColors,
       whitespace: values.editorWhitespace,
-      wraps: values.editorWordWrap,
+      // A field is as high as its text, which leaves no room for a scrollbar.
+      wraps: !!isField || values.editorWordWrap,
       // Leave room for a software keyboard on touch screens.
       scrollBeyondLastLine: !isField && matchMedia('(pointer: coarse)').matches,
       ...(isField
@@ -373,39 +369,6 @@ export class CodeEditor {
     }
   }
 
-  private overview?: () => void
-  private strip = ''
-  private overviewMode(parent: HTMLElement) {
-    const { editorScreenReader, editorMinimap, editorScrollbarMarks } = preferenceSnapshot()
-    const width = parent.clientWidth
-    const strip =
-      editorScreenReader || width < 480
-        ? ''
-        : editorMinimap && width >= 720
-          ? 'map'
-          : editorScrollbarMarks
-            ? 'marks'
-            : ''
-    return strip
-  }
-  private updateOverview() {
-    const host = this.view.dom.parentElement!
-    const strip = this.overviewMode(host)
-    if (this.strip === strip) return
-    this.strip = strip
-    this.overview?.()
-    reserveOverview(host, strip)
-    if (!strip) return
-    void Promise.all([
-      import('@salpland/pegea/extensions/overview'),
-      strip === 'map' ? import('@salpland/pegea/extensions/minimap') : undefined
-    ]).then(([{ overview }, map]) => {
-      if (!this.isDisposed && this.strip === strip && !this.view.nativeSelection) {
-        this.overview?.()
-        this.overview = this.view.use(overview(map))
-      }
-    })
-  }
   lens?: { readonly title?: string | null; show(): void; dispose(): void }
   private lensVersion = 0
   private updateLens(enabled: boolean) {
@@ -426,14 +389,6 @@ export class CodeEditor {
       this.features.options.linkedEditing = enabled
       this.features.local?.linked(enabled)
     }
-    if (
-      !this.input.isField &&
-      !this.view.nativeSelection &&
-      (changed === 'editorMinimap' ||
-        changed === 'editorScrollbarMarks' ||
-        changed === 'editorScreenReader')
-    )
-      this.updateOverview()
     if (VIEW_PREFERENCES.has(changed)) this.view.setOptions(this.viewOptions())
     else if (changed === 'editorStickyScroll' || changed === 'editorStickyScrollLines')
       this.updateSticky()
@@ -564,7 +519,7 @@ export class CodeEditor {
       this.hover = undefined
     } else
       this.hover ??= new Hover(
-        view,
+        textSurface(view),
         sectionHover({
           sections: explain,
           renderMarkup: content => renderDocumentation(content, client?.host ?? DOCUMENTATION_HOST)
@@ -650,6 +605,8 @@ class EditorHost implements CodeEditorHost {
   editor: CodeEditor | null = null
   /** Goes from one document to the next, because a new one costs more than all the rest. */
   private view: EditorView | undefined
+  /** Beside the view, for as long as there is one. */
+  private overview: OverviewStrip | undefined
   private element: HTMLElement | null = null
   private key: string | undefined
   private snapshot: CodeEditorSnapshot = { panels: null, error: null }
@@ -688,7 +645,7 @@ class EditorHost implements CodeEditorHost {
 
   close(): void {
     this.closeEditor()
-    if (this.view) this.view.dom.style.visibility = 'hidden'
+    if (this.view) this.element!.style.visibility = 'hidden'
   }
 
   dispose(): void {
@@ -709,8 +666,12 @@ class EditorHost implements CodeEditorHost {
 
   private disposeView(): void {
     this.closeEditor()
+    this.overview?.dispose()
+    this.overview = undefined
     this.view?.dispose()
     this.view = undefined
+    // The next editor in this element may be a studio, which would stay hidden.
+    if (this.element) this.element.style.visibility = ''
   }
 
   private open(): void {
@@ -719,6 +680,9 @@ class EditorHost implements CodeEditorHost {
     this.key = options.input().documentKey
     let error: string | null = null
     try {
+      // Touch screens have no room for it, and no pointer that is precise enough.
+      if (!view && !options.input().isField && !matchMedia('(pointer: coarse)').matches)
+        this.overview = new OverviewStrip(element!)
       this.editor = new CodeEditor(
         element!,
         options,
@@ -727,7 +691,8 @@ class EditorHost implements CodeEditorHost {
         view
       )
       this.view = this.editor.view
-      if (view) view.dom.style.visibility = ''
+      if (!view) this.overview?.show(this.view)
+      element!.style.visibility = ''
     } catch (reason) {
       console.error(reason)
       this.disposeView()
@@ -778,7 +743,7 @@ class EditorHost implements CodeEditorHost {
         if (!editor) return
         const { text } = editor.model
         const at = Math.max(0, Math.min(text.lines, line) - 1)
-        editor.goTo(Math.min(text.lineEnd(at), text.lineStart(at) + Math.max(0, column - 1)))
+        editor.show(Math.min(text.lineEnd(at), text.lineStart(at) + Math.max(0, column - 1)))
       }
     }
     return handle

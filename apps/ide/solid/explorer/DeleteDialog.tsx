@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salpland/ui'
+import { Button, Checkbox, Collapsible, Dialog, Icon, Input, TreeIcon } from '@salplabs/ui'
 import type { FileTreeEntry } from '../../app/utils/fileTree'
 import { shallowEqual } from '../../app/utils/shallowEqual'
 import type { Explorer } from '../runtime/explorer'
@@ -72,7 +72,7 @@ export function DeleteDialog(
   return (
     <Dialog
       open={dialog().open}
-      onOpenChange={open => props.deletion.setOpen(open)}
+      onOpenChange={open => !open && props.deletion.close()}
       title="Move to Project Trash?"
       description="You can restore these items from Project Trash in Explorer."
       class="max-lg:z-[101]"
@@ -87,7 +87,7 @@ export function DeleteDialog(
             }}
             variant="ghost"
             disabled={dialog().pending}
-            onClick={() => props.deletion.setOpen(false)}
+            onClick={() => props.deletion.close()}
           >
             Cancel
           </Button>

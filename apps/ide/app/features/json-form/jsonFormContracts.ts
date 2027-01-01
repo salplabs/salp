@@ -43,11 +43,13 @@ export const JSON_FORM_COMMANDS = [
   'collapse',
   'edit',
   'add',
+  'goToDefinition',
   'rename',
   'selectAlike',
   'moveDown',
   'moveUp',
   'duplicate',
+  'toggleComment',
   'delete',
   'deleteBackward'
 ] as const
@@ -60,8 +62,9 @@ export type JsonFormCommandTarget = {
 }
 
 type JsonFormEditorCapabilities = JsonFormCommandTarget & {
-  query?: () => string
-  setQuery?: (value: string) => void
+  searchMode?: () => 'find' | 'replace' | null
+  setSearch?: (mode: 'find' | 'replace' | null) => void
+  canReplace?: () => boolean
   problemCount?: () => number
   /** Whether anything is worse than a warning. */
   hasErrors?: () => boolean
@@ -78,6 +81,19 @@ type JsonFormEditorCapabilities = JsonFormCommandTarget & {
   showKeys?: () => boolean
   toggleShowKeys?: () => void
   openSource?: () => void
+  /** What a build does with the file, from the comment at its top. */
+  build?: {
+    isAvailable: () => boolean
+    /** How many things are set. */
+    count: () => number
+    /** The comment has a mistake, so nobody knows what is set. */
+    isUnreadable: () => boolean
+    worstProblem: () => 'error' | 'warning' | null
+    isOpen: () => boolean
+    toggle: () => void
+    /** A phone has the button at the bottom, not in the bar of the tab. */
+    isAtBottom: () => boolean
+  }
 }
 
 declare module '~/workbench/editor/ideTabs' {

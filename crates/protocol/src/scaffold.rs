@@ -78,10 +78,8 @@ pub struct ScaffoldPresetInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub target_version: Option<String>,
-    #[serde(default)]
     pub experimental_gameplay: Vec<String>,
     /// Configurable values accepted by the preset writer.
-    #[serde(default)]
     pub values: Vec<String>,
 }
 

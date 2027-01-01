@@ -1,6 +1,6 @@
-import type { NativeUpdate, NativeUpdateProgress, UpdateChannel } from '@salpland/protocol'
+import type { NativeUpdate, NativeUpdateProgress, UpdateChannel } from '@salplabs/protocol'
 import { createSignal } from '@solidjs/signals'
-import { formatFileSize } from '@salpland/ui'
+import { formatFileSize } from '@salplabs/ui'
 import type { createTaskProgress } from '~/shared/taskProgress'
 import type { createToastQueue } from './useToast'
 

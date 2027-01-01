@@ -1,4 +1,4 @@
-import { EditorDocument, EditorModel, EditorView } from '@salpland/pegea'
+import { EditorDocument, EditorModel, EditorView } from '@salplabs/pegea'
 import { ServerLabels } from '../../src/labels'
 
 const model = new EditorModel(new EditorDocument('entry = translation\n'.repeat(50000)))

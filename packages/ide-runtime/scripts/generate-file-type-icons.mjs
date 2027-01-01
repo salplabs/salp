@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
-const DATA_PATH = 'crates/bedrock/bedrock_data'
+const DATA_PATH = 'packages/data/source'
 const ICONS_OUTPUT = 'packages/ide-runtime/src/generated/fileTypeIcons.json'
 const PACKS_OUTPUT = 'packages/ide-runtime/src/generated/packTypes.json'
 /** IDE pack accent colors; keyed by pack id from packDefinitions.json. */
@@ -126,11 +126,13 @@ export function generatePackTypes(definitions) {
 
 export function readFileTypeIconSources(root = ROOT) {
   const data = join(root, DATA_PATH)
-  const definitions = readdirSync(join(data, 'fileDefinition'))
-    .filter(name => name.endsWith('.json'))
-    .sort()
-    .map(name => JSON.parse(readFileSync(join(data, 'fileDefinition', name), 'utf8')))
-  const packs = JSON.parse(readFileSync(join(data, 'packDefinitions.json'), 'utf8'))
+  const definitions = ['bedrock/fileDefinition', 'salp/fileDefinition'].flatMap(folder =>
+    readdirSync(join(data, folder))
+      .filter(name => name.endsWith('.json'))
+      .sort()
+      .map(name => JSON.parse(readFileSync(join(data, folder, name), 'utf8')))
+  )
+  const packs = JSON.parse(readFileSync(join(data, 'bedrock/packDefinitions.json'), 'utf8'))
   return { definitions, packs }
 }
 

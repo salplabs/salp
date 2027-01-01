@@ -1,26 +1,18 @@
-//! Retained pure loading, transformation, script and encoding queries.
+//! Pure loading and script compilation, with the results a build session keeps.
 //!
-//! The project host owns scheduling, filesystem effects and output publication.
-//! This database cannot link language/index engines through feature unification.
+//! The project host owns scheduling, filesystem effects and output
+//! publication. Results live next to the sources and entry graphs they come
+//! from: one load per source and one output per script entry, each replaced
+//! when what it read changes.
 
 mod capture;
-mod database;
 mod error;
-mod inventory;
 mod modules;
 mod script;
+mod script_output;
 
 pub use capture::{SourceCapture, SourcesCheckpoint};
-pub use database::{Db, SalpDatabase};
 pub use error::BuildQueryError;
-pub use inventory::SourceInventory;
-pub(crate) use modules::load_text;
-pub use modules::{
-    loaded_module, module_content_to_pipeline, LoadedModuleView, LoaderOptions, ModuleContentKind,
-    ModuleContentView,
-};
+pub(crate) use modules::{load_text, LoaderOptions};
 pub use salp_source::SourceFile;
-pub use script::{
-    script_bundle, script_module, BundleValue, GraphValue, ModuleValue, ScriptCheckpoint,
-    ScriptEntry, ScriptModule, ScriptSession,
-};
+pub use script::{ScriptCheckpoint, ScriptSession};

@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Button, Window } from '@salpland/ui'
+import { Button, Window } from '@salplabs/ui'
 import type { Settings } from '../runtime/windows/settings'
 import { WorkflowPicker, WorkflowPreview } from './EditorDefaultSettings'
 

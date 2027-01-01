@@ -53,10 +53,10 @@ pub enum TextureSetLayerKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextureSetDiagnostic {
-    pub code: String,
+    pub code: &'static str,
     pub instance_path: String,
     pub message: String,
-    pub help: String,
+    pub help: &'static str,
 }
 
 impl From<BedrockSchemaDiagnostic> for TextureSetDiagnostic {

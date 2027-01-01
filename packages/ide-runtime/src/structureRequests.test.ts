@@ -6,7 +6,7 @@ vi.mock('./nativeProtocol', () => ({ ensureNativeProtocol: vi.fn() }))
 vi.mock('@tauri-apps/api/core', async () => ({
   invoke: (await import('./test/serviceFixtures')).framedInvoke((...args) => ports.invoke(...args))
 }))
-vi.mock('@salpland/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
+vi.mock('@salplabs/salp-wasm/bedrock-data', () => ({ default: 'https://example.test/bedrock.bin' }))
 vi.mock('./languageOps', async () => ({
   ...(await vi.importActual<typeof import('./languageOps')>('./languageOps')),
   languageCreateMcstructure: ports.create

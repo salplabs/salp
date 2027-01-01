@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use oxc::{
     allocator::Allocator,
     ast::ast::*,
-    ast_visit::{walk, Visit},
+    ast_visit::{walk_js, VisitJs},
     parser::Parser,
     span::SourceType,
 };
@@ -28,6 +28,8 @@ pub struct RestrictedScriptPolicy;
 pub struct ScriptBundle {
     pub source: String,
     pub dependencies: BTreeSet<Utf8PathBuf>,
+    /// Files that weren't there and would change what an import finds.
+    pub absent: BTreeSet<Utf8PathBuf>,
     pub exports: BTreeSet<String>,
 }
 
@@ -53,7 +55,7 @@ pub async fn bundle_script(
     source: &str,
     _policy: RestrictedScriptPolicy,
 ) -> Result<ScriptBundle, BundleError> {
-    bundle_script_with_program(fs, path, source, RestrictedScriptPolicy, None).await
+    bundle_script_with_program(fs, path, source, None, None).await
 }
 
 /// Reuse only successful pure stages from this explicitly owned prepare batch.
@@ -61,7 +63,7 @@ pub async fn bundle_script_with_program(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     source: &str,
-    _policy: RestrictedScriptPolicy,
+    compiler: Option<&dyn crate::Compiler>,
     program: Option<&RestrictedScriptProgram>,
 ) -> Result<ScriptBundle, BundleError> {
     let mut graph = Graph {
@@ -72,11 +74,12 @@ pub async fn bundle_script_with_program(
         pending: BTreeSet::new(),
         order: Vec::new(),
         imports: BTreeSet::new(),
+        absent: BTreeSet::new(),
         external: SALP_MODULES.iter().map(|name| (*name).to_owned()).collect(),
     };
     let context = BundleContext {
         sources: None,
-        compiler: None,
+        compiler,
         entry: path,
         restricted_program: program,
         mapped: true,
@@ -210,7 +213,7 @@ fn is_package_import(specifier: &str) -> bool {
     }
 }
 
-impl<'a> Visit<'a> for PolicyVisitor<'_> {
+impl<'a> VisitJs<'a> for PolicyVisitor<'_> {
     fn visit_import_declaration(&mut self, node: &ImportDeclaration<'a>) {
         let Some(specifier) = node.source.value.as_str() else {
             self.reject(
@@ -228,7 +231,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
             );
         }
         self.dependencies.push(specifier.to_owned());
-        walk::walk_import_declaration(self, node);
+        walk_js::walk_import_declaration(self, node);
     }
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         self.reject(
@@ -260,12 +263,12 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
     }
     fn visit_function(&mut self, node: &Function<'a>, flags: oxc::syntax::scope::ScopeFlags) {
         self.depth += 1;
-        walk::walk_function(self, node, flags);
+        walk_js::walk_function(self, node, flags);
         self.depth -= 1;
     }
     fn visit_arrow_function_expression(&mut self, node: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk::walk_arrow_function_expression(self, node);
+        walk_js::walk_arrow_function_expression(self, node);
         self.depth -= 1;
     }
     fn visit_await_expression(&mut self, node: &AwaitExpression<'a>) {
@@ -276,7 +279,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
                 "top-level await is not supported in synchronous scripts",
             );
         }
-        walk::walk_await_expression(self, node);
+        walk_js::walk_await_expression(self, node);
     }
     fn visit_for_of_statement(&mut self, node: &ForOfStatement<'a>) {
         if node.r#await && self.depth == 0 {
@@ -286,7 +289,7 @@ impl<'a> Visit<'a> for PolicyVisitor<'_> {
                 "top-level await is not supported in synchronous scripts",
             );
         }
-        walk::walk_for_of_statement(self, node);
+        walk_js::walk_for_of_statement(self, node);
     }
 }
 
@@ -463,13 +466,7 @@ fn emit(
     for &id in &graph.order {
         let linked = match program {
             Some(program) => program.link(&modules[id], id, &prefix, &runtime, &plan.externals),
-            None => link::link_isolated(
-                &modules[id],
-                id,
-                &prefix,
-                |dep| runtime[dep].as_ref(),
-                &plan.externals,
-            ),
+            None => link::link_isolated(&modules[id], id, &prefix, &runtime, &plan.externals),
         };
         let (linked, locals) = linked.map_err(|error| {
             import_error(
@@ -531,12 +528,20 @@ fn emit(
     source.push('\n');
     let exports = plan.surfaces[entry].exports.keys().cloned().collect();
     let entry_path = Utf8PathBuf::from(graph.modules[entry].path.as_ref());
+    let mut absent = graph.absent;
+    let probed = graph.resolver.probed().into_iter();
+    absent.extend(
+        probed.filter_map(|(path, kind)| {
+            (kind == super::resolve::ProbeKind::Missing).then_some(path)
+        }),
+    );
     let mut dependencies = graph.imports;
-    dependencies.extend(graph.resolver.consulted());
+    dependencies.extend(graph.resolver.consulted().into_keys());
     dependencies.remove(&entry_path);
     Ok(ScriptBundle {
         source,
         dependencies,
+        absent,
         exports,
     })
 }
@@ -1137,10 +1142,9 @@ mod projection_tests {
         let fresh = bundle_script(fs, path, &source, RestrictedScriptPolicy)
             .await
             .unwrap();
-        let projected =
-            bundle_script_with_program(fs, path, &source, RestrictedScriptPolicy, Some(program))
-                .await
-                .unwrap();
+        let projected = bundle_script_with_program(fs, path, &source, None, Some(program))
+            .await
+            .unwrap();
         assert_eq!(projected.source, fresh.source);
         assert_eq!(projected.dependencies, fresh.dependencies);
         assert_eq!(projected.exports, fresh.exports);
@@ -1239,16 +1243,11 @@ mod projection_tests {
         ]);
         let program = RestrictedScriptProgram::default();
         let source = "import value from './helper.js'; export default value;";
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("CommonJS"));
         fs.write(
             Utf8Path::new("helper.js"),
@@ -1256,28 +1255,18 @@ mod projection_tests {
         )
         .await
         .unwrap();
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("cyclic"));
         fs.remove_file(Utf8Path::new("helper.js")).await.unwrap();
-        let error = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("main.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
+        let error =
+            bundle_script_with_program(&fs, Utf8Path::new("main.js"), source, None, Some(&program))
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("was not found"));
         fs.write(Utf8Path::new("helper.js"), b"export default 42;")
             .await
@@ -1304,15 +1293,10 @@ mod projection_execution_tests {
         let program = RestrictedScriptProgram::default();
         let mut host = salp_script::JavaScriptHost::new();
         for (index, path) in ["one.js", "two.js", "three.js"].iter().enumerate() {
-            let bundle = bundle_script_with_program(
-                &fs,
-                Utf8Path::new(path),
-                source,
-                RestrictedScriptPolicy,
-                Some(&program),
-            )
-            .await
-            .unwrap();
+            let bundle =
+                bundle_script_with_program(&fs, Utf8Path::new(path), source, None, Some(&program))
+                    .await
+                    .unwrap();
             let value = host.call_generator(path, &bundle.source).unwrap();
             assert_eq!(
                 value,
@@ -1326,15 +1310,10 @@ mod projection_execution_tests {
         let hits = program.stats().2;
         assert!(hits[0] > 0 && hits[1] > 0 && hits[3] > 0, "{hits:?}");
         fs.write(Utf8Path::new("counter.js"), b"export function next() { globalThis.effectCount = (globalThis.effectCount || 0) + 10; return globalThis.effectCount; }").await.unwrap();
-        let bundle = bundle_script_with_program(
-            &fs,
-            Utf8Path::new("four.js"),
-            source,
-            RestrictedScriptPolicy,
-            Some(&program),
-        )
-        .await
-        .unwrap();
+        let bundle =
+            bundle_script_with_program(&fs, Utf8Path::new("four.js"), source, None, Some(&program))
+                .await
+                .unwrap();
         assert_eq!(
             host.call_generator("four.js", &bundle.source).unwrap(),
             salp_script::GeneratorOutput::Value(salp_script::ScriptValue::Json(

@@ -1,6 +1,6 @@
 import { onCleanup } from '@solidjs/signals'
 
-import type { OpenedProject } from '@salpland/ide-runtime/protocol'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { useIdeWorkspace } from './useIdeWorkspace'
 
 type Workspace = ReturnType<typeof useIdeWorkspace>

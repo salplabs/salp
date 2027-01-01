@@ -7,7 +7,7 @@
  * `useSidebarHost()`; the shell, activity rail, View menu, command palette
  * and keybinding pick the pane up automatically.
  */
-import type { ShellRegionId, ShellViewDescriptor } from '@salpland/ide-core/layout'
+import type { ShellRegionId, ShellViewDescriptor } from '@salplabs/ide-core/layout'
 import type { ActionKeybind } from './actions'
 
 type BuiltinSidebarPaneId =
@@ -18,13 +18,6 @@ type BuiltinSidebarPaneId =
   | 'worlds'
   | 'extensions'
 export type SidebarPaneId = BuiltinSidebarPaneId | `extension.${string}`
-
-/** Each shell region is one resizable island column; these are their size-storage ids. */
-const IDE_SIDEBAR_CONTENT_STORAGE_ID = 'sidebar-content'
-export const IDE_SIDEBAR_REGION_STORAGE_IDS: Record<ShellRegionId, string> = {
-  left: IDE_SIDEBAR_CONTENT_STORAGE_ID,
-  right: `${IDE_SIDEBAR_CONTENT_STORAGE_ID}-right`
-}
 
 type IdeSidebarPaneDef = {
   id: SidebarPaneId
@@ -63,8 +56,8 @@ export const IDE_SIDEBAR_PANES: Record<SidebarPaneId, IdeSidebarPaneDef> = {
     label: 'Agent',
     mobile: false,
     icon: 'i-lucide-bot',
-    defaultRegion: 'right',
-    keybind: { key: 'l', primary: true, shift: true }
+    // No default keybinding: ⌘I opens the agent's panel, and ⇧⌘L belongs to the code editor.
+    defaultRegion: 'right'
   },
   worlds: {
     id: 'worlds',

@@ -417,6 +417,50 @@ mod tests {
     }
 
     #[test]
+    fn an_entity_finds_a_geometry_that_inherits() {
+        let file = |path: &str, source: &str| BedrockProjectFile {
+            path: path.into(),
+            source: source.into(),
+        };
+        let session = ProjectIndexSession::from_files(
+            Default::default(),
+            vec![
+                file(
+                    "BP/entities/witch.json",
+                    r#"{"minecraft:entity":{"description":{"identifier":"demo:witch"}}}"#,
+                ),
+                file(
+                    "RP/entity/witch.json",
+                    r#"{"minecraft:client_entity":{"description":{"identifier":"demo:witch","geometry":{"default":"geometry.witch"}}}}"#,
+                ),
+                file(
+                    "RP/models/entity/witch.json",
+                    r#"{"format_version":"1.8.0","geometry.witch:geometry.villager":{"bones":[]}}"#,
+                ),
+            ],
+            PackRoots {
+                behavior_pack: Some("BP".into()),
+                resource_pack: Some("RP".into()),
+                ..Default::default()
+            },
+        );
+        let geometry = "RP/models/entity/witch.json";
+        assert_eq!(
+            session
+                .model_assets_for_path("BP/entities/witch.json")
+                .owners[0]
+                .geometries,
+            [ModelGeometryBinding {
+                identifier: "geometry.witch".into(),
+                path: Some(geometry.into()),
+            }]
+        );
+        let seed = session.model_assets_for_path(geometry);
+        assert_eq!(seed.seed_identifiers, ["geometry.witch"]);
+        assert_eq!(seed.owners[0].path, "RP/entity/witch.json");
+    }
+
+    #[test]
     fn model_assets_keep_render_controllers_in_owner_order() {
         let path = "RP/entity/cow.json";
         let project = ProjectIndexSession::from_files(Default::default(),
@@ -567,7 +611,7 @@ mod tests {
                 version: "1.21.0".into(),
                 revision: "0123456789abcdef0123456789abcdef01234567".into(),
             },
-            release.pack_layer(),
+            release,
         );
         let pack = project.pack_layer();
         let layers = Layers::new(Some(&pack), Some(&vanilla));

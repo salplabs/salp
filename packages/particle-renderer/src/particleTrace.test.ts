@@ -1,4 +1,4 @@
-import { Group, PerspectiveCamera } from '@salpland/scene'
+import { Group, PerspectiveCamera } from '@salplabs/scene'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { traceParticleEffect, traceParticlePath } from './particleTrace'
 import { ParticleEffectInstance } from './emitter'
@@ -342,6 +342,15 @@ describe('particle traces', () => {
     expect(here.position[1]).toBeCloseTo(picked.worldPosition.y, 4)
     expect(trace.lives[picked.id]).toMatchObject({ id: picked.id, lifetime: path.lifetime })
     runtime.dispose()
+  })
+
+  it('keeps the paths of the particles it is asked to follow', async () => {
+    const input = { document: document(STEADY), runtime: options, duration: 3 }
+    const { paths } = await traceParticleEffect({ ...input, follows: id => id % 2 === 1 })
+    expect(paths[2]).toBeUndefined()
+    for (const id of [1, 5, 31]) expect(paths[id]).toEqual(await traceParticlePath(input, id))
+    expect(paths[5]!.points.length).toBeGreaterThan(20)
+    expect(paths[5]!.diedAt).not.toBeNull()
   })
 
   it('say when and how the effect starts others, as the stage does', async () => {

@@ -1,4 +1,4 @@
-import { Object3D } from '@salpland/scene'
+import { Object3D } from '@salplabs/scene'
 import { describe, expect, it } from 'vite-plus/test'
 import { PoseHistory } from './poseHistory'
 

@@ -1,7 +1,7 @@
 use super::{
     collect_enum_values, dedup_json_values, specialize_format_version_schema, BedrockCatalog,
-    BedrockCompletionTarget, BedrockDynamicProperty, CompletionValueMetadataBuilder,
-    EmbeddedLanguageActivation, EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
+    BedrockCompletionTarget, BedrockDynamicProperty, EmbeddedLanguageActivation,
+    EmbeddedMcfunctionLeadingSlash, SchemaMetadata, TestValidator,
     MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES,
 };
 use salp_json::{JsonPathSegment, Severity};
@@ -49,28 +49,13 @@ fn validation_codes(
     catalog: &BedrockCatalog,
     definition: &str,
     document: &Value,
-) -> Vec<(String, String)> {
+) -> Vec<(String, &'static str)> {
     catalog
         .validate_value(definition, document)
         .unwrap()
         .into_iter()
         .map(|finding| (finding.instance_path, finding.code))
         .collect()
-}
-
-fn entity_components() -> (Value, [JsonPathSegment; 2]) {
-    let instance = json!({
-        "format_version": "1.21.0",
-        "minecraft:entity": {
-            "description": { "identifier": "demo:entity" },
-            "components": {}
-        }
-    });
-    let path = [
-        JsonPathSegment::Property("minecraft:entity".into()),
-        JsonPathSegment::Property("components".into()),
-    ];
-    (instance, path)
 }
 
 pub(super) fn valid(catalog: &BedrockCatalog, definition: &str, document: &Value) {
@@ -95,7 +80,10 @@ pub(super) fn invalid(catalog: &BedrockCatalog, definition: &str, document: &Val
 fn validation_can_retain_an_inline_integer_fragment() {
     let catalog = catalog();
     let schema = catalog
-        .resolve_schema("block/components/vector.json#/minItems", None)
+        .resolve_schema(
+            "bedrock/schema/block/components/vector.json#/minItems",
+            None,
+        )
         .unwrap();
     assert_eq!(
         schema.root_schema_arc(true).unwrap().get().as_u64(),
@@ -108,23 +96,23 @@ fn manifest_translation_schema_matches_literal_text() {
     let catalog = catalog();
     let schema = catalog
         .schemas
-        .projected("general/reference/translationKey.json", true)
+        .projected("bedrock/schema/general/reference/translationKey.json", true)
         .unwrap();
     assert_eq!(
         catalog.schema_matches_instance(
             schema,
-            "general/reference/translationKey.json",
+            "bedrock/schema/general/reference/translationKey.json",
             &json!("Hello there"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
     assert_eq!(
         catalog.schema_matches_instance(
             schema,
-            "general/reference/translationKey.json",
+            "bedrock/schema/general/reference/translationKey.json",
             &json!("pack.name"),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         ),
         Some(true)
     );
@@ -216,7 +204,7 @@ fn client_biome_schemas_check_water_opacity() {
 #[test]
 fn tellraw_schema_accepts_documented_raw_message_forms() {
     let catalog = catalog();
-    let reference = "/data/packages/minecraftBedrock/schema/general/tellraw.json";
+    let reference = "/data/bedrock/schema/general/tellraw.json";
     let valid = json!({
         "rawtext": [
             { "text": "Hello" },
@@ -930,7 +918,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
     assert_eq!(
         findings
             .iter()
-            .map(|finding| (finding.code.as_str(), finding.message.as_str()))
+            .map(|finding| (finding.code, finding.message.as_str()))
             .collect::<Vec<_>>(),
         [(
             "format-version",
@@ -958,7 +946,7 @@ fn bedrock_filter_tests_are_scoped_to_their_introducing_format_version() {
             .validate_value("entity", &tamed("1.26.0"))
             .unwrap()
             .iter()
-            .map(|finding| finding.code.as_str())
+            .map(|finding| finding.code)
             .collect::<Vec<_>>(),
         ["format-version"]
     );
@@ -1137,7 +1125,7 @@ fn format_version_requirements_hide_properties_the_document_predates() {
 fn version_dispatch_reports_errors_from_the_active_schema() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "item/main.json".into(),
+        "bedrock/schema/item/main.json".into(),
         json!({
             "anyOf": [
                 { "x-salp-requires": { "formatVersion": { "exclusiveMaximum": "1.26.30" } } },
@@ -1538,18 +1526,21 @@ fn pack_spider_seed_types_come_from_file_definitions() {
 fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
     let first = catalog();
     let second = catalog();
-    let schema = first.schemas.raw("manifest/main.json").unwrap();
+    let schema = first
+        .schemas
+        .raw("bedrock/schema/manifest/main.json")
+        .unwrap();
     assert_eq!(
         schema.id(),
-        second.schemas.raw("manifest/main.json").unwrap().id()
+        second
+            .schemas
+            .raw("bedrock/schema/manifest/main.json")
+            .unwrap()
+            .id()
     );
     assert!(!std::sync::Arc::ptr_eq(
         &first.schemas.projected,
         &second.schemas.projected,
-    ));
-    assert!(!std::sync::Arc::ptr_eq(
-        &first.schemas.completion_values,
-        &second.schemas.completion_values,
     ));
     assert!(!std::sync::Arc::ptr_eq(
         &first.validators,
@@ -1557,10 +1548,7 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
     ));
 
     first
-        .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/manifest/main.json",
-            None,
-        )
+        .resolve_schema("/data/bedrock/schema/manifest/main.json", None)
         .and_then(|schema| schema.validate_value(&json!({})))
         .unwrap();
     // Bundled validators are shared by every catalog; each checks the
@@ -1571,7 +1559,7 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
         .read()
         .unwrap()
         .by_selection
-        .contains_key("manifest/main.json"));
+        .contains_key("bedrock/schema/manifest/main.json"));
     assert!(first.validators.lock().unwrap().values.is_empty());
     assert!(second.validators.lock().unwrap().values.is_empty());
     assert!(second.schemas.projected.read().unwrap().is_empty());
@@ -1581,9 +1569,12 @@ fn bundled_catalogs_share_raw_schemas_and_isolate_context_caches() {
 fn catalog_overrides_do_not_mutate_shared_raw_schemas() {
     let mut overridden = catalog();
     let bundled = catalog();
-    let original = bundled.schemas.raw("manifest/main.json").unwrap();
+    let original = bundled
+        .schemas
+        .raw("bedrock/schema/manifest/main.json")
+        .unwrap();
     overridden.schemas = overridden.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({"type": "integer"}),
     )]));
 
@@ -1597,7 +1588,11 @@ fn catalog_overrides_do_not_mutate_shared_raw_schemas() {
         .is_empty());
     assert_eq!(
         original.id(),
-        bundled.schemas.raw("manifest/main.json").unwrap().id()
+        bundled
+            .schemas
+            .raw("bedrock/schema/manifest/main.json")
+            .unwrap()
+            .id()
     );
 }
 
@@ -1611,13 +1606,6 @@ fn defers_parsing_bundled_schemas_until_validation() {
     assert!(!findings.is_empty());
     assert!(catalog.schemas.parsed_len() > 0);
     assert!(catalog.schemas.parsed_len() < catalog.schemas.keys().len());
-}
-
-#[test]
-fn mcfunction_command_data_is_available() {
-    let source = BedrockCatalog::mcfunction_command_data().expect("command data");
-    assert!(source.contains("\"vanilla\""));
-    assert!(source.contains("\"commandName\""));
 }
 
 #[test]
@@ -1825,7 +1813,7 @@ fn validator_cache_keeps_format_version_specializations_separate() {
     let versions: std::collections::BTreeSet<_> = shared
         .by_selection
         .iter()
-        .filter(|(selection, _)| selection.starts_with("block/"))
+        .filter(|(selection, _)| selection.starts_with("bedrock/schema/block/"))
         .flat_map(|(_, validators)| validators.iter().map(|entry| entry.version.clone()))
         .collect();
     assert!(versions.contains(&Some("1.20.0".into())));
@@ -1864,7 +1852,10 @@ fn derives_embedded_molang_pointer_patterns_through_schema_refs() {
 #[test]
 fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
     let catalog = catalog();
-    let command = catalog.schemas.get("general/command.json").unwrap();
+    let command = catalog
+        .schemas
+        .get("bedrock/schema/general/command.json")
+        .unwrap();
     assert_eq!(
         command
             .get("contentMediaType")
@@ -1884,7 +1875,7 @@ fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
 
     let animation_event = catalog
         .schemas
-        .get("general/reference/animationEvent.json")
+        .get("bedrock/schema/general/reference/animationEvent.json")
         .unwrap();
     assert_eq!(
         animation_event
@@ -1901,7 +1892,10 @@ fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
         Some(&json!(["/", "@"]))
     );
 
-    let molang = catalog.schemas.get("molang/embedded.json").unwrap();
+    let molang = catalog
+        .schemas
+        .get("bedrock/schema/molang/embedded.json")
+        .unwrap();
     assert_eq!(
         molang
             .pointer("/anyOf/0/contentMediaType")
@@ -1909,7 +1903,9 @@ fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
             .as_ref(),
         Some(&json!("text/x-molang"))
     );
-    assert!(collect_enum_values(&catalog, "molang/embedded.json", molang, 0).is_empty());
+    assert!(
+        collect_enum_values(&catalog, "bedrock/schema/molang/embedded.json", molang, 0).is_empty()
+    );
 
     let definitions = BedrockDataHandle::current()
         .unwrap()
@@ -1931,8 +1927,12 @@ fn embedded_languages_are_schema_annotations_without_placeholder_enums() {
 #[test]
 fn json_editor_properties_expose_embedded_language_rules() {
     let catalog = catalog();
-    let command = catalog.schemas.get("general/command.json").unwrap();
-    let property = catalog.schema_property("command", command, "general/command.json");
+    let command = catalog
+        .schemas
+        .get("bedrock/schema/general/command.json")
+        .unwrap();
+    let property =
+        catalog.schema_property("command", command, "bedrock/schema/general/command.json");
     assert_eq!(property.embedded_languages.len(), 1);
     assert_eq!(property.embedded_languages[0].language, "mcfunction");
     assert_eq!(
@@ -1942,12 +1942,12 @@ fn json_editor_properties_expose_embedded_language_rules() {
 
     let animation_event = catalog
         .schemas
-        .get("general/reference/animationEvent.json")
+        .get("bedrock/schema/general/reference/animationEvent.json")
         .unwrap();
     let property = catalog.schema_property(
         "event",
         animation_event,
-        "general/reference/animationEvent.json",
+        "bedrock/schema/general/reference/animationEvent.json",
     );
     assert_eq!(
         property
@@ -2442,107 +2442,6 @@ fn classification_preserves_path_aliases_and_match_precedence() {
 }
 
 #[test]
-fn entity_component_properties_shared_match_owned_and_reuse_arcs() {
-    use std::sync::Arc;
-
-    let catalog = catalog();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let owned = schema.properties(&path, Some(&instance), false).unwrap();
-    let shared = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(owned.len(), shared.len());
-    assert!(owned
-        .iter()
-        .zip(shared.iter())
-        .all(|(left, right)| left == right.as_ref()));
-
-    let again = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(shared.len(), again.len());
-    let reused = shared
-        .iter()
-        .zip(again.iter())
-        .filter(|(left, right)| Arc::ptr_eq(left, right))
-        .count();
-    // Warm shallow hits must share the cached Arc; dynamic/combinator
-    // branches that never enter the shallow cache may still allocate.
-    assert!(
-        reused * 2 > shared.len(),
-        "expected most component properties to reuse shallow Arcs, reused={reused}/{}",
-        shared.len()
-    );
-}
-
-#[test]
-fn entity_completion_properties_match_full_completion_fields_and_upgrade_cleanly() {
-    let catalog = BedrockCatalog::bundled().unwrap();
-    let (instance, path) = entity_components();
-    let schema = catalog.resolve_schema("entity", None).unwrap();
-    let completion = schema
-        .completion_properties(&path, Some(&instance), |_| true)
-        .unwrap();
-    let filtered = schema
-        .completion_properties(&path, Some(&instance), |name| name.contains("minecraft:ph"))
-        .unwrap();
-    let full = schema
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-
-    assert_eq!(completion.len(), full.len());
-    assert!(
-        !filtered.is_empty() && filtered.len() < completion.len(),
-        "filtered={}",
-        filtered.len()
-    );
-    for (left, right) in completion.iter().zip(full.iter()) {
-        assert_eq!(left.name, right.name);
-        assert_eq!(left.title, right.title, "{}", left.name);
-        assert_eq!(left.description, right.description, "{}", left.name);
-        assert_eq!(
-            left.markdown_description, right.markdown_description,
-            "{}",
-            left.name
-        );
-        assert_eq!(left.types, right.types, "{}", left.name);
-        assert_eq!(left.default, right.default, "{}", left.name);
-        assert_eq!(
-            left.default_snippets.first(),
-            right.default_snippets.first(),
-            "{}",
-            left.name
-        );
-        if left.default.is_none() {
-            assert_eq!(
-                left.value_options.first(),
-                right.value_options.first(),
-                "{}",
-                left.name
-            );
-        }
-        assert_eq!(left.deprecated, right.deprecated, "{}", left.name);
-        assert_eq!(left.do_not_suggest, right.do_not_suggest, "{}", left.name);
-        assert_eq!(left.sort_text, right.sort_text, "{}", left.name);
-    }
-    // Calling `properties_shared` after `completion_properties` must still
-    // materialize full editor-model metadata identical to an isolated catalog
-    // (upgrading any completion-only shallow slots in place).
-    let mut isolated = catalog.clone();
-    isolated.schemas = catalog.schemas.with_isolated_parse_cache();
-    let expected_full = isolated
-        .resolve_schema("entity", None)
-        .unwrap()
-        .properties_shared(&path, Some(&instance), false)
-        .unwrap();
-    assert_eq!(full.len(), expected_full.len());
-    for (actual, expected) in full.iter().zip(expected_full.iter()) {
-        assert_eq!(actual.as_ref(), expected.as_ref(), "{}", actual.name);
-    }
-}
-
-#[test]
 fn nested_array_items_and_fragment_references_provide_properties() {
     let catalog = catalog();
     let instance = json!({
@@ -2693,8 +2592,8 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
     let mut metadata = SchemaMetadata::default();
     catalog.collect_schema_metadata(
         ir(&json!({ "enum": [true, 1, "ready"], "const": false })).get(),
-        "animation/main.json",
-        &mut HashSet::new(),
+        "bedrock/schema/animation/main.json",
+        &mut HashSet::default(),
         &mut metadata,
     );
     let mut literals = metadata
@@ -2715,7 +2614,7 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
     let branches = ir(&branches);
     let selected = catalog.select_union_branches(
         branches.get().as_array().unwrap(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
         Some(&json!({})),
     );
     assert_eq!(selected.len(), 1);
@@ -2732,9 +2631,9 @@ fn dynamic_metadata_preserves_literals_and_selects_matching_schema_branches() {
     let mut found = super::traversal::DynamicKeys::default();
     catalog.collect_schema_dynamic_properties(
         schema.get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut metadata,
         &mut found,
     );
@@ -2747,7 +2646,11 @@ fn dynamic_metadata_keeps_only_name_patterns_every_name_must_match() {
     let catalog = catalog();
     let patterns = |schema: Value| {
         catalog
-            .schema_property("map", ir(&schema).get(), "animation/main.json")
+            .schema_property(
+                "map",
+                ir(&schema).get(),
+                "bedrock/schema/animation/main.json",
+            )
             .dynamic
             .expect("dynamic property metadata")
             .property_name_patterns
@@ -2982,7 +2885,7 @@ fn do_not_suggest_is_not_reported_as_deprecation() {
 }
 
 #[test]
-fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
+fn repeated_properties_keep_first_metadata_and_merge_required() {
     fn collect<'s, S: super::RootPropertySink<'s>>(
         catalog: &'s BedrockCatalog,
         schema: crate::schema_ir::Schema<'s>,
@@ -2992,10 +2895,10 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
         let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
         catalog.collect_properties_at_location(
             schema,
-            "animation/main.json",
+            "bedrock/schema/animation/main.json",
             &[],
             None::<&serde_json::Value>,
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut properties,
             &mut budget,
             recursive,
@@ -3015,18 +2918,7 @@ fn repeated_properties_keep_first_metadata_and_merge_required_in_both_sinks() {
     for recursive in [false, true] {
         let owned: BTreeMap<String, super::BedrockSchemaProperty> =
             collect(&catalog, schema.get(), recursive, BTreeMap::new());
-        let shared = collect(
-            &catalog,
-            schema.get(),
-            recursive,
-            super::SharedProperties::new(recursive),
-        )
-        .into_sorted(&catalog);
         assert_eq!(owned.len(), 2);
-        assert_eq!(shared.len(), 2);
-        for (property, shared) in owned.values().zip(&shared) {
-            assert_eq!(property, shared.as_ref());
-        }
         let property = &owned["shared"];
         assert!(property.required);
         assert_eq!(property.title.as_deref(), Some("First"));
@@ -3057,10 +2949,10 @@ fn properties_at_location_only_advertise_the_matching_union_branch() {
     let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
     catalog.collect_properties_at_location(
         ir(&schema).get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
         &[],
         Some(&json!({"kind": "demo"})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3093,7 +2985,7 @@ fn schema_property_exposes_required_nested_object_and_array_metadata() {
             "required": ["enabled"]
         }))
         .get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
         true,
     );
     let enabled = property
@@ -3148,9 +3040,10 @@ fn recursive_schema_shape_shares_one_budget_across_properties_and_items() {
             let property = catalog.schema_property_depth(
                 "root",
                 ir(&schema).get(),
-                "animation/main.json",
+                "bedrock/schema/animation/main.json",
                 depth,
                 &mut budget,
+                None,
             );
             let expected_nodes = initial_budget.min(available_nodes);
             assert_eq!(
@@ -3168,12 +3061,12 @@ fn recursive_schema_metadata_reexpands_referenced_array_items() {
     let catalog = catalog();
     let schema = catalog
         .schemas
-        .get("entity/general/entityTypeLegacy.json")
+        .get("bedrock/schema/entity/general/entityTypeLegacy.json")
         .unwrap();
     let property = catalog.schema_property_with_shape(
         "entity_types",
         schema,
-        "entity/general/entityTypeLegacy.json",
+        "bedrock/schema/entity/general/entityTypeLegacy.json",
         true,
     );
     let item = property.items.as_ref().expect("entity type array item");
@@ -3222,10 +3115,10 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
     catalog.collect_properties_at_location(
         ir(&schema).get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
         &[],
         Some(&instance),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut properties,
         &mut budget,
         false,
@@ -3272,10 +3165,10 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
         let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
         catalog.collect_properties_at_location(
             ir(&schema).get(),
-            "animation/main.json",
+            "bedrock/schema/animation/main.json",
             &path,
             Some(&instance),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
             &mut nested,
             &mut budget,
             false,
@@ -3288,10 +3181,10 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     let mut budget = MAX_SCHEMA_PROPERTY_TRAVERSAL_NODES;
     catalog.collect_properties_at_location(
         ir(&json!({"$ref":"main.json"})).get(),
-        "manifest/main.json",
+        "bedrock/schema/manifest/main.json",
         &[],
         Some(&json!({})),
-        &mut HashSet::new(),
+        &mut HashSet::default(),
         &mut referenced,
         &mut budget,
         false,
@@ -3317,7 +3210,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             "suggestSortText":"001"
         }))
         .get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
     );
     assert_eq!(metadata.title.as_deref(), Some("Title"));
     assert_eq!(
@@ -3342,31 +3235,27 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     assert!(metadata.deprecated && metadata.do_not_suggest && metadata.read_only);
     assert_eq!(metadata.sort_text.as_deref(), Some("001"));
 
-    let mut completion_values = CompletionValueMetadataBuilder::new(&catalog.schemas);
+    let values = ir(&json!({
+        "type":"string",
+        "default":"default",
+        "defaultSnippets":[{"body":"snippet"}],
+        "examples":["example"],
+        "enum":["enum"]
+    }));
+    let mut menu = super::value_menu::ValueMenu::default();
     catalog.collect_schema_metadata(
-        ir(&json!({
-            "type":"string",
-            "default":"default",
-            "defaultSnippets":[{"body":"snippet"}],
-            "examples":["example"],
-            "enum":["enum"]
-        }))
-        .get(),
-        "animation/main.json",
-        &mut HashSet::new(),
-        &mut completion_values,
+        values.get(),
+        "bedrock/schema/animation/main.json",
+        &mut HashSet::default(),
+        &mut menu,
     );
-    let completion_values = completion_values.finish();
-    for expected in ["default", "enum", "example", "snippet"] {
-        assert!(
-            completion_values
-                .options
-                .items
-                .iter()
-                .any(|option| completion_values.options.display(option) == expected),
-            "missing value completion {expected}"
-        );
-    }
+    let offered: Vec<_> = menu
+        .page("", 8)
+        .options
+        .into_iter()
+        .map(|option| option.value)
+        .collect();
+    assert_eq!(offered, ["default", "enum", "example", "snippet"]);
 
     let dynamic = catalog.schema_property(
         "dynamic",
@@ -3376,7 +3265,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             "additionalProperties":{"enum":["value"]}
         }))
         .get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
     );
     let dynamic = dynamic.dynamic.expect("dynamic property metadata");
     assert!(dynamic.property_name_values.contains(&"known".into()));
@@ -3387,7 +3276,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             message: None,
         }]
     );
-    assert!(dynamic.values.contains(&"value".into()));
+    assert_eq!(dynamic.value_literals, [json!("value")]);
 }
 
 #[test]
@@ -3490,9 +3379,8 @@ fn shared_sets_report_exactly_like_inline_enums() {
             // Only the kind of finding says that the names are the project's.
             for finding in &mut found {
                 if finding.code == "reference" {
-                    finding.code = "enum".into();
-                    finding.help =
-                        "Replace the highlighted value with one of the allowed values.".into();
+                    finding.code = "enum";
+                    finding.help = "Replace the highlighted value with one of the allowed values.";
                 }
             }
             assert_eq!(found, expected, "{instance}");
@@ -3675,7 +3563,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     };
     assert_eq!(
         codes("aimAssistPreset", &preset("1.21.40")),
-        [(String::new(), "format-version".to_owned())]
+        [(String::new(), "format-version")]
     );
     assert_eq!(codes("aimAssistPreset", &preset("1.21.50")), []);
 
@@ -3683,7 +3571,7 @@ fn format_versions_before_a_file_type_are_reported_not_skipped() {
     let geometry = json!({ "format_version": "1.26.10", "minecraft:geometry": "nope" });
     assert_eq!(
         codes("geometry", &geometry),
-        [("/minecraft:geometry".to_owned(), "type".to_owned())]
+        [("/minecraft:geometry".to_owned(), "type")]
     );
 }
 
@@ -3757,7 +3645,7 @@ fn merged_version_lists_keep_each_versions_members() {
     let precipitation = "/minecraft:client_biome/components/minecraft:precipitation";
     assert_eq!(
         codes("clientBiome", &client_biome("1.21.100")),
-        [(precipitation.to_owned(), "format-version".to_owned())]
+        [(precipitation.to_owned(), "format-version")]
     );
     assert!(!codes("clientBiome", &client_biome("1.21.110"))
         .iter()
@@ -3800,7 +3688,7 @@ fn smithing_results_keep_their_item_objects_and_gate_identifiers() {
         codes(&early),
         [(
             "/minecraft:recipe_smithing_transform/result".to_owned(),
-            "format-version".to_owned()
+            "format-version"
         )]
     );
 }
@@ -3883,11 +3771,11 @@ fn server_and_streamed_sound_definitions_follow_version_boundaries() {
         .is_empty());
     for (reference, value) in [
         (
-            "/data/packages/minecraftBedrock/schema/poi/block.json",
+            "/data/bedrock/schema/poi/block.json",
             json!({"description":{"identifier":"demo:home"},"blocks":["demo:block"],"tickets":2}),
         ),
         (
-            "/data/packages/minecraftBedrock/schema/poi/tag.json",
+            "/data/bedrock/schema/poi/tag.json",
             json!({"description":{"identifier":"demo:tag"},"parents":["minecraft:village"]}),
         ),
     ] {
@@ -3928,18 +3816,12 @@ fn upstream_event_and_category_corrections_preserve_legacy_forms() {
             .is_empty());
     }
     assert!(catalog
-        .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/creativeCategory.json",
-            None
-        )
+        .resolve_schema("/data/bedrock/schema/general/creativeCategory.json", None)
         .and_then(|schema| schema.validate_value(&json!("commands")))
         .unwrap()
         .is_empty());
     assert!(!catalog
-        .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/menuCategory.json",
-            None
-        )
+        .resolve_schema("/data/bedrock/schema/general/menuCategory.json", None)
         .and_then(|schema| schema.validate_value(&json!("commands")))
         .unwrap()
         .is_empty());
@@ -3956,7 +3838,7 @@ fn texture_and_sound_roots_validate_formats_and_payloads_without_compilation_err
         ),
         ("soundDefinition", "sound_definitions", json!({})),
     ] {
-        let reference = format!("/data/packages/minecraftBedrock/schema/{kind}/main.json");
+        let reference = format!("/data/bedrock/schema/{kind}/main.json");
         for version in [json!(123), json!(null), json!("1.99.0"), json!("1.9.1")] {
             let document = json!({"format_version":version, payload:body});
             assert!(
@@ -4020,8 +3902,8 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
             "anyOf": [{ "type": "string", "pattern": "^[a-z]+$", "maxLength": 12 }]
         }))
         .get(),
-        "animation/main.json",
-        &mut HashSet::new(),
+        "bedrock/schema/animation/main.json",
+        &mut HashSet::default(),
         &mut metadata,
     );
     let property = metadata.into_property("speed");
@@ -4041,8 +3923,8 @@ fn editor_metadata_exposes_validation_keywords_and_examples() {
     let mut legacy = SchemaMetadata::default();
     catalog.collect_schema_metadata(
         ir(&json!({ "type": "integer", "maximum": 4, "exclusiveMaximum": true })).get(),
-        "animation/main.json",
-        &mut HashSet::new(),
+        "bedrock/schema/animation/main.json",
+        &mut HashSet::default(),
         &mut legacy,
     );
     let legacy = legacy.into_property("count").constraints;
@@ -4068,7 +3950,7 @@ fn shallow_properties_describe_array_items_through_combinators() {
                 { "type": "array", "items": { "type": "string", "minLength": 1, "examples": ["say hi"] } }
             ]
         })).get(),
-        "animation/main.json",
+        "bedrock/schema/animation/main.json",
     );
     let items = property.items.expect("shallow item schema");
     assert_eq!(items.types, vec!["string".to_owned()]);
@@ -4138,7 +4020,7 @@ fn prefetch_bundled_catalog_is_idempotent_and_usable() {
 fn stable_schema_fragments_are_reused_without_crossing_contexts() {
     use std::sync::Arc;
     let catalog = catalog();
-    let key = "general/vanilla/paths.json";
+    let key = "bedrock/schema/general/vanilla/paths.json";
     let pointer = "/definitions/texture_paths";
     let first = catalog
         .schemas
@@ -4152,10 +4034,7 @@ fn stable_schema_fragments_are_reused_without_crossing_contexts() {
         .unwrap();
     assert_eq!(first.id(), second.id());
     let resolved = catalog
-        .resolve_schema(
-            &format!("/data/packages/minecraftBedrock/schema/{key}#{pointer}"),
-            None,
-        )
+        .resolve_schema(&format!("/data/{key}#{pointer}"), None)
         .unwrap();
     let standalone = resolved.root_schema(false).unwrap();
     assert_eq!(first.id(), standalone.id());
@@ -4183,11 +4062,19 @@ fn stable_schema_fragments_are_reused_without_crossing_contexts() {
     let first = catalog.schemas.with_context(context("first"));
     let second = catalog.schemas.with_context(context("second"));
     let first = first
-        .fragment("general/reference/paths.json", pointer, false)
+        .fragment(
+            "bedrock/schema/general/reference/paths.json",
+            pointer,
+            false,
+        )
         .unwrap()
         .unwrap();
     let second = second
-        .fragment("general/reference/paths.json", pointer, false)
+        .fragment(
+            "bedrock/schema/general/reference/paths.json",
+            pointer,
+            false,
+        )
         .unwrap()
         .unwrap();
     // Path-backed references project a shared marker, so one fragment serves
@@ -4206,12 +4093,16 @@ fn stable_schema_fragments_are_reused_without_crossing_contexts() {
 fn uuid_completions_stay_fresh_while_their_projection_is_cached() {
     let catalog = catalog();
     let schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({"definitions":{"id":{"type":"string","x-salp-completion":{"source":"uuid"}}}}),
     )]));
     let fragment = || {
         schemas
-            .fragment("manifest/main.json", "/definitions/id", false)
+            .fragment(
+                "bedrock/schema/manifest/main.json",
+                "/definitions/id",
+                false,
+            )
             .unwrap()
             .unwrap()
     };
@@ -4233,8 +4124,8 @@ fn uuid_completions_stay_fresh_while_their_projection_is_cached() {
         [0, 1].map(|_| schemas.context.completion_set_for(marker).unwrap())
     });
     assert_ne!(values[0], values[1]);
-    assert!(uuid::Uuid::parse_str(&values[0][0]).is_ok());
-    assert!(!schemas.context.answers_match(&reads.into()));
+    assert!(uuid::Uuid::parse_str(values[0].get(0).unwrap()).is_ok());
+    assert!(!schemas.context.answers_match(&reads));
 }
 
 #[test]
@@ -4244,13 +4135,13 @@ fn schema_fragments_read_in_place_and_cycles_still_terminate() {
         .map(|index| (index.to_string(), json!({"const":index})))
         .collect::<serde_json::Map<_, _>>();
     let schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({"definitions":definitions}),
     )]));
     for index in 0..200 {
         let value = schemas
             .fragment(
-                "manifest/main.json",
+                "bedrock/schema/manifest/main.json",
                 &format!("/definitions/{index}"),
                 false,
             )
@@ -4266,12 +4157,12 @@ fn schema_fragments_read_in_place_and_cycles_still_terminate() {
 
     let mut catalog = catalog;
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({"definitions":{"loop":{"anyOf":[{"$ref":"#/definitions/loop"},{"type":"string","enum":["alpha","beta"]}]}}}),
     )]));
     let completion = catalog
         .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/manifest/main.json#/definitions/loop",
+            "/data/bedrock/schema/manifest/main.json#/definitions/loop",
             None,
         )
         .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 10))
@@ -4291,7 +4182,7 @@ fn schema_fragments_read_in_place_and_cycles_still_terminate() {
 fn resolved_schema_reuses_definition_or_reference_selection_across_operations() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({
             "type":"object", "required":["mode"], "additionalProperties":false,
             "properties":{"mode":{"$ref":"#/definitions/choice"}},
@@ -4316,7 +4207,11 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
         assert!(values.known_schema && values.has_more);
         assert_eq!(values.options[0].value, json!("a"));
         assert_eq!(
-            schema.value_metadata(&path, Some(&instance)).unwrap()[0].values,
+            schema.value_metadata(&path, Some(&instance)).unwrap()[0]
+                .value_options
+                .iter()
+                .map(|option| option.value.as_str().unwrap())
+                .collect::<Vec<_>>(),
             ["a", "b"]
         );
         assert!(schema
@@ -4354,7 +4249,10 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
                 .known_schema
         );
         let reference = catalog
-            .resolve_schema("manifest/main.json#/definitions/choice", context)
+            .resolve_schema(
+                "bedrock/schema/manifest/main.json#/definitions/choice",
+                context,
+            )
             .unwrap();
         assert_eq!(
             reference
@@ -4375,7 +4273,7 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
         .properties(&[], None::<&serde_json::Value>, false)
         .is_err());
     assert!(catalog
-        .resolve_schema("manifest/main.json#/missing", None)
+        .resolve_schema("bedrock/schema/manifest/main.json#/missing", None)
         .unwrap()
         .validate_value(&json!({}))
         .is_err());
@@ -4451,7 +4349,7 @@ fn selective_refresh_template_pool_discriminators_validate_and_complete() {
             ],
         ),
     ] {
-        let reference = "/data/packages/minecraftBedrock/schema/templatePool/elements/_main.json#/allOf/0/properties/element_type";
+        let reference = "/data/bedrock/schema/templatePool/elements/_main.json#/allOf/0/properties/element_type";
         let context = crate::BedrockSchemaContext::default().with_active_parts(
             "BP/worldgen/template_pools/pool.json".into(),
             Some(version),
@@ -4589,7 +4487,7 @@ fn selective_refresh_sdk_entries_retain_beta_gates_and_newer_versions() {
     let document = parse_jsonc(
         &BedrockDataHandle::current()
             .unwrap()
-            .text("fileDefinition/script.json")
+            .text("bedrock/fileDefinition/script.json")
             .unwrap(),
     )
     .unwrap();
@@ -4631,7 +4529,7 @@ fn selective_refresh_sdk_entries_retain_beta_gates_and_newer_versions() {
         ("prefixedItemGroup", "minecraft:itemGroup.name.sword"),
     ] {
         let values = catalog.values_for_schema_reference(
-            &format!("general/vanilla/{name}.json"),
+            &format!("bedrock/schema/general/vanilla/{name}.json"),
             &Default::default(),
         );
         assert!(values.iter().any(|value| value == expected), "{name}");
@@ -4643,7 +4541,7 @@ fn vanilla_scrape_additions_reach_shared_reference_completions() {
     let catalog = catalog();
     for (reference, expected) in [
         (
-            "general/reference/identifiers.json#/definitions/block_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/block_identifiers",
             vec![
                 "minecraft:disc_press",
                 "disc_press",
@@ -4652,7 +4550,7 @@ fn vanilla_scrape_additions_reach_shared_reference_completions() {
             ],
         ),
         (
-            "general/reference/identifiers.json#/definitions/item_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/item_identifiers",
             vec![
                 "minecraft:frostbite_spawn_egg",
                 "frostbite_spawn_egg",
@@ -4661,7 +4559,7 @@ fn vanilla_scrape_additions_reach_shared_reference_completions() {
             ],
         ),
         (
-            "general/reference/identifiers.json#/definitions/entity_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/entity_identifiers",
             vec![
                 "minecraft:frostbite",
                 "frostbite",
@@ -4670,93 +4568,93 @@ fn vanilla_scrape_additions_reach_shared_reference_completions() {
             ],
         ),
         (
-            "general/reference/identifiers.json#/definitions/jigsaw_structure_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/jigsaw_structure_identifiers",
             vec!["minecraft:abandoned_camp_meadow", "minecraft:trail_ruins"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/template_pool_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/template_pool_identifiers",
             vec![
                 "minecraft:abandoned_camp/camp/meadow",
                 "minecraft:trail_ruins/buildings",
             ],
         ),
         (
-            "general/reference/identifiers.json#/definitions/structure_set_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/structure_set_identifiers",
             vec!["minecraft:abandoned_camp", "minecraft:trail_ruins"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/prefixed_biome_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/prefixed_biome_identifiers",
             vec!["minecraft:ice_caves"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/fog_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/fog_identifiers",
             vec!["minecraft:fog_ice_caves"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/atmosphere_settings_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/atmosphere_settings_identifiers",
             vec!["minecraft:ice_caves_atmospherics"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/color_grading_settings_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/color_grading_settings_identifiers",
             vec!["minecraft:ice_caves_color_grading"],
         ),
         (
-            "general/reference/identifiers.json#/definitions/lighting_settings_identifiers",
+            "bedrock/schema/general/reference/identifiers.json#/definitions/lighting_settings_identifiers",
             vec!["minecraft:ice_caves_lighting"],
         ),
         (
-            "general/reference/paths.json#/definitions/texture_paths",
+            "bedrock/schema/general/reference/paths.json#/definitions/texture_paths",
             vec!["textures/blocks/brittle_ice_0"],
         ),
         (
-            "general/reference/paths.json#/definitions/sound_paths",
+            "bedrock/schema/general/reference/paths.json#/definitions/sound_paths",
             vec!["sounds/block/blue_ice/break1"],
         ),
         (
-            "general/reference/paths.json#/definitions/loot_table_paths",
+            "bedrock/schema/general/reference/paths.json#/definitions/loot_table_paths",
             vec!["loot_tables/entities/frostbite.json"],
         ),
         (
-            "general/vanilla/actionText.json",
+            "bedrock/schema/general/vanilla/actionText.json",
             vec!["action.interact.give_sulfur_cube"],
         ),
-        ("general/vanilla/biomeTagEnum.json", vec!["ice_caves"]),
-        ("general/vanilla/blockSound.json", vec!["brittle_ice"]),
+        ("bedrock/schema/general/vanilla/biomeTagEnum.json", vec!["ice_caves"]),
+        ("bedrock/schema/general/vanilla/blockSound.json", vec!["brittle_ice"]),
         (
-            "general/vanilla/clientAnimation.json",
+            "bedrock/schema/general/vanilla/clientAnimation.json",
             vec!["animation.frostbite.arms_idle"],
         ),
         (
-            "general/vanilla/clientAnimationController.json",
+            "bedrock/schema/general/vanilla/clientAnimationController.json",
             vec!["controller.animation.frostbite.attack"],
         ),
-        ("general/vanilla/family.json", vec!["frostbite"]),
+        ("bedrock/schema/general/vanilla/family.json", vec!["frostbite"]),
         (
-            "general/vanilla/geometry.json",
+            "bedrock/schema/general/vanilla/geometry.json",
             vec!["geometry.frostbite", "geometry.humanoid.custom"],
         ),
         (
-            "general/vanilla/individualEventSound.json",
+            "bedrock/schema/general/vanilla/individualEventSound.json",
             vec!["convert_to_frostbite"],
         ),
         (
-            "general/vanilla/itemTexture.json",
+            "bedrock/schema/general/vanilla/itemTexture.json",
             vec!["spawn_egg_frostbite"],
         ),
-        ("general/vanilla/material.json", vec!["frostbite"]),
-        ("general/vanilla/musicDefinition.json", vec!["sulfur_caves"]),
+        ("bedrock/schema/general/vanilla/material.json", vec!["frostbite"]),
+        ("bedrock/schema/general/vanilla/musicDefinition.json", vec!["sulfur_caves"]),
         (
-            "general/vanilla/renderController.json",
+            "bedrock/schema/general/vanilla/renderController.json",
             vec!["controller.render.frostbite"],
         ),
         (
-            "general/vanilla/soundDefinition.json",
+            "bedrock/schema/general/vanilla/soundDefinition.json",
             vec!["block.blue_ice.break"],
         ),
-        ("general/vanilla/terrainTexture.json", vec!["brittle_ice"]),
+        ("bedrock/schema/general/vanilla/terrainTexture.json", vec!["brittle_ice"]),
     ] {
         let values = catalog.values_for_schema_reference(
-            &format!("/data/packages/minecraftBedrock/schema/{reference}"),
+            &format!("/data/{reference}"),
             &Default::default(),
         );
         for value in expected {
@@ -4773,7 +4671,7 @@ fn vanilla_scrape_biome_tags_reach_property_completion() {
     let catalog = catalog();
     let schema = catalog
         .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/general/vanilla/biomeTagProperty.json",
+            "/data/bedrock/schema/general/vanilla/biomeTagProperty.json",
             None,
         )
         .unwrap();
@@ -4889,7 +4787,7 @@ fn validation_resolves_local_and_external_property_targets() {
         let mut catalog = catalog();
         catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([
             (
-                "manifest/main.json".into(),
+                "bedrock/schema/manifest/main.json".into(),
                 json!({
                     "type": "object",
                     "properties": {
@@ -4899,7 +4797,7 @@ fn validation_resolves_local_and_external_property_targets() {
                 }),
             ),
             (
-                "manifest/target.json".into(),
+                "bedrock/schema/manifest/target.json".into(),
                 json!({"properties": {"x": {"type": "integer"}}}),
             ),
         ]));
@@ -4986,23 +4884,19 @@ fn embedded_animation_patterns_follow_only_referenced_local_definitions() {
 fn completion_keeps_distinct_values_with_the_same_display() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
-        json!({"anyOf":[{"enum":[true]},{"enum":["true"]}]}),
+        "bedrock/schema/manifest/main.json".into(),
+        json!({"anyOf":[{"enum":[true, 1]},{"enum":["true", "1"]}]}),
     )]));
     let completion = catalog
-        .resolve_schema(
-            "/data/packages/minecraftBedrock/schema/manifest/main.json",
-            None,
-        )
-        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "true", 10))
+        .resolve_schema("/data/bedrock/schema/manifest/main.json", None)
+        .and_then(|schema| schema.value_completions(&[], None::<&serde_json::Value>, "", 10))
         .unwrap();
     let values = completion
         .options
         .into_iter()
         .map(|option| option.value)
         .collect::<Vec<_>>();
-    assert!(values.contains(&json!(true)));
-    assert!(values.contains(&json!("true")));
+    assert_eq!(values, [json!("1"), json!(1), json!("true"), json!(true)]);
 }
 
 #[test]
@@ -5100,7 +4994,8 @@ fn embedded_discovery_matches_projected_bundled_schemas() {
 #[test]
 fn schema_reference_values_are_memoized_per_context() {
     let catalog = catalog();
-    let reference = "/data/packages/minecraftBedrock/schema/templatePool/elements/_main.json#/allOf/0/properties/element_type";
+    let reference =
+        "/data/bedrock/schema/templatePool/elements/_main.json#/allOf/0/properties/element_type";
     let context = crate::BedrockSchemaContext::default();
     let first = catalog.schema_reference_values(reference, &context);
     assert!(first.contains("minecraft:feature_pool_element"));
@@ -5236,7 +5131,7 @@ fn lightning_paths_name_the_kinds_their_schema_references() {
     let reference = |kind: &str, key: &str| json!({"x-salp-reference": {"kind": kind, "key": key}});
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([
         (
-            "manifest/main.json".into(),
+            "bedrock/schema/manifest/main.json".into(),
             json!({"properties": {
                 "textures": {"anyOf": [
                     reference("terrainTexture", "texture"),
@@ -5249,7 +5144,7 @@ fn lightning_paths_name_the_kinds_their_schema_references() {
             }}),
         ),
         (
-            "manifest/parts.json".into(),
+            "bedrock/schema/manifest/parts.json".into(),
             json!({"definitions": {
                 "nested": {"additionalProperties": {"properties": {"event": reference("lootTable", "identifier")}}},
                 "loot": reference("lootTable", "identifier"),
@@ -5349,7 +5244,7 @@ fn overrides_replace_documents_that_shared_validator_nodes_reach() {
     // those resolutions or the flattenings that inlined them.
     let mut overridden = catalog();
     overridden.schemas = overridden.schemas.with_overrides(BTreeMap::from([(
-        "item/components/fuel.json".into(),
+        "bedrock/schema/item/components/fuel.json".into(),
         json!({"required": ["only_in_override"]}),
     )]));
     let overridden_findings = overridden.validate_value("item", &item).unwrap();
@@ -5427,24 +5322,24 @@ fn compiled_references_name_their_target_absolutely() {
         "anyOf": [{"$ref": "./components/a.json"}],
         "definitions": {"z": {"items": {"$ref": "#/definitions/y"}}}
     });
-    super::sources::absolute_references("entity/main.json", &mut value);
+    super::sources::absolute_references("bedrock/schema/entity/main.json", &mut value);
     let url = super::BUNDLED_SCHEMA_URL;
     let properties = &value["properties"];
     assert_eq!(
         properties["relative"]["$ref"],
-        format!("{url}general/x.json#/definitions/y")
+        format!("{url}bedrock/schema/general/x.json#/definitions/y")
     );
     assert_eq!(
         properties["local"]["$ref"],
-        format!("{url}entity/main.json#/definitions/z")
+        format!("{url}bedrock/schema/entity/main.json#/definitions/z")
     );
     assert_eq!(
         value["anyOf"][0]["$ref"],
-        format!("{url}entity/components/a.json#")
+        format!("{url}bedrock/schema/entity/components/a.json#")
     );
     assert_eq!(
         value["definitions"]["z"]["items"]["$ref"],
-        format!("{url}entity/main.json#/definitions/y")
+        format!("{url}bedrock/schema/entity/main.json#/definitions/y")
     );
     // Data is not a schema: a default keeps the `$ref` key it holds.
     assert_eq!(properties["snippet"]["default"]["$ref"], "#/kept");
@@ -5497,8 +5392,8 @@ fn removed_members_are_errors_from_the_version_minecraft_rejects_them() {
             .map(|finding| (finding.code, finding.severity))
             .collect::<Vec<_>>()
     };
-    let removed = || vec![("removed".to_owned(), Severity::Error)];
-    let deprecated = || vec![("deprecated".to_owned(), Severity::Warning)];
+    let removed = || vec![("removed", Severity::Error)];
+    let deprecated = || vec![("deprecated", Severity::Warning)];
     let goal = json!({"priority": 1});
     for (kind, component, value, accepted, rejected) in [
         (
@@ -5836,8 +5731,8 @@ fn unknown_components_stay_silent_where_the_catalog_cannot_tell() {
     assert_eq!(codes(Some("1.26.60"), None), ["unknown-property"]);
     // A newer Minecraft may have the component.
     assert_eq!(codes(Some("1.26.60"), Some("99.0.0")), [""; 0]);
-    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property".into()));
-    assert!(!codes(Some("soon"), None).contains(&"unknown-property".into()));
+    assert!(!codes(Some("99.0.0"), None).contains(&"unknown-property"));
+    assert!(!codes(Some("soon"), None).contains(&"unknown-property"));
 }
 
 /// What `kind` warns about in `document`, as `(object, message)`.
@@ -6395,7 +6290,7 @@ fn gated_branches_and_missing_references_are_told_apart_from_mistakes() {
     assert_eq!(version(json!("1.26.0")), ["newer-version"]);
     let array = version(json!([1, 21, 0]));
     assert!(
-        !array.is_empty() && !array.contains(&"unavailable".into()),
+        !array.is_empty() && !array.contains(&"unavailable"),
         "{array:?}"
     );
 
@@ -6441,7 +6336,7 @@ fn forbidden_members_are_errors() {
     // The version lacks it, so every finding about it but its type says so.
     let codes = findings
         .iter()
-        .map(|finding| finding.code.as_str())
+        .map(|finding| finding.code)
         .collect::<BTreeSet<_>>();
     assert_eq!(codes, ["format-version", "removed", "type"].into());
     let removed = findings
@@ -6567,31 +6462,28 @@ impl crate::SchemaReferenceSource for Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         names.map(|(name, _)| (*name).to_owned()).collect()
     }
-    fn project_value_paths(&self, kind: &str, _: &str) -> Arc<BTreeMap<String, Vec<String>>> {
+    fn names(&self, kind: &str, _: &str) -> crate::Names {
         let names = self.1.iter().filter(|_| kind == self.0);
         let paths = names.map(|(name, path)| ((*name).to_owned(), vec![(*path).to_owned()]));
-        Arc::new(paths.collect())
+        crate::Names::with_paths(paths)
     }
     fn block_state_domains(&self, _: &str) -> Option<BTreeMap<String, Vec<Value>>> {
         None
     }
 }
 
-/// What a kept property says of the project decides who else may use it.
+/// A key inserts the first name the project has, and shows it at once.
 #[test]
-fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
-    let mut catalog = catalog();
-    // Records of its own, which no other test replaces.
-    catalog.schemas = catalog.schemas.with_overrides(BTreeMap::new());
+fn menus_insert_the_first_name_a_project_has() {
+    let catalog = catalog();
     let instance = json!({"format_version": "1.21.50"});
     let path = [JsonPathSegment::Property(
         "minecraft:aim_assist_preset".into(),
     )];
-    // Each context stands for the project after one more edit.
-    let property = |files: &[&str], names: &[(&'static str, &'static str)], full: bool| {
+    let snippet = |names: &[(&'static str, &'static str)]| {
         let context = crate::BedrockSchemaContext::new(
             Default::default(),
-            Arc::new(files.iter().map(|path| (*path).to_owned()).collect()),
+            Default::default(),
             Default::default(),
             Some(Arc::new(Names("aimAssistCategories", names.to_vec()))),
             Default::default(),
@@ -6600,39 +6492,14 @@ fn kept_properties_live_as_long_as_what_they_show_of_the_project() {
         let schema = catalog
             .resolve_schema("aimAssistPreset", Some(&context))
             .unwrap();
-        let mut properties = if full {
-            schema.properties_shared(&path, Some(&instance), false)
-        } else {
-            schema.completion_properties(&path, Some(&instance), |_| true)
-        }
-        .unwrap()
-        .into_iter();
-        properties
-            .find(|property| property.name == "categories")
-            .unwrap()
+        let found = schema.property_matches(&path, Some(&instance), "categories");
+        let found = found.unwrap();
+        let property = found.iter().find(|found| found.name() == "categories");
+        property.unwrap().snippet().to_owned()
     };
-    let one = [("demo:one", "BP/a.json")];
-    for full in [false, true] {
-        let first = property(&[], &one, full);
-        assert_eq!(first.value_options[0].value, json!("demo:one"));
-        // Other files are nothing to it.
-        assert!(Arc::ptr_eq(
-            &first,
-            &property(&["BP/entities/other.json"], &one, full)
-        ));
-        // Where a name is from only matters to what shows it.
-        let moved = property(&[], &[("demo:one", "BP/b.json")], full);
-        assert_eq!(Arc::ptr_eq(&first, &moved), !full);
-        let renamed = property(&[], &[("demo:two", "BP/b.json")], full);
-        assert_eq!(renamed.value_options[0].value, json!("demo:two"));
-    }
-    // What an editor form had shown does not keep keys from being kept again.
-    let two = [("demo:two", "BP/a.json")];
-    for names in [[("demo:one", "BP/b.json")], two] {
-        property(&[], &one, true);
-        let keys = property(&[], &names, false);
-        assert!(Arc::ptr_eq(&keys, &property(&[], &names, false)));
-    }
+    assert!(snippet(&[("demo:one", "BP/a.json")]).contains("demo:one"));
+    assert!(snippet(&[("demo:two", "BP/a.json")]).contains("demo:two"));
+    assert!(!snippet(&[]).contains("demo:"));
 }
 
 #[test]
@@ -6806,8 +6673,8 @@ fn validation_regression_unavailable_property_can_be_escaped() {
 fn validation_regression_definition_and_file_have_independent_warnings() {
     let instance = json!({"materials":{"version":"1.0.0","a":{"stencilRef":1}}});
     for order in [
-        ["material/main.json", "material"],
-        ["material", "material/main.json"],
+        ["bedrock/schema/material/main.json", "material"],
+        ["material", "bedrock/schema/material/main.json"],
     ] {
         let mut catalog = catalog();
         catalog.schemas = catalog.schemas.with_isolated_parse_cache();
@@ -6830,7 +6697,7 @@ fn validation_regression_definition_and_file_have_independent_warnings() {
 fn validation_regression_unreadable_reference_is_an_error() {
     let mut catalog = catalog();
     catalog.schemas = catalog.schemas.with_overrides(BTreeMap::from([(
-        "manifest/main.json".into(),
+        "bedrock/schema/manifest/main.json".into(),
         json!({"properties":{"header":{"$ref":"missing-part.json"}}}),
     )]));
     let schema = catalog.resolve_schema("manifest", None).unwrap();

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, onSettled } from '@solidjs/signals'
+import type { ViewportOrbit } from '@salplabs/model-viewer/orbit'
 import { flushPromises, mountOwner } from '../../../test/owner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,23 +19,28 @@ const counts = vi.hoisted(() => ({
 }))
 const playback = vi.hoisted(() => ({
   direction: [] as number[],
+  controls: null as InstanceType<typeof ViewportOrbit> | null,
   rateMode: 'steady',
   emits: 0,
   texturePath: null as string | null,
+  textureStatus: null as object | null,
   seek: null as ((time: number) => Promise<void>) | null
 }))
+// jsdom calls itself WebKit, where the last frame is drawn more than once.
+vi.hoisted(() => Object.defineProperty(navigator, 'userAgent', { value: 'jsdom' }))
 vi.mock('~/features/particle/runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'rendererDispose')
   return { openParticleViewport: async () => new Renderer() }
 })
-vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
-  const { ViewportOrbit } = await importOriginal<typeof import('@salpland/model-viewer/orbit')>()
+vi.mock('@salplabs/model-viewer/orbit', async importOriginal => {
+  const { ViewportOrbit } = await importOriginal<typeof import('@salplabs/model-viewer/orbit')>()
   return {
     ViewportOrbit: class extends ViewportOrbit {
       constructor(...args: ConstructorParameters<typeof ViewportOrbit>) {
         super(...args)
         counts.controls++
+        playback.controls = this
       }
       override update(redraw = true) {
         super.update(redraw)
@@ -47,7 +53,7 @@ vi.mock('@salpland/model-viewer/orbit', async importOriginal => {
     }
   }
 })
-vi.mock('@salpland/particle-renderer', async () => {
+vi.mock('@salplabs/particle-renderer', async () => {
   return {
     ParticleRuntime: class {
       diagnostics = []
@@ -55,7 +61,10 @@ vi.mock('@salpland/particle-renderer', async () => {
         definition: { rateMode: playback.rateMode },
         activeParticleCount: 0,
         timeSeconds: 0,
-        textureStatus: { state: 'ready', resolvedPath: playback.texturePath ?? undefined },
+        textureStatus: playback.textureStatus ?? {
+          state: 'ready',
+          resolvedPath: playback.texturePath ?? undefined
+        },
         emit() {
           playback.emits++
         }
@@ -82,7 +91,13 @@ vi.mock('@salpland/particle-renderer', async () => {
 })
 beforeEach(() => {
   Object.assign(counts, { renderer: 0, rendererDispose: 0, controls: 0, controlsDispose: 0 })
-  Object.assign(playback, { rateMode: 'steady', emits: 0, texturePath: null, seek: null })
+  Object.assign(playback, {
+    rateMode: 'steady',
+    emits: 0,
+    texturePath: null,
+    textureStatus: null,
+    seek: null
+  })
   vi.stubGlobal('requestAnimationFrame', () => 1)
   vi.stubGlobal('cancelAnimationFrame', () => {})
 })
@@ -91,7 +106,8 @@ afterEach(() => vi.unstubAllGlobals())
 function mountPanel(
   identity: string,
   props: Pick<ParticlePreviewPanelInput, 'path' | 'initialPlaying' | 'previewSettings'>,
-  source: unknown = { particle_effect: { components: {} } }
+  source: unknown = { particle_effect: { components: {} } },
+  viewState?: Record<string, unknown>
 ) {
   const resource = createPreviewResource(identity, runtime =>
     (runtime as { dispose: () => void }).dispose()
@@ -109,7 +125,7 @@ function mountPanel(
           requestLightningCacheData: async () => []
         }
       },
-      featureStateRuntime()
+      featureStateRuntime(undefined, viewState)
     )
     onSettled(() => {
       api.canvasHostRef[1](document.createElement('div'))
@@ -161,6 +177,42 @@ describe('particle viewport lifecycle', () => {
     expect(counts.rendererDispose).toBe(1)
     expect(counts.controlsDispose).toBe(1)
   })
+  it.each(['perspective', 'orthographic'] as const)(
+    'looks from the same %s camera when its tab opens in another pane',
+    async projection => {
+      const viewState = {}
+      const open = async () => {
+        const panel = mountPanel('moved-preview', { path: 'test.json' }, undefined, viewState)
+        await vi.waitFor(() =>
+          expect(panel.api.exposed.getParticlePlaybackState().ready).toBe(true)
+        )
+        return panel
+      }
+      /** What is on the stage: two points, seen through the camera. */
+      const seen = () => {
+        const { object, target } = playback.controls!
+        object.updateMatrixWorld()
+        return [target.clone(), target.clone().set(5, 3, -4)].flatMap(point =>
+          point.project(object).toArray().slice(0, 2)
+        )
+      }
+      const first = await open()
+      if (projection === 'orthographic') first.api.setCameraView('front')
+      first.api.frameAll({ min: [-40, 0, -10], max: [90, 50, 10] })
+      playback.controls!.zoom(0.6)
+      playback.controls!.pan(0.1, 0.2)
+      playback.controls!.object.updateMatrixWorld()
+      const before = seen()
+      const target = playback.controls!.target.toArray()
+      first.wrapper.unmount()
+
+      const second = await open()
+      expect(playback.controls!.target.toArray()).toEqual(target)
+      seen().forEach((value, index) => expect(value).toBeCloseTo(before[index]!, 5))
+      expect(second.api.exposed.getParticlePlaybackState().projection).toBe(projection)
+      second.wrapper.unmount()
+    }
+  )
   it('draws while it plays, and only when something changed while it is paused', async () => {
     let frame: ((now: number) => void) | null = null
     let now = 0
@@ -222,8 +274,20 @@ describe('particle viewport lifecycle', () => {
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
     expect(api.exposed.getParticlePlaybackState().texturePath).toBe(playback.texturePath)
     expect(api.status[0]()).toBeNull()
+    expect(api.missing[0]()).toEqual([])
     wrapper.unmount()
     resource.dispose()
+  })
+
+  it.each([
+    [true, { kind: 'texture', name: 'textures/smoke' }],
+    [false, { kind: 'texture', name: 'textures/smoke', unreadable: true }]
+  ])('names a texture it cannot draw (missing: %s)', async (missing, asset) => {
+    playback.textureStatus = { state: 'fallback', reference: 'textures/smoke', missing }
+    const { api, wrapper } = mountPanel('missing-texture', { path: 'RP/particles/probe.json' })
+    await vi.waitFor(() => expect(api.missing[0]()).toEqual([asset]))
+    expect(api.status[0]()).toBeNull()
+    wrapper.unmount()
   })
 
   it('starts a paused manual preview without priming particles before readiness', async () => {

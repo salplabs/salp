@@ -1,6 +1,11 @@
-import { createRoot, createSignal, flush } from '@solidjs/signals'
+import { createEffect, createRoot, createSignal, flush } from '@solidjs/signals'
+import type { UnusedFile } from '@salplabs/ide-runtime/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useUnusedFiles } from './useUnusedFiles'
+
+const unused = (path: string, reason = 'No file in the project references it.'): UnusedFile[] => [
+  { path, kind: 'texture', reason }
+]
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -9,9 +14,9 @@ it('refreshes after the index settles, drops stale answers and clears when disab
   const [enabled, setEnabled] = createSignal(true)
   const [project, setProject] = createSignal('first')
   const [revision, setRevision] = createSignal(0)
-  const answers: Array<(value: ReadonlyMap<string, string> | null) => void> = []
+  const answers: Array<(value: readonly UnusedFile[] | null) => void> = []
   const request = vi.fn(
-    () => new Promise<ReadonlyMap<string, string> | null>(resolve => answers.push(resolve))
+    () => new Promise<readonly UnusedFile[] | null>(resolve => answers.push(resolve))
   )
   const { files, dispose } = createRoot(dispose => ({
     files: useUnusedFiles({ enabled, project, revision, request }),
@@ -25,10 +30,10 @@ it('refreshes after the index settles, drops stale answers and clears when disab
   // A newer revision supersedes the pending answer.
   setRevision(1)
   flush()
-  answers[0]!(new Map([['RP/textures/old.png', 'stale']]))
+  answers[0]!(unused('RP/textures/old.png', 'stale'))
   await vi.advanceTimersByTimeAsync(300)
   expect(files().size).toBe(0)
-  answers[1]!(new Map([['RP/textures/orphan.png', 'No file in the project references it.']]))
+  answers[1]!(unused('RP/textures/orphan.png'))
   await vi.advanceTimersByTimeAsync(0)
   expect([...files().keys()]).toEqual(['RP/textures/orphan.png'])
 
@@ -45,12 +50,46 @@ it('refreshes after the index settles, drops stale answers and clears when disab
   flush()
   expect(files().size).toBe(0)
   await vi.advanceTimersByTimeAsync(300)
-  answers[3]!(new Map([['RP/textures/orphan.png', 'No file in the project references it.']]))
+  answers[3]!(unused('RP/textures/orphan.png'))
   await vi.advanceTimersByTimeAsync(0)
   expect(files().size).toBe(1)
 
   setEnabled(false)
   flush()
   expect(files().size).toBe(0)
+  dispose()
+})
+
+it('publishes nothing when typing leaves the same files unused', async () => {
+  const [revision, setRevision] = createSignal(0)
+  let answer = unused('RP/textures/orphan.png')
+  const request = vi.fn(async () => structuredClone(answer))
+  let published = 0
+  const { files, dispose } = createRoot(dispose => {
+    const files = useUnusedFiles({
+      enabled: () => true,
+      project: () => 'project',
+      revision,
+      request
+    })
+    createEffect(files, () => void published++)
+    return { files, dispose }
+  })
+  const type = async () => {
+    setRevision(count => count + 1)
+    flush()
+    await vi.advanceTimersByTimeAsync(300)
+    flush()
+  }
+  await type()
+  const before = published
+  for (let key = 0; key < 3; key++) await type()
+  expect(request).toHaveBeenCalledTimes(4)
+  expect(published).toBe(before)
+
+  answer = unused('RP/textures/orphan.png', 'Another reason.')
+  await type()
+  expect(published).toBe(before + 1)
+  expect(files().get('RP/textures/orphan.png')).toBe('Another reason.')
   dispose()
 })

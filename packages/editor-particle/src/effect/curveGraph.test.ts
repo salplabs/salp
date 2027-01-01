@@ -1,5 +1,6 @@
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import { readParticleCurveShape, sampleParticleCurve } from '@salpland/particle-renderer/core'
+import { readParticleCurveShape, sampleParticleCurve } from '@salplabs/particle-renderer/core'
 import {
   addParticleGraphKey,
   linkParticleGraphKey,
@@ -17,7 +18,9 @@ import {
   writeParticleGraphCurve,
   type ParticleGraphCurve
 } from './curveGraph'
-import { applyParticleEffectEdit } from './effectEdits'
+import * as effectEdits from './effectEdits'
+
+const { applyParticleEffectEdit } = onTexts(effectEdits)
 
 const LINEAR = { type: 'linear', nodes: [0, 1, 0.5, 0] }
 const SMOOTH = { type: 'catmull_rom', nodes: [0, 0, 1, 0.6, 0, 0] }

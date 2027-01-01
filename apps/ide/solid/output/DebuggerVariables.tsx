@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
-import { TreeActionButton, TreeRow, TooltipArea, classes } from '@salpland/ui'
+import { TreeActionButton, TreeRow, TooltipArea, classes } from '@salplabs/ui'
 import { valueTone } from '../../app/workbench/debugger/debuggerView'
 import { useOutput } from './OutputContext'
+import { useDebugger } from './useDebugger'
 import { OutputTree } from './OutputTree'
 
 type VariableRow = {
@@ -20,7 +21,8 @@ type VariableRow = {
 }
 /** What someone watches first, then the scopes of the selected frame. */
 export function DebuggerVariables() {
-  const { debugger: debug, run } = useOutput()
+  const debug = useDebugger()
+  const { run } = useOutput()
   const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(new Map())
   const rows = createMemo(() => {
     const children = debug.children()

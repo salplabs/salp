@@ -4,7 +4,7 @@ import {
   writeRectQuad,
   type VoxelGpuMesh,
   type WorldBlockLibrary
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import { createVoxelRenderer, type RegionUpload, type VoxelRenderer } from './voxelRenderer'
 import type { BlockTextureStore } from './blockTextures'
 import type { TerrainSectionInput } from './voxelTerrain'
@@ -15,7 +15,7 @@ const terrainCalls = vi.hoisted(() => ({
   removed: [] as string[]
 }))
 vi.mock('./voxelTerrain', async () => {
-  const three = await import('@salpland/scene')
+  const three = await import('@salplabs/scene')
   return {
     createVoxelTerrain: () => ({
       begin() {},
@@ -35,9 +35,9 @@ vi.mock('./voxelTerrain', async () => {
 })
 
 const shape = vi.fn(() => ({
-  update: vi.fn<import('@salpland/pyrosome/world').BlockShape['update']>(),
+  update: vi.fn<import('@salplabs/pyrosome/world').BlockShape['update']>(),
   instances: vi.fn((_x: number, _y: number, _z: number, _capacity: number) => ({
-    update: vi.fn<import('@salpland/pyrosome/world').BlockBatch['update']>(),
+    update: vi.fn<import('@salplabs/pyrosome/world').BlockBatch['update']>(),
     draw: vi.fn(),
     dispose: vi.fn()
   })),
@@ -46,8 +46,9 @@ const shape = vi.fn(() => ({
 let loseDevice: () => void
 const duringOpen = vi.fn<() => void>()
 const releasePass = vi.fn()
-vi.mock('@salpland/pyrosome/world', async importOriginal => ({
-  ...(await importOriginal<typeof import('@salpland/pyrosome/world')>()),
+const restPass = vi.fn()
+vi.mock('@salplabs/pyrosome/world', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/pyrosome/world')>()),
   openWorld: async (_canvas: HTMLCanvasElement, lost: () => void) => {
     loseDevice = lost
     duringOpen()
@@ -55,6 +56,7 @@ vi.mock('@salpland/pyrosome/world', async importOriginal => ({
       maxLayers: 4,
       shape,
       end() {},
+      rest: restPass,
       dispose: releasePass
     }
   }
@@ -153,6 +155,7 @@ describe('voxel renderer model batching', () => {
     renderer?.dispose()
     shape.mockClear()
     releasePass.mockClear()
+    restPass.mockClear()
     renderer = undefined
     terrainCalls.sections.clear()
     terrainCalls.removed.length = 0
@@ -170,6 +173,53 @@ describe('voxel renderer model batching', () => {
     })
     return renderer
   }
+
+  it.each([
+    ['complete', { key: 'k', pixels: new Uint8Array(4 * 64 * 64), size: 64, tint: 'none' }, []],
+    [
+      'missing',
+      null,
+      [
+        { kind: 'texture', name: 'textures/custom/model' },
+        { kind: 'block', name: 'minecraft:stone' }
+      ]
+    ]
+  ])('tells once what %s textures leave as placeholders', async (_, texture, told) => {
+    const onMissing = vi.fn()
+    renderer = await createVoxelRenderer({
+      canvas: new EventTarget() as HTMLCanvasElement,
+      textures: {
+        load: async () => texture,
+        loadModel: async () => texture,
+        missing: ({ name }: { name: string }) => ({ kind: 'block', name })
+      } as unknown as BlockTextureStore,
+      library: () => library,
+      onMissing
+    })
+    renderer.setRegion(upload('first'))
+    renderer.setRegion(upload('second'))
+    await Promise.resolve()
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.removeRegion('first')
+    expect(onMissing).toHaveBeenCalledTimes(told.length)
+
+    const stoneOnly = upload('second')
+    stoneOnly.mesh.modelInstances = undefined
+    stoneOnly.mesh.groups = stoneOnly.mesh.groups.slice(0, 1)
+    renderer.setRegion(stoneOnly)
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[0]![1])
+    renderer.clearRegions()
+    if (!texture) expect(onMissing).toHaveBeenLastCalledWith(null, onMissing.mock.calls[1]![1])
+
+    onMissing.mockClear()
+    renderer.setRegion(upload('again'))
+    expect(onMissing.mock.calls.map(([asset]) => asset)).toEqual(told)
+    renderer.refreshMaterials()
+    renderer.clearRegions()
+    onMissing.mockClear()
+    await Promise.resolve()
+    expect(onMissing).not.toHaveBeenCalled()
+  })
 
   it('replaces a device lost before the world finishes opening', async () => {
     duringOpen.mockImplementationOnce(() => loseDevice())
@@ -202,6 +252,15 @@ describe('voxel renderer model batching', () => {
     render.dispose()
     await vi.waitFor(() => expect(releasePass).toHaveBeenCalledTimes(2))
     expect(shape).toHaveBeenCalledOnce()
+  })
+
+  it('gives up the memory of its frames, but not of a device that is gone', async () => {
+    const render = await create()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
+    loseDevice()
+    render.rest()
+    expect(restPass).toHaveBeenCalledOnce()
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {

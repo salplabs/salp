@@ -312,6 +312,10 @@ async fn memoized_runs_reuse_metadata_and_archives_without_host_effects() {
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     assert_eq!(host.0.lock().unwrap().fetches.len(), count);
     assert_eq!(first.files, second.files);
+    for file in ["index.d.ts", "package.json"] {
+        let path = format!("node_modules/@minecraft/server/{file}");
+        assert!(first.files[&path].same(&second.files[&path]));
+    }
 }
 
 #[tokio::test]
@@ -841,7 +845,7 @@ async fn target_version_picks_the_game_build_and_partitions_its_cache() {
 async fn without_a_target_version_scripts_get_no_preview_build() {
     let host = Host::default();
     let name = "@minecraft/server";
-    let stable = &salp_project_config::MinecraftVersions::latest().stable;
+    let stable = salp_project_config::latest_stable().unwrap();
     let stable = format!("2.1.0-beta.{stable}-stable");
     // This API has no build for the stable version, which is no reason to warn.
     let other = "2.2.0-beta.98.0.0-stable";

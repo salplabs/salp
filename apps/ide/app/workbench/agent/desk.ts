@@ -1,4 +1,4 @@
-import type { AgentLimits } from '@salpland/agent-host/protocol'
+import type { AgentLimits } from '@salplabs/agent-host/protocol'
 import type { AgentThread } from './threads'
 
 /*

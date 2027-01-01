@@ -1,57 +1,60 @@
-# Speed and limits
+# Benchmarks and limits
 
-## All the numbers
+## Results
 
-| Milliseconds, unless it says otherwise | Pegea WebGPU | Pegea DOM | Monaco WebGPU | Monaco DOM | CodeMirror 6 |
-| -------------------------------------- | -----------: | --------: | ------------: | ---------: | -----------: |
-| Type a character                       |         0.62 |      0.84 |          4.39 |       2.62 |         6.02 |
-| Type in 19 MB                          |         0.73 |      0.81 |       no text |       2.38 |        11.05 |
-| Scroll by a line                       |         0.45 |      0.33 |          3.43 |       1.78 |         0.57 |
-| 95% of scroll frames are below         |         0.91 |      1.32 |          4.15 |       2.12 |         1.25 |
-| Slowest scroll frame of 90             |         1.59 |      2.13 |          4.64 |       2.39 |         7.88 |
-| Jump 3 pages                           |         0.55 |      1.26 |          4.14 |       5.76 |        12.10 |
-| Jump 3 pages in 19 MB                  |         0.65 |      1.10 |       no text |       5.53 |        14.32 |
-| Open 1 MB, the first file              |          7.8 |      12.8 |          56.0 |       56.8 |         25.7 |
-| Open 1 MB, after another file          |          2.5 |       2.4 |          35.7 |       30.0 |         10.7 |
-| Open 19 MB                             |          7.0 |       6.9 |          79.3 |       74.4 |         17.8 |
-| Memory with 19 MB open, in MB          |           21 |        21 |            54 |         53 |           30 |
-| Garbage per typed character, in KB     |            5 |         5 |           913 |        517 |        5,011 |
-| Code to download, in KB (brotli)       |           45 |        38 |           812 |        813 |          112 |
+All editors had the same features enabled: JSON colors, line numbers, undo, active line, folding, bracket matching, auto-closing brackets, indent guides, search and replace, selection highlights, multiple carets, line commands and dragging text.
 
-Each number comes from seven fresh browsers, with the editors taking turns: headless Edge at 2x on an M1. It counts everything that the main thread does, including the browser's own work, at the full speed of the processor. Opening shows the fastest of the seven, everything else the median.
+| Milliseconds unless noted, lower is better | Pegea WebGPU | Pegea DOM | Monaco | CodeMirror 6 |
+| ------------------------------------------ | -----------: | --------: | -----: | -----------: |
+| Type a character                           |         0.66 |      1.00 |   1.91 |         2.83 |
+| Type in 10 MB                              |         0.74 |      1.06 |   1.39 |         3.45 |
+| Scroll by a line                           |         0.52 |      0.31 |   1.27 |         0.56 |
+| Jump 3 pages                               |         0.63 |      1.60 |   3.56 |         4.64 |
+| Jump 3 pages in 10 MB                      |         0.70 |      1.54 |   3.18 |         5.59 |
+| Open another file of 1 MB                  |          1.8 |       2.7 |   25.8 |         10.4 |
+| Open another file of 10 MB                 |          6.8 |       7.2 |   79.2 |         26.3 |
+| Load the page with 1 MB                    |          116 |        58 |    230 |          100 |
+| JavaScript memory with 1 MB, in MB         |          3.1 |       2.9 |   26.9 |          7.1 |
+| JavaScript memory with 10 MB, in MB        |         12.9 |      12.7 |   77.5 |         30.9 |
+| Download, in KB (brotli)                   |           50 |        43 |    609 |          101 |
 
-Read them with some care:
+### Method
 
-- **Earlier versions of this table were wrong.** They measured the speed of the processor once per browser, but it changes all the time. Monaco looked about twice as fast as it is, and seemed to win some rows.
-- Rounds still vary, the smallest numbers by up to twice. The lead over CodeMirror at scrolling is within that.
-- When we draw with the DOM, slow scroll frames are as rare as in CodeMirror. Its slowest take almost four times as long.
-- Monaco with WebGPU showed no text far down in the 19 MB file, so there is nothing to compare. In a second editor on the same page it drew nothing at all, so both Monaco versions keep one editor and change its file, as VS Code does. The others start a new editor for each file.
-- The processor also slows down in the middle of opening a file, which we can't correct. The fastest run is the fairest there, above all to Monaco.
-- Monaco comes with all of its languages.
-- CodeMirror ran without indent guides, bracket colors or sticky lines.
+Medians of seven rounds in fresh browsers with alternating editors: headless Edge at 2x on an M1, December 30, 2026, Monaco 0.58.0 and `@codemirror/view` 6.44.5. The text is nested JSON with varying values, in the same font and size.
 
-## Test and measure a change
+- **Typing, scrolling, jumping:** total main-thread time, including the browser's own work, normalized to full CPU speed. Typing uses real key events inside a string, so the JSON stays valid.
+- **Opening a file:** main-thread time in an existing editor until the text is highlighted. Later background work isn't included.
+- **Loading the page:** time from an empty page until the text is highlighted, with a local server. With WebGPU, this includes creating the device.
+- **Memory:** JavaScript heap with typed arrays and the text. DOM and graphics memory aren't included.
+- **Download:** one bundle per editor with these features, styles and the JSON language. Monaco's icon font and worker aren't included.
 
-```sh
-pnpm -C packages/pegea test            # tests, with limits for speed and size
-pnpm -C packages/pegea bench           # times the text and marks without a browser
-pnpm -C packages/pegea bench:browser   # times a real browser; needs Edge, Chrome or Chromium
-```
+Limitations:
 
-Run `bench:browser` before and after you change something that runs with every key or frame, and add `--dom` to measure the DOM instead of WebGPU. Run it alone, as other work on your computer changes the results.
+- Most results vary by up to a third between rounds, some for opening files by more. Scrolling in CodeMirror and Pegea with WebGPU is a tie.
+- CodeMirror has no built-in bracket pair colors, and Monaco disables them in the large file. Pegea has no search panel, so the benchmark adds a simple one.
+- CodeMirror's indent guides come from `@replit/codemirror-indentation-markers`.
+- Monaco uses its default DOM renderer. Its WebGPU renderer is experimental.
 
-## Limits
+## Commands
 
-Tests fail when Pegea gets slow or big:
+Run these in `packages/pegea`. Browser benchmarks need Edge, Chrome or Chromium.
 
-- Typing, scrolling and jumping may take 1 ms of script with everything turned on.
-- Opening 1 MB may take 5 ms and 3 MB of memory.
-- The core may reach 41 KB compressed.
+| Command                                   | Purpose                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm test`                               | Tests, including speed and size limits                                    |
+| `pnpm bench`                              | Text, lexer and marks in Node                                             |
+| `pnpm bench:browser`                      | Opening, typing, scrolling and memory, compared with `bench/limits.json`  |
+| `node bench/geometry.mjs`                 | Carets, wrapping and mixed scripts with both renderers on a narrow screen |
+| `node bench/extensions.mjs`               | Peek and other extensions, including leaked nodes, listeners and memory   |
+| `node bench/lexer.mjs [--dom] [--molang]` | Hand-written lexers compared with compiled ones                           |
 
-The browser benchmark has stricter limits in `bench/limits.json`. Only raise one as a decision of its own.
+Options of `bench:browser`: `--dom`, `--rounds=5`, `--samples` (prints every result), `--fixture=json|mixed|molang`, and `--mode` with `marks`, `map`, `lens`, `many`, `sticky`, `search`, `git` or `full`.
 
-## Why the benchmark works the way it does
+Measure changes to code that runs per key press or frame before and after, on an otherwise idle computer.
 
-- Most of a scrolled frame is the browser showing it. An empty page with WebGPU takes more than half as long.
-- Typing uses real keys, so the work of the browser counts, too.
-- A computer that waits for keys can run three times slower than a busy one, and changes its speed within moments. So every measured frame also does a little fixed work, the probe. The benchmark takes the time of the probe out, and uses it to work out how long the rest would take at full speed.
+The limits are in `src/size.budget.test.ts`, `src/speed.budget.test.ts` and `bench/limits.json`. They are never raised.
+
+## Benchmark design
+
+- Presenting a frame dominates scrolling. An empty WebGPU page takes more than half as long as a full one.
+- An idle CPU can run three times slower than a busy one and changes its clock within moments. Each measured frame therefore includes a fixed workload, the probe. Its time is subtracted and used to normalize the rest to full speed.

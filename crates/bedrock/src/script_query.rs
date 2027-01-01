@@ -156,15 +156,16 @@ impl ScriptCommandEmbedding {
     /// definition without commands embeds none.
     pub(crate) fn parse(definition: &str) -> Result<Option<Self>, String> {
         let document = salp_json::JsonDocument::parse_strict(definition, None)
-            .map_err(|error| format!("fileDefinition/script.json: {error}"))?;
+            .map_err(|error| format!("bedrock/fileDefinition/script.json: {error}"))?;
         let Some(entries) = document
             .root()
             .and_then(|root| root.get("embeddedLanguages"))
         else {
             return Ok(None);
         };
-        let entries: Vec<RawScriptEmbedding> = salp_json::from_node(entries)
-            .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
+        let entries: Vec<RawScriptEmbedding> = salp_json::from_node(entries).map_err(|error| {
+            format!("bedrock/fileDefinition/script.json embeddedLanguages: {error}")
+        })?;
         // One Oxc walk for all formatting hosts. Command-only consumers
         // still run just the command patterns.
         let formatting = CompiledScriptQueries::compile(entries.iter().flat_map(|entry| {
@@ -185,18 +186,18 @@ impl ScriptCommandEmbedding {
             }
             if entry.content_media_type != MCFUNCTION_MEDIA_TYPE {
                 return Err(format!(
-                    "fileDefinition/script.json embeddedLanguages: unsupported contentMediaType {}",
+                    "bedrock/fileDefinition/script.json embeddedLanguages: unsupported contentMediaType {}",
                     entry.content_media_type
                 ));
             }
             if commands.is_some() {
                 return Err(format!(
-                    "fileDefinition/script.json embeddedLanguages: {MCFUNCTION_MEDIA_TYPE} is declared twice"
+                    "bedrock/fileDefinition/script.json embeddedLanguages: {MCFUNCTION_MEDIA_TYPE} is declared twice"
                 ));
             }
             if entry.patterns.is_empty() {
                 return Err(
-                    "fileDefinition/script.json embeddedLanguages: `match` names no pattern".into(),
+                    "bedrock/fileDefinition/script.json embeddedLanguages: `match` names no pattern".into(),
                 );
             }
             let queries = CompiledScriptQueries::compile(
@@ -205,7 +206,9 @@ impl ScriptCommandEmbedding {
                     .iter()
                     .map(|pattern| (COMMAND_QUERY, pattern, entry.select.as_str())),
             )
-            .map_err(|error| format!("fileDefinition/script.json embeddedLanguages: {error}"))?;
+            .map_err(|error| {
+                format!("bedrock/fileDefinition/script.json embeddedLanguages: {error}")
+            })?;
             commands = Some((entry, queries));
         }
         Ok(commands.map(|(entry, queries)| Self {
@@ -260,7 +263,7 @@ pub(crate) fn bundled_script_command_embedding() -> Option<&'static ScriptComman
     }
     let text = salp_bedrock_data::BedrockDataHandle::current()
         .ok()?
-        .text("fileDefinition/script.json")
+        .text("bedrock/fileDefinition/script.json")
         .ok()?;
     EMBEDDING
         .get_or_init(|| {
@@ -1256,7 +1259,7 @@ fn query_script(
 /// A `.js` / `.mjs` / `.cjs` specifier also matches the TypeScript source of
 /// that name when the JavaScript file is absent. TypeScript projects emit
 /// those specifiers while the file on disk is still `.ts`.
-pub fn resolve_script_import(
+pub(crate) fn resolve_script_import(
     from_file: &str,
     spec: &str,
     known_files: &std::collections::BTreeSet<String>,

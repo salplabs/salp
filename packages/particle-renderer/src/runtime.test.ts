@@ -1,7 +1,7 @@
 import { expandBillboardBounds } from './particleRendering'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { Box3, Group, PerspectiveCamera, Quaternion, Vector3 } from '@salpland/scene'
-import { Molang } from '@salpland/molang'
+import { Box3, Group, PerspectiveCamera, Quaternion, Vector3 } from '@salplabs/scene'
+import { Molang } from '@salplabs/molang'
 import { ParticleRuntime } from './runtime'
 import type { ParticleDocument } from './types'
 import { resolveFallbackCollision, SweepScratch } from './emitter/update'
@@ -74,6 +74,18 @@ describe('ParticleRuntime', () => {
       expect(batch.count).toBe(0)
     } finally {
       direct.dispose()
+    }
+  })
+
+  it('says whether particles moved, so that a fast screen can keep its picture', async () => {
+    const runtime = new ParticleRuntime()
+    try {
+      await runtime.loadEffect(document('steps.json'))
+      const moved = [1, 2, 3, 4].map(() => runtime.advance(1 / 120))
+      expect(moved).toEqual([false, true, false, true])
+      expect(runtime.advance(0)).toBe(false)
+    } finally {
+      runtime.dispose()
     }
   })
 

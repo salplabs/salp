@@ -1,6 +1,6 @@
 import { createFlowTab, type FlowEditorCapabilities } from './flowContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,
@@ -13,7 +13,7 @@ import type {
 import { flowControlGroups } from './flowControls'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import { FLOW_LAYOUT_FILE } from '@salpland/editor-flow'
+import { FLOW_LAYOUT_FILE } from '@salplabs/editor-flow'
 import { acquireFlowResource, type FlowResource } from './flowEditorResource'
 import { flowEditorViewState, type FlowEditorViewState } from './flowEditorState'
 import { createFlowActionGroups } from './flowActions'
@@ -27,7 +27,7 @@ function documentResourcesFor(context: EditorPaneRenderContext): DocumentResourc
 export function createFlowSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'flow')
     throw new Error('Flow session factory received another tab kind.')
-  const { sourceResource, parseJson, readExternalText } = createSessionTools(context)
+  const { sourceResource, readExternalText } = createSessionTools(context)
   const readOptionalLayout = async () => {
     try {
       return await readExternalText(FLOW_LAYOUT_FILE)
@@ -43,7 +43,7 @@ export function createFlowSession(context: EditorSessionFactoryContext): EditorS
       revert?: () => Promise<string | undefined>
     }
     // The graph reads the text itself, edit by edit, so nobody has to parse the whole file for it.
-  ) => sourceResource(path, 'json', parseJson, options?.load, options?.revert, false, true)
+  ) => sourceResource(path, 'json', { ...options, readsTextOnly: true })
   return {
     resources: [
       acquireFlowResource(context.tab.path, context.resources, acquireDocument, readOptionalLayout)

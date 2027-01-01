@@ -7,8 +7,11 @@ export {
   STRING,
   Tape,
   type Damage,
-  type Names,
-  type Source
+  type Source,
+  type Span,
+  type Tags
 } from './tape'
-export { Copy, Edits } from './edits'
+export { SharedTape, TapeReader, type TextEdit } from './sharedTape'
+export { Snapshot, valueOf } from './snapshot'
+export { commaAfter, Copy, Edits, type Lines } from './edits'
 export { changesFor, type JsonEdit } from './jsonEdit'

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import {
   mergeOverlayTriggerProps,
@@ -19,16 +19,16 @@ import {
   SortableItem,
   SortableList,
   classes
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   BLEND_MODES,
-  frameToRgba,
+  compositeFrame,
+  compositeLayers,
   packedToHex,
   packHex,
   type BlendMode,
-  type Layer,
-  type Sprite
-} from '@salpland/editor-texture/sprite'
+  type Layer
+} from '@salplabs/editor-texture/sprite'
 import type { TextureStudio } from '../../../../app/features/texture/studio/createTextureStudio'
 import { movedIndex } from '../../../../app/features/texture/studio/studioPalettes'
 import { TextureColorPicker } from '../TextureColorPicker'
@@ -554,7 +554,7 @@ export function LayersPanel(props: { studio: TextureStudio }) {
                   update(layer, { kind: 'updateLayer', layerId: layer.id, props: { locked } })
                 }
               />
-              <LayerThumb sprite={studio.sprite()} layer={layer} frameId={studio.frameId()} />
+              <LayerThumb studio={studio} layer={layer} frameId={studio.frameId()} />
               <span class="min-w-0 flex-1 truncate">{layer.name}</span>
               <Show when={layer.kind === 'reference'}>
                 <span class="rounded bg-[var(--salp-surface-elevated)] px-1 text-3xs">ref</span>
@@ -635,45 +635,50 @@ export function LayersPanel(props: { studio: TextureStudio }) {
   )
 }
 
-function LayerThumb(props: { sprite: Sprite | null; layer: Layer; frameId: string }) {
+type ThumbProps = { studio: TextureStudio; layer?: Layer; frameId: string }
+
+function useThumbnail(props: ThumbProps) {
   let canvas!: HTMLCanvasElement
+  const damage = untrack(() => props.studio).views.open(true)
+  onCleanup(damage.dispose)
   createEffect(
-    () => [props.sprite, props.layer, props.frameId] as const,
+    () => [props.studio.sprite(), props.layer, props.frameId] as const,
     ([sprite, layer, frameId]) => {
       if (!sprite || !canvas) return
-      drawThumb(canvas, sprite, frameId, [layer])
+      const dirty = damage.take(frameId, layer)
+      if (dirty === null) return
+      if (canvas.width !== sprite.width) canvas.width = sprite.width
+      if (canvas.height !== sprite.height) canvas.height = sprite.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      const rect = dirty ?? { x: 0, y: 0, width: sprite.width, height: sprite.height }
+      const pixels = layer
+        ? compositeLayers(sprite, frameId, [layer], rect)
+        : compositeFrame(sprite, frameId, { rect })
+      ctx.putImageData(
+        new ImageData(
+          new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength),
+          rect.width,
+          rect.height
+        ),
+        rect.x,
+        rect.y
+      )
     }
   )
+  return (element: HTMLCanvasElement) => {
+    canvas = element
+  }
+}
+
+function LayerThumb(props: ThumbProps) {
+  const attach = useThumbnail(props)
   return (
     <canvas
-      ref={element => {
-        canvas = element
-      }}
+      ref={attach}
       aria-hidden="true"
       class="size-6 shrink-0 rounded-sm border border-[var(--salp-border)] [image-rendering:pixelated] [background:repeating-conic-gradient(#999_0%_25%,#ccc_0%_50%)_0_0/6px_6px]"
     />
-  )
-}
-
-function drawThumb(
-  canvas: HTMLCanvasElement,
-  sprite: Sprite,
-  frameId: string,
-  layers?: readonly Layer[]
-) {
-  canvas.width = sprite.width
-  canvas.height = sprite.height
-  const context = canvas.getContext('2d')
-  if (!context) return
-  const onlyLayers = layers ? { ...sprite, layers } : sprite
-  const pixels = frameToRgba(onlyLayers, frameId, {
-    includeHidden: !!layers,
-    includeReference: !!layers
-  })
-  context.putImageData(
-    new ImageData(new Uint8ClampedArray(pixels), sprite.width, sprite.height),
-    0,
-    0
   )
 }
 
@@ -918,19 +923,11 @@ export function FrameTimeline(props: { studio: TextureStudio }) {
   )
 }
 
-function FrameThumb(props: { studio: TextureStudio; frameId: string }) {
-  let canvas!: HTMLCanvasElement
-  createEffect(
-    () => [props.studio.sprite(), props.frameId] as const,
-    ([sprite, frameId]) => {
-      if (sprite && canvas) drawThumb(canvas, sprite, frameId)
-    }
-  )
+function FrameThumb(props: ThumbProps) {
+  const attach = useThumbnail(props)
   return (
     <canvas
-      ref={element => {
-        canvas = element
-      }}
+      ref={attach}
       aria-hidden="true"
       class="block max-h-full max-w-full [image-rendering:pixelated] [background:repeating-conic-gradient(#999_0%_25%,#ccc_0%_50%)_0_0/6px_6px]"
       style={{ width: '40px', height: '40px', 'object-fit': 'contain' }}

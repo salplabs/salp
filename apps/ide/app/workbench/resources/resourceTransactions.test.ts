@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { resourceHistory } from '@salpland/ide-core/workspace'
+import { resourceHistory } from '@salplabs/ide-core/workspace'
 import { createDocumentResource } from './documentResource'
 import { EditorResourceRegistry } from './editorResourceStore'
 import { commitDocumentTransaction } from './resourceCollection'
@@ -22,7 +22,7 @@ async function fixture(limit = 100, reuse = false) {
         historyLimit: limit,
         parse: async source => source,
         onOverlay: ({ source }) => {
-          overlays.set(path, source)
+          overlays.set(path, source.toString())
         }
       })
     )
@@ -116,8 +116,24 @@ it('keeps the latest overlay and view when a source edit is admitted behind an u
   expect(restore).not.toHaveBeenCalled()
 })
 
+it('does not revisit a closed peer until an edit drops its shared step', async () => {
+  const f = await fixture(2)
+  f.b.markClean()
+  f.handles[1]!.release()
+  const entries = vi.spyOn(f.b, 'transactionEntries')
+  const file = f.a.document
+  const type = () => file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('x') }] })
+  type()
+  await Promise.resolve()
+  expect(entries).not.toHaveBeenCalled()
+  type()
+  await Promise.resolve()
+  expect(f.store.forPath('b')).toEqual([])
+})
+
 it('keeps a grouped peer alive across close/reopen and collects it when the owning history resets', async () => {
   const f = await fixture()
+  f.b.markClean()
   f.handles[1]!.release()
   expect(f.store.forPath('b')).toContain(f.b)
   const reopened = f.store.acquire('document:text:b', () => {

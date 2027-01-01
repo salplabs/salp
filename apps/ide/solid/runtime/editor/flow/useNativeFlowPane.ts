@@ -3,7 +3,7 @@ import { FlowPane } from '../../../../app/features/flow/flowPane'
 import type { EditorPaneHandle } from '../../../../app/workbench/editor/editorRegistry'
 import type { IdeLanguageClient } from '../../../../app/workbench/lsp/ideLanguageClient'
 import type { DocumentResource } from '../../../../app/workbench/resources/editorResources'
-import type { LanguageServerConnection } from '@salpland/ide-runtime/browser'
+import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import type { FlowServices } from '../../../features/flow/contracts'
 import type { NativePane } from '../../../editor/nativePane'
 import type { NativePaneAdapterInput } from '../nativePaneInput'
@@ -40,7 +40,7 @@ export function useNativeFlowPane(input: NativePaneAdapterInput) {
       const isReady = kind === 'flow' && !!context && documentKey === session?.tab.id
       const key = input.key()
       if (!isReady || !filePath || !source || !layout) return { key, session }
-      const waiting = waitForText(source, key, input.retry)
+      const waiting = waitForText(source, key)
       return { key, session, filePath, source, layout, waiting }
     },
     {

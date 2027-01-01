@@ -1,4 +1,4 @@
-import { Molang } from '@salpland/molang'
+import { Molang } from '@salplabs/molang'
 
 export type AnimationPreviewQueryEnv = {
   query: {

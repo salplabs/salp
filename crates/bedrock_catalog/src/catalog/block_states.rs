@@ -1,7 +1,7 @@
 //! Typed command state domains from authored block definitions and the Bedrock bundle.
 
 use super::*;
-use salp_project_config::MinecraftVersions;
+use salp_project_config::latest_stable;
 
 type StateDomains = BTreeMap<String, Vec<Value>>;
 
@@ -21,7 +21,9 @@ impl VanillaStates {
             return Some(states);
         }
         let data = salp_bedrock_data::BedrockDataHandle::current().ok()?;
-        let source = data.bytes("language/vanillaBlockStates.json").ok()?;
+        let source = data
+            .bytes("bedrock/language/vanillaBlockStates.json")
+            .ok()?;
         let states = serde_json::from_slice(&source).ok()?;
         Some(STATES.get_or_init(|| states))
     }
@@ -77,11 +79,10 @@ impl BedrockCatalog {
             return Some(states);
         }
         let name = block.strip_prefix("minecraft:")?;
-        let target = context
-            .settings
-            .target_version
-            .as_deref()
-            .unwrap_or_else(|| &MinecraftVersions::latest().stable);
+        let target = match &context.settings.target_version {
+            Some(target) => target.as_str(),
+            None => latest_stable()?,
+        };
         VanillaStates::bundled()?.lookup(name, target).cloned()
     }
 }
@@ -126,7 +127,7 @@ mod tests {
     #[test]
     fn versioned_rows_cover_current_targets_and_distinguish_new_blocks_and_states() {
         let states = VanillaStates::bundled().unwrap();
-        let latest = MinecraftVersions::latest();
+        let latest = salp_bedrock_data::minecraft_versions().unwrap();
         for release in [&latest.stable, &latest.preview] {
             assert!(states.lookup("oak_log", release).is_some());
         }

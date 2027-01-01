@@ -1,7 +1,10 @@
-import { render } from '@solidjs/testing-library'
-import { screen } from '@testing-library/dom'
+import { fireEvent, render } from '@solidjs/testing-library'
+import { screen, waitFor } from '@testing-library/dom'
+import type { JSX } from '@solidjs/web'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
+import { Combobox, Select } from './controls'
+import { Dialog, Menu, Popover } from './overlays'
 import { ViewShown, whileShown } from './view-shown'
 import { VirtualTree } from './virtual-tree'
 
@@ -46,4 +49,85 @@ it('follows a value everywhere else', () => {
   setValue('b')
   flush()
   expect(screen.getByRole('paragraph').textContent).toBe('b')
+})
+
+/** Renders a view, and returns what shows and hides it. */
+function viewWith(content: () => JSX.Element) {
+  const [shown, show] = createSignal(true)
+  render(() => <ViewShown value={shown}>{content()}</ViewShown>)
+  flush()
+  return (next: boolean) => {
+    show(next)
+    flush()
+  }
+}
+
+const options = [{ value: 'one', label: 'One' }]
+
+it.each<[string, string, () => JSX.Element]>([
+  [
+    'popover',
+    'dialog',
+    () => {
+      const [open, setOpen] = createSignal(false)
+      return (
+        <Popover open={open()} onOpenChange={setOpen} ariaLabel="Open" trigger="Open">
+          <button>Inside</button>
+        </Popover>
+      )
+    }
+  ],
+  ['menu', 'menu', () => <Menu label="Open" groups={[[{ id: 'one', label: 'One' }]]} />],
+  [
+    'select',
+    'listbox',
+    () => <Select ariaLabel="Open" options={options} value={null} onValueChange={() => {}} />
+  ],
+  [
+    'combobox',
+    'listbox',
+    () => (
+      <Combobox
+        ariaLabel="Open"
+        options={options}
+        value={null}
+        onValueChange={() => {}}
+        query=""
+        onQueryChange={() => {}}
+      />
+    )
+  ]
+])(
+  'closes a %s with its view, and it stays closed when the view is back',
+  async (_, role, view) => {
+    const show = viewWith(view)
+    const trigger =
+      screen.queryByRole('combobox', { name: 'Open' }) ??
+      screen.getByRole('button', { name: 'Open' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    flush()
+    await screen.findByRole(role)
+    show(false)
+    await waitFor(() => expect(screen.queryByRole(role)).toBeNull())
+    show(true)
+    expect(screen.queryByRole(role)).toBeNull()
+  }
+)
+
+it('closes a dialog about its view with it, and keeps any other', async () => {
+  const closed = vi.fn()
+  const show = viewWith(() => (
+    <>
+      <Dialog open onOpenChange={() => closed('own')} title="Resize" closesWithView>
+        Size
+      </Dialog>
+      <Dialog open onOpenChange={() => closed('other')} title="New file">
+        Name
+      </Dialog>
+    </>
+  ))
+  expect(closed).not.toHaveBeenCalled()
+  show(false)
+  expect(closed).toHaveBeenCalledExactlyOnceWith('own')
 })

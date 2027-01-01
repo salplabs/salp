@@ -31,7 +31,7 @@ impl<'a> JsonSource<'a> {
 
     /// As [`Self::string_value_range_at_offset`], without constructing a
     /// temporary source wrapper around an already indexed token stream.
-    pub fn string_value_range_at_offset_with_tokens(
+    pub(crate) fn string_value_range_at_offset_with_tokens(
         source: &str,
         tokens: &[JsonSourceToken],
         offset: usize,
@@ -50,7 +50,11 @@ impl<'a> JsonSource<'a> {
 
     /// Path to the innermost object at `offset`, scanning only through the caret.
     pub fn path_at_offset(source: &str, offset: usize) -> Vec<JsonPathSegment> {
-        path_at_tokens(source, &scan_tokens_before(source, offset), offset)
+        path_at_tokens(
+            source,
+            scan_tokens_before(source, offset).as_slice(),
+            offset,
+        )
     }
 
     /// Path to the scalar/container value containing `offset`. This differs
@@ -65,7 +69,7 @@ impl<'a> JsonSource<'a> {
     /// Callers serving editor requests should prefer this over
     /// [`Self::value_path_at_offset`] so a large JSONC document is scanned only
     /// once per version.
-    pub fn value_path_at_offset_with_tokens(
+    pub(crate) fn value_path_at_offset_with_tokens(
         source: &str,
         tokens: &[JsonSourceToken],
         offset: usize,
@@ -75,7 +79,7 @@ impl<'a> JsonSource<'a> {
 
     /// Path to the innermost object at `offset`, including incomplete JSONC.
     pub fn path_at(&self, offset: usize) -> Vec<JsonPathSegment> {
-        path_at_tokens(self.source, &self.tokens, offset)
+        path_at_tokens(self.source, self.tokens.as_slice(), offset)
     }
 
     pub fn container_stack_at_offset_with_tokens(
@@ -89,8 +93,4 @@ impl<'a> JsonSource<'a> {
             .map(|container| container.kind)
             .collect()
     }
-}
-
-pub fn json_path_at(source: &str, offset: usize) -> Vec<JsonPathSegment> {
-    JsonSource::path_at_offset(source, offset)
 }

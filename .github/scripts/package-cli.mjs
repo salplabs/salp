@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /** Build a complete native CLI archive; packaging requires Rust and Node. */
 import { parseArgs } from 'node:util'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { create } from 'tar'
+import { prepareCliNotices } from '../../apps/desktop/scripts/native-notices.mjs'
 import { ROOT, run } from './commands.mjs'
 import { main } from './performance.mjs'
+import { buildCli } from './cli-size.mjs'
+import { fetchCrates } from './fetch-crates.mjs'
 
 export const PLATFORMS = {
   'darwin-arm64': 'darwin-aarch64',
@@ -34,13 +37,9 @@ main(import.meta.url, async () => {
   const actual = PLATFORMS[`${process.platform}-${process.arch}`]
   if (actual !== values.platform)
     throw new Error(`native host is ${actual}; refusing to label it ${values.platform}`)
-  run('cargo', ['build', '-p', 'salp_cli', '--release', '--locked'])
-  const metadata = JSON.parse(
-    run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1'], {
-      stdio: 'pipe',
-      encoding: 'utf8'
-    }).stdout
-  )
+  fetchCrates()
+  buildCli()
+  const { metadata, license } = prepareCliNotices()
   const binary = process.platform === 'win32' ? 'salp.exe' : 'salp',
     output = resolve(values['out-dir'])
   mkdirSync(output, { recursive: true })
@@ -61,7 +60,7 @@ main(import.meta.url, async () => {
         join(stage, binary)
       ])
     }
-    cpSync(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'))
+    writeFileSync(join(stage, 'LICENSE'), license)
     run('cargo', ['bedrock-data', '--out-dir', stage, '--no-stamp'])
     const env = { ...process.env }
     delete env.SALP_BEDROCK_DATA

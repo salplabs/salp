@@ -1,5 +1,5 @@
-import type { DraftFileChange, LintDiagnostic } from '@salpland/protocol'
-import type { ProjectDraft } from '@salpland/ide-runtime/browser'
+import type { DraftFileChange, LintDiagnostic } from '@salplabs/protocol'
+import type { ProjectDraft } from '@salplabs/ide-runtime/browser/drafts'
 import {
   createAgentDraft,
   draftIdOf,
@@ -235,7 +235,7 @@ export function memoryProjectDraft(
   return draft
 }
 
-export function memoryDrafts(options: MemoryDraftOptions): AgentDraftHost {
+function memoryDrafts(options: MemoryDraftOptions): AgentDraftHost {
   const store = options.store ?? new Map()
   const shared = { ...options, store }
   return {

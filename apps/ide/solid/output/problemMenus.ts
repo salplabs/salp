@@ -1,4 +1,4 @@
-import type { MenuItem } from '@salpland/ui'
+import type { MenuItem } from '@salplabs/ui'
 import { problemDetails, type ProblemItem, type ProblemRow } from '~/utils/problems'
 import type { Output } from '../runtime/output'
 
@@ -11,7 +11,7 @@ export function problemMenu(
   copy: (text: string) => void
 ): MenuItem[][] {
   if (!row) return []
-  const path = row.group.path
+  const path = row.group.otherPack ? '' : row.group.path
   if (row.kind === 'group')
     return path
       ? [

@@ -130,7 +130,7 @@ async fn image<H: Host + ?Sized>(
 ) -> Result<KnowledgeResponse, HostError> {
     let path = readable(path)?;
     let version = pack.catalog.version.clone();
-    let file = if pack.entries.contains_key(&path) && is_image(&path) {
+    let file = if is_image(&path) && pack.file_index(&path).is_some() {
         Some(path.clone())
     } else {
         let reference = path
@@ -140,11 +140,7 @@ async fn image<H: Host + ?Sized>(
                 _ => reference,
             })
             .map(str::to_owned);
-        let layer = std::sync::Arc::clone(
-            &index(host, state, std::sync::Arc::clone(&pack))
-                .await?
-                .layer,
-        );
+        let layer = index(host, state, std::sync::Arc::clone(&pack)).await?;
         reference.and_then(|reference| {
             salp_bedrock::Layers::new(None, Some(&layer))
                 .texture_file(&reference)

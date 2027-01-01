@@ -27,8 +27,8 @@ import {
   SphereGeometry,
   Vector2,
   Vector3
-} from '@salpland/scene'
-import { frameLoop } from '@salpland/pyrosome/orbit'
+} from '@salplabs/scene'
+import { frameLoop } from '@salplabs/pyrosome/orbit'
 import { ViewportOrbit } from './viewportOrbit'
 import { BedrockTransformHandles } from './bedrockTransformHandles'
 import {
@@ -49,19 +49,14 @@ import { closestLineParameter, ResizeHandles, type ResizeHandle } from './scene/
 import {
   BEDROCK_MODEL_UNITS_PER_BLOCK,
   type ParticleDocument
-} from '@salpland/particle-renderer/core'
-import type { ParticleRuntime } from '@salpland/particle-renderer'
-import type { AnimationEventCallbacks } from './Animations/Animator'
+} from '@salplabs/particle-renderer/core'
+import type { ParticleRuntime } from '@salplabs/particle-renderer'
 
 export type { EntityTextureTintLayers } from './entityTextureMaterial'
 export type { ISingleAnimation } from './Schema/Animation'
 export type { EntityPassRequest, GeometryPass } from './Model'
 import type { AnimationSoundPlayer, EffectLayer } from './Animations/Animator'
-export type {
-  AnimationEventCallbacks,
-  AnimationSoundPlayer,
-  EffectLayer
-} from './Animations/Animator'
+export type { AnimationSoundPlayer, EffectLayer } from './Animations/Animator'
 
 export type ModelViewerAnimationState = {
   id: string | null
@@ -104,15 +99,17 @@ export interface IOptions {
   onRender?: () => void
   /** The view stays empty, because its GPU went away and did not come back. */
   onLost?: () => void
+  /** Whether anybody sees the viewer. It stands still otherwise, until the next request. */
+  isShown?: () => boolean
 }
 
 /** Blockbench-like preview chrome. */
 const VIEWPORT_THEME: Record<
   ModelViewerColorMode,
-  { background: number; gridCenter: number; grid: number }
+  { background: number; gridCenter: number; grid: number; hover: number }
 > = {
-  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a },
-  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8 }
+  dark: { background: 0x1b1b1b, gridCenter: 0x5c5c5c, grid: 0x3a3a3a, hover: 0xffffff },
+  light: { background: 0xffffff, gridCenter: 0xb0b0b0, grid: 0xd8d8d8, hover: 0x1b1b1b }
 }
 
 export type ModelViewerHit = {
@@ -171,7 +168,6 @@ export type ModelViewerCameraState = {
 
 const CAMERA_TWEEN_MS = 180
 const SELECTION_OUTLINE_COLOR = 0xffd166
-const HOVER_OUTLINE_COLOR = 0xffffff
 
 /** Read-only coordinate annotations authored in Bedrock entity space. */
 export type ModelPreviewOverlay = {
@@ -185,11 +181,6 @@ export type ModelPreviewOverlay = {
   | { kind: 'point'; position: [number, number, number]; radius?: number }
   | { kind: 'line'; start: [number, number, number]; end: [number, number, number] }
 )
-
-export type ModelPreviewOverlayBounds = {
-  min: [number, number, number]
-  max: [number, number, number]
-}
 
 function overlayPosition(value: [number, number, number]): [number, number, number] {
   return value.map(component => component * BEDROCK_MODEL_UNITS_PER_BLOCK) as [
@@ -207,49 +198,14 @@ function overlaySize(value: [number, number, number]): [number, number, number] 
   ]
 }
 
-/** Calculate the model-viewer-space bounds used to frame read-only annotations. */
-export function modelPreviewOverlayBounds(
-  overlays: readonly ModelPreviewOverlay[]
-): ModelPreviewOverlayBounds | null {
-  if (overlays.length === 0) return null
-  const min: [number, number, number] = [Infinity, Infinity, Infinity]
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-  const include = (point: [number, number, number]) => {
-    for (let axis = 0; axis < 3; axis++) {
-      min[axis] = Math.min(min[axis]!, point[axis]!)
-      max[axis] = Math.max(max[axis]!, point[axis]!)
-    }
-  }
-  for (const overlay of overlays) {
-    if (overlay.kind === 'box') {
-      const position = overlayPosition(overlay.position)
-      const half = overlaySize(overlay.size).map(value => Math.abs(value) / 2) as [
-        number,
-        number,
-        number
-      ]
-      include(position.map((value, axis) => value - half[axis]!) as [number, number, number])
-      include(position.map((value, axis) => value + half[axis]!) as [number, number, number])
-    } else if (overlay.kind === 'point') {
-      const position = overlayPosition(overlay.position)
-      const radius =
-        Math.max(0.04, Math.abs(overlay.radius ?? 0.12)) * BEDROCK_MODEL_UNITS_PER_BLOCK
-      include(position.map(value => value - radius) as [number, number, number])
-      include(position.map(value => value + radius) as [number, number, number])
-    } else {
-      include(overlayPosition(overlay.start))
-      include(overlayPosition(overlay.end))
-    }
-  }
-  return Number.isFinite(min[0]) ? { min, max } : null
-}
 type OnionSkinOptions = {
   animationId: string
   layers: { time: number; color?: number; opacity?: number }[]
   /** When set, only outline meshes under these bone pivots. */
   bones?: string[] | null
 }
-type ModelViewerViewport = {
+/** Where a camera looks from, to look from there again. */
+export type ModelViewerViewport = {
   projection: ModelViewerProjection
   position: [number, number, number]
   rotation: [number, number, number]
@@ -337,7 +293,7 @@ export class ModelEditorViewport {
   protected extraSelections: ModelViewerSelection[] = []
   protected hoverOverlay: Mesh | null = null
   protected readonly hoverOverlayMaterial = new LineBasicMaterial({
-    color: HOVER_OUTLINE_COLOR,
+    color: VIEWPORT_THEME.light.hover,
     transparent: true,
     opacity: 0.6,
     depthTest: false,
@@ -353,9 +309,12 @@ export class ModelEditorViewport {
   protected onHover?: (hit: ModelViewerHit | null) => void
   /** Uncapped: a clip keeps time with its sounds however long a frame was held up. */
   protected readonly frames = frameLoop(
-    (seconds, _now, immediate) => this.render(seconds, !immediate),
+    (seconds, _now, immediate) =>
+      this.options.isShown?.() !== false && this.render(seconds, !immediate),
     Infinity
   )
+  /** Whether a frame for the changes of the running code is on its way. */
+  private isDrawing = false
   private cameraMoved = false
   protected controls: ViewportOrbit
   protected transformControls: BedrockTransformHandles
@@ -576,12 +535,23 @@ export class ModelEditorViewport {
     else runtime.setCamera(this.camera)
   }
 
+  /**
+   * Draws with the display's next frame. If `immediate`, draws once the running code is done:
+   * before the browser shows anything, so that a resized canvas is never empty, and only once for
+   * all changes made together. The clocks of animations stay where they are for that frame.
+   */
   requestRendering(immediate = false) {
     if (this.disposed) return
-    // Scrub / pose updates already sampled bones; still paint now, then
-    // resume the frame loop without advancing the animation clock twice.
-    if (immediate) this.frames.now()
-    else this.frames.request()
+    if (!immediate) {
+      this.frames.request()
+      return
+    }
+    if (this.isDrawing) return
+    this.isDrawing = true
+    queueMicrotask(() => {
+      this.isDrawing = false
+      this.frames.now()
+    })
   }
   protected onResize() {
     if (this.disposed) return
@@ -798,6 +768,7 @@ export class ModelEditorViewport {
       ? ''
       : new Color(theme.background).getStyle()
     this.replaceGroundGrid(theme.gridCenter, theme.grid)
+    this.hoverOverlayMaterial.color.set(theme.hover)
     ;(this.itemDisplay?.frame.material as LineBasicMaterial | undefined)?.color.set(
       theme.gridCenter
     )
@@ -1195,10 +1166,6 @@ export class ModelEditorViewport {
     ;(frame.material as LineBasicMaterial).dispose()
   }
 
-  getDisplayOptions(): ModelViewerDisplayOptions {
-    return { ...this.displayOptions }
-  }
-
   /** Gizmo axes follow the selection (local) or the model root (world). */
   setTransformSpace(space: ModelViewerTransformSpace) {
     this.transformSpace = space
@@ -1555,11 +1522,6 @@ export class ModelEditorViewport {
     this.model.animator.setClockSpeed(speed)
   }
 
-  setAnimationEventCallbacks(callbacks: AnimationEventCallbacks = {}) {
-    if (this.disposed) return
-    this.model.animator.setEventCallbacks(callbacks)
-  }
-
   /**
    * Read particle documents by the short names animation events and
    * controller states use from `effects`; the host keeps it up to date.
@@ -1579,12 +1541,12 @@ export class ModelEditorViewport {
   /**
    * Spawn `layer`'s particles into `runtime` and play its sounds through
    * `player`: the editor clips' (timeline) or the entity's (Play), each on its
-   * own clock. The viewer owns both from now.
+   * own clock. The viewer owns both from now. False when it is disposed.
    */
   setEffectLayer(
     layer: EffectLayer,
     effects: { runtime?: ParticleRuntime; player?: AnimationSoundPlayer }
-  ) {
+  ): boolean {
     const { runtime, player } = effects
     if (this.disposed) {
       try {
@@ -1592,7 +1554,7 @@ export class ModelEditorViewport {
       } finally {
         player?.dispose()
       }
-      return
+      return false
     }
     const animator = this.model.animator
     if (runtime) {
@@ -1604,6 +1566,7 @@ export class ModelEditorViewport {
       else animator.setEntitySoundPlayer(player)
     }
     this.requestRendering()
+    return true
   }
 
   /**
@@ -1732,6 +1695,33 @@ export class ModelEditorViewport {
     this.rebuildWireframe()
     this.rebuildSelectionOverlay()
     this.requestRendering(true)
+  }
+
+  /** The model view's camera, already where a running flight takes it. */
+  getViewport(): ModelViewerViewport {
+    if (this.itemDisplay) return this.itemDisplay.viewport
+    const viewport = this.captureViewport()
+    const flight = this.cameraTween
+    return flight
+      ? {
+          ...viewport,
+          position: flight.toPosition.toArray() as [number, number, number],
+          target: flight.toTarget.toArray() as [number, number, number],
+          zoom: flight.toZoom
+        }
+      : viewport
+  }
+
+  /** Look from a viewport that an earlier viewer of the same model had. */
+  setViewport(viewport: ModelViewerViewport) {
+    if (this.disposed) return
+    this.cameraTween = null
+    this.restoreViewport(viewport)
+    const distance = this.camera.position.distanceTo(this.controls.target)
+    this.perspectiveCamera.far = Math.max(this.perspectiveCamera.far, distance * 8)
+    this.perspectiveCamera.updateProjectionMatrix()
+    this.notifyCameraListeners()
+    this.requestRendering()
   }
 
   protected captureViewport(): ModelViewerViewport {

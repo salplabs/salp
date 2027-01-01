@@ -1,16 +1,20 @@
 import { isFocusFromKeyboard } from '@ui-sdk/core'
-import { Tooltip, TooltipContent } from '@ui-sdk/solid/tooltip'
+import { Portal } from '@solidjs/web'
 import {
   children,
   createEffect,
   createRoot,
   createSignal,
   onCleanup,
+  onSettled,
   Show,
   untrack
 } from 'solid-js'
+import { classes } from '../classes'
+import { bindLayer } from '../layer'
 import { overlayStyles as o } from '../overlays.styles'
 import { Kbd } from '../primitives'
+import { openPopup } from './place-popup'
 import { placementSide } from './placement'
 import type { OverlayPlacement } from './types'
 
@@ -21,7 +25,6 @@ export type HintProps = {
   readonly shortcuts?: readonly string[]
   readonly placement?: OverlayPlacement
   readonly delay?: number
-  readonly closeDelay?: number
   readonly disabled?: boolean
   /** Its text is already part of the trigger's name or description. */
   readonly described?: boolean
@@ -33,6 +36,8 @@ const HINT = Symbol('hint')
 const HINT_ID = 'salp-hint'
 /** While a hint is open, or was this long ago, the next one opens at once. */
 const WARM_MS = 400
+/** Long enough to cross the gap between two buttons. */
+const CLOSE_MS = 100
 
 /**
  * All hints share one popup. An element that has a hint only carries a reference to its props, and
@@ -51,6 +56,9 @@ let isOpen = false
 let byFocus = false
 let closedAt = -Infinity
 let pointed: Hint | undefined
+/** Where the pointer was last pressed. */
+let pressedX = NaN
+let pressedY = NaN
 let openTimer: ReturnType<typeof setTimeout> | undefined
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 let listening = false
@@ -73,7 +81,7 @@ function describe(hint: Hint, add: boolean) {
 
 function show(hint: Hint, focus: boolean) {
   clearTimeout(openTimer)
-  stopClosing()
+  clearTimeout(closeTimer)
   const { content, disabled } = hint.props
   if (!hint.element.isConnected || disabled || !content) return
   if (isOpen && current) describe(current, false)
@@ -90,7 +98,7 @@ function show(hint: Hint, focus: boolean) {
 
 function hide() {
   clearTimeout(openTimer)
-  stopClosing()
+  clearTimeout(closeTimer)
   if (!isOpen) return
   isOpen = false
   closedAt = performance.now()
@@ -101,48 +109,26 @@ function hide() {
 /** Closes the open hint, for a surface that opens over its trigger. */
 export const closeTooltips = hide
 
-/** Whether a point is on the hint, its trigger or on the way between them. */
-function onTheWay(event: PointerEvent) {
-  if (!popup || !current) return false
-  const from = current.element.getBoundingClientRect()
-  const to = popup.getBoundingClientRect()
-  return (
-    event.clientX >= Math.min(from.left, to.left) &&
-    event.clientX <= Math.max(from.right, to.right) &&
-    event.clientY >= Math.min(from.top, to.top) &&
-    event.clientY <= Math.max(from.bottom, to.bottom)
-  )
-}
-const leaveWay = (event: PointerEvent) => {
-  if (!onTheWay(event)) scheduleClose()
-}
-function stopClosing() {
-  clearTimeout(closeTimer)
-  document.removeEventListener('pointermove', leaveWay)
-}
 function scheduleClose() {
-  stopClosing()
-  closeTimer = setTimeout(hide, current?.props.closeDelay ?? 100)
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(hide, CLOSE_MS)
 }
 
 function pointerOver(event: PointerEvent) {
   if (event.pointerType === 'touch') return
-  if (popup?.contains(event.target as Node)) return stopClosing()
   const hint = hintAt(event.target)
   if (hint === pointed) return
   pointed = hint
   clearTimeout(openTimer)
-  if (hint && isOpen && hint === current) return stopClosing()
+  // A press can bring another element below the pointer. It gets its hint once the pointer returns.
+  if (event.clientX === pressedX && event.clientY === pressedY) return
+  if (hint && isOpen && hint === current) return clearTimeout(closeTimer)
   if (hint && !hint.props.disabled) {
     const warm = isOpen || performance.now() - closedAt < WARM_MS
     const delay = warm ? 0 : (hint.props.delay ?? 400)
     if (delay > 0) openTimer = setTimeout(() => show(hint, false), delay)
     else show(hint, false)
-  } else if (isOpen && !byFocus) {
-    stopClosing()
-    if (onTheWay(event)) document.addEventListener('pointermove', leaveWay)
-    else scheduleClose()
-  }
+  } else if (isOpen && !byFocus) scheduleClose()
 }
 function pointerOut(event: PointerEvent) {
   // The pointer left the window, or the element that it was on is gone.
@@ -158,10 +144,18 @@ function focusIn(event: FocusEvent) {
 function focusOut(event: FocusEvent) {
   if (isOpen && byFocus && !current?.element.contains(event.relatedTarget as Node | null)) hide()
 }
-/** Pressing a trigger closes its hint, which would cover what the press changed. */
-function press(event: Event) {
+/** Closes the hint of a trigger, which would cover what the press changed. */
+function pointerDown({ clientX, clientY }: PointerEvent) {
+  pressedX = clientX
+  pressedY = clientY
+  hide()
+}
+/** Scrolling moves the trigger away and others below the pointer, which wait for their full delay. */
+function scroll() {
   clearTimeout(openTimer)
-  if (!popup?.contains(event.target as Node)) hide()
+  if (isOpen && byFocus) return
+  hide()
+  closedAt = -Infinity
 }
 
 function listen() {
@@ -173,8 +167,9 @@ function listen() {
   document.addEventListener('pointerout', pointerOut, true)
   document.addEventListener('focusin', focusIn, true)
   document.addEventListener('focusout', focusOut, true)
-  document.addEventListener('pointerdown', press, true)
-  document.addEventListener('click', press, true)
+  document.addEventListener('pointerdown', pointerDown, true)
+  document.addEventListener('click', hide, true)
+  document.addEventListener('wheel', scroll, { capture: true, passive: true })
 }
 
 let mounted = false
@@ -190,7 +185,6 @@ function mount() {
 }
 
 function HintPopup() {
-  const side = () => placementSide(shown()?.props.placement ?? 'bottom')
   createEffect(
     () => {
       const props = shown()?.props
@@ -201,34 +195,49 @@ function HintPopup() {
     }
   )
   return (
-    <Show when={container()} keyed>
+    <Show when={open() && container()} keyed>
       {host => (
-        <Tooltip open={open()} onOpenChange={next => !next && hide()}>
-          <TooltipContent
-            ref={(element: HTMLElement) => {
-              popup = element
-            }}
-            id={HINT_ID}
-            container={host.element as HTMLElement}
-            anchor={shown()?.element}
-            side={side().side}
-            align={side().align}
-            sideOffset={6}
-            collisionPadding={8}
-            // The hint repeats its trigger's name, so agents act on the trigger alone.
-            data-agent-hidden=""
-            class={`${o.tooltip} ${shown()?.props.class ?? ''}`}
-          >
-            <span class={o.tooltipText}>{shown()?.props.content}</span>
-            <Show when={shown()?.props.shortcuts?.length}>
-              <span class={o.tooltipShortcuts} aria-hidden="true">
-                <Kbd size="xs" class="salp-menu-kbd" keys={shown()!.props.shortcuts} />
-              </span>
-            </Show>
-          </TooltipContent>
-        </Tooltip>
+        <Portal mount={host.element}>
+          <HintBox />
+        </Portal>
       )}
     </Show>
+  )
+}
+
+function HintBox() {
+  let element!: HTMLDivElement
+  createEffect(shown, hint => {
+    if (!hint) return
+    return openPopup(
+      element,
+      () => hint.element,
+      () => untrack(() => ({ ...placementSide(hint.props.placement ?? 'bottom'), offset: 6 }))
+    )
+  })
+  // Escape closes a hint before what is around it, but in a menu it closes both.
+  onSettled(() =>
+    element.closest('[role="menu"]') ? undefined : bindLayer(element, { onDismiss: hide })
+  )
+  return (
+    <div
+      ref={node => {
+        element = popup = node
+      }}
+      popover="manual"
+      role="tooltip"
+      id={HINT_ID}
+      // The hint repeats its trigger's name, so agents act on the trigger alone.
+      data-agent-hidden=""
+      class={classes(o.tooltip, shown()?.props.class)}
+    >
+      <span class={o.tooltipText}>{shown()?.props.content}</span>
+      <Show when={shown()?.props.shortcuts?.length}>
+        <span class={o.tooltipShortcuts} aria-hidden="true">
+          <Kbd size="xs" class="salp-menu-kbd" keys={shown()!.props.shortcuts} />
+        </span>
+      </Show>
+    </div>
   )
 }
 

@@ -7,7 +7,7 @@ import {
   Tooltip,
   type ButtonProps,
   mergeOverlayTriggerProps
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import {
   actionIsAvailable,
   actionMenuEntries,
@@ -75,6 +75,9 @@ export function EditorToolbarAction(props: {
     },
     get 'data-editor-action'() {
       return props.action.id
+    },
+    get square() {
+      return !props.expanded && badge() === undefined
     },
     get trailing() {
       return badge() !== undefined ? (

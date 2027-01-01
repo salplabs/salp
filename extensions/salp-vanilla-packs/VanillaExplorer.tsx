@@ -20,8 +20,8 @@ import {
   TreeContextMenu,
   type FileViewEntry,
   type MenuItem
-} from '@salpland/ui'
-import type { useResources, useSettings } from '@salpland/ide-extension-api'
+} from '@salplabs/ui'
+import type { useResources, useSettings } from '@salplabs/ide-extension-api'
 
 function entryAppearance(entry: FileViewEntry) {
   if (entry.path === 'behavior_pack') return { label: 'Behavior pack', icon: 'boxes' }
@@ -48,9 +48,7 @@ export default function VanillaExplorer(props: {
   )
   const [importing, setImporting] = createSignal(false)
   const [groups, setGroups] = createSignal<MenuItem[][]>([])
-  const installed = createMemo(
-    () => (props.resources.packsStatus?.() ?? 'installed') === 'installed'
-  )
+  const installed = createMemo(() => props.resources.packsStatus() === 'installed')
   let generation = 0
   let active = true
   let importPending = false
@@ -128,9 +126,7 @@ export default function VanillaExplorer(props: {
       } else {
         importPending = true
         setImporting(true)
-        if (props.resources.importFiles) await props.resources.importFiles(pack, paths)
-        else if (paths.length === 1) await props.resources.importFile(pack, paths[0]!)
-        else throw new Error('This host supports importing one file at a time.')
+        await props.resources.importFiles(pack, paths)
       }
     } catch (cause) {
       if (active && request === generation) {
@@ -205,7 +201,7 @@ export default function VanillaExplorer(props: {
     >
       <Switch>
         <Match when={!installed()}>
-          {props.resources.PacksNotice?.({
+          {props.resources.PacksNotice({
             purpose: 'to browse and import vanilla files'
           })}
         </Match>

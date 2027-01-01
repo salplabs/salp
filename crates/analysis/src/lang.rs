@@ -276,7 +276,7 @@ pub(crate) fn project_findings(
         diagnostics.push(crate::Finding {
             range,
             severity: crate::Severity::Warning,
-            code: Some(format!("salp.lang.{code}")),
+            code: Some(format!("salp.lang.{code}").into()),
             source: Some("salp.lang".into()),
             message,
             ..Default::default()
@@ -409,7 +409,7 @@ fn unreferenced_keys<'a>(
                 help: Some(format!(
                     "If scripts or another add-on use it, add `{}` to `salp.check.usedElsewhere` in config.json.",
                     serde_json::Value::from(KeepList::member_pattern(path, key))
-                )),
+                ).into()),
                 ..Default::default()
             }
         })

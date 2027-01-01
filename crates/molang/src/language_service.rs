@@ -1,5 +1,6 @@
 //! Catalog-aware Molang language service.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -116,7 +117,7 @@ impl MolangCompletionIndex {
             }
             for signature in definitions::signatures() {
                 if signature.name.starts_with("math.") || signature.name.starts_with("query.") {
-                    names.insert(signature.name.as_str(), None);
+                    names.insert(signature.name, None);
                 }
             }
             names
@@ -128,7 +129,7 @@ impl MolangCompletionIndex {
         });
         // A variable unavailable for the target still carries its descriptive detail.
         for signature in definitions::engine_variables() {
-            let detail = definitions::signature_for(&signature.name, target)
+            let detail = definitions::signature_for(signature.name, target)
                 .is_none()
                 .then(|| {
                     format!(
@@ -137,7 +138,7 @@ impl MolangCompletionIndex {
                         signature.documentation
                     )
                 });
-            names.insert(&signature.name, detail);
+            names.insert(signature.name, detail);
         }
         for (name, doc) in &schema.symbols {
             names.insert(
@@ -260,7 +261,7 @@ impl MolangLanguageService {
                         crate::parser::diagnostic_message(parsed.expression.source(), &d),
                         help,
                     ),
-                    help: help.map(str::to_owned),
+                    help: help.map(Cow::from),
                     undeclared: None,
                 }
             })
@@ -354,17 +355,6 @@ impl MolangLanguageService {
     pub fn completions(&self, source: &str, position: Position) -> Vec<CompletionItem> {
         let parsed = parse(source);
         self.completions_parsed(source, position, &parsed)
-    }
-
-    /// Return completions with documentation populated for an LSP resolve
-    /// request. Ordinary completion calls intentionally keep this disabled.
-    pub fn completions_with_documentation(
-        &self,
-        source: &str,
-        position: Position,
-    ) -> Vec<CompletionItem> {
-        let parsed = parse(source);
-        self.completions_parsed_with_documentation(source, position, &parsed)
     }
 
     /// Completion using a parser result retained by a document snapshot.
@@ -722,7 +712,7 @@ impl MolangLanguageService {
             .parameters
             .iter()
             .map(|parameter| ParameterInformation {
-                label: ParameterLabel::Simple(parameter.name.clone()),
+                label: ParameterLabel::Simple(parameter.name.to_owned()),
                 documentation: None,
             })
             .collect();
@@ -854,7 +844,7 @@ impl MolangLanguageService {
     }
 
     /// Embedded / standalone semantic tokens limited to an optional host range.
-    pub fn document_semantic_tokens_for_range(
+    pub(crate) fn document_semantic_tokens_for_range(
         &self,
         document: MolangSource<'_>,
         range: Option<lsp_types::Range>,
@@ -1050,7 +1040,7 @@ fn query_context_diagnostic(
     };
     if let Some(signature) = definitions::signature_for(name, None) {
         if !definitions::signature_allowed(signature, context) {
-            let template = messages.entry((std::ptr::from_ref(context) as usize, signature.name.as_str())).or_insert_with(|| {
+            let template = messages.entry((std::ptr::from_ref(context) as usize, signature.name)).or_insert_with(|| {
                 let reason = if !context.queries.allows(name) {
                     let allowed = context
                         .queries
@@ -1536,9 +1526,9 @@ fn path_span(expression: MolangNode<'_>) -> Span {
 fn builtin_diagnostic(
     span: Span,
     severity: salp_text::Severity,
-    code: &str,
+    code: &'static str,
     message: String,
-    help: Option<&str>,
+    help: Option<&'static str>,
 ) -> salp_text::SourceDiagnostic {
     salp_text::SourceDiagnostic {
         range: span,
@@ -1546,7 +1536,7 @@ fn builtin_diagnostic(
         code: Some(code.into()),
         source: Some("salp-molang".into()),
         message: diagnostics::display_message(message, help),
-        help: help.map(str::to_owned),
+        help: help.map(Cow::from),
         undeclared: None,
     }
 }
@@ -1666,12 +1656,13 @@ fn builtin_word_at(source: &str, offset: usize) -> Option<&str> {
     (start < end).then_some(&source[start..end])
 }
 
-fn embedded_code(code: Option<String>) -> Option<String> {
+fn embedded_code(code: Option<Cow<'static, str>>) -> Option<Cow<'static, str>> {
     code.map(|code| {
         format!(
             "salp::molang::embedded::{}",
             code.strip_prefix("salp::molang::").unwrap_or(&code)
         )
+        .into()
     })
 }
 

@@ -24,7 +24,7 @@ it('keeps a renamed effect picked under its new name', async () => {
         controller: () => null,
         effect: () => ({ kind: 'particle', name: 'smoke' }),
         setEffect,
-        setNotice: vi.fn()
+        tell: vi.fn()
       } as unknown as PartsSelection,
       openFile: vi.fn()
     })

@@ -1,12 +1,9 @@
 import {
   type Accessor,
-  createContext,
   createEffect,
   createMemo,
   createSignal,
   runWithOwner,
-  getContext,
-  getOwner,
   onCleanup,
   setContext
 } from '@solidjs/signals'
@@ -15,9 +12,9 @@ import {
   createGenerationGate,
   phaseAllows,
   type GenerationGate
-} from '@salpland/task-queue'
+} from '@salplabs/task-queue'
 
-import { MINECRAFT_LINK_PORT } from '@salpland/protocol'
+import { MINECRAFT_LINK_PORT } from '@salplabs/protocol'
 import type {
   DebuggerCommand,
   DebuggerModule,
@@ -26,13 +23,14 @@ import type {
   DebuggerResponse,
   MinecraftLinkState,
   PackReload
-} from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/protocol'
 import {
   browserStorage,
   readStored,
   writeStored,
   type PersistentStorage
 } from '~/utils/persistentStorage'
+import { scriptDebuggerKey } from './debuggerContext'
 import { moduleOf, sameUuid } from './scriptModules'
 
 /** Private session phase machine. Callers never import transition helpers — only host commands and projections. */
@@ -220,12 +218,6 @@ export type ConsoleEntry = {
 export type WatchResult = { value: string; type?: string; reference?: number; error?: boolean }
 export type ConnectionMode = 'listen' | 'attach'
 
-export function debuggerPath(path: string): string {
-  return path
-    .replaceAll('\\', '/')
-    .replace(/^.*?\/scripts\//, 'scripts/')
-    .replace(/^\.\//, '')
-}
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
@@ -1429,10 +1421,6 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 }
 export type ScriptDebugger = ReturnType<typeof createScriptDebugger>
-const scriptDebuggerKey = createContext<ScriptDebugger | null>(null, 'scriptDebugger')
-export function useScriptDebugger(): ScriptDebugger | null {
-  return getOwner() ? (getContext(scriptDebuggerKey) ?? null) : null
-}
 
 const SETTINGS_KEY = 'salp-script-debugger-connection'
 const breakpointsKey = (root: string) => `salp-script-debugger-breakpoints:${root}`
@@ -1516,7 +1504,7 @@ export function provideScriptDebugger(
   const session = createScriptDebugger(
     async request => {
       if (!native()) throw new Error('Script debugging requires Salp Desktop')
-      const { tauriServiceRequest } = await import('@salpland/ide-runtime/desktop')
+      const { tauriServiceRequest } = await import('@salplabs/ide-runtime/desktop')
       return tauriServiceRequest({ domain: 'debugger', request })
     },
     openFile,

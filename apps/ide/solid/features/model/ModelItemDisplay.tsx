@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
-import { Menu, ToolbarButton } from '@salpland/ui'
-import type { ItemDisplayContext } from '@salpland/model-viewer/core'
+import { Menu, ToolbarButton } from '@salplabs/ui'
+import type { ItemDisplayContext } from '@salplabs/model-viewer/core'
 import { ITEM_DISPLAY_LABELS } from '../../../app/features/model/runtime/itemDisplayPreview'
 import type { ModelPreviewController } from './useModelRuntime'
 

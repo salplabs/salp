@@ -6,7 +6,7 @@ use salp_text::LineIndex;
 use serde::Serialize;
 
 /// Line indexes of large related sources shared by several related locations,
-/// keyed by `Arc` address. A finding points into very few distinct files.
+/// keyed by the address and length of the source slice. A finding points into very few distinct files.
 #[derive(Default)]
 struct RelatedLines(Vec<(*const str, LineIndex)>);
 
@@ -16,7 +16,7 @@ impl RelatedLines {
         if !repeated || source.len() < 8192 {
             return LineIndex::new(source).byte_range_to_lsp(source, related.range.clone());
         }
-        let key = std::sync::Arc::as_ptr(source);
+        let key = std::ptr::from_ref(source.as_ref());
         let index = match self
             .0
             .iter()
@@ -34,18 +34,34 @@ impl RelatedLines {
     }
 }
 
-/// Editors show the code beside the message, so publish the rule id people
-/// configure in `salp.check.rules`. TypeScript's own error numbers stay.
-fn lsp_code(finding: &Finding) -> Option<NumberOrString> {
-    let code = finding.code.as_deref();
-    if matches!(finding.source.as_deref(), Some("ts" | "tsrs")) {
-        if let Some(number) = code.and_then(|code| code.parse().ok()) {
-            return Some(NumberOrString::Number(number));
+/// `Diagnostic.code`, borrowing the rule.
+#[derive(Debug, Hash, Serialize)]
+#[serde(untagged)]
+pub(crate) enum WireCode<'a> {
+    Number(i32),
+    Rule(&'a str),
+}
+
+impl<'a> WireCode<'a> {
+    /// Editors show the code beside the message, so publish the rule id people
+    /// configure in `salp.check.rules`. TypeScript's own error numbers stay.
+    fn new(finding: &'a Finding) -> Option<Self> {
+        let code = finding.code.as_deref();
+        if matches!(finding.source.as_deref(), Some("ts" | "tsrs")) {
+            if let Some(number) = code.and_then(|code| code.parse().ok()) {
+                return Some(Self::Number(number));
+            }
+        }
+        let rule = Some(finding.rule.as_ref()).filter(|rule| !rule.is_empty());
+        rule.or(code).map(Self::Rule)
+    }
+
+    fn into_lsp(self) -> NumberOrString {
+        match self {
+            Self::Number(number) => NumberOrString::Number(number),
+            Self::Rule(rule) => NumberOrString::String(rule.to_owned()),
         }
     }
-    let rule = Some(finding.rule.as_str()).filter(|rule| !rule.is_empty());
-    rule.or(code)
-        .map(|code| NumberOrString::String(code.to_owned()))
 }
 
 impl Finding {
@@ -73,7 +89,7 @@ pub(crate) struct WireDiagnostic<'a> {
     #[serde(serialize_with = "serialize_severity")]
     pub severity: crate::Severity,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<NumberOrString>,
+    pub code: Option<WireCode<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<&'a str>,
     pub message: &'a str,
@@ -140,7 +156,7 @@ impl<'a> WireDiagnostic<'a> {
         Diagnostic {
             range,
             severity: Some(severity.to_lsp()),
-            code,
+            code: code.map(WireCode::into_lsp),
             source: source.map(str::to_owned),
             message: message.to_owned(),
             related_information: related_information.map(|related| {
@@ -183,7 +199,7 @@ impl<'a> WireDiagnostic<'a> {
         Self {
             range: lines.byte_range_to_lsp(source, finding.range.clone()),
             severity: finding.severity,
-            code: lsp_code(finding),
+            code: WireCode::new(finding),
             source: finding.source.as_deref(),
             message: &finding.message,
             related_information,
@@ -191,7 +207,12 @@ impl<'a> WireDiagnostic<'a> {
                 rule: &finding.rule,
                 help: finding.help.as_deref(),
                 pointer: finding.context.pointer.as_deref(),
-                path: finding.context.path.as_deref(),
+                // Clients know a schema finding's pointer by this name too.
+                path: finding
+                    .context
+                    .definition
+                    .as_ref()
+                    .and(finding.context.pointer.as_deref()),
                 definition: finding.context.definition.as_deref(),
                 subcode: finding.context.subcode.as_deref(),
                 code: finding.context.syntax_code.as_deref(),
@@ -254,7 +275,6 @@ mod tests {
             source: Some("ts".into()),
             context: FindingContext {
                 pointer: Some("/components/x".into()),
-                path: Some("BP/entities/demo.json".into()),
                 definition: Some("minecraft:entity".into()),
                 schema_fixes: vec![BedrockSchemaFix {
                     title: "Remove property".into(),
@@ -267,7 +287,7 @@ mod tests {
             },
             related: vec![FindingRelated {
                 uri: "file:///proj/BP/scripts/other.ts".into(),
-                source: Arc::from("export const value = 1\n"),
+                source: "export const value = 1\n".into(),
                 range: 13..18,
                 message: "declared here".into(),
             }],
@@ -301,7 +321,7 @@ mod tests {
                 r#"{{"uri":"file:///proj/BP/scripts/other.ts","range":{}}},"#,
                 r#""message":"declared here"}}],"data":{{"rule":"schema.unknown","#,
                 r#""help":"Remove it.","pointer":"/components/x","#,
-                r#""path":"BP/entities/demo.json","definition":"minecraft:entity","#,
+                r#""path":"/components/x","definition":"minecraft:entity","#,
                 r#""fixes":[{{"title":"Remove property","pointer":"/components/x","#,
                 r#""value":{{"nested":[1,"two"]}}}}]}}}},"#,
                 r#"{{"range":{},"severity":4,"code":"schema.unknown","message":"Unknown \"property\"","#,
@@ -331,13 +351,13 @@ mod tests {
         finding.related = (0..40)
             .map(|index| FindingRelated {
                 uri: format!("file:///proj/related_{}.ts", index % 2),
-                source: Arc::clone(&sources[index % 2]),
+                source: sources[index % 2].clone().into(),
                 range: index..index + 4,
                 message: format!("location {index}"),
             })
             .chain(std::iter::once(FindingRelated {
                 uri: "not a uri".into(),
-                source: Arc::clone(&sources[0]),
+                source: sources[0].clone().into(),
                 range: 0..1,
                 message: "dropped".into(),
             }))
@@ -365,13 +385,13 @@ mod tests {
             related: vec![
                 FindingRelated {
                     uri: "file:///one.ts".into(),
-                    source: Arc::clone(&related_source),
+                    source: related_source.clone().into(),
                     range: 1..5,
                     message: "one".into(),
                 },
                 FindingRelated {
                     uri: "file:///one.ts".into(),
-                    source: Arc::clone(&related_source),
+                    source: related_source.clone().into(),
                     range: 99_999..99_999,
                     message: "two".into(),
                 },

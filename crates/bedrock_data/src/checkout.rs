@@ -1,5 +1,5 @@
-//! The authored resources in a checkout: which files a bundle is built from,
-//! and whether a built bundle still matches them.
+//! The authored resources a checkout builds from: where they are, which files
+//! go into a bundle, and whether a built bundle still matches them.
 //!
 //! The packager records its exact input inventory in a stamp beside the
 //! bundle. A checkout build compares that inventory with the files on disk
@@ -7,7 +7,7 @@
 //! is hashed only when a stat differs, so touching a file without changing it
 //! costs one hash instead of a rebuild.
 
-use crate::{data::error, BedrockDataError};
+use crate::{data::error, BedrockDataError, SHARED, TARGET};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,50 +17,144 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-const PREFIXES: &[&str] = &[
-    "schema",
-    "fileDefinition",
-    "language",
-    "lightningCache",
-    "packSpider",
-];
-const ROOT_FILES: &[&str] = &[
+/// The folders of [`SHARED`] and [`TARGET`] whose JSON files the bundle holds.
+const FOLDERS: &[&str] = &["schema", "fileDefinition", "language", "lightningCache"];
+/// The files a target has beside its folders.
+const TARGET_FILES: &[&str] = &[
     "packDefinitions.json",
     "experimentalGameplay.json",
     "formatVersions.json",
+    "minecraftVersions.json",
     "referenceKinds.json",
     "vanillaDefinitions.json",
-    "vanillaMaterials.json",
+    "vanillaMaterialLooks.json",
 ];
 
-/// The authored resources in this checkout.
-pub fn source_directory() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../bedrock/bedrock_data")
+/// The commit of the data this checkout builds from: `data.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub repository: String,
+    pub commit: String,
+}
+
+/// A folder to use instead of the pinned commit: `data.local.json`, which Git
+/// ignores.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Local {
+    /// Relative to the checkout.
+    path: PathBuf,
+}
+
+/// The checkout this build came from.
+pub fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("Bedrock data crate is below the workspace root")
+}
+
+fn read_setting<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let named = |kind, err: &dyn std::fmt::Display| {
+        io::Error::new(kind, format!("{}: {err}", path.display()))
+    };
+    let text = fs::read(path).map_err(|err| named(err.kind(), &err))?;
+    serde_json::from_slice(&text).map_err(|err| named(io::ErrorKind::InvalidData, &err))
+}
+
+pub fn read_pin(root: &Path) -> io::Result<Pin> {
+    let pin: Pin = read_setting(&root.join("data.json"))?;
+    if pin.commit.len() != 40 || !pin.commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "data.json: `commit` must be a full commit ID; run `cargo bedrock-data --pin`",
+        ));
+    }
+    Ok(pin)
+}
+
+/// The folder `data.local.json` names, if there is one.
+pub fn local_directory(root: &Path) -> io::Result<Option<PathBuf>> {
+    let setting = root.join("data.local.json");
+    if !setting.try_exists()? {
+        return Ok(None);
+    }
+    let path = root.join(read_setting::<Local>(&setting)?.path);
+    path.canonicalize().map(Some).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("data.local.json: {}: {err}", path.display()),
+        )
+    })
+}
+
+/// The link to the data in use, which `cargo bedrock-data` sets. Rust reads
+/// the sources through it, and packages import `@salplabs/data`.
+pub fn source_link(root: &Path) -> PathBuf {
+    root.join("packages/data/source")
+}
+
+/// The sources this checkout builds from: the folder of `data.local.json`, or
+/// else the download of the pinned commit. Fails while the link still leads
+/// elsewhere.
+pub fn source_directory() -> Result<PathBuf, BedrockDataError> {
+    linked_directory(root()).map_err(|err| error(err.to_string()))
+}
+
+/// Like [`source_directory`], but only the folder of `data.local.json`: what a
+/// generator writes to. The download of a commit is shared and stays as it is.
+pub fn local_source_directory() -> Result<PathBuf, BedrockDataError> {
+    let local = local_directory(root()).map_err(|err| error(err.to_string()))?;
+    if local.is_none() {
+        return Err(error(
+            "this changes the data: name your checkout of it in data.local.json, \
+             such as { \"path\": \"../data\" }, and run `cargo bedrock-data`",
+        ));
+    }
+    source_directory()
+}
+
+fn linked_directory(root: &Path) -> io::Result<PathBuf> {
+    let link = source_link(root);
+    let linked = link.canonicalize().ok();
+    let (current, wanted) = match local_directory(root)? {
+        Some(local) => (
+            linked.as_ref() == Some(&local),
+            format!("{} from data.local.json", local.display()),
+        ),
+        None => {
+            let commit = read_pin(root)?.commit;
+            let current = linked
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .is_some_and(|name| name == commit.as_str());
+            (current, format!("commit {commit} from data.json"))
+        }
+    };
+    match linked {
+        Some(path) if current => Ok(path),
+        _ => Err(io::Error::other(format!(
+            "{} is not set up for {wanted}; run `cargo bedrock-data`",
+            link.display()
+        ))),
+    }
 }
 
 /// Where `cargo bedrock-data` writes this checkout's bundle by default, and
 /// where checkout builds find it. Derived from the manifest, so each worktree
 /// has its own regardless of `CARGO_TARGET_DIR`.
 pub fn default_bundle_directory() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("Bedrock data crate is below the workspace root")
-        .join("target/bedrock-data")
+    root().join("target/bedrock-data")
 }
 
 /// Path, length, modified nanoseconds and, on Unix, the inode change
 /// time. Restoring the modification time after a copy still changes ctime.
 type Listed = (String, u64, u64, Option<(i64, i64)>);
 
-/// Every file below `directory` with one of `extensions`, listed as
-/// `prefix/<relative path>`. One stat per file, taken from the listing.
-fn walk(
-    directory: &Path,
-    prefix: &str,
-    extensions: &[&str],
-    out: &mut Vec<Listed>,
-) -> io::Result<()> {
+/// Every JSON file below `directory`, listed as `prefix/<relative path>`. One
+/// stat per file, taken from the listing.
+fn walk(directory: &Path, prefix: &str, out: &mut Vec<Listed>) -> io::Result<()> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -80,11 +174,8 @@ fn walk(
         let name = name.to_string_lossy();
         let path = format!("{prefix}/{name}");
         if entry.file_type()?.is_dir() {
-            walk(&entry.path(), &path, extensions, out)?;
-        } else if Path::new(&*name)
-            .extension()
-            .is_some_and(|ext| extensions.iter().any(|wanted| ext == *wanted))
-        {
+            walk(&entry.path(), &path, out)?;
+        } else if name.ends_with(".json") {
             out.push(stat(path, &entry.metadata()?)?);
         }
     }
@@ -95,19 +186,21 @@ fn walk(
 /// sorted by bundle path.
 fn list(source: &Path) -> io::Result<Vec<Listed>> {
     let mut files = Vec::new();
-    for prefix in PREFIXES {
-        walk(&source.join(prefix), prefix, &["json", "js"], &mut files)?;
+    for owner in [SHARED, TARGET] {
+        for folder in FOLDERS {
+            let prefix = format!("{owner}/{folder}");
+            walk(&source.join(&prefix), &prefix, &mut files)?;
+        }
     }
     // Only the voxel catalogs have a Rust reader; the IDE imports the other
-    // studios' catalogs and images from the checkout at build time.
-    walk(
-        &source.join("studio/voxel"),
-        "studio/voxel",
-        &["json"],
-        &mut files,
-    )?;
-    for name in ROOT_FILES {
-        files.push(stat((*name).to_owned(), &fs::metadata(source.join(name))?)?);
+    // studios' catalogs and images at build time.
+    let voxel = format!("{TARGET}/studio/voxel");
+    walk(&source.join(&voxel), &voxel, &mut files)?;
+    for name in TARGET_FILES {
+        let path = format!("{TARGET}/{name}");
+        let metadata = fs::metadata(source.join(&path))
+            .map_err(|err| io::Error::new(err.kind(), format!("{path}: {err}")))?;
+        files.push(stat(path, &metadata)?);
     }
     files.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     Ok(files)
@@ -260,7 +353,7 @@ impl Stamp {
 /// the sources. For tests and tools that load data without process discovery.
 pub fn bundle() -> Result<crate::BedrockData, BedrockDataError> {
     let path = default_bundle_directory().join(crate::BEDROCK_BUNDLE_NAME);
-    crate::BedrockData::read_file(&path, Some((&source_directory(), true)))
+    crate::BedrockData::read_file(&path, Some((&source_directory()?, true)))
 }
 
 /// Verify a checkout's source inventory against the exact bundle bytes read.
@@ -306,12 +399,63 @@ mod tests {
     fn checkout() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("data");
-        fs::create_dir_all(source.join("schema")).unwrap();
-        fs::write(source.join("schema/a.json"), "{}").unwrap();
-        for name in ROOT_FILES {
-            fs::write(source.join(name), "[]").unwrap();
+        fs::create_dir_all(source.join("bedrock/schema")).unwrap();
+        fs::write(source.join("bedrock/schema/a.json"), "{}").unwrap();
+        for name in TARGET_FILES {
+            fs::write(source.join(TARGET).join(name), "[]").unwrap();
         }
         (dir, source)
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A checkout pinned to [`COMMIT`], with its download linked.
+    #[cfg(unix)]
+    fn pinned() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let download = root.join("downloads").join(COMMIT);
+        fs::create_dir_all(&download).unwrap();
+        fs::create_dir_all(root.join("packages/data")).unwrap();
+        let pin = format!(r#"{{"repository":"https://example.com/data","commit":"{COMMIT}"}}"#);
+        fs::write(root.join("data.json"), pin).unwrap();
+        std::os::unix::fs::symlink(&download, source_link(&root)).unwrap();
+        (dir, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_link_must_lead_to_the_pinned_commit() {
+        let (_dir, root) = pinned();
+        assert!(linked_directory(&root).unwrap().ends_with(COMMIT));
+        let moved = fs::read_to_string(root.join("data.json"))
+            .unwrap()
+            .replace("0123", "9999");
+        fs::write(root.join("data.json"), moved).unwrap();
+        let error = linked_directory(&root).unwrap_err().to_string();
+        assert!(error.contains("cargo bedrock-data"), "{error}");
+        fs::write(
+            root.join("data.json"),
+            r#"{"repository":"x","commit":"main"}"#,
+        )
+        .unwrap();
+        let error = linked_directory(&root).unwrap_err().to_string();
+        assert!(error.contains("full commit ID"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_local_folder_replaces_the_pinned_commit() {
+        let (_dir, root) = pinned();
+        fs::write(root.join("data.local.json"), r#"{"path":"mine"}"#).unwrap();
+        let error = linked_directory(&root).unwrap_err().to_string();
+        assert!(error.contains("data.local.json"), "{error}");
+        fs::create_dir(root.join("mine")).unwrap();
+        let error = linked_directory(&root).unwrap_err().to_string();
+        assert!(error.contains("cargo bedrock-data"), "{error}");
+        fs::remove_file(source_link(&root)).unwrap();
+        std::os::unix::fs::symlink(root.join("mine"), source_link(&root)).unwrap();
+        assert_eq!(linked_directory(&root).unwrap(), root.join("mine"));
     }
 
     const BUNDLE: [u8; 48] = [0; 48];
@@ -329,7 +473,7 @@ mod tests {
         ensure_current(&bundle, &source, &BUNDLE, true).unwrap();
         let file = fs::File::options()
             .write(true)
-            .open(source.join("schema/a.json"))
+            .open(source.join("bedrock/schema/a.json"))
             .unwrap();
         file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(10))
             .unwrap();
@@ -342,9 +486,9 @@ mod tests {
             let (dir, source) = checkout();
             let bundle = stamped(dir.path(), &source);
             match change {
-                "edit" => fs::write(source.join("schema/a.json"), "{ }").unwrap(),
-                "add" => fs::write(source.join("schema/b.json"), "{}").unwrap(),
-                _ => fs::remove_file(source.join("schema/a.json")).unwrap(),
+                "edit" => fs::write(source.join("bedrock/schema/a.json"), "{ }").unwrap(),
+                "add" => fs::write(source.join("bedrock/schema/b.json"), "{}").unwrap(),
+                _ => fs::remove_file(source.join("bedrock/schema/a.json")).unwrap(),
             }
             let err = ensure_current(&bundle, &source, &BUNDLE, true)
                 .unwrap_err()
@@ -357,7 +501,7 @@ mod tests {
     fn same_length_edits_are_found_by_content() {
         let (dir, source) = checkout();
         let bundle = stamped(dir.path(), &source);
-        let path = source.join("schema/a.json");
+        let path = source.join("bedrock/schema/a.json");
         fs::write(&path, "[]").unwrap();
         fs::File::options()
             .write(true)
@@ -372,7 +516,7 @@ mod tests {
     #[test]
     fn same_length_edits_preserving_mtime_are_found_by_content() {
         let (dir, source) = checkout();
-        let path = source.join("schema/a.json");
+        let path = source.join("bedrock/schema/a.json");
         let file = fs::File::options().write(true).open(&path).unwrap();
         let modified = UNIX_EPOCH + std::time::Duration::from_secs(10);
         file.set_modified(modified).unwrap();

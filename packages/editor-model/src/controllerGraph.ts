@@ -9,6 +9,7 @@
  * (no animations, commands in its scripts) reads the same way.
  */
 import {
+  type Jsonc,
   appendJsoncArrayItem,
   appendJsoncObjectProperty,
   childPointer,
@@ -20,7 +21,7 @@ import {
   replaceJsoncValue,
   lastPointerSegmentOf,
   parentPointerOf
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 type ControllerTransition = { target: string; condition: string }
 type ControllerStateAnimation = { name: string; weight: string | null }
@@ -142,23 +143,23 @@ export function controllerEdits(root: string, id: string) {
   const controller = controllerPointer(root, id)
   const states = childPointer(controller, 'states')
   const state = (name: string) => statePointer(root, id, name)
-  const read = (source: string) => readControllerGraph(id, jsoncNodeValue(source, controller))
+  const read = (source: Jsonc) => readControllerGraph(id, jsoncNodeValue(source, controller))
   const initial = childPointer(controller, 'initial_state')
   // JSONC lookups select the last duplicate. Refuse an ambiguous edit
   // if removing that occurrence exposes another initial reference.
-  function withoutInitial(source: string) {
+  function withoutInitial(source: Jsonc) {
     const next = removeJsoncNode(source, initial)
     return next && !hasJsoncValue(next, initial) ? next : null
   }
-  function setInitialState(source: string, name: string): string | null {
+  function setInitialState(source: Jsonc, name: string): Jsonc | null {
     return jsoncNodeValue(source, initial) === undefined
       ? appendJsoncObjectProperty(source, controller, 'initial_state', name)
       : replaceJsoncValue(source, initial, name)
   }
-  const transitions = (source: string, name: string) =>
+  const transitions = (source: Jsonc, name: string) =>
     jsoncNodeValue(source, childPointer(state(name), 'transitions'))
   /** The transition entries of a state, by index into its flattened transitions. */
-  const transitionPointer = (source: string, name: string, index: number) => {
+  const transitionPointer = (source: Jsonc, name: string, index: number) => {
     const list = transitions(source, name)
     if (!Array.isArray(list)) return null
     let seen = 0
@@ -179,11 +180,11 @@ export function controllerEdits(root: string, id: string) {
   return {
     read,
     // Graph labels collapse boolean, number and string conditions to the same text.
-    sameTransitions(before: string, after: string, name: string) {
+    sameTransitions(before: Jsonc, after: Jsonc, name: string) {
       return JSON.stringify(transitions(before, name)) === JSON.stringify(transitions(after, name))
     },
 
-    addState(source: string, name: string): string | null {
+    addState(source: Jsonc, name: string): Jsonc | null {
       if (!name.trim() || read(source).states.some(entry => entry.name === name)) return null
       if (jsoncNodeValue(source, states) === undefined)
         return appendJsoncObjectProperty(source, controller, 'states', { [name]: {} })
@@ -191,11 +192,11 @@ export function controllerEdits(root: string, id: string) {
     },
 
     /** Rename a state and every transition to it, and `initial_state` when it names it. */
-    renameState(source: string, from: string, requested: string): string | null {
+    renameState(source: Jsonc, from: string, requested: string): Jsonc | null {
       const to = requested.trim()
       const graph = read(source)
       if (!to || from === to || graph.states.some(entry => entry.name === to)) return null
-      let next: string | null = renameJsoncProperty(source, state(from), to)
+      let next: Jsonc | null = renameJsoncProperty(source, state(from), to)
       if (!next || hasJsoncValue(next, state(from))) return null
       for (const entry of graph.states) {
         const name = entry.name === from ? to : entry.name
@@ -214,9 +215,9 @@ export function controllerEdits(root: string, id: string) {
     },
 
     /** Remove a state and every transition to it. */
-    removeState(source: string, name: string): string | null {
+    removeState(source: Jsonc, name: string): Jsonc | null {
       const graph = read(source)
-      let next: string | null = removeJsoncNode(source, state(name))
+      let next: Jsonc | null = removeJsoncNode(source, state(name))
       if (!next || hasJsoncValue(next, state(name))) return null
       for (const entry of graph.states) {
         if (entry.name === name) continue
@@ -232,7 +233,7 @@ export function controllerEdits(root: string, id: string) {
       return next && jsoncNodeValue(next, initial) === name ? withoutInitial(next) : next
     },
 
-    addTransition(source: string, from: string, to: string, condition = 'true'): string | null {
+    addTransition(source: Jsonc, from: string, to: string, condition = 'true'): Jsonc | null {
       const graph = read(source)
       if (
         !graph.states.some(entry => entry.name === from) ||
@@ -246,11 +247,11 @@ export function controllerEdits(root: string, id: string) {
     },
 
     setTransitionCondition(
-      source: string,
+      source: Jsonc,
       from: string,
       index: number,
       condition: string
-    ): string | null {
+    ): Jsonc | null {
       const located = transitionPointer(source, from, index)
       return located
         ? replaceJsoncValue(source, childPointer(located.item, located.key), condition)
@@ -258,7 +259,7 @@ export function controllerEdits(root: string, id: string) {
     },
 
     /** Lead a transition to another state, with its condition and its turn. */
-    setTransitionTarget(source: string, from: string, index: number, to: string): string | null {
+    setTransitionTarget(source: Jsonc, from: string, index: number, to: string): Jsonc | null {
       const located = transitionPointer(source, from, index)
       if (!located || !read(source).states.some(entry => entry.name === to)) return null
       return located.key === to
@@ -266,7 +267,7 @@ export function controllerEdits(root: string, id: string) {
         : renameJsoncProperty(source, childPointer(located.item, located.key), to)
     },
 
-    removeTransition(source: string, from: string, index: number): string | null {
+    removeTransition(source: Jsonc, from: string, index: number): Jsonc | null {
       const located = transitionPointer(source, from, index)
       if (!located) return null
       return located.single
@@ -275,7 +276,7 @@ export function controllerEdits(root: string, id: string) {
     },
 
     /** Move a transition one place earlier (-1) or later (1) in the order the game tries them. */
-    moveTransition(source: string, from: string, index: number, delta: -1 | 1): string | null {
+    moveTransition(source: Jsonc, from: string, index: number, delta: -1 | 1): Jsonc | null {
       const located = transitionPointer(source, from, index)
       const neighbor = located?.neighbor(delta)
       if (!located?.single || !isObject(neighbor) || Object.keys(neighbor).length !== 1) return null
@@ -287,10 +288,10 @@ export function controllerEdits(root: string, id: string) {
 
     /** Replace a state's animations: plain names, or `{name: weight}` where a weight is set. */
     setStateAnimations(
-      source: string,
+      source: Jsonc,
       name: string,
       animations: readonly ControllerStateAnimation[]
-    ): string | null {
+    ): Jsonc | null {
       const value = animations.map(entry =>
         entry.weight === null ? entry.name : { [entry.name]: entry.weight }
       )
@@ -304,11 +305,11 @@ export function controllerEdits(root: string, id: string) {
 
     /** Replace a state's `on_entry` or `on_exit` lines; none removes the key. */
     setStateScript(
-      source: string,
+      source: Jsonc,
       name: string,
       key: 'on_entry' | 'on_exit',
       lines: readonly string[]
-    ): string | null {
+    ): Jsonc | null {
       const pointer = childPointer(state(name), key)
       const present = jsoncNodeValue(source, pointer) !== undefined
       if (!lines.length) return present ? removeJsoncNode(source, pointer) : source
@@ -318,7 +319,7 @@ export function controllerEdits(root: string, id: string) {
     },
 
     /** Set a state's crossfade out in seconds; null or 0 removes it. */
-    setBlendTransition(source: string, name: string, seconds: number | null): string | null {
+    setBlendTransition(source: Jsonc, name: string, seconds: number | null): Jsonc | null {
       const pointer = childPointer(state(name), 'blend_transition')
       const present = jsoncNodeValue(source, pointer) !== undefined
       if (!seconds) return present ? removeJsoncNode(source, pointer) : source

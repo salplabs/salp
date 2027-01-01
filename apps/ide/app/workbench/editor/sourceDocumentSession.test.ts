@@ -22,7 +22,7 @@ describe('DocumentResource', () => {
         return value
       },
       onOverlay: overlay => {
-        overlays.push(overlay)
+        overlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
 

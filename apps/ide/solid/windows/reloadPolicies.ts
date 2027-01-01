@@ -1,4 +1,4 @@
-import type { ReloadPolicy } from '@salpland/protocol'
+import type { ReloadPolicy } from '@salplabs/protocol'
 
 export type ReloadPolicyOption = { value: ReloadPolicy; label: string; description: string }
 

@@ -1,13 +1,12 @@
-import { createContext, merge, omit, useContext } from 'solid-js'
+import { createContext, createSignal, merge, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Toolbar as UiToolbar, ToolbarButton as UiToolbarButton } from '@ui-sdk/solid/toolbar'
-import { buttonElement, IconButton, type IconButtonProps } from './primitives'
+import { buttonElement, type ButtonKind, type IconButtonProps } from './primitives'
 import { toggleElement, type IconToggleButtonProps } from './toggle-button'
 import { hintRef } from './overlays/hint'
 import type { OverlayPlacement } from './overlays/types'
 import { callEvent } from './events'
-import { ownProps } from './rest'
-import { InToolbar, useInToolbar } from './toolbar-context'
+import { applyRest, ownProps } from './rest'
+import { joinToolbar, ToolbarItems } from './toolbar-context'
 
 type ToolbarHint = {
   /** Short visible hint, 1–3 words; `label` stays the full accessible name. */
@@ -73,31 +72,72 @@ export const ToolbarTooltipPlacement = createContext<OverlayPlacement | null>(nu
 export type ToolbarProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role' | 'aria-label'> & {
   ariaLabel: string
   orientation?: 'horizontal' | 'vertical'
-  disabled?: boolean
 }
 
-/** One tab stop for a row of actions; arrow keys move between its buttons and toggles. */
+const TOOLBAR_PROPS = ownProps('ariaLabel', 'orientation', 'children', 'onKeyDown', 'onFocusIn')
+
+/** One tab stop for a row of actions; arrow keys, Home and End move between its buttons and toggles. */
 export function Toolbar(props: ToolbarProps) {
-  const rest = omit(props, 'ariaLabel', 'orientation', 'disabled', 'children', 'style')
-  return (
-    <UiToolbar
-      {...rest}
-      style={props.style || undefined}
+  const [stop, setStop] = createSignal<Element>()
+  const items = () => [...root.querySelectorAll<HTMLElement>('[data-toolbar-item]')]
+  // Not the signal: buttons that mount together must see who came first before the next flush.
+  let current: Element | undefined
+  const moveStop = (element: Element | undefined) => {
+    current = element
+    setStop(() => element)
+  }
+  const toolbar: ToolbarItems = {
+    stop,
+    join(element) {
+      if (!current) moveStop(items()[0] ?? element)
+      return () => {
+        if (current === element) moveStop(items().find(item => item !== element))
+      }
+    }
+  }
+  const itemOf = (event: Event) =>
+    (event.target as Element).closest<HTMLElement>('[data-toolbar-item]')
+  const move = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+    const item = itemOf(event)
+    if (!item) return
+    const vertical = untrack(() => props.orientation) === 'vertical'
+    const back = vertical ? 'ArrowUp' : 'ArrowLeft'
+    const forward = vertical ? 'ArrowDown' : 'ArrowRight'
+    if (![back, forward, 'Home', 'End'].includes(event.key)) return
+    const shown = items().filter(element => element.checkVisibility())
+    let to = event.key === 'Home' ? 0 : -1
+    if (event.key === back || event.key === forward) {
+      const flipped = !vertical && getComputedStyle(root).direction === 'rtl'
+      to = shown.indexOf(item) + ((event.key === forward) !== flipped ? 1 : -1)
+    }
+    event.preventDefault()
+    shown.at(to % shown.length)?.focus()
+  }
+  const root = (
+    <div
+      role="toolbar"
       aria-label={props.ariaLabel}
-      orientation={props.orientation}
-      disabled={props.disabled}
+      aria-orientation={props.orientation ?? 'horizontal'}
+      data-slot="toolbar"
+      onKeyDown={event => {
+        callEvent(props.onKeyDown, event)
+        move(event)
+      }}
+      onFocusIn={event => {
+        callEvent(props.onFocusIn, event)
+        const item = itemOf(event)
+        if (item) moveStop(item)
+      }}
     >
-      <InToolbar value={true}>{props.children}</InToolbar>
-    </UiToolbar>
-  )
+      <ToolbarItems value={toolbar}>{props.children}</ToolbarItems>
+    </div>
+  ) as HTMLDivElement
+  applyRest(root, props, TOOLBAR_PROPS)
+  return root
 }
 
-/** Resets toolbar membership for content that opens from a toolbar, like a popover's body. */
-export function ToolbarBoundary(props: { children: JSX.Element }) {
-  return <InToolbar value={false}>{props.children}</InToolbar>
-}
-
-const HINT_PROPS = ownProps(
+export const TOOLBAR_BUTTON_PROPS = ownProps(
   ...'variant tone size label loading loadingLabel loadingIcon icon square block active class'.split(
     ' '
   ),
@@ -110,7 +150,7 @@ const HINT_PROPS = ownProps(
 /** The hint of a toolbar action, for its button's `attach`. */
 function toolbarHint(props: ToolbarHint & { label: string }) {
   const inherited = useContext(ToolbarTooltipPlacement)
-  return hintRef({
+  const hint = hintRef({
     get content() {
       return props.tooltip ?? props.label
     },
@@ -121,34 +161,28 @@ function toolbarHint(props: ToolbarHint & { label: string }) {
       return props.placement ?? inherited ?? undefined
     }
   })
+  return (element: HTMLButtonElement) => {
+    joinToolbar(element)
+    hint(element)
+  }
 }
 
 /** An icon action with the shared keyboard-accessible tooltip, without a native title. */
 export function ToolbarButton(props: ToolbarButtonProps) {
-  const attach = toolbarHint(props)
-  if (!useInToolbar())
-    return buttonElement(props, {
-      iconOnly: true,
-      class: 'salp-icon-button',
-      variant: 'ghost',
-      focusable: true,
-      attach,
-      own: HINT_PROPS
-    })
-  const rest = omit(props, 'tooltip', 'shortcuts', 'placement', 'title')
-  return (
-    <UiToolbarButton
-      disabled={Boolean(props.disabled)}
-      render={attributes => (
-        <IconButton
-          {...mergeOverlayTriggerProps(attributes as ButtonAttributes, rest)}
-          variant={props.variant ?? 'ghost'}
-          ref={[attach, attributes.ref, props.ref] as ButtonAttributes['ref']}
-          focusableWhenDisabled
-        />
-      )}
-    />
-  )
+  return toolbarButton(props)
+}
+
+/** The element of a toolbar action, for parts that add to it instead of wrapping it. */
+export function toolbarButton(props: ToolbarButtonProps, kind?: ButtonKind) {
+  return buttonElement(props, {
+    iconOnly: true,
+    variant: 'ghost',
+    focusable: true,
+    attach: toolbarHint(props),
+    own: TOOLBAR_BUTTON_PROPS,
+    class: 'salp-icon-button',
+    ...kind
+  })
 }
 
 /** Controlled toolbar selection uses the same focus, tooltip and soft active state. */

@@ -3,7 +3,7 @@ import {
   rangeTo,
   type Selection,
   type SelectionRange
-} from '@salpland/pegea/document'
+} from '@salplabs/pegea/document'
 import type { EditorSession, EditorViewState } from '../editor/editorDefinitions'
 import type { TextViewState, ViewStatePort } from './types'
 

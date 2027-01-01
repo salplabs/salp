@@ -273,13 +273,15 @@ it('keeps an explicitly sized tree action stable while size and availability cha
   expect(button.getAttribute('aria-disabled')).toBe('true')
 })
 
-it('scrolls without creating rows, and an arrow key only touches the two rows it moves between', async () => {
+it('scrolls without creating rows, and moving the cursor only touches the row it leaves and the one it enters', async () => {
   const items = Array.from({ length: 5000 }, (_, index) => `file ${index}`)
   const mounted = vi.fn()
+  let handle!: TreeHandle<string>
   const view = render(() => {
     const [selection, setSelection] = createSignal<readonly string[]>([items[0]!])
     return (
       <Tree
+        ref={value => (handle = value)}
         items={items}
         itemKey={item => item}
         label="Files"
@@ -322,8 +324,13 @@ it('scrolls without creating rows, and an arrow key only touches the two rows it
   observer.observe(tree, { attributes: true, childList: true, characterData: true, subtree: true })
   fireEvent.keyDown(rowOf(0), { key: 'ArrowDown' })
   await settled()
-  observer.disconnect()
   expect(document.activeElement).toBe(rowOf(1))
   expect(touched).toEqual(new Set([rowOf(0), rowOf(1)]))
+  // The Explorer does this for the file of another tab.
+  touched.clear()
+  handle.reveal('file 5', { align: 'auto' })
+  await settled()
+  observer.disconnect()
+  expect(touched).toEqual(new Set([rowOf(1), rowOf(5)]))
   view.unmount()
 })

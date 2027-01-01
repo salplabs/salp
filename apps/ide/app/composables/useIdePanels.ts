@@ -16,7 +16,7 @@ import {
   serializeShellLayout,
   showView,
   type ShellRegionId
-} from '@salpland/ide-core/layout'
+} from '@salplabs/ide-core/layout'
 import {
   IDE_SHELL_VIEWS,
   isSidebarPaneId,

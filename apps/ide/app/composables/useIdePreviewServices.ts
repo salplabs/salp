@@ -19,8 +19,8 @@ import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import { previewReleaseRevision } from '~/shared/preview/previewReleaseRevision'
 
-import { AssetChangeBus, type AssetContent, type AssetKind } from '@salpland/asset-source'
-import type { AuthoredPlanWrite, WorkspaceSources } from '@salpland/ide-core/workspace'
+import { AssetChangeBus, type AssetContent, type AssetKind } from '@salplabs/asset-source'
+import type { AuthoredPlanWrite, WorkspaceSources } from '@salplabs/ide-core/workspace'
 import {
   discoverProjectFiles,
   requestFeatureCatalog,
@@ -46,8 +46,9 @@ import {
   vanillaQueries,
   type BlockTextureBatch,
   type OpenedProject
-} from '@salpland/ide-runtime/browser'
-import { IMAGE_EXTENSIONS } from '@salpland/ide-runtime/protocol'
+} from '@salplabs/ide-runtime/browser'
+import { valueOf } from '@salplabs/json-source/tape'
+import { IMAGE_EXTENSIONS } from '@salplabs/ide-runtime/protocol'
 
 import {
   type ModelPreviewContext,
@@ -60,16 +61,12 @@ import {
   type TexturePaletteStore
 } from '~/shared/assets/texturePalettes'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
-import {
-  createDocumentFrames,
-  createDraftReader,
-  draftChange
-} from '~/shared/preview/documentFrames'
+import { createDocumentFrames, draftChange } from '~/shared/preview/documentFrames'
 import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
-} from '@salpland/ide-runtime/vanilla-resource'
+} from '@salplabs/ide-runtime/vanilla-resource'
 import {
   writeProjectAssetBytes,
   writeProjectAssetText,
@@ -141,7 +138,6 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const featureImportsState = createSignal<'not-built' | 'stale' | 'ready'>('not-built')
   let featureGroupsRequest = 0
   let releasePreviewAssets: (() => void) | undefined
-  const readDraft = createDraftReader()
   const frames = createDocumentFrames(
     path => documents.getResource(path),
     (path, snapshot) => {
@@ -153,7 +149,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
           snapshot,
           assetKindForPath,
           parseJsonc,
-          document && /\.jsonc?$/i.test(path) ? () => readDraft(document, snapshot) : undefined
+          document && 'text' in snapshot && /\.jsonc?$/i.test(path)
+            ? async () => valueOf(document.document, snapshot, snapshot.sourceEdit)
+            : undefined
         )
       )
     }
@@ -360,6 +358,11 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const store = new PreviewAssetStore({
       ...previewReaders(opened),
       parseJsonc,
+      getDocument: path => {
+        const resource = documents.getResource(path)
+        if (!resource || resource.snapshot().loading) return undefined
+        return resource.document
+      },
       subscribeAssetChanges: listener => assetChanges.subscribe(listener)
     })
     let released = false
@@ -398,11 +401,12 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       }
       if (!operation.isCurrent() || notificationOptions.emitAssetChange === false) return
       if (draft) return
-      const kind = assetKindForPath(path, source)
+      const content = source?.toString()
+      const kind = assetKindForPath(path, content)
       emitAssetChange({
         path,
         kind,
-        ...(source != null && !(kind === 'texture' && source === '') ? { content: source } : {})
+        ...(content !== undefined && !(kind === 'texture' && !content) ? { content } : {})
       })
     }
     notify.batch = async (changes, notificationOptions = {}) => {
@@ -817,7 +821,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     }
   }
 
-  const extensionFeatureGroups: import('@salpland/ide-extension-api').FeatureGroupHost = {
+  const extensionFeatureGroups: import('@salplabs/ide-extension-api').FeatureGroupHost = {
     async get(path, signal) {
       assertProjectPath(path)
       const operation = captureProjectOperation(
@@ -841,7 +845,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   }
 
   /** Who uses a project file and what it uses, from the language session's index. */
-  const extensionReferences: import('@salpland/ide-extension-api').FileReferenceHost = {
+  const extensionReferences: import('@salplabs/ide-extension-api').FileReferenceHost = {
     async get(path, signal) {
       // The language service takes no `:` in a reference path, as for
       // symbol references; feature groups take any project file name.
@@ -875,16 +879,15 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   }
 
   /**
-   * Unused project files by path, with why; `null` while the project index
-   * is not ready or the project changed during the request.
+   * Unused project files, with why; `null` while the project index is not
+   * ready or the project changed during the request.
    */
-  async function requestUnusedFilesFor(): Promise<ReadonlyMap<string, string> | null> {
+  async function requestUnusedFilesFor() {
     const opened = workspace.currentProject()
     const connection = opened && indexedConnection(opened)
     if (!opened || !connection) return null
     const files = await requestUnusedFiles(connection)
-    if (workspace.currentProject() !== opened) return null
-    return new Map(files.map(file => [file.path, file.reason]))
+    return workspace.currentProject() === opened ? files : null
   }
 
   /** Bases of a duplicable kind in the language session's index (it follows open buffers). */

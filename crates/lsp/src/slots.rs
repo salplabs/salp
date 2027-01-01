@@ -5,6 +5,10 @@
 //! so iteration follows key order without a second index. A slot whose state
 //! goes idle is released: it keeps its place until enough slots are released
 //! to compact the order in one pass, and its id then serves the next new key.
+//!
+//! The order is also a queue: one bit per rank marks a queued key, and a
+//! cursor finds the first. Queueing a tracked key never moves another one.
+//! New keys wait in a second list that one pass merges into the order.
 
 /// Dense id of a key in one [`Slots`] table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,12 +32,26 @@ pub(crate) struct Slots<S> {
     states: Vec<S>,
     /// Ids in key order: live ones and released ones not yet compacted.
     order: Vec<SlotId>,
-    /// Whether each id is released but still in `order`.
-    released: Vec<bool>,
+    /// [`RELEASED`] and [`QUEUED`] of each id.
+    flags: Vec<u8>,
     /// How many ids in `order` are released.
     released_count: usize,
     free: Vec<SlotId>,
+    /// The [`QUEUED`] ids by rank in `order`, 64 to a word.
+    queue: Vec<u64>,
+    /// No word of `queue` before this one has a bit.
+    cursor: usize,
+    /// How many ids in `order` are queued.
+    queued_count: usize,
+    /// Queued ids whose keys are not in `order` yet, in key order.
+    /// [`Self::settle`] merges them.
+    new: Vec<SlotId>,
 }
+
+/// The id is released but still in `order`.
+const RELEASED: u8 = 1;
+/// The id is queued.
+const QUEUED: u8 = 2;
 
 impl<S: Slot> Slots<S> {
     fn position(&self, key: &str) -> Result<usize, usize> {
@@ -43,10 +61,11 @@ impl<S: Slot> Slots<S> {
 
     pub(crate) fn find(&self, key: &str) -> Option<SlotId> {
         let id = self.order[self.position(key).ok()?];
-        (!self.released[id.index()]).then_some(id)
+        (self.flags[id.index()] & RELEASED == 0).then_some(id)
     }
 
     pub(crate) fn intern(&mut self, key: &str) -> SlotId {
+        self.settle();
         match self.position(key) {
             Ok(position) => {
                 let id = self.order[position];
@@ -56,48 +75,179 @@ impl<S: Slot> Slots<S> {
             Err(position) => {
                 let id = self.allocate(key);
                 self.order.insert(position, id);
+                if self.queued_count != 0 {
+                    self.index_queue();
+                }
                 id
             }
         }
     }
 
-    /// Intern `keys`, given in ascending order, and return their ids in that
-    /// order. One merge with the tracked ids instead of a search per key.
-    pub(crate) fn intern_sorted<'k>(
-        &mut self,
-        keys: impl IntoIterator<Item = &'k str>,
-    ) -> Vec<SlotId> {
-        let tracked = std::mem::take(&mut self.order);
-        let mut order = Vec::with_capacity(tracked.len());
-        let mut ids = Vec::new();
-        let mut tracked = tracked.into_iter().peekable();
-        for key in keys {
-            while let Some(&id) = tracked.peek() {
-                if *self.keys[id.index()] >= *key {
-                    break;
-                }
-                order.push(id);
-                tracked.next();
+    /// Queue `key`. A new key gets its place with the next [`Self::settle`].
+    /// Returns the id of a key that was tracked already.
+    pub(crate) fn queue(&mut self, key: &str) -> Option<SlotId> {
+        match self.position(key) {
+            Ok(rank) => {
+                let id = self.order[rank];
+                self.revive(id);
+                self.queue_rank(rank);
+                Some(id)
             }
-            let id = match tracked.peek() {
-                Some(&id) if *self.keys[id.index()] == *key => {
-                    tracked.next();
-                    self.revive(id);
-                    id
-                }
-                _ => self.allocate(key),
-            };
-            order.push(id);
-            ids.push(id);
+            Err(_) => {
+                self.queue_new(key);
+                None
+            }
         }
-        order.extend(tracked);
-        self.order = order;
-        ids
+    }
+
+    /// Queue `keys`, given in ascending order: one walk along the tracked
+    /// ids instead of a search per key.
+    pub(crate) fn queue_sorted<'k>(&mut self, keys: impl IntoIterator<Item = &'k str>) {
+        let mut rank = 0;
+        for key in keys {
+            while self.order.get(rank).is_some_and(|&id| self.key(id) < key) {
+                rank += 1;
+            }
+            match self.order.get(rank) {
+                Some(&id) if self.key(id) == key => {
+                    self.revive(id);
+                    self.queue_rank(rank);
+                }
+                _ => self.queue_new(key),
+            }
+        }
+        self.settle();
+    }
+
+    fn queue_new(&mut self, key: &str) {
+        let rank = self.new.partition_point(|&id| self.key(id) < key);
+        if self.new.get(rank).is_none_or(|&id| self.key(id) != key) {
+            let id = self.allocate(key);
+            self.flags[id.index()] = QUEUED;
+            // Moves four bytes for each new key after it, so none while they come in order.
+            self.new.insert(rank, id);
+        }
+    }
+
+    fn queue_rank(&mut self, rank: usize) {
+        let flags = &mut self.flags[self.order[rank].index()];
+        if *flags & QUEUED == 0 {
+            *flags |= QUEUED;
+            if self.queue.len() <= rank / 64 {
+                self.queue.resize(self.order.len().div_ceil(64), 0);
+            }
+            self.queue[rank / 64] |= 1 << (rank % 64);
+            self.cursor = self.cursor.min(rank / 64);
+            self.queued_count += 1;
+        }
+    }
+
+    /// Queue a tracked id again.
+    pub(crate) fn requeue(&mut self, id: SlotId) {
+        if !self.is_queued(id) {
+            let rank = self.position(self.key(id)).expect("a tracked key");
+            self.queue_rank(rank);
+        }
+    }
+
+    pub(crate) fn unqueue(&mut self, id: SlotId) {
+        if self.is_queued(id) {
+            let rank = self.position(self.key(id)).expect("a settled key");
+            self.take_rank(rank);
+        }
+    }
+
+    fn take_rank(&mut self, rank: usize) -> SlotId {
+        let id = self.order[rank];
+        self.flags[id.index()] &= !QUEUED;
+        self.queue[rank / 64] &= !(1 << (rank % 64));
+        self.queued_count -= 1;
+        id
+    }
+
+    /// Take the first queued id in key order.
+    pub(crate) fn dequeue(&mut self) -> Option<SlotId> {
+        self.settle();
+        if self.queued_count == 0 {
+            return None;
+        }
+        while self.queue[self.cursor] == 0 {
+            self.cursor += 1;
+        }
+        let bit = self.queue[self.cursor].trailing_zeros() as usize;
+        Some(self.take_rank(self.cursor * 64 + bit))
+    }
+
+    pub(crate) fn clear_queue(&mut self) {
+        self.settle();
+        self.queue.fill(0);
+        self.queued_count = 0;
+        for id in self.order.clone() {
+            self.flags[id.index()] &= !QUEUED;
+        }
+        // One release can compact the order and free ids that are still ahead,
+        // so only those still live are released.
+        for id in self.ids().collect::<Vec<_>>() {
+            self.release(id);
+        }
+    }
+
+    pub(crate) fn is_queued(&self, id: SlotId) -> bool {
+        self.flags[id.index()] & QUEUED != 0
+    }
+
+    pub(crate) fn has_queued(&self) -> bool {
+        self.queued_count != 0 || !self.new.is_empty()
+    }
+
+    /// Merge the new keys into the order.
+    pub(crate) fn settle(&mut self) {
+        if self.new.is_empty() {
+            return;
+        }
+        let Self {
+            keys, order, new, ..
+        } = self;
+        let tracked = std::mem::take(order);
+        order.reserve_exact(tracked.len() + new.len());
+        let mut rest = tracked.as_slice();
+        for id in new.drain(..) {
+            let key = &keys[id.index()];
+            // Few new keys skip most of the order, many skip little of it.
+            let mut bound = 1;
+            while bound < rest.len() && keys[rest[bound - 1].index()] < *key {
+                bound *= 2;
+            }
+            let low = bound / 2;
+            let high = bound.min(rest.len());
+            let before = low + rest[low..high].partition_point(|id| keys[id.index()] < *key);
+            let (skipped, after) = rest.split_at(before);
+            order.extend_from_slice(skipped);
+            order.push(id);
+            rest = after;
+        }
+        order.extend_from_slice(rest);
+        self.index_queue();
+    }
+
+    /// Set the queue's bits again after ranks moved.
+    fn index_queue(&mut self) {
+        self.queue.clear();
+        self.queue.resize(self.order.len().div_ceil(64), 0);
+        self.queued_count = 0;
+        self.cursor = 0;
+        for (rank, id) in self.order.iter().enumerate() {
+            let queued = self.flags[id.index()] & QUEUED != 0;
+            self.queue[rank / 64] |= u64::from(queued) << (rank % 64);
+            self.queued_count += usize::from(queued);
+        }
     }
 
     /// Track a released id's key again, from the idle state.
     fn revive(&mut self, id: SlotId) {
-        if std::mem::take(&mut self.released[id.index()]) {
+        let flags = &mut self.flags[id.index()];
+        if *flags & RELEASED != 0 {
+            *flags &= !RELEASED;
             self.released_count -= 1;
             self.states[id.index()] = S::default();
         }
@@ -113,20 +263,20 @@ impl<S: Slot> Slots<S> {
                 let id = SlotId(u32::try_from(self.keys.len()).expect("fewer than 2^32 keys"));
                 self.keys.push(key.into());
                 self.states.push(S::default());
-                self.released.push(false);
+                self.flags.push(0);
                 id
             }
         }
     }
 
-    /// Release `id` once its state is idle. Once released ids make up half of
-    /// the order, one pass drops them all, so a sweep that releases every
-    /// file it analyzed does not shift the order once per file.
+    /// Release `id` once its state is idle and it is not queued. Once released
+    /// ids make up half of the order, one pass drops them all, so a sweep that
+    /// releases every file it analyzed does not shift the order once per file.
     pub(crate) fn release(&mut self, id: SlotId) {
-        if self.released[id.index()] || !self.states[id.index()].is_idle() {
+        if self.flags[id.index()] != 0 || !self.states[id.index()].is_idle() {
             return;
         }
-        self.released[id.index()] = true;
+        self.flags[id.index()] = RELEASED;
         self.released_count += 1;
         if self.released_count * 2 >= self.order.len() {
             self.compact();
@@ -137,19 +287,23 @@ impl<S: Slot> Slots<S> {
         let Self {
             keys,
             order,
-            released,
+            flags,
             free,
             ..
         } = self;
         order.retain(|&id| {
-            if !std::mem::take(&mut released[id.index()]) {
+            if flags[id.index()] & RELEASED == 0 {
                 return true;
             }
+            flags[id.index()] = 0;
             keys[id.index()] = Box::default();
             free.push(id);
             false
         });
         self.released_count = 0;
+        if self.queued_count != 0 {
+            self.index_queue();
+        }
     }
 
     pub(crate) fn key(&self, id: SlotId) -> &str {
@@ -169,7 +323,15 @@ impl<S: Slot> Slots<S> {
         self.order
             .iter()
             .copied()
-            .filter(|id| !self.released[id.index()])
+            .filter(|id| self.flags[id.index()] & RELEASED == 0)
+    }
+
+    /// How many keys are queued, and whether `key` is, without settling.
+    #[cfg(test)]
+    pub(crate) fn queued(&self, key: &str) -> (usize, bool) {
+        let queued = self.find(key).is_some_and(|id| self.is_queued(id))
+            || self.new.iter().any(|&id| self.key(id) == key);
+        (self.queued_count + self.new.len(), queued)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -220,7 +382,8 @@ mod tests {
         let mut slots = Slots::<Busy>::default();
         let b = slots.intern("b");
         let d = slots.intern("d");
-        let ids = slots.intern_sorted(["a", "b", "c", "e"]);
+        slots.queue_sorted(["a", "b", "c", "e"]);
+        let ids = ["a", "b", "c", "e"].map(|key| slots.find(key).unwrap());
         assert_eq!(ids[1], b);
         assert_eq!(keys(&slots), ["a", "b", "c", "d", "e"]);
         assert_eq!(slots.find("d"), Some(d));
@@ -228,10 +391,80 @@ mod tests {
         assert_eq!(named, ["a", "b", "c", "e"]);
     }
 
+    /// Against a plain ordered set, through every way a rank can move.
+    #[test]
+    fn the_queue_follows_key_order_like_an_ordered_set() {
+        let mut slots = Slots::<Busy>::default();
+        let mut model = std::collections::BTreeSet::new();
+        let mut seed = 7_u64;
+        let mut next = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        for step in 0..60_000 {
+            let key = format!("{:03}", next(400));
+            match next(12) {
+                0..=3 => {
+                    slots.queue(&key);
+                    model.insert(key);
+                }
+                4 => {
+                    slots.settle();
+                    if let Some(id) = slots.find(&key) {
+                        slots.unqueue(id);
+                        slots.release(id);
+                    }
+                    model.remove(&key);
+                }
+                5 => {
+                    let id = slots.intern(&key);
+                    slots.release(id);
+                }
+                6 if step % 50 == 0 => {
+                    let keys = (0..400).step_by(3).map(|key| format!("{key:03}"));
+                    let keys = keys.collect::<Vec<_>>();
+                    slots.queue_sorted(keys.iter().map(String::as_str));
+                    model.extend(keys);
+                }
+                7 if step % 500 == 0 => {
+                    slots.clear_queue();
+                    model.clear();
+                }
+                _ => {
+                    let id = slots.dequeue();
+                    assert_eq!(id.map(|id| slots.key(id).to_owned()), model.pop_first());
+                    if let Some(id) = id {
+                        assert!(!slots.is_queued(id));
+                        slots.release(id);
+                    }
+                }
+            }
+            let (count, queued) = slots.queued("200");
+            assert_eq!((count, queued), (model.len(), model.contains("200")));
+            assert_eq!(slots.has_queued(), !model.is_empty());
+        }
+    }
+
+    #[test]
+    fn clearing_the_queue_releases_each_id_once() {
+        let mut slots = Slots::<Busy>::default();
+        let ids = ["a", "b", "c", "d", "e"].map(|key| slots.intern(key));
+        slots.release(ids[4]);
+        for key in ["a", "b", "c", "d"] {
+            slots.queue(key);
+        }
+        slots.clear_queue();
+        assert!(slots.is_empty());
+        for key in ["f", "g", "h", "i", "j"] {
+            let id = slots.intern(key);
+            assert_eq!(slots.find(key), Some(id));
+        }
+    }
+
     #[test]
     fn released_ids_wait_for_compaction_and_revive_on_intern() {
         let mut slots = Slots::<Busy>::default();
-        let ids = slots.intern_sorted(["a", "b", "c", "d", "e"]);
+        let ids = ["a", "b", "c", "d", "e"].map(|key| slots.intern(key));
         slots.get_mut(ids[4]).0 = true;
         slots.release(ids[0]);
         slots.release(ids[1]);
@@ -242,7 +475,7 @@ mod tests {
         // Interning a released key revives its id from the idle state.
         assert_eq!(slots.intern("b"), ids[1]);
         assert_eq!(keys(&slots), ["b", "c", "d", "e"]);
-        assert_eq!(slots.intern_sorted(["a"]), [ids[0]]);
+        assert_eq!(slots.intern("a"), ids[0]);
         for &id in &ids {
             slots.release(id);
         }

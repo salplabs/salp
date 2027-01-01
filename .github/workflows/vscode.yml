@@ -3,6 +3,11 @@ name: VS Code
 on:
   # Automatic CI stays disabled while this repository is private.
   workflow_call:
+    inputs:
+      data:
+        description: Data commit to build with instead of the one in data.json
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -34,7 +39,12 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
+      - name: Use the data of this release
+        if: ${{ inputs.data != '' }}
+        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
       - uses: Swatinem/rust-cache@v2
+      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      - run: node .github/scripts/fetch-crates.mjs
       - run: pnpm -C apps/vscode package:platform
       - if: runner.os == 'Linux'
         run: xvfb-run -a pnpm -C apps/vscode test:host

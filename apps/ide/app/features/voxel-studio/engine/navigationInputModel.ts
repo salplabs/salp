@@ -1,6 +1,8 @@
+import { scrollGestures, type ScrollSample, type ScrollSource } from '@salplabs/pyrosome/orbit'
+
 /** What two-finger scrolling does on trackpads and the Magic Mouse. */
 type TouchScroll = 'orbit' | 'pan' | 'zoom'
-type ScrollDevice = 'auto' | 'wheel' | 'touch'
+type ScrollDevice = 'auto' | ScrollSource
 
 export type NavigationPrefs = {
   /** Which kind of scroll input to assume; `auto` detects it. */
@@ -43,15 +45,7 @@ export function readNavigationPrefs(): NavigationPrefs {
   }
 }
 
-export type WheelSample = {
-  deltaX: number
-  deltaY: number
-  deltaMode: number
-  ctrlKey: boolean
-  metaKey: boolean
-  shiftKey: boolean
-  timeStamp: number
-}
+export type WheelSample = ScrollSample & Pick<WheelEvent, 'metaKey' | 'shiftKey'>
 
 type WheelIntent = 'zoom' | 'orbit' | 'pan'
 
@@ -61,45 +55,33 @@ type WheelIntent = 'zoom' | 'orbit' | 'pan'
  * scroll never flips between orbiting and zooming halfway through.
  */
 export function createWheelClassifier(prefs: () => NavigationPrefs) {
+  const gestureOf = scrollGestures()
   let touchSeen = false
-  let gestureIntent: WheelIntent | null = null
-  let gestureEnd = 0
+  let gestureIntent: WheelIntent = 'zoom'
 
-  function device(sample: WheelSample): 'wheel' | 'touch' {
-    const mode = prefs().device
-    if (mode !== 'auto') return mode
-    if (sample.deltaMode !== 0) return 'wheel'
-    // Touch surfaces scroll on both axes and pinch with ctrlKey; a notched
-    // wheel never reports horizontal movement without Shift.
-    if (
-      (sample.deltaX !== 0 && !sample.shiftKey) ||
-      (sample.ctrlKey && !Number.isInteger(sample.deltaY))
-    )
-      touchSeen = true
-    return touchSeen ? 'touch' : 'wheel'
-  }
-
-  function intentFor(sample: WheelSample): WheelIntent {
-    // Pinch (ctrlKey) and Command/Ctrl+scroll always zoom.
-    if (sample.ctrlKey || sample.metaKey) return 'zoom'
-    const source = device(sample)
+  function intentFor(sample: WheelSample, source: ScrollSource): WheelIntent {
     if (sample.shiftKey) return source === 'touch' ? 'pan' : 'zoom'
     return source === 'touch' ? prefs().touchScroll : 'zoom'
   }
 
   /** Intent for this event, stable while events keep arriving. */
-  function classify(sample: WheelSample): { intent: WheelIntent; started: boolean } {
-    const now = sample.timeStamp
+  function classify(sample: WheelSample): {
+    intent: WheelIntent
+    device: ScrollSource
+    started: boolean
+  } {
+    const { source, started } = gestureOf(sample)
+    const mode = prefs().device
+    const device = mode === 'auto' ? source : mode
+    if (mode === 'auto' && source === 'touch') touchSeen = true
+    // Pinch (ctrlKey) and Command/Ctrl+scroll always zoom.
     const modifierIntent = sample.ctrlKey || sample.metaKey ? 'zoom' : null
-    const started = gestureIntent === null || now > gestureEnd
-    if (started || modifierIntent) gestureIntent = modifierIntent ?? intentFor(sample)
-    gestureEnd = now + 180
-    return { intent: gestureIntent!, started }
+    if (started || modifierIntent) gestureIntent = modifierIntent ?? intentFor(sample, device)
+    return { intent: gestureIntent, device, started }
   }
 
   return {
     classify,
-    device,
     get touchDetected() {
       return touchSeen
     }

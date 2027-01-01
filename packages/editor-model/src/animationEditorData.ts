@@ -1,10 +1,12 @@
+import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import {
   animationDocumentValue,
-  parseAnimationDocument,
-  serializeAnimationDocument,
+  parseAnimationValue,
   type AnimationDocument
 } from './animationEditor'
 import { numericAnimationVector, validBezierHandles, type BezierKeyframes } from './animationBezier'
+
+export const ANIMATION_CURVES_VERSION = 2
 
 export function animationEditorDataPath(path: string): string {
   const encoded = path
@@ -28,14 +30,6 @@ function normalized(value: unknown): unknown {
     )
   }
   return value
-}
-
-function sameSource(a: string, b: string): boolean {
-  try {
-    return JSON.stringify(normalized(JSON.parse(a))) === JSON.stringify(normalized(JSON.parse(b)))
-  } catch {
-    return false
-  }
 }
 
 /** A sidecar owns the unbaked keys and handles, guarded by the exported source. */
@@ -70,7 +64,7 @@ export function animationEditorDataValue(document: AnimationDocument | null | un
   if (!Object.keys(curves).length && !document.editorDataPresent) return null
   const authored = curveBones(document, curves)
   return {
-    version: 2,
+    version: ANIMATION_CURVES_VERSION,
     authored: animationDocumentValue(authored, { bake: false }).animations,
     curves
   }
@@ -102,32 +96,25 @@ export function serializeAnimationEditorData(
 }
 
 /** External game-file edits invalidate saved handles instead of overwriting them. */
-export async function restoreAnimationEditorData(
+export function restoreAnimationEditorData(
   document: AnimationDocument,
   source: string
-): Promise<AnimationDocument> {
-  const data: unknown = JSON.parse(source)
+): AnimationDocument {
+  return restoreAnimationEditorValue(document, JSON.parse(source))
+}
+
+/** Restore curve handles from an already-parsed JSON value (for example from a shared tape). */
+export function restoreAnimationEditorValue(
+  document: AnimationDocument,
+  data: unknown
+): AnimationDocument {
   if (!data || typeof data !== 'object') throw new Error('Invalid animation curve data.')
-  const { version, bakedSource, authoredSource, curves } = data as Record<string, unknown>
-  if (
-    (version !== 1 && version !== 2) ||
-    !curves ||
-    typeof curves !== 'object' ||
-    Array.isArray(curves)
-  ) {
+  const { version, authored: animations, curves } = data as Record<string, unknown>
+  if (!Number.isInteger(version)) throw new Error('Invalid animation curve data.')
+  if (version !== ANIMATION_CURVES_VERSION) return document
+  if (!curves || typeof curves !== 'object' || Array.isArray(curves))
     throw new Error('Unsupported animation curve data.')
-  }
-  let authored: AnimationDocument
-  if (version === 1) {
-    if (typeof bakedSource !== 'string' || typeof authoredSource !== 'string')
-      throw new Error('Unsupported animation curve data.')
-    if (!sameSource(serializeAnimationDocument(document), bakedSource)) return document
-    authored = await parseAnimationDocument(authoredSource)
-  } else {
-    authored = await parseAnimationDocument(
-      JSON.stringify({ animations: (data as Record<string, unknown>).authored })
-    )
-  }
+  const authored = parseAnimationValue({ animations })
   for (const [id, rawBones] of Object.entries(curves)) {
     if (!rawBones || typeof rawBones !== 'object' || Array.isArray(rawBones))
       throw new Error('Invalid animation curve bones.')
@@ -161,19 +148,18 @@ export async function restoreAnimationEditorData(
       channel.editorBezier = Object.fromEntries(entries)
     }
   }
-  if (version === 2) {
-    const native = curveBones(document, curves as Record<string, unknown>)
-    if (!sameSource(serializeAnimationDocument(native), serializeAnimationDocument(authored)))
-      return document
-    const animations = { ...document.animations }
-    for (const [id, clip] of Object.entries(authored.animations)) {
-      const previous = animations[id]!
-      animations[id] = { ...previous, bones: { ...previous.bones, ...clip.bones } }
-    }
-    return { ...document, animations, editorDataPresent: true }
+  const native = curveBones(document, curves as Record<string, unknown>)
+  if (
+    !jsonEquals(
+      normalized(animationDocumentValue(native)),
+      normalized(animationDocumentValue(authored))
+    )
+  )
+    return document
+  const restored = { ...document.animations }
+  for (const [id, clip] of Object.entries(authored.animations)) {
+    const previous = document.animations[id]!
+    restored[id] = { ...previous, bones: { ...previous.bones, ...clip.bones } }
   }
-  if (!sameSource(serializeAnimationDocument(authored), bakedSource as string))
-    throw new Error('Animation curve data does not match its baked source.')
-  authored.editorDataPresent = true
-  return authored
+  return { ...document, animations: restored, editorDataPresent: true }
 }

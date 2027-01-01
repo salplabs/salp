@@ -1,12 +1,10 @@
+import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
-import {
-  addFlowerPottable,
-  blockVisualEdits,
-  blockVisuals,
-  isFlowerPottable,
-  moveBlockPermutation,
-  readBlockVisual
-} from './blockVisuals'
+import { type BlockVisual, blockVisuals, isFlowerPottable, readBlockVisual } from './blockVisuals'
+import * as visuals from './blockVisuals'
+
+const blockVisualEdits = (visual: BlockVisual) => onTexts(visuals.blockVisualEdits(visual))
+const { addFlowerPottable, moveBlockPermutation } = onTexts(visuals)
 
 const source = `{
   "format_version": "1.26.0",
@@ -75,7 +73,8 @@ describe('block visuals', () => {
   it('edits geometry and bone visibility, turning a geometry name into an object', () => {
     const [placed] = blockVisuals(parse(source))
     const edits = blockVisualEdits(placed!)
-    let next = edits.boneVisibility.add(source, 'chain', "q.block_state('demo:lit')")!
+    const boneVisibility = onTexts(edits.boneVisibility)
+    let next = boneVisibility.add(source, 'chain', "q.block_state('demo:lit')")!
     expect(components(next)['minecraft:geometry']).toEqual({
       identifier: 'geometry.lantern',
       bone_visibility: { chain: "q.block_state('demo:lit')" }
@@ -83,7 +82,7 @@ describe('block visuals', () => {
     expect(next).toContain('// Unlit by default.')
     next = edits.setGeometry(next, 'geometry.lantern_hanging')!
     expect(components(next)['minecraft:geometry'].identifier).toBe('geometry.lantern_hanging')
-    next = edits.boneVisibility.setValue(next, 0, 'false')!
+    next = boneVisibility.setValue(next, 0, 'false')!
     expect(components(next)['minecraft:geometry'].bone_visibility).toEqual({ chain: false })
   })
 

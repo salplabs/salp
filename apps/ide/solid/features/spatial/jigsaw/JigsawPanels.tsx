@@ -1,5 +1,5 @@
 import { Match, Show, Switch } from 'solid-js'
-import { Badge, Button, PanelIdentity, ToolbarButton } from '@salpland/ui'
+import { Badge, Button, PanelIdentity, ToolbarButton } from '@salplabs/ui'
 import { shortIdentifier } from '../../../../app/features/structure/jigsaw/jigsawModel'
 import { toIdentifier, worldgenName } from '../../../../app/features/structure/jigsaw/jigsawSetup'
 import type { SpatialRuntime } from '../useSpatialRuntime'

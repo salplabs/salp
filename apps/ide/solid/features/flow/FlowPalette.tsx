@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show } from 'solid-js'
-import { QuickPick, ToolbarButton } from '@salpland/ui'
+import { QuickPick, ToolbarButton } from '@salplabs/ui'
 import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'
 import { FlowOverlay } from './FlowOverlay'
 

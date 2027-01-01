@@ -199,7 +199,7 @@ fn summon_and_ride_events_have_to_be_declared() {
             }
         }
         fn schema_values_are_complete(&self, reference: &str) -> bool {
-            reference.ends_with("general/reference/entityEvent.json")
+            reference.ends_with("bedrock/schema/general/reference/entityEvent.json")
         }
     }
     for version in ["1.17.0", "1.26.50"] {

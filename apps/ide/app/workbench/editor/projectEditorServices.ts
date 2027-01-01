@@ -1,5 +1,6 @@
 import { createSignal, runWithOwner, untrack } from '@solidjs/signals'
 
+import { OperationRetiredError } from '@salplabs/ide-core/workspace'
 import type { EditorServices } from './editorDefinitions'
 
 /** One authored activation may replace its build session without replacing its resources. */
@@ -20,7 +21,8 @@ export function bindProjectEditorServices(
     return isCurrent(binding) ? binding : null
   }
   const assertCurrent = (owner: Binding | null): Binding => {
-    if (!isCurrent(owner)) throw new Error('Editor project activation is closed.')
+    if (!isCurrent(owner))
+      throw new OperationRetiredError('superseded', 'Editor project activation is closed.')
     return owner
   }
   const call =
@@ -144,10 +146,14 @@ export function bindProjectEditorServices(
   }
   return {
     services,
-    /** Suspend during the null interval, then bind new requests to the replacement session. */
+    /**
+     * Newer ports of the bound session take over, and its running requests finish.
+     * `null` suspends: that retires them, and the next ports are a new session.
+     */
     rebind(ports: EditorServices | null, ownsProject: () => boolean = initialOwnsProject) {
       if (!active) throw new Error('Editor project activation is closed.')
-      install(ports ? { ports, ownsProject } : null)
+      if (ports && isCurrent(binding)) install(Object.assign(binding, { ports, ownsProject }))
+      else install(ports ? { ports, ownsProject } : null)
     },
     revoke() {
       if (!active) return

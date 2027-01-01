@@ -6,7 +6,7 @@
 //! definition, references and rename agree on what is under the cursor.
 
 pub(crate) mod json;
-pub(crate) use json::shared_json_completions;
+pub(crate) use json::json_completion_list;
 mod lang;
 mod mcfunction;
 mod molang;
@@ -35,6 +35,8 @@ pub(crate) struct CompletionRequest<'a> {
     pub(crate) context: Option<&'a CompletionContext>,
     /// Fill in documentation (completion resolve) instead of leaving it lazy.
     pub(crate) include_documentation: bool,
+    /// The one entry that is asked for, by its label. A list may have others.
+    pub(crate) only_label: Option<&'a str>,
 }
 
 impl CompletionRequest<'_> {
@@ -94,6 +96,8 @@ pub(crate) enum Symbol {
 }
 
 pub(crate) trait LanguageFeatures: Sync {
+    /// JSON answers through [`json_completion_list`] instead, whose uniform
+    /// menus never become protocol items.
     fn completion(
         &self,
         _analysis: &Analysis,
@@ -225,11 +229,11 @@ fn embedded_json_completion(
         },
     );
     JsonCompletionResult {
-        items: embedded.map_completion_items(
+        items: crate::completion::CompletionItems::Items(embedded.map_completion_items(
             text,
             &request.document.effective_snapshot().line_index,
-            items.items,
-        ),
+            items.items.into_vec(),
+        )),
         is_incomplete: items.is_incomplete,
     }
 }

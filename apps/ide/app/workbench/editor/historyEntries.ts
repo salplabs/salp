@@ -1,4 +1,4 @@
-import type { ResourceTransaction } from '@salpland/ide-core/workspace'
+import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
 
 /** Cursor and save checkpoint for a bounded list of reversible edits. */
 export abstract class HistoryEntries<Entry extends { transaction?: ResourceTransaction }> {
@@ -84,8 +84,10 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   }
 
   protected recordEntry(entry: Entry): boolean {
-    this.entries = this.entries.slice(0, this.cursor)
-    this.dropRedoCheckpoint()
+    if (this.cursor < this.entries.length) {
+      this.discard(this.cursor, this.entries.length - this.cursor)
+      if (this.cleanPointer > this.cursor) this.cleanPointer = -1
+    }
     this.entries.push(entry)
     this.cursor = this.entries.length
     this.trim()
@@ -94,19 +96,10 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     return true
   }
 
-  protected dropRedoCheckpoint(): void {
-    if (this.cleanPointer > this.cursor) this.cleanPointer = -1
-  }
-
-  protected restoreEntries(entries: Entry[], undoCount: number): void {
-    this.entries = entries
-    this.trim()
-    this.restoreCheckpoint(undoCount)
-  }
-
-  protected restoreCheckpoint(undoCount: number): void {
-    this.cursor = Math.min(undoCount, this.entries.length)
-    this.markClean()
+  /** Only dropping a shared step can leave another file without an owner. */
+  private discard(start: number, count: number): void {
+    for (const { transaction } of this.entries.splice(start, count))
+      if (transaction && transaction.members.size > 1) transaction.owner.changed()
   }
 
   /**
@@ -135,8 +128,8 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
     if (saved >= 0 && saved < count && saved + foldCount <= this.cursor) {
       const folded = this.foldEntries(saved, foldCount)
       if (folded) {
-        this.entries.splice(saved, foldCount, folded)
-        this.entries.splice(0, saved)
+        this.discard(0, saved + foldCount)
+        this.entries.unshift(folded)
         this.cursor -= count
         this.cleanPointer = 0
         return
@@ -147,14 +140,16 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
 
   /** Remove steps that cannot be replayed, even as a folded entry. */
   protected discardOldest(count: number): void {
-    this.entries.splice(0, count)
+    this.discard(0, count)
     this.cursor = Math.max(0, this.cursor - count)
     // A checkpoint that fell off stays unreachable (dirty) until the next save.
     if (this.cleanPointer >= 0) this.cleanPointer = Math.max(-1, this.cleanPointer - count)
   }
 
   reset(): void {
-    this.restoreEntries([], 0)
+    this.discard(0, this.entries.length)
+    this.cursor = 0
+    this.markClean()
   }
 
   markClean(): void {

@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, onSettled, untrack } from 'solid-js'
-import { NONE } from '@salpland/json-source/tape'
-import { ToolbarButton } from '@salpland/ui'
+import { NONE } from '@salplabs/json-source/tape'
+import { ToolbarButton } from '@salplabs/ui'
 import { Cell } from '../../../app/utils/cell'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
 import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'
@@ -65,10 +65,8 @@ export function FlowCardEditor(props: {
       name()
     }
   )
-  onSettled(() => {
-    view.go(0)
-    view.focus()
-  })
+  // The first row is what it was opened for, so commands are about that right away.
+  onSettled(() => view.go(0))
   onCleanup(() => json.dispose())
   return (
     <FlowOverlay
@@ -100,7 +98,14 @@ export function FlowCardEditor(props: {
         />
         <ToolbarButton size="xs" icon="x" label="Close" onClick={() => pane.close()} />
       </div>
-      <JsonFormSurface json={json} label={title} isFitted class="flex-1 py-1" />
+      <JsonFormSurface
+        json={json}
+        label={title}
+        isFitted
+        takesFocus
+        isAdding={overlay.isAdding}
+        class="flex-1 py-1"
+      />
     </FlowOverlay>
   )
 }

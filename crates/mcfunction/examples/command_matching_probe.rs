@@ -120,12 +120,11 @@ impl Case {
         let index = black_box(&self.index);
         let position = black_box(self.position);
         match self.operation {
-            Operation::Completion => Response::Completion(service.completions_with_index(
-                source,
-                index,
-                position,
-                &EmptySchemaProvider,
-            )),
+            Operation::Completion => Response::Completion(
+                service
+                    .completions_with_index(source, index, position, &EmptySchemaProvider)
+                    .items,
+            ),
             Operation::Hover => Response::Hover(service.hover_with_index(
                 source,
                 index,
@@ -349,8 +348,8 @@ fn main() {
     println!(
         "{}",
         json!({"mode":if allocations {"allocations"} else {"timing"},
-        "arch":std::env::consts::ARCH,"os":std::env::consts::OS,"modern_command_names":modern.catalog().command_names.len(),
-        "legacy_command_names":legacy.catalog().command_names.len(),"workloads":workloads})
+        "arch":std::env::consts::ARCH,"os":std::env::consts::OS,"modern_command_names":modern.catalog().all_command_names().count(),
+        "legacy_command_names":legacy.catalog().all_command_names().count(),"workloads":workloads})
     );
     if let Some(path) = outputs_path {
         std::fs::write(path, serde_json::to_vec_pretty(&outputs).unwrap()).unwrap();

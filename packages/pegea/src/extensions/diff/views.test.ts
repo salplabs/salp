@@ -27,7 +27,7 @@ function mark(base: string, text: string) {
       .filter(([paint]) => ['added', 'modified', 'deleted'].includes(paint!))
   const card = () => {
     view.flush()
-    return view.dom.querySelector<HTMLElement>('.salp-code-change')
+    return view.dom.querySelector<HTMLElement>('.salp-code-panel')
   }
   return { model, view, changes, markers, paints, card }
 }
@@ -61,6 +61,14 @@ it('goes from change to change', () => {
   expect(line()).toBe(1)
 })
 
+it('updates an open change when the same lines have a new base', () => {
+  const { changes, markers, card } = mark('old', 'current')
+  markers.toggle()
+  expect(card()?.textContent).toContain('old')
+  changes.base = Text.of('other')
+  expect(card()?.textContent).toContain('other')
+})
+
 it('shows what a change replaced, and takes it back', () => {
   const { model, view, markers, card } = mark(
     '{\n  "a": 10,\n  "b": 2\n}',
@@ -78,11 +86,50 @@ it('shows what a change replaced, and takes it back', () => {
   press(view, 'Escape')
   expect(card()).toBeNull()
   markers.toggle()
-  card()!.querySelector<HTMLElement>('[aria-label="Revert"]')!.click()
+  card()!.querySelector<HTMLElement>('[title=Revert]')!.click()
   expect(model.text.toString()).toBe('{\n  "a": 10,\n  "b": 2\n}')
   expect(card()).toBeNull()
   model.undo()
   expect(model.text.toString()).toContain('257')
+})
+
+it('has marks that are easy to hit, and say so', () => {
+  const { view, card } = mark('a\nb\nc\nd\ne', 'a\nB\nc\ne\nf')
+  const at = (type: string, clientX: number, clientY: number) => {
+    view.canvas.dispatchEvent(new MouseEvent(type, { clientX, clientY, bubbles: true }))
+    return view.canvas.style.cursor
+  }
+  // Everything up to the numbers, but not the numbers, which select lines.
+  expect([1, 14, 18].map(x => at('pointermove', x, 30))).toEqual(['pointer', 'pointer', ''])
+  // The mark of removed lines is between the third and the fourth line, and lines are 20 high.
+  expect([45, 55, 65].map(y => at('pointermove', 1, y))).toEqual(['', 'pointer', 'pointer'])
+  // The mark below the pointer is wider.
+  at('pointermove', 1, 30)
+  view.flush()
+  const widths = () =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+      .filter(box => box.style.cssText.includes('modified'))
+      .map(box => box.style.width)
+  expect(widths()).toEqual(['3px', '6px'])
+  expect(at('pointerleave', 1, 30)).toBe('')
+  view.flush()
+  expect(widths()).toEqual(['3px'])
+  // That of removed lines is wide already, and gets higher.
+  const heights = () =>
+    [...view.dom.querySelectorAll<HTMLElement>('.salp-code-gutter .salp-code-box')]
+      .filter(box => box.style.cssText.includes('deleted'))
+      .map(box => box.style.height)
+  expect(heights()).toEqual(['3px'])
+  at('pointermove', 1, 60)
+  view.flush()
+  expect(heights()).toEqual(['3px', '6px'])
+  const click = (y: number) =>
+    view.gutterHandlers.at(-1)!(0, 'icon', new MouseEvent('mousedown', { clientX: 14, clientY: y }))
+  expect(click(55)).toBe(true)
+  expect(card()?.textContent).toContain('Removed')
+  // In a script, breakpoints have the room next to the marks.
+  view.gutterHint = { paint: 0, icon: '●' }
+  expect(click(30)).toBe(false)
 })
 
 function compare(old: string, next: string, onComment?: (line: number, text: string) => void) {
@@ -125,6 +172,25 @@ it('compares two texts in one', () => {
   diff.update('', 'new\nfile')
   expect(removed()).toEqual([])
   expect(rows()).toEqual(['new', 'file'])
+  diff.dispose()
+})
+
+it('compares the words of only those lines that are close to the screen', () => {
+  const lines = Array.from({ length: 4000 }, (_, at) => `line ${at} ends`)
+  const next = lines.map((line, at) => (at % 2 ? line : `${line} here`))
+  const read = vi.spyOn(Text.prototype, 'slice')
+  const { diff } = compare(lines.join('\n'), next.join('\n'))
+  const { view } = diff
+  const words = () => {
+    view.flush()
+    return view.dom.querySelectorAll('[style*="inserted-text"]').length
+  }
+  expect(words()).toBeGreaterThan(5)
+  expect(read.mock.calls.length).toBeLessThan(1000)
+  read.mockRestore()
+  view.scrollToLine(3000)
+  view.flush()
+  expect(words()).toBeGreaterThan(5)
   diff.dispose()
 })
 

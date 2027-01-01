@@ -7,6 +7,7 @@ license.workspace = true
 description = "Portable type-aware JavaScript and TypeScript analysis over captured project sources"
 
 [dependencies]
+salp_revision.workspace = true
 salp_host.workspace = true
 salp_protocol.workspace = true
 serde.workspace = true
@@ -18,6 +19,7 @@ salp_json.workspace = true
 salp_fs.workspace = true
 salp_workspace.workspace = true
 salp_project_config.workspace = true
+salp_zstd.workspace = true
 camino.workspace = true
 futures-util.workspace = true
 base64.workspace = true
@@ -38,8 +40,14 @@ tsrs_module = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b
 tsrs_parser = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_projectutil = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 tsrs_tsoptions = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
+# The standard library is stored compressed instead: see build.rs.
+tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815", features = ["noembed"] }
+
+[build-dependencies]
+zstd.workspace = true
 tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "a4d40558433b227e46cd036814cb5d3ea891f815" }
 
 [dev-dependencies]
+salp_fs = { workspace = true, features = ["test-support"] }
 tempfile = "3.27.0"
 tokio.workspace = true

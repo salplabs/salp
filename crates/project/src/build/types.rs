@@ -349,7 +349,7 @@ impl From<salp_protocol::BuildStats> for BuildStats {
             // Wire profile is opaque JSON; engine pretty-printing uses typed profiles.
             profile: stats
                 .profile
-                .and_then(|value| serde_json::from_value(value).ok()),
+                .and_then(|value| salp_json::from_value(value).ok()),
             // Paths stay in process; the wire carries counts.
             published: Vec::new(),
         }
@@ -405,8 +405,6 @@ pub struct BuildProfile {
     pub cache_save_ms: u128,
     pub script_prepare_ms: u128,
     pub peak_parallelism: usize,
-    pub script_cache_hits: usize,
-    pub script_cache_misses: usize,
     pub load_calls: usize,
     pub transform_calls: usize,
     pub encode_calls: usize,
@@ -426,13 +424,12 @@ pub struct BuildProfile {
     pub emit_validate_ms: u128,
     /// Incremental: output filesystem mutations.
     pub emit_write_ms: u128,
-    /// Incremental: in-memory cache record updates (not disk flush).
+    /// Time within publication spent updating in-memory ownership records.
     pub cache_ms: u128,
 }
 
 pub use salp_pipeline::{
-    BuildPipeline, FingerprintLookup, GeneratorProfile, LoadOutput, PluginHookProfile,
-    PrepareContext,
+    BuildPipeline, GeneratorProfile, LoadOutput, PluginHookProfile, PrepareContext,
 };
 
 /// The first paths of `paths`, relative to `root`, for a publish report.

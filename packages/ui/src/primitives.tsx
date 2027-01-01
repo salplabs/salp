@@ -1,4 +1,4 @@
-import { children, createEffect, createMemo, createUniqueId, omit, Show, untrack } from 'solid-js'
+import { children, createMemo, createUniqueId, omit, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Progress as UiProgress, ProgressIndicator, ProgressTrack } from '@ui-sdk/solid/progress'
 import { callEvent } from './events'
@@ -56,17 +56,23 @@ function iconSize(size: IconProps['size']): { name?: Size; value?: string } {
     : { value: size.trim() }
 }
 
+const drawings = new Map<string, SVGElement>()
+/** The shapes of an icon. A page repeats its icons, and copying parsed shapes is far cheaper than parsing. */
+function draw(body: string) {
+  let drawing = drawings.get(body)
+  if (!drawing) {
+    drawing = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    drawing.innerHTML = body
+    drawings.set(body, drawing)
+  }
+  return [...drawing.cloneNode(true).childNodes]
+}
+
 export function Icon(props: IconProps) {
   const registry = useIconRegistry()
-  const name = createMemo(() => normalizeIconName(props.name))
-  const glyph = createMemo(() => (registry ? registry.resolve(name()) : builtinIcon(name())))
-  if (registry?.load)
-    createEffect(
-      () => (glyph() ? null : name()),
-      missing => {
-        if (missing) registry.load!(missing).catch(() => {})
-      }
-    )
+  const glyph = createMemo(() =>
+    registry ? registry.resolve(props.name) : builtinIcon(props.name)
+  )
   const label = () => props.label ?? props['aria-label']
   const iconStyle = (): JSX.HTMLAttributes<HTMLSpanElement>['style'] => {
     const { value } = iconSize(props.size)
@@ -85,7 +91,7 @@ export function Icon(props: IconProps) {
       class={classes(primitiveStyles.ICON, props.class)}
       style={iconStyle()}
       data-slot="icon"
-      data-icon={name()}
+      data-icon={normalizeIconName(props.name)}
       data-size={iconSize(props.size).name}
       data-missing={glyph() ? undefined : true}
       role={props.role ?? (label() ? 'img' : undefined)}
@@ -102,8 +108,9 @@ export function Icon(props: IconProps) {
         stroke-linejoin="round"
         stroke-width="2"
         aria-hidden="true"
-        innerHTML={(glyph() ?? SQUARE).body}
-      />
+      >
+        {draw((glyph() ?? SQUARE).body)}
+      </svg>
     </span>
   )
   applyRest(element as HTMLSpanElement, props, ICON_PROPS)
@@ -213,11 +220,15 @@ export function connectButtons(run: typeof connect) {
 
 /** What a kind of button adds to the shared element. Everything is read when it is needed. */
 export type ButtonKind = {
-  /** `label` is the button's accessible name, and only its icon shows. */
+  /** `label` is the button's accessible name, and only its icon or children show. */
   iconOnly?: boolean
+  /** The same for all buttons of the kind, because their looks are kept with it. */
   class?: string
   variant?: ButtonVariant
+  size?: ButtonSize
   tone?: () => Tone
+  /** Disables it besides its own `disabled`, like a row does with its actions. */
+  disabled?: () => boolean
   /** A disabled button that has a hint stays focusable, because the hint can say why. */
   focusable?: boolean
   /** Called once with the element, like a `ref`. */
@@ -231,21 +242,29 @@ export type ButtonKind = {
   own?: Readonly<Record<string, true>>
 }
 
+type ButtonLooks = Record<
+  string,
+  Record<string, Record<string, Partial<Record<ButtonSize, string>>>>
+>
 /**
  * The classes of each look, joined once. They are long and most buttons add none of their own, so
  * those share one string instead of making a new one with every button.
  */
-const buttonLooks: Record<string, Record<string, Partial<Record<ButtonSize, string>>>> = {}
+const buttonLooks: ButtonLooks = {}
 
-function buttonLook(variant: ButtonVariant, tone: Tone, size: ButtonSize): string {
-  const sizes = ((buttonLooks[variant] ??= {})[tone] ??= {})
+function buttonLook(kind = '', variant: ButtonVariant, tone: Tone, size: ButtonSize): string {
+  const sizes = (((buttonLooks[kind] ??= {})[variant] ??= {})[tone] ??= {})
   return (sizes[size] ??= classes(
     primitiveStyles.BUTTON,
     primitiveStyles.CONTROL_SIZE[size],
     primitiveStyles.TONE[tone],
-    primitiveStyles.BUTTON_VARIANT[variant]
+    primitiveStyles.BUTTON_VARIANT[variant],
+    kind
   ))
 }
+
+const LEADING = `salp-button-leading ${primitiveStyles.BUTTON_ADORNMENT}`
+const TRAILING = `salp-button-trailing ${primitiveStyles.BUTTON_ADORNMENT}`
 
 /**
  * The one element behind every button. Kinds of buttons call it instead of wrapping each other, so
@@ -254,7 +273,7 @@ function buttonLook(variant: ButtonVariant, tone: Tone, size: ButtonSize): strin
 export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
   const given = (key: keyof ButtonProps) => key in props
   const has = untrack(() => ({
-    label: !kind?.iconOnly && (given('label') || given('children') || given('loadingLabel')),
+    label: given('children') || (!kind?.iconOnly && (given('label') || given('loadingLabel'))),
     leading: given('icon') || given('leadingIcon') || given('leading') || given('loading'),
     trailing: given('trailing') || given('trailingIcon'),
     // Content that a caller passed as an element may only be read once.
@@ -262,19 +281,52 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
     trailingSlot: given('trailing')
   }))
   const label = has.label
-    ? children(() =>
-        props.loading && props.loadingLabel ? props.loadingLabel : (props.label ?? props.children)
-      )
+    ? children(() => {
+        if (kind?.iconOnly) return props.children
+        return props.loading && props.loadingLabel
+          ? props.loadingLabel
+          : (props.label ?? props.children)
+      })
     : () => undefined
   const leading = has.leadingSlot ? children(() => props.leading) : () => undefined
   const trailing = has.trailingSlot ? children(() => props.trailing) : () => undefined
   const hasLabel = () => label() !== undefined && label() !== null && label() !== false
   const leadingIcon = () => props.leadingIcon ?? props.icon
   const unavailable = () =>
-    Boolean(props.disabled || props.loading) ||
+    Boolean(props.disabled || kind?.disabled?.() || props.loading) ||
     (!!kind?.pressed && String(props['aria-disabled']) === 'true')
+  const size = () => props.size ?? kind?.size ?? 'sm'
   const tone = () => props.tone ?? kind?.tone?.() ?? 'default'
   const focusable = () => props.focusableWhenDisabled ?? kind?.focusable ?? false
+  const spinnerSize = () => (size() === '2xs' ? 'xs' : (size() as Size))
+  // Which parts a button has never changes, so they are made here: a condition in the element would
+  // follow it with a memo and an effect for each part of every button.
+  const leadingPart = has.leading ? (
+    <Show when={props.loading || leading() != null || leadingIcon()}>
+      <span class={/*@static*/ LEADING} data-slot="leading">
+        <Show when={props.loading} fallback={leading() ?? <Icon name={leadingIcon()!} />}>
+          <Show when={props.loadingIcon} fallback={<Spinner size={spinnerSize()} />}>
+            {icon => <Icon name={icon()} class={primitiveStyles.LOADING_ICON} />}
+          </Show>
+        </Show>
+      </span>
+    </Show>
+  ) : undefined
+  const labelPart = has.label ? (
+    <Show when={hasLabel()}>
+      <span class="salp-button-label min-w-0 truncate" data-slot="label">
+        {label()}
+      </span>
+    </Show>
+  ) : undefined
+  const trailingPart = has.trailing ? (
+    <Show when={trailing() != null || props.trailingIcon}>
+      {' '}
+      <span class={/*@static*/ TRAILING} data-slot="trailing">
+        {trailing() ?? <Icon name={props.trailingIcon!} />}
+      </span>
+    </Show>
+  ) : undefined
   const element = (
     <button
       type={props.type || 'button'}
@@ -288,53 +340,20 @@ export function buttonElement(props: ButtonProps, kind?: ButtonKind) {
       aria-pressed={kind?.pressed ? (kind.pressed() ? 'true' : 'false') : undefined}
       data-pressed={kind?.pressed?.() ? '' : undefined}
       class={classes(
-        buttonLook(props.variant ?? kind?.variant ?? 'soft', tone(), props.size ?? 'sm'),
-        kind?.class,
+        buttonLook(kind?.class, props.variant ?? kind?.variant ?? 'soft', tone(), size()),
         props.class
       )}
       data-variant={props.variant ?? kind?.variant ?? 'soft'}
       data-tone={tone()}
-      data-size={props.size ?? 'sm'}
+      data-size={size()}
       data-loading={props.loading || undefined}
       data-active={(kind?.pressed?.() ?? props.active) || undefined}
-      data-square={(props.square ?? !hasLabel()) ? '' : undefined}
+      data-square={(props.square ?? (kind?.iconOnly || !hasLabel())) ? '' : undefined}
       data-block={props.block || undefined}
     >
-      {has.leading && (
-        <Show when={props.loading || leading() != null || leadingIcon()}>
-          <span
-            class={classes('salp-button-leading', primitiveStyles.BUTTON_ADORNMENT)}
-            data-slot="leading"
-          >
-            <Show when={props.loading} fallback={leading() ?? <Icon name={leadingIcon()!} />}>
-              <Show
-                when={props.loadingIcon}
-                fallback={<Spinner size={props.size === '2xs' ? 'xs' : props.size} />}
-              >
-                {icon => <Icon name={icon()} class={primitiveStyles.LOADING_ICON} />}
-              </Show>
-            </Show>
-          </span>
-        </Show>
-      )}
-      {has.label && (
-        <Show when={hasLabel()}>
-          <span class="salp-button-label min-w-0 truncate" data-slot="label">
-            {label()}
-          </span>
-        </Show>
-      )}
-      {has.trailing && (
-        <Show when={trailing() != null || props.trailingIcon}>
-          {' '}
-          <span
-            class={classes('salp-button-trailing', primitiveStyles.BUTTON_ADORNMENT)}
-            data-slot="trailing"
-          >
-            {trailing() ?? <Icon name={props.trailingIcon!} />}
-          </span>
-        </Show>
-      )}
+      {leadingPart}
+      {labelPart}
+      {trailingPart}
     </button>
   ) as HTMLButtonElement
   if (kind) {
@@ -410,8 +429,6 @@ export interface BadgeProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   label?: string | number
   icon?: string
   leadingIcon?: string
-  trailingIcon?: string
-  square?: boolean
 }
 
 export function Badge(props: BadgeProps) {
@@ -423,8 +440,6 @@ export function Badge(props: BadgeProps) {
     'label',
     'icon',
     'leadingIcon',
-    'trailingIcon',
-    'square',
     'shape',
     'max',
     'class',
@@ -473,7 +488,6 @@ export function Badge(props: BadgeProps) {
       data-variant={props.variant ?? 'soft'}
       data-shape={props.shape ?? 'rounded'}
       data-size={props.size ?? 'sm'}
-      data-square={(!dot() && props.square) || undefined}
     >
       <Show when={!dot()}>
         {(props.leadingIcon || props.icon) && (
@@ -488,7 +502,6 @@ export function Badge(props: BadgeProps) {
             {text()}
           </span>
         </Show>
-        {props.trailingIcon && <Icon name={props.trailingIcon} class="salp-badge-trailing" />}
       </Show>
     </span>
   )
@@ -604,7 +617,6 @@ export interface CardProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'tit
   header?: JSX.Element
   actions?: JSX.Element
   footer?: JSX.Element
-  variant?: 'solid' | 'outline' | 'soft' | 'subtle'
 }
 
 export function Card(props: CardProps) {
@@ -615,7 +627,6 @@ export function Card(props: CardProps) {
     'header',
     'actions',
     'footer',
-    'variant',
     'class',
     'children'
   )
@@ -626,16 +637,7 @@ export function Card(props: CardProps) {
   const actions = children(() => props.actions)
   const footer = children(() => props.footer)
   return (
-    <div
-      {...rest}
-      class={classes(
-        primitiveStyles.CARD,
-        primitiveStyles.CARD_VARIANT[props.variant ?? 'outline'],
-        props.class
-      )}
-      data-slot="root"
-      data-variant={props.variant ?? 'outline'}
-    >
+    <div {...rest} class={classes(primitiveStyles.CARD, props.class)} data-slot="root">
       {(header() || title() || description() || actions()) && (
         <div class={primitiveStyles.CARD_HEADER} data-slot="header">
           {header() ?? (
@@ -678,18 +680,13 @@ export function Card(props: CardProps) {
   )
 }
 
-export interface SkeletonProps extends JSX.HTMLAttributes<HTMLDivElement> {
-  circle?: boolean
-}
-
-export function Skeleton(props: SkeletonProps) {
-  const rest = omit(props, 'circle', 'class', 'children')
+export function Skeleton(props: JSX.HTMLAttributes<HTMLDivElement>) {
+  const rest = omit(props, 'class', 'children')
   return (
     <div
       {...rest}
       class={classes(primitiveStyles.SKELETON, props.class)}
       data-slot="root"
-      data-circle={props.circle || undefined}
       aria-hidden="true"
     />
   )
@@ -753,7 +750,6 @@ export interface KbdProps extends JSX.HTMLAttributes<HTMLElement> {
   keys?: readonly string[]
   platform?: KeyboardPlatform
   size?: 'xs' | 'sm' | 'md'
-  variant?: 'solid' | 'outline' | 'soft' | 'subtle'
 }
 
 /** Attached buttons such as a split action: shared edges lose their inner radius and the main action fills a `block` group. */
@@ -794,7 +790,7 @@ export function Count(props: { value: number; class?: JSX.ClassValue }) {
 }
 
 /** The one search-match highlight: an accent tint that stays legible in both themes. */
-export const MARK_CLASS =
+const MARK_CLASS =
   'salp-mark rounded-[3px] bg-[color-mix(in_oklab,var(--salp-accent)_24%,transparent)] px-px font-medium text-[var(--salp-text-highlighted)]'
 export function Mark(props: { children: JSX.Element; class?: JSX.ClassValue }) {
   return (
@@ -811,7 +807,6 @@ export function Kbd(props: KbdProps) {
     'keys',
     'platform',
     'size',
-    'variant',
     'class',
     'children',
     'aria-label',
@@ -831,7 +826,6 @@ export function Kbd(props: KbdProps) {
       aria-label={props['aria-label'] ?? key().description}
       data-slot="base"
       data-size={props.size ?? 'sm'}
-      data-variant={props.variant ?? 'outline'}
     >
       {key().label}
     </kbd>

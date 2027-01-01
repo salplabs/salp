@@ -1,18 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
-import type { JsonEditorProperty } from '@salpland/protocol'
-import {
-  emptyFormSchema,
-  formSchemaFromEditorModel,
-  withItemMembers,
-  formSchemaFromEditorProperty,
-  propertyOf
-} from './formSchema'
+import type { JsonEditorProperty } from '@salplabs/protocol'
+import { formSchemaFromEditorModel, formSchemaFromEditorProperty, propertyOf } from './formSchema'
+import { starterValue } from './formValues'
 
 function property(name: string, overrides: Partial<JsonEditorProperty> = {}): JsonEditorProperty {
   return {
     name,
-    values: [],
-    value_descriptions: {},
     value_options: [],
     types: [],
     default_snippets: [],
@@ -50,6 +43,16 @@ describe('language-server schemas', () => {
     expect(schema.properties[0]!.schema.examples).toEqual([20])
   })
 
+  it('starts a list of names empty and keeps a list of numbers', () => {
+    const start = (value: unknown) =>
+      starterValue(
+        formSchemaFromEditorProperty(property('list', { types: ['array'], default: value }))
+      )
+    expect(start(['campfire', 'fire'])).toEqual([])
+    expect(start([{ test: 'is_family' }])).toEqual([])
+    expect(start([255, 255, 255, 255])).toEqual([255, 255, 255, 255])
+  })
+
   it('keeps the shallow item schema the server sends for lists', () => {
     const command = formSchemaFromEditorProperty(
       property('command', {
@@ -70,21 +73,24 @@ describe('language-server schemas', () => {
     expect(command.items?.embeddedLanguages.map(rule => rule.language)).toEqual(['mcfunction'])
   })
 
-  it('reads the schema of a member only once, and shares lists between models', () => {
-    const properties = [property('components', { types: ['object'] })]
-    const model = {
+  it('reads the schema of a member only once, and only when somebody looks', () => {
+    let reads = 0
+    const component = property('components', { types: ['object'] })
+    Object.defineProperty(component, 'types', { get: () => (reads++, ['object']) })
+    const schema = formSchemaFromEditorModel({
       fileType: 'entity',
       pointer: '',
-      properties,
+      properties: [component],
       allowsDynamicProperties: false,
       dynamicProperties: null,
       valid: true,
       diagnostics: []
-    }
-    const schema = formSchemaFromEditorModel(model)
+    })
+    expect(schema.properties[0]!.name).toBe('components')
+    expect(reads).toBe(0)
     expect(propertyOf(schema, 'components')!.schema).toBe(schema.properties[0]!.schema)
+    expect(reads).toBe(1)
     expect(propertyOf(schema, 'other')).toBeUndefined()
-    expect(formSchemaFromEditorModel({ ...model, pointer: '/other' })).toBe(schema)
   })
 
   it('turns a model into an object schema with dynamic keys', () => {
@@ -99,7 +105,7 @@ describe('language-server schemas', () => {
         property_name_patterns: [{ pattern: ':', message: 'Add a namespace.' }],
         property_name_values: ['minecraft:entity_spawned'],
         value_types: ['object'],
-        values: [],
+        value_literals: [],
         default_snippets: []
       },
       valid: true,
@@ -130,28 +136,11 @@ describe('language-server schemas', () => {
       property_name_patterns: [],
       property_name_values: [],
       value_types: ['string'],
-      values: [],
+      value_literals: [],
       default_snippets: []
     }
     const open = { ...model, allowsDynamicProperties: true, dynamicProperties }
     expect(formSchemaFromEditorModel(open).dynamic).not.toBeNull()
     expect(formSchemaFromEditorModel(model).dynamic).toBeNull()
-  })
-
-  it('keeps what items can be when only their members come from elsewhere', () => {
-    const declared = emptyFormSchema({
-      types: ['array'],
-      items: emptyFormSchema({ types: ['string', 'object'], options: [{ value: 'walk' }] })
-    })
-    const members = emptyFormSchema({
-      items: emptyFormSchema({
-        types: ['object'],
-        properties: [{ name: 'speed', required: false, schema: emptyFormSchema() }]
-      })
-    })
-    const { items } = withItemMembers(declared, members)
-    expect(items!.options).toEqual([{ value: 'walk' }])
-    expect(items!.properties[0]!.name).toBe('speed')
-    expect(withItemMembers(declared, members).items).toBe(items)
   })
 })

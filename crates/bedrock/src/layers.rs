@@ -220,10 +220,11 @@ pub struct VanillaLayer {
     version: VanillaVersion,
     prefix: String,
     pack: PackLayer,
+    translations: Arc<crate::project_index::ProjectTranslations>,
     /// The release's block library, resolved on first use.
     blocks: OnceLock<WorldBlockLibrary>,
     /// Indexed file text by canonical path, for ranges inside vanilla files.
-    sources: Arc<HashMap<String, Arc<str>>>,
+    sources: Arc<HashMap<String, salp_revision::Revision>>,
 }
 
 impl PartialEq for VanillaLayer {
@@ -236,25 +237,40 @@ impl PartialEq for VanillaLayer {
 impl Eq for VanillaLayer {}
 
 impl VanillaLayer {
-    pub fn new(version: VanillaVersion, pack: PackLayer) -> Self {
+    /// Freeze a release. Keep its lookup tables and source text, and let
+    /// the change-tracking state and unneeded parse trees drop here.
+    pub fn new(version: VanillaVersion, session: crate::ProjectIndexSession) -> Self {
+        let mut pack = session.pack_layer();
+        // Block previews read only the project's geometries.
+        Arc::make_mut(&mut pack.blocks).geometries = Vec::new();
         Self {
             prefix: vanilla_prefix(&version),
             version,
             pack,
+            translations: Arc::clone(&session.facts().translations),
             blocks: OnceLock::new(),
-            sources: Arc::default(),
+            sources: Arc::new(
+                session
+                    .sources()
+                    .filter(|(_, text)| !text.is_empty())
+                    .map(|(path, text)| (path.to_owned(), text.clone()))
+                    .collect(),
+            ),
         }
     }
 
-    /// This layer with the text of its indexed files, by canonical path.
-    pub fn with_sources(mut self, sources: impl IntoIterator<Item = (String, Arc<str>)>) -> Self {
-        self.sources = Arc::new(sources.into_iter().collect());
-        self
+    pub fn feature_catalog(&self, kind: &str) -> Vec<crate::FeatureCatalogEntry> {
+        crate::index_facts::feature_catalog_for(
+            &self.pack.roots,
+            &self.pack.store,
+            &self.translations,
+            kind,
+        )
     }
 
     /// The text of an indexed release file at its answer path
     /// (`__vanilla__/…`) or canonical path.
-    pub fn source(&self, path: &str) -> Option<Arc<str>> {
+    pub fn source(&self, path: &str) -> Option<salp_revision::Revision> {
         let canonical = path.strip_prefix(&self.prefix).unwrap_or(path);
         self.sources.get(canonical).cloned()
     }
@@ -368,7 +384,7 @@ pub(crate) enum Source {
     Vanilla,
 }
 
-/// Index answers a project layer memoizes itself (salsa-tracked queries),
+/// Index answers a project layer gives itself,
 /// used when no vanilla layer changes them.
 pub trait TrackedQueries {
     fn feature_group(&self, path: &str) -> FeatureGroup;
@@ -445,7 +461,7 @@ impl<'a> Layers<'a> {
     /// The indexed file type of an answer path.
     pub fn file_type(&self, path: &str) -> Option<String> {
         self.entry(path)
-            .map(|(_, _, entry)| entry.file_type.clone())
+            .map(|(_, _, entry)| entry.file_type.to_string())
     }
 
     /// A file's values for one cache key; path values resolve layered.
@@ -904,7 +920,8 @@ impl<'a> Layers<'a> {
     }
 
     /// The text of a block definition at an answer path, as its layer
-    /// indexed it (the project's unsaved buffer included).
+    /// indexed it: for an open file its unsaved text, or the last valid one
+    /// while typing has it broken.
     pub(crate) fn block_source(&self, path: &str) -> Option<&'a str> {
         let (source, local) = self.locate(path)?;
         self.layer(source)?
@@ -1056,10 +1073,10 @@ impl GroupSource for Layers<'_> {
         &self,
         kinds: &[String],
         key: &str,
-        matches: &[String],
+        matches: crate::pack_spider::LightningValues<'_>,
         all: bool,
     ) -> Vec<String> {
-        self.find_multiple(kinds, key, matches, all)
+        self.find_multiple(kinds, key, &matches.to_vec(), all)
     }
 
     fn files_of_type(&self, kind: &str) -> Vec<(Cow<'_, str>, &LightningFileEntry)> {
@@ -1067,7 +1084,7 @@ impl GroupSource for Layers<'_> {
             .project
             .into_iter()
             .flat_map(|project| project.store.entries_of_type(kind))
-            .map(|(path, entry)| (Cow::Borrowed(path.as_str()), entry))
+            .map(|(path, entry)| (Cow::Borrowed(path), entry))
             .collect();
         if let Some(vanilla) = self.vanilla {
             files.extend(

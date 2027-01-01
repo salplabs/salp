@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use salp_fs::{PathKey, PathSetExt, ProjectFs};
+use salp_fs::{PathKey, PathSetExt, ProjectFs, SharedSource};
 use salp_protocol::CommitPermit;
 
 use crate::cache::{BuildCache, CachedOutput};
@@ -25,7 +25,7 @@ pub(crate) fn encode_module(
     loader: &str,
     content: &salp_pipeline::ModuleContent,
     mode: salp_project_config::BuildMode,
-) -> Result<Option<Arc<[u8]>>, BuildError> {
+) -> Result<Option<SharedSource>, BuildError> {
     pipeline.registry().check_cancelled()?;
     if pipeline.registry().uses_builtin_encoder(loader) {
         Ok(Some(pipeline.encode_builtin(packs, output, content, mode)))
@@ -33,7 +33,7 @@ pub(crate) fn encode_module(
         pipeline
             .registry()
             .encode_for(loader, output.as_str(), content, mode)
-            .map(|bytes| bytes.map(Arc::from))
+            .map(|bytes| bytes.map(|bytes| SharedSource::Binary(bytes.into())))
             .map_err(BuildError::from)
     }
 }
@@ -54,14 +54,14 @@ pub struct OutputCommitPermit<'a> {
 #[derive(Debug, Clone)]
 pub struct PendingOutputCommit {
     pub stats: crate::build::types::BuildStats,
-    pub writes: Vec<(Utf8PathBuf, Arc<[u8]>)>,
+    pub writes: Vec<(Utf8PathBuf, SharedSource)>,
     /// Also write files that already hold these bytes.
     pub rewrite: bool,
     /// Writes that copy a source unchanged and may be cloned from it.
     pub clones: BTreeMap<PathKey, CloneSource>,
     /// Every output this prepare encoded, by logical path, before any
     /// destination identity: what the session's built packs become.
-    pub built: BTreeMap<PathKey, Arc<[u8]>>,
+    pub built: BTreeMap<PathKey, SharedSource>,
     /// The prepare evaluated the whole project, so `built` holds every output.
     pub complete: bool,
     /// Outputs evaluated by this prepare, including cache hits that supersede pending writes.
@@ -91,7 +91,7 @@ pub(crate) const CLONE_SETTLED_NS: u128 = 2_000_000_000;
 
 impl PendingOutputCommit {
     /// Carry unpublished mutations forward; the newest operation for each path wins.
-    pub fn inherit_unpublished(&mut self, previous: Self) {
+    pub(crate) fn inherit_unpublished(&mut self, previous: Self) {
         let replaced: BTreeSet<_> = self
             .current_outputs
             .iter()
@@ -148,7 +148,8 @@ impl<'a> OutputCommitPermit<'a> {
     }
 
     /// Permit that only re-checks cancellation / host validators for `revision`.
-    pub fn for_revision(
+    #[cfg(test)]
+    pub(crate) fn for_revision(
         session: impl Into<String>,
         revision: u64,
         validate: impl Fn() -> Result<(), BuildError> + Sync + 'a,
@@ -166,7 +167,8 @@ impl<'a> OutputCommitPermit<'a> {
         &self.identity
     }
 
-    pub fn is_consumed(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_consumed(&self) -> bool {
         self.consumed.load(Ordering::Acquire)
     }
 
@@ -182,7 +184,7 @@ impl<'a> OutputCommitPermit<'a> {
     }
 
     /// Final check immediately before the first output mutation; consumes the permit.
-    pub fn begin_commit(&self) -> Result<(), BuildError> {
+    pub(crate) fn begin_commit(&self) -> Result<(), BuildError> {
         self.authorize()?;
         if self
             .consumed
@@ -208,9 +210,20 @@ pub(crate) struct EncodeInput {
     pub(crate) also: Box<[PathKey]>,
 }
 
+/// The output of a module that nothing else in the project changes, encoded and
+/// hashed by the task that parsed it.
+pub(crate) struct EarlyOutput {
+    /// What was encoded. The output is stale if the module holds something else.
+    pub(crate) content: salp_pipeline::ModuleContent,
+    pub(crate) bytes: SharedSource,
+    pub(crate) record: CachedOutput,
+}
+
+pub(crate) type EarlyOutputs = std::collections::HashMap<salp_fs::FileId, EarlyOutput>;
+
 pub(crate) struct PreparedOutput {
     pub(crate) input: EncodeInput,
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: SharedSource,
     pub(crate) record: CachedOutput,
     pub(crate) memory_changed: bool,
     pub(crate) cache_match: bool,
@@ -220,7 +233,7 @@ pub(crate) struct PreparedOutput {
 /// Once writes begin, cancellation is deferred until commit or rollback has settled.
 pub(crate) async fn commit_outputs(
     fs: Arc<dyn ProjectFs>,
-    writes: &[(Utf8PathBuf, Arc<[u8]>)],
+    writes: &[(Utf8PathBuf, SharedSource)],
     removals: &BTreeSet<PathKey>,
     clones: &BTreeMap<PathKey, CloneSource>,
     respelled: &[PathKey],
@@ -492,17 +505,12 @@ pub(crate) async fn validate_outputs_readonly(
     let absent = listed_absent(fs.as_ref(), outputs, cache).await;
     let mut results = vec![false; outputs.len()];
     let mut times = crate::cache::OutputTimes::start();
-    // Settled outputs observed before are confirmed by one batch of metadata reads.
+    // Outputs observed before are confirmed by one batch of metadata reads.
     let candidates = outputs
         .iter()
         .enumerate()
         .filter(|(index, output)| output.cache_match && !absent[*index])
-        .map(|(index, output)| {
-            let seen = cache
-                .observed(&output.input.target_path)
-                .filter(|&seen| times.settled(seen));
-            (index, seen)
-        })
+        .map(|(index, output)| (index, cache.observed(&output.input.target_path)))
         .collect::<Vec<_>>();
     let observed_paths = candidates
         .iter()
@@ -524,12 +532,8 @@ pub(crate) async fn validate_outputs_readonly(
     for (index, seen) in candidates {
         let output = &outputs[index];
         if let Some(seen) = seen {
-            let unchanged = metadata.next().flatten().is_some_and(|metadata| {
-                !metadata.is_dir
-                    && metadata.len == output.record.length
-                    && metadata.modified_ns == Some(u128::from(seen))
-            });
-            if unchanged {
+            let found = metadata.next().flatten();
+            if found.is_some_and(|found| times.unchanged(&found, output.record.length, seen)) {
                 results[index] = true;
                 continue;
             }
@@ -938,7 +942,7 @@ mod listing_validation_tests {
                 target_path: path.into(),
                 also: Box::default(),
             },
-            bytes: Arc::from(bytes),
+            bytes: SharedSource::Binary(bytes.into()),
             cache_match: true,
             record,
             memory_changed: true,

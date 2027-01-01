@@ -1,6 +1,8 @@
 //! The path graph of a definition's schemas, which `cargo bedrock-data`
 //! compiles into pointer automata: schema locations are states, and each
 //! automaton decides which keywords are edges and which locations accept.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use super::*;
 use crate::schema_ir::Object;
@@ -19,6 +21,7 @@ pub(super) struct SchemaGraph<'a> {
 }
 
 impl<'a> SchemaGraph<'a> {
+    #[inline]
     pub(super) fn new(catalog: &'a BedrockCatalog) -> Self {
         Self {
             catalog,
@@ -29,6 +32,7 @@ impl<'a> SchemaGraph<'a> {
         }
     }
 
+    #[inline]
     fn document(&mut self, key: &str) -> Result<(Arc<str>, Schema<'a>), BedrockSchemaError> {
         if let Some((key, schema)) = self.documents.get(key) {
             return Ok((Arc::clone(key), *schema));
@@ -41,6 +45,7 @@ impl<'a> SchemaGraph<'a> {
     }
 
     /// The location `fragment` of document `key`.
+    #[inline]
     pub(super) fn target(
         &mut self,
         key: &str,
@@ -62,6 +67,7 @@ impl<'a> SchemaGraph<'a> {
     }
 
     /// The state of a location, queued for expansion when new.
+    #[inline]
     pub(super) fn state(&mut self, value: Schema<'a>, key: &Arc<str>) -> u32 {
         let location = (value.id(), Arc::clone(key));
         if let Some(&state) = self.states.get(&location) {
@@ -76,6 +82,7 @@ impl<'a> SchemaGraph<'a> {
 
 /// The subschemas of `object` that describe the same value it does, whichever
 /// condition or branch they depend on.
+#[inline]
 pub(super) fn applicators<'a>(object: Object<'a>) -> impl Iterator<Item = Schema<'a>> {
     let branches = ["allOf", "anyOf", "oneOf"]
         .into_iter()

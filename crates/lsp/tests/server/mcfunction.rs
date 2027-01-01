@@ -603,7 +603,7 @@ fn embedded_tellraw_array_completion_uses_child_schema_and_preserves_bracket() {
 fn mcfunction_setblock_completion_uses_project_block_schema_values() {
     let root = "file:///salp/block-completion";
     let uri = join_workspace_uri(root, "BP/functions/main.mcfunction");
-    let source = "setblock ~ ~ ~ ";
+    let source = "setblock ~ ~ ~ stone";
     let snapshot = WorkspaceSnapshot {
         root_uri: root.into(),
         config_source: r#"{
@@ -639,14 +639,19 @@ fn mcfunction_setblock_completion_uses_project_block_schema_values() {
             }
         }),
     ));
-    let completion = server.handle(request(
-        83,
-        "textDocument/completion",
-        json!({ "textDocument": { "uri": uri }, "position": { "line": 0, "character": source.len() } }),
-    ));
-    let items = completion[0]["result"].as_array().unwrap();
-    assert!(items.iter().any(|item| item["label"] == "minecraft:stone"));
-    assert!(items.iter().any(|item| item["label"] == "demo:ore"));
+    // Cut to a page: the project's names go before vanilla's.
+    let untyped = source.find("stone").unwrap();
+    for (character, name) in [(untyped, "demo:ore"), (source.len(), "minecraft:stone")] {
+        let completion = server.handle(request(
+            83,
+            "textDocument/completion",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": 0, "character": character } }),
+        ));
+        let list = &completion[0]["result"];
+        let items = list["items"].as_array().or(list.as_array()).unwrap();
+        assert!(items.iter().any(|item| item["label"] == name), "{name}");
+        assert_eq!(list["isIncomplete"] == true, character == untyped);
+    }
 }
 
 #[test]

@@ -28,13 +28,14 @@ import {
   ViewportSlot,
   ViewportToolRail,
   classes
-} from '@salpland/ui'
-import { readableName } from '@salpland/json-source'
+} from '@salplabs/ui'
+import { readableName } from '@salplabs/json-source'
 import { STUDIO_TOOLS } from '../../../app/features/voxel-studio/ui/studioToolList'
 import { boxSize, type StudioToolId } from '../../../app/features/voxel-studio/engine/studioTypes'
 import type { StructureResource } from '../../../app/features/structure/structureResource'
 import { CONNECTOR_COLORS } from '../../../app/features/structure/jigsaw/jigsawScene'
 import { cssColor, type JigsawSelection } from '../../../app/features/structure/jigsaw/jigsawModel'
+import { StudioOpening } from '../studio/StudioOpening'
 import { useSpatialRuntime, type SpatialRuntime } from './useSpatialRuntime'
 import type { SpatialPaneModel } from './contracts'
 import { BlockBrowser } from './BlockBrowser'
@@ -47,7 +48,8 @@ import { StudioNavigation } from './StudioNavigation'
 import { StudioStatus } from './StudioStatus'
 import { JigsawControls } from './jigsaw/JigsawControls'
 import type { JigsawRuntime } from './jigsaw/createJigsawRuntime'
-import { VanillaPacksNotice } from '../../vanillaPacks/VanillaPacksNotice'
+import { lacksVanillaPacks, vanillaPacks } from '../../../app/shared/vanillaPacks'
+import { MissingAssetsNotice } from '../../vanillaPacks/MissingAssetsNotice'
 import {
   JigsawInspectorActions,
   JigsawInspectorPanel,
@@ -72,98 +74,101 @@ export function SpatialEditor(props: { model: SpatialPaneModel }) {
 function SpatialEditorContent(props: { model: SpatialPaneModel }) {
   const model = createMemo(() => props.model)
   const runtime = useSpatialRuntime(untrack(model))
-  const blocks = createMemo(() => Object.keys(runtime.catalog().library?.blocks ?? {}).sort())
+  const blocks = createMemo(() => Object.keys(runtime.library()?.blocks ?? {}).sort())
   return (
-    <div
-      class="flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
-      aria-label={
-        runtime.kind === 'world'
-          ? 'World studio'
-          : runtime.isJigsaw
-            ? 'Jigsaw studio'
-            : 'Structure studio'
-      }
-    >
-      <EditorPanelHost
-        layout={runtime.panelSnapshot()}
-        commands={runtime.panels}
-        ariaLabel="Studio panels"
-        renderHeaderTitle={panel => (
-          <Show
-            when={runtime.jigsaw}
-            fallback={
-              <Switch>
-                <Match when={panel.id === 'blocks'}>
-                  <PanelIdentity
-                    icon="boxes"
-                    title="Blocks"
-                    subtitle={
-                      runtime.studio.activeBlock()
-                        ? readableName(runtime.studio.activeBlock()!.name)
-                        : 'Pick one to build with'
-                    }
-                  />
-                </Match>
-                <Match when={panel.id === 'inspector'}>
-                  <InspectorTitle runtime={runtime} />
-                </Match>
-              </Switch>
-            }
-          >
-            {jigsaw => (
-              <Switch>
-                <Match when={panel.id === 'parts'}>
-                  <JigsawPartsTitle runtime={runtime} jigsaw={jigsaw()} />
-                </Match>
-                <Match when={panel.id === 'inspector'}>
-                  <JigsawInspectorTitle runtime={runtime} jigsaw={jigsaw()} />
-                </Match>
-              </Switch>
-            )}
-          </Show>
-        )}
-        renderHeaderActions={panel =>
-          panel.id === 'inspector' ? (
-            <Show when={runtime.jigsaw} fallback={<SelectionActions runtime={runtime} />}>
-              {jigsaw => <JigsawInspectorActions runtime={runtime} jigsaw={jigsaw()} />}
-            </Show>
-          ) : undefined
+    <StudioOpening label="Loading studio" ready={runtime.isReady()}>
+      <div
+        class="flex size-full min-h-0 min-w-0 flex-col overflow-hidden"
+        aria-label={
+          runtime.kind === 'world'
+            ? 'World studio'
+            : runtime.isJigsaw
+              ? 'Jigsaw studio'
+              : 'Structure studio'
         }
-        renderPanel={panel => (
-          <Switch fallback={<Empty title="Panel unavailable" />}>
-            <Match when={panel.id === 'preview'}>
-              <StudioViewport runtime={runtime} />
-            </Match>
-            <Match when={panel.id === 'blocks'}>
-              <StudioBlocks runtime={runtime} />
-            </Match>
-            <Match when={panel.id === 'parts' && runtime.jigsaw}>
-              {jigsaw => <JigsawParts runtime={runtime} jigsaw={jigsaw()} />}
-            </Match>
-            <Match when={panel.id === 'inspector' && runtime.jigsaw}>
+      >
+        <EditorPanelHost
+          layout={runtime.panelSnapshot()}
+          commands={runtime.panels}
+          ariaLabel="Studio panels"
+          renderHeaderTitle={panel => (
+            <Show
+              when={runtime.jigsaw}
+              fallback={
+                <Switch>
+                  <Match when={panel.id === 'blocks'}>
+                    <PanelIdentity
+                      icon="boxes"
+                      title="Blocks"
+                      subtitle={
+                        runtime.studio.activeBlock()
+                          ? readableName(runtime.studio.activeBlock()!.name)
+                          : 'Pick one to build with'
+                      }
+                    />
+                  </Match>
+                  <Match when={panel.id === 'inspector'}>
+                    <InspectorTitle runtime={runtime} />
+                  </Match>
+                </Switch>
+              }
+            >
               {jigsaw => (
-                <JigsawInspectorPanel runtime={runtime} jigsaw={jigsaw()} blocks={blocks} />
+                <Switch>
+                  <Match when={panel.id === 'parts'}>
+                    <JigsawPartsTitle runtime={runtime} jigsaw={jigsaw()} />
+                  </Match>
+                  <Match when={panel.id === 'inspector'}>
+                    <JigsawInspectorTitle runtime={runtime} jigsaw={jigsaw()} />
+                  </Match>
+                </Switch>
               )}
-            </Match>
-            <Match when={panel.id === 'inspector'}>
-              <StudioInspector runtime={runtime} />
-            </Match>
-          </Switch>
-        )}
-      />
-    </div>
+            </Show>
+          )}
+          renderHeaderActions={panel =>
+            panel.id === 'inspector' ? (
+              <Show when={runtime.jigsaw} fallback={<SelectionActions runtime={runtime} />}>
+                {jigsaw => <JigsawInspectorActions runtime={runtime} jigsaw={jigsaw()} />}
+              </Show>
+            ) : undefined
+          }
+          renderPanel={panel => (
+            <Switch fallback={<Empty title="Panel unavailable" />}>
+              <Match when={panel.id === 'preview'}>
+                <StudioViewport runtime={runtime} />
+              </Match>
+              <Match when={panel.id === 'blocks'}>
+                <StudioBlocks runtime={runtime} />
+              </Match>
+              <Match when={panel.id === 'parts' && runtime.jigsaw}>
+                {jigsaw => <JigsawParts runtime={runtime} jigsaw={jigsaw()} />}
+              </Match>
+              <Match when={panel.id === 'inspector' && runtime.jigsaw}>
+                {jigsaw => (
+                  <JigsawInspectorPanel runtime={runtime} jigsaw={jigsaw()} blocks={blocks} />
+                )}
+              </Match>
+              <Match when={panel.id === 'inspector'}>
+                <StudioInspector runtime={runtime} />
+              </Match>
+            </Switch>
+          )}
+        />
+      </div>
+    </StudioOpening>
   )
 }
 function StudioBlocks(props: { runtime: SpatialRuntime }) {
   const r = props.runtime,
     s = r.studio
+  const used = createMemo(() => {
+    void r.source.revision()
+    return r.source.usedBlocks()
+  })
   return (
     <BlockBrowser
-      library={r.catalog().library}
-      used={(() => {
-        void r.source.revision()
-        return r.source.usedBlocks()
-      })()}
+      library={r.library()}
+      used={used()}
       recent={s.persisted.recent}
       active={s.activeBlock()}
       icons={s.icons}
@@ -256,12 +261,11 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
   onSettled(() => r.attach(viewport, canvas))
   const conflict = () =>
     r.kind === 'structure' ? (r.resource() as StructureResource | undefined)?.conflict.value : null
-  // No usable vanilla release (nor one installing or failed): most blocks
-  // draw untextured. Quiet while the first check runs.
-  const vanillaNotice = () => {
-    const { status, install } = r.vanilla.state()
-    return install.kind !== 'idle' || status.kind === 'missing' || status.kind === 'error'
-  }
+  // A vanilla block that an installed release does not list is one the game draws itself.
+  const missing = () =>
+    lacksVanillaPacks(vanillaPacks.state())
+      ? s.missing()
+      : s.missing().filter(({ kind, name }) => kind !== 'block' || !name.startsWith('minecraft:'))
   return (
     <div
       ref={element => {
@@ -320,33 +324,25 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         </ViewportToolRail>
       </Show>
       <ViewportSlot position="bottom-center" class="bottom-9!">
-        <Show when={r.catalog().error || vanillaNotice() || r.source.damage?.()}>
-          <div class="flex max-w-md flex-col gap-2">
-            <Show when={r.source.damage?.()}>
-              {damage => (
-                <ViewportNotice role="status" icon="triangle-alert" tone="warning">
-                  {`This world is damaged and read only. Parts of it may be missing: ${damage()}.`}
-                </ViewportNotice>
-              )}
-            </Show>
-            <Show when={vanillaNotice()}>
-              <VanillaPacksNotice
-                variant="viewport"
-                state={r.vanilla.state()}
-                canDownload={r.vanilla.canDownload()}
-                purpose="to show vanilla blocks and their textures"
-                onRequest={r.vanilla.request}
-                onRefresh={r.vanilla.refresh}
-              />
-            </Show>
-            <Show when={r.catalog().error}>
-              <ViewportNotice
-                icon="image-off"
-                tone="warning"
-              >{`Some block textures are unavailable: ${r.catalog().error}`}</ViewportNotice>
-            </Show>
-          </div>
-        </Show>
+        <div class="flex max-w-md flex-col gap-2">
+          <Show when={r.source.damage?.()}>
+            {damage => (
+              <ViewportNotice role="status" icon="triangle-alert" tone="warning">
+                {`This world is damaged and read only. Parts of it may be missing: ${damage()}.`}
+              </ViewportNotice>
+            )}
+          </Show>
+          <Show
+            when={r.catalog().error}
+            fallback={<MissingAssetsNotice missing={missing()} needsVanilla />}
+          >
+            {error => (
+              <ViewportNotice icon="image-off" tone="warning">
+                {`The blocks could not be read: ${error()}`}
+              </ViewportNotice>
+            )}
+          </Show>
+        </div>
         <Show when={s.hint[0]()}>
           <ViewportNotice icon="info" class="max-w-[min(42rem,100%)] rounded-full">
             {s.hint[0]()}
@@ -369,19 +365,6 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         </Show>
       </ViewportSlot>
       <StudioStatus runtime={r} />
-      <Show when={s.notice[0]()}>
-        {notice => (
-          <div class="pointer-events-none absolute left-1/2 top-14 z-30 max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2">
-            <ViewportNotice
-              role="status"
-              icon={notice().tone === 'error' ? 'circle-alert' : 'check'}
-              tone={notice().tone === 'error' ? 'danger' : 'primary'}
-            >
-              {notice().message}
-            </ViewportNotice>
-          </div>
-        )}
-      </Show>
       {/* A jigsaw that assembled nothing says so itself and has no scene to wait for. */}
       <Show when={r.source.error() || (r.source.loading() && !r.jigsaw?.editor.assembly()?.error)}>
         <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">

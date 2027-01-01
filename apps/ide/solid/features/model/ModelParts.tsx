@@ -1,6 +1,5 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import {
-  Alert,
   Badge,
   Icon,
   Menu,
@@ -11,7 +10,7 @@ import {
   type MenuItem,
   type OutlineNavAction,
   type OutlineNavGroup
-} from '@salpland/ui'
+} from '@salplabs/ui'
 import type { StudioFocus } from '../../../app/features/model/modelPanels'
 import type { EffectKind } from '../../../app/features/model/shortNameRename'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
@@ -27,7 +26,7 @@ import type { EffectTrack } from '../../../app/features/shared/effectFirings'
 import type { NewPartKind } from '../../../app/features/model/modelSetup'
 import { blockVisualLabel } from './ModelBlockLook'
 import { sameDocumentPath } from '../../../app/workbench/editor/documentIdentity'
-import { blockVisuals, moveBlockPermutation, type BlockVisual } from '@salpland/editor-model'
+import { blockVisuals, moveBlockPermutation, type BlockVisual } from '@salplabs/editor-model'
 import {
   moveDescriptionItem,
   setDescriptionValue
@@ -54,9 +53,8 @@ export type PartsSelection = {
   setEffect: (item: EffectItem | null) => void
   controller: () => string | null
   setController: (id: string | null) => void
-  /** A message for the artist, such as why a rename or template did not fit. */
-  notice: () => string | null
-  setNotice: (message: string | null) => void
+  /** Tells the artist something, such as why a rename or template did not fit. Null is no news. */
+  tell: (message: string | null) => void
 }
 
 const fileName = (path: string) => path.split('/').pop() ?? path
@@ -318,17 +316,17 @@ export function ModelParts(props: {
     const from = placedVisuals()[moved.from]?.permutation
     const to = placedVisuals()[moved.to]?.permutation
     if (from === null || from === undefined || to === null || to === undefined) {
-      props.selection.setNotice("The block's own look stays first.")
+      props.selection.tell("The block's own look stays first.")
       return false
     }
     void exposed()
       .editBlock(text => moveBlockPermutation(text, from, to))
-      .then(props.selection.setNotice)
+      .then(props.selection.tell)
   }
   const reorderControllers = (moved: { from: number; to: number }) =>
     void exposed()
       .editEntity(text => moveDescriptionItem(text, ['render_controllers'], moved.from, moved.to))
-      .then(props.selection.setNotice)
+      .then(props.selection.tell)
 
   const groups = createMemo<OutlineNavGroup[]>(() => {
     const clipItem = (id: string, label: string) => {
@@ -455,7 +453,7 @@ export function ModelParts(props: {
               const file =
                 typeof reference === 'string' ? props.heading.textureFile(reference) : null
               if (file) props.openFile(file, 'image')
-              else props.selection.setNotice(`No texture file found for ${value}.`)
+              else props.selection.tell(`No texture file found for ${value}.`)
             }
           }
         ]
@@ -474,7 +472,7 @@ export function ModelParts(props: {
             onSelect: () =>
               void exposed()
                 .editEntity(text => setDescriptionValue(text, ['materials', value], undefined))
-                .then(props.selection.setNotice)
+                .then(props.selection.tell)
           }
         ]
       ]
@@ -498,8 +496,7 @@ export function ModelParts(props: {
               void exposed()
                 .duplicateRenderController(value)
                 .then(result => {
-                  if ('error' in result) return props.selection.setNotice(result.error)
-                  props.selection.setNotice(null)
+                  if ('error' in result) return props.selection.tell(result.error)
                   props.selection.setLook({ kind: 'renderController', id: result.id })
                   setFocus('look')
                 })
@@ -521,7 +518,7 @@ export function ModelParts(props: {
                 : ['render_controllers', entry.index]
               void exposed()
                 .editEntity(text => setDescriptionValue(text, path, undefined))
-                .then(props.selection.setNotice)
+                .then(props.selection.tell)
             }
           }
         ]
@@ -566,7 +563,7 @@ export function ModelParts(props: {
               if (copy && description())
                 void exposed()
                   .nameClip(copy, `${short === value ? clips().shortClipLabel(value) : short}_copy`)
-                  .then(props.selection.setNotice)
+                  .then(props.selection.tell)
             })
           }
         ],
@@ -588,7 +585,7 @@ export function ModelParts(props: {
             // The entity forgets the clip too, so no short name points at nothing.
             onSelect: onClip(() => {
               clips().deleteAnimationClip()
-              if (description()) void exposed().unnameClip(value).then(props.selection.setNotice)
+              if (description()) void exposed().unnameClip(value).then(props.selection.tell)
             })
           }
         ]
@@ -615,7 +612,7 @@ export function ModelParts(props: {
                       label: 'Play sound',
                       iconName: 'play',
                       onSelect: () =>
-                        void playSound(props.preview, identifier, props.selection.setNotice)
+                        void playSound(props.preview, identifier, props.selection.tell)
                     }
               ]
             : []),
@@ -632,7 +629,7 @@ export function ModelParts(props: {
             onSelect: () =>
               void exposed()
                 .editEntity(text => setDescriptionValue(text, [track, name], undefined))
-                .then(props.selection.setNotice)
+                .then(props.selection.tell)
           }
         ]
       ]
@@ -655,19 +652,6 @@ export function ModelParts(props: {
 
   return (
     <aside aria-label="Parts" class="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Show when={props.selection.notice()}>
-        {message => (
-          <div class="shrink-0 border-b border-[var(--salp-divider-color)] p-2">
-            <Alert
-              tone="warning"
-              variant="soft"
-              description={message()}
-              closeLabel="Dismiss"
-              onClose={() => props.selection.setNotice(null)}
-            />
-          </div>
-        )}
-      </Show>
       <div class="min-h-0 flex-1 overflow-y-auto">
         <Show when={setupCard()}>
           {card => (
@@ -682,7 +666,6 @@ export function ModelParts(props: {
                       setEntityDismissed(true)
                       props.setup?.setCard(null)
                     }}
-                    onNotice={props.selection.setNotice}
                     onOpenOwner={path => props.openFile(path, 'model-edit')}
                   />
                 }
@@ -871,7 +854,7 @@ export function createPartActions(props: {
   const setFocus = (next: StudioFocus) => props.api.studioFocus[1](next)
   const clips = () => props.api.animationClips
   const description = () => entityDescription(props.preview)
-  const notify = (message: string | null) => props.selection.setNotice(message)
+  const notify = (message: string | null) => props.selection.tell(message)
   /** Whether the entity's own files can gain parts. */
   const canEdit = () => !!description() && exposed().canWriteProject()
   const template = async (id: 'locomotion' | 'variant-skins') =>

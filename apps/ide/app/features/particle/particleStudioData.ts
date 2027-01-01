@@ -1,14 +1,14 @@
-import sprites from '../../../../../crates/bedrock/bedrock_data/studio/particle/sprites.json'
-import templates from '../../../../../crates/bedrock/bedrock_data/studio/particle/templates.json'
+import sprites from '@salplabs/data/bedrock/studio/particle/sprites.json'
+import templates from '@salplabs/data/bedrock/studio/particle/templates.json'
 import type {
   ParticlePreviewSettings,
   ParticleSpriteLayout,
   ParticleTemplateRecipe
-} from '@salpland/editor-particle'
+} from '@salplabs/editor-particle'
 
-// Vite resolves the maintained PNGs directly from the data source directory.
+// A glob takes no package name, so this follows the link of `@salplabs/data` itself.
 const textureImports = import.meta.glob<string>(
-  '../../../../../crates/bedrock/bedrock_data/studio/particle/textures/*.png',
+  '../../../../../packages/data/source/bedrock/studio/particle/textures/*.png',
   { eager: true, query: '?url', import: 'default' }
 )
 const textureUrls = Object.fromEntries(

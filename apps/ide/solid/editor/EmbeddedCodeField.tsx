@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
-import { IconButton, Spinner, classes } from '@salpland/ui'
+import { IconButton, onViewHidden, Spinner, classes } from '@salplabs/ui'
 import type {
   CodeEditorHost,
   CodeEditorInput,
@@ -76,6 +76,8 @@ export function EmbeddedCodeField(props: EmbeddedCodeFieldProps) {
       if (editingIdentity !== null && editingIdentity !== identity) finish(false)
     }
   )
+  // Leaves the field like a press elsewhere, and what its editor still asks for goes with it.
+  onViewHidden(() => finish(true))
   const start = (expand = false) => {
     if (props.readOnly) return
     if (expand) setExpanded(true)

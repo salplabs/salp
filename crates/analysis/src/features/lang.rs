@@ -85,10 +85,9 @@ impl LanguageFeatures for Lang {
             .filter_map(|entry| Some((query.score(entry.key())?, entry)))
             .collect::<Vec<_>>();
         found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        let incomplete =
-            request.pages_results() && found.len() > crate::completion::MAX_JSON_COMPLETION_ITEMS;
+        let incomplete = request.pages_results() && found.len() > salp_bedrock_catalog::MENU_PAGE;
         if incomplete {
-            found.truncate(crate::completion::MAX_JSON_COMPLETION_ITEMS);
+            found.truncate(salp_bedrock_catalog::MENU_PAGE);
         }
         let mut items = Vec::with_capacity(found.len());
         for (_, entry) in found {

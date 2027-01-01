@@ -1,4 +1,4 @@
-import type { FlowAlignment } from '@salpland/editor-flow'
+import type { FlowAlignment } from '@salplabs/editor-flow'
 import type { FlowEditorCapabilities } from './flowContracts'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 import { FLOW_KEYBINDS } from './flowCommandCatalog'
@@ -15,6 +15,7 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
     target?.navigate(direction)
   const align = (alignment: FlowAlignment) => () => target?.align(alignment)
   const cannotEdit = () => target?.canEdit() === false
+  const cannotAddInside = () => target?.canAddInside() === false
   const cannotAlign = () => target?.canAlign() === false
   const cannotDelete = () => target?.canDelete() === false
   const hasNothing = () => target?.hasSelection() === false
@@ -39,6 +40,16 @@ export function createFlowActionGroups(target?: FlowEditorCapabilities): EditorA
         defaultKeybind: FLOW_KEYBINDS.quickAdd,
         requiresEditorFocus: true,
         disabled: cannotEdit,
+        ...canvasOwned
+      },
+      {
+        id: 'flow.addInside',
+        title: 'Add to the selected card…',
+        icon: 'i-lucide-list-plus',
+        run: run('addInside'),
+        defaultKeybind: FLOW_KEYBINDS.addInside,
+        requiresEditorFocus: true,
+        disabled: cannotAddInside,
         ...canvasOwned
       },
       {

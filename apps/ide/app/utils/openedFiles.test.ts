@@ -48,6 +48,16 @@ describe('opened file ownership', () => {
     expect(await files.owner.fs.readText(path)).toBe('changed on disk')
   })
 
+  it('keeps a byte order mark, and refuses to read bytes that are not UTF-8 as text', async () => {
+    const files = createOpenedFileStore()
+    const opened = file('first', 'en_US.lang', '\uFEFFa=b')
+    const path = files.add(opened)
+    await files.writeText(path, await files.readText(path))
+    expect(opened.write).toHaveBeenCalledWith(new TextEncoder().encode('\uFEFFa=b'))
+    vi.mocked(opened.read).mockResolvedValueOnce(new Uint8Array([0x43, 0x61, 0x66, 0xe9]))
+    await expect(files.readText(path)).rejects.toThrow('`en_US.lang` is not valid UTF-8')
+  })
+
   it('propagates host read and save failures to the caller', async () => {
     const files = createOpenedFileStore()
     const opened = file('first')

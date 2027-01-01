@@ -13,10 +13,12 @@ async function fixture(t, hasWorkspace = true, benchmarks = ['warm_full_plain-25
   await run('git', ['config', 'user.name', 'Salp fixture'], { cwd: root })
   await run('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root })
   writeFileSync(join(root, 'README'), 'fixture')
-  if (hasWorkspace) writeFileSync(join(root, 'Cargo.toml'), '[workspace]\n')
+  const version = value =>
+    writeFileSync(join(root, 'Cargo.toml'), '[workspace.package]\nversion = "' + value + '"\n')
+  if (hasWorkspace) version('0.1.0')
   await run('git', ['add', '.'], { cwd: root })
   await run('git', ['commit', '-qm', 'fixture'], { cwd: root })
-  if (!hasWorkspace) writeFileSync(join(root, 'Cargo.toml'), '[workspace]\n')
+  version('0.2.0')
   const commands = [],
     packaged = []
   async function execute(command, args, options) {
@@ -30,6 +32,14 @@ async function fixture(t, hasWorkspace = true, benchmarks = ['warm_full_plain-25
       packaged.push(options.cwd)
       return { status: 0, stdout: '', stderr: '' }
     }
+    assert.equal(
+      options.env.SALP_BEDROCK_DATA,
+      join(
+        options.cwd,
+        'target/bedrock-data',
+        options.cwd === root ? 'salp-bedrock-0.2.0.bin' : 'salp-bedrock-0.1.0.bin'
+      )
+    )
     commands.push({ args, cwd: options.cwd, target: options.env.CARGO_TARGET_DIR })
     assert.deepEqual(args.slice(-2), ['--sample-size', '10'])
     for (const benchmark of benchmarks) {
@@ -149,4 +159,15 @@ test('comparison execution errors fail without changing performance stability st
   await assert.rejects(compareBranches({ ...options, execute }), /comparison exited 2/)
   assert.equal(stabilityCalled, false)
   assert.equal(existsSync(options.state), false)
+})
+
+test('a failed data package stops the comparison before any benchmark', async t => {
+  const options = await fixture(t)
+  const execute = async (command, args, settings) => {
+    if (args[0] === 'bedrock-data') return { status: 1, stdout: '', stderr: 'broken data' }
+    return options.execute(command, args, settings)
+  }
+  await assert.rejects(compareBranches({ ...options, execute }), /base.*bedrock-data/)
+  assert.equal(options.commands.length, 0)
+  assert.match(readFileSync(join(options.output, 'base.log'), 'utf8'), /broken data/)
 })

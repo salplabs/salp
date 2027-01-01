@@ -1,12 +1,12 @@
-import type { MolangEnvironment, MolangValue } from '@salpland/molang'
-import type { AssetChange, AssetSource } from '@salpland/asset-source'
+import type { MolangEnvironment, MolangValue } from '@salplabs/molang'
+import type { AssetChange, AssetSource } from '@salplabs/asset-source'
 import type {
   WorldTransform,
   Quaternion,
   Vector2,
   Vector3,
   Vector4
-} from '@salpland/pyrosome/spatial'
+} from '@salplabs/pyrosome/spatial'
 
 // Raw coordinates use Bedrock model/world space: +X east, +Y up, +Z south.
 // Billboard streams use the same 16-model-units-per-block scale as models.

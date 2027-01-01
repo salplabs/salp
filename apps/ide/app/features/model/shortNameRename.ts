@@ -4,13 +4,14 @@
  * keeping comments. Short names belong to their entity, so a controller
  * another entity also uses is not edited; the caller refuses the rename then.
  */
-import { renderResourcePointers } from '@salpland/editor-model'
+import { renderResourcePointers } from '@salplabs/editor-model'
 import {
+  Jsonc,
   childPointer,
   jsoncNodeValue,
   renameJsoncProperty,
   replaceJsoncValue
-} from '@salpland/json-source'
+} from '@salplabs/json-source'
 
 export type ShortNameKind = 'animation' | 'texture' | 'geometry' | 'material' | 'particle' | 'sound'
 
@@ -60,10 +61,11 @@ function ownerRoot(root: Json): string | null {
 
 /** Definitions the owner can use for this rename, even in a file with other owners' controllers. */
 export function shortNameUsers(entity: FileText, kind: ShortNameKind): Set<string> {
-  const root = jsoncNodeValue(entity.text, '')
+  const file = new Jsonc(entity.text)
+  const root = jsoncNodeValue(file, '')
   const owner = isObject(root) && ownerRoot(root)
   const description =
-    owner && jsoncNodeValue(entity.text, childPointer(childPointer('', owner), 'description'))
+    owner && jsoncNodeValue(file, childPointer(childPointer('', owner), 'description'))
   if (!isObject(description)) return new Set()
   if (kind === 'animation' || isEffectKind(kind)) {
     const animations = isObject(description.animations) ? description.animations : {}
@@ -100,20 +102,20 @@ export function renameInMolang(
 
 /** Rename keys equal to `from` in an `[name, {name: condition}]` list. */
 function renameInWeightedList(
-  text: string,
+  file: Jsonc,
   pointer: string,
   from: string,
   to: string,
   verified: (name: string) => boolean
-): string | null {
-  const list = jsoncNodeValue(text, pointer)
-  if (!Array.isArray(list)) return text
+): Jsonc | null {
+  const list = jsoncNodeValue(file, pointer)
+  if (!Array.isArray(list)) return file
   // A full controller id can bypass the aliases whose ownership was checked.
   for (const entry of list) {
     if (typeof entry === 'string' && !verified(entry)) return null
     if (isObject(entry) && !Object.keys(entry).every(verified)) return null
   }
-  let current: string | null = text
+  let current: Jsonc | null = file
   list.forEach((entry, index) => {
     if (!current) return
     const at = childPointer(pointer, index)
@@ -138,14 +140,14 @@ function effectPointers(at: string, value: unknown, from: string): string[] {
  * in the states of its animation controllers, only those whose id is in `only`.
  */
 function renameFiredEffects(
-  file: FileText,
+  file: Jsonc,
   track: string,
   from: string,
   to: string,
   only: ReadonlySet<string>
-): string | null {
+): Jsonc | null {
   const pointers: string[] = []
-  const clips = jsoncNodeValue(file.text, '/animations')
+  const clips = jsoncNodeValue(file, '/animations')
   for (const [id, clip] of Object.entries(isObject(clips) ? clips : {})) {
     if (!only.has(id) || !isObject(clip) || !isObject(clip[track])) continue
     for (const [time, keyframe] of Object.entries(clip[track] as Record<string, unknown>))
@@ -157,7 +159,7 @@ function renameFiredEffects(
         )
       )
   }
-  const controllers = jsoncNodeValue(file.text, '/animation_controllers')
+  const controllers = jsoncNodeValue(file, '/animation_controllers')
   for (const [id, controller] of Object.entries(isObject(controllers) ? controllers : {})) {
     if (!only.has(id) || !isObject(controller) || !isObject(controller.states)) continue
     for (const [state, data] of Object.entries(controller.states as Record<string, unknown>))
@@ -170,9 +172,9 @@ function renameFiredEffects(
           )
         )
   }
-  let text: string | null = file.text
-  for (const pointer of pointers) if (text) text = replaceJsoncValue(text, pointer, to)
-  return text
+  let next: Jsonc | null = file
+  for (const pointer of pointers) next = next && replaceJsoncValue(next, pointer, to)
+  return next
 }
 
 /** Whether a clip or controller definition fires the effect `name` on `track`. */
@@ -207,39 +209,44 @@ export function renameShortName(
   effectUsers: ReadonlySet<string> = new Set()
 ): FileChange[] | null {
   if (!isShortName(kind, to) || from === to) return null
-  const root = jsoncNodeValue(entity.text, '')
+  const source = new Jsonc(entity.text)
+  const root = jsoncNodeValue(source, '')
   if (!isObject(root)) return null
   const owner = ownerRoot(root)
   if (!owner) return null
   const description = childPointer(childPointer('', owner), 'description')
   const names = childPointer(description, DESCRIPTION[kind])
-  const declared = jsoncNodeValue(entity.text, names)
+  const declared = jsoncNodeValue(source, names)
   if (!isObject(declared) || !(from in declared) || to in declared) return null
-  let text = renameJsoncProperty(entity.text, childPointer(names, from), to)
-  if (!text) return null
+  const legacy = jsoncNodeValue(source, childPointer(description, 'animation_controllers'))
+  let owned = renameJsoncProperty(source, childPointer(names, from), to)
+  if (!owned) return null
   const changes: FileChange[] = []
+  const change = (file: FileText, after: Jsonc) => {
+    if (after.source !== file.text)
+      changes.push({ path: file.path, before: file.text, after: after.source })
+  }
   const users = isEffectKind(kind) ? effectUsers : shortNameUsers(entity, kind)
   if (kind === 'animation') {
     const verified = (name: string) =>
       !name.startsWith('controller.') || Object.hasOwn(declared, name) || users.has(name)
-    const legacy = jsoncNodeValue(entity.text, childPointer(description, 'animation_controllers'))
     if (Array.isArray(legacy)) {
       for (const entry of legacy) {
         const ids = isObject(entry) ? Object.values(entry) : [entry]
         if (ids.some(id => typeof id === 'string' && !verified(id))) return null
       }
     }
-    text = renameInWeightedList(
-      text,
+    owned = renameInWeightedList(
+      owned,
       childPointer(childPointer(description, 'scripts'), 'animate'),
       from,
       to,
       verified
     )
-    if (!text) return null
+    if (!owned) return null
     for (const file of controllers) {
-      const value = jsoncNodeValue(file.text, '/animation_controllers')
-      let next: string | null = file.text
+      let next: Jsonc | null = new Jsonc(file.text)
+      const value = jsoncNodeValue(next, '/animation_controllers')
       for (const [id, controller] of Object.entries(isObject(value) ? value : {})) {
         if (!users.has(id)) continue
         const states = isObject(controller) && isObject(controller.states) ? controller.states : {}
@@ -255,27 +262,27 @@ export function renameShortName(
         }
       }
       if (!next) return null
-      if (next !== file.text) changes.push({ path: file.path, before: file.text, after: next })
+      change(file, next)
     }
   } else if (isEffectKind(kind)) {
     const track = kind === 'particle' ? 'particle_effects' : 'sound_effects'
     for (const file of controllers) {
-      const next = renameFiredEffects(file, track, from, to, users)
+      const next = renameFiredEffects(new Jsonc(file.text), track, from, to, users)
       if (!next) return null
-      if (next !== file.text) changes.push({ path: file.path, before: file.text, after: next })
+      change(file, next)
     }
   } else {
     const namespace = NAMESPACE[kind]
     for (const file of controllers) {
-      const renders = jsoncNodeValue(file.text, '/render_controllers')
-      let next: string | null = file.text
+      let next: Jsonc | null = new Jsonc(file.text)
+      const renders = jsoncNodeValue(next, '/render_controllers')
       for (const [id, controller] of Object.entries(isObject(renders) ? renders : {})) {
         if (!users.has(id)) continue
         const base = childPointer('/render_controllers', id)
         const group =
           kind === 'geometry' ? 'geometries' : kind === 'material' ? 'materials' : 'textures'
         for (const pointer of renderResourcePointers(controller, base, group, true)) {
-          const value = jsoncNodeValue(file.text, pointer) as string
+          const value: string = jsoncNodeValue(next, pointer) as string
           const renamed = renameInMolang(value, namespace, from, to)
           if (renamed === value) continue
           next = replaceJsoncValue(next, pointer, renamed)
@@ -283,10 +290,10 @@ export function renameShortName(
         }
       }
       if (!next) return null
-      if (next !== file.text) changes.push({ path: file.path, before: file.text, after: next })
+      change(file, next)
     }
   }
-  return [{ path: entity.path, before: entity.text, after: text }, ...changes]
+  return [{ path: entity.path, before: entity.text, after: owned.source }, ...changes]
 }
 
 const pointerSegment = (segment: string) => segment.replace(/~/g, '~0').replace(/\//g, '~1')

@@ -210,11 +210,124 @@ describe('controlled fields', () => {
     fireEvent.click(result.getByRole('button', { name: 'Increase value' }))
     flush()
     await waitFor(() => expect(changed).toHaveBeenLastCalledWith(3))
-    // ui-sdk's number input is a text field with a decimal keyboard, not a spinbutton.
+    // A number input is a text field with a decimal keyboard, not a spinbutton.
     const input = result.getByRole('textbox', { name: 'Count' })
     fireEvent.input(input, { target: { value: '' } })
     flush()
     expect(changed).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each([
+    // One separator and any other number of digits is a fraction, whatever the language.
+    ['en-US', '0,5', 0.5, '0.5'],
+    ['de-DE', '0.5', 0.5, '0,5'],
+    // No group starts with a zero or has four digits before it.
+    ['en-US', '0,125', 0.125, '0.125'],
+    ['de-DE', '1234.125', 1234.125, '1234,125'],
+    ['en-US', '1,000', 1000, '1000'],
+    ['en-US', '1.125', 1.125, '1.125'],
+    ['en-US', '-1,000,000.5', -1000000.5, '-1000000.5'],
+    ['de-DE', '1,125', 1.125, '1,125'],
+    ['de-DE', '1.000.000,5', 1000000.5, '1000000,5'],
+    ['fr-FR', '1\u202f000,5', 1000.5, '1000,5'],
+    ['fr-FR', '1 000', 1000, '1000'],
+    ['de-CH', '1’000.5', 1000.5, '1000.5'],
+    ['de-CH', "1'000", 1000, '1000'],
+    ['hi-IN', '1,00,000', 100000, '100000'],
+    // A group or a fraction in English: refused, not guessed.
+    ['de-DE', '1.000', 7, '7'],
+    ['de-DE', '1.125', 7, '7'],
+    ['fr-FR', '1.125', 7, '7'],
+    ['de-DE', '0.125', 0.125, '0,125'],
+    ['de-DE', '1.1255', 1.1255, '1,1255'],
+    ['de-DE', '1 000.125', 7, '7'],
+    ['de-DE', '1’000.125', 7, '7'],
+    ['en-US', '1 000,125', 7, '7'],
+    // Neither language writes these.
+    ['de-DE', '1,000,000', 7, '7'],
+    ['en-US', '1.000,5', 7, '7'],
+    ['de-DE', '1,000.5', 7, '7'],
+    ['en-US', '1,00,0', 7, '7']
+  ] as const)('reads in %s what "%s" means', (language, typed, expected, shown) => {
+    const spy = vi.spyOn(navigator, 'language', 'get').mockReturnValue(language)
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    try {
+      const input = view.getByRole('textbox', { name: 'Count' }) as HTMLInputElement
+      // Key by key, as a shorter text can be a number of its own.
+      for (let end = 1; end <= typed.length; end++) {
+        const key = { data: typed[end - 1], bubbles: true, cancelable: true }
+        expect(input.dispatchEvent(new InputEvent('beforeinput', key))).toBe(true)
+        fireEvent.input(input, { target: { value: typed.slice(0, end) } })
+        flush()
+      }
+      fireEvent.blur(input)
+      flush()
+      expect(value()).toBe(expected)
+      expect(input.value).toBe(shown)
+    } finally {
+      view.unmount()
+      spy.mockRestore()
+    }
+  })
+
+  it('steps from the value before an edit that is no number', () => {
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    const input = view.getByRole('textbox', { name: 'Count' })
+    for (const typed of ['1', '1.', '1.0,', '1.0,5']) {
+      fireEvent.input(input, { target: { value: typed } })
+      flush()
+    }
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(8)
+    view.unmount()
+  })
+
+  it('steps from the value that an emptied field still has', () => {
+    const [value, setValue] = createSignal(19144)
+    const view = render(() => (
+      <NumberField
+        label="Port"
+        value={value()}
+        onValueChange={next => next !== null && setValue(next)}
+      />
+    ))
+    const input = view.getByRole('textbox', { name: 'Port' })
+    fireEvent.input(input, { target: { value: '' } })
+    flush()
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(19145)
+    view.unmount()
+  })
+
+  it('keeps a value set from elsewhere during an edit that is no number', () => {
+    const [value, setValue] = createSignal<number | null>(7)
+    const view = render(() => (
+      <NumberField label="Count" value={value()} onValueChange={setValue} />
+    ))
+    const input = view.getByRole('textbox', { name: 'Count' })
+    const editWhileItBecomes = (next: number) => {
+      fireEvent.input(input, { target: { value: '-' } })
+      flush()
+      setValue(next)
+      flush()
+    }
+    editWhileItBecomes(9)
+    fireEvent.blur(input)
+    flush()
+    expect(value()).toBe(9)
+    editWhileItBecomes(20)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    flush()
+    expect(value()).toBe(21)
+    view.unmount()
   })
 
   it('retains a read-only number when a stepper or input is activated', () => {
@@ -259,11 +372,9 @@ describe('controlled fields', () => {
     flush()
     expect(slider.valueAsNumber).toBe(10)
     expect(committed).not.toHaveBeenCalled()
-    // ui-sdk commits when the interaction ends, like a key coming up.
-    slider.focus()
-    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    fireEvent.input(slider, { target: { value: '9' } })
+    fireEvent.change(slider)
     flush()
-    fireEvent.keyUp(slider, { key: 'ArrowLeft' })
     expect(committed).toHaveBeenCalledWith(9)
     fireEvent.input(slider, { target: { value: '-10' } })
     flush()
@@ -387,11 +498,12 @@ describe('choice controls', () => {
         expect(viewport!.scrollTop).toBe(0)
         fireEvent.keyDown(input ?? document.activeElement!, { key: 'Enter' })
         flush()
-        expect(
-          result.container.querySelector<HTMLInputElement | HTMLSelectElement>(
-            input ? '[data-slot="combobox-form-input"]' : '[data-slot="select-form-input"]'
-          )?.value
-        ).toBe('item-0')
+        if (input)
+          expect(
+            result.container.querySelector<HTMLInputElement>('[data-slot="combobox-form-input"]')
+              ?.value
+          ).toBe('item-0')
+        else expect(trigger.textContent).toBe('Item 0')
       } finally {
         result.unmount()
         ancestorScroll.mockRestore()

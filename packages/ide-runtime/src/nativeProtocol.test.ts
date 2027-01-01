@@ -1,5 +1,5 @@
 import { protocolInfoEnvelope } from './test/serviceFixtures'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 
 const invoke = vi.hoisted(() => vi.fn())

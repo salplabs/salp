@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import { Button, Card, Terminal, type TerminalController, ToggleButton } from '@salpland/ui'
+import { Button, Card, Terminal, type TerminalController, ToggleButton } from '@salplabs/ui'
 
 /** Gallery-only demo; the host owns transcript content and input admission. */
 export function TerminalExample() {

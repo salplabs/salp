@@ -3,7 +3,7 @@ param([switch]$NoModifyPath)
 $ErrorActionPreference = 'Stop'
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { throw 'Windows ARM64 is not published yet.' } else { 'windows-x86_64' }
 $asset = "salp-$platform.tar.gz"
-$base = if ($env:SALP_RELEASE_BASE_URL) { $env:SALP_RELEASE_BASE_URL } else { 'https://github.com/salpland/salp/releases/latest/download' }
+$base = if ($env:SALP_RELEASE_BASE_URL) { $env:SALP_RELEASE_BASE_URL } else { 'https://github.com/salplabs/salp/releases/latest/download' }
 $root = if ($env:SALP_INSTALL_DIR) { $env:SALP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'salp' }
 $bin = Join-Path $root 'bin'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("salp-install-" + [guid]::NewGuid())
@@ -18,7 +18,7 @@ try {
   if (!$expected -or $expected.ToLower() -ne $actual) { throw 'Checksum verification failed.' }
   tar -xzf (Join-Path $tmp $asset) -C $tmp
   if ($LASTEXITCODE -ne 0) { throw 'Could not unpack release archive.' }
-  foreach ($name in @('salp.exe', 'bedrock-LICENSE.bridge-core', 'bedrock-README.md', 'LICENSE')) {
+  foreach ($name in @('salp.exe', 'bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-LICENSE-DOCS', 'bedrock-README.md', 'LICENSE')) {
     if (!(Test-Path (Join-Path $tmp $name) -PathType Leaf)) { throw "Archive is missing $name." }
   }
   $bundles = @(Get-ChildItem -Path $tmp -Filter 'salp-bedrock-*.bin')
@@ -34,7 +34,7 @@ try {
     throw 'Installed Bedrock resource conflicts with this release.'
   }
   Copy-Item $bundles[0].FullName (Join-Path $bin $bundles[0].Name) -Force
-  foreach ($name in @('bedrock-LICENSE.bridge-core', 'bedrock-README.md', 'LICENSE')) {
+  foreach ($name in @('bedrock-LICENSE', 'bedrock-LICENSE.bridge-core', 'bedrock-LICENSE-DOCS', 'bedrock-README.md', 'LICENSE')) {
     Copy-Item (Join-Path $tmp $name) (Join-Path $bin $name) -Force
   }
   Copy-Item (Join-Path $tmp 'salp.exe') (Join-Path $bin 'salp.exe') -Force

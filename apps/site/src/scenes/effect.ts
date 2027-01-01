@@ -1,8 +1,8 @@
 /** Particle effects in guides, played by Particle Studio's own runtime. */
-import { ParticleRuntime, ParticleDrawList } from '@salpland/particle-renderer'
-import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from '@salpland/scene'
+import { ParticleRuntime, ParticleDrawList } from '@salplabs/particle-renderer'
+import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from '@salplabs/scene'
 
-import type { BillboardSurface } from '@salpland/pyrosome/billboards'
+import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
 export type StageEffect = {
   /** The effect at each step, as whole particle files. The last one stays. */
   versions: Record<string, unknown>[]

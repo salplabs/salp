@@ -45,11 +45,11 @@ export function testExplorer(values: () => ExplorerValues, actions: Actions = {}
       error: null,
       activePaths: {},
       decorations: {
-        dirty: new Set(),
+        unsavedPaths: {},
+        agentPaths: {},
         cut: null,
         problems: new Map(),
         git: { files: new Map(), directories: new Map(), untrackedRoots: [] },
-        agentChanged: new Set(),
         unused: new Map()
       },
       revealRequest: null,

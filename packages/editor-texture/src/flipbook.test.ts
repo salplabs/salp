@@ -5,17 +5,9 @@ import {
   extractFrameImageData,
   frameRect,
   flipbookLayoutIsReadOnly,
-  heuristicFlipbookEntry,
   validateFlipbookLayout
 } from './flipbook'
-import {
-  appendFlipbookFileEntry,
-  flipbookEntryMatches,
-  flipbookJsonPathFor,
-  normalizeTexturePath,
-  serializeFlipbookFile,
-  updateFlipbookFileEntry
-} from './flipbookFile'
+import { flipbookEntryMatches, flipbookJsonPathFor, normalizeTexturePath } from './flipbookFile'
 
 describe('normalizeTexturePath', () => {
   it('strips RP prefix and extension', () => {
@@ -177,95 +169,5 @@ describe('flipbook JSON helpers', () => {
     expect(
       flipbookEntryMatches(entry('textures/blocks/magma'), 'RP/textures/blocks/magma.png', file)
     ).toBe(false)
-  })
-
-  it('updates and appends entries', async () => {
-    const source = serializeFlipbookFile([
-      { flipbook_texture: 'textures/blocks/a', atlas_tile: 'a', ticks_per_frame: 10 }
-    ])
-    const updated = await updateFlipbookFileEntry(source, 0, {
-      flipbook_texture: 'textures/blocks/a',
-      atlas_tile: 'a',
-      ticks_per_frame: 20,
-      frames: 4
-    })
-    expect(JSON.parse(updated)[0].ticks_per_frame).toBe(20)
-    const appended = await appendFlipbookFileEntry(updated, {
-      flipbook_texture: 'textures/blocks/b',
-      atlas_tile: 'b',
-      frames: 2
-    })
-    expect(JSON.parse(appended)).toHaveLength(2)
-  })
-
-  it('preserves unknown flipbook metadata during targeted updates', async () => {
-    const source = JSON.stringify([
-      {
-        flipbook_texture: 'textures/blocks/a',
-        ticks_per_frame: 10,
-        future_metadata: { keep: true }
-      }
-    ])
-    const updated = await updateFlipbookFileEntry(source, 0, {
-      flipbook_texture: 'textures/blocks/a',
-      ticks_per_frame: 20
-    })
-    expect(JSON.parse(updated)[0]).toEqual({
-      flipbook_texture: 'textures/blocks/a',
-      ticks_per_frame: 20,
-      future_metadata: { keep: true }
-    })
-  })
-
-  it('parses JSONC when updating entries', async () => {
-    const source = `[
-      // block animation
-      { "flipbook_texture": "textures/blocks/a", "atlas_tile": "a", "ticks_per_frame": 10 }
-    ]`
-    const parseJsonc = async (text: string) => JSON.parse(text.replace(/\/\/[^\n]*/g, ''))
-    const updated = await updateFlipbookFileEntry(
-      source,
-      0,
-      { flipbook_texture: 'textures/blocks/a', atlas_tile: 'a', ticks_per_frame: 20, frames: 4 },
-      parseJsonc
-    )
-    expect(JSON.parse(updated)[0].ticks_per_frame).toBe(20)
-  })
-
-  it('saves atlas metadata changes as ordinary editable entry fields', async () => {
-    const source = serializeFlipbookFile([
-      {
-        flipbook_texture: 'textures/blocks/a',
-        frames: [0, 1],
-        atlas_tile: 'a',
-        atlas_index: 0,
-        atlas_tile_variant: 0
-      }
-    ])
-    const updated = await updateFlipbookFileEntry(source, 0, {
-      flipbook_texture: 'textures/blocks/a',
-      frames: [0, 1],
-      atlas_tile: 'b',
-      atlas_index: 2,
-      atlas_tile_variant: 3
-    })
-
-    expect(JSON.parse(updated)[0]).toMatchObject({
-      atlas_tile: 'b',
-      atlas_index: 2,
-      atlas_tile_variant: 3
-    })
-  })
-})
-
-describe('heuristicFlipbookEntry', () => {
-  it('detects vertical strips', () => {
-    expect(heuristicFlipbookEntry(16, 96)).toEqual({
-      flipbook_texture: '',
-      frames: [0, 1, 2, 3, 4, 5],
-      ticks_per_frame: 10,
-      replicate: 1
-    })
-    expect(heuristicFlipbookEntry(16, 16)).toBeNull()
   })
 })

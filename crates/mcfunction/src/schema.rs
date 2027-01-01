@@ -1,20 +1,8 @@
 //! Dynamic schema value lookup for command argument `schemaReference`s.
 
-use lsp_types::CompletionItemKind;
-use salp_bedrock_catalog::MissingName;
+use salp_bedrock_catalog::{MissingName, ValuePage};
 
 use crate::match_type::{str_match_array, MatchResult};
-
-#[derive(Debug, Clone)]
-pub struct CompletionCandidate {
-    pub label: String,
-    pub detail: Option<String>,
-    pub documentation: Option<String>,
-    pub kind: Option<CompletionItemKind>,
-    pub insert_text: Option<String>,
-    pub insert_text_format: Option<lsp_types::InsertTextFormat>,
-    pub sort_text: Option<String>,
-}
 
 /// Supplies enum values referenced by command argument `schemaReference` paths.
 pub trait SchemaValueProvider {
@@ -93,12 +81,24 @@ pub trait SchemaValueProvider {
         !self.reference_values(queries).is_empty()
     }
 
-    /// Values only, for matching a typed token without building details.
-    fn reference_values(&self, queries: &[salp_bedrock_catalog::IndexQuery]) -> Vec<String> {
-        self.reference_completion_values(queries)
-            .into_iter()
-            .map(|candidate| candidate.label)
-            .collect()
+    /// The project's names for the `salpReference` queries of an argument.
+    fn reference_values(&self, _queries: &[salp_bedrock_catalog::IndexQuery]) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The best `limit` names that fit `typed`, for an argument with a
+    /// `schemaReference`, `salpReference` queries or both. `None` when there
+    /// are no names, whatever is typed.
+    fn name_page(
+        &self,
+        reference: Option<&str>,
+        queries: &[salp_bedrock_catalog::IndexQuery],
+        typed: &str,
+        limit: usize,
+    ) -> Option<ValuePage> {
+        let mut names = reference.map_or_else(Vec::new, |reference| self.schema_values(reference));
+        names.extend(self.reference_values(queries));
+        ValuePage::of_names(names, typed, limit)
     }
 
     /// Whether `value` is one of the values of `queries`; see
@@ -146,15 +146,6 @@ pub trait SchemaValueProvider {
         self.reference_value_match(queries, test)
     }
 
-    /// Project-backed values for `salpReference` queries declared on an
-    /// argument, with the definition detail (`Item · BP/items/x.json`).
-    fn reference_completion_values(
-        &self,
-        _queries: &[salp_bedrock_catalog::IndexQuery],
-    ) -> Vec<CompletionCandidate> {
-        Vec::new()
-    }
-
     /// Hover markdown for a value that a `schemaReference` and/or
     /// `salpReference` queries make a project reference. `None` when the
     /// value is not defined in the project.
@@ -165,23 +156,6 @@ pub trait SchemaValueProvider {
         _value: &str,
     ) -> Option<String> {
         None
-    }
-
-    /// Rich provider hook. Existing providers remain source-compatible: a
-    /// plain schema value is promoted to a constant completion candidate.
-    fn completion_values(&self, reference: &str) -> Vec<CompletionCandidate> {
-        self.schema_values(reference)
-            .into_iter()
-            .map(|label| CompletionCandidate {
-                label,
-                detail: None,
-                documentation: None,
-                kind: Some(CompletionItemKind::CONSTANT),
-                insert_text: None,
-                insert_text_format: None,
-                sort_text: None,
-            })
-            .collect()
     }
 }
 

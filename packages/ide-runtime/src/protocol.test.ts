@@ -6,7 +6,7 @@ import {
   isHostError,
   HostFailure
 } from './protocol'
-import { PROTOCOL_VERSION } from '@salpland/protocol'
+import { PROTOCOL_VERSION } from '@salplabs/protocol'
 
 describe('protocol negotiation', () => {
   it('accepts a matching host with the required capabilities', () => {

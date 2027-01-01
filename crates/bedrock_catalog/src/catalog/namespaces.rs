@@ -16,6 +16,8 @@
 //! searched by the chunk's sorted index and branch selection reads them
 //! unchanged; nothing downstream knows the keyword. Documents without it
 //! cost one substring search.
+//!
+//! Compile-only, so its functions are `#[inline]`: see `salp_bedrock_bundle`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -34,6 +36,7 @@ struct Namespace {
 
 /// Whether `source` may contain the keyword. A SIMD substring search over the
 /// text costs under 1% of parsing it, less than walking the parsed nodes.
+#[inline]
 pub(crate) fn mentions_namespaces(source: &str) -> bool {
     static FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
         std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\"x-salp-namespace\""));
@@ -83,14 +86,14 @@ pub(crate) fn expand_namespaces(
     Ok(())
 }
 
+#[inline]
 fn error(key: &str, pointer: &str, message: String) -> BedrockSchemaError {
-    BedrockSchemaError::Data(format!(
-        "schema/{key}#{pointer}: {NAMESPACE_KEYWORD}: {message}"
-    ))
+    BedrockSchemaError::Data(format!("{key}#{pointer}: {NAMESPACE_KEYWORD}: {message}"))
 }
 
 /// Follow the same schema positions as the IR builder. Literal objects in
 /// constants, examples and snippets can contain keyword names as ordinary data.
+#[inline]
 pub(super) fn collect(value: &Value, keyword: &str, pointer: &mut String, found: &mut Vec<String>) {
     use crate::schema_ir::{SCHEMA_KEYWORDS, SCHEMA_MAPS};
     use std::fmt::Write;
@@ -213,6 +216,7 @@ fn expand_names(
     Ok(("enum", Value::Array(expanded)))
 }
 
+#[inline]
 fn bare_name(name: &Value) -> Result<&str, String> {
     let name = name.as_str().ok_or("names must be strings")?;
     if name.is_empty() || name.contains(':') {
@@ -228,10 +232,14 @@ mod tests {
 
     fn expand(mut document: Value) -> Result<Value, BedrockSchemaError> {
         let other = json!({"enum": ["acacia", "birch"]});
-        expand_namespaces(&mut document, "general/example.json", |key| {
-            assert_eq!(key, "general/other.json");
-            Ok(other.clone())
-        })?;
+        expand_namespaces(
+            &mut document,
+            "bedrock/schema/general/example.json",
+            |key| {
+                assert_eq!(key, "bedrock/schema/general/other.json");
+                Ok(other.clone())
+            },
+        )?;
         Ok(document)
     }
 
@@ -275,7 +283,7 @@ mod tests {
         crate::BedrockCatalog::bundled().unwrap();
         let schemas = super::super::EmbeddedSchemas::bundled().unwrap();
         let identifiers = schemas
-            .raw("general/vanilla/identifiers.json")
+            .raw("bedrock/schema/general/vanilla/identifiers.json")
             .unwrap()
             .to_value();
         for kind in ["block", "item", "entity"] {
@@ -295,7 +303,7 @@ mod tests {
         let items = crate::BedrockCatalog::bundled()
             .unwrap()
             .values_for_schema_reference(
-                "general/vanilla/identifiers.json#/definitions/prefixed_item_identifiers",
+                "bedrock/schema/general/vanilla/identifiers.json#/definitions/prefixed_item_identifiers",
                 &Default::default(),
             );
         assert!(items.iter().any(|item| item == "minecraft:acacia_boat"));
@@ -315,14 +323,17 @@ mod tests {
         assert!(prefixed.contains(&json!("minecraft:ice_caves")));
         assert!(prefixed.iter().all(|name| either.contains(name)));
         let groups = schemas
-            .raw("general/vanilla/prefixedItemGroup.json")
+            .raw("bedrock/schema/general/vanilla/prefixedItemGroup.json")
             .unwrap()
             .to_value();
         assert!(groups["enum"]
             .as_array()
             .unwrap()
             .contains(&json!("minecraft:itemGroup.name.planks")));
-        let general = schemas.raw("lootTable/general.json").unwrap().to_value();
+        let general = schemas
+            .raw("bedrock/schema/lootTable/general.json")
+            .unwrap()
+            .to_value();
         let functions = general["definitions"]["functions"]["enum"]
             .as_array()
             .unwrap();

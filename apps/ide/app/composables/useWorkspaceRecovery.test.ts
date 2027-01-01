@@ -3,7 +3,8 @@ import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 
-import type { OpenedProject } from '@salpland/ide-runtime/browser/shell'
+import { untrack } from '@solidjs/signals'
+import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
 import {
@@ -15,7 +16,9 @@ import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { jsonFormEditorDefinition } from '~/features/json-form/jsonFormEditorDefinition'
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import { createBinaryResource } from '~/workbench/resources/editorResources'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
+import { storedSnapshot } from '../../test/recoverySnapshot'
+import { useTabSession } from '~/workbench/editor/useTabSession'
 import type {
   WorkspaceRecoverySnapshot,
   WorkspaceRecoveryStore
@@ -64,7 +67,7 @@ function fixture(
   const memory: WorkspaceRecoveryStore = store ?? {
     load: vi.fn(async () => (snapshot ? structuredClone(snapshot) : null)),
     save: vi.fn(async value => {
-      snapshot = structuredClone(value)
+      snapshot = storedSnapshot(value)
     })
   }
   const report = vi.fn()
@@ -345,7 +348,7 @@ describe('workspace recovery', () => {
       {
         load: async key => structuredClone(snapshots.get(key) ?? null),
         save: async value => {
-          snapshots.set(value.projectKey, structuredClone(value))
+          snapshots.set(value.projectKey, storedSnapshot(value))
         }
       },
       async () => {
@@ -439,6 +442,73 @@ describe('workspace recovery', () => {
     } finally {
       await initial.close()
       await test.close()
+    }
+  })
+
+  it('keeps the tab of a file that cannot be read right now, and reads it again on request', async () => {
+    const initial = fixture()
+    await initial.recovery.open(initial.project.currentProject()!)
+    for (const [path, content] of [
+      ['a.ts', 'const a = 1'],
+      ['b.ts', 'export const b = 2']
+    ] as const)
+      initial.documents.open({ path, content, preview: false })
+    const media = {
+      kind: 'audio',
+      objectUrl: 'blob:old',
+      mime: 'audio/ogg',
+      preview: false
+    } as const
+    initial.documents.openMedia({ ...media, path: 'a.ogg' })
+    initial.documents.openMedia({ ...media, path: 'b.ogg' })
+    await initial.recovery.checkpoint()
+
+    const test = fixture(initial.store)
+    const { fs } = test.initialProject
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:new')
+    const refuse = async (path: string): Promise<never> => {
+      // The files with a "b" are gone, the others only unreadable.
+      if (path.startsWith('b')) throw new DOMException('No such file.', 'NotFoundError')
+      throw new DOMException('The disk is asleep.', 'NotReadableError')
+    }
+    vi.spyOn(fs, 'readText').mockImplementation(refuse)
+    vi.spyOn(fs, 'readBytes').mockImplementation(refuse)
+    test.documents.configureDocuments({ readExternalText: path => fs.readText(path) })
+    const openPaths = () => test.documents.tabs().map(tab => 'path' in tab && tab.path)
+    try {
+      await test.recovery.open(test.project.currentProject()!)
+      expect(openPaths()).toEqual(['a.ts', 'a.ogg'])
+      await test.recovery.checkpoint()
+      expect(test.recovery.error[0]()).toBeNull()
+      expect(test.snapshot() ?? initial.snapshot()).toMatchObject({
+        tabs: [{ path: 'a.ts' }, { path: 'a.ogg' }],
+        drafts: []
+      })
+      const text = test.documents.getResource('a.ts')!
+      expect(text.snapshot()).toMatchObject({ error: 'The disk is asleep.', dirty: false })
+      const sound = test.documents.groupStore.getTab(test.documents.tabs()[1]!.id)!
+      expect(() => test.documents.tabHost.acquire(sound)).toThrow('has not been read yet')
+      const pane = test.scope.run(() =>
+        useTabSession(
+          () => sound,
+          () => test.documents.tabHost
+        )
+      )!
+      await vi.waitFor(() => expect(untrack(pane.error)).toBe('The disk is asleep.'))
+      expect(untrack(pane.session)).toBeNull()
+
+      vi.mocked(fs.readText).mockResolvedValue('const a = 1')
+      vi.mocked(fs.readBytes).mockResolvedValue(new Uint8Array([1]))
+      await text.revert()
+      expect(text.snapshot()).toMatchObject({ source: 'const a = 1', error: null, dirty: false })
+      pane.retry()
+      await vi.waitFor(() => expect(untrack(pane.session)?.tab).toBe(sound))
+      expect(untrack(pane.error)).toBeNull()
+      expect(sound).toMatchObject({ objectUrl: 'blob:new' })
+    } finally {
+      await initial.close()
+      await test.close()
+      createUrl.mockRestore()
     }
   })
 
@@ -734,7 +804,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)
@@ -765,7 +835,7 @@ describe('workspace recovery', () => {
     const test = fixture({
       load: async () => structuredClone(snapshot),
       save: async value => {
-        written = value
+        written = storedSnapshot(value)
       }
     })
     await test.recovery.open(test.project.currentProject()!)
@@ -841,7 +911,10 @@ describe('workspace recovery', () => {
     const { tab } = first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
     first.documents.tabHost.acquire(tab)
     let line = 1
-    first.documents.tabState.connect(tab.id, () => ({ textScroll: { line, offset: 0, left: 0 } }))
+    first.documents.tabState.connect(tab.id, () => ({
+      textScroll: { line, offset: 0, left: 0 },
+      jsonForm: { scroll: line }
+    }))
     await first.recovery.checkpoint()
     // Nothing notices that the text was scrolled, until the page goes away.
     line = 7
@@ -851,7 +924,10 @@ describe('workspace recovery', () => {
     const second = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
     await second.recovery.open(second.project.currentProject()!)
     second.documents.tabHost.acquire(second.documents.tabs().find(({ id }) => id === tab.id)!)
-    expect(second.documents.tabState.current(tab.id)).toMatchObject({ textScroll: { line: 7 } })
+    expect(second.documents.tabState.current(tab.id)).toMatchObject({
+      textScroll: { line: 7 },
+      jsonForm: { scroll: 7 }
+    })
     expect(left.size).toBe(0)
     await first.close()
     await second.close()

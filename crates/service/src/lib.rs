@@ -3,8 +3,12 @@
 //!
 //! Hosts inject platform capabilities through [`Host`]. A [`Service`] owns
 //! every retained session (build, language, world, structure) and the
-//! one-shot transport payloads, so a host keeps exactly one long-lived
-//! `Service` and routes all requests through [`Service::handle`].
+//! one-shot transport payloads. Wire hosts use [`Service::handle`]. In-process
+//! callers can invoke the same operations directly without linking unrelated
+//! domains or carrying the largest request future through every call.
+
+// The browser runs one thread and shares the same types as the other hosts.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
 #[cfg(all(feature = "bds", not(target_arch = "wasm32")))]
 mod bds;
@@ -25,9 +29,16 @@ mod debugger;
 mod device;
 mod drafts;
 mod error;
+#[cfg(all(
+    any(feature = "build", feature = "language"),
+    not(target_arch = "wasm32")
+))]
+mod follow;
 mod fs;
 mod host;
 mod http;
+#[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+pub mod http_server;
 mod hub;
 mod knowledge;
 mod language;
@@ -37,8 +48,12 @@ mod lint;
 mod live_reload;
 #[cfg(all(feature = "debugger", not(target_arch = "wasm32")))]
 mod minecraft_link;
+#[cfg(not(target_arch = "wasm32"))]
+mod pack_identity;
 mod paths;
 mod project;
+#[cfg(not(target_arch = "wasm32"))]
+mod reported_fs;
 mod runtime;
 mod search;
 mod session_registry;
@@ -62,7 +77,7 @@ mod block_textures;
 mod build;
 #[cfg(feature = "build")]
 pub use build::{
-    build_exports, export_contents, export_report, mcpack_files, publish_archives, resolve_export,
+    build_exports, export_contents, export_report, publish_archives, resolve_export,
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
@@ -76,6 +91,8 @@ mod speculation;
 mod blocking_session;
 #[cfg(feature = "world")]
 mod world;
+#[cfg(all(feature = "world", not(target_arch = "wasm32")))]
+pub use world::list_project_worlds;
 #[cfg(any(feature = "language", feature = "vanilla"))]
 mod world_blocks;
 
@@ -109,14 +126,17 @@ pub use watch::{is_relevant, ProjectWatcher, WatchedPath};
 /// Resolves `minecraft` and `minecraftPreview` to this computer's installs and
 /// machine settings, for native hosts' [`Host::target_resolver`].
 #[cfg(all(feature = "world", not(target_arch = "wasm32")))]
-pub fn minecraft_target_resolver() -> std::sync::Arc<dyn TargetResolver> {
+pub(crate) fn minecraft_target_resolver() -> std::sync::Arc<dyn TargetResolver> {
     std::sync::Arc::new(salp_world::MinecraftTargets::detect())
 }
 
 use std::fmt::Debug;
 use std::future::Future;
 
-use salp_protocol::{Domain, HostError, Request, Response, ServedDomains};
+use salp_protocol::{
+    Domain, HostError, KnowledgeRequest, KnowledgeResponse, Request, Response, SearchRequest,
+    SearchResponse, ServedDomains,
+};
 
 pub use error::unserved;
 
@@ -228,8 +248,7 @@ impl State {
     ///
     /// Not `Default`: a naive default would create unshared search/build/language
     /// sessions and diverge from the production wiring.
-    fn shared() -> Self {
-        let sources = std::sync::Arc::new(workspace_sources::WorkspaceRoots::default());
+    fn shared(sources: std::sync::Arc<workspace_sources::WorkspaceRoots>) -> Self {
         #[cfg(any(feature = "build", feature = "language"))]
         let artifacts = std::sync::Arc::new(workspace_sources::ArtifactRoots::default());
         Self {
@@ -252,9 +271,14 @@ impl State {
 
 impl<H: Host> Service<H> {
     pub fn new(host: H) -> Self {
+        let sources = std::sync::Arc::new(workspace_sources::WorkspaceRoots::default());
         Self {
-            host: drafts::DraftHost::new(host),
-            state: State::shared(),
+            host: drafts::DraftHost::new(
+                host,
+                #[cfg(not(target_arch = "wasm32"))]
+                sources.clone(),
+            ),
+            state: State::shared(sources),
         }
     }
 
@@ -269,12 +293,22 @@ impl<H: Host> Service<H> {
         self.state.debugger.detach_all().await;
     }
 
-    /// Invoke a typed in-process request generated from the protocol route table.
-    pub async fn request<T>(
-        &self,
-        request: salp_protocol::TypedRequest<T>,
-    ) -> Result<T, HostError> {
-        request.dispatch(|body| self.handle(body)).await
+    pub async fn search(&self, body: SearchRequest) -> Result<SearchResponse, HostError> {
+        routed(body.expects(), search::handle(self, body)).await
+    }
+
+    pub async fn knowledge(&self, body: KnowledgeRequest) -> Result<KnowledgeResponse, HostError> {
+        routed(body.expects(), async {
+            // An installed release answers vanilla questions before GitHub.
+            #[cfg(feature = "vanilla")]
+            if let Some(answer) =
+                vanilla::knowledge::answer(&self.host, &self.state.vanilla, &body).await
+            {
+                return answer;
+            }
+            knowledge::handle(&self.host, &self.state.knowledge, body).await
+        })
+        .await
     }
 
     pub async fn handle(&self, request: Request) -> Result<Response, HostError> {
@@ -303,9 +337,7 @@ impl<H: Host> Service<H> {
             Request::Fs(body) => routed(body.expects(), fs::handle(&self.host, body))
                 .await
                 .map(Response::Fs),
-            Request::Search(body) => routed(body.expects(), search::handle(self, body))
-                .await
-                .map(Response::Search),
+            Request::Search(body) => self.search(body).await.map(Response::Search),
             #[cfg(feature = "build")]
             Request::Build(body) => {
                 routed(body.expects(), self.state.builds.handle(&self.host, body))
@@ -341,18 +373,7 @@ impl<H: Host> Service<H> {
                 .map(Response::Lint),
             #[cfg(not(feature = "lint"))]
             Request::Lint(_) => Err(unserved(Domain::Lint)),
-            Request::Knowledge(body) => routed(body.expects(), async {
-                // An installed release answers vanilla questions before GitHub.
-                #[cfg(feature = "vanilla")]
-                if let Some(answer) =
-                    vanilla::knowledge::answer(&self.host, &self.state.vanilla, &body).await
-                {
-                    return answer;
-                }
-                knowledge::handle(&self.host, &self.state.knowledge, body).await
-            })
-            .await
-            .map(Response::Knowledge),
+            Request::Knowledge(body) => self.knowledge(body).await.map(Response::Knowledge),
             #[cfg(feature = "vanilla")]
             Request::Vanilla(body) => routed(
                 body.expects(),

@@ -1,5 +1,6 @@
+import type { TreeRows } from '@salplabs/ui'
 import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol'
-import type { LintDiagnostic } from '@salpland/ide-runtime/protocol'
+import type { LintDiagnostic } from '@salplabs/ide-runtime/protocol'
 
 export type ProblemProvider = 'language' | 'lint' | 'build' | 'minecraft'
 export const PROBLEM_SOURCES = [
@@ -12,6 +13,7 @@ export type ProblemDiagnostic = Omit<LspDiagnostic, 'range'> & {
   range?: LspDiagnostic['range']
   /** Absent for the language server's own diagnostics. */
   provider?: ProblemProvider
+  packFolder?: string
   raw?: string
   summary?: string
   context?: string
@@ -34,6 +36,7 @@ export type ProblemItem = {
   line: number | null
   column: number | null
   provider: ProblemProvider
+  packFolder?: string
   raw?: string
   context?: string
   logLevel?: string
@@ -45,6 +48,7 @@ export type ProblemItem = {
 }
 
 type ProblemGroup = {
+  otherPack?: boolean
   path: string
   name: string
   directory: string
@@ -53,8 +57,23 @@ type ProblemGroup = {
   items: ProblemItem[]
 }
 
+/** How many problems a project has, with those from earlier loads. */
+export type ProblemCounts = {
+  /** By severity from 1. Hints count as infos. */
+  readonly severities: readonly number[]
+  readonly sources: Readonly<Record<ProblemProvider, number>>
+}
+
+/** The problems of a project by file. */
+export type ProjectProblems = ReadonlyMap<string, readonly ProblemDiagnostic[]> & {
+  readonly counts: ProblemCounts
+  readonly revision: number
+  /** The files that got other problems after a revision, or lost them. */
+  changedSince(revision: number): Iterable<string>
+}
+
 /** Worst severity per path (1 = error … 4 = hint) and how many problems it has. */
-type PathProblemSummary = { severity: number; count: number }
+export type PathProblemSummary = { severity: number; count: number }
 
 function messageText(diagnostic: ProblemDiagnostic) {
   const message = diagnostic.message as unknown
@@ -62,203 +81,179 @@ function messageText(diagnostic: ProblemDiagnostic) {
   return String((message as { value?: unknown } | null)?.value ?? '')
 }
 
-/**
- * Problems grouped by file: files with errors first, then by path; items by
- * staleness, severity, then position. Stale findings never count as errors. `text` filters by message, source or path.
- */
-export function groupProblems(
-  problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
-  options: {
-    sources?: ReadonlySet<ProblemProvider>
-    text?: string
-    /** Severities to hide (1 error, 2 warning, 3 info, 4 hint — 3 and 4 toggle together). */
-    hidden?: ReadonlySet<number>
-  } = {}
+/** What the user wants to see of the problems. */
+export type ProblemFilter = {
+  otherPack?: boolean
+  sources?: ReadonlySet<ProblemProvider>
+  /** Part of a message, source or path. */
+  text?: string
+  /** Severities to hide (1 error, 2 warning, 3 info, 4 hint — 3 and 4 toggle together). */
+  hidden?: ReadonlySet<number>
+}
+
+function matches(item: ProblemItem, { sources, hidden }: ProblemFilter, query: string) {
+  if (sources && !sources.has(item.provider)) return false
+  if (hidden?.has(Math.min(item.severity, 3))) return false
+  if (!query) return true
+  const { message, context = '', source = '', provider, logLevel = '', raw = '' } = item
+  return `${message} ${context} ${source} ${provider} ${logLevel} ${raw}`
+    .toLowerCase()
+    .includes(query)
+}
+
+function problemItem(diagnostic: ProblemDiagnostic): ProblemItem {
+  const code = diagnostic.code == null ? '' : String(diagnostic.code)
+  const start = diagnostic.range?.start
+  return {
+    severity: diagnostic.severity ?? 1,
+    message: messageText(diagnostic),
+    summary: diagnostic.summary,
+    source: [diagnostic.source, code].filter(Boolean).join(' · ') || undefined,
+    line: start ? start.line + 1 : null,
+    column: start ? start.character + 1 : null,
+    provider: diagnostic.provider ?? 'language',
+    raw: diagnostic.raw,
+    packFolder: diagnostic.packFolder,
+    context: diagnostic.context,
+    logLevel: diagnostic.logLevel,
+    firstTimestamp: diagnostic.firstTimestamp,
+    lastTimestamp: diagnostic.lastTimestamp,
+    occurrences: diagnostic.occurrences ?? 1,
+    stale: diagnostic.stale ?? false,
+    ...(diagnostic.lint ? { lint: diagnostic.lint } : {})
+  }
+}
+
+/** The problems of one file by staleness, severity, then position. None if the filter hides all. */
+function problemGroup(
+  path: string,
+  diagnostics: readonly ProblemDiagnostic[],
+  filter: ProblemFilter
 ): ProblemGroup[] {
-  const query = options.text?.trim().toLowerCase() ?? ''
-  const groups: ProblemGroup[] = []
-  for (const [path, diagnostics] of problems) {
-    const pathMatches = !query || path.toLowerCase().includes(query)
-    const items: ProblemItem[] = []
-    for (const diagnostic of diagnostics) {
-      const provider = diagnostic.provider ?? 'language'
-      if (options.sources && !options.sources.has(provider)) continue
-      const severity = diagnostic.severity ?? 1
-      if (options.hidden?.has(Math.min(severity, 3))) continue
-      const message = messageText(diagnostic)
-      const code = diagnostic.code == null ? '' : String(diagnostic.code)
-      const source = [diagnostic.source, code].filter(Boolean).join(' · ') || undefined
-      if (
-        !pathMatches &&
-        !`${message} ${diagnostic.context ?? ''} ${source ?? ''} ${provider} ${diagnostic.logLevel ?? ''} ${diagnostic.raw ?? ''}`
-          .toLowerCase()
-          .includes(query)
-      )
-        continue
-      items.push({
-        severity,
-        message,
-        summary: diagnostic.summary,
-        source,
-        line: diagnostic.range ? diagnostic.range.start.line + 1 : null,
-        column: diagnostic.range ? diagnostic.range.start.character + 1 : null,
-        provider,
-        raw: diagnostic.raw,
-        context: diagnostic.context,
-        logLevel: diagnostic.logLevel,
-        firstTimestamp: diagnostic.firstTimestamp,
-        lastTimestamp: diagnostic.lastTimestamp,
-        occurrences: diagnostic.occurrences ?? 1,
-        stale: diagnostic.stale ?? false,
-        ...(diagnostic.lint ? { lint: diagnostic.lint } : {})
-      })
-    }
-    if (!items.length) continue
-    items.sort(
-      (left, right) =>
-        Number(left.stale) - Number(right.stale) ||
-        left.severity - right.severity ||
-        (left.line ?? 0) - (right.line ?? 0) ||
-        (left.column ?? 0) - (right.column ?? 0)
-    )
-    const slash = path.lastIndexOf('/')
-    groups.push({
+  const text = filter.text?.trim().toLowerCase() ?? ''
+  const query = path.toLowerCase().includes(text) ? '' : text
+  const items = diagnostics.map(problemItem).filter(item => matches(item, filter, query))
+  if (!items.length) return []
+  items.sort(
+    (left, right) =>
+      Number(left.stale) - Number(right.stale) ||
+      left.severity - right.severity ||
+      (left.line ?? 0) - (right.line ?? 0) ||
+      (left.column ?? 0) - (right.column ?? 0)
+  )
+  const slash = path.lastIndexOf('/')
+  return [
+    {
+      otherPack: filter.otherPack,
       path,
       name: !path ? 'Project / runtime' : slash < 0 ? path : path.slice(slash + 1),
       directory: slash < 0 ? '' : path.slice(0, slash),
       errors: items.filter(item => item.severity === 1 && !item.stale).length,
       warnings: items.filter(item => item.severity === 2 && !item.stale).length,
       items
-    })
-  }
-  groups.sort(
-    (left, right) =>
-      Number(right.errors > 0) - Number(left.errors > 0) || left.path.localeCompare(right.path)
-  )
-  return groups
+    }
+  ]
+}
+
+/** Files with errors first, then by path. Stale findings never count as errors. */
+const byErrorsAndPath = (left: ProblemGroup, right: ProblemGroup) =>
+  Number(right.errors > 0) - Number(left.errors > 0) || left.path.localeCompare(right.path)
+
+/** Problems grouped by file. */
+export function groupProblems(
+  problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
+  filter: ProblemFilter = {}
+): ProblemGroup[] {
+  return [...problems]
+    .flatMap(([path, diagnostics]) => problemGroup(path, diagnostics, filter))
+    .sort(byErrorsAndPath)
+}
+
+/** The groups of a project, and what they were made from. */
+export type ProblemList = {
+  readonly groups: readonly ProblemGroup[]
+  readonly filter: ProblemFilter
+  readonly revision: number
+}
+
+/** Follows the problems of a project. Only files with other problems get a new group. */
+export function listProblems(
+  problems: ProjectProblems,
+  filter: ProblemFilter,
+  before?: ProblemList
+): ProblemList {
+  const { revision } = problems
+  if (before?.filter !== filter)
+    return { groups: groupProblems(problems, filter), filter, revision }
+  const changed = new Set(problems.changedSince(before.revision))
+  const groups = before.groups.filter(({ path }) => !changed.has(path) && problems.has(path))
+  for (const path of changed) groups.push(...problemGroup(path, problems.get(path) ?? [], filter))
+  return { groups: groups.sort(byErrorsAndPath), filter, revision }
 }
 
 export type ProblemRow =
   | { kind: 'group'; key: string; group: ProblemGroup; collapsed: boolean }
   | { kind: 'item'; key: string; group: ProblemGroup; item: ProblemItem }
 
-/** Flattens groups into one row per file header and per visible problem, for virtualized rendering. */
+/**
+ * A row for each file and for each of its visible problems. They are worked out from the groups
+ * when the list shows them, because there can be tens of thousands.
+ */
 export function problemRows(
   groups: readonly ProblemGroup[],
   collapsed: ReadonlySet<string>
-): ProblemRow[] {
-  const rows: ProblemRow[] = []
-  for (const group of groups) {
-    const isCollapsed = collapsed.has(group.path)
-    rows.push({ kind: 'group', key: `group:${group.path}`, group, collapsed: isCollapsed })
-    if (isCollapsed) continue
-    group.items.forEach((item, index) => {
-      rows.push({ kind: 'item', key: `item:${group.path}:${index}`, group, item })
-    })
-  }
-  return rows
-}
-
-type ProblemTally = { errors: number; warnings: number; infos: number }
-
-const tallies = new WeakMap<readonly ProblemDiagnostic[], ProblemTally>()
-
-/** Count current diagnostics by severity once per array identity; unchanged files are reused across flushes. */
-export function tallyProblems(diagnostics: readonly ProblemDiagnostic[]): ProblemTally {
-  let tally = tallies.get(diagnostics)
-  if (!tally) {
-    tally = { errors: 0, warnings: 0, infos: 0 }
-    for (const diagnostic of diagnostics) {
-      if (diagnostic.stale) continue
-      const severity = diagnostic.severity ?? 1
-      if (severity === 1) tally.errors++
-      else if (severity === 2) tally.warnings++
-      else tally.infos++
+): TreeRows<ProblemRow> {
+  /** The row of each file, and behind them the number of all rows. */
+  const starts = new Int32Array(groups.length + 1)
+  const numbers = new Map<string, number>()
+  groups.forEach(({ path, items }, number) => {
+    numbers.set(path, number)
+    starts[number + 1] = starts[number]! + 1 + (collapsed.has(path) ? 0 : items.length)
+  })
+  const length = starts[groups.length]!
+  /** The last file that starts at a row or above it. */
+  const numberAt = (row: number) => {
+    let low = 0
+    let high = groups.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (starts[middle]! <= row) low = middle
+      else high = middle - 1
     }
-    tallies.set(diagnostics, tally)
-  }
-  return tally
-}
-
-/**
- * Whether the same files have as many problems of each severity. Problems move with nearly every
- * key, but whatever only counts them stays as it is.
- */
-export function sameTallies(
-  before: ReadonlyMap<string, readonly ProblemDiagnostic[]>,
-  after: ReadonlyMap<string, readonly ProblemDiagnostic[]>
-): boolean {
-  if (before.size !== after.size) return false
-  for (const [path, diagnostics] of after) {
-    const previous = before.get(path)
-    if (previous === diagnostics) continue
-    if (!previous) return false
-    const left = tallyProblems(previous)
-    const right = tallyProblems(diagnostics)
-    if (
-      left.errors !== right.errors ||
-      left.warnings !== right.warnings ||
-      left.infos !== right.infos
-    )
-      return false
-  }
-  return true
-}
-
-/** Explorer badge lookup: files read their cached tally on demand, folders sum their descendants. */
-export type ProblemPathSummary = {
-  get(path: string): PathProblemSummary | undefined
-}
-
-function badge(errors: number, warnings: number): PathProblemSummary | undefined {
-  return errors || warnings ? { severity: errors ? 1 : 2, count: errors + warnings } : undefined
-}
-
-export function summarizeProblemPaths(
-  problems: ReadonlyMap<string, readonly ProblemDiagnostic[]>
-): ProblemPathSummary {
-  // Files vastly outnumber folders: bucket each file into its direct parent, then
-  // fold the few parent totals into their ancestors. File badges are never materialized.
-  const parents = new Map<string, { errors: number; warnings: number }>()
-  for (const [path, diagnostics] of problems) {
-    if (!path) continue
-    // Only current errors and warnings decorate the explorer.
-    const { errors, warnings } = tallyProblems(diagnostics)
-    if (!errors && !warnings) continue
-    const slash = path.lastIndexOf('/')
-    if (slash <= 0) continue
-    const parent = path.slice(0, slash)
-    const total = parents.get(parent)
-    if (total) {
-      total.errors += errors
-      total.warnings += warnings
-    } else parents.set(parent, { errors, warnings })
-  }
-  const folders = new Map<string, { errors: number; warnings: number }>()
-  for (const [parent, { errors, warnings }] of parents) {
-    let folder: string | undefined = parent
-    while (folder) {
-      const total = folders.get(folder)
-      if (total) {
-        total.errors += errors
-        total.warnings += warnings
-      } else folders.set(folder, { errors, warnings })
-      const slash = folder.lastIndexOf('/')
-      folder = slash > 0 ? folder.slice(0, slash) : undefined
-    }
+    return low
   }
   return {
-    get(path) {
-      if (!path) return undefined
-      const diagnostics = problems.get(path)
-      if (diagnostics) {
-        const { errors, warnings } = tallyProblems(diagnostics)
-        return badge(errors, warnings)
-      }
-      const folder = folders.get(path)
-      return folder && badge(folder.errors, folder.warnings)
+    length,
+    at(row) {
+      if (row < 0 || row >= length) return undefined
+      const number = numberAt(row)
+      const group = groups[number]!
+      const index = row - starts[number]! - 1
+      return index < 0
+        ? { kind: 'group', key: `group:${group.path}`, group, collapsed: collapsed.has(group.path) }
+        : { kind: 'item', key: `item:${group.path}:${index}`, group, item: group.items[index]! }
+    },
+    rowOf(key) {
+      const isGroup = key.startsWith('group:')
+      const end = isGroup ? key.length : key.lastIndexOf(':')
+      const number = numbers.get(key.slice(key.indexOf(':') + 1, end))
+      if (number === undefined) return -1
+      const row = starts[number]! + (isGroup ? 0 : Number(key.slice(end + 1)) + 1)
+      return row < starts[number + 1]! ? row : -1
+    },
+    placeOf(row) {
+      const number = numberAt(row)
+      const start = starts[number]!
+      return row === start
+        ? { level: 1, parent: -1, position: number + 1, siblings: groups.length }
+        : { level: 2, parent: start, position: row - start, siblings: groups[number]!.items.length }
     }
   }
+}
+
+/** Explorer badges: files have their own problems, folders those of everything inside. */
+export type ProblemPathSummary = {
+  get(path: string): PathProblemSummary | undefined
 }
 
 export function problemSeverityIcon(severity: number): { icon: string; class: string } {
@@ -276,8 +271,9 @@ export function problemDetails(item: ProblemItem): string {
   return [
     item.message,
     item.context,
+    item.packFolder,
     item.source,
-    item.stale ? 'Not reported since the last build; may already be fixed.' : undefined,
+    item.stale ? 'From an earlier load. This problem may already be fixed.' : undefined,
     item.logLevel ? `Log level: ${item.logLevel}` : undefined,
     times ? `Time: ${times}` : undefined,
     item.occurrences > 1 ? `Occurrences: ${item.occurrences}` : undefined

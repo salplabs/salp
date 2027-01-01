@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
-import { Button, Empty, EmptyState, SidebarNotice } from '@salpland/ui'
+import { Button, Empty, SidebarNotice } from '@salplabs/ui'
 import {
   addFlowerPottable,
   blockVisualEdits,
@@ -7,7 +7,7 @@ import {
   isFlowerPottable,
   readBlockVisual,
   type BlockVisual
-} from '@salpland/editor-model'
+} from '@salplabs/editor-model'
 import { LookDraws, OwnershipNotice } from './ModelLookCard'
 import { ModelLookGeometry } from './ModelLookLayers'
 import { ModelLookMaterialInstances } from './ModelLookMaterialInstances'
@@ -87,7 +87,7 @@ export function ModelBlockLook(props: { preview: ModelPreviewController; id: str
     <Show
       when={visual()}
       fallback={
-        <EmptyState
+        <Empty
           variant="sidebar"
           icon="box"
           title="No such look"

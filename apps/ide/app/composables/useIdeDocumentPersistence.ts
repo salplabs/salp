@@ -1,3 +1,4 @@
+import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
   Accessor,
   createEffect,
@@ -8,16 +9,17 @@ import {
   untrack
 } from '@solidjs/signals'
 import { useToast } from '~/composables/useToast'
-import { hostErrorFromUnknown } from '@salpland/ide-runtime/protocol'
-import { isOperationRetired } from '@salpland/ide-core/workspace'
+import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
+import { isOperationRetired } from '@salplabs/ide-core/workspace'
 
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from './useProjectWorkspace'
-import type { AssetChange } from '@salpland/asset-source'
+import type { AssetChange } from '@salplabs/asset-source'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
+import { ReportedSaveError } from '~/utils/reportSave'
 import { ensureProjectParentDirectories, writeProjectAssetBytes } from '~/utils/projectAssetWriter'
-import { createLatestValueQueue, type LatestValueQueue } from '@salpland/task-queue'
+import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
 import {
   captureProjectOperation,
   type ProjectOperation,
@@ -53,7 +55,7 @@ export type IdeDocumentPersistenceOptions = {
   notifyWorkspaceFileChange: (
     path: string,
     source: string | null,
-    options?: { emitAssetChange?: boolean }
+    options?: { emitAssetChange?: boolean; revision?: number }
   ) => Promise<void>
   captureFileChangeNotifications?: CaptureFileChangeNotifications
   emitAssetChange: (change: Omit<AssetChange, 'revision'>) => void
@@ -88,9 +90,9 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     generation: number
     operation: ProjectOperation
     notify: IdeDocumentPersistenceOptions['notifyWorkspaceFileChange']
-    notifyOverlay: (path: string, source: string) => Promise<void>
+    notifyOverlay: (path: string, source: DraftSource) => Promise<void>
   }
-  type PendingOverlay = { path: string; source: string; dirty?: boolean }
+  type PendingOverlay = { path: string; source: DraftSource; dirty?: boolean }
   type PendingImageOverlay = { path: string; bytes: Uint8Array; dirty: boolean }
   type QueuedOverlay = PendingOverlay & { scope: OverlayScope }
   type QueuedImageOverlay = PendingImageOverlay & { scope: OverlayScope }
@@ -170,7 +172,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       notify: notify ?? options.notifyWorkspaceFileChange,
       notifyOverlay: notify
         ? (path, source) => notify(path, source, { overlay: true })
-        : options.notifyWorkspaceFileChange
+        : (path, source) => options.notifyWorkspaceFileChange(path, source.toString())
     }
   }
 
@@ -215,11 +217,15 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
   })
   if (getOwner()) onCleanup(disposeOverlayQueues)
 
+  type TextSave = {
+    path: string
+    content: string
+    /** A change to a closed file must still find it closed and with this text on disk. */
+    closedSource?: string
+  }
   async function persistTextFile(
     opened: OpenProject,
-    path: string,
-    content: string,
-    scheduleWatch: boolean
+    { path, content, closedSource }: TextSave
   ): Promise<boolean> {
     const scope = currentOverlayScope()
     if (!scope || scope.projectId !== opened.id || scope.session !== opened.session) return false
@@ -258,6 +264,13 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       }
       // A first save may target a folder that does not exist yet.
       await ensureProjectParentDirectories(scope.operation.fs, path)
+      if (
+        closedSource !== undefined &&
+        (document ||
+          (await scope.operation.fs.readText(path)) !== closedSource ||
+          options.documents.getResource(path))
+      )
+        throw new Error(`${path} changed before it could be saved. Try again.`)
       await scope.operation.fs.writeText(path, content)
       if (
         document &&
@@ -271,24 +284,23 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       if (!isCurrentOverlayScope(scope)) return
       // Re-read after queued overlays finish, so a save cannot replace a newer edit.
       const current = options.documents.getResource(path)
+      const overlay = current && !isSavedRevision()
       await dispatchWorkspaceMutations(
         {
           session: opened.session,
           fs: scope.operation.fs,
           isCurrent: () => isCurrentOverlayScope(scope),
-          notifyLsp: async (changedPath, source) => {
-            if (isCurrentOverlayScope(scope)) await scope.notify(changedPath, source)
+          notifyLsp: async (changedPath, source, revision) => {
+            if (!isCurrentOverlayScope(scope)) return
+            if (overlay) await scope.notify(changedPath, source)
+            else await scope.notify(changedPath, source, { revision })
           },
-          ...(scheduleWatch
-            ? {
-                scheduleWatch: () => {
-                  if (isCurrentOverlayScope(scope)) options.scheduleWatchBuild(path)
-                }
-              }
-            : {})
+          scheduleWatch: () => {
+            if (isCurrentOverlayScope(scope)) options.scheduleWatchBuild(path)
+          }
         },
         [
-          current && !isSavedRevision()
+          overlay
             ? { kind: 'change', path, content: current.snapshot().source }
             : { kind: 'save', path, content }
         ]
@@ -355,11 +367,15 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     return submitted
   }
 
+  function refuseSave(): false {
+    toast.add({ title: 'Save failed', description: 'No project is open.', color: 'error' })
+    return false
+  }
+
   async function onSaveImage(payload: { path: string; bytes: Uint8Array }): Promise<boolean> {
     const opened = options.workspace.currentProject()
-    if (!opened) return false
     const scope = currentOverlayScope()
-    if (!scope) return false
+    if (!opened || !scope) return refuseSave()
     type SaveState = { revision: number; conflict?: boolean; sourceConflict?: boolean }
     // Binary transactions stage synchronously before their native publication.
     // Persistence must compare accepted revisions, just as the text save path does.
@@ -440,14 +456,14 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     }
   }
 
-  async function onSave(payload: { path: string; content: string }): Promise<boolean> {
+  async function onSave(payload: TextSave): Promise<boolean> {
     const opened = options.workspace.currentProject()
     const scope = currentOverlayScope()
-    if (!opened || !scope) return false
+    if (!opened || !scope) return refuseSave()
     const file = options.documents.getByPath(payload.path)
     if (file) options.documents.setSaving(file.id, true)
     try {
-      const saved = await persistTextFile(opened, payload.path, payload.content, true)
+      const saved = await persistTextFile(opened, payload)
       // After the write, and fresh: a read already in flight predates it. Editors'
       // change gutters switch a newly changed file's base to the index from this.
       if (saved) void options.refreshGitStatus?.({ fresh: true })
@@ -597,11 +613,6 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     closeQueue = []
   }
 
-  function onCloseConfirmOpenChange(open: boolean) {
-    if (open) closeConfirmOpen[1](() => true)
-    else if (closeBatch) cancelCloseConfirm()
-  }
-
   async function flushOverlays() {
     const scope = currentOverlayScope()
     if (!scope) return
@@ -684,7 +695,7 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       closeConfirmFiles[1]([])
       closeBatch = null
     } catch (error) {
-      if (!isCurrent()) return
+      if (!isCurrent() || error instanceof ReportedSaveError) return
       toast.add({
         title: operation === 'save' ? 'Save failed' : 'Could not discard changes',
         description: describePersistenceError(error),
@@ -801,11 +812,9 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     onImageOverlay,
     onSaveImage,
     onSave,
-    closeEditorFile,
     onRequestClose,
     onRequestCloseMany,
     cancelCloseConfirm,
-    onCloseConfirmOpenChange,
     saveAndCloseConfirm,
     discardAndCloseConfirm,
     onOverlay

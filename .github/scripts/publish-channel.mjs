@@ -11,12 +11,12 @@ import { main } from './performance.mjs'
 
 export const CHANNEL_MARKER = 'Built from commit '
 
-export function channelNotes(channel, tag, commit) {
+export function channelNotes(channel, tag, commit, data) {
   return [
     `Update manifest for the ${channel} channel, currently ${tag}.`,
     `Download installers from the ${tag} release; this release only serves \`latest.json\`.`,
     '',
-    `${CHANNEL_MARKER}${commit}.`
+    `${CHANNEL_MARKER}${commit} with data commit ${data}.`
   ].join('\n')
 }
 
@@ -31,21 +31,26 @@ main(import.meta.url, async () => {
       channel: { type: 'string' },
       tag: { type: 'string' },
       directory: { type: 'string', default: join(ROOT, 'dist') },
-      repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salpland/salp' },
+      repository: { type: 'string', default: process.env.GITHUB_REPOSITORY ?? 'salplabs/salp' },
       commit: { type: 'string', default: process.env.GITHUB_SHA },
+      data: { type: 'string' },
       keep: { type: 'string' }
     }
   })
   if (!['beta', 'nightly'].includes(values.channel))
     throw new Error('--channel must be beta or nightly')
-  if (!values.tag || !values.commit) throw new Error('--tag and --commit are required')
+  if (!values.tag || !values.commit || !values.data)
+    throw new Error('--tag, --commit and --data are required')
   const gh = (...args) =>
     run('gh', [...args, '--repo', values.repository], { stdio: 'pipe', encoding: 'utf8' })
+  publishChannel(values, gh)
+})
+
+export function publishChannel(values, gh) {
   const release = `channel-${values.channel}`
-  const notes = channelNotes(values.channel, values.tag, values.commit)
+  const notes = channelNotes(values.channel, values.tag, values.commit, values.data)
   try {
     gh('release', 'view', release, '--json', 'tagName')
-    gh('release', 'edit', release, '--notes', notes)
   } catch {
     gh(
       'release',
@@ -58,10 +63,11 @@ main(import.meta.url, async () => {
       '--title',
       `${values.channel[0].toUpperCase()}${values.channel.slice(1)} update channel`,
       '--notes',
-      notes
+      'Waiting for the first update manifest.'
     )
   }
   gh('release', 'upload', release, join(values.directory, 'latest.json'), '--clobber')
+  gh('release', 'edit', release, '--notes', notes)
   if (values.keep) {
     const tags = gh('release', 'list', '--limit', '200', '--json', 'tagName', '-q', '.[].tagName')
       .stdout.split('\n')
@@ -70,4 +76,4 @@ main(import.meta.url, async () => {
       gh('release', 'delete', tag, '--cleanup-tag', '--yes')
   }
   console.log(`${release} → ${values.tag}`)
-})
+}
