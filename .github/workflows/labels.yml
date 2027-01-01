@@ -3,8 +3,9 @@ name: Label issues and pull requests
 on:
   issues:
     types: [opened, edited]
-  # Never check out or run code of the pull request here: this can write.
-  pull_request_target:
+  # GitHub blocks `pull_request_target` in public repositories. With this one, pull requests of
+  # forks and Dependabot can't write, so start the workflow by hand to label them.
+  pull_request:
     types: [opened, edited, synchronize]
   workflow_dispatch:
     inputs:
@@ -24,6 +25,7 @@ concurrency:
 
 jobs:
   label:
+    if: ${{ !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
