@@ -11,7 +11,14 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-it('explains what is wrong in a row, and fixes it', async () => {
+const shown = () => document.querySelector<HTMLElement>('.salp-hover:not([hidden])')
+const explain = () => {
+  json.menu()
+  json.menuItems.now[0]!.find(({ id }) => id === 'explain')!.onSelect!()
+}
+
+/** A form whose first row has a problem. */
+function open() {
   const text = new EditorDocument('{"kind": "asd", "fine": 1}')
   json = new JsonForm(text, { identity: 'test' })
   const { view, form } = json
@@ -29,6 +36,12 @@ it('explains what is wrong in a row, and fixes it', async () => {
   view.flush()
   form.activate(0)
   json.moved()
+  return text
+}
+
+it('explains what is wrong in a row, and fixes it', async () => {
+  const text = open()
+  const { view } = json
   expect(json.about.now).toMatchObject({ text: 'No `asd` here.', tone: 'warning' })
 
   view.element.dispatchEvent(new Event('pointerenter'))
@@ -43,19 +56,14 @@ it('explains what is wrong in a row, and fixes it', async () => {
   }
   move(0)
   const popup = await vi.waitFor(() => {
-    const found = document.querySelector<HTMLElement>('.salp-hover:not([hidden])')
-    expect(found).not.toBeNull()
-    return found!
+    expect(shown()).not.toBeNull()
+    return shown()!
   })
   expect(popup.textContent).toBe('No asd here.Change to cowenum')
 
   // Without a pointer, the menu opens it.
   json.hideHover()
   expect(popup.hidden).toBe(true)
-  const explain = () => {
-    json.menu()
-    json.menuItems.now[0]!.find(({ id }) => id === 'explain')!.onSelect!()
-  }
   explain()
   await vi.waitFor(() => expect(popup.hidden).toBe(false))
   view.go(1)
@@ -67,4 +75,12 @@ it('explains what is wrong in a row, and fixes it', async () => {
   popup.querySelector('button')!.click()
   expect(JSON.parse(text.text.toString())).toEqual({ kind: 'cow', fine: 1 })
   expect(popup.hidden).toBe(true)
+})
+
+it('explains nothing once the row was left while the explanation loads', async () => {
+  open()
+  explain()
+  json.view.go(1)
+  await vi.dynamicImportSettled()
+  expect(shown()).toBeNull()
 })

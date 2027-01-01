@@ -144,7 +144,9 @@ export class JsonForm implements FormHost {
   }
 
   private async explain(row: number): Promise<void> {
-    await (await this.loadHover())?.showAt(row)
+    const hover = await this.loadHover()
+    const { form } = this
+    if (row === form.active && form.severityOf(row)) await hover?.showAt(row)
   }
 
   commentError(text: string): void {
