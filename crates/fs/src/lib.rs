@@ -316,6 +316,20 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
+    /// [`Self::save`] for each pair, with the rules of [`Self::write_batch`].
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        Box::pin(async move {
+            let saves = files
+                .iter()
+                .map(|(path, bytes)| self.save(path, bytes))
+                .collect();
+            Ok(in_flight(saves).await)
+        })
+    }
+
     /// Add `bytes` to the end of a file that exists, in one write. Two
     /// processes that append at once both keep what they add. The default
     /// writes the whole file again.

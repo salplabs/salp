@@ -104,6 +104,13 @@ impl ProjectFs for ReportedFs {
         let paths = files.iter().map(|(path, _)| *path);
         self.report(paths, self.inner.write_batch(files))
     }
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        let paths = files.iter().map(|(path, _)| *path);
+        self.report(paths, self.inner.save_batch(files))
+    }
     fn write_batch_shared<'a>(
         &'a self,
         files: &'a [(&'a Utf8Path, SharedSource)],

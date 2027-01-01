@@ -658,8 +658,8 @@ async fn keeping_a_case_only_rename_under_a_numeric_project_preserves_the_conten
     );
 }
 
-/// A project on a volume with room for `room` more bytes. As with
-/// [`salp_fs::NativeFs`], a file whose write fails halfway is left empty.
+/// A project on a volume with room for `room` more bytes. Only a file that is saved
+/// keeps its text when the new one doesn't fit.
 struct FullFs {
     inner: MemFs,
     room: std::sync::atomic::AtomicI64,
@@ -671,16 +671,23 @@ impl ProjectFs for FullFs {
     }
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async move {
-            if is_internal(path.as_str()) {
-                return self.inner.write(path, bytes).await;
-            }
-            let before = self.inner.read(path).await.unwrap_or_default();
-            let room = self.room.fetch_add(before.len() as i64, Ordering::SeqCst);
-            if room + (before.len() as i64) < bytes.len() as i64 {
+            let saved = self.save(path, bytes).await;
+            if saved.is_err() {
                 self.inner.write(path, b"").await?;
-                return Err(FsError::Other("no space left on device".into()));
             }
-            self.room.fetch_sub(bytes.len() as i64, Ordering::SeqCst);
+            saved
+        })
+    }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            if !is_internal(path.as_str()) {
+                let before = self.inner.read(path).await.unwrap_or_default();
+                let needed = bytes.len() as i64 - before.len() as i64;
+                if self.room.fetch_sub(needed, Ordering::SeqCst) < needed {
+                    self.room.fetch_add(needed, Ordering::SeqCst);
+                    return Err(FsError::Other("no space left on device".into()));
+                }
+            }
             self.inner.write(path, bytes).await
         })
     }

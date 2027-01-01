@@ -827,42 +827,23 @@ impl DraftFs {
                 .iter()
                 .map(|(path, bytes, _)| (path.as_path(), bytes.as_ref()))
                 .collect();
-            let written = match self.base.write_batch(&batch).await {
+            let written = match self.base.save_batch(&batch).await {
                 Ok(written) => written,
                 Err(error) => {
                     failure = Some(error);
                     break;
                 }
             };
-            let mut emptied = Vec::new();
-            let mut succeeded = Vec::new();
-            for (content, written) in contents.iter().zip(written) {
-                let (path, _, current) = content;
+            for ((path, ..), written) in contents.iter().zip(written) {
                 match written {
-                    Ok(()) => succeeded.push(content),
+                    Ok(()) => {
+                        kept.written.push(path.as_str().to_owned());
+                        done.push(path.clone());
+                    }
                     Err(error) => {
                         failure.get_or_insert(error);
-                        let had = current.as_ref().is_some_and(|current| !current.is_empty());
-                        if had && matches!(self.base.read(path).await, Ok(left) if left.is_empty())
-                        {
-                            emptied.push(content);
-                        }
                     }
                 }
-            }
-            if !emptied.is_empty() {
-                // The disk is full, and a write that fails halfway leaves its file
-                // empty. Undoing the batch makes room for what they had.
-                for (path, _, current) in succeeded.drain(..).chain(emptied) {
-                    let _ = match current {
-                        Some(current) => self.base.write(path, current).await,
-                        None => self.base.remove_file(path).await,
-                    };
-                }
-            }
-            for (path, _, _) in succeeded {
-                kept.written.push(path.as_str().to_owned());
-                done.push(path.clone());
             }
         }
         if failure.is_some() && !kept.deleted.is_empty() {
@@ -873,7 +854,7 @@ impl DraftFs {
                 if let (Some(current), false) = (current, written.contains(path)) {
                     if matches!(self.read_base(path).await, Ok(None)) {
                         let old = respelled.get(path).unwrap_or(path);
-                        if self.base.write(old, current).await.is_ok() {
+                        if self.base.save(old, current).await.is_ok() {
                             // Keeping again starts from the same names.
                             done.retain(|done| done != old);
                         }
@@ -1862,6 +1843,14 @@ impl ProjectFs for DraftFs {
             self.apply(edits).await?;
             Ok(files.iter().map(|_| Ok(())).collect())
         })
+    }
+
+    /// One edit as well. Keeping this draft is what reaches the user's files.
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        self.write_batch(files)
     }
 
     fn publish_new<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {

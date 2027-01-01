@@ -356,5 +356,7 @@ async fn a_save_asks_the_disk_through_every_wrapper() {
     let fs = reported(sources.filesystem(disk), Arc::default(), "project".into());
     let path = Utf8Path::new("BP/a.json");
     assert!(fs.save(path, b"new").await.is_err());
+    let batch = fs.save_batch(&[(path, b"new")]).await.unwrap();
+    assert!(batch[0].is_err());
     fs.write(path, b"new").await.unwrap();
 }
