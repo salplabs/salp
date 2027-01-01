@@ -40,5 +40,10 @@ try {
   Copy-Item (Join-Path $tmp 'salp.exe') (Join-Path $bin 'salp.exe') -Force
   New-Item -ItemType File -Force -Path (Join-Path $root 'INSTALLER_MANAGED') | Out-Null
 } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
-if (!$NoModifyPath -and (($env:Path -split ';') -notcontains $bin)) { [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path', 'User'));$bin", 'User'); Write-Output "Add $bin to PATH (or restart your terminal)." }
+if (!$NoModifyPath) {
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($userPath -split ';') -notcontains $bin) { [Environment]::SetEnvironmentVariable('Path', (@($userPath, $bin) | Where-Object { $_ }) -join ';', 'User') }
+  # Only new terminals read the setting above.
+  if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }
+}
 Write-Output "Installed Salp to $bin\salp.exe. Run: salp --help"

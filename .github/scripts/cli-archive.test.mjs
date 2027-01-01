@@ -81,36 +81,43 @@ test('CLI archives retain binary permissions, resource bytes and attribution', a
     assert.equal(statSync(join(extracted, 'salp')).mode & 0o777, 0o755)
 })
 const platform = PLATFORMS[`${process.platform}-${process.arch}`]
+/** A release with an installer that runs in a home folder of its own. */
+async function installerFixture() {
+  const root = temporary('salp-cli-archive-test-')
+  const stage = join(root, 'stage')
+  const asset = `salp-${platform}.tar.gz`
+  mkdirSync(stage)
+  for (const name of [
+    'salp-bedrock-fixture.bin',
+    'LICENSE',
+    'bedrock-LICENSE',
+    'bedrock-LICENSE.bridge-core',
+    'bedrock-LICENSE-DOCS',
+    'bedrock-README.md'
+  ])
+    writeFileSync(join(stage, name), 'fixture')
+  writeFileSync(join(stage, 'salp'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  await createArchive(join(root, asset), stage)
+  writeFileSync(join(root, 'SHA256SUMS'), `${digest(join(root, asset))}  ${asset}\n`)
+  const install = (dir, env = {}) =>
+    run('sh', [join(ROOT, 'scripts/install.sh')], {
+      cwd: root,
+      check: false,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        SHELL: '/bin/zsh',
+        SALP_INSTALL_DIR: dir,
+        SALP_RELEASE_BASE_URL: pathToFileURL(root).href,
+        ...env
+      }
+    })
+  return { root, install }
+}
 test.skipIf(!platform || process.platform === 'win32')(
   'installer refuses directories in place of its executable',
   async () => {
-    const root = temporary('salp-cli-archive-test-')
-    const stage = join(root, 'stage')
-    const asset = `salp-${platform}.tar.gz`
-    mkdirSync(stage)
-    for (const name of [
-      'salp-bedrock-fixture.bin',
-      'LICENSE',
-      'bedrock-LICENSE',
-      'bedrock-LICENSE.bridge-core',
-      'bedrock-LICENSE-DOCS',
-      'bedrock-README.md'
-    ])
-      writeFileSync(join(stage, name), 'fixture')
-    writeFileSync(join(stage, 'salp'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    await createArchive(join(root, asset), stage)
-    writeFileSync(join(root, 'SHA256SUMS'), `${digest(join(root, asset))}  ${asset}\n`)
-    const install = dir =>
-      run('sh', [join(ROOT, 'scripts/install.sh')], {
-        cwd: root,
-        check: false,
-        env: {
-          ...process.env,
-          HOME: root,
-          SALP_INSTALL_DIR: dir,
-          SALP_RELEASE_BASE_URL: pathToFileURL(root).href
-        }
-      })
+    const { root, install } = await installerFixture()
     const clean = join(root, 'clean')
     const success = await install(clean)
     assert.equal(success.status, 0, success.stderr)
@@ -125,6 +132,51 @@ test.skipIf(!platform || process.platform === 'win32')(
       assert.ok(statSync(existing).isDirectory())
       assert.equal(existsSync(join(existing, 'salp.next')), false)
     }
+  }
+)
+test.skipIf(!platform || process.platform === 'win32')(
+  'installer adds Salp to the PATH of new terminals once',
+  async () => {
+    const { root, install } = await installerFixture()
+    const dir = join(root, 'my salp')
+    const mac = process.platform === 'darwin'
+    const read = file =>
+      existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : ''
+    writeFileSync(join(root, '.zshrc'), 'alias ll=ls') // Without a line break at the end.
+    for (const [shell, file, line] of [
+      ['zsh', '.zshrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
+      ['bash', mac ? '.bash_profile' : '.bashrc', 'export PATH="$HOME/my salp/bin:$PATH"'],
+      ['fish', '.config/fish/conf.d/salp.fish', 'fish_add_path --global "$HOME/my salp/bin"'],
+      ['dash', '.profile', 'export PATH="$HOME/my salp/bin:$PATH"']
+    ]) {
+      const SHELL = `/bin/${shell}`
+      const untouched = await install(dir, { SHELL, SALP_NO_MODIFY_PATH: '1' })
+      assert.match(untouched.stdout, /^Add .+ to PATH/m)
+      const before = read(file)
+      assert.equal(before.includes('Salp'), false)
+      for (let run = 0; run < 2; run++) {
+        const result = await install(dir, { SHELL })
+        assert.equal(result.status, 0, result.stderr)
+        assert.ok(result.stdout.includes(join(root, file)), result.stdout)
+        assert.equal(read(file), `${before}\n# Salp\n${line}\n`)
+      }
+    }
+    const found = await run('sh', ['-c', '. "$HOME/.zshrc"; command -v salp'], {
+      cwd: root,
+      env: { PATH: '/usr/bin:/bin', HOME: root }
+    })
+    assert.equal(found.stdout.trim(), join(dir, 'bin/salp'))
+
+    const written = read('.zshrc')
+    const present = await install(dir, { PATH: `${join(dir, 'bin')}:${process.env.PATH}` })
+    assert.match(present.stdout, /^Run: salp --help/m)
+    // Salp is installed all the same if the file can't be written, or the folder's name needs escaping.
+    const blocked = await install(dir, { ZDOTDIR: join(root, 'SHA256SUMS') })
+    assert.equal(blocked.status, 0, blocked.stderr)
+    assert.match(blocked.stdout, /^Add .+ to PATH/m)
+    const odd = await install(join(root, 'a$b'))
+    assert.match(odd.stdout, /^Add .+ to PATH/m)
+    assert.equal(read('.zshrc'), written)
   }
 )
 test('untrusted CLI archive paths cannot escape extraction', async () => {

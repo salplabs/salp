@@ -115,6 +115,7 @@ async function smoke(archive) {
     const installEnv = {
       ...env,
       SALP_INSTALL_DIR: join(root, 'installation'),
+      SALP_NO_MODIFY_PATH: '1',
       SALP_RELEASE_BASE_URL: `http://127.0.0.1:${server.address().port}`
     }
     const installer =
