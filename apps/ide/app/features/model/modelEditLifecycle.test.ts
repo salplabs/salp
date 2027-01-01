@@ -1028,7 +1028,7 @@ it('stages baked keys and authored curves together without touching neighboring 
     setGraphInterpolation,
     restoreAnimationEditorData,
     animationEditorDataPath,
-    serializeAnimationDocument
+    animationDocumentValue
   } = await import('@salplabs/editor-model')
   const source =
     '{"animations":{"walk":{"bones":{"arm":{"position":{"0":[0,0,0],"1":[1,1,1]}},"leg":{"position":{"0":[1,2,3],"1":[4,5,6]}},"opaque": 1.00}}}}'
@@ -1055,9 +1055,9 @@ it('stages baked keys and authored curves together without touching neighboring 
     await h.session.flush()
     expect(file.snapshot().source).toContain('"opaque": 1.00')
     const native = await parseAnimationDocument(file.snapshot().source)
-    const restored = await restoreAnimationEditorData(native, sidecar.snapshot().source)
-    expect(JSON.parse(serializeAnimationDocument(restored, { bake: false }))).toEqual(
-      JSON.parse(serializeAnimationDocument(next, { bake: false }))
+    const restored = restoreAnimationEditorData(native, sidecar.snapshot().source)
+    expect(animationDocumentValue(restored, { bake: false })).toEqual(
+      animationDocumentValue(next, { bake: false })
     )
     expect(restored.animations.walk!.bones.leg!.editorBezier).toEqual(walk.bones.leg!.editorBezier)
   }

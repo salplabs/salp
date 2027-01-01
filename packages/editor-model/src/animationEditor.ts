@@ -435,11 +435,8 @@ export function animationDocumentValue(
   }
 }
 
-export function serializeAnimationDocument(
-  document: AnimationDocument,
-  options: { bake?: boolean } = {}
-): string {
-  return `${JSON.stringify(animationDocumentValue(document, options), null, 2)}\n`
+export function serializeAnimationDocument(document: AnimationDocument): string {
+  return `${JSON.stringify(animationDocumentValue(document), null, 2)}\n`
 }
 
 export function cloneAnimationDocument(document: AnimationDocument): AnimationDocument {

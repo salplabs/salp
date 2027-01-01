@@ -95,7 +95,7 @@ describe('Bézier animation authoring', () => {
     })
     doc.animations.test = setBoneKeyframeChannelValue(clip, 'root', 1, 'position', [12, 20, 30])
     const native = await parseAnimationDocument(serializeAnimationDocument(doc))
-    const reopened = await restoreAnimationEditorData(native, serializeAnimationEditorData(doc)!)
+    const reopened = restoreAnimationEditorData(native, serializeAnimationEditorData(doc)!)
     const key = graphKeyframes(reopened.animations.test!, 'root', 'position').find(
       k => k.time === 1
     )
@@ -142,7 +142,7 @@ describe('Bézier animation authoring', () => {
     doc.animations.test = result.clip
     const native = await parseAnimationDocument(serializeAnimationDocument(doc))
     const data = serializeAnimationEditorData(doc)
-    const reopened = data ? await restoreAnimationEditorData(native, data) : native
+    const reopened = data ? restoreAnimationEditorData(native, data) : native
     const key = graphKeyframes(reopened.animations.test!, 'root', 'position').find(
       k => k.time === 1
     )
@@ -168,7 +168,7 @@ describe('Bézier animation authoring', () => {
     const doc = curved()
     const sidecar = serializeAnimationEditorData(doc)!
     const gameFile = await parseAnimationDocument(serializeAnimationDocument(doc))
-    const reopened = await restoreAnimationEditorData(gameFile, sidecar)
+    const reopened = restoreAnimationEditorData(gameFile, sidecar)
     expect(graphKeyframes(reopened.animations.test!, 'root', 'position')).toHaveLength(2)
     expect(reopened.animations.test!.bones.root!.editorBezier).toEqual(
       doc.animations.test!.bones.root!.editorBezier
@@ -184,9 +184,7 @@ describe('Bézier animation authoring', () => {
     const doc = curved()
     const native = await parseAnimationDocument(serializeAnimationDocument(doc))
     native.animations.test!.bones.root!.rotation = [99, 0, 0]
-    expect(await restoreAnimationEditorData(native, serializeAnimationEditorData(doc)!)).toBe(
-      native
-    )
+    expect(restoreAnimationEditorData(native, serializeAnimationEditorData(doc)!)).toBe(native)
   })
 
   it('validates saved handles instead of silently losing them', async () => {
@@ -194,7 +192,7 @@ describe('Bézier animation authoring', () => {
     const native = await parseAnimationDocument(serializeAnimationDocument(doc))
     const data = JSON.parse(serializeAnimationEditorData(doc)!)
     data.curves.test.root.position['0.0'].rightTime[0] = -1
-    await expect(restoreAnimationEditorData(native, JSON.stringify(data))).rejects.toThrow(
+    expect(() => restoreAnimationEditorData(native, JSON.stringify(data))).toThrow(
       'Invalid animation curve handles'
     )
   })
@@ -227,7 +225,7 @@ describe('Bézier animation authoring', () => {
     const sidecar = serializeAnimationEditorData(doc)!
     expect(JSON.parse(sidecar).curves).toEqual({})
     const native = await parseAnimationDocument(serializeAnimationDocument(doc))
-    expect((await restoreAnimationEditorData(native, sidecar)).editorDataPresent).toBe(true)
+    expect(restoreAnimationEditorData(native, sidecar).editorDataPresent).toBe(true)
     expect(serializeAnimationEditorData(document())).toBeNull()
   })
 
@@ -293,23 +291,20 @@ describe('Bézier animation authoring', () => {
   })
 })
 
-it('opens version 1 sidecars and stores only curved bones in version 2', async () => {
+it.each([1, 3])('ignores version %i curve data and keeps the game file', version => {
+  const native = document()
+  expect(restoreAnimationEditorData(native, JSON.stringify({ version }))).toBe(native)
+})
+
+it('stores only curved bones and keeps edits to other bones', async () => {
   const doc = curved()
   doc.animations.test!.bones.other = { scale: 2 }
   const native = await parseAnimationDocument(serializeAnimationDocument(doc))
   const data = JSON.parse(serializeAnimationEditorData(doc)!)
   expect(data.version).toBe(2)
   expect(data.authored.test.bones.other).toBeUndefined()
-  const old = JSON.stringify({
-    version: 1,
-    curves: data.curves,
-    bakedSource: serializeAnimationDocument(doc),
-    authoredSource: serializeAnimationDocument(doc, { bake: false })
-  })
-  const restored = await restoreAnimationEditorData(native, old)
-  expect(serializeAnimationEditorData(restored)).toBe(serializeAnimationEditorData(doc))
   native.animations.test!.bones.other!.scale = 3
-  const updated = await restoreAnimationEditorData(native, JSON.stringify(data))
+  const updated = restoreAnimationEditorData(native, JSON.stringify(data))
   expect(updated.animations.test!.bones.other!.scale).toBe(3)
   expect(updated.animations.test!.bones.root!.editorBezier).toEqual(
     doc.animations.test!.bones.root!.editorBezier
