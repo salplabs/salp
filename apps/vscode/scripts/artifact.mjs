@@ -71,6 +71,7 @@ export async function inspect(directory, target) {
     pkg.main,
     pkg.icon,
     'readme.md',
+    'changelog.md',
     'LICENSE.txt',
     'out/licenses.md',
     ...pkg.contributes.grammars.map(g => g.path),
