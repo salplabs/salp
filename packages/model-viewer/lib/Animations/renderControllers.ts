@@ -144,18 +144,13 @@ const resourceNames = () =>
     { get: (_target, key) => (typeof key === 'string' ? key.toLowerCase() : undefined) }
   )
 
-/** An `arrays` entry as Molang indexes it: resource names, indices clamped. */
+/** An `arrays` entry as Molang indexes it: resource names, wrapped modulo length by `@salplabs/molang`. */
 function resourceArray(entries: unknown[], kind: string): MolangEnvironment {
   const names = entries.map(entry => {
     const match = typeof entry === 'string' ? RESOURCE_PATTERN.exec(entry) : null
     return match && match[1]!.toLowerCase() === kind ? match[2]!.toLowerCase() : null
   })
-  return new Proxy(names, {
-    get: (target, key) => {
-      if (typeof key !== 'string' || !/^-?\d+$/.test(key)) return Reflect.get(target, key)
-      return target[Math.max(0, Math.min(target.length - 1, Number(key)))] ?? null
-    }
-  }) as unknown as MolangEnvironment
+  return names as unknown as MolangEnvironment
 }
 
 const GROUPS = { geometry: 'geometries', texture: 'textures', material: 'materials' } as const

@@ -71,8 +71,29 @@ impl EaseKind {
         })
     }
 
+    pub fn apply_range(self, start: f64, end: f64, t: f64) -> f64 {
+        let delta = end - start;
+        match self {
+            Self::InOutElastic => {
+                if t == 0.0 {
+                    start
+                } else if 2.0 * t == 2.0 {
+                    start + delta
+                } else {
+                    let v = 2.0 * t - 1.0;
+                    let s = (((v - 0.075) * std::f64::consts::TAU) / 0.3).sin();
+                    if 2.0 * t < 1.0 {
+                        start - 0.5 * delta * 2.0_f64.powf(10.0 * v) * s
+                    } else {
+                        start + (0.5 * delta * 2.0_f64.powf(-10.0 * v) * s + delta)
+                    }
+                }
+            }
+            _ => start + delta * self.apply(t),
+        }
+    }
+
     pub fn apply(self, t: f64) -> f64 {
-        let t = t.clamp(0.0, 1.0);
         match self {
             Self::InQuad => t * t,
             Self::OutQuad => t * (2.0 - t),
@@ -125,26 +146,10 @@ impl EaseKind {
             Self::InSine => 1.0 - (t * std::f64::consts::FRAC_PI_2).cos(),
             Self::OutSine => (t * std::f64::consts::FRAC_PI_2).sin(),
             Self::InOutSine => -0.5 * ((std::f64::consts::PI * t).cos() - 1.0),
-            Self::InExpo => {
-                if t == 0.0 {
-                    0.0
-                } else {
-                    2.0_f64.powf(10.0 * (t - 1.0))
-                }
-            }
-            Self::OutExpo => {
-                if t == 1.0 {
-                    1.0
-                } else {
-                    1.0 - 2.0_f64.powf(-10.0 * t)
-                }
-            }
+            Self::InExpo => 2.0_f64.powf(10.0 * (t - 1.0)),
+            Self::OutExpo => 1.0 - 2.0_f64.powf(-10.0 * t),
             Self::InOutExpo => {
-                if t == 0.0 {
-                    0.0
-                } else if t == 1.0 {
-                    1.0
-                } else if t < 0.5 {
+                if t < 0.5 {
                     2.0_f64.powf(20.0 * t - 10.0) / 2.0
                 } else {
                     (2.0 - 2.0_f64.powf(-20.0 * t + 10.0)) / 2.0
@@ -192,13 +197,7 @@ impl EaseKind {
             }
             Self::InElastic => ease_in_elastic(t),
             Self::OutElastic => ease_out_elastic(t),
-            Self::InOutElastic => {
-                if t < 0.5 {
-                    ease_in_elastic(t * 2.0) / 2.0
-                } else {
-                    ease_out_elastic(t * 2.0 - 1.0) / 2.0 + 0.5
-                }
-            }
+            Self::InOutElastic => self.apply_range(0.0, 1.0, t),
         }
     }
 }

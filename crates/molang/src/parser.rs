@@ -184,6 +184,7 @@ enum Task {
     Return(usize),
     Group(usize),
     Binary(NodeId, TokenKind, u8),
+    BranchAssign(NodeId),
     Yes(NodeId, u8),
     No(NodeId, NodeId),
     Index(NodeId),
@@ -688,7 +689,7 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                                 },
                                 start,
                             ));
-                            task = Task::Expr(12);
+                            task = Task::Expr(13);
                         }
                         TokenKind::LParen => {
                             self.tasks.push(task);
@@ -766,7 +767,20 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                     task = Task::Infix(min);
                     continue;
                 }
+                Task::BranchAssign(target) => {
+                    let value = result;
+                    result = self.ast.push(
+                        Kind::Assign { target, value },
+                        self.span(target).start..self.span(value).end,
+                    );
+                }
                 Task::Yes(condition, prec) => {
+                    if self.eat(TokenKind::Eq).is_some() {
+                        self.tasks.push(Task::Yes(condition, prec));
+                        self.tasks.push(Task::BranchAssign(result));
+                        task = Task::Expr(0);
+                        continue;
+                    }
                     let yes = result;
                     if self.eat(TokenKind::Colon).is_some() {
                         self.tasks.push(Task::No(condition, yes));
@@ -782,6 +796,12 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                     }
                 }
                 Task::No(condition, yes) => {
+                    if self.eat(TokenKind::Eq).is_some() {
+                        self.tasks.push(Task::No(condition, yes));
+                        self.tasks.push(Task::BranchAssign(result));
+                        task = Task::Expr(0);
+                        continue;
+                    }
                     let no = result;
                     result = self.ast.push(
                         Kind::Ternary { condition, yes, no },
@@ -812,7 +832,7 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
                         if token.kind == TokenKind::Question {
                             self.tasks.push(Task::Infix(min));
                             self.tasks.push(Task::Yes(left, prec));
-                            task = Task::Expr(0);
+                            task = Task::Expr(prec - 1);
                         } else {
                             self.tasks.push(Task::Binary(left, token.kind, min));
                             task = Task::Expr(if right_assoc { prec - 1 } else { prec });
@@ -1029,15 +1049,16 @@ impl<'a, const STREAM: bool, const HOST_NUMBERS: bool> Parser<'a, STREAM, HOST_N
 fn precedence(k: &TokenKind) -> (u8, bool) {
     match k {
         TokenKind::Eq => (1, true),
-        TokenKind::Question => (2, true),
-        TokenKind::Or => (3, false),
-        TokenKind::And => (4, false),
-        TokenKind::Coalesce => (5, false),
+        TokenKind::Coalesce => (2, false),
+        TokenKind::Question => (3, true),
+        TokenKind::Or => (4, false),
+        TokenKind::And => (5, false),
         TokenKind::EqEq | TokenKind::NotEq => (6, false),
         TokenKind::Lt | TokenKind::Lte | TokenKind::Gt | TokenKind::Gte => (7, false),
         TokenKind::Plus | TokenKind::Minus => (8, false),
-        TokenKind::Star | TokenKind::Slash => (9, false),
-        TokenKind::Arrow => (10, true),
+        TokenKind::Star => (9, false),
+        TokenKind::Slash => (10, false),
+        TokenKind::Arrow => (11, true),
         _ => (0, false),
     }
 }

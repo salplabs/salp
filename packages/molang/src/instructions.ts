@@ -69,7 +69,7 @@ export type Node = (
   | [NodeKind.Ternary, Node, Node, Node]
   | [NodeKind.Assign, Node, Node]
   | [NodeKind.Call, Node, Node[]]
-  | [NodeKind.Index, Node, Node]
+  | [NodeKind.Index, Node, Node, boolean?]
   | [NodeKind.Member, Node, string]
   | [NodeKind.Block, Node[]]
   | [NodeKind.Return, Node]

@@ -51,11 +51,24 @@ fn rearrange_node(ast: &mut MolangDocument, id: NodeId) -> bool {
         return false;
     }
     let span = ast.nodes[id].span.range();
+    let (r_kind, c_kind) = (ast.nodes[r].kind, ast.nodes[c].kind);
     let mut binary = |op, left, right| ast.push(Kind::Binary { op, left, right }, span.clone());
     let (op, left, right) = match (l_static, r_static) {
         (true, true) => return false,
         // `x - 2 - 3` is `x - (2 + 3)`, and `x / 2 / 3` is `x / (2 * 3)`.
         (false, true) if inner == outer && matches!(inner, Subtract | Divide) => {
+            if inner == Divide {
+                // Guard against turning two non-zero divisors into a product
+                // smaller than Bedrock's division epsilon.
+                if let (Kind::Number(rv), Kind::Number(cv)) = (r_kind, c_kind) {
+                    if rv.abs() >= crate::evaluator::DIVIDE_EPSILON
+                        && cv.abs() >= crate::evaluator::DIVIDE_EPSILON
+                        && (rv * cv).abs() < crate::evaluator::DIVIDE_EPSILON
+                    {
+                        return false;
+                    }
+                }
+            }
             let combine = if inner == Subtract { Add } else { Multiply };
             (inner, l, binary(combine, r, c))
         }

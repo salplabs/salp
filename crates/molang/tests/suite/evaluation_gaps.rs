@@ -28,7 +28,7 @@ fn top_level_null_coerces_to_zero() {
 #[test]
 fn loop_nan_returns_runtime_error() {
     let mut host = MapHost::default();
-    let expression = parse_strict("loop(0/0, { return 1; });", "test").unwrap();
+    let expression = parse_strict("loop(math.sqrt(-1), { return 1; });", "test").unwrap();
     let error = try_execute(&expression, &mut host).expect_err("nan loop count");
     assert!(
         error
@@ -67,7 +67,7 @@ fn array_growth_is_bounded() {
     let mut host = MapHost::default();
     host.insert("v.list", MolangValue::Array(vec![1.0.into()]));
     for source in [
-        "v.list[1/0] = 2;",
+        "v.list[math.exp(1000)] = 2;",
         "v.list[1000000000000000000] = 2;",
         "v.list[65536]++;",
     ] {
@@ -86,7 +86,10 @@ fn array_growth_is_bounded() {
 fn nested_invalid_loop_stops_evaluation() {
     for (count, message) in [
         ("1025", "Cannot loop more than 1024x times"),
-        ("0/0", "First loop() argument must be of type number"),
+        (
+            "math.sqrt(-1)",
+            "First loop() argument must be of type number",
+        ),
     ] {
         let source = format!("1+loop({count},{{v.x=1;}})");
         let expression = parse_strict(&source, "test").unwrap();
@@ -131,4 +134,54 @@ fn for_each_resolves_the_index_once_before_reading_the_destination() {
         host.values()["v.a"],
         MolangValue::Array(vec![8.0.into(), 1.0.into()])
     );
+}
+
+#[test]
+fn evaluation_step_budget_stops_nested_loops() {
+    let expr = parse_strict(
+        "v.x = 0; loop(1024, { loop(1024, { v.x = v.x + 1; }); }); return v.x;",
+        "budget",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let mut host = MapHost::default();
+        let err = try_execute(&expr, &mut host).expect_err("step budget should trigger");
+        assert!(err.message.contains("exceeded"), "{}", err.message);
+    }
+}
+
+#[test]
+fn struct_depth_and_width_budgets_stop_unbounded_growth() {
+    // Depth > 32 via direct path.
+    let deep_path = format!(
+        "v.{}=1;",
+        (0..33)
+            .map(|i| format!("a{i}"))
+            .collect::<Vec<_>>()
+            .join(".")
+    );
+    let expr = parse_strict(&deep_path, "depth").unwrap();
+    for _ in 0..2 {
+        let mut host = MapHost::default();
+        let err = try_execute(&expr, &mut host).expect_err("struct depth limit");
+        assert!(err.message.contains("maximum depth"), "{}", err.message);
+    }
+
+    // Depth > 32 via dynamic self-nesting in a loop.
+    let nested_loop =
+        parse_strict("v.a.x = 1; loop(40, { v.a.x = v.a; });", "dynamic depth").unwrap();
+    for _ in 0..2 {
+        let mut host = MapHost::default();
+        let err = try_execute(&nested_loop, &mut host).expect_err("dynamic struct depth limit");
+        assert!(err.message.contains("maximum depth"), "{}", err.message);
+    }
+
+    // Width > 256 fields in one struct.
+    let wide = (0..257).map(|i| format!("v.s.f{i}=1;")).collect::<String>();
+    let wide_expr = parse_strict(&wide, "width").unwrap();
+    for _ in 0..2 {
+        let mut host = MapHost::default();
+        let err = try_execute(&wide_expr, &mut host).expect_err("struct width limit");
+        assert!(err.message.contains("maximum width"), "{}", err.message);
+    }
 }

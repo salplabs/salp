@@ -190,7 +190,9 @@ describe('shared Rust compiler and JavaScript instruction linker', () => {
     expect(runtime.execute('1-- 2')).toBe(3)
     expect(runtime.execute('1---2')).toBe(-1)
     expect(() => runtime.compile('v.x=@')).toThrow()
-    expect(runtime.execute('1/0')).toBe(Infinity)
+    expect(runtime.execute('1/0')).toBe(0)
+    expect(runtime.execute('1/0.00000001')).toBe(0)
+    expect(runtime.execute('math.inverse_lerp(0, 0, 1)')).toBe(Infinity)
     expect(runtime.execute('1 - 1')).toBe(0)
   })
 

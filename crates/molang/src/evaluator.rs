@@ -51,6 +51,10 @@ pub(crate) fn try_execute_node(
 
 /// Assigning past the end of an array fills the gap, up to this length.
 const MAX_ARRAY_LENGTH: usize = 65_536;
+/// Maximum evaluator steps per execution before aborting with a runtime error.
+pub const MAX_EVAL_STEPS: u32 = 1_048_576;
+/// Divisors with magnitude below Bedrock's float32 epsilon yield `0.0`.
+pub(crate) const DIVIDE_EPSILON: f64 = f32::EPSILON as f64;
 
 #[derive(Clone, Copy)]
 enum Collection {
@@ -68,7 +72,7 @@ enum Task {
     Assign(crate::NodeId),
     Redirect(crate::NodeId),
     Member(crate::ast::TextId),
-    IndexValue,
+    IndexValue(bool),
     Collect(crate::ast::ListRange, u32, u32, Collection),
     Block(crate::ast::ListRange, u32),
     LoopCount(crate::NodeId),
@@ -94,6 +98,30 @@ fn index_value(base: MolangValue, index: usize) -> MolangValue {
         _ => MolangValue::Null,
     }
 }
+
+pub(crate) fn index_value_at(base: MolangValue, raw_index: f64, wrap: bool) -> MolangValue {
+    if wrap {
+        if let MolangValue::Array(values) = base {
+            if values.is_empty() {
+                return MolangValue::Null;
+            }
+            let index = if !raw_index.is_finite() || raw_index <= 0.0 {
+                0
+            } else {
+                (raw_index.trunc() % (values.len() as f64)) as usize
+            };
+            return values[index].clone();
+        }
+    }
+    index_value(base, raw_index as usize)
+}
+
+pub(crate) fn is_resource_array_base(ast: &crate::MolangDocument, id: crate::NodeId) -> bool {
+    matches!(
+        ast.nodes[id].kind,
+        crate::ast::Kind::Path(path) if ast.path_view(path).first() == Some("array")
+    )
+}
 fn updated(old: &MolangValue, op: PostfixOp) -> MolangValue {
     (old.number()
         + if op == PostfixOp::Increment {
@@ -116,13 +144,17 @@ fn flow_value(flow: Flow) -> MolangValue {
 fn read(path: crate::Path<'_>, host: &mut impl MolangHost) -> MolangValue {
     host.get_prepared(path, path.dotted().as_str(), &AtomicU32::new(u32::MAX))
 }
-fn write(path: crate::Path<'_>, value: MolangValue, host: &mut impl MolangHost) {
-    host.set_prepared(
+fn write(
+    path: crate::Path<'_>,
+    value: MolangValue,
+    host: &mut impl MolangHost,
+) -> Result<(), String> {
+    host.try_set_prepared(
         path,
         path.dotted().as_str(),
         &AtomicU32::new(u32::MAX),
         value,
-    );
+    )
 }
 /// The result of any operator but `??`, whose result need not be a number.
 #[inline]
@@ -141,7 +173,13 @@ pub(crate) fn binary_numbers(op: BinaryOp, a: f64, b: f64) -> f64 {
         BinaryOp::Add => a + b,
         BinaryOp::Subtract => a - b,
         BinaryOp::Multiply => a * b,
-        BinaryOp::Divide => a / b,
+        BinaryOp::Divide => {
+            if b.abs() < DIVIDE_EPSILON {
+                0.0
+            } else {
+                a / b
+            }
+        }
         BinaryOp::Equal => flag(a == b),
         BinaryOp::NotEqual => flag(a != b),
         BinaryOp::Less => flag(a < b),
@@ -167,11 +205,28 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
     let mut results: Results = smallvec::SmallVec::new();
     let mut scratch: smallvec::SmallVec<[MolangValue; 8]> = smallvec::SmallVec::new();
     let mut each = Each::new();
+    let mut steps: u32 = 0;
     while let Some(task) = tasks.pop() {
+        steps += 1;
+        if steps > MAX_EVAL_STEPS {
+            return Flow::Error(format!("Molang evaluation exceeded {MAX_EVAL_STEPS} steps"));
+        }
         use crate::ast::Kind::*;
         match task {
             Task::Eval(id) => {
-                if let Some(flow) = ast.execution.execute_body(ast, id, host) {
+                if let Some((flow, body_steps)) =
+                    ast.execution
+                        .execute_body(ast, id, host, MAX_EVAL_STEPS - steps)
+                {
+                    steps = steps.saturating_add(body_steps);
+                    if matches!(flow, Flow::Error(_)) {
+                        return flow;
+                    }
+                    if steps > MAX_EVAL_STEPS {
+                        return Flow::Error(format!(
+                            "Molang evaluation exceeded {MAX_EVAL_STEPS} steps"
+                        ));
+                    }
                     results.push(flow);
                     continue;
                 }
@@ -211,7 +266,7 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                         tasks.push(Task::Eval(base));
                     }
                     Index { base, index } => {
-                        tasks.push(Task::IndexValue);
+                        tasks.push(Task::IndexValue(is_resource_array_base(ast, base)));
                         tasks.push(Task::Eval(index));
                         tasks.push(Task::Eval(base));
                     }
@@ -313,7 +368,9 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                 let value = flow_value(results.pop().unwrap());
                 results.push(Flow::Value(0.0.into()));
                 if let Some(path) = path_of(ast.node(target)) {
-                    write(path, value, host);
+                    if let Err(message) = write(path, value, host) {
+                        return Flow::Error(message);
+                    }
                 } else if let Index { base, index } = ast.nodes[target].kind {
                     if path_of(ast.node(base)).is_some() {
                         results.push(Flow::Value(value));
@@ -325,7 +382,9 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
             Task::Postfix(target, op) => {
                 let old = flow_value(results.pop().unwrap());
                 if let Some(path) = path_of(ast.node(target)) {
-                    write(path, updated(&old, op), host);
+                    if let Err(message) = write(path, updated(&old, op), host) {
+                        return Flow::Error(message);
+                    }
                 }
                 results.push(Flow::Value(old));
             }
@@ -363,7 +422,9 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                 } else {
                     flow_value(results.pop().unwrap())
                 };
-                write(path, MolangValue::Array(values), host);
+                if let Err(message) = write(path, MolangValue::Array(values), host) {
+                    return Flow::Error(message);
+                }
             }
             Task::Redirect(expression) => {
                 let subject = match results.pop().unwrap() {
@@ -388,10 +449,10 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                     _ => MolangValue::Null,
                 }));
             }
-            Task::IndexValue => {
-                let index = flow_value(results.pop().unwrap()).number() as usize;
+            Task::IndexValue(wrap) => {
+                let index = flow_value(results.pop().unwrap()).number();
                 let base = flow_value(results.pop().unwrap());
-                results.push(Flow::Value(index_value(base, index)));
+                results.push(Flow::Value(index_value_at(base, index, wrap)));
             }
             Task::Collect(args, index, start, mode) => {
                 scratch.push(flow_value(results.pop().unwrap()));
@@ -465,7 +526,7 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                         continue;
                     }
                 }
-                next_each(
+                if let Err(message) = next_each(
                     ast,
                     (target, None),
                     body,
@@ -473,11 +534,13 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                     &mut tasks,
                     &mut results,
                     host,
-                );
+                ) {
+                    return Flow::Error(message);
+                }
             }
             Task::ForEachIndex(base, body) => {
                 let index = flow_value(results.pop().unwrap()).number();
-                next_each(
+                if let Err(message) = next_each(
                     ast,
                     (base, Some(index)),
                     body,
@@ -485,7 +548,9 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                     &mut tasks,
                     &mut results,
                     host,
-                );
+                ) {
+                    return Flow::Error(message);
+                }
             }
             Task::ForEachBody(target, body, index) => {
                 let flow = results.pop().unwrap();
@@ -498,15 +563,19 @@ fn eval(expr: MolangNode<'_>, host: &mut impl MolangHost) -> Flow {
                         each.pop();
                         results.push(Flow::Value(0.0.into()));
                     }
-                    _ => next_each(
-                        ast,
-                        (target, index),
-                        body,
-                        &mut each,
-                        &mut tasks,
-                        &mut results,
-                        host,
-                    ),
+                    _ => {
+                        if let Err(message) = next_each(
+                            ast,
+                            (target, index),
+                            body,
+                            &mut each,
+                            &mut tasks,
+                            &mut results,
+                            host,
+                        ) {
+                            return Flow::Error(message);
+                        }
+                    }
                 }
             }
         }
@@ -546,7 +615,7 @@ fn next_each(
     tasks: &mut Tasks,
     results: &mut Results,
     host: &mut impl MolangHost,
-) {
+) -> Result<(), String> {
     if let Some(value) = each.last_mut().unwrap().next() {
         tasks.push(Task::ForEachBody(target, body, index));
         tasks.push(Task::Eval(body));
@@ -555,12 +624,13 @@ fn next_each(
             results.push(Flow::Value(index.into()));
             tasks.push(Task::StoreIndex(target, None));
         } else if let Some(path) = path_of(ast.node(target)) {
-            write(path, value, host);
+            write(path, value, host)?;
         }
     } else {
         each.pop();
         results.push(Flow::Value(0.0.into()));
     }
+    Ok(())
 }
 pub(crate) fn call_with_member_fallback(
     path: &[&str],
@@ -598,17 +668,14 @@ pub(crate) fn path_of(expr: MolangNode<'_>) -> Option<crate::ast::Path<'_>> {
 }
 
 pub fn execute(expression: &crate::MolangDocument, host: &mut impl MolangHost) -> MolangValue {
-    expression
-        .execution
-        .execute(expression, host)
-        .unwrap_or_else(|| execute_node(expression.root(), host))
+    try_execute(expression, host).unwrap_or(MolangValue::Number(0.0))
 }
 pub fn try_execute(
     expression: &crate::MolangDocument,
     host: &mut impl MolangHost,
 ) -> Result<MolangValue, MolangRuntimeError> {
-    if let Some(value) = expression.execution.execute(expression, host) {
-        Ok(value)
+    if let Some(result) = expression.execution.try_execute(expression, host) {
+        result
     } else {
         try_execute_node(expression.root(), host)
     }

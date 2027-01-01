@@ -144,8 +144,13 @@ fn minified_source_is_valid_and_means_the_same() {
         ("v.a=q.obj; return v.a.size;", "v.a=q.obj;return v.a.size;"),
         ("v.foo=2; return v.v0;", "v.v1=2;return v.v0;"),
         ("t.foo=2; return t.v0;", "t.v1=2;return t.v0;"),
-        ("1/0", "(1/0)"),
-        ("v.a=-1/0; return v.a;", "v.a=(-1/0);return v.a;"),
+        ("1/0", "0"),
+        ("v.a=-1/0; return v.a;", "v.a=0;return v.a;"),
+        ("math.exp(1000)", "math.exp(1000)"),
+        (
+            "v.a=-math.exp(1000); return v.a;",
+            "v.a=(-math.exp(1000));return v.a;",
+        ),
         (r"return 'a\'b'=='c';", r"return 'a\'b'=='c';"),
         (r"return 'a\\'=='c';", r"return 'a\\'=='c';"),
     ] {
@@ -210,6 +215,12 @@ fn zero_numerator_keeps_a_possible_zero_divisor() {
     let expr = parse_strict("(0/v.x)==0", "test").unwrap();
     let mut host = MapHost::default();
     host.insert("v.x", 0.0);
+    assert_eq!(execute(&expr, &mut host), MolangValue::Number(1.0));
+    assert_eq!(
+        execute(&resolve_static(&expr), &mut host),
+        MolangValue::Number(1.0)
+    );
+    host.insert("v.x", f64::NAN);
     assert_eq!(execute(&expr, &mut host), MolangValue::Number(0.0));
     assert_eq!(
         execute(&resolve_static(&expr), &mut host),
@@ -229,10 +240,15 @@ fn unassigned_reads_follow_prior_global_renaming() {
 
 #[test]
 fn zero_product_preserves_nonfinite_operands() {
-    for source in ["0*(1/v.x)==0", "(1/v.x)*0==0", "0*v.y==0", "v.y*0==0"] {
+    for source in [
+        "0*math.inverse_lerp(0,0,v.z)==0",
+        "math.inverse_lerp(0,0,v.z)*0==0",
+        "0*v.y==0",
+        "v.y*0==0",
+    ] {
         let expr = parse_strict(source, "test").unwrap();
         let mut host = MapHost::default();
-        host.insert("v.x", 0.0);
+        host.insert("v.z", 1.0);
         host.insert("v.y", f64::INFINITY);
         let expected = execute(&expr, &mut host);
         assert_eq!(expected, MolangValue::Number(0.0), "{source}");

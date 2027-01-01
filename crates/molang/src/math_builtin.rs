@@ -63,7 +63,7 @@ impl MathBuiltin {
             Self::Atan => "atan",
             Self::Atan2 => "atan2",
             Self::Lerp => "lerp",
-            Self::LerpRotate => "lerp_rotate",
+            Self::LerpRotate => "lerprotate",
             Self::HermiteBlend => "hermite_blend",
             Self::MinAngle => "min_angle",
             Self::Random => "random",
@@ -152,7 +152,7 @@ impl MathBuiltin {
             "atan" => Self::Atan,
             "atan2" => Self::Atan2,
             "lerp" => Self::Lerp,
-            "lerp_rotate" | "lerprotate" => Self::LerpRotate,
+            "lerprotate" => Self::LerpRotate,
             "hermite_blend" => Self::HermiteBlend,
             "min_angle" => Self::MinAngle,
             "random" => Self::Random,
@@ -187,67 +187,73 @@ impl MathBuiltin {
             Self::Exp => a(0).exp(),
             Self::Ln => a(0).ln(),
             Self::Pow => a(0).powf(a(1)),
-            Self::Min => args
-                .iter()
-                .map(MolangValue::number)
-                .fold(f64::INFINITY, f64::min),
-            Self::Max => args
-                .iter()
-                .map(MolangValue::number)
-                .fold(f64::NEG_INFINITY, f64::max),
+            Self::Min => {
+                let x = a(0);
+                let y = a(1);
+                if x < y {
+                    x
+                } else {
+                    y
+                }
+            }
+            Self::Max => {
+                let x = a(0);
+                let y = a(1);
+                if x > y {
+                    x
+                } else {
+                    y
+                }
+            }
             Self::Clamp => clamp_molang(a(0), a(1), a(2)),
-            Self::Mod => a(0) % a(1),
+            Self::Mod => {
+                let divisor = a(1);
+                if divisor == 0.0 {
+                    0.0
+                } else {
+                    a(0) % divisor
+                }
+            }
             Self::Sin => a(0).to_radians().sin(),
             Self::Cos => a(0).to_radians().cos(),
-            Self::Asin => a(0).asin().to_degrees(),
-            Self::Acos => a(0).acos().to_degrees(),
+            Self::Asin => clamp_unit_drift(a(0)).asin().to_degrees(),
+            Self::Acos => clamp_unit_drift(a(0)).acos().to_degrees(),
             Self::Atan => a(0).atan().to_degrees(),
             Self::Atan2 => a(0).atan2(a(1)).to_degrees(),
-            Self::Lerp => a(0) + (a(1) - a(0)) * a(2).clamp(0.0, 1.0),
+            Self::Lerp => a(0) + (a(1) - a(0)) * a(2),
             Self::LerpRotate => lerp_rotate(a(0), a(1), a(2)),
             Self::HermiteBlend => 3.0 * a(0).powi(2) - 2.0 * a(0).powi(3),
             Self::MinAngle => min_angle(a(0)),
-            Self::Random => a(0) + random_unit() * (a(1) - a(0)),
-            Self::RandomInteger => js_round(a(0) + random_unit() * (a(1) - a(0))),
+            Self::Random => {
+                let (lo, hi) = ordered_bounds(a(0), a(1));
+                lo + random_unit() * (hi - lo)
+            }
+            Self::RandomInteger => {
+                let (lo, hi) = ordered_bounds(a(0), a(1));
+                random_integer_range(lo, hi, random_unit())
+            }
             Self::DieRoll => {
                 let count = roll_count(a(0));
-                (0..count)
-                    .map(|_| a(1) + random_unit() * (a(2) - a(1)))
-                    .sum()
+                let (lo, hi) = ordered_bounds(a(1).floor(), a(2).floor());
+                (0..count).map(|_| lo + random_unit() * (hi - lo)).sum()
             }
             Self::DieRollInteger => {
                 let count = roll_count(a(0));
+                let (lo, hi) = ordered_bounds(a(1).floor(), a(2).floor());
                 (0..count)
-                    .map(|_| js_round(a(1) + random_unit() * (a(2) - a(1))))
+                    .map(|_| random_integer_range(lo, hi, random_unit()))
                     .sum()
             }
             Self::Sign => {
-                let value = a(0);
-                if value == 0.0 {
-                    0.0
-                } else if value.is_sign_positive() {
-                    1.0
-                } else {
+                if a(0) < 0.0 {
                     -1.0
+                } else {
+                    1.0
                 }
             }
             Self::CopySign => a(0).copysign(a(1)),
-            Self::InverseLerp => {
-                let start = a(0);
-                let end = a(1);
-                let value = a(2);
-                if start == end {
-                    0.0
-                } else {
-                    (value - start) / (end - start)
-                }
-            }
-            Self::Ease(kind) => {
-                let start = a(0);
-                let end = a(1);
-                let amount = kind.apply(a(2));
-                start + (end - start) * amount
-            }
+            Self::InverseLerp => (a(2) - a(0)) / (a(1) - a(0)),
+            Self::Ease(kind) => kind.apply_range(a(0), a(1), a(2)),
         };
         n.into()
     }
@@ -267,23 +273,43 @@ fn random_unit() -> f64 {
         next ^= next >> 9;
         next ^= next << 8;
         match STATE.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return (next as f64) / (u64::MAX as f64),
+            Ok(_) => return ((next >> 11) as f64) * (1.0 / ((1u64 << 53) as f64)),
             Err(observed) => current = observed,
         }
     }
 }
 
-fn lerp_rotate(mut start: f64, mut end: f64, amount: f64) -> f64 {
-    let radify = |value: f64| (value + 180.0).rem_euclid(360.0);
-    start = radify(start);
-    end = radify(end);
-    if start > end {
-        std::mem::swap(&mut start, &mut end);
-    }
-    if end - start > 180.0 {
-        radify(end + amount * (360.0 - (end - start)))
+fn lerp_rotate(start: f64, end: f64, amount: f64) -> f64 {
+    start + amount * min_angle(end - start)
+}
+
+fn clamp_unit_drift(value: f64) -> f64 {
+    if value > 1.0 && value <= 1.0005 {
+        1.0
+    } else if (-1.0005..-1.0).contains(&value) {
+        -1.0
     } else {
-        start + amount * (end - start)
+        value
+    }
+}
+
+fn ordered_bounds(a: f64, b: f64) -> (f64, f64) {
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+fn random_integer_range(lo: f64, hi: f64, r: f64) -> f64 {
+    let top = (hi * -(f32::EPSILON as f64) + 1.0) + hi;
+    let value = ((1.0 - r) * lo + r * top).floor();
+    if value < lo {
+        lo
+    } else if value > hi {
+        hi
+    } else {
+        value
     }
 }
 
@@ -299,14 +325,10 @@ fn clamp_molang(value: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-fn js_round(value: f64) -> f64 {
-    (value + 0.5).floor()
-}
-
 fn roll_count(value: f64) -> usize {
     if !value.is_finite() || value <= 0.0 {
         0
     } else {
-        value.ceil().min(1024.0) as usize
+        value.trunc().min(1024.0) as usize
     }
 }

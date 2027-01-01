@@ -279,10 +279,23 @@ const readMember = (container: unknown, key: string | number) => {
   return typeof raw === 'function' ? raw() : raw
 }
 
-const readIndex = (container: unknown, index: unknown) => {
+const DIVIDE_EPSILON = 2 ** -23
+const divide = (left: number, right: number) =>
+  Math.abs(right) < DIVIDE_EPSILON ? 0 : left / right
+
+const readIndex = (container: unknown, index: unknown, wrap = false) => {
   if (!isObject(container)) return undefined
-  const key = Array.isArray(container) ? Math.trunc(toNumber(index)) : String(index)
-  return readMember(container, key)
+  if (Array.isArray(container)) {
+    const raw = toNumber(index)
+    if (wrap) {
+      const length = container.length
+      if (length === 0) return undefined
+      const wrapped = !Number.isFinite(raw) || raw <= 0 ? 0 : Math.trunc(raw) % length
+      return readMember(container, wrapped)
+    }
+    return readMember(container, Math.trunc(raw))
+  }
+  return readMember(container, String(index))
 }
 
 // Match MAX_ARRAY_LENGTH in the Rust evaluator.
@@ -430,7 +443,7 @@ export function evaluate(
         case BinaryOp.Multiply:
           return leftNumber * rightNumber
         case BinaryOp.Divide:
-          return leftNumber / rightNumber
+          return divide(leftNumber, rightNumber)
         case BinaryOp.Equal:
           return left === right ? 1 : 0
         case BinaryOp.NotEqual:
@@ -481,7 +494,7 @@ export function evaluate(
       const base = evaluateChild(node[1], environment, slots)
       if (!isValue(base)) return base
       const index = evaluateChild(node[2], environment, slots)
-      return isValue(index) ? (readIndex(base, index) as MolangValue) : index
+      return isValue(index) ? (readIndex(base, index, node[3]) as MolangValue) : index
     }
     case NodeKind.Member:
       return readReference(
@@ -642,7 +655,7 @@ function compileBinaryValue(
         toNumber(left(environment, slots)) * toNumber(right(environment, slots))
     case BinaryOp.Divide:
       return (environment, slots) =>
-        toNumber(left(environment, slots)) / toNumber(right(environment, slots))
+        divide(toNumber(left(environment, slots)), toNumber(right(environment, slots)))
     case BinaryOp.Equal:
       return (environment, slots) =>
         left(environment, slots) === right(environment, slots) ? 1 : 0
@@ -1212,7 +1225,12 @@ function compileValue(node: Node): ValueEvaluator {
           case BinaryOp.Multiply:
             return (environment, slots) => toNumber(left(environment, slots)) * value
           case BinaryOp.Divide:
-            return (environment, slots) => toNumber(left(environment, slots)) / value
+            return Math.abs(value) < DIVIDE_EPSILON
+              ? (environment, slots) => {
+                  left(environment, slots)
+                  return 0
+                }
+              : (environment, slots) => toNumber(left(environment, slots)) / value
           case BinaryOp.Equal:
             return (environment, slots) => (left(environment, slots) === value ? 1 : 0)
           case BinaryOp.NotEqual:
@@ -1239,7 +1257,7 @@ function compileValue(node: Node): ValueEvaluator {
           case BinaryOp.Multiply:
             return (environment, slots) => value * toNumber(right(environment, slots))
           case BinaryOp.Divide:
-            return (environment, slots) => value / toNumber(right(environment, slots))
+            return (environment, slots) => divide(value, toNumber(right(environment, slots)))
           case BinaryOp.Equal:
             return (environment, slots) => (value === right(environment, slots) ? 1 : 0)
           case BinaryOp.NotEqual:
@@ -1336,8 +1354,9 @@ function compileValue(node: Node): ValueEvaluator {
     case NodeKind.Index: {
       const base = compileValue(node[1])
       const index = compileValue(node[2])
+      const wrap = node[3]
       return (environment, slots) =>
-        readIndex(base(environment, slots), index(environment, slots)) as MolangValue
+        readIndex(base(environment, slots), index(environment, slots), wrap) as MolangValue
     }
     case NodeKind.Redirect: {
       const subject = compileValue(node[1])
@@ -1372,7 +1391,9 @@ function compileTarget(node: Node): Node {
     case NodeKind.Member:
       return [NodeKind.Member, compileFlow(node[1]), node[2]]
     case NodeKind.Index:
-      return [NodeKind.Index, compileTarget(node[1]), compileFlow(node[2])]
+      return node[3]
+        ? [NodeKind.Index, compileTarget(node[1]), compileFlow(node[2]), true]
+        : [NodeKind.Index, compileTarget(node[1]), compileFlow(node[2])]
     default:
       return compileFlow(node)
   }
