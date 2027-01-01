@@ -222,7 +222,10 @@ export const mathBuiltins: Record<string, Numeric> = {
   min_angle: a => minAngle(arg(a)),
   ...molangRandomBuiltins(Math.random),
   sign: a => Math.sign(arg(a)),
-  copy_sign: (a, b) => Math.abs(arg(a)) * Math.sign(arg(b)),
+  copy_sign: (a, b) => {
+    const sign = arg(b)
+    return Math.abs(arg(a)) * (sign < 0 || Object.is(sign, -0) ? -1 : 1)
+  },
   inverse_lerp: (a, b, c) => {
     const start = arg(a)
     const end = arg(b)

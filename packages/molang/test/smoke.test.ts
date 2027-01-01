@@ -187,6 +187,28 @@ describe('Molang execution', () => {
     expect(molang.execute('math.ease_in_out_circ(0,1,1)')).toBe(1)
   })
 
+  it.each([false, true])(
+    'handles signed zero in copy_sign and equal bounds in inverse_lerp with variables (cached=%s)',
+    useCache => {
+      const environment: MolangEnvironment = {
+        variable: { a: -3, b: 0, calls: 0 },
+        query: {
+          track: () => {
+            ;(environment.variable as { calls: number }).calls += 1
+            return 7
+          }
+        }
+      }
+      const molang = new Molang(environment, { useCache })
+      expect(molang.execute('math.copy_sign(v.a, v.b)')).toBe(3)
+      ;(environment.variable as { a: number; b: number }).a = 3
+      ;(environment.variable as { a: number; b: number }).b = -0
+      expect(molang.execute('math.copy_sign(v.a, v.b)')).toBe(-3)
+      expect(molang.execute('math.inverse_lerp(5, 5, query.track()) + 1')).toBe(1)
+      expect((environment.variable as { calls: number }).calls).toBe(1)
+    }
+  )
+
   it('preserves custom math overrides', () => {
     const molang = new Molang({ math: { sqrt: () => 7 } })
     expect(molang.execute('math.sqrt(9)')).toBe(7)

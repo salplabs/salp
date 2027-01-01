@@ -17,8 +17,37 @@ fn deterministic_math_fixture_is_shared_with_javascript() {
     for case in fixture["cases"].as_array().expect("math.json.cases array") {
         let source = case["source"].as_str().expect("case.source");
         let expected = case["expected"].as_f64().expect("case.expected");
-        assert_eq!(number(source), expected, "{source}");
+        let expression = parse_strict(source, "math behavior").unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                execute(&expression, &mut MapHost::default()).number(),
+                expected,
+                "{source}"
+            );
+        }
     }
+}
+
+#[test]
+fn copy_sign_handles_signed_zero_variables_and_minification() {
+    let expression = parse_strict("math.copy_sign(v.a, v.b)", "math behavior").unwrap();
+    for (a, b, expected) in [(-3.0, 0.0, 3.0), (3.0, -0.0, -3.0), (3.0, -2.0, -3.0)] {
+        let mut host = MapHost::default();
+        host.insert("v.a", a);
+        host.insert("v.b", b);
+        for _ in 0..2 {
+            assert_eq!(
+                execute(&expression, &mut host).number(),
+                expected,
+                "copy_sign({a}, {b})"
+            );
+        }
+    }
+    let minified = salp_molang::minify_string("math.copy_sign(v.a, -0)").unwrap();
+    let reparsed = parse_strict(&minified, "math behavior").unwrap();
+    let mut host = MapHost::default();
+    host.insert("v.a", 3.0);
+    assert_eq!(execute(&reparsed, &mut host).number(), -3.0, "{minified}");
 }
 
 #[test]
