@@ -967,9 +967,11 @@ impl ProjectBuildHost {
         }
         for change in changes {
             match change {
-                BuildChange::Upsert(path)
-                | BuildChange::Remove(path)
-                | BuildChange::Directory(path) => sources.invalidate(path),
+                BuildChange::Upsert(path) | BuildChange::Directory(path) => {
+                    sources.invalidate(path)
+                }
+                // Reading a file that is there again brings it back.
+                BuildChange::Remove(path) => sources.forget(path),
                 _ => {}
             }
         }
@@ -989,11 +991,6 @@ impl ProjectBuildHost {
             })
             .collect::<Vec<_>>();
         let delta = self.apply_changes(&shared).await?;
-        for change in changes {
-            if let BuildChange::Remove(path) = change {
-                sources.forget(path);
-            }
-        }
         let edited = delta.changed.iter().map(|path| {
             let path = PathKey::from(path);
             let overlay = self.inner.capture.overlay(&path);
@@ -1871,6 +1868,41 @@ mod mutation_order_tests {
             .unwrap();
         assert_eq!(session.source(path), Some("{\"disk\":true}"));
         assert!(!session.has_overlay(path));
+    }
+
+    #[tokio::test]
+    async fn the_shared_sources_keep_a_file_that_is_removed_and_written_again() {
+        let disk = Arc::new(MemFs::with_files([("BP/a.json", "[1]")]));
+        let sources = Arc::new(WorkspaceSources::default());
+        let path = Utf8Path::new("BP/a.json");
+        let (_, mut session) = ProjectBuildHost::start(
+            sources.filesystem(disk.clone()),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+            &salp_std::BuiltinPipeline::new(),
+        )
+        .await
+        .unwrap();
+        let (remove, upsert) = (
+            BuildChange::Remove(path.into()),
+            BuildChange::Upsert(path.into()),
+        );
+        disk.write(path, b"[2]").await.unwrap();
+        session
+            .apply_workspace_changes(&[remove.clone(), upsert.clone()], &sources, "build")
+            .await
+            .unwrap();
+        assert_eq!(session.source(path), Some("[2]"));
+        assert_eq!(sources.saved_text(path).as_deref(), Some("[2]"));
+
+        disk.remove_file(path).await.unwrap();
+        session
+            .apply_workspace_changes(&[upsert, remove], &sources, "build")
+            .await
+            .unwrap();
+        assert_eq!(session.source(path), None);
+        assert_eq!(sources.saved_text(path), None);
     }
 
     #[tokio::test]
