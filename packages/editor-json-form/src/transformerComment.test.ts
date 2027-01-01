@@ -113,6 +113,18 @@ describe('transformer comment edits', () => {
     ).toBe('/* salp-ignore a/b: set\n by others \n@omit */\n{}')
   })
 
+  it('quotes a name that looks like a number', () => {
+    const edit = applyStructuredTransformerEdit('{}', null, {
+      kind: 'add',
+      statement: {
+        name: 'debug',
+        arguments: ['1e3', 'step_1'],
+        options: { id: '42', omit: 'true' }
+      }
+    })!
+    expect(edit.source).toBe('/* @debug<id="42", omit=true>("1e3", step_1) */\n{}')
+  })
+
   it.each(['"false"', 'false', '"42"', '42', '""'])(
     'keeps the argument and option literal %s when changing only mode',
     literal => {

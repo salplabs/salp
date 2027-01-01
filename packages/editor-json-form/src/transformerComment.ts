@@ -36,9 +36,15 @@ export type TransformerEdit =
   | { kind: 'set'; index: number; statement: TransformerStatementDraft }
   | { kind: 'remove'; index: number }
 
-/** Values with structure characters are quoted; the parser strips the quotes. */
+/**
+ * Values with structure characters are quoted; the parser strips the quotes. A name that looks like
+ * a number needs them too, to stay a text. `true` and `false` are how switches are written.
+ */
 function formatArgument(value: string): string {
-  return /^[^\s,()<>=@"']+$/.test(value) && !value.includes('*/') ? value : JSON.stringify(value)
+  const isPlain = /^[^\s,()<>=@"']+$/.test(value) && !value.includes('*/')
+  return isPlain && value !== 'null' && !Number.isFinite(Number(value))
+    ? value
+    : JSON.stringify(value)
 }
 
 type Literals = Pick<TransformerStatementSource, 'argumentLiterals' | 'optionLiterals'>

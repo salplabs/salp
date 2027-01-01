@@ -179,10 +179,13 @@ export function debugTargets(tape: Tape): DebugTargets | null {
     for (let at = entry + 1; at < end; at = tape.after(at)) names.push(tape.keyText(at))
     return names
   }
-  for (const kind of ['animations', 'animation_controllers'] as const) {
-    const entry = tape.named(0, kind)
-    if (entry !== NONE) return { kind, names: namesOf(entry) }
-  }
+  const animations = tape.named(0, 'animations')
+  const controllers = tape.named(0, 'animation_controllers')
+  if (animations !== NONE || controllers !== NONE)
+    return {
+      kind: animations === NONE ? 'animation_controllers' : 'animations',
+      names: [...namesOf(animations), ...namesOf(controllers)]
+    }
   for (const name of ['minecraft:entity', 'minecraft:item', 'minecraft:block']) {
     const owner = tape.named(0, name)
     if (owner !== NONE) return { kind: 'events', names: namesOf(tape.named(owner, 'events')) }

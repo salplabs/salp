@@ -216,6 +216,20 @@ it('chooses a single animation by id, independently of event arguments', async (
   expect(screen.getByRole('combobox', { name: 'Animation' }).textContent).toBe('All animations')
 })
 
+it('offers the controllers of a file that has animations too, and keeps the focus', async () => {
+  const json = '{"animations":{"42":{}},"animation_controllers":{"controller.walk":{}}}'
+  const { press, text } = await open('/* @debug */\n', { json })
+  const choice = screen.getByRole('combobox', { name: 'Animation' })
+  choice.focus()
+  press('combobox', 'Animation')
+  press('option', 'controller.walk')
+  expect(text()).toBe('/* @debug<id=controller.walk> */\n')
+  expect(screen.getByRole('combobox', { name: 'Animation' })).toBe(choice)
+  press('combobox', 'Animation')
+  press('option', '42')
+  expect(text()).toBe('/* @debug<id="42"> */\n')
+})
+
 it('shows the id of each controller statement, even for an unknown controller', async () => {
   const json = '{"animation_controllers":{"controller.animation.walk":{}}}'
   const { press, text } = await open('/* @debug<id=missing> @debug */\n', { json })

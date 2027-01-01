@@ -154,19 +154,19 @@ function DebugAnimations(props: { pane: JsonPane; targets: DebugTargets }) {
   ])
   return (
     <div class="flex flex-col gap-1 ps-10">
-      <For each={pane.transformers.statements}>
+      <For each={pane.transformers.statements} keyed={false}>
         {(statement, index) => (
-          <Show when={statement.name === 'debug'}>
+          <Show when={statement().name === 'debug'}>
             <Select
               size="sm"
               ariaLabel={isController() ? 'Animation controller' : 'Animation'}
               options={options()}
-              value={statement.options.id ?? ''}
-              placeholder={statement.options.id}
+              value={statement().options.id ?? ''}
+              placeholder={statement().options.id}
               disabled={pane.isReadonly.value}
               onValueChange={id =>
                 pane.transformers.edit(
-                  changeDebugId(pane.transformers.statements, index(), id || null)
+                  changeDebugId(pane.transformers.statements, index, id || null)
                 )
               }
             />
