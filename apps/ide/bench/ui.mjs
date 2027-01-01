@@ -57,6 +57,7 @@ const isWebKit = option('browser') === 'webkit'
 /** WebKit rounds the clock of a page, so the fixed work can't be timed there. */
 const isReal = isWebKit || process.argv.includes('--real')
 const rounds = Number(option('rounds') ?? (quick ? 1 : 3))
+if (!(rounds >= 1)) throw new Error('--rounds has to be 1 or more.')
 const only = option('only')
   ?.split(',')
   .map(name => name.trim())
@@ -79,7 +80,7 @@ async function startupSize(folder) {
   return bytes / 1024
 }
 
-/** `progress.step` tells what was measured last, in case the browser stops to answer. */
+/** `progress.step` tells what was measured last, in case the browser stops answering. */
 async function measure(browser, url, progress) {
   const { evaluate, load, mouse } = browser
   await load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
@@ -400,14 +401,15 @@ const serve = outDir =>
 
 async function measureOnce(server) {
   const open = isWebKit ? openWebKit : openBrowser
-  const browser = await open({ size: '1440,900', scale: 1 })
-  const progress = { step: 'opening the project' }
+  const progress = { step: 'the start' }
+  let browser
   try {
+    browser = await open({ size: '1440,900', scale: 1 })
     return await measure(browser, server.resolvedUrls.local[0], progress)
   } catch (error) {
-    throw new Error(`${progress.step}: ${error.message}`, { cause: error })
+    throw new Error(`after ${progress.step}: ${error.message}`, { cause: error })
   } finally {
-    await browser.close()
+    await browser?.close()
   }
 }
 
@@ -425,12 +427,12 @@ const downloads = await Promise.all(folders.map(startupSize))
 const measured = folders.map(() => [])
 try {
   for (let round = 1; round <= rounds; round++) {
-    try {
-      const results = await Promise.all(servers.map(measureOnce))
-      results.forEach((result, index) => measured[index].push(result))
-    } catch (error) {
+    const results = await Promise.allSettled(servers.map(measureOnce))
+    const failed = results.find(result => result.status === 'rejected')
+    if (!failed) results.forEach(({ value }, index) => measured[index].push(value))
+    else {
       // The other rounds took minutes and still count.
-      console.error(`Round ${round} of ${rounds} failed in "${error.message}"`)
+      console.error(`Round ${round} of ${rounds} failed ${failed.reason.message}`)
       process.exitCode = 1
     }
   }

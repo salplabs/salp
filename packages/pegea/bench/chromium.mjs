@@ -22,6 +22,14 @@ const CATEGORIES = 'devtools.timeline,disabled-by-default-devtools.timeline,topl
 
 export const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 export const median = values => values.toSorted((a, b) => a - b)[values.length >> 1]
+/** Waits until `ready`, an expression, holds on a page. It can't answer while another one loads. */
+export const pageReady = async (evaluate, ready) => {
+  const end = Date.now() + LONGEST_ANSWER_MS
+  while (!(await evaluate(ready).catch(() => false))) {
+    if (Date.now() > end) throw new Error(`The page never got ready: ${ready}`)
+    await pause(20)
+  }
+}
 
 /**
  * Starts a browser that ends with this process, however that ends, and deletes its profile then.
@@ -120,7 +128,7 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   /** Opens a page and waits until `ready`, an expression, holds there. */
   const load = async (url, ready = 'window.bench?.isReady') => {
     await send('Page.navigate', { url })
-    while (!(await evaluate(ready).catch(() => false))) await pause(20)
+    await pageReady(evaluate, ready)
   }
   const metric = async name => {
     const { metrics } = await send('Performance.getMetrics')
@@ -145,16 +153,17 @@ export async function openBrowser({ size = '1400,1000', scale = 2 } = {}) {
   /** The raw events of the browser during `step`. */
   const record = async (step, categories) => {
     const recorded = []
-    const complete = new Promise(resolve => {
-      page.onevent = ({ method, params }) => {
-        if (method === 'Tracing.dataCollected') recorded.push(...params.value)
-        else if (method === 'Tracing.tracingComplete') resolve()
-      }
-    })
+    const complete = Promise.withResolvers()
+    page.onevent = ({ method, params }) => {
+      if (method === 'Tracing.dataCollected') recorded.push(...params.value)
+      else if (method === 'Tracing.tracingComplete') complete.resolve()
+    }
     await send('Tracing.start', { transferMode: 'ReportEvents', categories })
     await step()
     await send('Tracing.end')
-    await complete
+    const late = () => complete.reject(new Error('The browser did not hand over its trace.'))
+    const timer = setTimeout(late, LONGEST_ANSWER_MS)
+    await complete.promise.finally(() => clearTimeout(timer))
     page.onevent = undefined
     return recorded
   }
