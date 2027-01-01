@@ -425,13 +425,18 @@ impl BuildCache {
             added |= self.noted.insert(entry_key(path).into_owned());
         }
         if added {
-            let _ = self.write_note(fs).await;
+            let _ = self.write_note(fs, &BTreeSet::new()).await;
         }
     }
 
     /// Bring this mode's file of `publishing` up to date, or remove it once it is
-    /// empty. Other processes note what they publish there as well.
-    async fn write_note(&self, fs: &dyn ProjectFs) -> Result<(), salp_cache::CacheError> {
+    /// empty. Other processes note what they publish there as well. What is
+    /// `settled` leaves it, so the cache with those outputs has to be saved.
+    async fn write_note(
+        &self,
+        fs: &dyn ProjectFs,
+        settled: &BTreeSet<String>,
+    ) -> Result<(), salp_cache::CacheError> {
         let store = CacheCatalog::project().build();
         let name = publishing_filename(self.mode);
         let _lock = lock(fs, &store.path(LOCK)).await;
@@ -440,7 +445,7 @@ impl BuildCache {
             let ours = self.publishing.get(path).map_or(&[][..], Vec::as_slice);
             let outputs = manifests.entry(path.clone()).or_default();
             outputs.retain(|output| !ours.contains(output));
-            if !self.settled.contains(path) {
+            if !settled.contains(path) {
                 outputs.extend(ours);
             }
         }
@@ -659,10 +664,11 @@ impl BuildCache {
             self.touched.clear();
             self.inherited.clear();
         }
+        let settled = &self.settled;
         // If this fails, the next save tries again.
-        if !self.settled.is_empty() && self.write_note(fs).await.is_ok() {
-            let settled = std::mem::take(&mut self.settled);
+        if !settled.is_empty() && self.write_note(fs, settled).await.is_ok() {
             self.noted.retain(|path| !settled.contains(path));
+            self.settled.clear();
         }
         self.publishing.retain(|path, _| self.noted.contains(path));
     }
