@@ -7,12 +7,12 @@
 use std::collections::BTreeMap;
 
 use camino::Utf8Path;
-use salp_fs::ProjectFs;
+use salp_fs::{FileVersion, ProjectFs};
 
 use crate::{CacheError, CacheStore};
 
 const MAGIC: &[u8; 8] = b"SALPSNP1";
-pub(crate) const WORKSPACE_SNAPSHOT_VERSION: u32 = 4;
+pub(crate) const WORKSPACE_SNAPSHOT_VERSION: u32 = 5;
 pub const LSP_SNAPSHOT_NAME: &str = "lsp_snapshot.bin";
 /// Upper bound on persisted snapshot payload size to bound decode allocations.
 const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
@@ -21,8 +21,8 @@ const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub struct SnapshotFileStamp {
     pub path: String,
     pub length: u64,
-    /// [`salp_fs::FsMetadata::change_time`].
-    pub changed_ns: Option<u128>,
+    /// [`salp_fs::FsMetadata::version`].
+    pub version: Option<FileVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,8 +97,8 @@ impl WorkspaceStartupSnapshot {
             match by_path.remove(stamp.path.as_str()) {
                 Some(prev)
                     if prev.length == stamp.length
-                        && prev.changed_ns.is_some()
-                        && prev.changed_ns == stamp.changed_ns =>
+                        && prev.version.is_some()
+                        && prev.version == stamp.version =>
                 {
                     diff.unchanged.push(stamp.path.clone());
                 }
@@ -124,10 +124,10 @@ impl WorkspaceStartupSnapshot {
         for file in &self.files {
             write_bytes(&mut out, file.path.as_bytes());
             out.extend_from_slice(&file.length.to_le_bytes());
-            match file.changed_ns {
-                Some(ns) => {
+            match file.version {
+                Some(version) => {
                     out.push(1);
-                    out.extend_from_slice(&ns.to_le_bytes());
+                    out.extend_from_slice(&version.0.to_le_bytes());
                 }
                 None => out.push(0),
             }
@@ -163,16 +163,16 @@ impl WorkspaceStartupSnapshot {
         for _ in 0..file_count {
             let path = cursor.read_string()?;
             let length = cursor.read_u64()?;
-            let has_time = cursor.read_u8()?;
-            let changed_ns = match has_time {
+            let known = cursor.read_u8()?;
+            let version = match known {
                 0 => None,
-                1 => Some(cursor.read_u128()?),
+                1 => Some(FileVersion(cursor.read_u128()?)),
                 _ => return None,
             };
             files.push(SnapshotFileStamp {
                 path,
                 length,
-                changed_ns,
+                version,
             });
         }
         let diag_count = cursor.read_u32()? as usize;
@@ -224,7 +224,7 @@ impl WorkspaceStartupSnapshot {
                     Some(SnapshotFileStamp {
                         path: path.as_str().to_owned(),
                         length: meta.len,
-                        changed_ns: meta.change_time(),
+                        version: meta.version(),
                     })
                 })
                 .collect(),
@@ -314,12 +314,12 @@ mod tests {
                 SnapshotFileStamp {
                     path: "BP/entities/b.json".into(),
                     length: 120,
-                    changed_ns: Some(42_000),
+                    version: Some(FileVersion(42_000)),
                 },
                 SnapshotFileStamp {
                     path: "BP/entities/a.json".into(),
                     length: 64,
-                    changed_ns: None,
+                    version: None,
                 },
             ],
             vec![SnapshotFileDiagnostics {
@@ -348,12 +348,12 @@ mod tests {
                 SnapshotFileStamp {
                     path: "BP/a.json".into(),
                     length: 10,
-                    changed_ns: Some(100),
+                    version: Some(FileVersion(100)),
                 },
                 SnapshotFileStamp {
                     path: "BP/b.json".into(),
                     length: 20,
-                    changed_ns: Some(200),
+                    version: Some(FileVersion(200)),
                 },
             ],
             vec![],
@@ -366,12 +366,12 @@ mod tests {
             SnapshotFileStamp {
                 path: "BP/a.json".into(),
                 length: 10,
-                changed_ns: Some(100),
+                version: Some(FileVersion(100)),
             },
             SnapshotFileStamp {
                 path: "BP/c.json".into(),
                 length: 30,
-                changed_ns: Some(300),
+                version: Some(FileVersion(300)),
             },
         ]);
         assert!(!changed.is_fresh());
@@ -390,7 +390,7 @@ mod tests {
             vec![SnapshotFileStamp {
                 path: "BP/a.json".into(),
                 length: 12,
-                changed_ns: Some(999),
+                version: Some(FileVersion(999)),
             }],
             vec![],
         );

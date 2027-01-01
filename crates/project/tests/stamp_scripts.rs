@@ -506,9 +506,9 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
     assert!(outputs(root)["BP/a.json"].contains('1'));
     let sources = session.trusted_sources(&pipeline, started).await;
     write(root, "shared/value.ts", "export const value = 222;");
-    if let Some(sources) = sources {
+    if let Some(mut sources) = sources {
         assert!(
-            !salp_project::inputs_unchanged(fs.as_ref(), &config, &sources)
+            !salp_project::inputs_unchanged(fs.as_ref(), &config, &mut sources)
                 .await
                 .unwrap()
         );
@@ -549,8 +549,9 @@ async fn debug_messages_and_single_scripts_are_recorded_too() {
     let (_, sources) = build(root).await;
     assert!(outputs(root)["BP/animations/walk.json"].contains("step"));
     assert!(outputs(root).contains_key("BP/scripts/helper.js"));
-    let sources = sources.expect("an export can be reused");
-    let unchanged = salp_project::inputs_unchanged(&NativeFs::new(root), &config, &sources).await;
+    let mut sources = sources.expect("an export can be reused");
+    let unchanged =
+        salp_project::inputs_unchanged(&NativeFs::new(root), &config, &mut sources).await;
     assert!(unchanged.unwrap());
     let (stats, _) = build(root).await;
     assert_eq!(stats.files_written, 0);
@@ -587,7 +588,7 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
         .unwrap();
     let started = salp_project::now_ns();
     session.build(&pipeline).await.unwrap();
-    let sources = session.trusted_sources(&pipeline, started).await.unwrap();
+    let mut sources = session.trusted_sources(&pipeline, started).await.unwrap();
     assert_reused(root, "unchanged rules").await;
     write(root, ".gitignore", "BP/scripts/helper.js\n");
     write(
@@ -598,7 +599,7 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
     build_like_fresh(root, "an ignored file wins resolution").await;
     assert!(outputs(root)["BP/scripts/main.js"].contains("winner"));
     assert!(
-        !salp_project::inputs_unchanged(fs.as_ref(), &config, &sources)
+        !salp_project::inputs_unchanged(fs.as_ref(), &config, &mut sources)
             .await
             .unwrap()
     );
@@ -699,6 +700,35 @@ async fn a_link_in_place_of_an_empty_folder_is_noticed() {
     }
 }
 
+/// The manifest the loader looks for is a folder, which a glob lists as well.
+#[tokio::test]
+async fn a_folder_that_is_listed_and_looked_for_stays_listed() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/manifest.json/new.ts\n");
+    write(
+        root,
+        "BP/scripts/main.ts",
+        r#"console.log(import.meta.globEager("./manifest.json/*.ts"));"#,
+    );
+    write(root, "BP/scripts/manifest.json/a.ts", "export const a = 1;");
+    std::fs::File::open(root.join("BP/scripts/manifest.json"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    build(root).await;
+    write(root, "BP/entities/e0.json", r#"{"id":"edited"}"#);
+    let (_, reads) = build(root).await;
+    assert!(reads.len() < 5, "a partial build: {reads:?}");
+    write(
+        root,
+        "BP/scripts/manifest.json/new.ts",
+        "export const added = 2;",
+    );
+    build_like_fresh(root, "a file in a listed folder").await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("new.ts"));
+}
+
 /// Times that changed without the contents are recorded again.
 #[cfg(unix)]
 #[tokio::test]
@@ -713,12 +743,22 @@ async fn a_package_with_new_permissions_is_read_once() {
     build(root).await;
     let first = record();
     let package = root.join("node_modules/pkg/index.js");
-    std::fs::set_permissions(package, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let set_mode = |mode| {
+        std::fs::set_permissions(&package, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o600);
     assert_reused(root, "new permissions").await;
     let second = record();
     assert_ne!(first, second);
     assert_reused(root, "nothing").await;
     assert_eq!(second, record());
+
+    set_mode(0o644);
+    write(root, "BP/entities/e0.json", r#"{"id":"edited"}"#);
+    build(root).await;
+    let partial = record();
+    assert_reused(root, "a partial build").await;
+    assert_eq!(partial, record());
 }
 
 #[cfg(unix)]

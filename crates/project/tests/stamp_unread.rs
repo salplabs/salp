@@ -20,6 +20,8 @@ struct ReadLog {
     inner: NativeFs,
     reads: Mutex<Vec<String>>,
     listings: Mutex<usize>,
+    /// As if all files had changed in the same tick of the clock.
+    one_tick: bool,
 }
 
 impl ReadLog {
@@ -29,7 +31,17 @@ impl ReadLog {
 }
 
 impl ProjectFs for ReadLog {
-    salp_fs::delegate_project_fs!(inner; write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir);
+    salp_fs::delegate_project_fs!(inner; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir);
+
+    fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, salp_fs::FsMetadata> {
+        Box::pin(async move {
+            let mut metadata = self.inner.metadata(path).await?;
+            if let Some(version) = metadata.version.as_mut().filter(|_| self.one_tick) {
+                *version = salp_fs::FileVersion::new(1, version.number());
+            }
+            Ok(metadata)
+        })
+    }
 
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<salp_fs::DirEntry>> {
         *self.listings.lock().unwrap() += 1;
@@ -100,7 +112,7 @@ async fn build(root: &Path) -> (BuildStats, Vec<String>) {
 }
 
 async fn build_with(root: &Path, keep_first_build: bool) -> (BuildStats, Vec<String>) {
-    let (stats, source) = build_logged(root, keep_first_build).await;
+    let (stats, source) = build_logged(root, keep_first_build, false).await;
     let sources = source
         .take_reads()
         .into_iter()
@@ -109,11 +121,16 @@ async fn build_with(root: &Path, keep_first_build: bool) -> (BuildStats, Vec<Str
     (stats, sources)
 }
 
-async fn build_logged(root: &Path, keep_first_build: bool) -> (BuildStats, Arc<ReadLog>) {
+async fn build_logged(
+    root: &Path,
+    keep_first_build: bool,
+    one_tick: bool,
+) -> (BuildStats, Arc<ReadLog>) {
     let source = Arc::new(ReadLog {
         inner: NativeFs::new(root),
         reads: Mutex::default(),
         listings: Mutex::default(),
+        one_tick,
     });
     let config = parse_project_config(
         r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
@@ -262,6 +279,21 @@ async fn swapped_folders_are_built() {
     assert!(output.contains("\"x\""), "{output}");
 }
 
+/// Linux tells the time of a change only to a few milliseconds.
+#[cfg(unix)]
+#[tokio::test]
+async fn swapped_folders_from_one_tick_of_the_clock_are_built() {
+    let dir = project_with_a_spare_folder();
+    build_logged(dir.path(), false, true).await;
+    let (_, source) = build_logged(dir.path(), false, true).await;
+    let mut reads = source.take_reads();
+    reads.retain(|path| path.starts_with("BP/"));
+    assert_eq!(reads, ["BP/manifest.json"]);
+    swap_folders(dir.path());
+    let (stats, _) = build_logged(dir.path(), false, true).await;
+    assert_eq!(stats.files_written, 2);
+}
+
 #[tokio::test]
 async fn a_session_notices_swapped_folders() {
     let dir = project_with_a_spare_folder();
@@ -282,7 +314,7 @@ async fn a_session_notices_swapped_folders() {
 
 /// Folders listed by a fresh session's build.
 async fn listings(root: &Path) -> usize {
-    let (_, source) = build_logged(root, false).await;
+    let (_, source) = build_logged(root, false, false).await;
     let listed = *source.listings.lock().unwrap();
     listed
 }

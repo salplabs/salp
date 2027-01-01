@@ -1193,7 +1193,7 @@ mod tests {
                     is_dir: false,
                     len: bytes.len() as u64,
                     modified_ns: Some(7),
-                    changed_ns: None,
+                    version: None,
                 };
                 Ok((bytes, metadata))
             })

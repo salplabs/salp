@@ -584,22 +584,49 @@ pub struct FsMetadata {
     pub is_dir: bool,
     pub len: u64,
     pub modified_ns: Option<u128>,
-    /// When anything about the file last changed, where the system tells. No
-    /// program can set it, so a copy that keeps its modification time shows here.
-    pub changed_ns: Option<u128>,
+    /// Where the system tells when anything about the file last changed. No
+    /// program can set that, so a copy that keeps its modification time shows here.
+    pub version: Option<FileVersion>,
+}
+
+/// Tells a file from what was or will be at its path: when it last changed, and
+/// its number on the disk, as many files can change in one tick of the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileVersion(pub u128);
+
+impl FileVersion {
+    /// `number` is 0 where the system tells none.
+    pub fn new(time_ns: u128, number: u64) -> Self {
+        let time_ns = time_ns.min(u64::MAX.into());
+        Self(time_ns << 64 | u128::from(number))
+    }
+
+    pub fn time_ns(self) -> u128 {
+        self.0 >> 64
+    }
+
+    pub fn number(self) -> u64 {
+        self.0 as u64
+    }
+
+    /// Half the size, for comparing alone. Two versions that differ only in
+    /// their time or only in their number still differ.
+    pub fn short(self) -> u64 {
+        self.time_ns() as u64 ^ self.number().rotate_right(24)
+    }
 }
 
 impl FsMetadata {
-    /// The time that tells whether a file changed. Programs can set a
-    /// modification time back, so it only counts where the system keeps no other.
-    pub fn change_time(&self) -> Option<u128> {
-        self.changed_ns.or(self.modified_ns)
+    /// What tells whether a file changed. Programs can set a modification time
+    /// back, so it only counts where the system keeps no other.
+    pub fn version(&self) -> Option<FileVersion> {
+        let modified = || Some(FileVersion::new(self.modified_ns?, 0));
+        self.version.or_else(modified)
     }
 
     /// Whether both describe the same contents.
     pub fn same_contents(&self, other: &Self) -> bool {
-        (self.is_dir, self.len, self.change_time())
-            == (other.is_dir, other.len, other.change_time())
+        (self.is_dir, self.len, self.version()) == (other.is_dir, other.len, other.version())
     }
 }
 

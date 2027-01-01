@@ -607,7 +607,7 @@ fn file_metadata(file: &File) -> FsMetadata {
             .try_into()
             .ok()
             .map(|millis: u64| (millis as u128) * 1_000_000),
-        changed_ns: None,
+        version: None,
     }
 }
 

@@ -151,7 +151,7 @@ fn merge<T>(
 fn untimed(metadata: FsMetadata) -> FsMetadata {
     FsMetadata {
         modified_ns: None,
-        changed_ns: None,
+        version: None,
         ..metadata
     }
 }

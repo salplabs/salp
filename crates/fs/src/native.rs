@@ -4,7 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tokio::fs;
 
 use crate::path_util::{project_child, project_path};
-use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
+use crate::{DirEntry, FileVersion, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
 
 /// Native filesystem rooted at `root`. Relative paths are resolved under it.
 ///
@@ -1648,13 +1648,16 @@ fn fs_metadata(metadata: &std::fs::Metadata) -> FsMetadata {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_nanos()),
         #[cfg(unix)]
-        changed_ns: {
+        version: {
             use std::os::unix::fs::MetadataExt;
             let seconds = u128::try_from(metadata.ctime()).ok();
-            seconds.map(|seconds| seconds * 1_000_000_000 + metadata.ctime_nsec() as u128)
+            seconds.map(|seconds| {
+                let time_ns = seconds * 1_000_000_000 + metadata.ctime_nsec() as u128;
+                FileVersion::new(time_ns, metadata.ino())
+            })
         },
         #[cfg(not(unix))]
-        changed_ns: None,
+        version: None,
     }
 }
 
@@ -1668,7 +1671,7 @@ fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
     file.metadata().map(|metadata| fs_metadata(&metadata))
 }
 
-/// Opens the file as `std::fs::metadata` does, which can't tell `changed_ns`.
+/// Opens the file as `std::fs::metadata` does, which can't tell the `version`.
 #[cfg(windows)]
 fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -1718,7 +1721,7 @@ fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
     // FAT keeps no such time.
     let changed = (found != 0 && info.changed > UNIX_EPOCH).then(|| info.changed - UNIX_EPOCH);
     Ok(FsMetadata {
-        changed_ns: changed.map(|time| time as u128 * 100),
+        version: changed.map(|time| FileVersion::new(time as u128 * 100, 0)),
         ..fs_metadata(&file.metadata()?)
     })
 }

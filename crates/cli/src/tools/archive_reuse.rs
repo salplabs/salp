@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::export::WorldSummary;
 
 const RECORDS: &str = "salp/.local/cache/export/archives.json";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// How long before a run a world file must have been written for its metadata to
 /// vouch for it, as for sources: file systems keep times as coarse as two seconds.
 const SETTLED: Duration = Duration::from_secs(2);
@@ -262,13 +262,30 @@ impl<'a> Records<'a> {
                 return *unchanged;
             }
         }
+        let mut renewed = sources.clone();
         let unchanged =
-            salp_project::inputs_unchanged(self.project.fs.as_ref(), self.config, sources)
+            salp_project::inputs_unchanged(self.project.fs.as_ref(), self.config, &mut renewed)
                 .await
                 .unwrap_or(false);
+        if unchanged && renewed != *sources {
+            renew(self.project.fs.root(), sources, &renewed);
+        }
         self.checked = Some((sources.clone(), unchanged));
         unchanged
     }
+}
+
+/// Keep the metadata of `sources` that only looked changed, so the next export
+/// doesn't read them again.
+fn renew(project: &Path, sources: &TrustedSources, renewed: &TrustedSources) {
+    let mut records = load(project);
+    let inputs = records.records.iter_mut();
+    for inputs in inputs.filter_map(|record| record.inputs.as_mut()) {
+        if inputs.sources == *sources {
+            inputs.sources = renewed.clone();
+        }
+    }
+    save(project, &records);
 }
 
 /// Remember the archives just published for `destination`. `manifests` are
