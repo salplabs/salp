@@ -924,14 +924,9 @@ async fn build<H: Host + ?Sized>(
                     if let Some(dash) = &dash {
                         dash.add_warnings(&mut stats.warnings);
                     }
-                    // Unsaved edits, Dash and hooks that read outside the inventory can't be
-                    // vouched for by file metadata.
                     #[cfg(not(target_arch = "wasm32"))]
-                    if !unsaved
-                        && dash.is_none()
-                        && !salp_std::BuildPipeline::registry(&pipeline).has_project_global_hooks()
-                    {
-                        inputs = session.trusted_sources(read_started).await;
+                    if !unsaved && dash.is_none() {
+                        inputs = session.trusted_sources(&pipeline, read_started).await;
                     }
                     let files = session
                         .built_files()

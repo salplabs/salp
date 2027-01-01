@@ -468,3 +468,29 @@ fn windows_output_keys_use_project_separators() {
     write(dir.path(), r"out/BP\scripts\main.js", "example");
     assert_eq!(outputs(dir.path())["BP/scripts/main.js"], "example");
 }
+
+#[tokio::test]
+async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "shared/value.ts", "export const value = 1;");
+    write(root, "BP/a.gen.ts", "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;");
+    let config = parse_project_config(r#"{"name":"test","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"generator","include":["**/*.gen.ts"]},{"name":"json","include":["**/*.json"]}]}}}"#).unwrap();
+    let fs = Arc::new(NativeFs::new(root));
+    let pipeline = BuiltinPipeline::new();
+    let mut session = ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
+        .await
+        .unwrap();
+    let started = salp_project::now_ns();
+    session.build(&pipeline).await.unwrap();
+    assert!(outputs(root)["BP/a.json"].contains('1'));
+    let sources = session.trusted_sources(&pipeline, started).await;
+    write(root, "shared/value.ts", "export const value = 222;");
+    if let Some(sources) = sources {
+        assert!(
+            !salp_project::inputs_unchanged(fs.as_ref(), &config, &sources)
+                .await
+                .unwrap()
+        );
+    }
+}

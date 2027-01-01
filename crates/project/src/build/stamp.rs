@@ -156,8 +156,13 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn trusted_sources(
     host: &BuildHost,
+    pipeline: &dyn BuildPipeline,
     read_started_ns: u128,
 ) -> Option<TrustedSources> {
+    // Generators and hooks may import files the script bundles never saw.
+    if !host.graph_is_recorded(pipeline) {
+        return None;
+    }
     Some(TrustedSources {
         files: trusted_inputs(host, read_started_ns)?,
         outside: outside::observed(host, read_started_ns).await?,
@@ -602,8 +607,8 @@ pub(crate) async fn record_session(
         super::partial::record_full(host, pipeline, None).await;
         return;
     }
-    let sources = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
-        trusted_sources(host, read_started_ns).await
+    let sources = if stats.warnings.is_empty() {
+        trusted_sources(host, pipeline, read_started_ns).await
     } else {
         None
     };
