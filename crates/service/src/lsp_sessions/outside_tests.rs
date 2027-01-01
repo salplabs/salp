@@ -358,6 +358,33 @@ async fn repairing_one_file_retries_the_whole_failed_checkout() {
 }
 
 #[tokio::test]
+async fn a_full_scan_follows_files_that_are_no_longer_outputs() {
+    const FILE: &str = "BP/generated/a.json";
+    let config = r#"{"name":"Demo","packs":{"behaviorPack":"BP"},"salp":{"profiles":{"dev":{"target":"BP/generated"}}}}"#;
+    let project = Project::open(&[(CONFIG, config), (FILE, "{}")]).await;
+    assert_eq!(project.saved(FILE).await, None);
+    project.write(CONFIG, PACKS);
+    project.write(".gitignore", "ignored/");
+    assert!(project.changed(&[".gitignore", CONFIG]).await.unwrap().everything);
+    assert_eq!(project.saved(FILE).await.as_deref(), Some("{}"));
+
+    project.write(FILE, "[]");
+    // The configuration events may still be in the queue.
+    let languages = &project.service.state.languages;
+    let next = async {
+        loop {
+            let paths = languages.next_paths(&project.id).await.unwrap();
+            if paths.iter().any(|change| change.path == FILE) {
+                return paths;
+            }
+        }
+    };
+    let paths = tokio::time::timeout(Duration::from_secs(3), next).await.unwrap();
+    languages.take_in(&project.service.host, &project.id, paths).await.unwrap();
+    assert_eq!(project.saved(FILE).await.as_deref(), Some("[]"));
+}
+
+#[tokio::test]
 async fn a_changed_config_and_lost_events_read_the_project_again() {
     let project = Project::open(&[("other/items/a.json", "{\"a\":1}")]).await;
     project.write("config.json", &PACKS.replace("BP", "other"));

@@ -67,7 +67,8 @@ impl Outside {
         if salp_workspace::split_draft_root(root).is_some() {
             return;
         }
-        if let Ok(follower) = roots.follow(source_id, root, ignored(root, config)) {
+        let config = salp_project_config::parse_project_config(config).ok();
+        if let Ok(follower) = roots.follow(source_id, root, ignored(root, config.as_ref())) {
             let _ = self.follower.set(follower);
             let extensions = Utf8Path::new(EXTENSION_ROOT);
             self.note(extensions, fs.metadata(extensions).await.ok());
@@ -112,9 +113,9 @@ impl Outside {
 }
 
 /// The folders of the project at `root` that hold no sources.
-fn ignored(root: &str, config: &str) -> Vec<Utf8PathBuf> {
-    salp_project_config::parse_project_config(config)
-        .map(|config| excluded_roots(root, &config, Vec::new()))
+fn ignored(root: &str, config: Option<&salp_project_config::ProjectConfig>) -> Vec<Utf8PathBuf> {
+    config
+        .map(|config| excluded_roots(root, config, Vec::new()))
         .unwrap_or_default()
 }
 
@@ -301,7 +302,8 @@ impl LanguageSessions {
             (Arc::clone(&handles.fs), Arc::clone(&handles.outside), Arc::clone(&handles.sources))
         };
         let reload = outside.extensions_changed(fs.as_ref(), &paths).await;
-        if paths.iter().any(|changed| changed.path == CONFIG) {
+        let config_event = paths.iter().any(|changed| changed.path == CONFIG);
+        if config_event {
             sources.invalidate(CONFIG.into());
         }
         let plan = self.call_session(session_id, "outside changes", move |state| {
@@ -310,11 +312,18 @@ impl LanguageSessions {
             })
         }).await?;
         let mut everything = plan.is_none();
+        let source = sources.read_shared(fs.as_ref(), CONFIG.into()).await.ok();
+        let source = source.as_ref().and_then(SourceContent::text);
+        let config = source.and_then(|text| salp_project_config::parse_project_config(text).ok());
+        // Start listening before the scan reaches folders that used to be outputs.
+        if everything || config_event {
+            let root = fs.native_root().and_then(|root| root.to_str());
+            if let (Some(follower), Some(root)) = (outside.follower.get(), root) {
+                follower.exclude(ignored(root, config.as_ref()));
+            }
+        }
         let mut news = Vec::new();
         if let Some((plan, extensions)) = plan {
-            let config = sources.read_shared(fs.as_ref(), CONFIG.into()).await.ok();
-            let source = config.as_ref().and_then(SourceContent::text);
-            let config = source.and_then(|text| salp_project_config::parse_project_config(text).ok());
             let excluded = SourceExclusions::new(fs.as_ref(), config.as_ref()).await;
             let loaders = config
                 .map(|config| ProjectLoaders::new(&config, &extensions))
@@ -322,13 +331,7 @@ impl LanguageSessions {
             let files = plan.load(&outside, &sources, fs.as_ref(), &excluded, &extensions, &loaders).await;
             news = self.apply(session_id, files).await?;
             // The config names the packs, so it decides which files count.
-            if let Some(config) = source.filter(|_| news.iter().any(|(path, _)| path == CONFIG)) {
-                everything = true;
-                let root = fs.native_root().and_then(|root| root.to_str());
-                if let (Some(follower), Some(root)) = (outside.follower.get(), root) {
-                    follower.exclude(ignored(root, config));
-                }
-            }
+            everything = source.is_some() && news.iter().any(|(path, _)| path == CONFIG);
         } else {
             #[cfg(feature = "build")]
             self.outdate_outputs(session_id, &SavedChanges::everything());
