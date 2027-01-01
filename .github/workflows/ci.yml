@@ -73,7 +73,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          rust-cache: tools
+          rust-cache: rust-test
+          save-rust-cache: false
       - run: node .github/scripts/verify.mjs full --area tools
       - run: node .github/scripts/verify.mjs full --area architecture --part policy
 
@@ -92,7 +93,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          rust-cache: features-${{ matrix.part }}
+          # The lint parts need nearly the same crates.
+          rust-cache: ${{ matrix.part == 'lint' && 'rust-lint' || 'features-test' }}
+          save-rust-cache: ${{ matrix.part == 'test' }}
       - run: node .github/scripts/verify.mjs full --area architecture --part ${{ matrix.part }}
 
   rust:
