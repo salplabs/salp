@@ -8,7 +8,8 @@ import { Combobox, Select } from './controls'
 import { MenuGroup } from './menu-group'
 import { IconButton } from './primitives'
 import { ToastViewport } from './toast-viewport'
-import { Collapsible, ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
+import { Collapsible } from './collapsible'
+import { ContextMenu, Dialog, Menu, Popover, Tabs, Tooltip } from './overlays'
 
 describe('overlay semantics', () => {
   it('names a controlled dialog and closes it with Escape', async () => {

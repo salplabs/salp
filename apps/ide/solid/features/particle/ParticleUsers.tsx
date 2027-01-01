@@ -2,7 +2,7 @@ import {
   mergeOverlayTriggerProps,
   Tooltip,
   Button,
-  EmptyState,
+  Empty,
   Icon,
   InspectorSection,
   ToolbarToggleButton
@@ -52,7 +52,7 @@ export function ParticleUsers() {
         when={users().length}
         fallback={
           <Show when={studio.users()}>
-            <EmptyState
+            <Empty
               variant="inline"
               icon="film"
               title="No entity uses it"

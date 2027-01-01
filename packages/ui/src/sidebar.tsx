@@ -1,4 +1,3 @@
-import { Empty, type EmptyProps } from './empty'
 import {
   children as resolveChildren,
   createEffect,
@@ -163,13 +162,6 @@ export function SidebarInlineInput(props: {
     </span>
   )
 }
-
-/** Compatibility name for panels migrating to the shared Tree composition. */
-export { TreeRow as SidebarTreeRow } from './tree'
-export type { TreeRowProps as SidebarTreeRowProps } from './tree'
-
-/** Compatibility name; all section action rendering lives in the shared abstraction. */
-export { SectionActions as SidebarActionBar } from './section'
 
 export function SidebarView(props: {
   title: string
@@ -487,8 +479,4 @@ export function SidebarFilterInput(props: {
       }}
     />
   )
-}
-
-export function SidebarEmptyState(props: Omit<EmptyProps, 'variant'>) {
-  return <Empty {...props} variant="sidebar" />
 }

@@ -2,7 +2,7 @@ import { createEffect, createSignal, Show } from 'solid-js'
 import {
   TooltipArea,
   Button,
-  EmptyState,
+  Empty,
   Icon,
   InspectorSection,
   PropertyRow,
@@ -166,7 +166,7 @@ export function ModelEffect(props: {
         <Show
           when={firings().length}
           fallback={
-            <EmptyState
+            <Empty
               variant="inline"
               icon="film"
               title="Nothing fires it"

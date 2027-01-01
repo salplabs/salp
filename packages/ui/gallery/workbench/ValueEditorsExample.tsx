@@ -5,7 +5,7 @@ import {
   GradientEditor,
   NumberField,
   StringListEditor,
-  TextField,
+  Input,
   type GradientStop
 } from '@salplabs/ui'
 
@@ -31,7 +31,7 @@ export function ValueEditorsExample() {
       description="Value editors for inspectors: steppers, draggable axes, ordered lists and color ramps."
     >
       <div class="grid gap-5 sm:grid-cols-2">
-        <TextField
+        <Input
           label="Identifier"
           size="sm"
           value={identifier()}

@@ -1,6 +1,6 @@
 import { type Jsonc } from '@salplabs/json-source'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { TooltipArea, Badge, Empty, EmptyState, InspectorSection, Switch } from '@salplabs/ui'
+import { TooltipArea, Badge, Empty, InspectorSection, Switch } from '@salplabs/ui'
 import { fieldLiteral, readRenderController, renderControllerEdits } from '@salplabs/editor-model'
 import { setDescriptionValue } from '../../../app/features/model/entityDescriptionEdits'
 import { shallowEqual } from '../../../app/utils/shallowEqual'
@@ -174,7 +174,7 @@ export function ModelLook(props: {
       <Show
         when={controllers().length}
         fallback={
-          <EmptyState
+          <Empty
             variant="sidebar"
             icon="layers"
             title="No render controllers"

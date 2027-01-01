@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush, onSettled } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { Button, Empty, EmptyState, SidebarEmptyState } from './index'
+import { Button, Empty } from './index'
 
 describe('shared empty presentation', () => {
   it('connects explicit announcement semantics while keeping its icon decorative and action native', () => {
@@ -65,11 +65,11 @@ describe('shared empty presentation', () => {
     expect(disposed).toHaveBeenCalledOnce()
   })
 
-  it('keeps both compatibility names on the canonical implementation without unsolicited live regions', () => {
+  it('keeps default and sidebar empty states out of live regions', () => {
     const view = render(() => (
       <>
-        <EmptyState title="Empty editor" />
-        <SidebarEmptyState icon="search" title="No matching files" compact />
+        <Empty title="Empty editor" />
+        <Empty variant="sidebar" icon="search" title="No matching files" compact />
       </>
     ))
     flush()

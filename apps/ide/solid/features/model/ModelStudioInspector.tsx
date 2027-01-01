@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from
 import {
   TooltipArea,
   Badge,
-  EmptyState,
+  Empty,
   Icon,
   Input,
   InspectorSection,
@@ -379,7 +379,7 @@ function BehaviourInspector(props: { preview: ModelPreviewController; controller
     <Show
       when={live().state}
       fallback={
-        <EmptyState
+        <Empty
           variant="sidebar"
           icon="play"
           title="Not running"
@@ -522,7 +522,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.api.currentBone()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="mouse-pointer-click"
                     title="Nothing selected"
@@ -592,7 +592,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.preview.exposed.entity()?.definition}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="rabbit"
                     title="No entity"
@@ -607,7 +607,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.heading.info() && props.selection.effect()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="sparkles"
                     title="No effect picked"
@@ -637,7 +637,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.preview.exposed.entity()?.definition}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="scroll-text"
                     title="No entity"
@@ -652,7 +652,7 @@ export function ModelStudioInspector(props: {
               <Show
                 when={props.selection.controller()}
                 fallback={
-                  <EmptyState
+                  <Empty
                     variant="sidebar"
                     icon="workflow"
                     title="No controller picked"

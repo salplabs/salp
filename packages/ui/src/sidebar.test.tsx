@@ -3,14 +3,14 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { createEffect, createSignal, flush, OBSERVE, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
-  SidebarActionBar,
   SidebarFilterInput,
   SidebarInlineInput,
   SidebarSection,
-  SidebarTreeRow,
   SidebarView,
   SidebarViewChip
 } from './sidebar'
+import { SectionActions } from './section'
+import { TreeRow } from './tree'
 import type { SidebarAction } from './sidebar-types'
 import { SidebarSections } from './sidebar-sections'
 
@@ -219,7 +219,7 @@ describe('Shared sidebar actions and filtering', () => {
         { id: 'refresh', label: 'Refresh', icon: 'refresh-cw', run }
       ])
       setActions = changeActions
-      return <SidebarActionBar actions={actions()} />
+      return <SectionActions actions={actions()} />
     })
     flush()
     const trigger = result.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement
@@ -355,13 +355,13 @@ it('constructs shared row and panel JSX slots once while respecting conditional 
       toolbar={<Slot name="Toolbar" />}
       footer={<Slot name="Footer" />}
     >
-      <SidebarTreeRow
+      <TreeRow
         label="Match"
         actions={<Slot name="Row actions" />}
         decorations={<Slot name="Decorations" />}
       >
         <Slot name="Row content" />
-      </SidebarTreeRow>
+      </TreeRow>
       <SidebarSection
         id="closed"
         title="Closed section"

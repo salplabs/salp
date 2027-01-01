@@ -130,7 +130,3 @@ export function Empty(props: EmptyProps) {
     </div>
   )
 }
-/** Existing extension callers retain their original name and default presentation. */
-export function EmptyState(props: EmptyProps) {
-  return <Empty {...props} />
-}
