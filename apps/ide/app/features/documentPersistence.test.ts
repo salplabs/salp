@@ -1208,10 +1208,10 @@ describe('Flow first sidecar persistence', () => {
         editor: createSignal(null)[0]
       })
       const edit =
-        '{"version":1,"layouts":{"BP/entities/demo.json":{"viewport":{"x":12,"y":34,"scale":1},"nodes":{},"groups":{}}}}'
+        '{"version":3,"layouts":{"BP/entities/demo.json":{"cards":{"/events/alert":[12,34]}}}}'
       await layout.commit(edit)
 
-      const external = '{"version":1,"layouts":{"external":{}}}'
+      const external = '{"version":3,"layouts":{"external":{"cards":{}}}}'
       if (externalAppeared) disk.set(layoutPath, external)
       if (externalAppeared) {
         await expect(flow.save()).rejects.toThrow('Could not save')

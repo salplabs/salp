@@ -92,17 +92,6 @@ describe('history', () => {
 })
 
 describe('the layout file', () => {
-  it.each([1, 2, 3])('keeps unused drafts when moving cards from version %i', async version => {
-    const drafts = [{ id: 'd', label: 'Trigger', name: 'trigger', value: { event: 'x' } }]
-    const entry = version === 3 ? { cards: {}, drafts } : { draftNodes: drafts }
-    const source = JSON.stringify({ version, layouts: { 'entities/cow.json': entry } })
-    const { pane, places, card } = await openFlowPane(ENTITY, source)
-    expect(pane.unplaced).toEqual(drafts)
-    pane.select([card('demo:grown')])
-    pane.nudge(5, 5)
-    expect(JSON.parse(places()).layouts['entities/cow.json'].drafts).toEqual(drafts)
-  })
-
   it('is only written once somebody has put something somewhere', async () => {
     const { pane, places, card, header, json } = await openFlowPane()
     pane.edit(header('health') + 1)
@@ -115,20 +104,23 @@ describe('the layout file', () => {
     expect(places()).toContain('demo:grown')
   })
 
-  it('is not touched while it is broken, until the user starts a new one', async () => {
-    const { pane, places, card } = await openFlowPane(ENTITY, '{ "version": ')
-    expect(pane.layoutError.now).toBeTruthy()
-    pane.select([card('demo:grown')])
-    pane.nudge(5, 5)
-    expect(places()).toBe('{ "version": ')
-    pane.setReadonly(true)
-    pane.repairLayout()
-    expect(places()).toBe('{ "version": ')
-    pane.setReadonly(false)
-    pane.repairLayout()
-    expect(pane.layoutError.now).toBeNull()
-    expect(places()).toContain('demo:grown')
-  })
+  it.each(['{ "version": ', '{"version":2,"layouts":{}}'])(
+    'leaves an unreadable layout alone until the user starts a new one: %s',
+    async source => {
+      const { pane, places, card } = await openFlowPane(ENTITY, source)
+      expect(pane.layoutError.now).toBeTruthy()
+      pane.select([card('demo:grown')])
+      pane.nudge(5, 5)
+      expect(places()).toBe(source)
+      pane.setReadonly(true)
+      pane.repairLayout()
+      expect(places()).toBe(source)
+      pane.setReadonly(false)
+      pane.repairLayout()
+      expect(pane.layoutError.now).toBeNull()
+      expect(places()).toContain('demo:grown')
+    }
+  )
 })
 
 describe('a read-only file', () => {

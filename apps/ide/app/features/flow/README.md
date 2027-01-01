@@ -48,7 +48,6 @@ There are no panels at the sides. Everything opens next to what it belongs to.
 - Cards that were added or renamed elsewhere are brought up to date when the file is saved.
 - A broken layout file is never replaced unless the user asks for it.
 - Undo goes through both files in the order things happened. It never takes back what was moved in another entity.
-- Older layout files can have drafts: responses that no event has. They are offered under **Unused drafts** when something is added to an event.
 
 ## Check it
 

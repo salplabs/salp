@@ -261,19 +261,6 @@ function responses(
           icon: 'filter',
           run: () => pane.addResponse(row, entry.name, entry.value)
         }))
-    },
-    {
-      id: 'drafts',
-      label: 'Unused drafts',
-      items: pane.unplaced
-        .filter(draft => isFree(draft.name))
-        .map(draft => ({
-          id: `draft ${draft.id}`,
-          label: draft.label,
-          detail: draft.name,
-          icon: 'archive',
-          run: () => pane.placeDraft(row, draft)
-        }))
     }
   ]
 }
