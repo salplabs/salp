@@ -31,12 +31,13 @@ export function checkTag(tag, root = ROOT) {
 }
 
 /**
- * Update channel of a release tag. Beta tags are `-beta.N` or `-rc.N`
- * prereleases; nightly tags come only from the nightly workflow.
+ * Update channel of a release tag. Alphas and release candidates are on the
+ * beta channel, so nobody has to switch before the stable release. Nightly tags come only from the nightly workflow.
  */
 export function releaseChannel(tag) {
-  const match = /^v\d+\.\d+\.\d+(?:-(beta|rc|nightly)\.\d+)?$/.exec(tag ?? '')
-  if (!match) throw new Error(`Release tag ${tag} is not vX.Y.Z, -beta.N, -rc.N or -nightly.N`)
+  const match = /^v\d+\.\d+\.\d+(?:-(alpha|beta|rc|nightly)\.\d+)?$/.exec(tag ?? '')
+  if (!match)
+    throw new Error(`Release tag ${tag} is not vX.Y.Z, -alpha.N, -beta.N, -rc.N or -nightly.N`)
   return match[1] === 'nightly' ? 'nightly' : match[1] ? 'beta' : 'stable'
 }
 

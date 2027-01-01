@@ -270,10 +270,10 @@ pub enum Commands {
         /// Report whether a newer release exists without installing it
         #[arg(long)]
         check: bool,
-        /// Switch to stable releases, the default channel
+        /// Switch to stable releases
         #[arg(long, conflicts_with_all = ["beta", "nightly"])]
         stable: bool,
-        /// Switch to beta releases: release candidates before each stable release
+        /// Switch to alphas, betas and release candidates before each stable release
         #[arg(long, conflicts_with = "nightly")]
         beta: bool,
         /// Switch to nightly builds of the latest changes, which may break
@@ -707,7 +707,7 @@ pub enum ExtensionAction {
 
 /// Each channel also receives newer releases of the more stable channels.
 /// An installation remembers the last channel chosen with `--stable`,
-/// `--beta` or `--nightly`.
+/// `--beta` or `--nightly`, and follows that of its version until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UpgradeChannel {
     Stable,

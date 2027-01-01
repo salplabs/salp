@@ -1,6 +1,6 @@
 # CLI releases
 
-A tag such as `v0.2.0` publishes the CLI, the desktop app and the VS Code extension together in one GitHub release. It then [updates the websites and the GitHub Actions](#what-a-release-updates).
+A tag such as `v0.2.0` or `v0.2.0-alpha.1` publishes the CLI, the desktop app and the VS Code extension (stable versions only) together in one GitHub release. It then [updates the websites and the GitHub Actions](#what-a-release-updates).
 
 ## Supported platforms
 
@@ -31,7 +31,7 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 `.github/scripts/changelog.mjs` writes the notes of each release from the commit titles on `main` since the last one:
 
 - The scope in the title decides the product, or else the changed files. Only `feat`, `upd`, `perf`, `fix`, `revert` and breaking changes (`!`) are listed, and nothing about the website or CI.
-- A section for the version in `CHANGELOG.md` comes first, and the [release notice](release-notice.md) last. The first release has only these two.
+- A section for the version in `CHANGELOG.md` comes first, and the [release notice](release-notice.md) last. The first release has only these two. A prerelease without a section of its own shows that of the coming version.
 - A stable release lists everything since the last stable one, a beta or nightly what is new since the last of its channel.
 - Pegea and the VS Code extension ship a changelog with only their own changes.
 
@@ -62,14 +62,14 @@ Nightlies also use the newest data, but don't tag it. If the channel update fail
 
 ## What a release updates
 
-After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) runs these steps in order. Betas and release candidates skip the VS Code packages, the Marketplace and the web.
+After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) runs these steps in order. Alphas, betas and release candidates skip the VS Code packages, the Marketplace and the web.
 
 1. **Data:** [`salplabs/data`](#data) gets the same tag.
 2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
-3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Betas get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
+3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Alphas and betas get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
 4. **VS Code:** the packages go to the Visual Studio Marketplace.
 5. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
-6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Betas and release candidates only add their tag, nightlies change nothing.
+6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Alphas, betas and release candidates only add their tag, nightlies change nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 

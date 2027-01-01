@@ -22,7 +22,7 @@ env:
 
 jobs:
   verify:
-    timeout-minutes: 30
+    timeout-minutes: 60
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -46,8 +46,8 @@ jobs:
   package:
     needs: verify
     name: Package and install (${{ matrix.asset }})
-    # Cold release builds on Windows and Intel macOS can exceed 30 minutes.
-    timeout-minutes: 60
+    # A tag starts with a cold cache, which takes longest on Windows and Intel macOS.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
