@@ -736,18 +736,14 @@ impl Setup {
             written.push(path);
         }
         let export_report = salp_service::export_report(contents, &archives);
-        let mut hashes = Vec::new();
+        let mut recorded = Vec::new();
         for (path, (_, bytes)) in written.iter().zip(archives) {
-            hashes.push(salp_cache::hash(&bytes));
+            let hash = salp_cache::hash(&bytes);
             write_archive(path, bytes, changed)?;
+            recorded.extend(Archive::written(path, hash));
         }
-        let archives = written
-            .iter()
-            .zip(hashes)
-            .filter_map(|(path, hash)| Archive::written(path, hash))
-            .collect::<Vec<_>>();
         if let (Some(reuse), Some(manifests)) = (reuse, manifests) {
-            if archives.len() == written.len() {
+            if recorded.len() == written.len() {
                 archive_reuse::record(
                     project.fs.root(),
                     &plan.destination,
@@ -761,7 +757,7 @@ impl Setup {
                     world.clone(),
                     version,
                     allocation.as_ref(),
-                    archives.clone(),
+                    recorded.clone(),
                 );
             }
         }
@@ -769,11 +765,11 @@ impl Setup {
         // wrote, unless something changed them since.
         if plan.versioned {
             let replaced =
-                archive_reuse::replace_written(project.fs.root(), &plan.destination, archives);
+                archive_reuse::replace_written(project.fs.root(), &plan.destination, recorded);
             for archive in replaced {
                 let path = &archive.file.path;
                 if !written.contains(path)
-                    && archive.unchanged()
+                    && archive.holds_ours()
                     && std::fs::remove_file(path).is_ok()
                 {
                     changed.push(archive.file.path);

@@ -50,21 +50,17 @@ fn edited_uris(edit: &WorkspaceEdit) -> impl Iterator<Item = &str> {
         .map(|uri| uri.as_str())
 }
 
-/// FNV-1a over UTF-16, as `textHash` of the editor computes it. Every line end
-/// counts as `\n`, which is all an editor keeps of it.
+/// FNV-1a over UTF-16, as `textHash` of the editor computes it for the text it
+/// would show. `\r\n` counts as `\n`, as an editor keeps no more of it. A single
+/// `\r` counts as itself: it ends a line there but not here, so positions behind
+/// it differ.
 fn text_hash(text: &str) -> u32 {
-    const RETURN: u16 = b'\r' as u16;
-    const FEED: u16 = b'\n' as u16;
-    let mut hash = 0x811c_9dc5_u32;
     let mut units = text.encode_utf16().peekable();
-    while let Some(mut unit) = units.next() {
-        if unit == RETURN {
-            if units.peek() == Some(&FEED) {
-                continue;
-            }
-            unit = FEED;
+    let mut hash = 0x811c_9dc5_u32;
+    while let Some(unit) = units.next() {
+        if unit != u16::from(b'\r') || units.peek() != Some(&u16::from(b'\n')) {
+            hash = (hash ^ u32::from(unit)).wrapping_mul(0x0100_0193);
         }
-        hash = (hash ^ u32::from(unit)).wrapping_mul(0x0100_0193);
     }
     hash
 }
@@ -77,12 +73,11 @@ mod tests {
     #[test]
     fn hashes_match_the_editor() {
         assert_eq!(text_hash(""), 0x811c_9dc5);
-        for line_end in ["\n", "\r\n", "\r"] {
-            let text = format!("a{line_end}\u{e9}\u{1f642}");
-            assert_eq!(text_hash(&text), 0xeffd_e8a2, "{line_end:?}");
-        }
+        assert_eq!(text_hash("a\n\u{e9}\u{1f642}"), 0xeffd_e8a2);
+        assert_eq!(text_hash("a\r\n\u{e9}\u{1f642}"), 0xeffd_e8a2);
         // These move what comes after them.
         assert_ne!(text_hash("\u{feff}a"), text_hash("a"));
+        assert_ne!(text_hash("a\rb"), text_hash("a\nb"));
         assert_ne!(text_hash("a\rb"), text_hash("ab"));
     }
 }

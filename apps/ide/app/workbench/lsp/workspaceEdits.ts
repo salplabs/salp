@@ -41,7 +41,8 @@ type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAc
 export type Texts = ReadonlyMap<string, RequestedText | undefined>
 type OpenText =
   | { document: EditorDocument; file: OpenDocument; snapshot: Snapshot }
-  | { document: EditorDocument; version: number }
+  /** Only shared history holds it. The server doesn't know it, and may have read the file. */
+  | { document: EditorDocument; version: number; hash?: number }
 type RequestedText = OpenText | { hash: number }
 /** Salp's server adds the {@link textHash} of each closed file that an edit is about. */
 type SourcedEdit = lsp.WorkspaceEdit & { sources?: Record<string, number> }
@@ -92,7 +93,10 @@ export class WorkspaceEdits {
     const texts = this.texts()
     const result = await call.answer
     const { sources = {} } = (result ?? {}) as SourcedEdit
-    for (const [uri, hash] of Object.entries(sources)) if (!texts.has(uri)) texts.set(uri, { hash })
+    for (const [uri, hash] of Object.entries(sources)) {
+      const known = texts.get(uri)
+      if (!known || !('file' in known)) texts.set(uri, { ...known, hash })
+    }
     return { result, texts }
   }
 
@@ -166,7 +170,7 @@ export class WorkspaceEdits {
       if (!fits) return
       const about = texts.get(step.textDocument.uri)
       const found =
-        about && !('hash' in about)
+        about && 'document' in about
           ? this.prepareOpen(step, about)
           : await this.load(step, about?.hash)
       if (!found) fits = false
@@ -207,6 +211,7 @@ export class WorkspaceEdits {
     if ('file' in about)
       return prepareIn(document, changesFrom(about.file, about.snapshot, edits as lsp.TextEdit[]))
     if (document.version !== about.version) return null
+    if (about.hash !== undefined && textHash(document.text.toString()) !== about.hash) return null
     return prepareIn(document, changesIn(document.text, edits))
   }
 
@@ -272,8 +277,8 @@ function splitSteps(steps: Step[], texts: Texts) {
 }
 
 /**
- * FNV-1a over UTF-16, as `text_hash` of the server computes it. Every line end counts as `\n`, which
- * is all an editor keeps of it.
+ * FNV-1a over UTF-16, as `text_hash` of the server computes it. Every line end counts as the `\n` that
+ * an editor makes of it. The server knows no single `\r` as one, so it gets another number for those.
  */
 export function textHash(text: string): number {
   let hash = 0x811c9dc5

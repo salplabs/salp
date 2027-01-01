@@ -65,9 +65,8 @@ describe('text', () => {
     expect(textHash('')).toBe(0x811c9dc5)
     for (const lineEnd of ['\n', '\r\n', '\r'])
       expect(textHash(`a${lineEnd}é🙂`), JSON.stringify(lineEnd)).toBe(0xeffde8a2)
-    // These move what comes after them.
+    // It moves what comes after it.
     expect(textHash('\ufeffa')).not.toBe(textHash('a'))
-    expect(textHash('a\rb')).not.toBe(textHash('ab'))
   })
 
   it.each([
@@ -133,6 +132,26 @@ describe('text', () => {
     const changes = { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
     expect(await apply({ changes }, texts)).toBe(false)
     expect(textOf('a')).toBe('one')
+  })
+
+  it.each([
+    ['the same text', 'two', true],
+    ['other lines', 'x\rtwo', false]
+  ])('edits a retained document if the server read %s', async (_, read, fits) => {
+    const { client, server, textOf } = await openProject({ a: 'one', b: 'two' })
+    client.dropFile(uriOf('b'))
+    const pending = client.edits.request('textDocument/rename', {
+      textDocument: { uri: uriOf('a') },
+      position: { line: 0, character: 0 },
+      newName: '2'
+    })
+    server.answer('textDocument/rename', {
+      changes: { [uriOf('b')]: [replace(0, 3, '2')] },
+      sources: { [uriOf('b')]: textHash(read) }
+    })
+    const { result, texts } = await pending
+    expect(await client.edits.apply(result!, texts)).toBe(fits)
+    expect(textOf('b')).toBe(fits ? '2' : 'two')
   })
 
   it('refuses a different document returned while opening a closed file', async () => {

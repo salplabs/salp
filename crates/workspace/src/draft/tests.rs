@@ -987,37 +987,85 @@ async fn a_file_that_is_edited_and_respelled_stays_in_the_project() {
     }
 }
 
+/// The draft edits `new` while the project has "one", and removes `old` when it
+/// has `theirs`. `third` is one more spelling that the draft had before.
+#[cfg(feature = "native")]
+async fn edit_two_versions(base: &dyn ProjectFs, theirs: &str, draft: &DraftFs, names: [&str; 3]) {
+    let [old, new, third] = names.map(Utf8Path::new);
+    draft.write(new, b"mine").await.unwrap();
+    draft.write(third, b"temporary").await.unwrap();
+    base.write(old, theirs.as_bytes()).await.unwrap();
+    draft.remove_file(old).await.unwrap();
+    if third != new {
+        draft.remove_file(third).await.unwrap();
+    } else {
+        draft.write(new, b"mine").await.unwrap();
+    }
+}
+
 #[cfg(feature = "native")]
 #[tokio::test]
 async fn two_spellings_from_different_versions_of_a_file_are_a_conflict() {
-    for (old, new) in RESPELLED {
-        for prefer in [DraftSide::Draft, DraftSide::Project] {
+    for names in [
+        ["BP/pig.json", "BP/Pig.json", "BP/Pig.json"],
+        ["BP/pig.json", "BP/Pig.json", "BP/PIG.json"],
+        [
+            "Gr\u{f6}\u{df}e/pig.json",
+            "Gr\u{f6}\u{df}e/Pig.json",
+            "Gr\u{f6}\u{df}e/PIG.json",
+        ],
+        ["\u{e9}.json", "e\u{301}.json", "\u{c9}.json"],
+        ["\u{c9}.json", "\u{e9}.json", "\u{e9}.json"],
+    ] {
+        for (prefer, in_child, theirs) in [
+            (DraftSide::Draft, false, "two"),
+            (DraftSide::Project, false, "two"),
+            (DraftSide::Draft, true, "two"),
+            (DraftSide::Project, true, "two"),
+            // The project got the same text in another way.
+            (DraftSide::Draft, false, "mine"),
+            (DraftSide::Draft, true, "mine"),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let base: Arc<dyn ProjectFs> = Arc::new(salp_fs::NativeFs::new(dir.path()));
+            let [old, new, _] = names;
             base.write(Utf8Path::new(old), b"one").await.unwrap();
             if !base.exists(Utf8Path::new(new)).await.unwrap() {
                 continue;
             }
-            let draft = draft(&base, "a").await;
-            draft.write(Utf8Path::new(new), b"mine").await.unwrap();
-            base.write(Utf8Path::new(old), b"two").await.unwrap();
-            draft.remove_file(Utf8Path::new(old)).await.unwrap();
+            let outer = Arc::new(draft(&base, "a").await);
+            let inner = DraftFs::new(outer.clone(), "child");
+            let edited = if in_child {
+                inner.create("Child", Some("a")).await.unwrap();
+                &inner
+            } else {
+                &*outer
+            };
+            edit_two_versions(&*base, theirs, edited, names).await;
 
-            let kept = draft.keep(None, None).await.unwrap();
+            let kept = edited.keep(None, None).await.unwrap();
+            assert_eq!(kept.conflicts.len(), 1, "{names:?}: {:?}", kept.conflicts);
             assert_eq!(kept.conflicts[0].path, new);
-            assert_eq!(kept.conflicts.len(), 1);
             assert!(kept.deleted.is_empty() && kept.written.is_empty());
-            assert_eq!(text(&*base, old).await.as_deref(), Some("two"));
-            assert_eq!(draft.changes().await.unwrap().len(), 2);
+            assert_eq!(text(&*base, old).await.as_deref(), Some(theirs));
+            assert_eq!(text(edited, new).await.as_deref(), Some("mine"));
 
-            let conflict = [kept.conflicts[0].path.clone()];
-            draft.keep(Some(&conflict), Some(prefer)).await.unwrap();
+            edited.keep(None, Some(prefer)).await.unwrap();
+            assert!(edited.changes().await.unwrap().is_empty());
+            if in_child {
+                outer.keep(None, None).await.unwrap();
+                assert!(outer.changes().await.unwrap().is_empty());
+            }
             let chosen = match prefer {
                 DraftSide::Draft => "mine",
-                DraftSide::Project => "two",
+                DraftSide::Project => theirs,
             };
-            assert_eq!(text(&*base, new).await.as_deref(), Some(chosen));
-            assert!(draft.changes().await.unwrap().is_empty());
+            let found = text(&*base, new).await;
+            assert_eq!(
+                found.as_deref(),
+                Some(chosen),
+                "{names:?}, {in_child}, {theirs}"
+            );
         }
     }
 }
