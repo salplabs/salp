@@ -53,4 +53,45 @@ mv -f "$bin/salp.next" "$bin/salp"
 [ -f "$bin/salp" ] && [ -x "$bin/salp" ] || { echo "No executable at $bin/salp." >&2; exit 1; }
 : > "$root/INSTALLER_MANAGED"
 echo "Installed Salp to $bin/salp"
-case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to PATH, then run: salp --help" ;; esac
+
+# Lets new terminals find Salp. Prints the file that does so, or fails if there is none.
+add_to_path() {
+  # It would need escaping, which differs between shells.
+  case "$bin" in *[\"\$\`\\]*) return 1 ;; esac
+  case "$bin" in "$HOME"/*) dir="\$HOME${bin#"$HOME"}" ;; *) dir="$bin" ;; esac
+  line="export PATH=\"$dir:\$PATH\""
+  case "${SHELL##*/}" in
+    zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      profile="$HOME/.bashrc"
+      # Terminals on macOS start login shells, which read only the first of these.
+      if [ "$(uname -s)" = Darwin ]; then
+        profile="$HOME/.bash_profile"
+        for file in .bash_profile .bash_login .profile; do
+          [ ! -f "$HOME/$file" ] || { profile="$HOME/$file"; break; }
+        done
+      fi ;;
+    fish)
+      profile="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/salp.fish"
+      line="fish_add_path --global \"$dir\"" ;;
+    *) profile="$HOME/.profile" ;;
+  esac
+  if ! grep -qsF "$line" "$profile"; then
+    mkdir -p "$(dirname "$profile")" 2>/dev/null || return 1
+    { printf '\n# Salp\n%s\n' "$line" >> "$profile"; } 2>/dev/null || return 1
+  fi
+  echo "$profile"
+}
+
+bin="$(cd "$bin" && pwd)"
+case ":$PATH:" in
+  *":$bin:"*) echo "Run: salp --help" ;;
+  *)
+    if [ -z "${SALP_NO_MODIFY_PATH:-}" ] && profile="$(add_to_path)"; then
+      echo "Added it to PATH in $profile"
+      echo "Open a new terminal and run: salp --help"
+      echo "To use it in this one, run:  export PATH=\"$bin:\$PATH\""
+    else
+      echo "Add $bin to PATH, then run: salp --help"
+    fi ;;
+esac
