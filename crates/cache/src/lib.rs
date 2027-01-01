@@ -239,10 +239,6 @@ impl CacheCatalog {
         self.namespace(salp_fs::layout::OWNERSHIP_CACHE)
     }
 
-    pub fn lint(&self) -> CacheStore {
-        self.namespace("lint")
-    }
-
     pub fn root(&self) -> &Utf8Path {
         self.root.root()
     }
@@ -452,17 +448,13 @@ mod tests {
             catalog.build().path("release.json"),
             Utf8PathBuf::from("salp/.local/cache/build/release.json")
         );
-        assert_eq!(
-            catalog.lint().path("results.json"),
-            Utf8PathBuf::from("salp/.local/cache/lint/results.json")
-        );
         assert_eq!(CACHE_FORMAT_VERSION, 7);
     }
 
     #[tokio::test]
     async fn versioned_payloads_ignore_old_or_wrong_keys() {
         let fs = salp_fs::MemFs::new();
-        let store = CacheCatalog::project().lint();
+        let store = CacheStore::new(DB_CACHE_ROOT);
         store
             .save_versioned(
                 &fs,

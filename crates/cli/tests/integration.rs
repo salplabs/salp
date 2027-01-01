@@ -827,8 +827,8 @@ fn project_utilities_work_without_bedrock_resources() {
     );
     fs::create_dir_all(cwd.join("target/release")).unwrap();
     fs::write(cwd.join("target/release/marker.txt"), "output").unwrap();
-    fs::create_dir_all(cwd.join("salp/.local/cache/lint")).unwrap();
-    fs::write(cwd.join("salp/.local/cache/lint/marker.txt"), "cache").unwrap();
+    fs::create_dir_all(cwd.join("salp/.local/cache/db")).unwrap();
+    fs::write(cwd.join("salp/.local/cache/db/lint.json"), "cache").unwrap();
     fs::create_dir_all(cwd.join("salp/.local/cache/build")).unwrap();
     fs::write(cwd.join("salp/.local/cache/build/marker.txt"), "ownership").unwrap();
 
@@ -857,7 +857,7 @@ fn project_utilities_work_without_bedrock_resources() {
         .join("salp/extensions/example/loaders/hello.ts")
         .is_file());
     assert!(!cwd.join("target").exists());
-    assert!(!cwd.join("salp/.local/cache/lint").exists());
+    assert!(!cwd.join("salp/.local/cache/db").exists());
     assert!(cwd.join("salp/.local/cache/build/marker.txt").is_file());
     fs::remove_dir_all(cwd).unwrap();
 }
