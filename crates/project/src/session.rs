@@ -247,6 +247,17 @@ impl ProjectBuildHost {
                             self.inner.directory_changes(path).await?
                         }
                     } else {
+                        // Watchers report a vanished file as a directory too.
+                        // Outside the packs only revisit imports we captured.
+                        for (file, _) in self
+                            .inventory()
+                            .range(PathKey::from(path)..)
+                            .take_while(|(file, _)| file.starts_with(path))
+                        {
+                            if self.inner.graph.imported_by(file).next().is_some() {
+                                changed.insert(file.clone().into_path_buf());
+                            }
+                        }
                         Vec::new()
                     };
                     // Keep the directory event even when pack discovery finds no

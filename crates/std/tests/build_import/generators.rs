@@ -920,6 +920,45 @@ async fn generators_follow_a_new_file_that_wins_an_import() {
 }
 
 #[tokio::test]
+async fn a_directory_event_can_remove_a_generator_import() {
+    let generator = "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
+    for event in ["shared/value.js", "shared"] {
+        let (source, output, mut session, pipeline) = generator_session(
+            &[
+                ("BP/a.gen.ts", generator),
+                ("BP/other.json", "{}"),
+                ("shared/value.js", "export const value = 1;"),
+                ("shared/value.ts", "export const value = 2;"),
+            ],
+            false,
+        )
+        .await;
+        assert_eq!(json_of(&output, "out/BP/a.json").await["value"], 1);
+        source
+            .remove_file(Utf8Path::new("shared/value.js"))
+            .await
+            .unwrap();
+        source
+            .write(Utf8Path::new("BP/other.json"), br#"{"edited":true}"#)
+            .await
+            .unwrap();
+        session
+            .apply_changes(&[
+                ProjectChange::Directory(event.into()),
+                ProjectChange::Upsert("BP/other.json".into()),
+            ])
+            .await
+            .unwrap();
+        session.build(&pipeline).await.unwrap();
+        assert_eq!(
+            json_of(&output, "out/BP/a.json").await["value"],
+            2,
+            "{event}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_module_generators_stopped_importing_can_go() {
     let generator = "import { value } from '../shared/value'; const c = new Collection(); c.add('BP/a.json', { value }); export default c;";
     let mut project = generator_session(
