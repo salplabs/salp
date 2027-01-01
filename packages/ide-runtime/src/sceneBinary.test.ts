@@ -74,4 +74,12 @@ describe('voxel mesh transport', () => {
     data[4 + 11] = (data[4 + 11]! + 1) & 0xff
     expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('lengths')
   })
+
+  it('rejects vertex groups', () => {
+    const data = new Uint8Array(68)
+    data[0] = 1 // one group
+    data[15] = 1 // one quad
+    data[28] = 4 // four vertices
+    expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('group')
+  })
 })

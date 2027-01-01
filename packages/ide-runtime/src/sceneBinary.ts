@@ -1,5 +1,5 @@
 import type { VoxelGpuMesh } from './worldPreview'
-import { VOXEL_QUAD_WORDS, writeCrossQuads, writeRectQuad, writeVertexQuad } from './voxelQuads'
+import { VOXEL_QUAD_WORDS, writeCrossQuads, writeRectQuad } from './voxelQuads'
 
 type ArrayView = Uint8Array | Int16Array | Uint16Array | Uint32Array
 
@@ -150,7 +150,7 @@ export function readVoxelGpuMesh(
   }
 ): VoxelGpuMesh {
   let quadCount = 0
-  // `QuadStorage`: 0 vertices, 1 rectangles, 2 crossed plants.
+  // `QuadStorage`: 1 rectangles, 2 crossed plants.
   const stored: number[] = []
   const directions: number[] = []
   const groups = reader.array(`${labels.countPrefix} group count`, () => {
@@ -164,7 +164,7 @@ export function readVoxelGpuMesh(
     const color = reader.u32()
     const quads = reader.u32()
     if (
-      storage > 2 ||
+      (storage !== 1 && storage !== 2) ||
       (storage === 2 && quads % 4 !== 0) ||
       paletteIndex >= (labels.paletteLength ?? Infinity)
     )
@@ -186,15 +186,12 @@ export function readVoxelGpuMesh(
   const lights = reader.u8Array(rects.length / 5)
   const crosses = reader.i16Array(reader.count(`${labels.countPrefix} cross count`) * 3)
   const vertices = reader.count(`${labels.countPrefix} vertex count`)
-  const storedPositions = reader.i16Array(vertices * 3)
-  const storedFaces = reader.u8Array(vertices)
-  if (lights.length + (crosses.length / 3) * 4 + vertices / 4 !== quadCount)
+  if (vertices !== 0 || lights.length + (crosses.length / 3) * 4 !== quadCount)
     throw new Error(labels.lengths)
   // One record per quad, in group order: the renderer uploads this directly.
   const quads = new Uint32Array(quadCount * VOXEL_QUAD_WORDS)
   let rect = 0
   let cross = 0
-  let vertex = 0
   groups.forEach((group, index) => {
     const end = group.firstQuad + group.quadCount
     if (stored[index] === 1) {
@@ -202,17 +199,13 @@ export function readVoxelGpuMesh(
       const direction = directions[index]!
       for (let quad = group.firstQuad; quad < end; quad++)
         writeRectQuad(quads, quad, direction, rects, lights, rect++)
-    } else if (stored[index] === 2) {
+    } else {
       if (cross + group.quadCount / 4 > crosses.length / 3) throw new Error(labels.lengths)
       for (let quad = group.firstQuad; quad < end; quad += 4)
         writeCrossQuads(quads, quad, crosses, cross++)
-    } else {
-      if (vertex + group.quadCount * 4 > vertices) throw new Error(labels.lengths)
-      for (let quad = group.firstQuad; quad < end; quad++, vertex += 4)
-        writeVertexQuad(quads, quad, storedPositions, storedFaces, vertex)
     }
   })
-  if (rect !== lights.length || cross !== crosses.length / 3 || vertex !== vertices) {
+  if (rect !== lights.length || cross !== crosses.length / 3) {
     throw new Error(labels.lengths)
   }
   const runs = reader.u32Array(reader.count(`${labels.countPrefix} model run count`) * 2)
