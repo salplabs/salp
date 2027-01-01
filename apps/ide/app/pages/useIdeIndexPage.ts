@@ -2428,7 +2428,8 @@ export function useIdeIndexPage() {
   }
   /** Auto save follows focus leaving the whole app, never in-app focus moves, so formatting never runs mid-edit. */
   const autoSaveOnBlur = () => {
-    if (preferenceSnapshot().autoSave === 'focusChange' && dirtyCount() > 0) void saveAllDirty()
+    // Not only with unsaved files: the count of them is a moment behind the last key.
+    if (preferenceSnapshot().autoSave === 'focusChange') void saveAll()
   }
   const onLocationMouse = locationMouseNavigation(
     fileOpeners.navigation,
