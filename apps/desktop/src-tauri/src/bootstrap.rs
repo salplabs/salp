@@ -323,6 +323,7 @@ pub fn end_replaced_page<R: tauri::Runtime>(app: &AppHandle<R>) {
 /// the one opened ahead for the first page.
 pub fn end_page_sessions<R: tauri::Runtime>(app: &AppHandle<R>) {
     app.state::<crate::CloseGuard>().reset();
+    tauri::async_runtime::spawn(app.state::<crate::AppState>().terminals.close_all());
     // It is among the open sessions below if it is ready.
     let _ = app.state::<BootstrapState>().abandon_open();
     let Some(service) = app.try_state::<DesktopService>() else {
@@ -658,6 +659,7 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(BootstrapState::default())
             .manage(crate::CloseGuard::default())
+            .manage(crate::AppState::default())
             .build(context)
             .unwrap();
         app.state::<BootstrapState>().page_load_started();
@@ -676,6 +678,25 @@ mod tests {
         assert!(guard.begin_request(false));
         assert!(!guard.resolve(true));
         assert!(guard.should_guard());
+    }
+
+    #[tokio::test]
+    async fn replaced_page_loses_open_and_starting_terminals() {
+        let app = page_app();
+        let state = app.state::<crate::AppState>();
+        let terminals = &state.terminals;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let open = || terminals.open(tauri::ipc::Channel::new(|_| Ok(())), root);
+        let first = open().await.unwrap();
+        let mut opening = std::pin::pin!(open());
+        assert!(futures_util::poll!(&mut opening).is_pending());
+        end_replaced_page(app.handle());
+        let next = open().await.unwrap();
+        assert!(opening.await.is_err());
+        assert!(terminals.write(&first.session_id, "").await.is_err());
+        terminals.write(&next.session_id, "").await.unwrap();
+        terminals.close_all().await;
     }
 
     #[test]

@@ -103,7 +103,6 @@ pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 fn release_window_services(app: &tauri::AppHandle) {
     bootstrap::end_page_sessions(app);
-    tauri::async_runtime::spawn(app.state::<AppState>().terminals.close_all());
     let app = app.clone();
     std::thread::spawn(move || {
         if !app.state::<BackgroundShutdown>().in_progress() {

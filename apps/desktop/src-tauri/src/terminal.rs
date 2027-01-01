@@ -41,9 +41,15 @@ struct TerminalHandle {
     stop: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Default)]
+struct TerminalPage {
+    generation: u64,
+    handles: HashMap<String, TerminalHandle>,
+}
+
 #[derive(Clone, Default)]
 pub struct TerminalManager {
-    sessions: Arc<Mutex<HashMap<String, TerminalHandle>>>,
+    sessions: Arc<Mutex<TerminalPage>>,
 }
 
 impl TerminalManager {
@@ -52,6 +58,7 @@ impl TerminalManager {
         output: Channel<TerminalOutputEvent>,
         root_path: &str,
     ) -> Result<TerminalSessionDto, AppError> {
+        let generation = self.sessions.lock()?.generation;
         let root = PathBuf::from(root_path);
         let metadata = tokio::fs::metadata(&root).await?;
         if !metadata.is_dir() {
@@ -115,7 +122,21 @@ impl TerminalManager {
             pid: child.id(),
             stop: Some(stop_tx),
         };
-        self.sessions.lock()?.insert(session_id.clone(), handle);
+        let current = {
+            let mut page = self.sessions.lock()?;
+            if page.generation == generation {
+                page.handles.insert(session_id.clone(), handle);
+                true
+            } else {
+                false
+            }
+        };
+        if !current {
+            if let Some(pid) = child.id() {
+                kill_processes(pid).await;
+            }
+            return Err(AppError::from("The terminal page was closed"));
+        }
 
         spawn_output_reader(
             output.clone(),
@@ -149,6 +170,7 @@ impl TerminalManager {
         let stdin = self
             .sessions
             .lock()?
+            .handles
             .get(session_id)
             .map(|handle| Arc::clone(&handle.stdin))
             .ok_or_else(|| AppError::from("Terminal session not found"))?;
@@ -163,6 +185,7 @@ impl TerminalManager {
         let pid = self
             .sessions
             .lock()?
+            .handles
             .get(session_id)
             .map(|handle| handle.pid)
             .ok_or_else(|| AppError::from("Terminal session not found"))?;
@@ -173,7 +196,7 @@ impl TerminalManager {
     }
 
     pub fn close(&self, session_id: &str) -> Result<(), AppError> {
-        if let Some(mut handle) = self.sessions.lock()?.remove(session_id) {
+        if let Some(mut handle) = self.sessions.lock()?.handles.remove(session_id) {
             if let Some(stop) = handle.stop.take() {
                 let _ = stop.send(());
             }
@@ -184,8 +207,9 @@ impl TerminalManager {
     /// Detach synchronously so the task cannot close terminals opened by the next page.
     pub fn close_all(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let handles = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *sessions)
+            let mut page = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            page.generation += 1;
+            std::mem::take(&mut page.handles)
         };
         async move {
             for mut handle in handles.into_values() {
@@ -296,7 +320,7 @@ fn complete_utf8_len(bytes: &[u8]) -> usize {
 fn spawn_waiter(
     output: Channel<TerminalOutputEvent>,
     session_id: String,
-    sessions: Arc<Mutex<HashMap<String, TerminalHandle>>>,
+    sessions: Arc<Mutex<TerminalPage>>,
     mut child: Child,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
@@ -326,9 +350,9 @@ fn spawn_waiter(
     });
 }
 
-fn remove_session(sessions: &Arc<Mutex<HashMap<String, TerminalHandle>>>, session_id: &str) {
+fn remove_session(sessions: &Arc<Mutex<TerminalPage>>, session_id: &str) {
     if let Ok(mut sessions) = sessions.lock() {
-        sessions.remove(session_id);
+        sessions.handles.remove(session_id);
     }
 }
 
@@ -583,7 +607,7 @@ mod tests {
             }
 
             terminals.close_all().await;
-            assert!(terminals.sessions.lock().unwrap().is_empty());
+            assert!(terminals.sessions.lock().unwrap().handles.is_empty());
             for pid in pids {
                 // SAFETY: signal 0 only probes whether the process group still exists.
                 assert!(wait_for(|| unsafe { libc::kill(-pid, 0) } != 0).await);
