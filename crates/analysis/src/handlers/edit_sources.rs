@@ -25,10 +25,7 @@ impl Analysis {
             .filter(|uri| self.document(uri).is_none())
             .filter_map(|uri| {
                 let file = self.project_source_file(uri)?;
-                Some((
-                    uri.to_owned(),
-                    text_hash(file.revision(&self.db)),
-                ))
+                Some((uri.to_owned(), text_hash(file.revision(&self.db))))
             })
             .collect();
         Some(SourcedEdit { edit, sources })
