@@ -604,6 +604,23 @@ fn a_menu_table_with_a_missing_name_is_an_error() {
 }
 
 #[test]
+fn a_menu_table_that_names_a_missing_mask_is_an_error() {
+    for (masks, valid) in [(vec![vec![0]], true), (vec![], false)] {
+        let mut builder = Builder::new(Vec::new());
+        let node = builder.value(&json!({"a": 1}));
+        let mut bytes = builder.into_bytes();
+        let table = menus::Columns {
+            menus: vec![(vec![menus::Part::Link { node, mask: 0 }], vec![], 0)],
+            masks,
+            ..Default::default()
+        };
+        bytes.extend(table.encode());
+        let chunk = Chunk::load(Bytes::Owned(bytes.into()), Vec::new()).unwrap();
+        assert_eq!(chunk.check_menus(0).is_ok(), valid);
+    }
+}
+
+#[test]
 fn decoding_regression_checks_keyword_roots() {
     let value = json!({"type":"string"});
     let sources = [Source {

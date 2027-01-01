@@ -606,7 +606,9 @@ impl<'a> Menus<'a> {
         let node = |word: Word| self.chunk.check_root(word).is_ok();
         let is_document = |document: u32| (document as usize) < documents;
         let string = |word: Word| node(word) && self.chunk.node(word).is_string();
-        let is_mask = |mask: u32| (mask as usize + 1) * table.mask_words <= table.masks.len();
+        // Without words, each mask would seem to be there.
+        let masks = table.masks.len().checked_div(table.mask_words);
+        let is_mask = |mask: u32| (mask as usize) < masks.unwrap_or(0);
         let ends_at = |ends: Option<u32>, count: usize| ends.unwrap_or(0) as usize == count;
         let texts = std::str::from_utf8(&self.chunk.bytes[table.texts..]);
         let checks = [
