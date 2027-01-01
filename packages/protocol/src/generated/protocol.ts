@@ -201,7 +201,11 @@ atlasKeys: Array<BiomeTintAtlasKey>,
  */
 usages: Array<BiomeTintUsage>, };
 
-export type BlockDefinition = { name: string, states?: Record<string, unknown>, version?: number, };
+export type BlockDefinition = { name: string, states?: Record<string, unknown>, version?: number,
+/**
+ * Original Bedrock entry when the JSON fields cannot reproduce its NBT.
+ */
+paletteNbt?: Array<number>, };
 
 export type BlockTextureArray = {
 /**
@@ -2270,6 +2274,10 @@ revision: string, };
 
 export type VoxelCellData = {
 /**
+ * World clipboard edits replace both layers. An absent second block means air.
+ */
+secondaryBlock?: BlockDefinition,
+/**
  * The complete mcstructure block_position_data entry, including its
  * block_entity_data compound and any future per-position tags.
  */
@@ -2349,6 +2357,10 @@ export type WorldBlockModel = { components: Record<string, unknown>, permutation
 export type WorldBlockReadRequest = { sessionId: string, dimension?: number | null, min: [number, number, number], max: [number, number, number], };
 
 export type WorldBlockReadResult = { palette: Array<BlockDefinition>, indices: Array<number>,
+/**
+ * Same palette and order as indices. Omitted for single-layer boxes.
+ */
+secondaryIndices?: Array<number>,
 /**
  * Sparse attachments keyed by the corresponding index in `indices`.
  */
