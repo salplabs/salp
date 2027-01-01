@@ -248,7 +248,7 @@ export function BlockBrowser(props: BlockBrowserProps) {
       .sort((a, b) => rank(a.name) - rank(b.name))
   })
   return (
-    <TabsRoot value={category()} onValueChange={setCategory} class="flex min-h-0 flex-col">
+    <TabsRoot value={category()} onValueChange={setCategory} class="flex min-h-0 flex-1 flex-col">
       <div class="space-y-2 border-b border-[var(--salp-divider-color)] p-2">
         <Input
           value={query()}
@@ -276,7 +276,7 @@ export function BlockBrowser(props: BlockBrowserProps) {
         role="tabpanel"
         id={`inventory-${id}-blocks`}
         aria-labelledby={`inventory-${id}-${category()}`}
-        class="space-y-3 p-2"
+        class="min-h-0 flex-1 space-y-3 overflow-y-auto p-2"
       >
         <Show when={!query().trim() && category() === 'all'}>
           <BlockShelf label="Recent" blocks={props.recent} browser={props} />
