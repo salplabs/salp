@@ -1118,10 +1118,13 @@ fn typed_references_and_rename_keep_kinds_apart() {
     let edit = server.handle(json!({
         "jsonrpc": "2.0", "id": 3, "method": "textDocument/rename",
         "params": {"textDocument": {"uri": entity_uri}, "position": position, "newName": "demo:ghoul"}
-    }))[0]["result"]["changes"]
+    }))[0]["result"]
         .clone();
-    let changes = edit.as_object().unwrap();
+    let changes = edit["changes"].as_object().unwrap();
     assert_eq!(changes.len(), 4);
+    let closed = changes.keys().filter(|uri| *uri != entity_uri);
+    let sources = edit["sources"].as_object().unwrap();
+    assert!(closed.eq(sources.keys()), "{sources:?}");
     assert!(!changes.contains_key("file:///salp/project/BP/items/zombie.json"));
     let client_edits = changes["file:///salp/project/RP/entity/zombie.entity.json"]
         .as_array()
