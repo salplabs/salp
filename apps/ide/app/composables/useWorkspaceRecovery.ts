@@ -21,13 +21,13 @@ import type {
   BinaryResource
 } from '~/workbench/resources/editorResources'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
-import type {
-  EditorTabRecoveryContext,
-  SerializedEditorTab
+import {
+  isRecoveryPath as validRelativeRecoveryPath,
+  type EditorTabRecoveryContext,
+  type SerializedEditorTab
 } from '~/workbench/editor/editorTabRecovery'
 import {
   createWorkspaceRecoveryStore,
-  validRecoveryPath as validRelativeRecoveryPath,
   sameRecoveryBytes,
   type CapturedDraft,
   type CapturedSnapshot,
@@ -183,7 +183,7 @@ function projectOnlySnapshot<T extends CapturedSnapshot>(snapshot: T): T {
           group.activeTabId && ids.has(group.activeTabId) ? group.activeTabId : (tabIds[0] ?? null)
       }
     }),
-    tabGroups: snapshot.tabGroups?.map(group => ({
+    tabGroups: snapshot.tabGroups.map(group => ({
       ...group,
       tabIds: group.tabIds.filter(id => ids.has(id)),
       recentTabIds: group.recentTabIds.filter(id => ids.has(id))

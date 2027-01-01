@@ -6,8 +6,6 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string
 type TabStateDefinition<T> = {
   version: number
   create: () => T
-  serialize?: (value: T) => JsonValue
-  restore?: (value: unknown, version: number) => T
   /** What the tab shows. The next tab with the same starts where the text of this one was left. */
   place?: string
 }
@@ -129,14 +127,12 @@ export class TabStateStore {
     const serialized = this.pending.get(tabId)
     this.pending.delete(tabId)
     const entry = this.createEntry(() =>
-      serialized
-        ? definition.restore
-          ? definition.restore(structuredClone(serialized.value), serialized.version)
-          : structuredClone(serialized.value)
+      serialized?.version === definition.version
+        ? structuredClone(serialized.value)
         : this.withPlace(definition.create(), definition.place)
     )
     this.entries.set(tabId, entry)
-    this.definitions.set(tabId, definition as TabStateDefinition<unknown>)
+    this.definitions.set(tabId, definition)
     this.publish()
     return entry.read() as T
   }
@@ -230,11 +226,7 @@ export class TabStateStore {
     const entry = this.entries.get(tabId),
       definition = this.definitions.get(tabId)
     if (!entry || !definition) return null
-    const value = this.snapshotOf(tabId)
-    return {
-      version: definition.version,
-      value: definition.serialize ? definition.serialize(value) : (value as JsonValue)
-    }
+    return { version: definition.version, value: this.snapshotOf(tabId) as JsonValue }
   }
 
   snapshot(): Record<string, SerializedTabState> {

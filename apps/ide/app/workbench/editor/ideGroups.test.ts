@@ -541,7 +541,8 @@ it('admits immediate command queries while native publication replaces the focus
       groups.restoreLayout(
         [{ id: 'restored-pane', tabIds: [tab.id], activeTabId: tab.id }],
         [tab],
-        'restored-pane'
+        'restored-pane',
+        []
       )
     ).not.toThrow()
     await settledTick()

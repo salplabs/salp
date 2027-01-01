@@ -92,6 +92,7 @@ function snapshot(drafts: CapturedDraft[], updatedAt = 1): CapturedSnapshot {
     projectKey,
     updatedAt,
     groups: [],
+    tabGroups: [],
     focusedGroupId: 'main',
     tabs: [],
     documents: [],

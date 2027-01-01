@@ -28,7 +28,7 @@ Follow these rules:
 - Load the editor lazily. What the app needs before that, such as the name, settings and **Open With** entry, goes in a small file that imports none of the editor.
 - Put logic that doesn't need the app in a package such as `packages/editor-flow`.
 - To change files that belong to another file, use `acquireLinkedFiles`. Never write them to disk yourself: they stay unsaved until the user saves and are part of the same undo step.
-- Keep selection, scroll position and panel sizes in the view state, so they survive a restart.
+- Keep selection, scroll position and panel sizes in the view state, so they survive a restart. Salp opens the tab with its defaults if the saved view state has a different version.
 
 ## Projects
 

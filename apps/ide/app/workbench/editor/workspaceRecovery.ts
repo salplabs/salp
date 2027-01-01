@@ -13,8 +13,7 @@ export type WorkspaceRecoverySnapshot = {
   projectKey: string
   updatedAt: number
   groups: EditorGroup[]
-  /** Optional for backwards-compatible migration of older feature-tab layouts. */
-  tabGroups?: SerializedTabGroup[]
+  tabGroups: SerializedTabGroup[]
   focusedGroupId: string
   /** Media URLs are regenerated from the current project when restoring. */
   tabs: SerializedEditorTab[]
@@ -86,7 +85,7 @@ function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRe
     Array.isArray(snapshot.drafts) &&
     Array.isArray(snapshot.tabs) &&
     Array.isArray(snapshot.groups) &&
-    (snapshot.tabGroups === undefined || Array.isArray(snapshot.tabGroups)) &&
+    Array.isArray(snapshot.tabGroups) &&
     Array.isArray(snapshot.documents) &&
     snapshot.viewStates !== null &&
     typeof snapshot.viewStates === 'object'
@@ -276,8 +275,6 @@ export function createWorkspaceRecoveryStore(
     }
   }
 }
-
-export { isRecoveryPath as validRecoveryPath } from './editorTabRecovery'
 
 export function sameRecoveryBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
   if (left === null || right === null || left.length !== right.length) return false

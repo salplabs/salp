@@ -762,7 +762,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     adoptExternalPath,
     clear,
     tabGroups: groups.tabGroups,
-    featureTabs: groups.tabGroups,
     snapshot: () => groups.snapshot(),
     groupStore: groups,
     tabHost

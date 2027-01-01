@@ -17,6 +17,7 @@ function snapshot(source?: string, updatedAt = 1): WorkspaceRecoverySnapshot {
     projectKey,
     updatedAt,
     groups: [],
+    tabGroups: [],
     focusedGroupId: 'main',
     tabs: [],
     documents: [],

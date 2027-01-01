@@ -42,9 +42,6 @@ export type IdeTabGroupView = {
   selected: boolean
 }
 
-/** Compatibility with earlier persisted feature-tab layouts. */
-export type IdeTabFeatureSlot = IdeTabGroupView
-
 export interface IdeTabBase {
   readonly?: boolean
   id: string
@@ -53,8 +50,8 @@ export interface IdeTabBase {
   lifecycle?: EditorTabLifecycle
   /** Feature-owned chrome; generic groups preserve it when renaming or splitting. */
   presentation?: { icon: string; primary?: boolean; titlePrefix?: string }
-  /** Recovery-compatible member display metadata; TabGroups owns membership. */
-  featureSlot?: IdeTabFeatureSlot
+  /** TabGroups owns membership and projects it onto each member. */
+  featureSlot?: IdeTabGroupView
   /** Preview tabs are replaced when another preview opens in the same group. */
   preview: boolean
 }

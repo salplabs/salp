@@ -1,5 +1,5 @@
 import { createContext, createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
-import { createTabId, type IdeTab, type IdeTabFeatureSlot } from './ideTabs'
+import { createTabId, type IdeTab, type IdeTabGroupView } from './ideTabs'
 import type { EditorGroup } from './ideGroups'
 import { sameDocumentPath } from './documentIdentity'
 import { isRecoveryPath } from './editorTabRecovery'
@@ -761,13 +761,11 @@ export class TabGroups {
     }
   }
 
-  /** Restore explicit groups, migrating older per-tab feature membership when needed. */
-  normalize(serialized?: readonly SerializedTabGroup[]): void {
+  normalize(serialized: readonly SerializedTabGroup[]): void {
     try {
       this.clear()
       const occupied = new Set<string>()
-      const restored = serialized ?? this.legacyGroups()
-      for (const input of restored) {
+      for (const input of serialized) {
         if (
           !input ||
           typeof input.id !== 'string' ||
@@ -822,36 +820,11 @@ export class TabGroups {
       this.publish()
     }
   }
-
-  private legacyGroups(): SerializedTabGroup[] {
-    const records = new Map<string, SerializedTabGroup>()
-    for (const pane of this.store.groups())
-      for (const id of pane.tabIds) {
-        const tab = this.store.getTab(id)
-        const slot = tab?.featureSlot
-        if (!slot) continue
-        const prior = records.get(slot.id)
-        if (prior && prior.paneId !== pane.id) continue
-        const record = prior ?? {
-          id: slot.id,
-          paneId: pane.id,
-          label: slot.groupLabel || 'Tab Group',
-          featureKey: slot.groupKey,
-          tabIds: [],
-          expanded: false,
-          recentTabIds: []
-        }
-        record.tabIds.push(id)
-        if (slot.selected) record.recentTabIds.unshift(id)
-        records.set(record.id, record)
-      }
-    return [...records.values()]
-  }
 }
 
-export function recoveryFeatureSlot(value: unknown): IdeTabFeatureSlot | undefined {
+export function recoveryFeatureSlot(value: unknown): IdeTabGroupView | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const stored = value as Partial<IdeTabFeatureSlot>
+  const stored = value as Partial<IdeTabGroupView>
   return typeof stored.id === 'string' &&
     stored.id.length > 0 &&
     stored.id.length <= 1024 &&
