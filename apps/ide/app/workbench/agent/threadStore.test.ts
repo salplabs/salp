@@ -1,4 +1,3 @@
-import { memoryStorage as legacyStorage } from '../../../test/memoryStorage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createBrowserThreadStore,
@@ -103,7 +102,7 @@ describe('browser thread store', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('keeps one record per thread and never mixes projects', async () => {
-    const store = createBrowserThreadStore(null)
+    const store = createBrowserThreadStore()
     await store.write('pack', [thread('a'), thread('b')], [])
     await store.write('pack-2', [thread('c')], [])
     await store.write('pack', [thread('b', 2, 'edited')], ['a'])
@@ -113,7 +112,7 @@ describe('browser thread store', () => {
   })
 
   it('checks recovered writes and deletions against the same transaction', async () => {
-    const store = createBrowserThreadStore(null)
+    const store = createBrowserThreadStore()
     const settled = vi.fn()
     const persistence = createThreadPersistence(store, settled)
     await store.write('pack', [thread('a'), thread('b'), thread('c')], [])
@@ -133,36 +132,6 @@ describe('browser thread store', () => {
       { id: 'b', messages: [{ text: 'new' }] },
       { id: 'c', title: 'Edited' }
     ])
-  })
-
-  it('moves threads out of localStorage once, keeping newer records', async () => {
-    const key = 'salp-ide-agent:pack'
-    const legacy = legacyStorage({
-      [key]: JSON.stringify([thread('old'), thread('both', 1, 'stale')]),
-      'salp-ide-agent:other': '[]'
-    })
-    const store = createBrowserThreadStore(legacy)
-    await store.write('pack', [thread('both', 2, 'newer')], [])
-
-    database.state.fail = new Error('Disk full')
-    await expect(store.load('pack')).rejects.toThrow('Disk full')
-    expect(legacy.values.has(key)).toBe(true)
-
-    database.state.fail = null
-    const loaded = await store.load('pack')
-    expect(loaded.map(entry => entry.id).sort()).toEqual(['both', 'old'])
-    expect(loaded.find(entry => entry.id === 'both')!.messages[0]!.text).toBe('newer')
-    expect([...legacy.values.keys()]).toEqual(['salp-ide-agent:other'])
-    expect(await store.load('pack')).toHaveLength(2)
-  })
-
-  it('still reads earlier threads when there is no database to move them to', async () => {
-    vi.stubGlobal('indexedDB', undefined)
-    const legacy = legacyStorage({ 'salp-ide-agent:pack': JSON.stringify([thread('old')]) })
-    const store = createBrowserThreadStore(legacy)
-    await store.write('pack', [thread('new')], [])
-    expect((await store.load('pack')).map(entry => entry.id)).toEqual(['old'])
-    expect(legacy.values.size).toBe(1)
   })
 })
 

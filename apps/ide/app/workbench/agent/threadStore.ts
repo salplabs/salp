@@ -1,6 +1,4 @@
 import { STORAGE_AREAS } from '@salplabs/ide-runtime/protocol'
-import { browserStorage, readStored, removeStored } from '~/utils/persistentStorage'
-import type { PersistentStorage } from '~/utils/persistentStorage'
 import { draftIdOf } from './drafts'
 import { createProjectRecords, recordPrefix } from './projectRecords'
 import { sanitizeThread, type AgentThread } from './threads'
@@ -39,51 +37,16 @@ function readThreads(values: readonly unknown[]): AgentThread[] {
   return values.map(sanitizeThread).filter((thread): thread is AgentThread => !!thread)
 }
 
-/** Where threads lived before they had a database: one localStorage list per project. */
-const legacyKey = (projectKey: string) => `salp-ide-agent:${projectKey}`
-
-function legacyThreads(storage: PersistentStorage | null, projectKey: string): AgentThread[] {
-  const raw = readStored(storage, legacyKey(projectKey))
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? readThreads(parsed) : []
-  } catch {
-    return []
-  }
-}
-
 /** Without IndexedDB (tests, locked-down browsers) threads last as long as the page. */
-export function createBrowserThreadStore(
-  legacy: PersistentStorage | null = browserStorage()
-): ThreadStore {
+export function createBrowserThreadStore(): ThreadStore {
   const records = createProjectRecords(STORAGE_AREAS.agentThreads.path, 'threads')
   return {
     async load(projectKey) {
-      const earlier = legacyThreads(legacy, projectKey)
-      if (!records.available()) return earlier
-      const prefix = recordPrefix(projectKey)
+      if (!records.available()) return []
       const stored: unknown[] = []
-      const keys = new Set<IDBValidKey>()
-      await records.transact(earlier.length ? 'readwrite' : 'readonly', store =>
-        records.scan(
-          store,
-          prefix,
-          cursor => {
-            stored.push(cursor.value)
-            keys.add(cursor.key)
-          },
-          () => {
-            for (const thread of earlier) {
-              if (keys.has(prefix + thread.id)) continue
-              store.put(thread, prefix + thread.id)
-              stored.push(thread)
-            }
-          }
-        )
+      await records.transact('readonly', store =>
+        records.scan(store, recordPrefix(projectKey), cursor => stored.push(cursor.value))
       )
-      // Only now are the moved threads durable.
-      if (earlier.length) removeStored(legacy, legacyKey(projectKey))
       return readThreads(stored)
     },
     async write(projectKey, changed, removed, accept) {

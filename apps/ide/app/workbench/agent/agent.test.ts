@@ -118,14 +118,7 @@ describe('agent transcript', () => {
     expect(saved).toMatchObject({ title: 'x'.repeat(80), messages: [{ text: 'hi' }] })
     expect(saved.messages).toHaveLength(1)
     expect(sanitizeThread({ id: 'nope' })).toBeNull()
-    const admitted = { id: 'admitted', role: 'status', text: 'Starting agent…', createdAt: 2 }
-    expect(
-      sanitizeThread({ ...saved, messages: [...saved.messages, admitted] })!.messages.map(
-        message => message.id
-      )
-    ).toEqual(['m'])
     expect(sanitizeThread({ ...saved, mode: 'full' })!.mode).toBe('full')
-    // A mode of an older version.
     expect(sanitizeThread({ ...saved, mode: 'plan' })).not.toHaveProperty('mode')
   })
 })

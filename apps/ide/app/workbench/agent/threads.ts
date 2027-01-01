@@ -263,8 +263,6 @@ function sanitizeMessage(value: unknown): AgentTranscriptMessage | null {
     role !== 'files'
   )
     return null
-  // Older hosts announced admission as a status row; the live activity indicator already covers it.
-  if (role === 'status' && message.text === 'Starting agent…') return null
   return {
     id: message.id,
     role,
