@@ -20,7 +20,9 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
-use salp_fs::{canonical_path_str, is_within, FileVersion, FsMetadata, ProjectFs};
+use salp_fs::{canonical_path_str, is_within, ProjectFs};
+#[cfg(not(target_arch = "wasm32"))]
+use salp_fs::{FileVersion, FsMetadata};
 use salp_project_config::{OutputTargets, ProjectConfig};
 use serde::{Deserialize, Serialize};
 
