@@ -3,7 +3,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -40,8 +40,24 @@ pub struct ProjectWatcher {
 /// The running watcher. Its events end when this is dropped.
 pub(crate) struct Watching {
     // Dropped first: nothing is trusted once events may be missed.
-    _sources: Option<SourceWatch>,
+    _sources: Option<Arc<Mutex<Registration>>>,
     _watcher: RecommendedWatcher,
+}
+
+/// A recursive watch can fail on a single directory, even while the
+/// initial registration is still running.
+#[derive(Default)]
+struct Registration {
+    failed: bool,
+    watch: Option<SourceWatch>,
+}
+
+impl Registration {
+    fn ready(&mut self, sources: Arc<WorkspaceSources>) {
+        if !self.failed {
+            self.watch = Some(SourceWatch::new(sources));
+        }
+    }
 }
 
 impl ProjectWatcher {
@@ -62,10 +78,16 @@ impl ProjectWatcher {
 
     fn start(cwd: PathBuf, sources: Option<Arc<WorkspaceSources>>) -> Result<Self, HostError> {
         let (sender, receiver) = std::sync::mpsc::channel();
-        let watched = sources.clone().map(|sources| (sources, cwd.clone()));
+        let registration = sources
+            .as_ref()
+            .map(|_| Arc::new(Mutex::new(Registration::default())));
+        let watched = sources
+            .clone()
+            .zip(registration.as_ref())
+            .map(|(sources, registration)| (sources, cwd.clone(), Arc::downgrade(registration)));
         let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |event| {
-            if let Some((sources, cwd)) = &watched {
-                report_event(&event, cwd, sources);
+            if let Some((sources, cwd, registration)) = &watched {
+                report_event(&event, cwd, sources, registration);
             }
             let _ = sender.send(event);
         })
@@ -73,6 +95,9 @@ impl ProjectWatcher {
         watcher
             .watch(&cwd, RecursiveMode::Recursive)
             .map_err(error::internal)?;
+        if let Some((sources, registration)) = sources.zip(registration.as_ref()) {
+            registration.lock().map_err(error::internal)?.ready(sources);
+        }
         Ok(Self {
             events: ProjectEvents {
                 cwd,
@@ -80,7 +105,7 @@ impl ProjectWatcher {
                 receiver,
             },
             watcher: Watching {
-                _sources: sources.map(SourceWatch::new),
+                _sources: registration,
                 _watcher: watcher,
             },
         })
@@ -339,8 +364,19 @@ fn is_local(folder: &Path) -> bool {
 }
 
 /// Tell `sources` what an event changed below `root`, or that events were lost.
-fn report_event(event: &notify::Result<notify::Event>, root: &Path, sources: &WorkspaceSources) {
+fn report_event(
+    event: &notify::Result<notify::Event>,
+    root: &Path,
+    sources: &WorkspaceSources,
+    registration: &std::sync::Weak<Mutex<Registration>>,
+) {
     let Ok(event) = event else {
+        // A rescan can recover lost events, but cannot install a missing watch.
+        if let Some(registration) = registration.upgrade() {
+            let mut registration = registration.lock().unwrap();
+            registration.failed = true;
+            registration.watch = None;
+        }
         return sources.watched_loss();
     };
     if event.need_rescan() || event.paths.is_empty() {
@@ -520,9 +556,9 @@ mod tests {
         use salp_workspace::{SourceExclusions, SourceWatch, Trust};
         let root = Path::new("/project");
         let sources = Arc::new(WorkspaceSources::default());
-        let _watch = SourceWatch::new(Arc::clone(&sources));
-        // The paths a search has to read after `event`, `None` for all.
-        let after = |event: notify::Result<notify::Event>| {
+        let registration = Arc::new(Mutex::new(Registration::default()));
+        registration.lock().unwrap().ready(sources.clone());
+        let walk = || {
             sources.watched_loss();
             let start = sources.walk_start();
             let exclusions = SourceExclusions::from_config(None);
@@ -533,8 +569,12 @@ mod tests {
                 std::iter::empty(),
                 std::iter::empty(),
             );
-            assert!(matches!(sources.trust(|_| true), Trust::All { .. }));
-            report_event(&event, root, &sources);
+            sources.trust(|_| true)
+        };
+        // The paths a search has to read after `event`, `None` for all.
+        let after = |event: notify::Result<notify::Event>| {
+            assert!(matches!(walk(), Trust::All { .. }));
+            report_event(&event, root, &sources, &Arc::downgrade(&registration));
             match sources.trust(|_| true) {
                 Trust::None => None,
                 Trust::All { .. } => Some(Vec::new()),
@@ -555,10 +595,16 @@ mod tests {
         assert_eq!(after(Ok(modify().add_path(output))), Some(vec![]));
         // An overflow, an error, and changes of the project's folder.
         assert_eq!(after(Ok(access().set_flag(Flag::Rescan))), None);
-        assert_eq!(after(Err(notify::Error::generic("broken"))), None);
         assert_eq!(after(Ok(modify())), None);
         assert_eq!(after(Ok(modify().add_path(root.to_owned()))), None);
         assert_eq!(after(Ok(modify().add_path("/other".into()))), None);
+
+        let failure = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert_eq!(after(Err(failure)), None);
+        assert!(matches!(walk(), Trust::None));
+        let _replacement = SourceWatch::new(Arc::clone(&sources));
+        assert!(matches!(walk(), Trust::All { .. }));
+        assert_eq!(after(Err(notify::Error::generic("broken"))), None);
     }
 
     #[test]
