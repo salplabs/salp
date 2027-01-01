@@ -798,7 +798,7 @@ export function useIdeProjectCommands(options: IdeProjectCommandsOptions) {
           description: `The packs differ from the last ${reused.join('.')} export, and Minecraft doesn’t update an installed pack to the version it already has. Raise it in the manifests or with “salp version patch”.`,
           color: 'warning'
         })
-      const warnings = results.flatMap(({ result }) => result.report?.warnings ?? [])
+      const warnings = results.flatMap(({ result }) => result.report.warnings)
       if (warnings.length)
         toast.add({
           title: 'Large files in this export',

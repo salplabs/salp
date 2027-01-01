@@ -52,6 +52,7 @@ const ALLOCATION = {
 function exported(bytes: Uint8Array, format: ExportFormat = 'mcaddon', name = `demo.${format}`) {
   return {
     archives: [{ name, bytes }],
+    report: { archives: [], packs: [], largest: [], warnings: [] },
     format,
     version: ALLOCATION.identity.version,
     allocation: ALLOCATION
@@ -774,6 +775,7 @@ describe('saved-content project export', () => {
           { name: 'demo-resourcePack.mcpack', bytes: new Uint8Array([2]) }
         ],
         format: 'mcpack',
+        report: { archives: [], packs: [], largest: [], warnings: [] },
         version: ALLOCATION.identity.version,
         allocation: ALLOCATION
       }

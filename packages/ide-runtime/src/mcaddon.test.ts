@@ -12,6 +12,7 @@ const allocation = {
   sourceDigest: 'hash'
 }
 const item = {
+  report: { archives: [], packs: [], largest: [], warnings: [] },
   archives: [{ name: 'Demo.mcaddon', bytes: new Uint8Array([1, 2]) }],
   format: 'mcaddon' as const,
   version: allocation.identity.version,
