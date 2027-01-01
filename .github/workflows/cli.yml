@@ -47,7 +47,7 @@ jobs:
     needs: verify
     name: Package and install (${{ matrix.asset }})
     # A tag starts with a cold cache, which takes longest on Windows and Intel macOS.
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
