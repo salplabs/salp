@@ -323,6 +323,7 @@ pub fn end_replaced_page<R: tauri::Runtime>(app: &AppHandle<R>) {
 /// the one opened ahead for the first page.
 pub fn end_page_sessions<R: tauri::Runtime>(app: &AppHandle<R>) {
     app.state::<crate::CloseGuard>().reset();
+    app.state::<crate::file_open::FileOpenState>().end_page();
     tauri::async_runtime::spawn(app.state::<crate::AppState>().terminals.close_all());
     // It is among the open sessions below if it is ready.
     let _ = app.state::<BootstrapState>().abandon_open();
@@ -660,6 +661,7 @@ mod tests {
             .manage(BootstrapState::default())
             .manage(crate::CloseGuard::default())
             .manage(crate::AppState::default())
+            .manage(crate::file_open::FileOpenState::default())
             .build(context)
             .unwrap();
         app.state::<BootstrapState>().page_load_started();
@@ -697,6 +699,29 @@ mod tests {
         assert!(terminals.write(&first.session_id, "").await.is_err());
         terminals.write(&next.session_id, "").await.unwrap();
         terminals.close_all().await;
+    }
+
+    #[test]
+    fn replaced_page_releases_files_but_keeps_undelivered_launches() {
+        use crate::file_open::{
+            queue_launch_paths, read_native_opened_file, take_native_opened_files,
+        };
+        let app = page_app();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.json");
+        let later = dir.path().join("later.json");
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::write(&later, b"{}").unwrap();
+        assert!(queue_launch_paths(app.handle(), [path.clone()]));
+        let old = take_native_opened_files(app.state()).unwrap().remove(0);
+        assert!(queue_launch_paths(app.handle(), [later, path]));
+        end_replaced_page(app.handle());
+        assert!(read_native_opened_file(old.id, app.state()).is_err());
+        let pending = take_native_opened_files(app.state()).unwrap();
+        assert_eq!(pending.len(), 2);
+        for file in pending {
+            assert!(read_native_opened_file(file.id, app.state()).is_ok());
+        }
     }
 
     #[test]

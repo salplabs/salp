@@ -52,6 +52,8 @@ struct FileGrant {
     file: File,
     path: PathBuf,
     writable: bool,
+    /// Overlapping picker and Finder deliveries share one handle per path.
+    users: usize,
 }
 
 impl FileGrant {
@@ -156,6 +158,7 @@ impl OpenedFiles {
             file,
             path: path.clone(),
             writable,
+            users: self.grants.get(&id).map_or(1, |grant| grant.users + 1),
         };
         // Verify the path was not swapped between canonicalization and opening.
         grant.assert_current()?;
@@ -168,8 +171,21 @@ impl OpenedFiles {
         let file = self.authorize(path)?;
         if !self.pending.iter().any(|queued| queued.id == file.id) {
             self.pending.push(file);
+        } else {
+            self.release(&file.id);
         }
         Ok(())
+    }
+
+    fn release(&mut self, id: &str) {
+        let Some(grant) = self.grants.get_mut(id) else {
+            return;
+        };
+        grant.users -= 1;
+        if grant.users == 0 {
+            self.paths.remove(&grant.path);
+            self.grants.remove(id);
+        }
     }
 
     fn grant(&mut self, id: &str) -> Result<&mut FileGrant, AppError> {
@@ -211,6 +227,28 @@ impl OpenedFiles {
 
 #[derive(Default)]
 pub struct FileOpenState(Mutex<OpenedFiles>);
+
+impl FileOpenState {
+    pub fn end_page(&self) {
+        let mut files = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let OpenedFiles {
+            grants,
+            paths,
+            pending,
+        } = &mut *files;
+        // A late release from the old page must not revoke a queued reopen.
+        let mut old = std::mem::take(grants);
+        paths.clear();
+        for file in pending {
+            if let Some(mut grant) = old.remove(&file.id) {
+                file.id = uuid::Uuid::new_v4().to_string();
+                grant.users = 1;
+                paths.insert(grant.path.clone(), file.id.clone());
+                grants.insert(file.id.clone(), grant);
+            }
+        }
+    }
+}
 
 /// Open the files macOS asks for while the app runs. Its events only carry a
 /// wake-up signal. The queue owns delivery, so an event emitted before frontend
@@ -291,10 +329,19 @@ pub fn pick_native_files(state: State<'_, FileOpenState>) -> Result<Vec<OpenedFi
         return Ok(Vec::new());
     };
     let mut files = state.0.lock()?;
-    paths
-        .into_iter()
-        .map(|path| files.authorize(path))
-        .collect()
+    let mut opened = Vec::with_capacity(paths.len());
+    for path in paths {
+        match files.authorize(path) {
+            Ok(file) => opened.push(file),
+            Err(error) => {
+                for file in opened {
+                    files.release(&file.id);
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(opened)
 }
 
 #[tauri::command]
@@ -304,6 +351,15 @@ pub fn pick_native_import_directory() -> Result<String, AppError> {
         .pick_folder()
         .ok_or_else(|| HostError::new(ErrorCode::Cancelled, "Folder selection cancelled"))?;
     Ok(path.canonicalize()?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn release_native_opened_file(
+    id: String,
+    state: State<'_, FileOpenState>,
+) -> Result<(), AppError> {
+    state.0.lock()?.release(&id);
+    Ok(())
 }
 
 /// Header naming the opened file a raw-body write targets.
@@ -393,6 +449,12 @@ mod tests {
         assert_eq!(files.read(&pending[0].id).unwrap(), b"{}");
         files.enqueue(path).unwrap();
         assert_eq!(files.pending[0].id, pending[0].id);
+        files.release(&pending[0].id);
+        let reopened = files.pending.pop().unwrap();
+        assert_eq!(files.read(&reopened.id).unwrap(), b"{}");
+        files.release(&reopened.id);
+        assert!(files.grants.is_empty());
+        assert!(files.paths.is_empty());
     }
 
     #[test]

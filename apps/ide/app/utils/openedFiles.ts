@@ -1,3 +1,4 @@
+import type { IdeTab } from '~/workbench/editor/ideTabs'
 import { createSignal } from '@solidjs/signals'
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import {
@@ -15,6 +16,7 @@ export type OpenedFile = {
   path?: string
   read(): Promise<Uint8Array>
   write(bytes: Uint8Array): Promise<void>
+  release?(): void
 }
 
 export const PROJECT_ARCHIVE = /\.(?:brproject|mcpack|mcaddon|mcworld|mctemplate|zip)$/i
@@ -66,12 +68,34 @@ export function createOpenedFileStore() {
   function release(path: string) {
     const file = entries.get(path)
     if (!file) return
+    file.release?.()
     entries.delete(path)
     paths.delete(file.id)
     shown.delete(path)
     count[1](() => entries.size)
   }
+  /** Loose files shown by open tabs, including a composite editor's extra sources. */
+  function shownBy(tabs: readonly IdeTab[]) {
+    const shown = new Set<string>()
+    for (const tab of tabs) {
+      if (!('path' in tab)) continue
+      for (const path of [tab.path, ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])])
+        if (entries.has(path)) shown.add(path)
+    }
+    return shown
+  }
   return {
+    shownBy,
+    finishIntake(files: readonly OpenedFile[], tabs: readonly IdeTab[]) {
+      let referenced: Set<string> | undefined
+      for (const file of files) {
+        if (!file.release) continue
+        const path = paths.get(file.id)
+        if (!path || entries.get(path) !== file) file.release()
+        else if ((referenced ??= shownBy(tabs)).has(path)) shown.add(path)
+        else release(path)
+      }
+    },
     /** Whether the files of a release are listed. One revision never gets other files. */
     hasVanillaCatalog: ({ edition, version, revision }: VanillaVersion) =>
       vanillaReleases.has(`${edition}:${version}:${revision}`),
@@ -107,6 +131,7 @@ export function createOpenedFileStore() {
     list: () => [...entries.keys()],
     listResourceFiles: () => [...entries.keys(), ...vanillaPaths],
     clear() {
+      for (const file of entries.values()) file.release?.()
       entries.clear()
       paths.clear()
       shown.clear()

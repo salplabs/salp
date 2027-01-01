@@ -88,6 +88,7 @@ export {
   pickNativeFiles,
   pickNativeImportDirectory,
   readNativeOpenedFile,
+  releaseNativeOpenedFile,
   writeNativeOpenedFile,
   NATIVE_FILE_OPEN_EVENT,
   type NativeOpenedFile

@@ -407,6 +407,7 @@ pub fn run() {
             file_open::pick_native_files,
             file_open::pick_native_import_directory,
             file_open::read_native_opened_file,
+            file_open::release_native_opened_file,
             file_open::write_native_opened_file,
             updater::check_native_update,
             updater::check_native_version,

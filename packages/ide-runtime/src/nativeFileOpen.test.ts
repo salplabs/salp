@@ -12,6 +12,7 @@ import {
   pickNativeFiles,
   pickNativeImportDirectory,
   readNativeOpenedFile,
+  releaseNativeOpenedFile,
   writeNativeOpenedFile,
   type NativeOpenedFile
 } from './nativeFileOpen'
@@ -111,6 +112,7 @@ it('uses grants and lossless bytes for picker, read, and save commands', async (
   expect(await pickNativeFiles()).toEqual([file])
   expect(await readNativeOpenedFile(file.id)).toEqual(new Uint8Array([0, 255, 128]))
   await writeNativeOpenedFile(file.id, new Uint8Array([0, 255, 128]))
+  await releaseNativeOpenedFile(file.id)
   expect(ports.invoke.mock.calls).toEqual([
     ['pick_native_files', undefined, undefined],
     ['read_native_opened_file', { id: file.id }, undefined],
@@ -118,7 +120,8 @@ it('uses grants and lossless bytes for picker, read, and save commands', async (
       'write_native_opened_file',
       new Uint8Array([0, 255, 128]),
       { headers: { 'salp-opened-file': file.id } }
-    ]
+    ],
+    ['release_native_opened_file', { id: file.id }, undefined]
   ])
 })
 

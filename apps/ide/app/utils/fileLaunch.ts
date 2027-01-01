@@ -48,12 +48,20 @@ function fromNative(
   file: NativeOpenedFile,
   native: typeof import('@salplabs/ide-runtime/desktop')
 ): OpenedFile {
+  let released = false
   return {
     id: `native:${file.id}`,
     name: file.name,
     path: file.path,
     read: () => native.readNativeOpenedFile(file.id),
-    write: bytes => native.writeNativeOpenedFile(file.id, bytes)
+    write: bytes => native.writeNativeOpenedFile(file.id, bytes),
+    release() {
+      if (released) return
+      released = true
+      void native
+        .releaseNativeOpenedFile(file.id)
+        .catch(error => console.error('Could not release opened file', error))
+    }
   }
 }
 

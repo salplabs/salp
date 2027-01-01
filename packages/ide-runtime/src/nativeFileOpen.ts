@@ -67,3 +67,7 @@ export async function writeNativeOpenedFile(id: string, bytes: Uint8Array): Prom
   await ensureNativeProtocol([])
   await nativeInvoke('write_native_opened_file', bytes, { headers: { 'salp-opened-file': id } })
 }
+
+export async function releaseNativeOpenedFile(id: string): Promise<void> {
+  if (!isPageUnloading()) await nativeInvoke('release_native_opened_file', { id })
+}

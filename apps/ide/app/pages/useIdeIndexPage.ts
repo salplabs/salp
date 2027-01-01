@@ -619,16 +619,7 @@ export function useIdeIndexPage() {
     return rememberedFilePath[0]()
   })
   const hasProject = workspace.hasProject
-  /** Loose files shown by open tabs, including a composite editor's extra sources. */
-  const shownLooseFiles = createMemo(() => {
-    const shown = new Set<string>()
-    for (const tab of documents.tabs()) {
-      if (!('path' in tab)) continue
-      for (const path of [tab.path, ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])])
-        if (openedFiles.isLoose(path)) shown.add(path)
-    }
-    return shown
-  })
+  const shownLooseFiles = createMemo(() => openedFiles.shownBy(documents.tabs()))
   createEffect(shownLooseFiles, shown => openedFiles.retainShown(shown))
   const hasEditor = createMemo(() => hasProject() || shownLooseFiles().size > 0)
   const dirtyCount = createMemo(() => {
