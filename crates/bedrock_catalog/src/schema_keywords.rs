@@ -4970,7 +4970,8 @@ mod request_tests {
             .unwrap();
         assert!(metadata
             .iter()
-            .any(|value| value.values.contains(&"r".to_owned())));
+            .flat_map(|property| &property.value_options)
+            .any(|option| option.value == "r"));
     }
 
     #[test]
