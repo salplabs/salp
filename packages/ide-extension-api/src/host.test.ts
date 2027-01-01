@@ -180,7 +180,8 @@ describe('bundled extension ownership', () => {
     const resources = {
       ...resourcePorts().resources,
       listPacks,
-      openFile: vi.fn(async () => {})
+      openFile: vi.fn(async () => {}),
+      importFile: vi.fn(async () => {})
     }
     host.bind({ showSidebar: () => true, resources })
     await host.enable('notes')
