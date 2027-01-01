@@ -2742,6 +2742,7 @@ export function useIdeIndexPage() {
     documents,
     behaviorRoot: () => packRoots[0]().behaviorPack ?? 'BP',
     worldRoots: () => worldRoots[0](),
+    editProjectConfig,
     refreshProjectContext,
     refreshWorldRoots: refreshConfiguredWorldRoots,
     publisher: {

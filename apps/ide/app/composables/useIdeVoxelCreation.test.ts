@@ -43,11 +43,13 @@ function fixture() {
   const openStructure = vi.fn()
   const openWorld = vi.fn()
   const documents = createIdeDocuments()
+  const editProjectConfig = vi.fn(async (_edit: (source: string, config: unknown) => string) => {})
   const creation = useIdeVoxelCreation({
     project: project[0],
     documents,
     behaviorRoot: () => 'BP',
     worldRoots: () => ['worlds'],
+    editProjectConfig,
     refreshProjectContext: vi.fn(),
     refreshWorldRoots: vi.fn(),
     publisher: {
@@ -61,7 +63,17 @@ function fixture() {
     openStructure,
     openWorld
   })
-  return { project, first, documents, onCreated, onError, openStructure, openWorld, creation }
+  return {
+    project,
+    first,
+    documents,
+    editProjectConfig,
+    onCreated,
+    onError,
+    openStructure,
+    openWorld,
+    creation
+  }
 }
 
 it('does not publish structure creation after a delayed disk write outlives its project', async () => {
@@ -106,6 +118,24 @@ it('revokes each filesystem effect within composite world creation', async () =>
   expect(f.onCreated).not.toHaveBeenCalled()
   expect(f.openWorld).not.toHaveBeenCalled()
   expect(f.onError).not.toHaveBeenCalled()
+})
+
+it('adds the folder for worlds to the config without going past its open file', async () => {
+  const f = fixture()
+  vi.mocked(f.first.fs.readText).mockResolvedValue('{}')
+  const input = { directory: 'worlds', name: 'test', generator: 'void' } as const
+  expect(await f.creation.createWorld(input)).toBe(true)
+  const [edit] = f.editProjectConfig.mock.calls[0]!
+  expect(JSON.parse(edit('{}', {}))).toEqual({ worlds: ['./worlds/*'] })
+  expect(edit('{"worlds":[]}', { worlds: [] })).toBe('{"worlds":[]}')
+  expect(f.first.fs.writeText).not.toHaveBeenCalledWith('config.json', expect.anything())
+
+  f.editProjectConfig.mockRejectedValueOnce(new Error('config.json has unsaved changes.'))
+  expect(await f.creation.createWorld({ ...input, name: 'other' })).toBe(false)
+  expect(f.onError).toHaveBeenCalledWith(
+    'Could not create world',
+    'config.json has unsaved changes.'
+  )
 })
 
 it('creates an empty jigsaw structure and opens it in the jigsaw editor', async () => {
