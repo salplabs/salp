@@ -1,3 +1,4 @@
+import { rememberEditorPanels } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
@@ -449,6 +450,11 @@ async function fixture(
       resource: () => resource,
       viewState: () => viewState,
       updateViewState: edit => edit(viewState),
+      panelMemory: rememberEditorPanels({
+        viewState,
+        updateViewState: edit => edit(viewState),
+        tab: { kind: 'model-edit', path: geometryPath }
+      }),
       emit() {},
       connect(value) {
         handle = value
@@ -1141,6 +1147,25 @@ it('closes and brings back the dock with the inspector while on a clip or contro
   layout.setOpen('inspector', true)
   flush()
   expect(layout.state.open.dock).toBe(false)
+})
+
+it.each([false, true])('shows the keys of a clip again unless closed: %s', async isClosed => {
+  const f = await fixture(true)
+  const { modelPanelLayout, studioFocus } = f.runtime().api!
+  modelPanelLayout.setOpen('inspector', true)
+  studioFocus[1]('motion')
+  flush()
+  if (isClosed) modelPanelLayout.setCollapsed('inspector', true)
+  flush()
+  f.result.unmount()
+  f.mount()
+  await vi.waitFor(async () => {
+    flush()
+    await settledTick()
+    expect(f.runtime().api?.loading[0]()).toBe(false)
+  })
+  expect(f.runtime().api!.studioFocus[0]()).toBe('motion')
+  expect(f.runtime().api!.modelPanelLayout.state.open.dock).toBe(!isClosed)
 })
 
 it('discovers project tints when the model biome picker opens', async () => {
