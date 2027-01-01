@@ -103,16 +103,13 @@ mod native {
                 .is_none_or(|finalizers| finalizers.is_empty())
     }
 
-    /// The pack files in the bundle of `entry`, other than scripts: those are
-    /// never outputs unless they are entries themselves.
+    /// A change in the bundled pack files can expose an output or a warning
+    /// about a script whose pack has no script module.
     fn bundled<'a>(host: &'a BuildHost, entry: &Utf8Path) -> impl Iterator<Item = &'a str> {
         let graph = host.capture.script_graph(entry);
         let sources = graph.into_iter().flat_map(|graph| graph.bundled_sources());
         sources
-            .filter(move |path| {
-                let node = host.graph.get(path);
-                outside::in_packs(host, path) && node.is_none_or(|node| node.loader != "script")
-            })
+            .filter(move |path| outside::in_packs(host, path))
             .map(|path| path.as_str())
     }
 
