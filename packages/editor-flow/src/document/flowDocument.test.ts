@@ -346,6 +346,26 @@ it('edits one property without disconnecting the other components in its group',
   expect(describe(flow)).toEqual(describe(new FlowDocument(document)))
 })
 
+it('says what an event does', () => {
+  const responses = {
+    queue_command: { command: ['say hi'] },
+    play_sound: { sound: 'mob.cow.say' },
+    execute_event_on_home_block: { event: 'a:block' },
+    emit_vibration: 'shear',
+    reset_target: {}
+  }
+  const document = new EditorDocument(
+    JSON.stringify({ 'minecraft:entity': { events: { 'a:one': responses } } })
+  )
+  const flow = new FlowDocument(document)
+  const { graph } = flow
+  const node = flow.cardOf('a:one', false)
+  const details = Array.from({ length: graph.rowCount[node]! - 1 }, (_, at) =>
+    flow.detail(graph.firstRow[node]! + at + 1)
+  )
+  expect(details).toEqual(['say hi', 'sound mob.cow.say', 'a:block', 'shear', ''])
+})
+
 it('keeps parent rows and wire sources across scratch growth in nested steps', () => {
   const entries = Array.from({ length: 80 }, (_, index) => ({
     trigger: 'demo:target',

@@ -1,6 +1,7 @@
 export * from './document/actions'
 export * from './document/alignment'
 export {
+  CARD_WIDTH,
   FlowDocument,
   type FlowNames,
   type FlowPositions,

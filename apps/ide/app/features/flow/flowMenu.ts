@@ -190,14 +190,13 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       onSelect: () => pane.addInside()
     })
   const add: FlowMenuItem[] = []
-  const block = actions.blockOf(row)
-  if (block !== NONE)
+  if (actions.blockRow(row) !== NONE)
     add.push({
       id: 'response',
       label: 'Add response…',
       iconName: 'plus',
       disabled,
-      onSelect: () => pane.add(row * 2 + 1, x, y)
+      onSelect: () => pane.addToBlock(row, { x, y })
     })
   if (kind === STEPS)
     add.push({

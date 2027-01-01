@@ -61,12 +61,15 @@ export const FRAME_WIDTH = 300
 /** Rows of a component for its properties. Those that trigger events come on top of that. */
 const MOST_PROPERTIES = 8
 const SECTIONS = ['components', 'component_groups', 'events']
+const STEP_LISTS = new Set(['sequence', 'randomize', 'first_valid'])
 /** Frames get another column of components when they would be a lot higher than this. */
 const COLUMN_HEIGHT = 700
 const INSET = 20
 const STACK_GAP = 10
 const COLUMN_GAP = 120
 const CARD_GAP = 40
+/** How far a list of steps can be below its event. */
+const STEPS_REACH = 300
 
 /** What a name refers to. Names are looked up by their number times two plus this. */
 const EVENTS = 0
@@ -132,7 +135,10 @@ export class FlowDocument implements Texts {
   /** The last edit after which every card was still right. */
   private seen = new Int32Array(64)
   private round = 1
-  /** Where the next new cards go, for example where a wire was dropped. */
+  /**
+   * Where new cards of the next edit go, for example where a wire was dropped. An earlier card with
+   * the same name doesn't matter then. Without a place, a card returns to where it was before.
+   */
   nextPlace: Point | null = null
   /** The entity in the file, or {@link NONE}. */
   entity = NONE
@@ -162,6 +168,8 @@ export class FlowDocument implements Texts {
   private scalarSlots = new Map<string, EventSlot[]>()
   /** The places of cards that disappeared, in case they come back with an undo. */
   private readonly remembered = new Map<string, readonly [number, number]>()
+  /** Those that disappeared with the current edit, which can build them again. */
+  private readonly replaced = new Set<string>()
   private readonly collapsed = new Set<string>()
   private readonly pointers = new Map<number, string>()
 
@@ -597,12 +605,13 @@ export class FlowDocument implements Texts {
     return this.owners.get(node) ?? NONE
   }
 
-  /** `sequence`, `randomize`, `first_valid` and whatever else is a list of objects. */
+  /** Any list of objects. An empty list is recognized by its name, so that it can get steps. */
   private isStepList(entry: number): boolean {
     const { tape } = this
-    return (
-      tape.kind(entry) === ARRAY && tape.after(entry) > entry + 1 && tape.kind(entry + 1) === OBJECT
-    )
+    if (tape.kind(entry) !== ARRAY) return false
+    return tape.after(entry) > entry + 1
+      ? tape.kind(entry + 1) === OBJECT
+      : STEP_LISTS.has(tape.keyText(entry))
   }
 
   /** The names in `{ "component_groups": [...] }`, or in the short form without the object. */
@@ -679,7 +688,19 @@ export class FlowDocument implements Texts {
     if (kind === COMPONENT) return (graph.rowTag[row]! >= 0 && this.summary(entry)) || '…'
     const key = tape.keyText(entry)
     if (key === 'trigger') return ''
-    return key === 'filters' ? this.condition(entry) : this.summary(entry)
+    return key === 'filters' ? this.condition(entry) : this.responseSummary(entry)
+  }
+
+  /** A few words about what an event does. */
+  private responseSummary(entry: number): string {
+    const { tape } = this
+    const first = entry + 1
+    if (tape.kind(entry) !== OBJECT || first >= tape.after(entry)) return this.summary(entry)
+    // The event of a home block has no wire, so its name is only shown here.
+    if (tape.keyText(first) === 'event') return this.summary(first)
+    if (tape.kind(first) !== ARRAY) return this.summary(entry)
+    // For example the commands of `queue_command`.
+    return this.summary(tape.childCount(first) === 1 ? first + 1 : first)
   }
 
   /** The name that a card stands for, and the other entity that has it, if somebody says so. */
@@ -769,6 +790,7 @@ export class FlowDocument implements Texts {
     const pointer = this.pointers.get(node)
     if (pointer !== undefined) {
       this.remembered.set(pointer, [graph.box[node * 4]!, graph.box[node * 4 + 1]!])
+      this.replaced.add(pointer)
       this.pointers.delete(node)
     }
     this.owners.delete(node)
@@ -1051,6 +1073,7 @@ export class FlowDocument implements Texts {
       if (graph.hasFlag(list[at]!, FRAME)) this.stackAnew(list[at]!)
     this.unstacked.clear()
     if (this.unplaced.length) this.place()
+    this.replaced.clear()
     this.room.settle()
   }
 
@@ -1174,8 +1197,9 @@ export class FlowDocument implements Texts {
   /** Gives every new card a place: the one it had, the one that was asked for, or a free one. */
   private place(): void {
     const { graph, unplaced } = this
+    let { nextPlace } = this
     const total = this.pointers.size + this.mentioned.length
-    if (!this.remembered.size && unplaced.length === total) {
+    if (!nextPlace && !this.remembered.size && unplaced.length === total) {
       unplaced.length = 0
       this.arrange()
       return
@@ -1183,13 +1207,13 @@ export class FlowDocument implements Texts {
     const rest: number[] = []
     for (const node of unplaced) {
       if (!graph.isLive(node)) continue
-      const place = this.remembered.get(this.pointers.get(node) ?? this.mentionKey(node))
+      const key = this.pointers.get(node) ?? this.mentionKey(node)
+      const place = (!nextPlace || this.replaced.has(key)) && this.remembered.get(key)
       if (place) this.move(node, place[0], place[1])
       else rest.push(node)
     }
     unplaced.length = 0
-    const { nextPlace } = this
-    if (rest.length === total) {
+    if (!nextPlace && rest.length === total) {
       this.arrange()
       return
     }
@@ -1208,16 +1232,21 @@ export class FlowDocument implements Texts {
       const owner = this.ownerOf(node)
       if (owner !== NONE && graph.isLive(owner)) {
         const at = owner * 4
-        this.putNear(node, graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP, graph.box[at + 1]!)
-      } else if (nextPlace) this.putNear(node, nextPlace.x, nextPlace.y)
-      else {
+        const x = graph.box[at]! + graph.box[at + 2]! + COLUMN_GAP
+        this.putNear(node, x, graph.box[at + 1]!, STEPS_REACH)
+      } else if (nextPlace) {
+        // Somebody chose this place, so the card can cover others. The next card goes below it.
+        const { x, y } = nextPlace
+        this.move(node, onGrid(x), onGrid(y))
+        nextPlace = { x, y: y + box[node * 4 + 3]! + CARD_GAP }
+      } else {
         // A unique lowest card of this kind wins startOf and leaves no obstacles below.
         if (
           last !== NONE &&
           last !== node &&
           kindOf(graph.look[last * 2]!) === kindOf(graph.look[node * 2]!)
         )
-          this.putNear(node, box[last * 4]!, lowest, true)
+          this.move(node, onGrid(box[last * 4]!), onGrid(lowest))
         else this.putNear(node, ...this.startOf(node))
       }
       const bottom = box[node * 4 + 1]! + box[node * 4 + 3]! + CARD_GAP
@@ -1247,14 +1276,15 @@ export class FlowDocument implements Texts {
     return [x, y]
   }
 
-  /** Moves a card down until it covers nothing. */
-  private putNear(node: number, x: number, y: number, isFree = false): void {
+  /** Moves a card down until it covers nothing, or not at all if that is out of reach. */
+  private putNear(node: number, x: number, top: number, reach = Infinity): void {
     const { graph } = this
     const { box, order } = graph
     const width = box[node * 4 + 2]!
     const height = Math.max(box[node * 4 + 3]!, FRAME_HEADER)
-    x = Math.round(x / 20) * 20
-    while (!isFree) {
+    x = onGrid(x)
+    let y = top
+    for (let isFree = false; !isFree && y - top <= reach;) {
       isFree = true
       for (let at = 0; at < graph.nodeCount; at++) {
         const other = order[at]! * 4
@@ -1266,7 +1296,7 @@ export class FlowDocument implements Texts {
         isFree = false
       }
     }
-    this.move(node, x, Math.round(y / 20) * 20)
+    this.move(node, x, onGrid(y - top <= reach ? y : top))
   }
 
   /**
@@ -1374,6 +1404,7 @@ export class FlowDocument implements Texts {
   }
 }
 
+const onGrid = (value: number) => Math.round(value / 20) * 20
 const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
 
 /** Whether the game has something with this name, so nobody has to define it. */

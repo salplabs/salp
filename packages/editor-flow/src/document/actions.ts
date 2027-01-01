@@ -1,4 +1,4 @@
-import { FRAME, isRight, kindOf, leftPin, NONE, pinRow } from '@salplabs/catena/graph'
+import { FRAME, isRight, kindOf, leftPin, NONE, pinRow, rightPin } from '@salplabs/catena/graph'
 import {
   ARRAY,
   changesFor,
@@ -24,8 +24,7 @@ import {
   REMOVE_LINK,
   REMOVES,
   ADDS,
-  RESPOND,
-  STEPS
+  RESPOND
 } from './kinds'
 
 /** A place in a component that can trigger an event, as its schema declares it. */
@@ -155,7 +154,7 @@ export class FlowActions {
         kind,
         node,
         event,
-        creates: { [removes ? 'remove' : 'add']: { component_groups: [name] } }
+        creates: groupChange(name, removes)
       }
     }
     return edits.isEmpty ? null : edits.finish()
@@ -573,32 +572,36 @@ export class FlowActions {
     return edits.finish()
   }
 
-  /** The event or step behind a row, for responses that are added to it. */
-  blockOf(row: number): number {
+  /** The first row of the event or step that a row belongs to. */
+  blockRow(row: number): number {
     const { graph } = this.flow
-    const node = graph.nodeOfRow(row)
-    const kind = kindOf(graph.look[node * 2]!)
-    if (kind === EVENT) return this.flow.entryOf(node)
-    if (kind !== STEPS) return NONE
-    for (let at = row; at >= graph.firstRow[node]!; at--)
-      if (graph.pinType(at * 2 + 1) === RESPOND) return this.flow.entryOfRow(at)
+    const first = graph.firstRow[graph.nodeOfRow(row)]!
+    for (let at = row; at >= first; at--) if (graph.pinType(rightPin(at)) === RESPOND) return at
     return NONE
   }
 
   /** Adds a response to an event or a step. */
   addResponse(row: number, name: string, value: unknown): Changes | null {
-    const block = this.blockOf(row)
-    return block === NONE ? null : this.append(block, name, value)
+    const block = this.blockRow(row)
+    return block === NONE ? null : this.append(this.flow.entryOfRow(block), name, value)
   }
 
-  /** Adds a step to a card of steps. */
-  addStep(node: number): Changes | null {
+  /** What an event or step contains to trigger the event or change the group at a pin. */
+  responseTo(pin: number, removes: boolean): object {
+    const name = this.nameOf(pin)
+    return this.flow.graph.pinType(pin) === GROUP_IN
+      ? groupChange(name, removes)
+      : { trigger: name }
+  }
+
+  /** Adds a step with these responses to a card of steps. */
+  addStep(node: number, responses: object = {}): Changes | null {
     const list = this.flow.entryOf(node)
     if (this.flow.isBroken || this.tape.kind(list) !== ARRAY) return null
     const hasWeight =
       this.tape.after(list) > list + 1 && this.tape.named(list + 1, 'weight') !== NONE
     const edits = new Edits(this.tape)
-    edits.append(list, null, hasWeight ? { weight: 1 } : {})
+    edits.append(list, null, hasWeight ? { weight: 1, ...responses } : responses)
     return edits.finish()
   }
 
@@ -750,6 +753,10 @@ export class FlowActions {
     return edits.finish()
   }
 }
+
+const groupChange = (name: string, removes: boolean): object => ({
+  [removes ? 'remove' : 'add']: { component_groups: [name] }
+})
 
 /** Whether a wire adds or removes a group. */
 const isChange = (style: number): boolean => style === ADDS || style === REMOVES
