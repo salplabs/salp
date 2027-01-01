@@ -181,21 +181,57 @@ async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
     let path = store.path(&filename(mode));
     // Before the file is read, so a change meanwhile shows later.
     let metadata = fs.metadata(&path).await.ok();
-    match fs.read(&path).await {
-        // A damaged file says nothing, and neither does an older one then.
-        Ok(bytes) => read_file(&bytes, metadata).unwrap_or_default(),
-        Err(_) => store
-            .load::<JsonFile>(fs, &json_filename(mode))
-            .await
-            .filter(|file| file.version == CACHE_VERSION)
-            .map(|file| SavedFile {
-                entries: file.entries,
-                observed: file.observed,
-                saved: None,
-                json: true,
-            })
-            .unwrap_or_default(),
+    read_ownership(fs, &store, mode, &path, metadata)
+        .await
+        .unwrap_or_default()
+}
+
+async fn read_ownership(
+    fs: &dyn ProjectFs,
+    store: &salp_cache::CacheStore,
+    mode: BuildMode,
+    path: &Utf8Path,
+    metadata: Option<FsMetadata>,
+) -> Option<SavedFile> {
+    let json = json_filename(mode);
+    let binary = match fs.read(path).await {
+        Ok(bytes) => {
+            let modified = metadata.as_ref().and_then(|meta| meta.modified_ns);
+            let file = read_file(&bytes, metadata)?;
+            // A previous CLI may have published more files since the conversion.
+            let Ok(legacy) = fs.metadata(&store.path(&json)).await else {
+                return Some(file);
+            };
+            if legacy
+                .modified_ns
+                .zip(modified)
+                .is_some_and(|(old, current)| old < current)
+            {
+                return Some(file);
+            }
+            Some(file)
+        }
+        Err(_) => None,
+    };
+    let Some(mut legacy) = store
+        .load::<JsonFile>(fs, &json)
+        .await
+        .filter(|json| json.version == CACHE_VERSION)
+    else {
+        return binary;
+    };
+    let mut file = binary.unwrap_or_default();
+    for (path, output) in legacy.entries {
+        if let Entry::Vacant(entry) = file.entries.entry(path) {
+            if let Some(time) = legacy.observed.remove(entry.key()) {
+                file.observed.insert(entry.key().clone(), time);
+            }
+            entry.insert(output);
+        }
     }
+    file.json = true;
+    file.saved = None;
+    Some(file)
 }
 
 fn read_file(bytes: &[u8], metadata: Option<FsMetadata>) -> Option<SavedFile> {
@@ -671,8 +707,7 @@ impl BuildCache {
         let saved = self.saved.as_ref().map(|saved| &saved.metadata);
         if found.is_none() || found.as_ref() != saved {
             // Another process saved since, or this file is new or damaged.
-            let bytes = fs.read(&path).await.ok();
-            match bytes.and_then(|bytes| read_file(&bytes, found)) {
+            match read_ownership(fs, store, self.mode, &path, found).await {
                 Some(file) => self.adopt_file(file),
                 None => self.saved = None,
             }
@@ -1174,6 +1209,45 @@ mod tests {
             let again = BuildCache::load(&fs, BuildMode::Debug).await;
             assert_eq!(again.entries, read.entries, "cut at {length}");
         }
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_newer_json_file_contributes_only_missing_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        saved(&fs, 30).await;
+        let json = dir.path().join(FOLDER).join("debug.json");
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "version": CACHE_VERSION,
+            "entries": {
+                "out/0.json": CachedOutput::from_bytes(b"other"),
+                "out/extra.json": CachedOutput::from_bytes(b"extra")
+            }
+        }))
+        .unwrap();
+        std::fs::write(&json, &bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&json)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        let extra = Utf8Path::new("out/extra.json");
+        assert!(!BuildCache::load(&fs, BuildMode::Debug)
+            .await
+            .was_published(extra));
+
+        std::fs::write(&json, bytes).unwrap();
+        let mut cache = BuildCache::load(&fs, BuildMode::Debug).await;
+        assert!(cache.owns_bytes(extra, b"extra"));
+        assert!(cache.owns_bytes(Utf8Path::new("out/0.json"), b"x"));
+        cache.save(&fs).await;
+        assert!(!json.exists());
+        assert_eq!(
+            BuildCache::load(&fs, BuildMode::Debug).await.entries,
+            cache.entries
+        );
     }
 
     #[tokio::test]
