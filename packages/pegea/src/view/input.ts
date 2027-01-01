@@ -58,16 +58,17 @@ export function attachInput(view: EditorView): InputHandler {
   let focused = false
   let composed: { from: number; to: number } | undefined
   let composedLength = 0
+  /** Where the composition began. The rows on the page keep their places of then until it ends. */
+  let composedStart = 0
   let isReading = false
   let readOnly = view.options.readOnly ?? false
   const field = view.nativeSelection ? undefined : new InputField(view)
   /** The browser selection that this handler set last, to recognize its own change events. */
   let written: Parameters<globalThis.Selection['setBaseAndExtent']> | undefined
-  const isWritten = ({ anchorNode, anchorOffset, focusNode, focusOffset }: globalThis.Selection) =>
-    written?.[0] === anchorNode &&
-    written[1] === anchorOffset &&
-    written[2] === focusNode &&
-    written[3] === focusOffset
+  const isWritten = (now: globalThis.Selection) =>
+    [now.anchorNode, now.anchorOffset, now.focusNode, now.focusOffset].every(
+      (part, index) => part === written?.[index]
+    )
 
   const element = field?.element ?? content
   for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
@@ -186,18 +187,20 @@ export function attachInput(view: EditorView): InputHandler {
     if (fromComposition && !composed) return undefined
     const selection = getSelection()
     const row = view.rows.holding(selection?.focusNode ?? null)
-    if (!selection?.focusNode || !row) return undefined
+    if (!row) return undefined
     const edited = row.element.textContent
-    const { text: old } = row
-    const [change] = changesTo(model.text.create(old), edited)
+    const [change] = changesTo(model.text.create(row.text), edited)
     if (change) {
       const { insert } = change
-      const start = model.text.lineStart(row.line) + row.start
-      const from = start + change.from
+      const start = composed
+        ? row.from + composed.from - composedStart
+        : model.text.lineStart(row.line) + row.start
       // The row already shows this text, so only its description changes.
       row.setText(edited)
-      const head = view.positionFromDom(selection.focusNode, selection.focusOffset)
-      if (!applyInput({ from, to: start + change.to, insert }, head ?? undefined)) row.stale = true
+      const head =
+        view.positionFromDom(selection!.focusNode!, selection!.focusOffset)! - row.from + start
+      if (!applyInput({ from: start + change.from, to: start + change.to, insert }, head))
+        row.stale = true
       else if (insert.length) view.onTyped?.(insert.toString())
     }
     if (composed) composed.to = mainRange(model.selection).head
@@ -247,7 +250,8 @@ export function attachInput(view: EditorView): InputHandler {
     const replaced = mainRange(model.selection)
     prepareField()
     view.flush()
-    composed = { from: rangeFrom(replaced), to: rangeTo(replaced) }
+    composedStart = rangeFrom(replaced)
+    composed = { from: composedStart, to: rangeTo(replaced) }
   })
   on('compositionupdate', event => (composedLength = event.data.length))
   on('compositionend', event => {
