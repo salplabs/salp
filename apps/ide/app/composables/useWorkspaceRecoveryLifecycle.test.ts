@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createLifetime } from '~/runtime/owner'
 import { createSignal, onCleanup } from '@solidjs/signals'
 import { storedSnapshot } from '../../test/recoverySnapshot'
@@ -39,6 +40,7 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     finishFlush = resolve
   })
   let recovery!: ReturnType<typeof useWorkspaceRecovery>
+  window.addEventListener('pagehide', () => wrapper.unmount(), { once: true })
   const wrapper = mountOwner(() => {
     recovery = useWorkspaceRecovery({
       documents,
@@ -67,7 +69,9 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     blockFlush = true
     const pending = recovery.checkpoint()
     await started
-    wrapper.unmount()
+    const places = vi.spyOn(documents.tabState, 'openPlaces')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(places).toHaveBeenCalledOnce()
     expect(documents.resources.list()).toEqual([])
     finishFlush()
     await pending

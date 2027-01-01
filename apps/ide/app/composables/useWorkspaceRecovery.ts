@@ -1108,11 +1108,12 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   }
   if (getOwner()) {
     onSettled(() => {
-      if (typeof window !== 'undefined') window.addEventListener('pagehide', leaving)
+      // Capture before the entry point disposes this owner and its editors.
+      if (typeof window !== 'undefined') window.addEventListener('pagehide', leaving, true)
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', background)
     })
     onCleanup(() => {
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leaving)
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', leaving, true)
       if (typeof document !== 'undefined')
         document.removeEventListener('visibilitychange', background)
       // Owner disposal does not await async cleanup. Child editors revoke their services
