@@ -335,14 +335,23 @@ async function digestFile(file: File, writable?: FileSystemWritableFileStream) {
   return digest
 }
 
+/**
+ * Browsers can't create a file only if it's new, so one that another program made meanwhile
+ * shows by what is in it.
+ */
+async function createEmptyFile(parent: FileSystemDirectoryHandle, name: string, path = name) {
+  const handle = await parent.getFileHandle(name, { create: true })
+  if ((await handle.getFile()).size > 0)
+    throw new Error(`Cannot write to an existing destination: ${path}`)
+  return handle
+}
+
 async function copyFile(
   source: FileSystemFileHandle,
-  parent: FileSystemDirectoryHandle,
-  name: string,
+  target: FileSystemFileHandle,
   move: boolean
 ): Promise<string> {
   const file = await source.getFile()
-  const target = await parent.getFileHandle(name, { create: true })
   const writable = await target.createWritable()
   try {
     const digest = move ? await digestFile(file, writable) : ''
@@ -379,7 +388,7 @@ async function copyDirectoryRecursive(
     // One directory queue and bounded file workers, rather than unbounded
     // recursive concurrency or sequential reads/writes per file.
     await mapConcurrent(files, 8, async ([name, handle]) => {
-      const copy = await copyFile(handle, target, name, move)
+      const copy = await copyFile(handle, await createEmptyFile(target, name), move)
       if (move) copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
     })
   }
@@ -389,15 +398,14 @@ async function copyDirectoryRecursive(
 /** Removes the source of a copy. If it changed since, the new version is copied first. */
 async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const present = await (await parent.getFileHandle(name)).getFile()
-    const [original, destination] = await Promise.all([
-      source.getFile().then(file => digestFile(file)),
-      digestFile(present)
-    ])
+    const target = await parent.getFileHandle(name)
+    const [original, destination] = await Promise.all(
+      [source, target].map(handle => handle.getFile().then(file => digestFile(file)))
+    )
     if (original === destination) return sourceParent.removeEntry(source.name)
     if (destination !== copy)
       throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
-    copy = await copyFile(source, parent, name, true)
+    copy = await copyFile(source, target, true)
   }
   // Something keeps writing to it, so it stays where it is.
 }
@@ -480,7 +488,7 @@ async function transferEntry(
   await assertDestinationMissing(parent, name, to)
   if (move && (await tryNativeMove(source, parent, name))) return
   if (source.kind === 'file') {
-    const copy = await copyFile(source, parent, name, move)
+    const copy = await copyFile(source, await createEmptyFile(parent, name, to), move)
     if (move) await removeCopied({ source, sourceParent: fromParent, parent, name, copy })
     return
   }
@@ -585,13 +593,9 @@ export function createHandleFileSystem(root: FileSystemDirectoryHandle): Project
       await mutate([path], async () => {
         const { parent, name } = await resolveParent(root, path, true, directories)
         await assertDestinationMissing(parent, name, path)
-        const fileHandle = await parent.getFileHandle(name, { create: true })
-        // Browsers can't create a file only if it's new, so one that appeared
-        // since the check shows by what is in it.
-        if ((await fileHandle.getFile()).size > 0)
-          throw new Error(`Cannot write to an existing destination: ${path}`)
+        const handle = await createEmptyFile(parent, name, path)
         if (!content) return
-        const writable = await fileHandle.createWritable()
+        const writable = await handle.createWritable()
         await writable.write(content)
         await writable.close()
       })
