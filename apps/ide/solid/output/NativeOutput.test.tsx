@@ -437,22 +437,6 @@ describe('native output presentation', () => {
     view.actions.remove()
   })
 
-  it('explains why an older live holder cannot transfer the world', async () => {
-    const { state, commands } = fixture()
-    commands.performance.mockResolvedValue({
-      type: 'diagnostics',
-      connection: null,
-      schema: null,
-      frames: [],
-      handover: { type: 'updateRequired' }
-    })
-    const view = mount(state, commands, 'performance')
-    await view.findByText(/Update the other Salp app/)
-    expect(view.queryByRole('button', { name: 'Rejoin world' })).toBeNull()
-    view.unmount()
-    view.actions.remove()
-  })
-
   it('asks once before moving a world and never accepts on release', async () => {
     const { state, commands } = fixture()
     const send = commands.performance

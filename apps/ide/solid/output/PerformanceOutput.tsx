@@ -312,10 +312,6 @@ export function PerformanceOutput() {
                       </p>
                       <PasscodeForm onSubmit={passcode => run(() => minecraft.unlock(passcode))} />
                     </Show>
-                    <Show when={step() === 'updateRequired'}>
-                      Update the other Salp app or <code>salp dev</code> to move this world. You can
-                      also leave the world and reopen it once Performance is listening.
-                    </Show>
                     <Show when={step() === 'multiple'}>
                       Several Minecraft worlds are connected. Leave only the world you want to
                       measure open.
