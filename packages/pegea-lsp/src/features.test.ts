@@ -346,15 +346,16 @@ it('asks once for a word that the server knows nothing for', async () => {
 })
 
 it.each([
-  ['before', true],
-  ['after', false]
-])('asks again on the next line if a word got an empty answer %s it', async (_, isBefore) => {
+  ['before it', 0],
+  ['there', 1],
+  ['behind a letter', 2]
+])('asks again on the next line if a word got an empty answer %s', async (_, at) => {
   const { type, answer, model, requests } = await open('', { languageId: 'mcfunction' })
-  type('zz')
-  if (isBefore) await answer([])
-  typeText(model, '\n')
-  if (!isBefore) await answer([])
-  type('s')
+  const steps = [() => type('zz'), () => typeText(model, '\n'), () => type('s')]
+  for (const [index, step] of steps.entries()) {
+    step()
+    if (index === at) await answer([])
+  }
   expect(requests()).toBe(2)
 })
 

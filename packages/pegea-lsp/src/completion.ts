@@ -195,9 +195,10 @@ export class Completion {
         this.close()
       return
     }
-    const { from, to } = changes[0]!
-    // Deleting beyond the start of the word ends it.
-    if (from < this.#from && to >= this.#from) return this.close()
+    const { from, to, insert } = changes[0]!
+    // Deleting beyond the start of the word ends it, and so does a new line.
+    if (from < this.#from ? to >= this.#from : from <= this.#askedAt && insert.lines > 1)
+      return this.close()
     // Other carets type the same, but any other edit can add or remove what the list leaves out.
     const isElsewhere =
       selection.ranges.length < 2 &&
