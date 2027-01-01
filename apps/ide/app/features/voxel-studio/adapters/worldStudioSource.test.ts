@@ -11,7 +11,7 @@ import type {
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 import { AIR, type StudioBlock, type StudioEdit } from '../engine/studioTypes'
 import type { RegionUpload } from '../engine/voxelRenderer'
-import { clipboardFromCells, placementEdits } from '../engine/selectionOps'
+import { clipboardFromCells, placementEdits, stackEdits } from '../engine/selectionOps'
 import { createRegionUploadQueue } from '../engine/regionUploadQueue'
 import { createWorldStudioSource, sectionsForCells } from './worldStudioSourceModel'
 
@@ -779,6 +779,30 @@ describe('world edit history', () => {
     await source.undo()
     await source.apply([{ ...CELL, x: CELL.x + 1, block: GOLD }])
     expect(applyEdits.mock.calls[1]![0]).toEqual([{ ...CELL, block: wool }])
+    source.dispose?.()
+  })
+
+  it('skips tagged secondary air over a chest on paste and stack, but keeps it for undo', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const chest = { ...STONE, name: 'minecraft:chest' }
+    const tagged = { ...AIR, paletteNbt: [10, 0, 0, 1, 1, 0, 88, 1, 0] }
+    const empty = { palette: [AIR, tagged], indices: [0], secondaryIndices: [1] }
+    const target = { ...CELL, x: CELL.x + 1 }
+    const box = { min: CELL, max: CELL }
+    readBlocks.mockResolvedValueOnce(empty).mockResolvedValue({ palette: [chest], indices: [0] })
+    const cells = await source.readBox(box)
+    const clip = clipboardFromCells(cells, box)
+    await source.apply(placementEdits(clip, target, false))
+    await source.apply(stackEdits(cells, box, { x: 1, y: 0, z: 0 }, 1, false))
+    expect(applyEdits).not.toHaveBeenCalled()
+    expect(placementEdits(clip, target, true)).toHaveLength(1)
+    readBlocks.mockResolvedValueOnce(empty)
+    await source.apply([{ ...CELL, block: GOLD }])
+    await source.undo()
+    expect(applyEdits.mock.calls[1]![0]).toMatchObject([
+      { ...CELL, voxelData: { secondaryBlock: tagged } }
+    ])
     source.dispose?.()
   })
 

@@ -8,6 +8,7 @@ import {
   boxCells,
   boxVolume,
   cloneBlock,
+  hasVoxelContent,
   isAirBlock,
   sameBlock,
   type Box,
@@ -149,7 +150,7 @@ export function placementEdits(
   const edits: StudioEdit[] = []
   for (const entry of clipboard.blocks) {
     const air = isAirBlock(entry.block)
-    if (air && !includeAir && !entry.voxelData) continue
+    if (air && !includeAir && !hasVoxelContent(entry.voxelData)) continue
     edits.push({
       x: anchor.x + entry.dx,
       y: anchor.y + entry.dy,
@@ -179,7 +180,7 @@ export function stackEdits(
   for (let copy = 1; copy <= count; copy++) {
     for (const cell of cells) {
       const air = isAirBlock(cell.block)
-      if (air && !includeAir && !cell.voxelData) continue
+      if (air && !includeAir && !hasVoxelContent(cell.voxelData)) continue
       edits.push({
         x: cell.x + direction.x * size.x * copy,
         y: cell.y + direction.y * size.y * copy,
