@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{Found, FoundKind};
-use salp_fs::{PathKey, PathMapExt, ProjectFs};
+use salp_fs::ProjectFs;
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
@@ -64,11 +64,11 @@ pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
     host.exclusions.ignore().is_pack_source_path(path)
 }
 
-/// What the script bundles of `host` found beyond the files `discovered` in the
-/// project, or `None` when it can't be checked again later.
-pub(crate) async fn observed<V: Sync>(
+/// What the script bundles of `host` found beyond the project's files that are
+/// `discovered`, or `None` when it can't be checked again later.
+pub(crate) async fn observed(
     host: &BuildHost,
-    discovered: &BTreeMap<PathKey, V>,
+    discovered: &(dyn Fn(&Utf8Path) -> bool + Sync),
     read_started_ns: u128,
 ) -> Option<Vec<OutsideInput>> {
     let fs = host.source_fs.as_ref();
@@ -90,7 +90,7 @@ pub(crate) async fn observed<V: Sync>(
             if in_packs(host, path) {
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
-                    None if !discovered.contains_path(path) => Some(without_file(fs, path).await),
+                    None if !discovered(path) => Some(without_file(fs, path).await),
                     // A file that appears in a pack is discovered, except when it is a
                     // link to an ignored one. So look at a missing place here as well.
                     Some(here) if here.kind == FoundKind::Missing => Some(here),

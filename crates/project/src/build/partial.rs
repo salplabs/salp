@@ -39,7 +39,7 @@ mod native {
 
     use camino::{Utf8Path, Utf8PathBuf};
     use salp_cache::CacheCatalog;
-    use salp_fs::{PathKey, ProjectFs};
+    use salp_fs::{PathKey, PathMapExt, ProjectFs};
     use salp_project_config::ProjectConfig;
     use serde::{Deserialize, Serialize};
 
@@ -467,7 +467,8 @@ mod native {
         let graph_name = graph_name(&host.options);
         let loaded = stamp::trusted_inputs(host, read_started_ns);
         let found = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
-            outside::observed(host, &plan.discovered, read_started_ns)
+            let discovered = |path: &Utf8Path| plan.discovered.contains_path(path);
+            outside::observed(host, &discovered, read_started_ns)
                 .await
                 .and_then(|found| outside::merged(plan.recorded.outside, found))
         } else {
