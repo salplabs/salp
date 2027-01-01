@@ -211,6 +211,25 @@ async fn a_replaced_file_that_kept_its_size_and_time_is_built() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn files_with_new_permissions_are_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project(OLD);
+    build(dir.path()).await;
+    for path in ["BP/entities/a.json", "BP/entities/b.json"] {
+        let private = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(dir.path().join(path), private).unwrap();
+    }
+    let (stats, read) = build(dir.path()).await;
+    assert_eq!((stats.files_written, read.len()), (0, 3));
+    let (stats, read) = build(dir.path()).await;
+    assert_eq!(
+        (stats.files_written, read),
+        (0, vec!["BP/manifest.json".to_owned()])
+    );
+}
+
 /// A project with files of the same size and time in a folder outside its packs.
 fn project_with_a_spare_folder() -> tempfile::TempDir {
     let dir = project(OLD);
@@ -255,7 +274,10 @@ async fn a_session_notices_swapped_folders() {
     swap_folders(dir.path());
     let changes = [salp_project::BuildChange::Directory("BP/entities".into())];
     let changed = session.apply_changes(&changes).await.unwrap();
-    assert_eq!(changed.changed, ["BP/entities/a.json", "BP/entities/b.json"]);
+    assert_eq!(
+        changed.changed,
+        ["BP/entities/a.json", "BP/entities/b.json"]
+    );
 }
 
 /// Folders listed by a fresh session's build.

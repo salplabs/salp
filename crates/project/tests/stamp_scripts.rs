@@ -671,6 +671,28 @@ async fn a_new_link_to_an_ignored_manifest_is_noticed() {
     assert!(!outputs(root).contains_key("BP/scripts/main.js"));
 }
 
+/// Times that changed without the contents are recorded again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_package_with_new_permissions_is_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path();
+    let record = || {
+        let path = root.join("salp/.local/cache/build/production_inputs.json");
+        std::fs::read_to_string(path).unwrap()
+    };
+    build(root).await;
+    let first = record();
+    let package = root.join("node_modules/pkg/index.js");
+    std::fs::set_permissions(package, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_reused(root, "new permissions").await;
+    let second = record();
+    assert_ne!(first, second);
+    assert_reused(root, "nothing").await;
+    assert_eq!(second, record());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_glob_sees_a_repaired_link_without_a_folder_edit() {

@@ -45,7 +45,7 @@ mod native {
 
     use super::super::outside;
     use super::super::session::BuildHost;
-    use super::super::stamp::{self, StampInputs, TrustedInput, TrustedSources, STAMP_VERSION};
+    use super::super::stamp::{self, TrustedInput, TrustedSources, STAMP_VERSION};
     use super::super::types::{BuildOptions, BuildPipeline, BuildStats};
     use super::ColdScope;
     use crate::cache::{CachedOutput, OutputTimes};
@@ -470,7 +470,6 @@ mod native {
         let scope = &plan.scope;
         let store = CacheCatalog::project().build();
         let fs = host.source_fs.as_ref();
-        let inputs = stamp::inputs_name(&host.options);
         let graph_name = graph_name(&host.options);
         let loaded = stamp::trusted_inputs(host, read_started_ns);
         let found = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
@@ -501,7 +500,9 @@ mod native {
         let Some(sources) = merged else {
             // Something read now can't be trusted by metadata yet: build fully next time.
             stamp::clear(fs, &host.options).await;
-            let _ = fs.remove_file(&store.path(&inputs)).await;
+            let _ = fs
+                .remove_file(&store.path(&stamp::inputs_name(&host.options)))
+                .await;
             let _ = fs.remove_file(&store.path(&graph_name)).await;
             return;
         };
@@ -539,14 +540,6 @@ mod native {
         } else {
             let _ = fs.remove_file(&store.path(&graph_name)).await;
         }
-        let _ = store
-            .save_versioned(
-                fs,
-                &inputs,
-                STAMP_VERSION,
-                "inputs",
-                &StampInputs { sources },
-            )
-            .await;
+        stamp::save_inputs(fs, &host.options, sources).await;
     }
 }

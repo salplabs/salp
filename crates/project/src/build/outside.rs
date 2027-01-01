@@ -11,7 +11,7 @@ use salp_fs::ProjectFs;
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
-use super::stamp::{proven, trusted_time, RACY_MARGIN_NS};
+use super::stamp::{proven, trusted_time, Renewed, RACY_MARGIN_NS, UNVERIFIED};
 
 const MISSING: Found<'static> = Found {
     kind: FoundKind::Missing,
@@ -195,7 +195,8 @@ async fn record(
                     metadata.modified_ns,
                     metadata.change_time(),
                     read_started_ns,
-                ),
+                )
+                .unwrap_or(UNVERIFIED),
                 length: bytes.len() as u64,
                 fingerprint: salp_cache::hash(&bytes),
             }
@@ -214,21 +215,26 @@ async fn record(
         .then_some(input)
 }
 
-/// Whether bundles would find the same at every one of `inputs`.
-pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bool {
+/// What had to be read of `inputs`, or `None` unless bundles would find the same
+/// at every one of them.
+pub(crate) async fn unchanged(
+    fs: &dyn ProjectFs,
+    inputs: &[OutsideInput],
+    read_started_ns: u128,
+) -> Option<Renewed> {
     let paths = inputs
         .iter()
         .map(|input| Utf8PathBuf::from(&input.path))
         .collect::<Vec<_>>();
-    let Ok(metadata) = fs.metadata_batch(&paths).await else {
-        return false;
-    };
+    let metadata = fs.metadata_batch(&paths).await.ok()?;
     if metadata.len() != inputs.len() {
-        return false;
+        return None;
     }
-    for ((path, input), metadata) in paths.iter().zip(inputs).zip(&metadata) {
+    let mut renewed = Vec::new();
+    for (index, (path, metadata)) in paths.iter().zip(&metadata).enumerate() {
+        let input = &inputs[index];
         if !same_place(fs, input, metadata.as_ref()).await {
-            return false;
+            return None;
         }
         let State::Read {
             changed_ns,
@@ -241,15 +247,26 @@ pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bo
         let proven = metadata
             .as_ref()
             .is_some_and(|found| proven(found, *length, *changed_ns));
-        let same = || async {
-            let bytes = fs.read(path).await;
-            bytes.is_ok_and(|bytes| salp_cache::hash(&bytes) == *fingerprint)
-        };
-        if !proven && !same().await {
-            return false;
+        if proven {
+            continue;
+        }
+        let (bytes, found) = fs.read_with_metadata(path).await.ok()?;
+        if salp_cache::hash(&bytes) != *fingerprint {
+            return None;
+        }
+        let time = trusted_time(found.modified_ns, found.change_time(), read_started_ns);
+        renewed.extend(time.map(|time| (index, time)));
+    }
+    Some(renewed)
+}
+
+/// Take over the times of inputs [`unchanged`] had to read.
+pub(crate) fn renew(inputs: &mut [OutsideInput], renewed: Renewed) {
+    for (index, time) in renewed {
+        if let State::Read { changed_ns, .. } = &mut inputs[index].state {
+            *changed_ns = time;
         }
     }
-    true
 }
 
 /// Whether `input` is still the same kind of entry and leads to the same place.
