@@ -166,11 +166,12 @@ pub(crate) async fn trusted_sources(
     if !host.graph_is_recorded(pipeline) {
         return None;
     }
+    let files = host.capture.file_states();
+    let discovered = |path: &Utf8Path| files.get(path).is_some();
     Some(TrustedSources {
         rules: host.exclusions.ignore().rules_key().to_owned(),
         files: trusted_inputs(host, read_started_ns)?,
-        outside: outside::observed(host, host.capture.file_states().as_map(), read_started_ns)
-            .await?,
+        outside: outside::observed(host, &discovered, read_started_ns).await?,
     })
 }
 

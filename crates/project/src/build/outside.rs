@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{Found, FoundKind};
-use salp_fs::{PathKey, PathMapExt, ProjectFs};
+use salp_fs::ProjectFs;
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
@@ -70,11 +70,11 @@ pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
     host.exclusions.ignore().is_pack_source_path(path)
 }
 
-/// What the script bundles of `host` found beyond the files `discovered` in the
-/// project, or `None` when it can't be checked again later.
-pub(crate) async fn observed<V: Sync>(
+/// What the script bundles of `host` found beyond the project's files that are
+/// `discovered`, or `None` when it can't be checked again later.
+pub(crate) async fn observed(
     host: &BuildHost,
-    discovered: &BTreeMap<PathKey, V>,
+    discovered: &(dyn Fn(&Utf8Path) -> bool + Sync),
     read_started_ns: u128,
 ) -> Option<Vec<OutsideInput>> {
     let fs = host.source_fs.as_ref();
@@ -97,7 +97,7 @@ pub(crate) async fn observed<V: Sync>(
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
                     // To them, a folder is the same as nothing.
-                    None if !discovered.contains_path(path) => {
+                    None if !discovered(path) => {
                         if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
                             continue;
                         }
