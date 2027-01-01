@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { flush, OBSERVE } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
+import { useToast } from '../../app/composables/useToast'
 import type { CreateProjectResult } from '../../app/utils/libraryTypes'
 import { testState } from '../testState'
 import type { LibraryDependencies } from '../runtime/serviceContracts'
@@ -29,6 +30,7 @@ type Snapshot = {
   catalogBusy: boolean
   catalogLabel: string | null
   loading: boolean
+  error: string | null
 }
 function snapshot(): Snapshot {
   return {
@@ -47,7 +49,8 @@ function snapshot(): Snapshot {
     createRequest: 0,
     catalogBusy: false,
     catalogLabel: null,
-    loading: false
+    loading: false,
+    error: null
   }
 }
 function project(id: string, time: number) {
@@ -102,7 +105,7 @@ function fixture(
         catalogLabel: () => state().catalogLabel,
         loading: () => state().loading,
         project: () => null,
-        error: () => null,
+        error: () => state().error,
         linkLibrary: commands.linkLibrary,
         toggleFavorite: commands.favorite,
         renameInCatalog: commands.rename,
@@ -345,20 +348,39 @@ it('ignores withdrawn creation requests and admits only the latest metadata resu
   expect(f.commands.consumeCreateRequest).toHaveBeenCalledExactlyOnceWith(3)
 })
 
-it('reports preparation failure and permits a new global creation request', async () => {
+it('leaves workspace errors to the toast', () => {
+  const f = fixture({ ...snapshot(), projects: [project('Saved', 1)], error: 'Folder deleted' })
+  expect(screen.queryByText('Folder deleted')).toBeNull()
+  expect(f.view.getByRole('button', { name: 'Open Saved' })).toBeTruthy()
+})
+
+it('shows a toast when the browser cannot open a dropped folder', async () => {
+  cleanup.push(() => useToast().clear())
+  fixture()
+  fireEvent.drop(screen.getByRole('main'), {
+    dataTransfer: {
+      items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: true }) }]
+    }
+  })
+  await waitFor(() =>
+    expect(useToast().snapshot()).toMatchObject([{ title: 'Could not open the folder' }])
+  )
+})
+
+it('permits a new global creation request after preparation failed', async () => {
   const initial = { ...snapshot(), createRequest: 1 }
   const prepare = vi
     .fn()
     .mockRejectedValueOnce(new Error('Catalog unavailable'))
     .mockResolvedValueOnce(testScaffoldCatalog)
   const f = fixture(initial, { prepareCreate: prepare })
-  await screen.findByText('Catalog unavailable')
+  await Promise.allSettled([prepare.mock.results[0]!.value])
+  flush()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(f.commands.consumeCreateRequest).not.toHaveBeenCalled()
   f.update({ ...initial, createRequest: 2 })
   await screen.findByRole('dialog', { name: 'New project' })
   expect(f.commands.consumeCreateRequest).toHaveBeenCalledExactlyOnceWith(2)
-  expect(screen.queryByText('Catalog unavailable')).toBeNull()
 })
 
 it.each([

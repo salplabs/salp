@@ -159,6 +159,22 @@ it('shares a demanded catalog load and retains successful creation metadata', as
   expect(ports.capabilities).not.toHaveBeenCalled()
 })
 
+it('reports the same creation error again after a retry', async () => {
+  let fail!: (cause: Error) => void
+  ports.catalog
+    .mockRejectedValueOnce(new Error('Catalog unavailable'))
+    .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+  const workspace = setup()
+  await expect(workspace.ensureScaffoldCatalog()).rejects.toThrow('Catalog unavailable')
+  expect(workspace.error()).toBe('Catalog unavailable')
+  const retry = workspace.ensureScaffoldCatalog()
+  await flushPromises()
+  expect(workspace.error()).toBeNull()
+  fail(new Error('Catalog unavailable'))
+  await expect(retry).rejects.toThrow('Catalog unavailable')
+  expect(workspace.error()).toBe('Catalog unavailable')
+})
+
 it('allows creation metadata to retry after failure while keeping project listings usable', async () => {
   ports.catalog
     .mockRejectedValueOnce(new Error('Catalog unavailable'))
