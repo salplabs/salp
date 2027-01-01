@@ -1,6 +1,6 @@
+import { PROVIDER_LABELS } from '@salplabs/agent-host/protocol'
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
 
-import { providerLabel } from '../models'
 import type { TurnChangeset } from '../changes/changeset'
 import { runThreadMenu, threadMenu } from './threadMenu'
 import { restLabel } from './threadStatus'
@@ -89,7 +89,7 @@ export function createAgentThreads(options: PanelDependencies & { agent: AgentCo
     return threadList(
       query
         ? threads().filter(thread =>
-            `${thread.title} ${providerLabel(thread.provider)}`.toLowerCase().includes(query)
+            `${thread.title} ${PROVIDER_LABELS[thread.provider]}`.toLowerCase().includes(query)
           )
         : threads(),
       thread => agent.states.sections()[thread.id] ?? 'done',

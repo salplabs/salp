@@ -12,6 +12,7 @@ import {
 } from '../../../../test/agentSession'
 import { flushPromises } from '../../../../test/owner'
 import { fetchAgentStatus, streamAgentTurn, submitAgentTool, warmAgent } from '../client'
+import { toOutcomeParts } from './outcomes'
 import { createMemoryThreadStore, type ThreadStore } from './threadStore'
 import { executeIdeTool, scopeAgentWorkspace } from '../tools/tools'
 
@@ -234,8 +235,7 @@ describe('a turn', () => {
     const thread = agent.threads.list.now.find(entry => entry.id === id)!
     expect(thread).toMatchObject({
       provider: 'codex',
-      providerSessionId: null,
-      sessionReady: false
+      session: null
     })
     await agent.turns.submit(id, 'Make them rarer')
     const request = vi.mocked(streamAgentTurn).mock.calls[1]![0]
@@ -327,4 +327,49 @@ it('retires a pending capability snapshot before starting a provider after a pro
   capture.resolve(emptyProjectCapabilities('unavailable'))
   await sending
   expect(streamAgentTurn).not.toHaveBeenCalled()
+})
+
+it('ignores a suggestion from before the latest completed turn', async () => {
+  const { agent, id } = setup()
+  const wait = Promise.withResolvers<void>()
+  vi.mocked(streamAgentTurn)
+    .mockImplementationOnce(async (_, emit) => {
+      await emit({ type: 'done' })
+      await wait.promise
+      await emit({ type: 'suggestion', text: 'Old suggestion' })
+    })
+    .mockImplementationOnce(async (_, emit) => {
+      await emit({ type: 'done' })
+      await emit({ type: 'suggestion', text: 'New suggestion' })
+    })
+  updatePreference('agentSuggestions', true)
+  await flushPromises()
+  try {
+    await agent.turns.submit(id, 'First')
+    await agent.turns.submit(id, 'Second')
+    wait.resolve()
+    await flushPromises()
+    agent.next.useSuggestion(id)
+    expect(agent.next.draftNow(id)).toBe('New suggestion')
+  } finally {
+    updatePreference('agentSuggestions', false)
+  }
+})
+
+it('shows unfamiliar provider tool names as ordinary actions', async () => {
+  const { agent, id } = setup()
+  vi.mocked(streamAgentTurn).mockImplementationOnce(async (_, emit) => {
+    await emit({
+      type: 'tool',
+      name: '__proto__',
+      id: 'step',
+      status: 'done',
+      summary: 'Completed'
+    })
+  })
+  await agent.turns.submit(id, 'Use the provider tool')
+  const rows = agent.threads.findNow(id)!.messages
+  expect(toOutcomeParts(rows, 1)).toMatchObject([
+    { type: 'action', name: '__proto__', icon: 'wrench' }
+  ])
 })

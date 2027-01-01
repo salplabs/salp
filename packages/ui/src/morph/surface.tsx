@@ -539,7 +539,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
   onSettled(() => {
     const resized = () =>
       untrack(() => {
-        if (disposed || !surface || phase() !== 'expanded') return
+        // A mutation can arrive after dismissal but before the closing phase starts.
+        if (disposed || !surface || phase() !== 'expanded' || !props.expanded) return
         const target = box(true)
         setPanelTop(headerElement?.offsetHeight ?? 0)
         // A live drag (any ResizeHandle inside the panel) follows the pointer 1:1. Springing to each target

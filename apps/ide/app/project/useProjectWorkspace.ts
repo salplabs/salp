@@ -50,6 +50,8 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   const isNative = runtimeKind === 'tauri'
   const catalog = useProjectCatalog({
     openProject,
+    reopen: ({ id, buildMode }) =>
+      isNative ? openNativeEntry(id, buildMode) : openCatalogProject(id, { mode: buildMode }),
     isNative,
     initialProjectId: options.initialProjectId
   })
@@ -101,8 +103,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     if (!active) throw new DOMException('Project workspace closed', 'AbortError')
   }
 
-  async function openNativeSession(path: string) {
-    const mode = modeNow()
+  async function openNativeSession(path: string, mode = modeNow()) {
     const session = await projectSession.open({ kind: 'native', path }, { mode })
     return { session, buildMode: mode }
   }
@@ -307,7 +308,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     })
   }
 
-  async function openNativeEntry(id: string): Promise<OpenedProject> {
+  async function openNativeEntry(id: string, mode = modeNow()): Promise<OpenedProject> {
     const entry = findProject(id)
     if (!entry) throw new Error('Project not found')
     const path = entry.locationKey
@@ -316,7 +317,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       catalog.markProjectMissing(id)
       throw new Error(missingFolderMessage(entry))
     }
-    return nativeProject(path, entry, await openNativeSession(path))
+    return nativeProject(path, entry, await openNativeSession(path, mode))
   }
 
   async function saveOpenTime(id: string) {

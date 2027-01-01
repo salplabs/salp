@@ -41,7 +41,8 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
 export function createSessionState(context: ShellModels): WorkbenchState {
   const { session, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
     context
-  const { shell, library, layout, sidebarLayout, editor, status, output } = session
+  const { shell, library, layout, editor, status, output } = session
+  const { sidebarLayout } = layout
   // Without a memo, because a renamed project is still the same object.
   const project = () => library.workspace.project()
   const projectInfo = createMemo(() => {
@@ -166,7 +167,7 @@ export function createSessionState(context: ShellModels): WorkbenchState {
   const { language } = editor
   const buildState = output.build.state
   const pendingChord = createMemo(() => {
-    const stroke = session.shortcuts.pending()
+    const stroke = session.pendingChord()
     return stroke ? displayKeybindParts(stroke, isMacPlatform()) : null
   })
   const state: WorkbenchState = {
@@ -241,7 +242,7 @@ export function createSessionState(context: ShellModels): WorkbenchState {
         return status.cursor
       },
       get problems() {
-        return session.projectDiagnostics.counts()
+        return session.problemCounts()
       },
       get languageStatus() {
         return language.status()
@@ -256,10 +257,10 @@ export function createSessionState(context: ShellModels): WorkbenchState {
         return language.indexing()
       },
       get branch() {
-        return session.git.gitStatus()?.branch ?? null
+        return session.gitStatus()?.branch ?? null
       },
       get gitChanges() {
-        return session.git.gitStatus()?.entries.length ?? 0
+        return session.gitStatus()?.entries.length ?? 0
       },
       get hints() {
         return status.hints()

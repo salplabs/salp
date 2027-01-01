@@ -1,7 +1,6 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { createActiveProject } from '~/project/activeProject'
-import type { OpenedFileStore } from '~/files/openedFiles'
-import { WorkspaceController } from '@salplabs/ide-core/workspace'
+import { WorkspaceController, WorkspaceMove, type PathMove } from '@salplabs/ide-core/workspace'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
@@ -20,7 +19,7 @@ import {
   type IdeSourceDocumentTab
 } from '~/workbench/tabs/ideTabs'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
-import { studioFileMoves, type PathMove } from './studioFiles'
+import { studioFileMoves } from './studioFiles'
 import type { TabHost } from './tabHost'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { isUnsavedNow, type UnsavedScope } from '~/workbench/recovery/unsavedWork'
@@ -33,19 +32,14 @@ export type EditorDocuments = Omit<
   'startProject' | 'disposeActivation'
 >
 
-type IdeWorkspaceOptions = {
-  openedFiles?: Pick<OpenedFileStore, 'clear'>
-  clearClipboards?(): void
-}
-
 /**
  * Opens and closes files and their tabs. The registry (`resources`) owns the files, `groupStore`
  * the tabs and their order, and `tabHost` the editors of the tabs.
  */
-export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOptions) {
+export function createEditorWorkspace(tabHost: TabHost, releaseFiles?: (opening: boolean) => void) {
   const { editors } = tabHost
   const groups = new EditorGroupStore(editors.tabs, tabHost)
-  tabHost.configureTabs(() => groups.listTabs(), groups)
+  tabHost.configureTabs(groups)
   const tabState = tabHost.state
   const { resources, unsavedWork } = tabHost
   let historyVersion = 0
@@ -67,24 +61,18 @@ export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOp
     readText: (path: string) => resources.services.readExternalText(path)
   }
   let createServices: ((controller: ProjectController) => EditorServices) | undefined
-  const activeProject = createActiveProject(
-    {
-      createController: project => new WorkspaceController(controllerPorts, project),
-      readResourceSource,
-      bind(controller) {
-        if (createServices) resources.bindServices(createServices(controller))
-        changedHistory()
-      },
-      clear: [
-        () => groups.clear(),
-        () => tabHost.clear(),
-        () => tabState.clear(),
-        () => resources.retireServices()
-      ],
-      clearClipboards: options?.clearClipboards
-    },
-    options?.openedFiles
-  )
+  const activeProject = createActiveProject({
+    createController: project => new WorkspaceController(controllerPorts, project),
+    readResourceSource,
+    closeEditors: () => tabHost.clear(),
+    releaseFiles
+  })
+  activeProject.onEnd(() => {
+    const { controller } = activeProject
+    if (controller.signal.aborted) return
+    if (createServices) resources.bindServices(createServices(controller))
+    changedHistory()
+  })
 
   resources.onFileClosed = path => activeProject.controller.sources.invalidate(path)
 
@@ -251,17 +239,24 @@ export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOp
     return tabHost.whenClosed(tabId)
   }
 
-  /**
-   * Closes the tabs and documents of a file or folder that was deleted. Unsaved changes that aren't
-   * in `discarded` keep theirs open, also when they are in another file that only such a tab has.
-   */
+  /** Keep edits to a deleted file visible until the user decides what to do with them. */
   function closeDeleted(path: string, discarded?: DiscardedEdits): void {
     resources.removed(path)
     const isUndecided = (scope: UnsavedScope) =>
       unsavedWork.filesNow(scope).some(file => !discarded?.includes(file))
     for (const tab of groups.listTabs()) {
       if (documentPathSuffix(tab.path, path) === null || !editors.tabs.followsFile(tab)) continue
-      if (isUndecided({ paths: [tab.path] }) || isUndecided({ tabs: [tab.id] })) continue
+      if (isUndecided({ paths: [tab.path] })) continue
+      // Give other documents their own tabs before releasing their only editor.
+      const lost = unsavedWork
+        .filesNow({ tabs: [tab.id] })
+        .filter(file => !discarded?.includes(file))
+      for (const file of lost) {
+        const other = file.sourcePaths?.[0]
+        if (other && documentPathSuffix(other, path) === null && getResource(other) === file)
+          open({ path: other, preview: false, activate: false })
+      }
+      if (lost.length && isUndecided({ tabs: [tab.id] })) continue
       closeTab(tab.id, discarded)
     }
     for (const document of resources.documentsWithin(path))
@@ -288,9 +283,9 @@ export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOp
     groups.unpinTab(tabId)
   }
 
-  const moveListeners = new Set<(from: string, to: string) => void>()
+  const moveListeners = new Set<(move: WorkspaceMove) => void>()
   /** Reports each renamed file or folder after the open files and tabs have moved. */
-  function subscribeMoves(listener: (from: string, to: string) => void): () => void {
+  function subscribeMoves(listener: (move: WorkspaceMove) => void): () => void {
     moveListeners.add(listener)
     return () => void moveListeners.delete(listener)
   }
@@ -301,10 +296,13 @@ export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOp
     companions: readonly PathMove[] = studioFileMoves(from, to, false),
     adoptReadonly = false
   ) {
-    const { sources } = activeProject.controller
-    tabHost.remapPaths(from, to, companions, groups, sources, adoptReadonly)
-    for (const listener of moveListeners)
-      for (const [source, target] of [[from, to] as const, ...companions]) listener(source, target)
+    const move = new WorkspaceMove(from, to, companions, adoptReadonly)
+    resources.moveFiles(move)
+    groups.remapPath(move)
+    tabHost.refreshSessionIdentities(adoptReadonly)
+    tabState.movePlaces(move)
+    activeProject.controller.sources.remap(move)
+    for (const listener of moveListeners) listener(move)
   }
 
   /**
@@ -322,6 +320,7 @@ export function createEditorWorkspace(tabHost: TabHost, options?: IdeWorkspaceOp
     get controller() {
       return activeProject.controller
     },
+    controllerForIntake: activeProject.controllerForIntake,
     historyRevision,
     activationRevision: activeProject.activationRevision,
     subscribeActivation: activeProject.onEnd,

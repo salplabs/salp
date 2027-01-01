@@ -77,7 +77,7 @@ describe('history', () => {
     expect(pane.handle.canUndo!()).toBe(false)
   })
 
-  it('takes back a moved card after a later step with another file is gone', async () => {
+  it('takes back a moved card after a later step that another file has lost', async () => {
     const { pane, entity, card } = await openFlowPane()
     const { box } = pane.flow.graph
     const node = card('demo:grown')
@@ -94,6 +94,8 @@ describe('history', () => {
     for (const resource of [entity, other]) resource.markClean()
     expect(await other.applyExternal('sow')).toBe('applied')
     expect(pane.handle.canUndo!()).toBe(true)
+    await pane.handle.undo!()
+    expect(entity.document.text.toString()).toBe(ENTITY)
     await pane.handle.undo!()
     expect(box[node * 4]).toBe(before)
     expect(pane.handle.canUndo!()).toBe(false)
@@ -122,6 +124,39 @@ describe('history', () => {
       expect(layout.snapshot().dirty).toBe(isMovedMeanwhile)
     }
   )
+
+  it('keeps a card under the pointer while Revert reads the entity', async () => {
+    const { pane, entity, layout, card } = await openFlowPane()
+    const { view } = pane
+    const node = card('demo:grown')
+    const { box } = pane.flow.graph
+    pane.selection.select([node])
+    pane.arranging.nudge(10, 0)
+    layout.markClean()
+    pane.arranging.nudge(10, 0)
+    vi.spyOn(view.element, 'setPointerCapture').mockImplementation(() => {})
+    vi.spyOn(view.element, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(view.element, 'clientHeight', 'get').mockReturnValue(600)
+    view.shouldFit = false
+    view.isSnapping = false
+    view.lookAt(box[node * 4]! - 100, box[node * 4 + 1]! - 100, 1)
+    view.measure()
+    const pointer = (type: string, clientX: number) => {
+      view.element.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, clientY: 110 }))
+      view.draw()
+    }
+    const before = box[node * 4]!
+    vi.spyOn(entity, 'revert').mockImplementationOnce(async () => {
+      pointer('pointerdown', 130)
+      pointer('pointermove', 170)
+      expect(box[node * 4]).toBe(before + 40)
+      return true
+    })
+    expect(await pane.handle.revert!()).toBe(false)
+    expect(box[node * 4]).toBe(before + 40)
+    pointer('pointerup', 170)
+    expect(layout.snapshot().dirty).toBe(true)
+  })
 
   it('can save the places for the first time after a revert', async () => {
     const { pane, entity, layout } = await openFlowPane()
@@ -1082,6 +1117,18 @@ describe('edits from somewhere else', () => {
 })
 
 describe('saving places', () => {
+  it('reports new card positions until a recovery checkpoint has collected them', async () => {
+    const { pane, places } = await openFlowPane()
+    expect(!!pane.handle.hasPendingEdits?.()).toBe(false)
+    expect(places()).toBe('')
+    pane.adding.addNamed('events', 'demo:one', { x: 3000, y: 2000 })
+    expect(pane.handle.hasPendingEdits?.()).toBe(true)
+    await pane.handle.flush!()
+    expect(pane.handle.hasPendingEdits?.()).toBe(false)
+    const cards = JSON.parse(places()).layouts['entities/cow.json'].cards
+    expect(cards['/minecraft:entity/events/demo:one']).toEqual([3000, 2000])
+  })
+
   it('keeps the cards of all files that are saved at the same time', async () => {
     const { pane, entity, layout, places } = await openFlowPane()
     const other = new FlowPane({ filePath: 'entities/pig.json', source: entity, layout })

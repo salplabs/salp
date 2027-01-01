@@ -28,32 +28,26 @@ The names are the keys of `apps/ide/bench/limits.json`. The run fails if an elem
 Write a small script in `apps/ide/bench` and run it with `node <script> <folder>`:
 
 ```js
-import { preview } from 'vite-plus'
+import { withPreviews } from './preview.mjs'
 import { openBrowser } from '../../../packages/pegea/bench/chromium.mjs'
 import { openWebKit } from '../../../packages/pegea/bench/webkit.mjs'
-import { webWasmPreview } from '../build/webWasm.ts'
 import { createProject } from './project.mjs'
 
-const server = await preview({
-  configFile: false,
-  plugins: [webWasmPreview()],
-  build: { outDir: process.argv[2] },
-  preview: { host: '127.0.0.1', port: 0 }
-})
-const url = server.resolvedUrls.local[0]
-for (const open of [openBrowser, openWebKit]) {
-  const page = await open()
-  try {
-    await page.load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
-    await page.evaluate(`(${createProject})('Bench', 60)`)
-    await page.load(url, 'document.body.innerText.includes("Bench")')
-    // Act here with page.mouse, press, insertText and wheel, then read the page.
-    console.log(open.name, await page.evaluate('document.activeElement?.outerHTML.slice(0, 200)'))
-  } finally {
-    await page.close()
+await withPreviews({ dist: process.argv[2] }, async ([server]) => {
+  const url = server.resolvedUrls.local[0]
+  for (const open of [openBrowser, openWebKit]) {
+    const page = await open()
+    try {
+      await page.load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
+      await page.evaluate(`(${createProject})('Bench', 60)`)
+      await page.load(url, 'document.body.innerText.includes("Bench")')
+      // Act here with page.mouse, press, insertText and wheel, then read the page.
+      console.log(open.name, await page.evaluate('document.activeElement?.outerHTML.slice(0, 200)'))
+    } finally {
+      await page.close()
+    }
   }
-}
-await server.close()
+})
 ```
 
 - `evaluate` takes one expression. Wrap several statements in a function.

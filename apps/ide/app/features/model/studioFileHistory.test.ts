@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { CreatedFileIo } from '~/workbench/editor/linkedFiles'
 import { linkedFilesFixture } from '~/workbench/editor/linkedFilesTestFixtures'
@@ -230,7 +231,7 @@ describe('studio file history', () => {
     disk.delete('gone.json')
     disk.set('moved.json', disk.get('geo.json')!)
     disk.delete('geo.json')
-    resources.moveFiles('geo.json', 'moved.json')
+    resources.moveFiles(new WorkspaceMove('geo.json', 'moved.json'))
     expect(await history.undo()).toBe('done')
     expect(await history.undo()).toBe('done')
     expect([...disk.keys()]).toEqual(['entity.json'])

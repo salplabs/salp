@@ -1,6 +1,5 @@
-import { createEffect, createMemo, createSignal, untrack, type StoreSetter } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import type { ParticleEditorActionState } from '../particleActions'
-import { copyParticlePreviewSettings, type ParticlePreviewSettings } from '../types'
 import type { createParticlePreviewPanel } from './createParticlePreviewPanel'
 import type { ParticleTraces } from './particleTraces'
 
@@ -8,8 +7,6 @@ type ParticlePreviewHandle = ReturnType<typeof createParticlePreviewPanel>['expo
 type PlaybackState = ReturnType<ParticlePreviewHandle['getParticlePlaybackState']>
 
 type Options = {
-  previewSettings: ParticlePreviewSettings
-  setPreviewSettings: StoreSetter<ParticlePreviewSettings>
   initial: { playing: boolean; time: number }
   /** One particle's life, which the second clock runs over. */
   life: ParticleTraces['life']
@@ -18,8 +15,7 @@ type Options = {
   /** The linked effect being looked at: its own clock starts when it does. */
   part(): { start: number; length: number } | null
   /** Publish transport state to the action bar. */
-  emitState(patch?: Partial<ParticleEditorActionState>): void
-  saveSession(): void
+  emitState(): void
 }
 
 /** One simulated frame: scrubbing finer than this shows the same picture. */
@@ -28,7 +24,7 @@ const FRAME = 1 / 60
 /**
  * Playback and its two clocks: effect time, and the age of one particle. The
  * preview panel owns the runtime; this follows its state for the transport,
- * timeline and action bar, and keeps preview-only settings out of the file.
+ * timeline and action bar.
  */
 export function createParticleTransport(options: Options) {
   const [preview, setPreview] = createSignal<ParticlePreviewHandle | null>(null)
@@ -57,16 +53,6 @@ export function createParticleTransport(options: Options) {
   const [indexedTexture, setIndexedTexture] = createSignal<string | null>(null)
   const texturePath = createMemo(() => (ready() ? state()!.texturePath : null) ?? indexedTexture())
   let scrubWasPlaying = false
-
-  createEffect(
-    () => copyParticlePreviewSettings(options.previewSettings),
-    previewSettings =>
-      untrack(() => {
-        options.saveSession()
-        options.emitState({ previewSettings })
-      }),
-    { defer: true }
-  )
 
   createEffect(
     () => [ready(), playing()],
@@ -154,15 +140,6 @@ export function createParticleTransport(options: Options) {
     scrubWasPlaying = false
   }
 
-  function updateSetting<K extends keyof ParticlePreviewSettings>(
-    key: K,
-    value: ParticlePreviewSettings[K]
-  ) {
-    options.setPreviewSettings(draft => {
-      draft[key] = value
-    })
-  }
-
   return {
     preview,
     setPreview,
@@ -187,8 +164,7 @@ export function createParticleTransport(options: Options) {
     seek,
     seekAge,
     startScrub,
-    finishScrub,
-    updateSetting
+    finishScrub
   }
 }
 

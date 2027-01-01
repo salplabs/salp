@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import { showSession } from '~/workbench/editor/pane.fixture'
 import type { TexturePaneModel } from './contracts'
-import { texturePane } from './texturePane'
+import { texturePane } from './parts'
 
 it('retains native Texture panel layout when reopening the file with a fresh view', async () => {
   const cache = editorPanelLayoutCache()

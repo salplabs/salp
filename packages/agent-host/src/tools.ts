@@ -1,3 +1,4 @@
+import { AGENT_EFFORTS, AGENT_PROVIDERS } from './protocol'
 import { TEXTURE_INPUT_SCHEMAS } from './textureContracts'
 import { STRUCTURE_INPUT_SCHEMAS } from './structureContracts'
 import { INSPECTION_TOOLS } from './inspectionTools'
@@ -58,11 +59,11 @@ const START_AGENT_PROPERTIES = {
   prompt: { type: 'string', maxLength: 50000, description: 'The complete task.' },
   provider: {
     type: 'string',
-    enum: ['claude', 'codex'],
+    enum: AGENT_PROVIDERS,
     description: 'Omit to use the same provider as this thread.'
   },
   model: { type: 'string', maxLength: 128, description: 'Omit to use the same model.' },
-  effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }
+  effort: { type: 'string', enum: AGENT_EFFORTS }
 }
 
 const READ_AGENTS_PROPERTIES = {
@@ -1036,11 +1037,18 @@ const catalog = [
       }
     })
   }
-] as const satisfies readonly IdeToolSpec[]
+] as const satisfies readonly (IdeToolSpec &
+  ({ mutating: false } | { mutating: true; thread?: never; desk?: never }))[]
 
-export type IdeToolName = (typeof catalog)[number]['name']
+export type RegisteredTool = (typeof catalog)[number]
+export type IdeToolName = RegisteredTool['name']
+
+export function findTool(name: string): RegisteredTool | undefined {
+  return catalog.find(tool => tool.name === name)
+}
+
 export const IDE_TOOLS: readonly (IdeToolSpec & { name: IdeToolName })[] = catalog
-export type ThreadToolName = Extract<(typeof catalog)[number], { thread: true }>['name']
+export type ThreadToolName = Extract<RegisteredTool, { thread: true }>['name']
 
 /** The thread tools as the Desk has them: over every thread, with jobs, takes and later starts. */
 const DESK_VERSIONS: Record<ThreadToolName, Pick<IdeToolSpec, 'description' | 'inputSchema'>> = {
@@ -1109,18 +1117,6 @@ export const DESK_TOOLS: readonly IdeToolSpec[] = catalog.flatMap<IdeToolSpec>(t
   if ('thread' in tool) return [{ ...tool, ...DESK_VERSIONS[tool.name] }]
   return 'desk' in tool ? [tool] : []
 })
-
-const AGENT_TOOLS: ReadonlySet<string> = new Set(
-  IDE_TOOLS.filter(tool => tool.thread).map(tool => tool.name)
-)
-
-export function isThreadTool(name: string): name is ThreadToolName {
-  return AGENT_TOOLS.has(name)
-}
-
-export const MUTATING_TOOLS: ReadonlySet<string> = new Set(
-  IDE_TOOLS.filter(tool => tool.mutating).map(tool => tool.name)
-)
 
 export function toolEffects(tool: IdeToolSpec): readonly ToolEffect[] {
   if (tool.effects) return tool.effects

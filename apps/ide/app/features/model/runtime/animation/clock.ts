@@ -3,24 +3,14 @@ import { inferredAnimationLength } from '@salplabs/editor-model'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
 import type { ActiveClip } from './activeClip'
 
-/** Where the playhead is, how long the clip is, and which clips play. */
+/** Time, duration and playback speed of the selected clip. */
 export function createAnimationClock(
-  {
-    storedModelView,
-    sidePanel
-  }: Pick<ModelAnimationBindingOptions, 'storedModelView' | 'sidePanel'>,
+  { initialTime, sidePanel }: Pick<ModelAnimationBindingOptions, 'initialTime' | 'sidePanel'>,
   { active }: { active: ActiveClip }
 ) {
-  const storedTime = storedModelView.animateTime
-  /** Selected clip playhead (seconds). */
-  const [animateTime, setAnimateTime] = createSignal(
-    typeof storedTime === 'number' ? storedTime : 0
-  )
+  const [animateTime, setAnimateTime] = createSignal(initialTime)
   const [animateLength, setAnimateLength] = createSignal(0)
   const [playbackSpeed, setPlaybackSpeed] = createSignal(1)
-  /** Clips contributing to the additive stack (Blockbench-style), paused ones included. */
-  const [playingAnimationIds, setPlayingAnimationIds] = createSignal<string[]>([])
-  const [pausedAnimationIds, setPausedAnimationIds] = createSignal<string[]>([])
 
   const duration = createMemo(() => {
     const length = animateLength()
@@ -39,11 +29,7 @@ export function createAnimationClock(
     setAnimateLength,
     duration,
     playbackSpeed,
-    setPlaybackSpeed,
-    playingAnimationIds,
-    setPlayingAnimationIds,
-    pausedAnimationIds,
-    setPausedAnimationIds
+    setPlaybackSpeed
   }
 }
 export type AnimationClock = ReturnType<typeof createAnimationClock>

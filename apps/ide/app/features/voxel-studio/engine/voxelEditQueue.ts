@@ -13,7 +13,6 @@ export function createVoxelEditQueue(options: {
     | 'kind'
     | 'blockAt'
     | 'apply'
-    | 'historyEpoch'
     | 'historyGeneration'
     | 'canUndo'
     | 'canRedo'
@@ -41,12 +40,16 @@ export function createVoxelEditQueue(options: {
     })
   }
 
-  if (source.historyGeneration) {
-    createEffect(source.historyGeneration, () => {
-      updatePersisted(draft => {
-        draft.history = { entries: [], index: 0 }
-      })
-    })
+  const generation = source.historyGeneration
+  if (generation) {
+    createEffect(
+      () => generation.value,
+      () => {
+        updatePersisted(draft => {
+          draft.history = { entries: [], index: 0 }
+        })
+      }
+    )
   }
 
   function enqueueMutation<T>(run: () => Promise<T>): Promise<T> {
@@ -85,10 +88,10 @@ export function createVoxelEditQueue(options: {
       })
       if (!changed.length) return 0
       setBusy(true)
-      const historyGeneration = source.historyEpoch?.() ?? 0
+      const historyGeneration = generation?.now
       try {
         const count = await (operation ? source.apply(changed, operation) : source.apply(changed))
-        if (count > 0 && historyGeneration === (source.historyEpoch?.() ?? 0)) {
+        if (count > 0 && historyGeneration === generation?.now) {
           recordHistory(label, count)
           const placed = changed.find(edit => edit.block)?.block ?? null
           rememberRecent(placed)
@@ -97,10 +100,7 @@ export function createVoxelEditQueue(options: {
         return count
       } catch (cause) {
         notify(errorMessage(cause), 'error')
-        if (
-          cause instanceof PartialVoxelEditError &&
-          historyGeneration === (source.historyEpoch?.() ?? 0)
-        ) {
+        if (cause instanceof PartialVoxelEditError && historyGeneration === generation?.now) {
           recordHistory(label, cause.changed)
           return cause.changed
         }
@@ -113,10 +113,9 @@ export function createVoxelEditQueue(options: {
     return enqueueMutation(run)
   }
 
-  function replayFailed(cause: unknown, direction: 'undo' | 'redo', epoch: number) {
+  function replayFailed(cause: unknown, direction: 'undo' | 'redo', epoch: number | undefined) {
     notify(errorMessage(cause), 'error')
-    if (!(cause instanceof PartialVoxelEditError) || epoch !== (source.historyEpoch?.() ?? 0))
-      return
+    if (!(cause instanceof PartialVoxelEditError) || epoch !== generation?.now) return
     updatePersisted(draft => {
       const history = draft.history
       const index = direction === 'undo' ? history.index - 1 : history.index
@@ -132,7 +131,7 @@ export function createVoxelEditQueue(options: {
     return enqueueMutation(async () => {
       const undo = direction === 'undo'
       if (!(undo ? source.canUndo() : source.canRedo())) return
-      const epoch = source.historyEpoch?.() ?? 0
+      const epoch = generation?.now
       setBusy(true)
       try {
         if (!(await source[direction]())) return

@@ -1,14 +1,13 @@
 import { createEffect, createMemo, untrack } from '@solidjs/signals'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type { useIdePrefs } from '~/settings/useIdePrefs'
-import type { ProjectConfig } from '~/project/useProjectConfig'
-import { useSessionProfile } from '~/builds/useSessionProfile'
-import { DEFAULT_PROFILE, findProfile, withServerTarget } from '~/builds/buildProfiles'
+import { useSessionProfile } from './useSessionProfile'
+import { DEFAULT_PROFILE, findProfile, withServerTarget } from './buildProfiles'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
 import { isBdsActive, useBdsServer } from '~/minecraft/useBdsServer'
-import type { Build } from './build'
-import type { ProjectServices } from './project'
+import type { Build } from './projectBuild'
+import type { ProjectServices } from '~/session/project'
 
 /** The Dedicated Server of the open project, and what builds send there while it runs. */
 export function createServer(options: {
@@ -16,10 +15,7 @@ export function createServer(options: {
   toast: NotificationSink
   enabled(): boolean
 }) {
-  const { workspace } = options.project
-  const native = createMemo(
-    () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
-  )
+  const { workspace, native } = options.project
   const bdsServer = useBdsServer({
     project: workspace.project,
     profile: workspace.buildProfile,
@@ -47,7 +43,6 @@ export function createServer(options: {
 /** The build profile of the open project. */
 export function createBuildProfile(options: {
   project: ProjectServices
-  config: ProjectConfig
   server: ReturnType<typeof createServer>
   build: Build['build']
   idePrefs: ReturnType<typeof useIdePrefs>
@@ -55,8 +50,10 @@ export function createBuildProfile(options: {
   toast: NotificationSink
 }) {
   const {
-    project: { workspace },
-    config: { buildProfiles, profilesState },
+    project: {
+      workspace,
+      config: { buildProfiles, profilesState }
+    },
     server: { serverInUse },
     build,
     persistentStorage,

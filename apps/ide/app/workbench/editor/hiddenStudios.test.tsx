@@ -357,3 +357,15 @@ it('remembers the row of a hidden JSON form while the file changes above it', as
   expect(active()).toMatchObject({ active: '/name' })
   other.dispose()
 })
+
+it('keeps dialogue toolbar actions stable when only the hidden text changed', async () => {
+  const { group, tab } = await openStudio(studios.dialogue!)
+  group.show(null)
+  await group.settle()
+  group.states.length = 0
+  await studios.dialogue!.change(group)
+  group.show(tab)
+  await group.settle()
+  expect(studios.dialogue!.content(group)).toContain(studios.dialogue!.after)
+  expect(group.states).toEqual([])
+})

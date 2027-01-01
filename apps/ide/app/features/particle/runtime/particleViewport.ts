@@ -14,6 +14,7 @@ export async function openParticleViewport(canvas: HTMLCanvasElement, lost: () =
       scene.updateMatrixWorld()
       viewport.render(scene, camera, runtime)
     },
+    park: () => viewport.rest(),
     dispose() {
       viewport.dispose()
     }

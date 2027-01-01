@@ -1,4 +1,5 @@
-import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { revisionNow } from '@salplabs/ide-core/workspace'
+import type { ConfirmProjectChange } from '~/project/activeProject'
 import { createMemo, onCleanup, onSettled } from '@solidjs/signals'
 import type { IdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
@@ -149,17 +150,27 @@ export function createClosing(options: ClosingOptions) {
   const isDirtyNow = () => hasUnfinishedEditsNow() || unsavedWork.filesNow('everything').length > 0
 
   /** Passes the edits of all panes on to their files. */
-  async function flushEdits(): Promise<void> {
+  async function flushPanes(): Promise<void> {
     const tabs = documents.groupStore.listTabs()
     await Promise.all(tabs.map(tab => editor.flushTab(tab.id)))
+  }
+
+  async function flushEdits() {
+    await flushPanes()
     await documents.controller.flush()
   }
 
   /** The same, if there are any. Returns false if one fails, and tells the user. */
-  async function finishEdits(flushFiles = false): Promise<boolean> {
+  async function finishEdits(
+    when: 'pending' | 'beforePicker' | 'final' = 'pending'
+  ): Promise<boolean> {
     try {
-      if (hasUnfinishedEditsNow()) await flushEdits()
-      else if (flushFiles) await documents.controller.flush()
+      const pending = hasUnfinishedEditsNow()
+      if (pending) await flushPanes()
+      // A clean tab can finish loading while its pane settles. The final
+      // check always waits for writes, even when no editor has pending work.
+      if (when === 'final' || (pending && (when !== 'beforePicker' || isDirtyNow())))
+        await documents.controller.flush()
       return true
     } catch (error) {
       fail('Could not finish pending edits', error)
@@ -210,7 +221,26 @@ export function createClosing(options: ClosingOptions) {
           mustAsk = !(await request.save(() => undecided().files))
           if (!batch && (mustAsk || undecided().files.length)) return null
         } else {
-          const edits = new DiscardedEdits(unsavedWork.filesNow(scope), draftsNow(scope))
+          const inputs = draftsNow(scope)
+          let edits = new DiscardedEdits(unsavedWork.filesNow(scope), inputs)
+          if (request.isTyping && inputs.size) {
+            // Restart asks before flushing. Include the revision handed over by each
+            // pending pane, but leave other files and subsequent edits undecided.
+            const revisions = new Map(
+              documents.resources.list().map(file => [file, revisionNow(file)])
+            )
+            if (!(await finishEdits()) || decision.released) return null
+            const remaining = draftsNow(scope)
+            const approved = unsavedWork.filesNow(scope).filter(file => edits.includes(file))
+            for (const editedBy of inputs.keys()) {
+              if (remaining.has(editedBy)) continue
+              for (const file of unsavedWork.filesNow({ editedBy })) {
+                const before = revisions.get(file)
+                if (before !== undefined && revisionNow(file) === before + 1) approved.push(file)
+              }
+            }
+            edits = new DiscardedEdits(approved, inputs)
+          }
           decision.discarded = edits
           mustAsk = !(await request.discard(edits))
           if (!batch && mustAsk) return null
@@ -449,7 +479,7 @@ export function createClosing(options: ClosingOptions) {
     }
 
     async function before(typing: boolean, title: string, description: string, allowSave: boolean) {
-      if (typing && !(await finishEdits())) return false
+      if (typing && !(await finishEdits('beforePicker'))) return false
       if (ended()) return false
       if (readyNow()) return true
       if (!(await ask({ title, description, allowSave }))) return false
@@ -457,10 +487,7 @@ export function createClosing(options: ClosingOptions) {
       return true
     }
 
-    async function confirm(
-      target: OpenedProject | 'missing' | 'catalog',
-      commit: () => Promise<boolean>
-    ) {
+    const confirm: ConfirmProjectChange = async (target, commit) => {
       const question =
         target === 'missing'
           ? {
@@ -483,7 +510,7 @@ export function createClosing(options: ClosingOptions) {
         // Nothing can be written to a folder that is gone.
         if (target !== 'missing') {
           await storeBeforeLeaving()
-          if (ended() || !(await finishEdits(true)) || ended()) return false
+          if (ended() || !(await finishEdits('final')) || ended()) return false
         }
       } while (!readyNow())
       // Retirement starts before another edit can arrive.
@@ -507,14 +534,44 @@ export function createClosing(options: ClosingOptions) {
       confirm,
       readyNow,
       release,
-      reportCleanup(error: unknown) {
-        while (error instanceof AggregateError && error.errors.length === 1) error = error.errors[0]
-        fail('Could not finish closing the previous workspace', error)
-      }
+      signal
     }
   }
 
-  workspace.setClosing(createDecision)
+  workspace.setClosing({
+    async guard(intent, signal, select) {
+      let decision = createDecision()
+      // Supersession releases discarded work even if a picker or load never returns.
+      let cancelled: Promise<void> | undefined
+      const cancel = () => {
+        cancelled = decision.release()
+      }
+      signal.addEventListener('abort', cancel)
+      try {
+        if (intent === 'open') {
+          const allowed = decision.before()
+          if (allowed !== true && !(await allowed)) return false
+        }
+        if (signal.aborted) return false
+        return await select(async (target, commit) => {
+          // A different activation needs its own decision for loose files.
+          if (decision.signal !== documents.controller.signal) {
+            await decision.release()
+            if (signal.aborted) return false
+            decision = createDecision()
+          }
+          return decision.confirm(target, commit)
+        })
+      } finally {
+        signal.removeEventListener('abort', cancel)
+        await (cancelled ?? decision.release())
+      }
+    },
+    reportCleanup(error) {
+      while (error instanceof AggregateError && error.errors.length === 1) error = error.errors[0]
+      fail('Could not finish closing the previous workspace', error)
+    }
+  })
 
   async function withDirtyGuard(
     action: GuardedAction,

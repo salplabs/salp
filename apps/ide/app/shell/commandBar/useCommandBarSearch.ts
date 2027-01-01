@@ -1,6 +1,5 @@
 import { type Accessor, createEffect, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { requestDocumentSymbols, requestWorkspaceSymbols } from '@salplabs/ide-runtime/browser'
 import type { CommandBarSymbol } from './commandBarItems'
 import type { ProjectQueries } from '~/files/projectQueries'
 import { whenSettled } from '~/shared/settled'
@@ -10,7 +9,7 @@ import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 /** The files and symbols that the command bar offers while it is open. */
 export function useCommandBarSearch(options: {
   lifetime: ProjectLifetime
-  queries: Pick<ProjectQueries, 'connection' | 'connected'>
+  queries: Pick<ProjectQueries, 'connection' | 'symbols'>
   editor: Accessor<Pick<EditorCommands, 'revealPath'> | null>
   commandBarOpen: Accessor<boolean>
   activeFilePath: Accessor<string | null>
@@ -37,7 +36,12 @@ export function useCommandBarSearch(options: {
   let fileRequest = 0
   /** The listing that `commandFiles` shows in order. It stays the same while no file comes or goes. */
   let listedFiles: readonly string[] | null = null
-  let symbolRequest = 0
+  let documentSearch: ReturnType<typeof queries.symbols> = null
+  function cancelDocumentSymbols() {
+    documentSearch?.cancel()
+    documentSearch = null
+  }
+
   async function collectCommandFiles() {
     const operation = lifetime.capture()
     const request = ++fileRequest
@@ -70,26 +74,24 @@ export function useCommandBarSearch(options: {
   }
 
   async function collectCommandSymbols() {
-    const request = ++symbolRequest
-    const operation = queries.connected()
+    cancelDocumentSymbols()
     const path = activeFilePath()
-    const isCurrent = () =>
-      request === symbolRequest && operation?.isCurrent() && activeFilePath() === path
+    const operation = path && queries.symbols()
     setCommandSymbols(() => [])
     if (!operation || !path) {
       setCommandSymbolsLoading(false)
       return
     }
+    documentSearch = operation
+    const isCurrent = () => operation.isCurrent() && activeFilePath() === path
     setCommandSymbolsLoading(() => true)
     try {
-      const { connection } = operation
-      const symbols = await operation.run(() =>
-        requestDocumentSymbols(connection, connection.toFileUri(path), path)
-      )
+      const symbols = await operation.document(path)
       if (isCurrent()) setCommandSymbols(() => symbols)
     } catch {
       if (isCurrent()) setCommandSymbols(() => [])
     } finally {
+      if (documentSearch === operation) documentSearch = null
       if (isCurrent()) setCommandSymbolsLoading(() => false)
     }
   }
@@ -97,7 +99,7 @@ export function useCommandBarSearch(options: {
   const [workspaceSymbols, setWorkspaceSymbols] = createSignal<CommandBarSymbol[]>([])
   const [workspaceSymbolsLoading, setWorkspaceSymbolsLoading] = createSignal(false)
   let workspaceQuery: string | null = null
-  let workspaceSearch: ReturnType<typeof queries.connected> = null
+  let workspaceSearch: ReturnType<typeof queries.symbols> = null
   let workspaceSymbolsTimer: ReturnType<typeof setTimeout> | null = null
 
   function cancelWorkspaceSymbols() {
@@ -114,21 +116,16 @@ export function useCommandBarSearch(options: {
   function searchWorkspaceSymbols(query: string) {
     cancelWorkspaceSymbols()
     workspaceQuery = query
-    const operation = queries.connected()
+    const operation = queries.symbols()
     if (!operation) return cancelWorkspaceSymbols
     workspaceSearch = operation
     setWorkspaceSymbolsLoading(() => true)
     workspaceSymbolsTimer = setTimeout(async () => {
       workspaceSymbolsTimer = null
-      const { connection, isCurrent, signal } = operation
+      const { isCurrent } = operation
       if (!isCurrent()) return
       try {
-        const symbols = await requestWorkspaceSymbols(
-          connection,
-          query,
-          uri => connection.toProjectPath(uri),
-          signal
-        )
+        const symbols = await operation.workspace(query)
         if (isCurrent()) setWorkspaceSymbols(() => symbols)
       } catch {
         if (isCurrent()) setWorkspaceSymbols(() => [])
@@ -150,7 +147,7 @@ export function useCommandBarSearch(options: {
             searchWorkspaceSymbols(workspaceQuery)
           }
         } else {
-          symbolRequest++
+          cancelDocumentSymbols()
           setCommandSymbols([])
           setCommandSymbolsLoading(false)
           cancelWorkspaceSymbols()
@@ -173,7 +170,7 @@ export function useCommandBarSearch(options: {
   onCleanup(
     lifetime.onEnd(() => {
       fileRequest++
-      symbolRequest++
+      cancelDocumentSymbols()
       listedFiles = null
       setCommandFiles(() => [])
       setCommandFilesError(() => null)
@@ -184,6 +181,7 @@ export function useCommandBarSearch(options: {
     })
   )
   onCleanup(cancelWorkspaceSymbols)
+  onCleanup(cancelDocumentSymbols)
 
   return {
     commandFiles,

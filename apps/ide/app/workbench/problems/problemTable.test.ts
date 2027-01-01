@@ -1,7 +1,13 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { describe, expect, it } from 'vite-plus/test'
-import { groupProblems, listProblems, type ProblemDiagnostic, type ProblemList } from './problems'
-import { problemsOf, ProblemTable, type ProblemSource } from './problemTable'
+import {
+  groupProblems,
+  listProblems,
+  type ProblemDiagnostic,
+  type ProblemList,
+  type ProblemProvider
+} from './problems'
+import { problemsOf, ProblemTable } from './problemTable'
 
 const at = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 1 } })
 const problem = (severity: 1 | 2 | 3 | 4, line = 0, more = {}): ProblemDiagnostic & Diagnostic => ({
@@ -101,13 +107,13 @@ describe('ProblemTable', () => {
     // `BP/a` is a file for one source and a folder for others.
     const paths = ['', 'a.json', 'BP/a', 'BP/a/b.json', 'BP/a/c.json', 'BP/d.json', '/x', 'BP/é/f']
     const sources = ['language', 'lint', 'build', 'minecraft'] as const
-    const lists: Record<ProblemSource, Map<string, ProblemDiagnostic[]>> = {
+    const lists: Record<ProblemProvider, Map<string, ProblemDiagnostic[]>> = {
       language: new Map(),
       lint: new Map(),
       build: new Map(),
       minecraft: new Map()
     }
-    const some = (source: ProblemSource) =>
+    const some = (source: ProblemProvider) =>
       Array.from({ length: random(4) }, () =>
         problem((random(4) + 1) as 1, random(2), {
           ...(random(3) ? {} : IGNORE),

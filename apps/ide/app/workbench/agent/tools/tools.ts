@@ -22,8 +22,8 @@ import { editVisualSource } from './modelCommands'
 import { FileChangedError } from '@salplabs/ide-core/workspace'
 import { errorMessage } from '@salplabs/agent-host/protocol'
 import {
-  IDE_TOOLS,
-  isThreadTool,
+  findTool,
+  type RegisteredTool,
   type IdeToolName,
   type ThreadToolName
 } from '@salplabs/agent-host/tools'
@@ -56,7 +56,7 @@ import { verifyAgentChanges, verifyChangesTool } from '../changes/verification'
 
 import type { AgentDiagnostic, AgentWorkspace } from '../changes/workspace'
 
-export { isThreadTool, MUTATING_TOOLS } from '@salplabs/agent-host/tools'
+export { findTool } from '@salplabs/agent-host/tools'
 export {
   scopeAgentWorkspace,
   type AgentDiagnostic,
@@ -78,14 +78,18 @@ function formatDiagnostics(selected: readonly AgentDiagnostic[]): string {
   return lines.join('\n')
 }
 
+export function unknownTool(name: string) {
+  return done(`Unknown tool ${name}.`, false, { version: 1, error: { code: 'UNKNOWN_TOOL' } })
+}
+
 export async function executeIdeTool(
   workspace: AgentWorkspace,
-  name: string,
+  tool: string | RegisteredTool,
   input: Record<string, unknown>
 ): Promise<ToolResult> {
-  const spec = IDE_TOOLS.find(tool => tool.name === name)
-  if (!spec)
-    return done(`Unknown tool ${name}.`, false, { version: 1, error: { code: 'UNKNOWN_TOOL' } })
+  const spec = typeof tool === 'string' ? findTool(tool) : tool
+  if (!spec) return unknownTool(String(tool))
+  const { name } = spec
   const invalid = validateTextureToolInput(name, input) ?? validateStructureToolInput(name, input)
   if (invalid) return done(`${invalid} Nothing was read or written.`, false)
   let result: ToolResult
@@ -94,7 +98,7 @@ export async function executeIdeTool(
     const availability = toolAvailability(spec, capabilities, input)
     if (capabilities && availability.state !== 'ready')
       result = unavailableToolResult(name, availability)
-    else if (isThreadTool(spec.name) || spec.name === 'AskUser')
+    else if ('thread' in spec || spec.name === 'AskUser')
       result = done(`Unknown tool ${name}.`, false)
     else result = await dispatch(workspace, spec.name, input, capabilities)
   } catch (error) {

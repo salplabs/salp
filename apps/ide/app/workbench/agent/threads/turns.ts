@@ -11,7 +11,7 @@ import { projectMap, turnContext } from './context'
 import { RESUME_MARGIN_MS } from './deadlines'
 import { STOPPED_NOTE } from '../desk'
 import type { DraftTest } from '../tools/draftTest'
-import { defaultModel } from '../models'
+import { defaultModel, PROGRAMS } from '../models'
 import { NEW_THREAD_KEY, type NextMessage } from './nextMessage'
 import { isCommandTool } from './outcomes'
 import { projectGuides } from '../tools/projectGuides'
@@ -24,7 +24,6 @@ import type { Runs } from './runs'
 import { createAgentThread, titleFromPrompt } from './threads'
 import type { AgentMessageContext, AgentThread } from './threads'
 import { createToolRunner, loadTools } from '../tools/toolRunner'
-import { isStreamed } from './transcript'
 import { scopeAgentWorkspace, type AgentProject, type AgentWorkspace } from '../changes/workspace'
 
 /** Verification errors trigger at most this many silent fix-up turns per request. */
@@ -91,13 +90,11 @@ export function createTurns(options: {
       effort: efforts.includes(thread.effort) ? thread.effort : efforts[0]!,
       cwd: host.projectPath,
       // A copied session knows the project as well as its own conversation.
-      resumeSessionId: thread.sessionReady
-        ? thread.providerSessionId
-        : (thread.forkSession ?? null),
+      resumeSessionId: thread.session?.id ?? null,
       access: threads.modeOf(thread),
       webSearch: providers.defaults.now.webSearch,
       ...(thread.desk ? { desk: true } : {}),
-      ...(thread.provider === 'claude' && !thread.desk && preferences.agentSuggestions()
+      ...(PROGRAMS[thread.provider].suggestions && !thread.desk && preferences.agentSuggestions()
         ? { suggestions: true }
         : {})
     }
@@ -112,7 +109,7 @@ export function createTurns(options: {
     if (host.projectKey !== threads.project.now.key || !providers.availableNow(thread.provider))
       return
     // A copied session begins with its first message.
-    if (thread.forkSession && !thread.sessionReady) return
+    if (thread.session?.kind === 'fork') return
     const settings = providerSettings(thread)
     const key = JSON.stringify([host.projectKey, settings])
     if (warmed.key === key && Date.now() - warmed.at < WARM_AGE_MS) return
@@ -163,7 +160,7 @@ export function createTurns(options: {
         guides,
         side: thread.side,
         // The provider's session remembers it, unless that session is another thread's.
-        place: session && thread.sessionReady ? null : threadPlace(threads.list.now, thread.id),
+        place: thread.session?.kind === 'resume' ? null : threadPlace(threads.list.now, thread.id),
         desk: thread.desk ? team.deskReport() : null,
         threads: threads.list.now.filter(entry => references.includes(entry.id)),
         unsaved: unsaved.flatMap(editor => (editor.path ? [editor.path] : [])),
@@ -171,13 +168,13 @@ export function createTurns(options: {
         // hands its recent transcript to the new session so the conversation continues.
         history: session ? [] : thread.messages
       }),
-      ...(session && !thread.sessionReady ? { fork: true } : {}),
+      ...(thread.session?.kind === 'fork' ? { fork: true } : {}),
       clientSessionId: thread.id,
       clientTurnId: run.turnId
     }
   }
 
-  function apply(run: AgentRun, event: AgentEvent) {
+  function apply(run: AgentRun, event: Exclude<AgentEvent, { type: 'toolRequest' }>) {
     const { threadId } = run
     const known = runs.findNow(threadId)
     if (known?.turnId === run.turnId) {
@@ -186,53 +183,57 @@ export function createTurns(options: {
     }
     switch (event.type) {
       case 'capabilities':
-        return runs.change(run, () => ({ steerable: event.steering }))
+        runs.change(run, () => ({ steerable: event.steering }))
+        break
       case 'session':
-        return threads.patch(threadId, thread => ({
+        threads.patch(threadId, thread => ({
           ...thread,
-          providerSessionId: event.providerSessionId,
-          sessionReady: true,
-          forkSession: undefined
+          session: { kind: 'resume', id: event.providerSessionId }
         }))
+        break
       case 'context':
-        return threads.patch(threadId, thread => ({
+        threads.patch(threadId, thread => ({
           ...thread,
           context: {
             tokens: event.tokens ?? thread.context?.tokens ?? 0,
             window: event.window ?? thread.context?.window ?? null
           }
         }))
+        break
       case 'limits': {
         const provider = threads.findNow(threadId)?.provider
         if (provider) providers.addLimits(provider, event.windows)
-        return
+        break
       }
       case 'permission':
         if (threads.modeOf(threads.findNow(threadId)) === 'full')
           void runs.decidePermission(threadId, true)
-        return
+        break
       case 'suggestion':
-        // It follows the turn, and another one may have begun.
-        if (!known || known.turnId === run.turnId) next.suggest(threadId, event.text)
-        return
+        return next.suggest(threadId, run.turnId, event.text)
       case 'input':
       case 'inputResolved':
       case 'done':
+        break
+      case 'signIn':
+        return
+      default:
+        threads.receive(threadId, event)
+        // A command may have changed the draft's folder.
+        if (
+          event.type === 'tool' &&
+          event.status !== 'running' &&
+          isCommandTool(event.name) &&
+          threads.draftOwner(threadId) === threadId
+        )
+          void changes
+            .draftFor(threadId)
+            .takeFolder()
+            .then(taken => (taken ? changes.refresh(threadId) : undefined))
+            .catch(() => {})
         return
     }
-    threads.receive(threadId, event)
-    // A command may have changed the draft's folder.
-    if (
-      event.type === 'tool' &&
-      event.status !== 'running' &&
-      isCommandTool(event.name) &&
-      threads.draftOwner(threadId) === threadId
-    )
-      void changes
-        .draftFor(threadId)
-        .takeFolder()
-        .then(taken => (taken ? changes.refresh(threadId) : undefined))
-        .catch(() => {})
+    void threads.save()
   }
 
   /** Typing while the agent works queues the message as the next step instead of being dropped. */
@@ -306,10 +307,12 @@ export function createTurns(options: {
     changes.dropCheck(threadId)
     next.dropSuggestion(threadId)
     // The provider's session moves on, so copies that have not started get a recap instead.
-    if (thread.providerSessionId)
+    if (thread.session?.kind === 'resume')
       threads.update(entry =>
-        entry.forkSession === thread.providerSessionId
-          ? { ...entry, forkSession: undefined }
+        entry.provider === thread.provider &&
+        entry.session?.kind === 'fork' &&
+        entry.session.id === thread.session?.id
+          ? { ...entry, session: null, context: undefined }
           : entry
       )
     // A thread the user is not looking at keeps running beside the one they are.
@@ -366,6 +369,7 @@ export function createTurns(options: {
       })
       const { answer } = tools
       const ended = Promise.withResolvers<void>()
+      if (request.suggestions) next.expectSuggestion(threadId, run.turnId)
       const stream = streamAgentTurn(
         request,
         event => {
@@ -373,13 +377,12 @@ export function createTurns(options: {
           if (event.type === 'done') ended.resolve()
           if (event.type === 'toolRequest') return answer(event)
           apply(run, event)
-          // Text and edits stream piece by piece; they are saved with the next step.
-          if (!isStreamed(event)) void threads.save()
         },
         control.signal
       )
       // Only a suggestion can follow the end of the turn, so nothing waits for the connection.
-      stream.catch(() => {})
+      if (request.suggestions)
+        void stream.finally(() => next.endSuggestion(threadId, run.turnId)).catch(() => {})
       await Promise.race([stream, ended.promise])
     } catch (error) {
       failure = error

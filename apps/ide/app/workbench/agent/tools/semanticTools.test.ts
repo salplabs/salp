@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test'
 import { sanitizeToolData } from '@salplabs/agent-host/toolResults'
-import { IDE_TOOLS, MUTATING_TOOLS } from '@salplabs/agent-host/tools'
+import { findTool } from '@salplabs/agent-host/tools'
 import { executeIdeTool, type AgentWorkspace } from './tools'
 import { executeSemanticTool, type AgentSemanticHost } from './semanticTools'
 const plan = {
@@ -20,9 +20,9 @@ function host(): AgentSemanticHost {
   }
 }
 it('registers planning as read-only and application as a mutation', () => {
-  expect(IDE_TOOLS.find(tool => tool.name === 'PlanRename')?.mutating).toBe(false)
-  expect(MUTATING_TOOLS.has('ListCodeActions')).toBe(false)
-  expect(MUTATING_TOOLS.has('ApplySemanticPlan')).toBe(true)
+  expect(findTool('PlanRename')?.mutating).toBe(false)
+  expect(findTool('ListCodeActions')?.mutating).toBe(false)
+  expect(findTool('ApplySemanticPlan')?.mutating).toBe(true)
 })
 it('prints exact plan identity, revision, changed paths and application availability', async () => {
   const f = host()
@@ -58,9 +58,7 @@ it('runs one diagnostics pass after the complete semantic batch', async () => {
   expect(result.ok).toBe(true)
   expect(f.apply).toHaveBeenCalledWith('issued-plan')
   expect(diagnostics).toHaveBeenCalledOnce()
-  expect(result.output).toContain(
-    IDE_TOOLS.some(tool => tool.name === 'VerifyChanges') ? 'text: passed' : 'Diagnostics: clean'
-  )
+  expect(result.output).toContain('text: passed')
 })
 
 it('verifies a complete semantic plan beyond the explicit VerifyChanges input limit', async () => {

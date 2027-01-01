@@ -1,18 +1,21 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
 import { Cell } from '~/shared/cell'
 import { createLifetime, type Lifetime } from '~/shared/owner'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { createRetainedViewState } from '~/workbench/editor/retainedViewState'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+type Place = { readonly kind: string; readonly path: string }
+const placeKey = ({ kind, path }: Place) => kind + ':' + normalizeDocumentPath(path)
 type TabStateDefinition<T> = {
   version: number
   create: () => T
   /**
-   * What the tab shows, as `kind:path`. The next tab with the same starts where the text of this
+   * The tab whose current path identifies the file. The next tab with the same starts where the text of this
    * one was left.
    */
-  place?: string
+  place?: Place
 }
 /** Closed files whose place in the text is remembered. */
 const MOST_PLACES = 200
@@ -23,12 +26,13 @@ type TextPlace = { textSelection?: unknown; textScroll: unknown }
 const PLACES = ['textSelection', 'textScroll', 'jsonForm']
 type Entry = {
   version?: number
-  place?: string
+  place?: Place
   lifetime: Lifetime
   object: boolean
   read: Accessor<unknown>
   snapshot(): unknown
   replace(value: unknown): void
+  mutate(edit: (draft: unknown) => void): void
 }
 
 /** Retained canonical drafts and native publications outlive the panes borrowing them. */
@@ -68,6 +72,10 @@ export class TabStateStore {
             object: true,
             read: () => retained.state,
             snapshot: retained.snapshot,
+            mutate: edit =>
+              retained.update(draft => {
+                edit(draft)
+              }),
             replace: next => retained.replace(next as Record<string, unknown>)
           }
         }
@@ -79,6 +87,7 @@ export class TabStateStore {
           object: false,
           read: () => draft.value,
           snapshot: () => draft.now,
+          mutate: edit => edit(draft.now),
           replace: next => draft.set(next)
         }
       })
@@ -142,8 +151,8 @@ export class TabStateStore {
     return entry.read() as T
   }
 
-  private withPlace(value: unknown, place = ''): unknown {
-    const left = this.places.get(place)
+  private withPlace(value: unknown, place?: Place): unknown {
+    const left = place && this.places.get(placeKey(place))
     return left && value && typeof value === 'object' ? { ...value, ...left } : value
   }
 
@@ -164,8 +173,9 @@ export class TabStateStore {
     if (!place) return
     const left = placeIn(this.snapshotOf(tabId))
     if (!left) return
-    this.places.delete(place)
-    this.places.set(place, left)
+    const key = placeKey(place)
+    this.places.delete(key)
+    this.places.set(key, left)
     if (this.places.size > MOST_PLACES) this.places.delete(this.places.keys().next().value!)
   }
 
@@ -184,11 +194,7 @@ export class TabStateStore {
   mutate<T>(tabId: string, edit: (draft: T) => void): void {
     const entry = this.entries.get(tabId)
     if (!entry) return
-    // Portable drafts are copied by the retained owner; opaque handles stay borrowed.
-    const current = entry.snapshot()
-    const next = (entry.object ? copy(current) : current) as T
-    edit(next)
-    entry.replace(next)
+    entry.mutate(edit as (draft: unknown) => void)
     this.publish()
   }
 
@@ -216,13 +222,13 @@ export class TabStateStore {
   }
 
   /** Closed files keep their place when they or their folder are renamed. */
-  movePlaces(from: string, to: string): void {
+  movePlaces(move: WorkspaceMove): void {
     for (const [place, left] of [...this.places]) {
       const path = place.indexOf(':') + 1
-      const suffix = documentPathSuffix(place.slice(path), from)
-      if (suffix === null) continue
+      const next = move.destination(place.slice(path))
+      if (next === undefined) continue
       this.places.delete(place)
-      this.places.set(place.slice(0, path) + normalizeDocumentPath(to + suffix), left)
+      this.places.set(place.slice(0, path) + normalizeDocumentPath(next), left)
     }
   }
 
@@ -267,11 +273,4 @@ export class TabStateStore {
 function placeIn(value: unknown): TextPlace | null {
   const { textSelection, textScroll } = (value ?? {}) as Partial<TextPlace>
   return textScroll ? { textSelection, textScroll } : null
-}
-
-function copy<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(copy) as T
-  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
-    return value
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)])) as T
 }

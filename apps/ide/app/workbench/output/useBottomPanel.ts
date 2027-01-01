@@ -1,10 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  runWithOwner,
-  type Accessor
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, type Accessor } from '@solidjs/signals'
+import { Cell } from '~/shared/cell'
 import { browserStorage, readStored, writeStored } from '~/shared/persistentStorage'
 import {
   availableBottomPanels,
@@ -22,46 +17,42 @@ export function useBottomPanel<T extends BottomPanelDescriptor>(
 ) {
   const storage = browserStorage()
   const savedSize = Number(readStored(storage, SIZE_KEY) || NaN)
-  const current = { size: Number.isFinite(savedSize) ? clampSize(savedSize) : 208, open: false }
-  const [read, publishPanel] = createSignal({ ...current })
-  const size = createMemo(() => read().size)
-  const open = createMemo(() => read().open)
-  function change(next: Partial<typeof current>) {
-    Object.assign(current, next)
-    runWithOwner(null, () => publishPanel({ ...current }))
-  }
-
-  let selected = resolveBottomPanelTab(descriptors(), readStored(storage, TAB_KEY))
-  const [activeTab, publish] = createSignal<string | null>(selected)
-  function select(value: string | null) {
-    selected = value
-    if (value) writeStored(storage, TAB_KEY, value)
-    runWithOwner(null, () => publish(value))
+  const [size, setSize] = createSignal(Number.isFinite(savedSize) ? clampSize(savedSize) : 208, {
+    ownedWrite: true
+  })
+  const [open, setOpen] = createSignal(false, { ownedWrite: true })
+  const selected = new Cell(resolveBottomPanelTab(descriptors(), readStored(storage, TAB_KEY)))
+  function select(id: string | null) {
+    selected.set(id)
+    if (id) writeStored(storage, TAB_KEY, id)
   }
 
   createEffect(
     descriptors,
     next => {
-      const resolved = resolveBottomPanelTab(next, selected)
-      if (resolved !== selected) select(resolved)
+      const resolved = resolveBottomPanelTab(next, selected.now)
+      if (resolved !== selected.now) select(resolved)
     },
-    { defer: true }
+    {
+      defer: true
+    }
   )
 
   const available = createMemo(() => availableBottomPanels(descriptors()))
-  const expand = () => change({ open: true })
+  const expand = () => void setOpen(true)
 
   return {
     size,
     open,
     setSize(value: number) {
-      change({ size: clampSize(value) })
-      writeStored(storage, SIZE_KEY, String(current.size))
+      const next = clampSize(value)
+      setSize(next)
+      writeStored(storage, SIZE_KEY, String(next))
     },
-    collapse: () => change({ open: false }),
+    collapse: () => void setOpen(false),
     expand,
     available,
-    activeTab,
+    activeTab: () => selected.value,
     selectTab(id: string) {
       if (!available().some(descriptor => descriptor.id === id)) return
       select(id)

@@ -19,7 +19,7 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 1. Make sure that CI has passed on `main` for this commit, and that the last [weekly run](../.github/workflows/weekly.yml) has: it tests the built packages on all platforms.
 2. If the phone page changed, check a [preview](web-deployment.md#preview-on-cloudflare) of it: `/phone` opens without a redirect, the QR codes work and no analytics or third-party scripts are injected. It must still read older links.
 3. Try the archive on a clean Windows or macOS computer: follow the [quick start](../README.md#quick-start) and open the `.mcaddon` in Minecraft.
-4. Set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`. Run `cargo update --workspace` and include `Cargo.lock` in the same commit. The builds use `--locked`. To say something in your own words, add a section for the version to `CHANGELOG.md`.
+4. Run `node .github/scripts/release.mjs set-version --tag v<version>`. It updates the workspace, desktop and VS Code versions and runs `cargo update --workspace`. Include `Cargo.lock` in the same commit. The builds use `--locked`. To say something in your own words, add a section for the version to `CHANGELOG.md`.
 5. Merge, then push the tag `v<version>` of that commit. This one tag releases everything, including `salplabs/data`, `salplabs/actions` and npm. The release runs no tests. It builds right away, but publishes only once CI has passed for the commit.
 6. Install the published version with the installer, and update an older one with `salp upgrade`.
 
@@ -31,7 +31,7 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 
 - The scope in the title decides the product, or else the changed files. Only `feat`, `upd`, `perf`, `fix`, `revert` and breaking changes (`!`) are listed, and nothing about the website or CI.
 - A section for the version in `CHANGELOG.md` comes first, and the [release notice](release-notice.md) last. The first release has only these two. A prerelease without a section of its own shows that of the coming version.
-- A stable release lists everything since the last stable one, a beta or nightly what is new since the last of its channel.
+- Stable releases list changes since the last stable release. Beta and nightly releases start from the last release on their channel or the last stable release, whichever is newer.
 - Pegea and the VS Code extension ship a changelog with only their own changes.
 
 Preview the notes with `node .github/scripts/changelog.mjs notes --tag v0.2.0`.
@@ -63,11 +63,11 @@ Nightlies also use the newest data, but don't tag it. If the channel update fail
 
 ## What a release updates
 
-After a tag such as `v0.2.0` or `v0.2.0-alpha.1`, [`release.yml`](../.github/workflows/release.yml) runs these steps in order.
+After a tag such as `v0.2.0` or `v0.2.0-alpha.1`, [`release.yml`](../.github/workflows/release.yml) tags the data and publishes the GitHub release. The npm, Marketplace and web jobs can then run in parallel. The actions job waits for web deployment when one is scheduled.
 
 1. **Data:** [`salplabs/data`](#data) gets the same tag.
 2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
-3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Alphas and betas get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
+3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Alphas, betas and release candidates get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
 4. **VS Code:** the packages go to the Visual Studio Marketplace. Alphas, betas and release candidates are pre-releases there. The Marketplace only takes plain versions, so `0.2.0-alpha.1` is `0.2.10001`, a beta `0.2.20001` and a release candidate `0.2.30001`.
 5. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md). Prereleases only go there until there is a stable release.
 6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Alphas, betas and release candidates only add their tag, nightlies change nothing.

@@ -4,7 +4,7 @@ import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { EditorPanelCommandTarget } from '~/workbench/editorPanels/editorPanels'
 import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
 import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
-import type { EditorSession } from './editorDefinitions'
+import type { EditorSessionSetup, EditorViewState, PaneSession } from './editorDefinitions'
 
 /** A place in a text. Lines and characters are counted from 0. */
 export interface SourcePosition {
@@ -36,10 +36,10 @@ export type EditorPaneHandle = {
   /** Persist pane-local transient state without writing files to disk. */
   persistTransientState?: () => void | Promise<void>
   /**
-   * About how many additional bytes the editor holds on the
-   * CPU and GPU, without its elements and canvases, which are counted for it, and its document.
+   * Release drawing targets that the next frame can recreate. Return the bytes retained by
+   * the hidden pane besides its document, DOM elements and visible canvases.
    */
-  heldBytes?: () => number
+  park?: () => number
   undo?: () => void
   redo?: () => void
   canUndo?: () => boolean
@@ -106,8 +106,8 @@ export type EditorPaneServices = {
   onCursor: (payload: { line: number; column: number }) => void
 }
 
-export type EditorPaneEvent =
-  | { type: 'state-change'; state: unknown }
+export type EditorPaneEvent<State = unknown> =
+  | { type: 'state-change'; state: State }
   | { type: 'open-path'; path: string; preview?: boolean }
   | { type: 'open-source'; path: string; position?: SourcePosition }
   | {
@@ -125,12 +125,17 @@ export type EditorPaneActionBridge = {
   emit: (event: EditorPaneEvent, sessionId?: string) => void
 }
 
-export type EditorPaneRenderContext<Tab extends IdeTab = IdeTab> = EditorPaneServices & {
+export type EditorPaneRenderContext<
+  Tab extends IdeTab = IdeTab,
+  Setup extends EditorSessionSetup = EditorSessionSetup,
+  View extends EditorViewState = EditorViewState,
+  State = unknown
+> = EditorPaneServices & {
   tab: Tab
-  session: EditorSession
-  viewState: Record<string, unknown>
+  session: PaneSession<Tab, Setup, View>
+  viewState: View
   /** The pane itself has `emit`. */
-  actions: Omit<EditorPaneActionBridge, 'emit'>
+  actions: Omit<EditorPaneActionBridge, 'emit' | 'state'> & { state: State | null }
 }
 
 /** Feature-owned select controls shown beside the active editor's actions. */

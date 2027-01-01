@@ -2,7 +2,7 @@ import { flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { listConfiguredWorlds, type WorldEntry } from '@salplabs/ide-runtime/browser/shell'
 import { trackLifetimes } from '../../test/lifetimes'
-import { createWorldDiscovery } from './worlds'
+import { createWorldDiscovery } from '~/minecraft/worlds/worldDiscovery'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({ listConfiguredWorlds: vi.fn() }))
 vi.mock('@salplabs/ide-runtime/desktop', () => ({

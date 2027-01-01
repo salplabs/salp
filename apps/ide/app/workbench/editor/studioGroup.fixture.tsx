@@ -153,6 +153,7 @@ export function openGroup(
     tabHost,
     shown,
     requests,
+    states,
     studios,
     settle,
     /** What the group shows. */

@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { describe, expect, it } from 'vitest'
@@ -83,10 +84,10 @@ describe('Model feature tab ownership', () => {
       })
     )
 
-    groups.remapPath('RP/animations', 'RP/anim')
+    groups.remapPath(new WorkspaceMove('RP/animations', 'RP/anim'))
     expect(opened.tab.animationPath).toBe('RP/anim/cow.animation.json')
 
-    groups.remapPath('RP/models/cow.geo.json', 'RP/models/horse.geo.json')
+    groups.remapPath(new WorkspaceMove('RP/models/cow.geo.json', 'RP/models/horse.geo.json'))
     expect(opened.tab.path).toBe('RP/models/horse.geo.json')
   })
 

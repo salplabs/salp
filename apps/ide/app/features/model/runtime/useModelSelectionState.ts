@@ -1,5 +1,5 @@
 import {
-  restoreModelView,
+  type ModelView,
   type ModelEditTool,
   type ModelCameraView,
   type ModelSidePanel,
@@ -7,7 +7,6 @@ import {
 } from './modelViewSettings'
 import { Cell } from '~/shared/cell'
 import { createMemo, createSignal, type Accessor } from '@solidjs/signals'
-import { whenSettled } from '~/shared/settled'
 import {
   snapToStep,
   type EditableBone,
@@ -51,41 +50,18 @@ export function createFaceSelection(initial: FaceName) {
   return { selectedFaces, selectedFace, selectFace }
 }
 
-type ModelSelectionPersistSnapshot = {
-  tool: ModelEditTool
-  cameraView: ModelCameraView
-  viewport: ModelViewportSettings
-  sidePanel: ModelSidePanel
-  snap: boolean
-  selectedFace: FaceName
-  texturePath: string | null
-  uvPxPerTexel: number
-  expandedBones: Record<string, boolean>
-  hiddenBones: Record<string, boolean>
-  selectedAnimation: string | null
-  animateTime: number
-}
-
 type ModelSelectionStateOptions = {
-  storedModelView: Record<string, unknown>
+  restored: ModelView
   document: Accessor<GeometryDocument | null>
   sidePanel: Accessor<ModelSidePanel>
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
   emitState: () => void
   getPreview: () => { setCameraView?: (view: ModelCameraView) => void } | null
-  /** Extra fields written into session view state alongside selection UI. */
-  getViewPersistExtras: () => {
-    texturePath: string | null
-    uvPxPerTexel: number
-    selectedAnimation: string | null
-    animateTime: number
-  }
-  writeSessionModelView: (next: ModelSelectionPersistSnapshot) => void
+  persistModelViewState: () => void
 }
 
-/** Owns bone/cube/locator/tool/camera/face selection and model view persistence. */
 export function useModelSelectionState(options: ModelSelectionStateOptions) {
-  const restored = restoreModelView(options.storedModelView)
+  const { restored } = options
   const [selectedGeometryIndex, setSelectedGeometryIndex] = createSignal(0)
   const selected = new Cell<Selection | null>(null)
   const selectedBoneName = createMemo(() => selected.value?.bone ?? null)
@@ -453,38 +429,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     setExpandedBones(expanded ? Object.fromEntries(bones().map(bone => [bone.name, true])) : {})
   }
 
-  function writeModelViewState() {
-    const extras = options.getViewPersistExtras()
-    options.writeSessionModelView({
-      tool: tool(),
-      cameraView: cameraView(),
-      viewport: { ...viewport() },
-      sidePanel: options.sidePanel(),
-      snap: snap(),
-      selectedFace: selectedFace(),
-      texturePath: extras.texturePath,
-      uvPxPerTexel: extras.uvPxPerTexel,
-      expandedBones: { ...expandedBones() },
-      hiddenBones: { ...hiddenBones() },
-      selectedAnimation: extras.selectedAnimation,
-      animateTime: extras.animateTime
-    })
-  }
-
-  let isPersisting = false
-  /** Stores the view after the flush, when everything the command set can be read. */
-  function persistModelViewState() {
-    if (isPersisting) return
-    isPersisting = true
-    void whenSettled(
-      () => {
-        isPersisting = false
-        writeModelViewState()
-      },
-      { owner: null }
-    )
-  }
-
   function setSnap(next: boolean) {
     writeSnap(next)
     options.emitState()
@@ -496,7 +440,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
 
   function updateViewport(patch: Partial<ModelViewportSettings>) {
     writeViewport({ ...viewport(), ...patch })
-    persistModelViewState()
+    options.persistModelViewState()
     options.emitState()
   }
 
@@ -512,7 +456,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
       projection: view === 'perspective' ? 'perspective' : 'orthographic'
     })
     options.getPreview()?.setCameraView?.(view)
-    persistModelViewState()
+    options.persistModelViewState()
     options.emitState()
   }
 
@@ -522,7 +466,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
   }
 
   return {
-    restoredSidePanel: restored.sidePanel,
     selectedGeometryIndex,
     selectedBoneName,
     selectedBoneNameNow,
@@ -578,8 +521,6 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     revealBone,
     setAllBonesExpanded,
     setAllBonesVisible,
-    writeModelViewState,
-    persistModelViewState,
     setSnap,
     snapModelValue,
     setCameraView,

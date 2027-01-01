@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { savesWith } from '../../../test/savedFiles'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -200,7 +201,7 @@ async function setup(
         modelResource,
         loading,
         sidePanel,
-        setSidePanel,
+        openMotion: () => setSidePanel('animate'),
         connectedAnimationPaths,
         setConnectedAnimationPaths,
         animationDocument,
@@ -211,7 +212,7 @@ async function setup(
         setSelectedAnimation,
         animateStatus,
         setAnimateStatus,
-        storedModelView: {},
+        initialTime: 0,
         tool,
         writeTool,
         bones: createDerived(() => activeGeometry()?.bones ?? []),
@@ -917,14 +918,35 @@ it('restarts a completed clip from the accepted zero playhead before asking the 
   }
 })
 
+it.each([true, false])(
+  'keeps the first clip when a second play request returns %s',
+  async played => {
+    const h = await pickerFixture(clipSource('walk', 'look'))
+    try {
+      h.viewer.loadAnimations({ walk: {}, look: {} })
+      h.viewer.playAnimation.mockReturnValueOnce(true).mockReturnValueOnce(played)
+      h.binding.playback.toggleClipPlaying('walk')
+      h.binding.playback.toggleClipPlaying('look')
+      await vi.waitFor(() => expect(h.viewer.playAnimation).toHaveBeenCalledTimes(2))
+      await settledTick()
+      expect(h.binding.playback.playingAnimationIds).toEqual(played ? ['walk', 'look'] : ['walk'])
+    } finally {
+      h.binding.transport.stopAnimateTransport()
+      h.scope.dispose()
+      h.store.clear()
+    }
+  }
+)
+
 it('pauses and resumes the clip whose button was pressed, also if another one is selected', async () => {
   const h = await pickerFixture(clipSource('animation.first', 'animation.second'))
-  const { clips, playback, clock } = h.binding
+  const { clips, playback, transport } = h.binding
   const pauseAnimation = vi.fn()
   Object.assign(h.viewer, { pauseAnimation })
   try {
     clips.onAnimateClipChange('animation.first')
-    clock.setPlayingAnimationIds(['animation.first', 'animation.second'])
+    transport.includeClip('animation.first')
+    transport.includeClip('animation.second')
     await settledTick()
 
     playback.toggleClipPlaying('animation.second')
@@ -1020,7 +1042,7 @@ it('still has no model in its file after an animation was connected', async () =
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')
   expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
-  h.store.moveFiles(geometryPath, 'RP/models/moved.geo.json')
+  h.store.moveFiles(new WorkspaceMove(geometryPath, 'RP/models/moved.geo.json'))
   h.setSize(6)
   await h.session.flush()
   expect(geometry.snapshot().source).toBe('{}')
@@ -1198,7 +1220,7 @@ it.each([['walk'], ['walk', 'look']].map(ids => ({ ids })))(
   async ({ ids }) => {
     const h = await pickerFixture(clipSource(...ids))
     h.binding.clips.onAnimateClipChange('walk')
-    h.binding.clock.setPlayingAnimationIds(ids)
+    for (const id of ids) h.binding.transport.includeClip(id)
     await settledTick()
     vi.useFakeTimers()
     try {
@@ -1209,7 +1231,7 @@ it.each([['walk'], ['walk', 'look']].map(ids => ({ ids })))(
       expect(h.viewer.stopAnimation).toHaveBeenCalledExactlyOnceWith('walk')
       expect(vi.getTimerCount()).toBe(timers - (ids.length === 1 ? 1 : 0))
       await settledTick()
-      expect(h.binding.clock.playingAnimationIds()).toEqual(ids.slice(1))
+      expect(h.binding.playback.playingAnimationIds).toEqual(ids.slice(1))
     } finally {
       h.binding.transport.stopAnimateTransport()
       vi.useRealTimers()

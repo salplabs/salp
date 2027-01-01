@@ -1,10 +1,17 @@
-import { createStore, getOwner, onCleanup, reconcile, untrack } from '@solidjs/signals'
+import {
+  createEffect,
+  createStore,
+  getOwner,
+  onCleanup,
+  reconcile,
+  untrack
+} from '@solidjs/signals'
 import type { EditorPanelMemory } from './editorPanelLayoutCache'
 import {
   clampEditorPanelSize,
   cloneEditorPanelLayoutState,
   createEditorPanelLayoutState,
-  editorPanelDescriptorsForMobile,
+  editorPanelCanCollapse,
   setEditorPanelCollapsed,
   setEditorPanelOpen,
   type EditorPanelDescriptor,
@@ -20,11 +27,12 @@ export type PanelLayoutOptions = {
   onChange?(state: EditorPanelLayoutState): void
   onTransition?(transition: { id: string; visible: boolean; state: EditorPanelLayoutState }): void
 }
-/** Canonical panel commands own a draft; native store publication serves presentation. */
+/** Commands see changes immediately. Solid publishes them to the host on the next flush. */
 export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
-  descriptors: () => readonly D[],
+  source: readonly D[] | (() => readonly D[]),
   options: PanelLayoutOptions = {}
 ) {
+  const descriptors = typeof source === 'function' ? source : () => source
   let active = true
   if (getOwner())
     onCleanup(() => {
@@ -32,10 +40,11 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     })
   const saved = options.memory?.load()
   const initial = options.restore ? options.restore(saved ?? {}) : saved
-  let current = createEditorPanelLayoutState(untrack(descriptors), initial)
+  const first = untrack(descriptors)
+  let current = createEditorPanelLayoutState(first, initial)
   // Panels held closed only because they were empty; they open once content arrives unless the reader chose first.
   const waiting = new Set(
-    untrack(descriptors)
+    first
       .filter(
         panel =>
           panel.empty && initial?.open?.[panel.id] === undefined && (panel.defaultOpen ?? true)
@@ -43,42 +52,50 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
       .map(panel => panel.id)
   )
   const [state, setState] = createStore(cloneEditorPanelLayoutState(current))
-  const publish = (next: EditorPanelLayoutState) => {
-    current = next
-    setState(draft => reconcile(cloneEditorPanelLayoutState(next))(draft))
-  }
   const descriptorFor = (id: string) => untrack(descriptors).find(panel => panel.id === id)
   const visible = (state: EditorPanelLayoutState, id: string) =>
     !!descriptorFor(id) && state.open[id] === true && state.collapsed[id] !== true
   const snapshot = () => cloneEditorPanelLayoutState(current)
-  /** Another one shows while this one isn't there yet. */
-  let chosenMobileTab = initial?.activeMobileTab
-  const retain = (
-    prior: Partial<EditorPanelLayoutState> | null | undefined,
-    current: EditorPanelLayoutState
-  ) => ({
-    ...current,
-    sizes: { ...prior?.sizes, ...current.sizes },
-    collapsed: { ...prior?.collapsed, ...current.collapsed },
-    open: { ...prior?.open, ...current.open },
-    activeMobileTab: chosenMobileTab ?? current.activeMobileTab
-  })
-  let retained = retain(initial, snapshot())
-  const change = (update: (state: EditorPanelLayoutState) => void) => {
+  // Keep the choices for panels that are temporarily absent, including the mobile tab.
+  function retain(
+    previous: Partial<EditorPanelLayoutState> | null | undefined,
+    next: EditorPanelLayoutState,
+    selected = previous?.activeMobileTab
+  ) {
+    return {
+      sizes: { ...previous?.sizes, ...next.sizes },
+      collapsed: { ...previous?.collapsed, ...next.collapsed },
+      open: { ...previous?.open, ...next.open },
+      activeMobileTab: selected ?? next.activeMobileTab
+    }
+  }
+  let retained = retain(initial, current)
+  function apply(next: EditorPanelLayoutState, selected?: string) {
     if (!active) return
-    const before = snapshot()
-    const next = snapshot()
-    update(next)
-    if (JSON.stringify(before) === JSON.stringify(next)) return
-    publish(next)
-    retained = retain(retained, next)
+    const before = current
+    const changed = JSON.stringify(before) !== JSON.stringify(next)
+    if (!changed && (!selected || selected === retained.activeMobileTab)) return
+    if (changed) {
+      current = next
+      setState(draft => reconcile(cloneEditorPanelLayoutState(next))(draft))
+    }
+    retained = retain(retained, next, selected)
     options.memory?.save(retained)
-    for (const id of new Set([...Object.keys(before.open), ...Object.keys(next.open)])) {
-      const wasVisible = before.open[id] === true && before.collapsed[id] !== true
-      const isVisible = visible(next, id)
-      if (wasVisible !== isVisible) options.onTransition?.({ id, visible: isVisible, state: next })
+    if (!changed) return
+    if (options.onTransition) {
+      for (const id of new Set([...Object.keys(before.open), ...Object.keys(next.open)])) {
+        const wasVisible = before.open[id] === true && before.collapsed[id] !== true
+        const isVisible = visible(next, id)
+        if (wasVisible !== isVisible) options.onTransition({ id, visible: isVisible, state: next })
+      }
     }
     options.onChange?.(next)
+  }
+  function change(update: (state: EditorPanelLayoutState) => void) {
+    if (!active) return
+    const next = snapshot()
+    update(next)
+    apply(next)
   }
   const setSize = (id: string, value: number) => {
     const descriptor = descriptorFor(id)
@@ -95,13 +112,13 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
   }
   const isVisible = (id: string) => visible(current, id)
   const activate = (id: string) => {
-    if (!descriptorFor(id)) return
+    const panel = descriptorFor(id)
+    if (!active || !panel) return
     waiting.delete(id)
-    change(state => {
-      setEditorPanelOpen(state, untrack(descriptors), id, true)
-      if (editorPanelDescriptorsForMobile(untrack(descriptors)).some(panel => panel.id === id))
-        chosenMobileTab = state.activeMobileTab = id
-    })
+    const next = snapshot()
+    setEditorPanelOpen(next, untrack(descriptors), id, true)
+    if (panel.mobile !== false) next.activeMobileTab = id
+    apply(next, panel.mobile === false ? undefined : id)
   }
   const toggle = (id: string) => {
     const descriptor = descriptorFor(id)
@@ -109,35 +126,32 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     waiting.delete(id)
     change(state => {
       if (!visible(state, id)) setEditorPanelOpen(state, untrack(descriptors), id, true)
-      else if (descriptor.collapsible && !descriptor.parentId && !descriptor.exclusiveGroup)
+      else if (editorPanelCanCollapse(descriptor) && !descriptor.exclusiveGroup)
         setEditorPanelCollapsed(state, untrack(descriptors), id, true)
       else setEditorPanelOpen(state, untrack(descriptors), id, false)
     })
   }
+  function refreshDescriptors(list: readonly D[]) {
+    apply(createEditorPanelLayoutState(list, retained))
+    for (const panel of list) {
+      if (panel.empty || !waiting.delete(panel.id)) continue
+      const taken =
+        panel.exclusiveGroup &&
+        list.some(
+          other =>
+            other.id !== panel.id &&
+            other.exclusiveGroup === panel.exclusiveGroup &&
+            current.open[other.id]
+        )
+      if (!taken) change(state => setEditorPanelOpen(state, list, panel.id, true))
+    }
+  }
+  if (typeof source === 'function' && getOwner())
+    createEffect(source, list => untrack(() => refreshDescriptors(list)), { defer: true })
   return {
     descriptors,
     state,
     snapshot,
-    refreshDescriptors() {
-      const list = untrack(descriptors)
-      retained = retain(retained, snapshot())
-      const next = createEditorPanelLayoutState(list, retained)
-      retained = retain(retained, next)
-      change(state => Object.assign(state, next))
-      for (const panel of list) {
-        if (!waiting.has(panel.id) || panel.empty) continue
-        waiting.delete(panel.id)
-        const taken =
-          !!panel.exclusiveGroup &&
-          list.some(
-            other =>
-              other.id !== panel.id &&
-              other.exclusiveGroup === panel.exclusiveGroup &&
-              snapshot().open[other.id] === true
-          )
-        if (!taken) change(state => setEditorPanelOpen(state, list, panel.id, true))
-      }
-    },
     isVisible,
     hasPanel: (id: string) => !!descriptorFor(id),
     setSize,

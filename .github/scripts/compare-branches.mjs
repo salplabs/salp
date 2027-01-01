@@ -147,7 +147,7 @@ export async function compareBranches({
     }
   }
 }
-main(import.meta.url, () => {
+await main(import.meta.main, () => {
   const { values } = parseArgs({
     options: {
       'base-ref': { type: 'string', default: 'origin/main' },

@@ -73,6 +73,7 @@ function fixture(seedMembers?: NonNullable<ExplorerHost['featureGroups']>['seedM
     return true
   })
   const host = {
+    unsavedPaths: {},
     featureGroups: seedMembers ? { seedMembers } : undefined,
     get fs() {
       return project.projectNow()?.fs ?? null
@@ -1093,4 +1094,12 @@ it('stops emptying Trash when the dialog closes during a purge', async () => {
   await pending
   expect(trashMocks.purge).toHaveBeenCalledOnce()
   expect(trashMocks.purge.mock.calls[0]![1]).toBe('one')
+})
+
+it('includes the unsaved layers of a texture in the delete decision', async () => {
+  const f = fixture()
+  Object.assign(f.host, { unsavedPaths: { 'art/layers/a.png.layers': true } })
+  await f.commands.requestDelete([file('a.png')])
+  await f.commands.confirmDelete()
+  expect(f.withFileGuard.mock.calls[0]![0]).toEqual(['a.png', 'art/layers/a.png.layers'])
 })

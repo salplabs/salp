@@ -1,4 +1,4 @@
-import { createMemo, createSignal, untrack, type Signal } from '@solidjs/signals'
+import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import type {
   GeometryDocument,
   KeyframeClipboard,
@@ -11,8 +11,13 @@ import type { ModelRuntime } from '../runtime'
 import type { ModelAnimationBinding } from '../animation/useModelAnimationBinding'
 import type { IsElementLocked } from './locks'
 import type { useModelPreviewPanel } from '../useModelPreviewPanel'
-import { assertPhase } from '@salplabs/task-queue'
-import { storedRecord } from '../modelViewSettings'
+import { whenSettled } from '~/shared/settled'
+import {
+  restoreModelView,
+  storedRecord,
+  type ModelView,
+  type ModelSidePanel
+} from '../modelViewSettings'
 import { useModelSelectionState } from '../useModelSelectionState'
 import { DEFAULT_UV_PX_PER_TEXEL } from '../uvViewport'
 
@@ -66,13 +71,11 @@ export function createModelEditState({
     if (resource.value.value) restoreResourceState(resource.value.value)
     emitState()
   }
-  const storedModelView = storedRecord(sessionViewState()?.modelView)
+  const storedModelView = restoreModelView(sessionViewState()?.modelView)
   const [document, setDocument] = createSignal<GeometryDocument | null>(null, { equals: false })
   const [loading, setLoading] = createSignal(true)
   const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
-  const [texturePath, setTexturePath] = createSignal<string | null>(
-    typeof storedModelView.texturePath === 'string' ? storedModelView.texturePath : null
-  )
+  const [texturePath, setTexturePath] = createSignal<string | null>(storedModelView.texturePath)
   const [texturePaths, setTexturePaths] = createSignal<string[]>([])
   const [previewRef, setPreviewRef] = createSignal<
     ReturnType<typeof useModelPreviewPanel>['exposed'] | null
@@ -92,36 +95,61 @@ export function createModelEditState({
     locator?: string | null
   } | null>(null)
   /** Timeline presentation: dope sheet (keys per bone/channel) or curves. */
-  const [timelineView, writeTimelineView] = createSignal<'dope' | 'graph'>(
-    storedModelView.timelineView === 'graph' ? 'graph' : 'dope'
+  const [timelineView, writeTimelineView] = createSignal(storedModelView.timelineView)
+  const restoredSidePanel = storedModelView.sidePanel
+  const [studioFocus, writeFocus] = createSignal<StudioFocus>(
+    restoredSidePanel === 'animate' ? 'motion' : restoredSidePanel === 'texture' ? 'look' : 'model'
   )
-
-  // ── Selection & view state ────────────────────────────────────────────
-
+  const sidePanel = createMemo<ModelSidePanel>(() =>
+    studioFocus() === 'motion' ? 'animate' : studioFocus() === 'look' ? 'texture' : 'none'
+  )
   const selection = useModelSelectionState({
-    storedModelView,
+    restored: storedModelView,
     document,
-    sidePanel: () => sidePanel(),
+    sidePanel,
     isElementLocked,
     emitState,
-    getPreview: () => previewRef(),
-    getViewPersistExtras: () => ({
-      texturePath: texturePath(),
-      uvPxPerTexel: uvPxPerTexel(),
-      selectedAnimation: animation().clips.selectedAnimation,
-      animateTime: animation().clock.animateTime()
-    }),
-    writeSessionModelView: next => {
-      if (!sessionViewState()) return
-      runtime.updateViewState(draft => {
-        draft.modelView = { ...next, timelineView: timelineView() }
-      })
-    }
+    getPreview: previewRef,
+    persistModelViewState
   })
-  const { restoredSidePanel } = selection
+
+  function writeModelViewState() {
+    if (!sessionViewState()) return
+    runtime.updateViewState(draft => {
+      draft.modelView = {
+        ...storedRecord(draft.modelView),
+        tool: selection.tool(),
+        cameraView: selection.cameraView(),
+        viewport: { ...selection.viewport() },
+        sidePanel: sidePanel(),
+        snap: selection.snap(),
+        selectedFace: selection.selectedFace(),
+        texturePath: texturePath(),
+        expandedBones: { ...selection.expandedBones() },
+        hiddenBones: { ...selection.hiddenBones() },
+        selectedAnimation: animation().clips.selectedAnimation,
+        animateTime: animation().clock.animateTime(),
+        timelineView: timelineView()
+      } satisfies ModelView
+    })
+  }
+
+  let isPersisting = false
+  /** Read the settings together after the command's signal writes have settled. */
+  function persistModelViewState() {
+    if (isPersisting) return
+    isPersisting = true
+    void whenSettled(
+      () => {
+        isPersisting = false
+        writeModelViewState()
+      },
+      { owner: null }
+    )
+  }
 
   function persistLayout() {
-    if (document()) selection.persistModelViewState()
+    if (document()) persistModelViewState()
   }
 
   const modelPanelLayout = runtime.panels(MODEL_PANEL_DESCRIPTORS, {
@@ -133,60 +161,25 @@ export function createModelEditState({
     // A clip's keys and a controller's states belong to what the inspector is on:
     // the dock closes and comes back with it.
     onTransition: ({ id, visible }) => {
-      const focus = untrack(readFocus)
+      const focus = untrack(studioFocus)
       if (id === 'inspector' && (focus === 'motion' || focus === 'behaviour'))
         modelPanelLayout.setOpen('dock', visible)
     },
     // The tab bar shows whether Parts is collapsed.
     onChange: () => emitState()
   })
-  /** What Parts has the artist working on; the inspector and the dock follow it. */
-  const [readFocus, writeFocus] = createSignal<StudioFocus>(
-    restoredSidePanel === 'animate' ? 'motion' : restoredSidePanel === 'texture' ? 'look' : 'model'
-  )
-  const [studioFocus, setStudioFocus]: Signal<StudioFocus> = [
-    readFocus,
-    ((value: StudioFocus | ((previous: StudioFocus) => StudioFocus)) => {
-      const previous = untrack(readFocus)
-      const next: StudioFocus = typeof value === 'function' ? value(previous) : value
-      if (next === previous) return next
-      writeFocus(() => next)
-      // Time lives in the dock: a clip's keys, or a controller's states.
-      modelPanelLayout.setOpen('dock', next === 'motion' || next === 'behaviour')
-      if (next === 'motion') selection.writeTool('select')
-      if (previous === 'motion') animation().transport.stopSelectedAnimation()
-      persistLayout()
-      emitState()
-      return next
-    }) as Signal<StudioFocus>[1]
-  ]
-  /** The editing context older code reads: animating (motion), texturing (look) or neither. */
-  const readSidePanel = createMemo<'none' | 'texture' | 'animate'>(() =>
-    readFocus() === 'motion' ? 'animate' : readFocus() === 'look' ? 'texture' : 'none'
-  )
-  const [sidePanel, setSidePanel]: Signal<'none' | 'texture' | 'animate'> = [
-    readSidePanel,
-    value => {
-      const previous = untrack(readSidePanel)
-      const requested = typeof value === 'function' ? value(previous) : value
-      assertPhase(requested, ['none', 'texture', 'animate'] as const, 'setSidePanel:target')
-      setStudioFocus(
-        requested === 'animate' ? 'motion' : requested === 'texture' ? 'look' : 'model'
-      )
-      return requested
-    }
-  ]
-  const [outlinerCollapsed]: Signal<boolean> = [
-    createMemo(() => modelPanelLayout.state.collapsed.parts ?? false),
-    value => {
-      const next =
-        typeof value === 'function'
-          ? value(modelPanelLayout.snapshot().collapsed.parts ?? false)
-          : value
-      modelPanelLayout.setCollapsed('parts', next)
-      return next
-    }
-  ]
+  const outlinerCollapsed = createMemo(() => modelPanelLayout.state.collapsed.parts ?? false)
+
+  function setStudioFocus(next: StudioFocus) {
+    const previous = untrack(studioFocus)
+    if (next === previous) return
+    writeFocus(next)
+    modelPanelLayout.setOpen('dock', next === 'motion' || next === 'behaviour')
+    if (next === 'motion') selection.writeTool('select')
+    if (previous === 'motion') animation().transport.stopSelectedAnimation()
+    persistLayout()
+    emitState()
+  }
 
   return {
     modelClipboard,
@@ -226,7 +219,8 @@ export function createModelEditState({
     persistLayout,
     selection,
     sidePanel,
-    setSidePanel,
+    persistModelViewState,
+    writeModelViewState,
     studioFocus,
     setStudioFocus,
     outlinerCollapsed

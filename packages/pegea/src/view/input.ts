@@ -9,14 +9,13 @@ import {
   rangeFrom,
   rangeTo,
   singleSelection,
-  type Selection,
   type SelectionRange
 } from '../model/selection'
 import type { EditorView } from './editorView'
 import { InputField } from './inputField'
 import { deleteBack, deleteForward, isMac, runKey } from './keymap'
-import { LONGEST_WHOLE_LINE, type Row } from './row'
-import { offsetAt } from '../text/columns'
+import type { Row } from './row'
+import { rectangle } from './movement'
 
 export interface InputHandler {
   readonly focused: boolean
@@ -24,11 +23,9 @@ export interface InputHandler {
   readonly element: HTMLElement
   /** The text that the IME is still changing, which has to be underlined. */
   readonly composed: { readonly from: number; readonly to: number } | undefined
-  setReadOnly(readOnly: boolean): void
+  applyOptions(): void
   /** Goes on with the model that the view has now. */
   open(): void
-  /** Has the menu that is about to open belong to the text. */
-  offerMenu(event: MouseEvent): void
   /** Has a composition go on in the right place after a change of the document. */
   follow(changes: Changes): void
   /** Moves the browser's selection to the model's. */
@@ -53,7 +50,6 @@ const TEXTBOX = {
  */
 export function attachInput(view: EditorView): InputHandler {
   const { content } = view
-  let { model } = view
   const abort = new AbortController()
   let focused = false
   let composed: { from: number; to: number } | undefined
@@ -61,7 +57,6 @@ export function attachInput(view: EditorView): InputHandler {
   /** Where the composition began. The rows on the page keep their places of then until it ends. */
   let composedStart = 0
   let isReading = false
-  let readOnly = view.options.readOnly ?? false
   const field = view.nativeSelection ? undefined : new InputField(view)
   /** The browser selection that this handler set last, to recognize its own change events. */
   let written: Parameters<globalThis.Selection['setBaseAndExtent']> | undefined
@@ -73,9 +68,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   const element = field?.element ?? content
   for (const [name, value] of Object.entries(TEXTBOX)) element.setAttribute(name, value)
-  element.setAttribute('aria-label', view.options.label ?? 'Code editor')
   if (field) {
-    field.element.readOnly = readOnly
     content.prepend(element)
     // What the browser would give the focus goes on to the field.
     content.tabIndex = -1
@@ -115,7 +108,8 @@ export function attachInput(view: EditorView): InputHandler {
 
   /** The text the browser wants to replace, when that is not the selection. */
   const targetOf = (event: InputEvent): SelectionRange | undefined => {
-    if (model.selection.ranges.length > 1) return
+    const { selection } = view.model
+    if (selection.ranges.length > 1) return
     if (field) {
       const { selected } = field
       return selected === 'all' ? undefined : selected
@@ -125,7 +119,7 @@ export function attachInput(view: EditorView): InputHandler {
     const anchor = view.positionFromDom(range.startContainer, range.startOffset)
     const head = view.positionFromDom(range.endContainer, range.endOffset)
     if (anchor === null || head === null) return undefined
-    const main = mainRange(model.selection)
+    const main = mainRange(selection)
     return anchor === rangeFrom(main) && head === rangeTo(main) ? undefined : { anchor, head }
   }
 
@@ -136,9 +130,10 @@ export function attachInput(view: EditorView): InputHandler {
     // The browser knows best which words to delete, and has them all in the field.
     if (field && !field.isStale && /^delete(?!Content|By)/.test(inputType)) return
     event.preventDefault()
-    if (readOnly) return
+    if (view.options.readOnly) return
     view.flush()
     view.columnGoals = undefined
+    const { model } = view
     const data = event.data ?? event.dataTransfer?.getData('text/plain')
     const deleting = inputType.startsWith('delete')
     let typed: string | undefined
@@ -173,7 +168,7 @@ export function attachInput(view: EditorView): InputHandler {
 
   const applyInput = (change: Change, head = change.from + change.insert.length) => {
     isReading = true
-    const isApplied = model.edit({
+    const isApplied = view.model.edit({
       changes: [change],
       selection: singleSelection(head),
       group: 'type'
@@ -182,10 +177,34 @@ export function attachInput(view: EditorView): InputHandler {
     return isApplied
   }
 
-  /** Takes over what the browser changed in the row that holds its caret. */
-  const readBack = (fromComposition: boolean): Row | undefined => {
-    // The browser can finish an IME update after another editor replaced its text.
-    if (fromComposition && !composed) return undefined
+  /** Reads native edits from the field or, on touch devices, the row under the caret. */
+  const readInput = (fromComposition: boolean): Row | undefined => {
+    const { model } = view
+    // An IME may finish after another editor replaced its text or the view became read-only.
+    if (view.options.readOnly || (fromComposition && !composed)) {
+      field?.open()
+      field?.fill()
+      return
+    }
+    if (field) {
+      const { isStale } = field
+      const change = field.read()
+      if (!change) return
+      const { insert, caret } = change
+      // Out of date, the field only knows what is new.
+      if (isStale && !composed) insertText(model, insert)
+      else {
+        const { from, to } = change
+        if (!applyInput({ from, to, insert: model.text.create(insert) }, caret)) field.invalidate()
+      }
+      if (composed) {
+        composed.from = Math.min(composed.from, change.from)
+        composed.to = Math.min(composed.from + composedLength, model.text.length)
+      }
+      if (insert) view.onTyped?.(insert)
+      view.reveal()
+      return
+    }
     const selection = getSelection()
     const row = view.rows.holding(selection?.focusNode ?? null)
     if (!row) return undefined
@@ -209,40 +228,16 @@ export function attachInput(view: EditorView): InputHandler {
     return row
   }
 
-  /** Takes over what the browser changed in the field. */
-  const readField = (field: InputField, fromComposition: boolean) => {
-    // As above, and the field has to show what is there now.
-    if (fromComposition && !composed) {
-      field.open()
-      return field.fill()
-    }
-    const { isStale } = field
-    const change = field.read()
-    if (!change) return
-    const { insert, caret } = change
-    // Out of date, the field only knows what is new.
-    if (isStale && !composed) insertText(model, insert)
-    else {
-      const { from, to } = change
-      if (!applyInput({ from, to, insert: model.text.create(insert) }, caret)) field.invalidate()
-    }
-    if (composed) {
-      composed.from = Math.min(composed.from, change.from)
-      composed.to = Math.min(composed.from + composedLength, model.text.length)
-    }
-    if (insert) view.onTyped?.(insert)
-    view.reveal()
-  }
-
   on('input', event => {
     view.columnGoals = undefined
     const fromComposition = event.isComposing || event.inputType === 'insertCompositionText'
-    if (field) return readField(field, fromComposition)
-    const row = readBack(fromComposition)
-    if (!composed) view.repairRows(row)
+    const row = readInput(fromComposition)
+    if (!field && !composed) view.repairRows(row)
   })
   on('compositionstart', () => {
+    if (view.options.readOnly) return
     view.columnGoals = undefined
+    const { model } = view
     // Composition edits a single place in a single row.
     const main = mainRange(model.selection)
     if (model.selection.ranges.length > 1) model.select(singleSelection(main.anchor, main.head))
@@ -256,15 +251,14 @@ export function attachInput(view: EditorView): InputHandler {
   })
   on('compositionupdate', event => (composedLength = event.data.length))
   on('compositionend', event => {
+    const row = readInput(true)
     if (field) {
-      readField(field, true)
       composed = undefined
       field.invalidate()
       return view.requestRender()
     }
-    const row = readBack(true)
     // WebKit drops a row that is empty for a moment, so the text ends up outside of all rows.
-    if (!row && composed) applyInput({ ...composed, insert: model.text.create(event.data) })
+    if (!row && composed) applyInput({ ...composed, insert: view.model.text.create(event.data) })
     composed = undefined
     view.repairRows(row)
   })
@@ -290,7 +284,7 @@ export function attachInput(view: EditorView): InputHandler {
     if (!focused) return
     if (field) return composed ? field.place() : field.invalidate()
     if (composed) return
-    const { anchor, head } = mainRange(model.selection)
+    const { anchor, head } = mainRange(view.model.selection)
     const selection = getSelection()
     const focus = view.domNode(head)
     const offset = view.domOffset
@@ -305,6 +299,7 @@ export function attachInput(view: EditorView): InputHandler {
     'selectionchange',
     () => {
       if (!focused || composed) return
+      const { model } = view
       if (field) {
         const { selected } = field
         if (selected === 'all') selectAll(model)
@@ -329,10 +324,11 @@ export function attachInput(view: EditorView): InputHandler {
 
   const copy = (event: ClipboardEvent) => {
     event.preventDefault()
+    const { model } = view
     const copied = copySelection(model)
     if (!copied) return
     event.clipboardData?.setData('text/plain', copied.text)
-    if (event.type === 'cut' && !readOnly)
+    if (event.type === 'cut' && !view.options.readOnly)
       run(() => replaceSelections(model, (_, index) => ({ ...copied.parts[index]!, insert: '' })))
   }
   on('copy', copy)
@@ -340,11 +336,11 @@ export function attachInput(view: EditorView): InputHandler {
   on('paste', event => {
     event.preventDefault()
     const pasted = event.clipboardData?.getData('text/plain')
-    if (pasted && !readOnly) run(() => pasteText(model, pasted))
+    if (pasted && !view.options.readOnly) run(() => pasteText(view.model, pasted))
   })
   on('dragstart', event => event.preventDefault())
 
-  attachMouse(view, abort.signal)
+  attachMouse(view, abort.signal, field)
 
   return {
     get focused() {
@@ -354,23 +350,15 @@ export function attachInput(view: EditorView): InputHandler {
     get composed() {
       return composed
     },
-    setReadOnly(value) {
-      readOnly = value
-      if (field) field.element.readOnly = value
+    applyOptions() {
+      element.setAttribute('aria-label', view.options.label ?? 'Code editor')
+      if (view.options.readOnly) composed = undefined
+      if (field) field.element.readOnly = !!view.options.readOnly
     },
     open() {
-      model = view.model
       field?.open()
       composed = undefined
       if (focused) field?.invalidate()
-    },
-    offerMenu(event) {
-      if (!field) return
-      // The page would take the focus away from the field.
-      event.preventDefault()
-      view.focus()
-      view.flush()
-      field.offerMenu(event)
     },
     follow(changes) {
       if (!composed || isReading) return
@@ -398,36 +386,8 @@ function handleGutter(view: EditorView, event: MouseEvent): boolean {
   return part === 'fold' && view.toggleFold(line)
 }
 
-/** More carets than this are of no use, but would slow every key down. */
-const HIGHEST_RECTANGLE = 10_000
-
-interface Corner {
-  readonly line: number
-  readonly column: number
-}
-
-/** Selects the same columns in neighbouring lines. */
-export function rectangle({ model, tabSize }: EditorView, start: Corner, end: Corner): Selection {
-  const { text } = model
-  const ranges: SelectionRange[] = []
-  const step = start.line < end.line ? 1 : -1
-  const count = Math.min(Math.abs(end.line - start.line) + 1, HIGHEST_RECTANGLE)
-  for (let index = 0; index < count; index++) {
-    const { from, to } = text.line(start.line + index * step)
-    const line = text.slice(from, Math.min(to, from + LONGEST_WHOLE_LINE))
-    ranges.push({
-      anchor: from + offsetAt(line, start.column, tabSize),
-      head: from + offsetAt(line, end.column, tabSize)
-    })
-  }
-  // Lines that are too short for the columns only get a caret if all are.
-  const reached = ranges.filter(range => !isCaret(range))
-  const chosen = reached.length ? reached : ranges
-  return createSelection(chosen, chosen.length - 1)
-}
-
 /** Selects with the mouse. Touches are left to the browser. */
-function attachMouse(view: EditorView, signal: AbortSignal): void {
+function attachMouse(view: EditorView, signal: AbortSignal, field?: InputField): void {
   const { canvas, dom } = view
   let pointerType = 'mouse'
   canvas.addEventListener('pointerdown', event => (pointerType = event.pointerType), { signal })
@@ -453,7 +413,7 @@ function attachMouse(view: EditorView, signal: AbortSignal): void {
       if (event.button === 2 || (isMac && event.ctrlKey)) {
         if (!ranges.some(r => rangeFrom(r) <= position && position <= rangeTo(r)))
           model.select(singleSelection(position))
-        return view.input.offerMenu(event)
+        return field?.offerMenu(event)
       }
       if (event.button !== 0) return
       event.preventDefault()

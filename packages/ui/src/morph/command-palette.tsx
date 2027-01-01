@@ -29,6 +29,7 @@ type MorphCommandPaletteProps<TItem extends CommandItem = CommandItem> = Omit<
   /** Sizes the in-flow anchor that the pill occupies. */
   class?: JSX.ClassValue
   surfaceClass?: JSX.ClassValue
+  onPhaseChange?: (phase: MorphPhase) => void
 }
 
 const PILL_HEIGHT = 30
@@ -54,19 +55,14 @@ export function MorphCommandPalette<TItem extends CommandItem>(
   let input: HTMLInputElement | undefined
   let layer: HTMLDivElement | undefined
   let returnFocus: HTMLElement | null = null
-  let lastItems: CommandResultList<TItem> = NO_ITEMS
-  let lastQuery = ''
   let disposed = false
-  // Hosts empty their results the moment a palette closes; the folding panel keeps its last frame.
-  // The folded pill has no results, so its field points at none.
-  const items = createMemo(() => {
-    if (props.open) lastItems = props.items
-    return props.open ? props.items : phase() === 'collapsed' ? NO_ITEMS : lastItems
-  })
-  const query = createMemo(() => {
-    if (props.open) lastQuery = props.query
-    return props.open ? props.query : phase() === 'collapsed' ? '' : lastQuery
-  })
+  // Hosts clear the search on dismissal. Release the displayed results once the panel is hidden.
+  const items = createMemo<CommandResultList<TItem>>(previous =>
+    props.open ? props.items : phase() === 'collapsed' ? NO_ITEMS : (previous ?? NO_ITEMS)
+  )
+  const query = createMemo<string>(previous =>
+    props.open ? props.query : phase() === 'collapsed' ? '' : (previous ?? '')
+  )
   const active = () => props.open || phase() !== 'collapsed'
   const compact = () => rect().width > 0 && rect().width < 96
   const measure = () => {
@@ -182,11 +178,11 @@ export function MorphCommandPalette<TItem extends CommandItem>(
         expanded={props.open}
         label={props.open ? (props.title ?? 'Commands') : props.pillLabel}
         placeholder={
-          props.open
+          active()
             ? (props.placeholder ?? 'Type a command…')
             : (props.pillPlaceholder ?? props.placeholder ?? 'Search…')
         }
-        icon={props.open ? props.searchIcon : 'search'}
+        icon={active() ? props.searchIcon : 'search'}
         loading={props.loading}
         inputRef={element => {
           input = element
@@ -259,7 +255,7 @@ export function MorphCommandPalette<TItem extends CommandItem>(
           onKeyDown={keydown}
         >
           <CommandRoot
-            open={props.open}
+            open={active()}
             onOpenChange={props.onOpenChange}
             query={query()}
             onQueryChange={value => {
@@ -284,7 +280,10 @@ export function MorphCommandPalette<TItem extends CommandItem>(
               maxHeight={`calc(100dvh - ${rect().top}px - 1rem)`}
               header={header()}
               class={classes(PILL, props.surfaceClass)}
-              onPhaseChange={setPhase}
+              onPhaseChange={next => {
+                setPhase(next)
+                props.onPhaseChange?.(next)
+              }}
             >
               <div class="flex min-h-0 flex-col border-t border-[var(--salp-divider-color)]">
                 <CommandFilters>{props.filters}</CommandFilters>

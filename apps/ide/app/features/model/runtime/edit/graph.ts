@@ -20,7 +20,14 @@ const SAMPLES = 160
 
 /** The curves of the selected bone and channel: what the viewer plays, and edits of their keys. */
 export function createAnimationGraph({
-  state: { selection, sidePanel, previewRef, timelineView, writeTimelineView },
+  state: {
+    selection,
+    sidePanel,
+    previewRef,
+    timelineView,
+    writeTimelineView,
+    persistModelViewState
+  },
   openAnimation: { animationDocument, selectedAnimation, animateStatus, setAnimateStatus },
   animation,
   isElementLocked,
@@ -108,7 +115,7 @@ export function createAnimationGraph({
   return {
     setTimelineView(view: 'dope' | 'graph') {
       writeTimelineView(view)
-      selection.persistModelViewState()
+      persistModelViewState()
     },
     /** What the graph shows and does. */
     view: {

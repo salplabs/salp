@@ -114,8 +114,11 @@ export function peek(
     const model = new EditorModel(lease.document)
     // A click has already put the caret there. The document may be shorter than what was shown.
     model.select(clampSelection(preview.selection, model.text.length))
-    view.open(model, { ...view.options, readOnly: false }, { ...scrollPosition, left: scrollLeft })
-    view.input.element.setAttribute('aria-label', 'Edit preview')
+    view.open(
+      model,
+      { ...view.options, readOnly: false, label: 'Edit preview' },
+      { ...scrollPosition, left: scrollLeft }
+    )
     preview.dispose()
     view.focus()
     view.flush()

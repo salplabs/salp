@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it, vi } from 'vitest'
 import { EditorGroupStore, MAX_EDITOR_GROUPS } from './ideGroups'
@@ -387,7 +388,7 @@ describe('EditorGroupStore', () => {
     expect(groups.findTabByPath('BP/entities/Cow.json')?.tab.id).toBe(first.id)
     expect(groups.listTabs().filter(tab => tab.kind === 'file')).toHaveLength(1)
 
-    groups.remapPath('./BP/entities', 'RP/entities')
+    groups.remapPath(new WorkspaceMove('./BP/entities', 'RP/entities'))
     expect(
       groups
         .listTabs()
@@ -480,7 +481,7 @@ describe('EditorGroupStore', () => {
     groups.openTab(createFileTab({ path: a.path, preview: false }))
     groups.openTab(createFileTab({ path: b.path, preview: false }))
 
-    groups.remapPath('src', 'lib')
+    groups.remapPath(new WorkspaceMove('src', 'lib'))
     expect(
       groups.listTabs().filter(tab => tab.kind === 'file' && tab.path === 'lib/a.ts')
     ).toHaveLength(1)

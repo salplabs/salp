@@ -7,7 +7,7 @@ export type NudgeDirection = 'left' | 'right' | 'up' | 'down'
 
 /** Commands for what the viewport shows, and for moving the selection with the arrow keys. */
 export function createViewCommands(
-  { selection, previewRef, cameraQuaternion }: ModelEditState,
+  { selection, previewRef, cameraQuaternion, persistModelViewState }: ModelEditState,
   { transform }: { transform: (payload: ViewportTransformPayload) => void }
 ) {
   return {
@@ -50,7 +50,7 @@ export function createViewCommands(
         ...selection.hiddenBones(),
         ...Object.fromEntries(names.map(name => [name, hide]))
       })
-      selection.persistModelViewState()
+      persistModelViewState()
     },
 
     toggleProjection() {

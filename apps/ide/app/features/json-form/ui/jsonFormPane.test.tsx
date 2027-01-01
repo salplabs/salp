@@ -16,7 +16,7 @@ import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import { rangeGeometry } from '../../../../test/rangeGeometry'
 import { JsonVisualEditor } from './JsonVisualEditor'
 import { showSession } from '~/workbench/editor/pane.fixture'
-import { jsonFormPane } from './jsonFormPane'
+import { jsonFormPane } from './parts'
 
 const SOURCE = '{"name":"Bee","enabled":false,"settings":{"health":10}}'
 

@@ -8,10 +8,22 @@ export const AGENT_PROVIDERS = ['claude', 'codex'] as const
 export type AgentProviderId = (typeof AGENT_PROVIDERS)[number]
 /** `ask` before commands, let a reviewer decide (`auto`), or `full` access. */
 export type AgentAccess = 'ask' | 'auto' | 'full'
-export type AgentEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type AgentEffort = (typeof AGENT_EFFORTS)[number]
 
 export const AGENT_ACCESS: readonly AgentAccess[] = ['ask', 'auto', 'full']
-const AGENT_EFFORTS: readonly AgentEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+export const PROVIDER_LABELS: Record<AgentProviderId, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex'
+}
+
+export function isProvider(value: unknown): value is AgentProviderId {
+  return AGENT_PROVIDERS.some(id => value === id)
+}
+
+export function isEffort(value: unknown): value is AgentEffort {
+  return AGENT_EFFORTS.some(effort => value === effort)
+}
 
 /** The file an edit is being written to, its lines so far and the last of them. */
 export type AgentWriting = { path: string | null; lines: number; tail: string }
@@ -162,21 +174,14 @@ function asString(value: unknown, max: number): string | null {
   return trimmed
 }
 
-function asEnum<T extends string>(value: unknown, allowed: readonly T[]): T | null {
-  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
-    ? (value as T)
-    : null
-}
-
 /** Accept only a complete turn payload. Provider auth is the CLI login, never an API key. */
 export function parseTurnRequest(value: unknown): AgentTurnRequest | null {
   if (!value || typeof value !== 'object') return null
   const body = value as Record<string, unknown>
-  const provider = asEnum(body.provider, AGENT_PROVIDERS)
-  const effort = asEnum(body.effort, AGENT_EFFORTS)
+  const { provider, effort } = body
   const model = asString(body.model, MAX_MODEL)
   const prompt = asString(body.prompt, MAX_PROMPT)
-  if (!provider || !effort || !model || !prompt) return null
+  if (!isProvider(provider) || !isEffort(effort) || !model || !prompt) return null
   const cwd = body.cwd === null || body.cwd === undefined ? null : asString(body.cwd, 1024)
   if (body.cwd != null && !cwd) return null
   const context =
@@ -207,7 +212,7 @@ export function parseTurnRequest(value: unknown): AgentTurnRequest | null {
     clientSessionId: session('clientSessionId'),
     clientTurnId: session('clientTurnId'),
     ...(body.fork === true && session('resumeSessionId') ? { fork: true } : {}),
-    access: asEnum(body.access, AGENT_ACCESS) ?? 'ask',
+    access: AGENT_ACCESS.find(value => value === body.access) ?? 'ask',
     webSearch: body.webSearch === true,
     ...(body.suggestions === true ? { suggestions: true } : {}),
     ...(body.desk === true ? { desk: true } : {})

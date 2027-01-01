@@ -1,12 +1,18 @@
 import { fileCategory } from '~/files/editorDefaults'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { documentResourceFor } from '~/workbench/editor/editorBindings'
-import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
+import type { DialogueEditorActionState } from '../dialogueActions'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { defineDocumentEditor } from '~/workbench/studio/ui/documentEditor'
 import { createDialogueTab, type IdeDialogueTab } from '../dialogueContracts'
 import type { DialogueStudioProps } from '../runtime/createDialogueStudio'
 
-export const dialogueEditor = defineDocumentEditor<IdeDialogueTab, DialogueStudioProps>({
+export const dialogueEditor = defineDocumentEditor<
+  IdeDialogueTab,
+  DialogueStudioProps,
+  ModelPreviewContext,
+  DialogueEditorActionState
+>({
   kind: 'dialogue',
   title: 'Dialogue Studio',
   icon: 'i-lucide-messages-square',
@@ -37,7 +43,7 @@ export const dialogueEditor = defineDocumentEditor<IdeDialogueTab, DialogueStudi
         lspConnection,
         lspUri,
         filePath: tab.path,
-        modelPreviewContext: editorSessionContext(session),
+        modelPreviewContext: session.context,
         onOpenSource: () => emit({ type: 'open-source', path: tab.path }),
         onStateChange: state => emit({ type: 'state-change', state })
       })

@@ -1,9 +1,15 @@
-import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
+import {
+  separateStep,
+  type ResourceTransaction,
+  type TransactionResource
+} from '@salplabs/ide-core/workspace'
 
 /** Cursor and save checkpoint for a bounded list of reversible edits. */
 export abstract class HistoryEntries<Entry extends { transaction?: ResourceTransaction }> {
   protected entries: Entry[] = []
   protected cursor = 0
+  /** The file whose edits these are, which takes part in shared steps. */
+  member?: TransactionResource
   private cleanPointer = 0
   /** The newest entry when the last save started. Later edits don't extend it. */
   private saved: Entry | undefined
@@ -91,8 +97,7 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
 
   protected recordEntry(entry: Entry): boolean {
     if (this.cursor < this.entries.length) {
-      this.forget(this.entries.splice(this.cursor))
-      if (this.cleanPointer > this.cursor) this.cleanPointer = -1
+      this.dropRedo(this.cursor)
     }
     this.entries.push(entry)
     this.cursor = this.entries.length
@@ -103,8 +108,31 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
   }
 
   /** Every entry leaves through here, because other files can share its step. */
-  private forget(entries: readonly Entry[]): void {
-    for (const { transaction } of entries) transaction?.owner.forget(transaction)
+  private remove(from: number, count = this.entries.length): void {
+    const undone = this.cursor - from
+    this.entries.splice(from, count).forEach(({ transaction }, index) => {
+      if (transaction && this.member)
+        transaction.owner.leave(transaction, this.member, index < undone ? 'undo' : 'redo')
+    })
+  }
+
+  private dropRedo(from: number): void {
+    this.remove(from)
+    if (this.cleanPointer > from) this.cleanPointer = -1
+  }
+
+  separateTransaction(transaction: ResourceTransaction): void {
+    const entry = this.entries.find(entry => entry.transaction === transaction)
+    if (!entry || !this.member) return
+    entry.transaction = separateStep(transaction, this.member)
+    this.changed()
+  }
+
+  dropTransaction(transaction: ResourceTransaction): void {
+    const from = this.entries.findIndex(entry => entry.transaction === transaction)
+    if (from < this.cursor) return
+    this.dropRedo(from)
+    this.changed()
   }
 
   /**
@@ -134,7 +162,7 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
       const folded = this.foldEntries(saved, foldCount)
       if (folded) {
         this.entries.splice(saved, foldCount, folded)
-        this.forget(this.entries.splice(0, saved))
+        this.remove(0, saved)
         this.cursor -= count
         this.cleanPointer = 0
         return
@@ -145,14 +173,14 @@ export abstract class HistoryEntries<Entry extends { transaction?: ResourceTrans
 
   /** Remove steps that cannot be replayed, even as a folded entry. */
   protected discardOldest(count: number): void {
-    this.forget(this.entries.splice(0, count))
+    this.remove(0, count)
     this.cursor = Math.max(0, this.cursor - count)
     // A checkpoint that fell off stays unreachable (dirty) until the next save.
     if (this.cleanPointer >= 0) this.cleanPointer = Math.max(-1, this.cleanPointer - count)
   }
 
   reset(): void {
-    this.forget(this.entries.splice(0))
+    this.remove(0)
     this.cursor = 0
     this.markClean()
   }

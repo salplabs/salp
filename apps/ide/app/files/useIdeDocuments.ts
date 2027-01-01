@@ -3,6 +3,7 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createVoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import { createExplorerClipboardStore } from '~/workbench/explorer/explorerClipboard'
 import { createEditorWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { clearBedrockFileTypeCache } from './bedrockFileTypes'
 import type { OpenedFileStore } from './openedFiles'
 
 export type IdeDocuments = Omit<
@@ -17,17 +18,20 @@ export function createIdeDocuments(
 ) {
   const explorerClipboard = createExplorerClipboardStore()
   const voxelClipboard = createVoxelClipboardStore()
-  const { documents, activeProject } = createEditorWorkspace(new TabHost(editors), {
-    openedFiles,
-    clearClipboards() {
-      explorerClipboard.clear()
-      voxelClipboard.clear()
-    }
+  const { documents, activeProject } = createEditorWorkspace(new TabHost(editors), opening => {
+    clearBedrockFileTypeCache()
+    if (opening) openedFiles?.clear()
   })
+  activeProject.onEnd(() => {
+    if (!documents.controller.signal.aborted) return
+    explorerClipboard.clear()
+    voxelClipboard.clear()
+  })
+  documents.subscribeMoves(explorerClipboard.move)
   return Object.assign(documents, {
     explorerClipboard,
     voxelClipboard,
     activeProject,
-    dispose: activeProject.dispose
+    dispose: activeProject.disposeActivation
   })
 }

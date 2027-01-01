@@ -7,18 +7,13 @@ type StudioPane = {
   isConnected(): boolean
   handleNow(): Pick<
     EditorPaneHandle,
-    'flush' | 'hasPendingEdits' | 'persistTransientState' | 'heldBytes'
+    'flush' | 'hasPendingEdits' | 'persistTransientState' | 'park'
   > | null
   keep(): boolean
   close(): void
 }
 
-/**
- * How much all hidden studios of a window may hold together. Most of a studio is its canvas: 31 MB
- * for 1200 × 800 points on a high-resolution screen. Its elements take 2 to 6 MB, which is all that
- * a form or dialogue holds. A world adds 32 bytes for each block face, so 64 MB for two million. So
- * there is room for about six models or textures, or for a large world and three of them.
- */
+/** The shared budget includes renderer allocations and browser-owned view storage. */
 const LIMIT = 256 * 1024 * 1024
 
 /**
@@ -48,12 +43,6 @@ export function createKeptStudios(limit = LIMIT) {
   const hidden = new Map<() => void, number>()
   function track({ isShown, isConnected, handleNow, keep, close }: StudioPane) {
     let view: HTMLElement | undefined
-    const pending = () => untrack(() => handleNow()?.hasPendingEdits?.())
-    async function release() {
-      if (pending()) await handleNow()?.flush?.()
-      if (!untrack(isShown) && !pending()) close()
-    }
-    const drop = () => void release().catch(console.error)
     // A studio can finish loading while it is hidden, and is only then as large as it gets.
     const state = () => (isShown() ? 'shown' : isConnected() ? 'hidden' : 'loading')
     createEffect(state, state => {
@@ -62,12 +51,44 @@ export function createKeptStudios(limit = LIMIT) {
       const focused = document.activeElement
       if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
       const handle = handleNow()
-      // Keep a loading pane until it has connected.
-      if (handle && !untrack(keep)) return drop()
-      // Another tab can save this document while the studio stays hidden.
-      if (pending()) void Promise.resolve(handle?.flush?.()).catch(console.error)
-      const bytes = (view ? viewBytes(view) : 0) + untrack(() => handle?.heldBytes?.() ?? 0)
-      return hide(bytes, drop)
+      let active = true
+      let evict = !!handle && !untrack(keep)
+      let flushing = false
+      let retry: ReturnType<typeof setTimeout> | undefined
+      const pending = () => untrack(() => handle?.hasPendingEdits?.())
+      async function transfer(again = true) {
+        if (flushing || !active || retry !== undefined) return
+        if (pending()) {
+          flushing = true
+          try {
+            await handle?.flush?.()
+          } catch (error) {
+            console.error(error)
+            if (active && again)
+              retry = setTimeout(() => {
+                retry = undefined
+                void transfer(false)
+              }, 250)
+            return
+          } finally {
+            flushing = false
+          }
+        }
+        if (active && evict && !untrack(isShown) && !pending()) close()
+      }
+      // A loading pane can connect while hidden. Eviction shares the handoff started here.
+      if (evict || pending()) void transfer()
+      const remove = evict
+        ? undefined
+        : hide((view ? viewBytes(view) : 0) + untrack(() => handle?.park?.() ?? 0), () => {
+            evict = true
+            void transfer()
+          })
+      return () => {
+        active = false
+        clearTimeout(retry)
+        remove?.()
+      }
     })
     return (element: HTMLElement) => void (view = element)
   }

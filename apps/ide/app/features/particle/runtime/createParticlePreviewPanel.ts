@@ -197,6 +197,7 @@ export function createParticlePreviewPanel(
     }
   }
   const exposed = {
+    park: () => viewport.current?.renderer.park() ?? 0,
     reload: () => mountPreview(),
     ...playback.commands,
     setCameraView,

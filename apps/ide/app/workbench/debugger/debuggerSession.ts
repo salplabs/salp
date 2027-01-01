@@ -1,4 +1,8 @@
-import type { DebuggerCommand, DebuggerRequest } from '@salplabs/ide-runtime/protocol'
+import type {
+  DebuggerCommand,
+  DebuggerRequest,
+  MinecraftLinkState
+} from '@salplabs/ide-runtime/protocol'
 import { assertPhase, createGenerationGate } from '@salplabs/task-queue'
 import { createMemo } from '@solidjs/signals'
 import { Cell } from '~/shared/cell'
@@ -6,10 +10,18 @@ import { Cell } from '~/shared/cell'
 /** What the debugger is doing. `idle` and `building` have no session with Minecraft yet. */
 type DebuggerPhase =
   | { kind: 'idle' | 'building' }
-  | { kind: 'listening' | 'connecting' | 'running' | 'paused'; sessionId: string }
+  | { kind: 'connecting'; sessionId: string }
+  | { kind: 'listening'; sessionId: string; link: MinecraftLinkState | null; rejoin: Rejoin }
+  | { kind: 'running' | 'paused'; sessionId: string; peer: Peer }
   | Configuring
 
+type Rejoin = { token: string; accepted: boolean } | null
+type Peer = { address: string; trusted: boolean }
+
 type Configuring = {
+  peer: Peer
+  requiresPasscode: boolean
+  passcode: string
   kind: 'configuring'
   sessionId: string
   configured: boolean
@@ -25,7 +37,7 @@ type DebuggerStatus = DebuggerPhase['kind']
 const PREVIOUS: Record<Exclude<DebuggerStatus, 'idle'>, readonly DebuggerStatus[]> = {
   building: ['idle'],
   // A session listens again once Minecraft disconnected, such as to join its world again.
-  listening: ['idle', 'building', 'configuring', 'running', 'paused'],
+  listening: ['idle', 'building', 'listening', 'configuring', 'running', 'paused'],
   connecting: ['idle', 'building', 'listening'],
   configuring: ['idle', 'building', 'listening', 'connecting'],
   running: ['configuring', 'paused', 'running'],
@@ -39,6 +51,14 @@ const configured = (phase: DebuggerPhase) =>
     : phase.kind === 'running' || phase.kind === 'paused'
 const busy = (phase: DebuggerPhase) => phase.kind === 'configuring' && phase.flight !== null
 const confirmed = (phase: DebuggerPhase) => phase.kind === 'configuring' && phase.peerConfirmed
+
+const link = (phase: DebuggerPhase) => (phase.kind === 'listening' ? phase.link : null)
+const needsRejoin = (phase: DebuggerPhase) =>
+  phase.kind === 'listening' && phase.rejoin?.accepted === false
+const peer = (phase: DebuggerPhase) => ('peer' in phase ? phase.peer : null)
+const passcode = (phase: DebuggerPhase) => (phase.kind === 'configuring' ? phase.passcode : '')
+const requiresPasscode = (phase: DebuggerPhase) =>
+  phase.kind === 'configuring' && phase.requiresPasscode
 
 export type Send = (request: DebuggerRequest) => Promise<unknown>
 
@@ -79,6 +99,12 @@ export function createDebuggerSession(send: Send) {
       configured: createMemo(() => configured(phase.value)),
       configurationBusy: createMemo(() => busy(phase.value)),
       peerConfirmed: createMemo(() => confirmed(phase.value)),
+      link: createMemo(() => link(phase.value)),
+      needsRejoin: createMemo(() => needsRejoin(phase.value)),
+      peerAddress: createMemo(() => peer(phase.value)?.address ?? ''),
+      peerTrusted: createMemo(() => peer(phase.value)?.trusted ?? false),
+      passcode: createMemo(() => passcode(phase.value)),
+      requiresPasscode: createMemo(() => requiresPasscode(phase.value)),
       error: () => error.value
     },
     snapshot: () => ({
@@ -87,6 +113,12 @@ export function createDebuggerSession(send: Send) {
       configured: configuredNow(),
       configurationBusy: busy(phase.now),
       peerConfirmed: confirmed(phase.now),
+      link: link(phase.now),
+      needsRejoin: needsRejoin(phase.now),
+      peerAddress: peer(phase.now)?.address ?? '',
+      peerTrusted: peer(phase.now)?.trusted ?? false,
+      passcode: passcode(phase.now),
+      requiresPasscode: requiresPasscode(phase.now),
       error: error.now
     }),
     phaseNow: () => phase.now,
@@ -97,7 +129,20 @@ export function createDebuggerSession(send: Send) {
       if (next.kind !== 'idle') assertPhase(phase.now.kind, PREVIOUS[next.kind], next.kind)
       phase.set(next)
     },
-    updateConfiguration(patch: Partial<Omit<Configuring, 'kind' | 'sessionId'>>) {
+    rejoinWorld() {
+      const current = phase.now
+      if (current.kind === 'listening' && current.rejoin?.accepted === false)
+        phase.set({ ...current, rejoin: { token: current.rejoin.token, accepted: true } })
+    },
+    takeRejoin() {
+      const current = phase.now
+      if (current.kind !== 'listening' || !current.rejoin?.accepted) return null
+      phase.set({ ...current, rejoin: null })
+      return current.rejoin.token
+    },
+    updateConfiguration(
+      patch: Partial<Omit<Configuring, 'kind' | 'sessionId' | 'peer' | 'requiresPasscode'>>
+    ) {
       if (phase.now.kind === 'configuring') phase.set({ ...phase.now, ...patch })
     },
     epoch: () => gate.generation,

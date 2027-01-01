@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../../test/editors'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
@@ -171,7 +172,7 @@ describe('Particle and coordinate preview lifecycle', () => {
     expect(opened.tab.path).toBe('RP/particles/flame.json')
     expect(groups.referencesPath('RP/particles/flame.json')).toBe(true)
 
-    groups.remapPath('RP/particles/flame.json', 'RP/particles/fire.json')
+    groups.remapPath(new WorkspaceMove('RP/particles/flame.json', 'RP/particles/fire.json'))
     expect(groups.referencesPath('RP/particles/fire.json')).toBe(true)
     expect(groups.referencesPath('RP/particles/flame.json')).toBe(false)
   })
@@ -188,7 +189,7 @@ describe('Particle and coordinate preview lifecycle', () => {
     expect(opened.tab.kind).toBe('server-entity-preview')
     expect(opened.replaced).toEqual([particle])
     expect(groups.referencesPath('BP/entities/cow.json')).toBe(true)
-    groups.remapPath('BP/entities/cow.json', 'BP/entities/horse.json')
+    groups.remapPath(new WorkspaceMove('BP/entities/cow.json', 'BP/entities/horse.json'))
     expect(groups.referencesPath('BP/entities/horse.json')).toBe(true)
   })
 
@@ -200,7 +201,7 @@ describe('Particle and coordinate preview lifecycle', () => {
 
     expect(opened.tab.kind).toBe('server-block-preview')
     expect(groups.referencesPath('BP/blocks/custom_block.json')).toBe(true)
-    groups.remapPath('BP/blocks/custom_block.json', 'BP/blocks/renamed.json')
+    groups.remapPath(new WorkspaceMove('BP/blocks/custom_block.json', 'BP/blocks/renamed.json'))
     expect(groups.referencesPath('BP/blocks/renamed.json')).toBe(true)
   })
 

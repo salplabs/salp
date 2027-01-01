@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { WorkspaceSources } from './workspaceSources'
+import { WorkspaceMove, WorkspaceSources } from './workspaceSources'
 
 it('isolates captured bytes from caller mutation and preserves path case', () => {
   const overlays = new WorkspaceSources()
@@ -87,4 +87,16 @@ it('invalidates clean disk caches recursively while preserving unsaved effective
   expect(source.capture()).toEqual([
     { path: 'RP/b.png', kind: 'binary-overlay', bytes: new Uint8Array([2]) }
   ])
+})
+
+it('moves related sources once, preserving spelling and unrelated prefixes', () => {
+  const sources = new WorkspaceSources()
+  sources.set('a/x', new Uint8Array([1]))
+  sources.set('data/a', new Uint8Array([2]))
+  sources.set('ab/x', new Uint8Array([3]))
+  sources.remap(new WorkspaceMove('./a', 'data/b', [['data/a', 'data/c']]))
+  expect(sources.getBytes('data/b/x')).toEqual(new Uint8Array([1]))
+  expect(sources.getBytes('data/c')).toEqual(new Uint8Array([2]))
+  expect(sources.getBytes('ab/x')).toEqual(new Uint8Array([3]))
+  expect(sources.has('data/a')).toBe(false)
 })

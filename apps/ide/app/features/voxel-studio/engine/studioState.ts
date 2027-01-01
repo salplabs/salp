@@ -55,10 +55,7 @@ export type StudioPlacement = {
   clipboard: VoxelClipboard
   anchor: Cell
   follow: boolean
-  label: string
-  /** Cells cleared when the placement commits (moving a selection). */
-  clear: Box | null
-}
+} & ({ label: 'Move'; sourceBox: Box } | { label: 'Paste' | 'Duplicate' })
 
 export function placementBounds({ anchor, clipboard: { size } }: StudioPlacement): Box {
   return {

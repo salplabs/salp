@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /** Restart a failed workflow run if only GitHub's runners or the network were the cause. */
-import { isMain } from './commands.mjs'
 
 /** The first run and two more. */
 const ATTEMPTS = 3
@@ -34,7 +33,7 @@ export async function isOutage(jobs, { annotations, log }) {
   return failed.length > 0
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { GITHUB_REPOSITORY, GH_TOKEN, RUN_ID } = process.env
     const request = async (path, options) => {

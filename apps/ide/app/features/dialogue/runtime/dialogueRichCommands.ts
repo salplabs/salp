@@ -1,6 +1,5 @@
 import type { Accessor, Setter } from '@solidjs/signals'
 import type { RowChange } from './dialogueRows'
-import type { StudioReadCell } from '~/workbench/studio/runtime/types'
 import {
   isDialogueText,
   type DialogueButton,
@@ -26,9 +25,8 @@ type Context = {
   plainTextRequest: Accessor<PlainTextRequest | null>
   setPlainTextRequest: Setter<PlainTextRequest | null>
   asPlainText: (value: DialogueText | undefined) => string
-  selectedScene: StudioReadCell<DialogueScene | null>
+  selectedScene: Accessor<DialogueScene | null>
 }
-/** Shared dialogue rich commands algorithms, retaining the controller's single state owner. */
 export function createDialogueRichCommands(bindings: Context) {
   function updateRawSceneText(value: string) {
     try {

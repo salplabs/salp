@@ -599,6 +599,19 @@ it('stores and reports the view as it is after a command', async () => {
   await settledTick()
   expect(stored().hiddenBones).toEqual({ root: true })
 })
+it('keeps the live action selection when saving the timeline view', async () => {
+  const f = await fixture()
+  const api = f.runtime().api!
+  f.viewState.modelView = { selectionKind: 'cube', selectionCount: 2, canPaste: true }
+  api.setTimelineView('graph')
+  await settledTick()
+  expect(f.viewState.modelView).toMatchObject({
+    timelineView: 'graph',
+    selectionKind: 'cube',
+    selectionCount: 2,
+    canPaste: true
+  })
+})
 it('keeps what it shows when the model is closed while a conflict is being resolved', async () => {
   const f = await fixture()
   const api = f.runtime().api!

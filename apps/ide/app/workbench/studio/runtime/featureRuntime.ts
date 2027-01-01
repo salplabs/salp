@@ -4,19 +4,12 @@ import type {
   EditorPanelLayoutModel,
   PanelLayoutOptions
 } from '~/workbench/editorPanels/createEditorPanelLayout'
-import type { FooterHintApi, FooterHintProvider } from '~/workbench/editorPanels/footerHints'
-import type { DocumentResource, PreviewResource } from '~/workbench/resources/editorResources'
+import type { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
+import type { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { Accessor } from '@solidjs/signals'
 
-export type PreviewBinding<T> = {
-  current: Accessor<T | null>
-  snapshot(): T | null
-  begin(): number
-  generation(): number
-  isCurrent(generation: number): boolean
-  attach(value: T, generation: number): unknown
-  reset(): void
-}
+export type PreviewBinding<T> = ReturnType<typeof usePreviewResourceBinding<T>>
 export type TranslationInputs = {
   values(): unknown
   connection(): LanguageServerConnection | null | undefined
@@ -27,16 +20,13 @@ export type FeatureRuntime = {
   document: Accessor<DocumentResource | undefined>
   viewState: Accessor<Readonly<Record<string, unknown>> | null | undefined>
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
-  preview<T>(read: () => PreviewResource<T>): PreviewBinding<T>
+  preview: typeof usePreviewResourceBinding
   /** The panels of the studio, as they were left in this tab or the last one of its file. */
   panels(
     descriptors: readonly EditorPanelDescriptor[] | (() => readonly EditorPanelDescriptor[]),
     options?: PanelLayoutOptions
   ): EditorPanelLayoutModel
-  footerHints(
-    read: () => FooterHintApi | null | undefined,
-    provider: FooterHintProvider
-  ): { invalidate(): void }
+  footerHints: typeof useFooterHintBinding
   expressionVariables(read: () => readonly { name: string; detail: string }[]): void
   notify(message: { title: string; description?: string; color?: string; icon?: string }): void
   previewLocale: Accessor<string>

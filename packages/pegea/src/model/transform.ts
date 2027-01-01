@@ -1,7 +1,6 @@
-import { columnAt } from '../text/columns'
+import { measureColumns, rectangle } from '../view/movement'
 import type { Text } from '../text/text'
 import type { EditorView } from '../view/editorView'
-import { rectangle } from '../view/input'
 import { characterAt, charBeside, LETTER, moveByWord, skipKind, wordAt } from './commands'
 import type { EditorModel } from './editorModel'
 import { selectedBlocks } from './lineCommands'
@@ -51,7 +50,7 @@ export function box(view: EditorView, x: number, y: number) {
     const corner = (at: number) => {
       const line = text.lineAt(at)
       const from = text.lineStart(line)
-      return { line, column: columnAt(text.slice(from, at), at - from, tabSize) }
+      return { line, column: measureColumns(text, tabSize, from, at) }
     }
     state = { start: corner(anchor), end: corner(head), selection }
     boxes.set(view, state)

@@ -58,7 +58,7 @@ export function useIdeFileIntake(options: {
 
   function captureContext(intent: IntakeIntent, destination?: string): IntakeContext {
     const project = workspace.projectNow()
-    const controller = documents.controller
+    const controller = intent === 'open' ? documents.controllerForIntake() : documents.controller
     const context: IntakeContext = controller.captureOperation(
       () => active && workspace.projectNow() === project && documents.controller === controller
     )

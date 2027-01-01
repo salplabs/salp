@@ -15,14 +15,14 @@ import {
   createDiffSession,
   createFileSession
 } from '~/workbench/editor/editorSessionFactories'
-import { createServerPreviewSession } from '~/features/serverPreview/serverPreviewSession'
-import { createTextureSession } from '~/features/texture/textureSession'
+import { createServerPreviewSession } from '~/features/serverPreview/ui/parts'
+import { createTextureSession } from '~/features/texture/ui/parts'
 import {
   createParticleEditSession,
   createParticlePreviewSession
-} from '~/features/particle/particleSessions'
-import { createModelEditSetup, createModelPreviewSession } from '~/features/model/modelSessions'
-import { createFlowSession } from '~/features/flow/flowSessionDefinition'
+} from '~/features/particle/ui/parts'
+import { createModelEditSetup, createModelPreviewSession } from '~/features/model/ui/parts'
+import { createFlowSession } from '~/features/flow/ui/parts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import {
   createDocumentResource,

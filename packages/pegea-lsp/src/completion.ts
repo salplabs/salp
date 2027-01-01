@@ -75,8 +75,8 @@ export class Completion {
     private readonly snippets: Snippets,
     private readonly options: CompletionOptions = {}
   ) {
-    this.#popup = new Popup(view, 'salp-completion')
-    this.#details = new Popup(view, 'salp-completion-details')
+    this.#popup = new Popup(view, 'pegea-completion')
+    this.#details = new Popup(view, 'pegea-completion-details')
     this.#details.placement = this.#placeDetails
     this.#rows = new VirtualList(this.#renderRow, this.#selected, index => this.#accept(index))
     this.#popup.element.append(this.#rows.element)
@@ -347,7 +347,7 @@ export class Completion {
   readonly #renderRow = ({ element, icon, label, detail }: ListRow, row: number): void => {
     const item = this.#itemAt(row)
     const isDeprecated = item.deprecated || item.tags?.includes(DEPRECATED)
-    element.classList.toggle('salp-list-deprecated', !!isDeprecated)
+    element.classList.toggle('pegea-list-deprecated', !!isDeprecated)
     this.options.renderIcon?.(icon, item.kind ?? 0)
     renderMatch(label, item.label, matchOffsets(item.label, this.#typed))
     if (item.labelDetails?.detail) label.append(item.labelDetails.detail)

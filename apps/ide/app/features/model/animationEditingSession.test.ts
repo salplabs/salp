@@ -10,7 +10,7 @@ import {
 } from '@salplabs/editor-model'
 import { createKeyCommands } from './runtime/animation/keyCommands'
 import { createModelEditTab } from './modelContracts'
-import { createModelEditSetup } from './modelSessions'
+import { createModelEditSetup } from './ui/parts'
 import type { ModelResource } from './modelEditorResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 

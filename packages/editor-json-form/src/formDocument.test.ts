@@ -147,6 +147,25 @@ describe('listing', () => {
     expect(form(list, { root: '/pair' }).form.canWiden).toBe(false)
   })
 
+  it('keeps a restored page inside the root when a sibling shares its prefix', () => {
+    const { form: paged } = form(
+      { a: { x: 1 }, ab: { y: 2 } },
+      {
+        root: '/a',
+        page: '/ab',
+        isPaged: true
+      }
+    )
+    expect(paged.pagePointer).toBe('/a')
+    expect(lines(paged)).toEqual(['X'])
+  })
+
+  it('falls back to the nearest surviving group of a restored page', () => {
+    const { form: paged } = form({ a: { x: 1 } }, { isPaged: true, page: '/a/x/gone' })
+    expect(paged.pagePointer).toBe('/a')
+    expect(lines(paged)).toEqual(['X'])
+  })
+
   it('shows one group at a time on a page', () => {
     const { form: paged, document } = form(SOURCE, { isPaged: true })
     expect(lines(paged)).toEqual(['Format version', 'Entity'])

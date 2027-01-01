@@ -38,8 +38,8 @@ export function thresholdFailures(base, current, thresholds, failOver = null) {
   }
   return failures
 }
-main(
-  import.meta.url,
+await main(
+  import.meta.main,
   () => {
     const { values, positionals } = parseArgs({
       allowPositionals: true,

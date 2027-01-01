@@ -18,8 +18,8 @@ import { createPermissionBroker } from './permissions'
 import { createToolBroker, type ToolResult } from './toolBroker'
 import { createQuestionBroker, parseAskUser, QUESTION_TIMEOUT_MS } from './questions'
 import type { AgentEvent, AgentHostLimits, AgentHostStatus, AgentProviderStatus } from './protocol'
-import { AGENT_PROVIDERS, errorMessage } from './protocol'
-import { IDE_TOOLS, type IdeToolSpec } from './tools'
+import { AGENT_PROVIDERS, PROVIDER_LABELS, errorMessage } from './protocol'
+import { findTool, type IdeToolSpec } from './tools'
 import { providerBinary, providerBinaryOrNull } from './binaries'
 import type { CodexSession } from './codex'
 
@@ -95,7 +95,7 @@ export function createAgentHost() {
       input: Record<string, unknown>
     ): Promise<ToolResult> {
       const session = toolSessions.get(token)
-      const spec = IDE_TOOLS.find(tool => tool.name === name)
+      const spec = findTool(name)
       const turn = session?.turn
       if (!session || !turn || turn.signal.aborted || !spec)
         return Promise.resolve({ ok: false, output: 'This tool session is no longer available.' })
@@ -173,7 +173,7 @@ export async function agentHostStatus(): Promise<AgentHostStatus> {
       } catch (error) {
         return {
           id,
-          label: programs[id].label,
+          label: PROVIDER_LABELS[id],
           available: false,
           detail: errorMessage(error)
         }

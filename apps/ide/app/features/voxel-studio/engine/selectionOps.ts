@@ -6,6 +6,7 @@ import {
 } from '~/features/shared/voxelBuilderTransforms'
 import {
   boxCells,
+  boxSize,
   boxVolume,
   cloneBlock,
   hasVoxelContent,
@@ -75,31 +76,16 @@ export function replaceEdits(
 }
 
 export function clipboardFromCells(cells: readonly ReadCell[], box: Box): VoxelClipboard {
+  const offset = { xx: 1, xz: 0, zx: 0, zz: 1, x: -box.min.x, y: -box.min.y, z: -box.min.z }
   return {
     blocks: cells.map(cell => ({
-      dx: cell.x - box.min.x,
-      dy: cell.y - box.min.y,
-      dz: cell.z - box.min.z,
+      dx: cell.x + offset.x,
+      dy: cell.y + offset.y,
+      dz: cell.z + offset.z,
       block: cloneBlock(cell.block),
-      ...(cell.voxelData
-        ? {
-            voxelData: transformVoxelData(cell.voxelData, {
-              xx: 1,
-              xz: 0,
-              zx: 0,
-              zz: 1,
-              x: -box.min.x,
-              y: -box.min.y,
-              z: -box.min.z
-            })
-          }
-        : {})
+      ...(cell.voxelData ? { voxelData: transformVoxelData(cell.voxelData, offset) } : {})
     })),
-    size: {
-      x: box.max.x - box.min.x + 1,
-      y: box.max.y - box.min.y + 1,
-      z: box.max.z - box.min.z + 1
-    }
+    size: boxSize(box)
   }
 }
 
@@ -117,24 +103,23 @@ export function transformClipboard(
         : { xx: 1, xz: 0, zx: 0, zz: -1, x: 0, y: 0, z: size.z - 1 }
   return {
     blocks: clipboard.blocks.map(entry => ({
-      dx:
-        transform === 'rotate'
-          ? size.z - 1 - entry.dz
-          : transform === 'mirrorX'
-            ? size.x - 1 - entry.dx
-            : entry.dx,
+      dx: mapping.xx * entry.dx + mapping.xz * entry.dz + mapping.x,
       dy: entry.dy,
-      dz:
-        transform === 'rotate'
-          ? entry.dx
-          : transform === 'mirrorZ'
-            ? size.z - 1 - entry.dz
-            : entry.dz,
+      dz: mapping.zx * entry.dx + mapping.zz * entry.dz + mapping.z,
       block: transformBuilderBlock(entry.block, transform),
       ...(entry.voxelData ? { voxelData: transformVoxelData(entry.voxelData, mapping) } : {})
     })),
     size: transform === 'rotate' ? { x: size.z, y: size.y, z: size.x } : { ...size }
   }
+}
+
+/** Undefined skips empty space. Null places air, including cells carrying entity data. */
+export function placementBlock(
+  cell: Pick<ReadCell, 'block' | 'voxelData'>,
+  includeAir: boolean
+): StudioBlock | null | undefined {
+  if (!isAirBlock(cell.block)) return cell.block
+  return includeAir || hasVoxelContent(cell.voxelData) ? null : undefined
 }
 
 /** Edits that place a clipboard with its minimum corner at `anchor`. */
@@ -144,16 +129,16 @@ export function placementEdits(
   includeAir: boolean
 ): StudioEdit[] {
   const edits: StudioEdit[] = []
+  const offset = { xx: 1, xz: 0, zx: 0, zz: 1, ...anchor }
   for (const entry of clipboard.blocks) {
-    const air = isAirBlock(entry.block)
-    if (air && !includeAir && !hasVoxelContent(entry.voxelData)) continue
+    const block = placementBlock(entry, includeAir)
+    if (block === undefined) continue
     edits.push({
       x: anchor.x + entry.dx,
       y: anchor.y + entry.dy,
       z: anchor.z + entry.dz,
-      block: air ? null : cloneBlock(entry.block),
-      voxelData:
-        transformVoxelData(entry.voxelData, { xx: 1, xz: 0, zx: 0, zz: 1, ...anchor }) ?? {}
+      block: block ? cloneBlock(block) : null,
+      voxelData: transformVoxelData(entry.voxelData, offset) ?? {}
     })
   }
   return edits
@@ -167,31 +152,27 @@ export function stackEdits(
   count: number,
   includeAir: boolean
 ): StudioEdit[] {
-  const size = {
-    x: box.max.x - box.min.x + 1,
-    y: box.max.y - box.min.y + 1,
-    z: box.max.z - box.min.z + 1
-  }
+  const size = boxSize(box)
   const edits: StudioEdit[] = []
   for (let copy = 1; copy <= count; copy++) {
+    const offset = {
+      xx: 1,
+      xz: 0,
+      zx: 0,
+      zz: 1,
+      x: direction.x * size.x * copy,
+      y: direction.y * size.y * copy,
+      z: direction.z * size.z * copy
+    }
     for (const cell of cells) {
-      const air = isAirBlock(cell.block)
-      if (air && !includeAir && !hasVoxelContent(cell.voxelData)) continue
+      const block = placementBlock(cell, includeAir)
+      if (block === undefined) continue
       edits.push({
-        x: cell.x + direction.x * size.x * copy,
-        y: cell.y + direction.y * size.y * copy,
-        z: cell.z + direction.z * size.z * copy,
-        block: air ? null : cloneBlock(cell.block),
-        voxelData:
-          transformVoxelData(cell.voxelData, {
-            xx: 1,
-            xz: 0,
-            zx: 0,
-            zz: 1,
-            x: direction.x * size.x * copy,
-            y: direction.y * size.y * copy,
-            z: direction.z * size.z * copy
-          }) ?? {}
+        x: cell.x + offset.x,
+        y: cell.y + offset.y,
+        z: cell.z + offset.z,
+        block: block ? cloneBlock(block) : null,
+        voxelData: transformVoxelData(cell.voxelData, offset) ?? {}
       })
       if (edits.length > MAX_OPERATION_CELLS) throw new OperationTooLargeError(edits.length)
     }

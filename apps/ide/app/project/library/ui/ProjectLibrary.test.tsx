@@ -3,9 +3,8 @@ import { flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../../../test/scaffoldCatalog'
 import { useToast } from '~/shell/notifications/useToast'
-import type { CreateProjectResult } from '../libraryTypes'
+import type { LibraryDependencies, CreateProjectResult } from '../libraryTypes'
 import { testState } from '../../../../test/testState'
-import type { LibraryDependencies } from './ProjectLibrary'
 import { ProjectLibrary } from './ProjectLibrary'
 
 const cleanup: Array<() => void> = []

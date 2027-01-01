@@ -292,7 +292,6 @@ describe('sidebar panels', () => {
         ...test.options,
         sidebar: {
           host: test.host,
-          explorer: test.host,
           search: test.host,
           sourceControl: test.host,
           worlds: test.host,

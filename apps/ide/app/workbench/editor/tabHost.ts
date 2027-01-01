@@ -1,6 +1,4 @@
 import type { EditorCatalog } from './editorCatalog'
-import type { PathMove } from './studioFiles'
-import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import type { PaneCommands, EditorPaneHandle } from './editorRegistry'
 import { createEffect, untrack } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
@@ -44,7 +42,7 @@ export class TabHost {
   readonly unsavedWork: UnsavedWork
   private workspaceGeneration = 0
   private tabs: () => readonly IdeTab[] = () => []
-  private pinConfiguredTab?: (tabId: string) => void
+  private groups?: EditorGroupStore
   private readonly panes = new Map<string, PaneCommands>()
 
   /** A moved tab can connect its new pane before the old one leaves. */
@@ -115,13 +113,13 @@ export class TabHost {
     return this.sessionOf(tabId)?.tab ?? this.tabs().find(tab => tab.id === tabId)
   }
 
-  configureTabs(
-    tabs: () => readonly IdeTab[],
-    groups?: Pick<EditorGroupStore, 'read' | 'pinTab'>
-  ): void {
-    this.tabs = tabs
-    if (!groups) return
-    this.pinConfiguredTab = id => groups.pinTab(id)
+  configureTabs(groups: EditorGroupStore | (() => readonly IdeTab[])): void {
+    if (typeof groups === 'function') {
+      this.tabs = groups
+      return
+    }
+    this.groups = groups
+    this.tabs = () => groups.listTabs()
     this.lifetime.run(() =>
       createEffect(
         () => groups.read().tabs,
@@ -137,7 +135,7 @@ export class TabHost {
 
   private pinViewsOf(resource: AnyEditorResource): void {
     for (const tab of this.tabs()) if (tab.preview) this.pinViewOf(tab, resource)
-    if (!this.pinConfiguredTab)
+    if (!this.groups)
       for (const { session } of this.slots.values())
         if (session?.instance.tab.preview) this.pinViewOf(session.instance.tab, resource)
   }
@@ -145,7 +143,7 @@ export class TabHost {
   private pinViewOf(tab: IdeTab, resource: AnyEditorResource): void {
     if (!this.editors.tabs.isEditableTab(tab) || !this.resourcesOf(tab).includes(resource)) return
     // Before the flag changes, so that the layout notices.
-    this.pinConfiguredTab?.(tab.id)
+    this.groups?.pinTab(tab.id)
     tab.preview = false
   }
 
@@ -206,24 +204,10 @@ export class TabHost {
     ]
   }
 
-  /** A rename keeps mounted resources/history alive while their ownership metadata moves. */
-  remapPaths(
-    from: string,
-    to: string,
-    companions: readonly PathMove[],
-    groups: EditorGroupStore,
-    sources: WorkspaceSources,
-    adoptReadonly = false
-  ): void {
-    this.resources.moveFiles(from, to, adoptReadonly, companions)
-    groups.remapPath(from, to, adoptReadonly, companions)
+  refreshSessionIdentities(adoptReadonly: boolean): void {
     for (const session of this.sessions()) {
       if (adoptReadonly || this.editors.tabs.keepsSessionOnRename(session.tab))
         session.identity = this.editors.tabs.tabIdentity(session.tab)
-    }
-    for (const [source, target] of [[from, to] as const, ...companions]) {
-      this.state.movePlaces(source, target)
-      sources.remap(source, target)
     }
   }
 
@@ -272,9 +256,7 @@ export class TabHost {
       viewState = this.state.getOrCreate.bind(this.state)(tab.id, {
         version: 1,
         create: () => definition.createViewState(tab),
-        place: isSourceDocumentTab(tab)
-          ? `${tab.kind}:${normalizeDocumentPath(tab.path)}`
-          : undefined
+        place: isSourceDocumentTab(tab) ? tab : undefined
       })
     } catch (error) {
       try {
@@ -466,8 +448,13 @@ export class TabHost {
   }
 
   async clear(): Promise<void> {
-    this.workspaceGeneration++
     const failures: unknown[] = []
+    try {
+      this.groups?.clear()
+    } catch (error) {
+      failures.push(error)
+    }
+    this.workspaceGeneration++
     const closing = [...new Set([...this.slots.keys(), ...this.closing.keys()])].map(id =>
       this.closeSessionOf(id)
     )
@@ -491,7 +478,11 @@ export class TabHost {
     this.panes.clear()
     this.slots.clear()
     try {
-      this.resources.clear()
+      releaseAll([
+        { release: () => this.resources.clear() },
+        { release: () => this.state.clear() },
+        { release: () => this.resources.retireServices() }
+      ])
     } catch (error) {
       failures.push(error)
     }

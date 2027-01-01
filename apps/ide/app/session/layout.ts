@@ -6,7 +6,7 @@ import { useBottomPanel } from '~/workbench/output/useBottomPanel'
 import type { useIdeAppActions } from '~/shell/actions/useIdeAppActions'
 import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
+import { useSidebarRequests, type SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import { useWindowChrome } from '~/shell/useWindowChrome'
 import type { SidebarClipboardTarget } from '~/shell/sidebar/sidebarHost'
 import type { GuidedTourId } from '~/shell/tours/guidedTours'
@@ -28,9 +28,11 @@ import type { trackFiles } from './files'
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
-export function isMobileViewport() {
+function isMobileViewport() {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches
 }
+
+export type Layout = ReturnType<typeof createLayout>
 
 export function createLayout(
   workspace: Workspace,
@@ -56,16 +58,21 @@ export function createLayout(
       ? panels.activePanel() === 'explorer' || panels.activePanel() === 'sourceControl'
       : panels.isPaneVisible('explorer') || panels.isPaneVisible('sourceControl')
   )
-  return {
+  const layout = {
     panels,
     mobileViewport,
     gitStatusPanelVisible,
     windowChromeStyle,
     updateMobileViewport: () => setMobileViewport(isMobileViewport())
   }
+  const panelLayout = createPanelLayout(workspace, panels)
+  const requests = useSidebarRequests(panelLayout.openSidebarPane)
+  const sidebarLayout = createSidebarLayout(layout, panelLayout, workspace.hasProject, requests)
+  const dialogs = createLayoutDialogs()
+  return { ...layout, panelLayout, requests, sidebarLayout, dialogs }
 }
 
-export function createPanelLayout(workspace: Workspace, panels: Panels) {
+function createPanelLayout(workspace: Workspace, panels: Panels) {
   const bottomPanelDescriptors = createMemo(() => outputDescriptors(workspace))
   /** A maximized panel covers the editor area until it is restored or closed. */
   const [panelMaximized, setPanelMaximized] = createSignal(false)
@@ -126,6 +133,10 @@ export function createPanelLayout(workspace: Workspace, panels: Panels) {
     toggleConsole,
     openConsole,
     showLibrary: () => showMobilePanel('library'),
+    showCurrentProject() {
+      openSidebarPane('explorer')
+      if (!isMobileViewport()) panels.showPanel('editor')
+    },
     showMobilePanel,
     showProblems: () => showBottomTab('problems'),
     showServerPanel: () => showBottomTab('server'),
@@ -181,8 +192,8 @@ export function createLayoutDialogs() {
   }
 }
 
-export function createSidebarLayout(
-  layout: ReturnType<typeof createLayout>,
+function createSidebarLayout(
+  layout: { panels: Panels; mobileViewport(): boolean },
   panelLayout: ReturnType<typeof createPanelLayout>,
   hasProject: () => boolean,
   { showPane }: SidebarRequests
@@ -238,8 +249,7 @@ export function createSidebarLayout(
 }
 
 export function createNavigation(options: {
-  layout: ReturnType<typeof createLayout>
-  panelLayout: ReturnType<typeof createPanelLayout>
+  layout: Layout
   ideActions: ReturnType<typeof useIdeAppActions>['ideActions']
   actionContext: ReturnType<typeof useIdeAppActions>['actionContext']
   gitStatus: ReturnType<typeof useIdeGitStatus>['gitStatus']
@@ -248,7 +258,7 @@ export function createNavigation(options: {
   const { ideActions, actionContext, gitStatus } = options
   const { dirtyCount, hasEditor, shownLooseFiles } = options.status
   const { panels, mobileViewport } = options.layout
-  const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.panelLayout
+  const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.layout.panelLayout
   // The rail toggles a pane. A keyboard shortcut first focuses it.
   function toggle(pane: SidebarPaneId) {
     if (mobileViewport() && panels.activePanel() !== pane) openSidebarPane(pane)

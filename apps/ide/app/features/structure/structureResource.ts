@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { cloneState, equalState, type StructureResourceState } from './structurePreviewState'
 import { createJigsawPreview } from './jigsaw/jigsawPreview'
 import {
@@ -55,7 +56,7 @@ export type StructureResource = BinaryResource<StructureResourceState> & {
   /** Jigsaw previews only: project files the jigsaw editor reads. */
   jigsawFiles?: JigsawFileAccess
   /** Keep pane-local file undo steps and selection bound to renamed sources. */
-  subscribePathRemap?: (listener: (from: string, to: string) => void) => () => void
+  subscribePathRemap?: (listener: (move: WorkspaceMove) => void) => () => void
   /** Refuse new Jigsaw writes while its source paths are being moved. */
   assertCanEditFiles?: () => void
 }

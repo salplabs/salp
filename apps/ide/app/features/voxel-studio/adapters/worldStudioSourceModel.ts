@@ -1,6 +1,14 @@
 import { createLifetime, type Lifetime } from '~/shared/owner'
-import { createEffect } from '@solidjs/signals'
-import { createSignal, createMemo, untrack, refresh, until, onCleanup } from '@solidjs/signals'
+import { Cell as StateCell } from '~/shared/cell'
+import {
+  createEffect,
+  createSignal,
+  createMemo,
+  untrack,
+  refresh,
+  until,
+  onCleanup
+} from '@solidjs/signals'
 import type { Accessor } from '@solidjs/signals'
 import { isCancellation } from '@salplabs/ide-runtime/protocol'
 import {
@@ -22,14 +30,6 @@ import {
   type Cell,
   type StudioBlock
 } from '../engine/studioTypes'
-import {
-  beginWorldStream,
-  disposeWorldStream,
-  finishWorldStream,
-  initialWorldStream,
-  queueWorldStream,
-  worldStreamIsCurrent
-} from './worldStreamState'
 
 const READ_VOLUME = 1_500_000
 const WORLD_DIMENSION_LIMITS: Record<string, { min: number; max: number }> = {
@@ -70,23 +70,25 @@ function createWorldStudioSourceController(
 } {
   const renderDistance = createMemo(options.renderDistance)
   const farDistance = createMemo(() => options.farDistance?.() ?? 0)
-  const [historyGeneration, setHistoryGeneration] = createSignal(0)
+  const generation = new StateCell(0)
   const [loadError, setLoadError] = createSignal<string | null>(null)
   let camera: Cell | null = null
   let lastCameraRegion = ''
-  const streamState = initialWorldStream()
+  let stream: number | 'running' | 'again' | null = null
   let loadEpoch: WorldLoadEpoch | undefined
-  const resetLifetime = new AbortController()
+  const controller = new AbortController()
   onCleanup(() => {
-    disposeWorldStream(streamState)
-    resetLifetime.abort()
+    if (typeof stream === 'number') cancelAnimationFrame(stream)
+    stream = null
+    generation.set(generation.now + 1)
+    controller.abort()
   })
   const regions = createWorldRegions({
     hasCamera: () => !!camera,
     occupancy: () => options.resource()?.value.value?.occupancy,
     isCurrent,
     setLoadError,
-    schedule: () => queueWorldStream(streamState, runStream)
+    schedule: scheduleStream
   })
   const { blockAt, isSolid, usedBlocks, revision, stats, editRefreshError } = regions
   const edits = createWorldEdits({
@@ -95,8 +97,6 @@ function createWorldStudioSourceController(
     isCurrent,
     refresh: regions.refresh
   })
-  const generation = () => streamState.loads.generation
-  const disposed = () => streamState.phase === 'disposed'
 
   type Metadata = {
     resource: WorldPreviewResource | undefined
@@ -187,11 +187,24 @@ function createWorldStudioSourceController(
     return current ? current.min.y : options.dimension() === 'overworld' ? 64 : 32
   }
 
+  function scheduleStream() {
+    if (controller.signal.aborted) return
+    if (stream === 'running') stream = 'again'
+    else if (stream === null) stream = requestAnimationFrame(runStream)
+  }
+
+  function finishStream() {
+    const again = stream === 'again'
+    stream = null
+    if (again) scheduleStream()
+  }
+
   async function runStream() {
+    stream = null
     const resource = options.resource()
-    if (!resource || !isReady() || !camera || disposed()) return
-    const requestGeneration = beginWorldStream(streamState)
-    if (requestGeneration === null) return
+    if (!resource || !isReady() || !camera || controller.signal.aborted) return
+    stream = 'running'
+    const requestGeneration = generation.now
     try {
       const centerX = Math.floor(camera.x / CHUNK)
       const centerZ = Math.floor(camera.z / CHUNK)
@@ -216,10 +229,10 @@ function createWorldStudioSourceController(
         pageRadius,
         options.dimension()
       )
-      if (!worldStreamIsCurrent(streamState, requestGeneration)) return
+      if (requestGeneration !== generation.now) return
       // Camera movement during the occupancy read starts a new nearest-first pass.
       if (Math.floor(camera.x / CHUNK) !== centerX || Math.floor(camera.z / CHUNK) !== centerZ) {
-        queueWorldStream(streamState, runStream)
+        scheduleStream()
         return
       }
       regions.plan(centerX, centerZ, radius, farDistance(), {
@@ -229,10 +242,10 @@ function createWorldStudioSourceController(
         epoch: loadEpoch
       })
     } catch (cause) {
-      if (worldStreamIsCurrent(streamState, requestGeneration) && !isCancellation(cause))
+      if (requestGeneration === generation.now && !isCancellation(cause))
         setLoadError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      if (finishWorldStream(streamState)) queueWorldStream(streamState, runStream)
+      finishStream()
     }
   }
 
@@ -246,7 +259,7 @@ function createWorldStudioSourceController(
     if (key !== lastCameraRegion) {
       lastCameraRegion = key
       regions.plan(centerX, centerZ, radius, far)
-      queueWorldStream(streamState, runStream)
+      scheduleStream()
     }
   }
 
@@ -256,17 +269,17 @@ function createWorldStudioSourceController(
     const resource = state?.resource
     // Resource owns load admission; stream generation stays local for currency.
     loadEpoch = resource?.admitLoads()
-    setHistoryGeneration(streamState.loads.bump())
+    generation.set(generation.now + 1)
     edits.clear()
     setLoadError(null)
     lastCameraRegion = ''
     regions.reset(!!resource && !state.error)
     if (!resource || state?.error) return
     edits.recover(resource, state.dimension)
-    queueWorldStream(streamState, runStream)
+    scheduleStream()
   }
   async function reset() {
-    if (resetLifetime.signal.aborted) return
+    if (controller.signal.aborted) return
     const previous = untrack(metadata)
     refresh(metadata)
     try {
@@ -275,28 +288,28 @@ function createWorldStudioSourceController(
           const next = metadata()
           return next !== previous && next
         },
-        { signal: resetLifetime.signal }
+        { signal: controller.signal }
       )
     } catch (error) {
       // Closing this presentation cancels only its metadata wait. An admitted
       // resource Revert has already completed and keeps its actual result.
-      if (!resetLifetime.signal.aborted) throw error
+      if (!controller.signal.aborted) throw error
     }
   }
 
   function editContext(): EditContext | null {
     const resource = options.resource()
     return resource
-      ? { resource, dimension: options.dimension(), generation: generation(), epoch: loadEpoch }
+      ? { resource, dimension: options.dimension(), generation: generation.now, epoch: loadEpoch }
       : null
   }
 
   function isCurrent(context: EditContext): boolean {
     return (
-      !disposed() &&
+      !controller.signal.aborted &&
       context.resource === options.resource() &&
       context.dimension === options.dimension() &&
-      context.generation === generation()
+      context.generation === generation.now
     )
   }
 
@@ -359,8 +372,7 @@ function createWorldStudioSourceController(
     error,
     damage,
     revision,
-    historyGeneration,
-    historyEpoch: generation,
+    historyGeneration: generation,
     stats,
     reset,
     limits,

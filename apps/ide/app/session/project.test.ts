@@ -6,7 +6,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '../../test/workspace'
 import { createLifetime } from '~/shared/owner'
-import { createConfigEditor } from './project'
+import { createConfigEditor } from '~/project/configEditor'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
@@ -59,4 +59,19 @@ it('needs no saved config when nothing in it has to change', async () => {
   await config.editProjectConfig(source => source)
   expect(save).not.toHaveBeenCalled()
   expect(documents.getResource('config.json')!.snapshot().dirty).toBe(true)
+})
+
+it('leaves the open config and its undo history intact after a failed settings edit', async () => {
+  const { documents, opened } = fixture()
+  documents.open({ path: 'config.json', content: '{}' })
+  const resource = documents.getResource('config.json')!
+  await resource.commit('{"name":"mine"}')
+  const config = createConfigEditor(
+    createProjectLifetime(createTestProjectWorkspace(opened), documents),
+    documents
+  )
+  await expect(config.editProjectConfig(() => '{}')).rejects.toThrow('unsaved changes')
+  expect(resource.snapshot()).toMatchObject({ source: '{"name":"mine"}', dirty: true })
+  await resource.undo()
+  expect(resource.snapshot()).toMatchObject({ source: '{}', dirty: false })
 })

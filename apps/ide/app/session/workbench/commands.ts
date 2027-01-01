@@ -12,13 +12,13 @@ export function createShellCommands({
   safely,
   agent
 }: {
-  session: Session
+  session: Pick<Session, 'shell' | 'library' | 'layout' | 'editor' | 'output' | 'onAppMenuOpen'>
   workflows: ReturnType<typeof useWorkbenchWorkflows>
   colorMode: ReturnType<typeof useColorMode>
   agent: LatePart<AgentView>
   safely(operation: () => unknown): void
 }): WorkbenchCommands {
-  const { shell, library, panelLayout, editor, output } = session
+  const { shell, library, layout, editor, output } = session
   // These buttons have no menu or palette entry.
   shell.ideActions.registry.registerSource('window', {
     actions: () => [
@@ -52,9 +52,9 @@ export function createShellCommands({
     selectNavigation: item => {
       if (!item.disabled) safely(item.onSelect)
     },
-    openMenu: id => session.worlds.onAppMenuOpen(id),
+    openMenu: session.onAppMenuOpen,
     openRecentProject: id => safely(() => library.openRecent(id)),
-    toggleSidebarRegion: region => panelLayout.toggleSidebarRegion(region),
+    toggleSidebarRegion: region => layout.panelLayout.toggleSidebarRegion(region),
     selectOutputTab: id => output.selectTab(id),
     setOutputMaximized: output.setMaximized,
     setOutputSize: size => {

@@ -58,6 +58,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
     return createExplorer({
       host,
       toast: { add: vi.fn() },
+      subscribeMoves: documents.subscribeMoves,
       clipboardStore: documents.explorerClipboard,
       ownerRevision: documents.activationRevision
     })

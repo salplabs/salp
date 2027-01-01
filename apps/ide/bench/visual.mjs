@@ -1,8 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { build, preview } from 'vite-plus'
+import { option, withPreviews } from './preview.mjs'
+import { writeFile } from 'node:fs/promises'
 import { median, openBrowser, pause } from '../../../packages/pegea/bench/chromium.mjs'
 import { printProfile, traceWork } from '../../../packages/pegea/bench/trace.mjs'
 import { measureAllocations, measureHeap } from './frames.mjs'
@@ -13,13 +10,10 @@ import { createProject } from './project.mjs'
  * real milliseconds of the main thread per frame. A display at 120 Hz leaves 8.3. Usage:
  *
  *   node bench/visual.mjs [--dist=path] [--cpu=1,6] [--rounds=1] [--only=page,line] [--parts] [--picture=path]
- *     [--profile=undo]
+ *     [--profile=undo] [--leak]
  *
  * Unlike `ui.mjs` it leaves the other cores alone.
  */
-const root = fileURLToPath(new URL('..', import.meta.url))
-const option = name =>
-  process.argv.find(argument => argument.startsWith(`--${name}=`))?.slice(name.length + 3)
 const speeds = (option('cpu') ?? '1,6').split(',').map(Number)
 const rounds = Number(option('rounds') ?? 1)
 const only = option('only')?.split(',')
@@ -319,23 +313,7 @@ async function measure(browser, url, cpu) {
   return { results, sizes }
 }
 
-const given = option('dist')
-const outDir = given ? resolve(given) : await mkdtemp(join(tmpdir(), 'salp-visual-bench-'))
-if (!given)
-  await build({
-    root,
-    configFile: join(root, 'vite.config.ts'),
-    logLevel: 'error',
-    build: { outDir, emptyOutDir: true }
-  })
-const server = await preview({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  build: { outDir },
-  preview: { host: '127.0.0.1', port: 0 }
-})
-try {
+await withPreviews({ dist: option('dist') }, async ([server]) => {
   for (const cpu of speeds) {
     const runs = []
     for (let round = 0; round < rounds; round++) {
@@ -370,8 +348,5 @@ try {
     for (const name of Object.keys(runs[0].sizes))
       console.log(name.padEnd(26), median(runs.map(run => run.sizes[name])).toFixed(2))
   }
-} finally {
-  await server.close()
-  if (!given) await rm(outDir, { recursive: true, force: true })
-}
+})
 process.exit()

@@ -1,5 +1,6 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
   isRecoveryPath,
   portableEditorTab,
@@ -73,14 +74,14 @@ export function describeTabs(tabDefinition: (kind: string) => TabDefinition | un
   const followsFile = (tab: IdeTab): boolean => definitionOf(tab).followsFile !== false
 
   /** Changes all paths of a tab after a file or folder was moved. Returns whether it had any. */
-  function moveTabPaths(tab: IdeTab, from: string, to: string): boolean {
+  function moveTabPaths(tab: IdeTab, change: WorkspaceMove): boolean {
     if (!followsFile(tab)) return false
     const { paths = [] } = definitionOf(tab)
     function move(owner: object, field: string): boolean {
       const fields = owner as Record<string, string | null | undefined>
-      const suffix = documentPathSuffix(fields[field] ?? '', from)
-      if (suffix === null) return false
-      fields[field] = to + suffix
+      const next = change.destination(fields[field] ?? '')
+      if (next === undefined) return false
+      fields[field] = next
       return true
     }
     const hasMoved = move(tab, 'path')

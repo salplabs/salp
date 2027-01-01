@@ -2,7 +2,7 @@ import { Decorations, ICON_WIDTH, STRIPE_WIDTH, CARET_WIDTH } from './decoration
 import { PALETTE } from './palette'
 import { RowPlan } from './rowPlan'
 import { part } from './element'
-import { graphemes } from '../text/columns'
+import { graphemes, splitsPair } from '../text/columns'
 import { LineLayout } from '../layout/lineLayout'
 import { wrapLine, type Breaks } from '../layout/wrap'
 import type { MarkSet } from '../marks/markSet'
@@ -10,7 +10,6 @@ import { characterAt, moveByCharacter } from '../model/commands'
 import type { Update } from '../model/document'
 import type { Indentation } from '../model/newline'
 import { LineReader } from '../text/indent'
-import type { Text } from '../text/text'
 import type { EditorModel } from '../model/editorModel'
 import { mainRange, singleSelection } from '../model/selection'
 import { Blocks, type BlockContent, type BlockHandle } from './blocks'
@@ -206,7 +205,6 @@ export class EditorView {
     this.layout = new LineLayout(this.lineHeight, model.text.lines)
     installStyle()
     this.dom.className = `pegea${this.nativeSelection ? ' pegea-native' : ''}`
-    this.#applyOptions(options)
     this.#gutter.setAttribute('aria-hidden', 'true')
     this.#blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
       this.requestRender()
@@ -217,15 +215,15 @@ export class EditorView {
     this.rows = new Rows(this.content, this.#domPainter, this)
     parent.append(this.dom)
     this.input = attachInput(this)
+    this.#applyOptions(options)
     this.#documentCleanups.add(model.subscribe(this.#updated))
     this.dom.addEventListener('scroll', this.#scrolled, { passive: true })
     // A surface covers the gutter, so the canvas has to tell where the pointer is.
     this.canvas.addEventListener('pointermove', event => {
-      if (!this.gutterPartAt(event.clientX)) return this.#hoverGutter(-1)
-      const y = event.clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
-      this.#hoverGutter(this.layout.lineAt(y))
+      if (!this.gutterPartAt(event.clientX)) return this.decorations.hoverGutter(-1)
+      this.decorations.hoverGutter(this.layout.lineAt(this.#documentY(event.clientY)))
     })
-    this.canvas.addEventListener('pointerleave', () => this.#hoverGutter(-1))
+    this.canvas.addEventListener('pointerleave', () => this.decorations.hoverGutter(-1))
     this.#resizeObserver.observe(this.dom)
     this.measure()
   }
@@ -261,20 +259,12 @@ export class EditorView {
     this.decorations.open()
     this.#revealed = undefined
     this.#brokenLine = -1
-    this.#brokenText = undefined
     this.#breaks = null
     this.columnGoals = undefined
     this.colorsBrackets = this.#isTyping = false
     this.#textChanged = this.#caretMoved = true
     this.#startsAt = place ?? { line: 0, offset: 0, left: 0 }
     this.requestRender()
-  }
-
-  #hoverGutter(line: number): void {
-    const hoveredLine = this.decorations.hoveredLine
-    if (line === hoveredLine) return
-    this.decorations.hoveredLine = line
-    if (this.gutterHint || line < 0 !== hoveredLine < 0) this.requestRender()
   }
 
   get indentation(): Indentation {
@@ -397,7 +387,7 @@ export class EditorView {
     this.tabSize = options.tabSize ?? 4
     this.indentUnit = options.indentUnit ?? '  '
     if (this.tabSize !== tabSize) this.dom.style.tabSize = String(this.tabSize)
-    this.input?.setReadOnly(options.readOnly ?? false)
+    this.input.applyOptions()
   }
 
   /** What happens before the editor handles a key. Returning true means that it is done. */
@@ -612,7 +602,7 @@ export class EditorView {
   positionAt(clientX: number, clientY: number): number {
     this.flush()
     const { text } = this.model
-    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
+    const y = this.#documentY(clientY)
     if (y < 0) return 0
     if (y >= this.layout.height) return text.length
     const line = this.layout.lineAt(y)
@@ -625,7 +615,7 @@ export class EditorView {
       ? row.offsetOf(column - row.firstColumn, this.tabSize)
       : this.#closestOffset(row, clientX, clientY)
     // The end of a wrapped row is the start of the next one.
-    if (row.isWrapped && !row.endsLine && offset === row.text.length)
+    if (row.breaks && !row.endsLine && offset === row.text.length)
       return moveByCharacter(text, row.from + offset, -1)
     return row.from + offset
   }
@@ -638,17 +628,17 @@ export class EditorView {
 
   /** The label at a point on the screen, and the position that it belongs to. */
   labelAt(clientX: number, clientY: number): { label: Label; position: number } | undefined {
-    const row = this.#rowAt(clientY)
+    const y = this.#documentY(clientY)
+    const line = this.layout.lineAt(y)
+    const row = this.rows.get(line, Math.floor((y - this.layout.topOf(line)) / this.lineHeight))
     if (!row?.labels.length) return undefined
     const index = row.labelAt(this.columnAtX(clientX) - row.firstColumn, this.tabSize)
     if (index < 0) return undefined
     return { label: row.labels[index]!, position: row.from + row.labelOffsets[index]! }
   }
 
-  #rowAt(clientY: number): Row | undefined {
-    const y = clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
-    const line = this.layout.lineAt(y)
-    return this.rows.get(line, Math.floor((y - this.layout.topOf(line)) / this.lineHeight))
+  #documentY(clientY: number): number {
+    return clientY - this.dom.getBoundingClientRect().top + this.vertical.offset
   }
 
   gutterPartAt(clientX: number): GutterPart | undefined {
@@ -696,29 +686,21 @@ export class EditorView {
 
   /** Where a line wraps, if it does. A very long one wraps at fixed columns instead. */
   breaksOf(line: number): Breaks | null {
-    const { text } = this.model
     if (!this.#columns) return null
-    if (line === this.#brokenLine && text === this.#brokenText) return this.#breaks
+    if (line === this.#brokenLine) return this.#breaks
     this.#brokenLine = line
-    this.#brokenText = text
     const row = this.rows.get(line)
     if (row && !row.stale) return (this.#breaks = row.breaks)
+    const { text } = this.model
     const from = text.lineStart(line)
     const to = text.lineEnd(line)
-    return (this.#breaks =
-      to - from > LONGEST_WHOLE_LINE
-        ? wrapLine(
-            text.slice(from, from + Math.min(this.#columns, 2000)),
-            this.#columns,
-            this.tabSize,
-            true
-          )
-        : wrapLine(text.slice(from, to), this.#columns, this.tabSize))
+    const fixed = to - from > LONGEST_WHOLE_LINE
+    const end = fixed ? from + Math.min(this.#columns, LONGEST_WHOLE_LINE) : to
+    return (this.#breaks = wrapLine(text.slice(from, end), this.#columns, this.tabSize, fixed))
   }
 
   /** The last answer, because questions about a line come in a row. */
   #brokenLine = -1
-  #brokenText: Text | undefined
   #breaks: Breaks | null = null
 
   /** The columns that lines wrap at, or 0. */
@@ -730,12 +712,7 @@ export class EditorView {
   toggleFold(line: number): boolean {
     const { layout } = this
     if (layout.hiddenBelow(line)) layout.unfold(line)
-    else {
-      const hidden = this.foldableBelow(line)
-      if (!hidden) return false
-      layout.fold(line, hidden)
-      this.#keepCaretsVisible(line, hidden)
-    }
+    else if (!this.#foldAt(line)) return false
     this.#foldsChanged(line)
     this.options.onFold?.(line, !!layout.hiddenBelow(line))
     return true
@@ -755,10 +732,8 @@ export class EditorView {
     for (let line = 0; line < model.text.lines; line++) {
       let hidden = layout.hiddenBelow(line)
       if (!hidden) {
-        hidden = this.foldableBelow(line, reader)
+        hidden = this.#foldAt(line, reader)
         if (!hidden) continue
-        layout.fold(line, hidden)
-        this.#keepCaretsVisible(line, hidden)
         isChanged = true
       }
       line += hidden
@@ -809,13 +784,15 @@ export class EditorView {
     return closer < 0 ? 0 : Math.max(0, text.lineAt(closer) - line - 1)
   }
 
-  #keepCaretsVisible(line: number, hidden: number): void {
+  #foldAt(line: number, reader?: LineReader): number {
+    const hidden = this.foldableBelow(line, reader)
+    if (!hidden) return 0
+    this.layout.fold(line, hidden)
     const { text, selection } = this.model
-    const { head } = mainRange(selection)
-    const headLine = text.lineAt(head)
-    if (headLine <= line || headLine > line + hidden) return
-    const end = text.lineEnd(line)
-    this.model.select(singleSelection(end))
+    const headLine = text.lineAt(mainRange(selection).head)
+    if (headLine > line && headLine <= line + hidden)
+      this.model.select(singleSelection(text.lineEnd(line)))
+    return hidden
   }
 
   /**
@@ -892,6 +869,7 @@ export class EditorView {
       this.rows.apply(update)
     } else if (before !== after) this.rows.isOutdated = true
     if (before !== after) {
+      this.#brokenLine = -1
       this.#textChanged = true
       this.#isTyping = this.input.focused
     }
@@ -946,7 +924,6 @@ export class EditorView {
 
   /** Which row of its line shows an offset. */
   segmentOf(line: number, offset: number): number {
-    if (!this.#columns) return 0
     const breaks = this.breaksOf(line)
     if (!breaks) return 0
     if (!breaks.length) {
@@ -966,13 +943,15 @@ export class EditorView {
   segmentStart(line: number, segment: number): number {
     if (!segment) return 0
     const breaks = this.breaksOf(line)
+    const known = breaks?.[segment - 1]
+    if (known !== undefined) return known
     const { text } = this.model
     const from = text.lineStart(line)
     const length = text.lineEnd(line) - from
-    if (!breaks || breaks.length) return breaks?.[segment - 1] ?? length
+    if (!breaks || breaks.length) return length
     const start = segment * this.#columns - (segment - 1) * breaks.indent!
     if (start >= length) return length
-    return start + Number(text.slice(from + start - 1, from + start + 1).codePointAt(0)! > 65535)
+    return start + Number(splitsPair(text, from + start))
   }
 
   /** @internal */

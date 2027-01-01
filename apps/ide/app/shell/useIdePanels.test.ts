@@ -122,6 +122,25 @@ describe('useIdePanels', () => {
     expect(panels.activePanel()).toBe('editor')
   })
 
+  it('keeps the project layout while the library hides the sidebars', async () => {
+    const storage = panelStorage()
+    const [side, setSide] = createSignal<'left' | 'right'>('left')
+    const panels = useIdePanels({ storage, primarySide: side })
+    panels.onProjectOpened()
+    panels.showSidebar('agent')
+    panels.hideSidebarForLibrary()
+    panels.showPanel('library')
+    setSide('right')
+    await whenSettled()
+    expect(panels.regionPanes()).toEqual({ left: null, right: null })
+    const restored = useIdePanels({ storage, primarySide: side })
+    restored.onProjectOpened()
+    panels.onProjectOpened()
+    await whenSettled()
+    expect(restored.regionPanes()).toEqual({ left: 'agent', right: 'explorer' })
+    expect(panels.regionPanes()).toEqual(restored.regionPanes())
+  })
+
   it('persists the island layout', async () => {
     const storage = panelStorage()
     const first = useIdePanels({ storage })

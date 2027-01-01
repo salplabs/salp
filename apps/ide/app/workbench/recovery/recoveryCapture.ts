@@ -1,3 +1,4 @@
+import { sameBytes } from '~/shared/sameBytes'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { hasUnsavedResourceChangesNow, revisionNow } from '@salplabs/ide-core/workspace'
@@ -13,7 +14,6 @@ import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
 import { storableSource } from '~/workbench/editor/sourceText'
 import type { SerializedTabState } from '~/workbench/tabs/tabState'
 import {
-  sameRecoveryBytes,
   type CapturedDraft,
   type DraftId,
   type RecoveredWork,
@@ -245,8 +245,9 @@ export class RecoveryCapture {
   private isDiscarded(path: string, bytes: Uint8Array): boolean {
     if (!this.discarded) return false
     const { edits, overlays } = this.discarded
+    const previous = overlays.get(path)
     return (
-      sameRecoveryBytes(overlays.get(path) ?? null, bytes) ||
+      (previous && sameBytes(previous, bytes)) ||
       this.documents.resources.forPath(path).some(resource => edits.includes(resource))
     )
   }
@@ -285,7 +286,7 @@ export class RecoveryCapture {
       const readBytes = async () => new Uint8Array(await this.fs.readBytes(path))
       return [path, { bytes, baseline: await onDisk(readBytes) }]
     }
-    return [path, sameRecoveryBytes(known.bytes, bytes) ? known : { ...known, bytes }]
+    return [path, sameBytes(known.bytes, bytes) ? known : { ...known, bytes }]
   }
 }
 

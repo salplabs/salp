@@ -163,8 +163,9 @@ describe('voxel renderer model batching', () => {
     vi.unstubAllGlobals()
   })
 
-  async function create() {
+  async function create(isShown = () => true) {
     renderer = await createVoxelRenderer({
+      isShown,
       canvas: new EventTarget() as HTMLCanvasElement,
       textures: {
         load: async () => null,
@@ -257,22 +258,45 @@ describe('voxel renderer model batching', () => {
 
   it('gives up the memory of its frames, but not of a device that is gone', async () => {
     const render = await create()
-    render.rest()
+    render.park()
     expect(restPass).toHaveBeenCalledOnce()
     loseDevice()
-    render.rest()
+    render.park()
     expect(restPass).toHaveBeenCalledOnce()
+  })
+
+  it('keeps late region uploads from recreating hidden frame targets', async () => {
+    let shown = true
+    const render = await create(() => shown)
+    render.requestRender()
+    shown = false
+    render.park()
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(1)
+    vi.mocked(requestAnimationFrame).mockClear()
+    render.setRegion(upload('late'))
+    expect(requestAnimationFrame).not.toHaveBeenCalled()
+    shown = true
+    render.requestRender()
+    expect(requestAnimationFrame).toHaveBeenCalledOnce()
   })
 
   it('reports how many bytes its blocks hold', async () => {
     const render = await create()
-    const empty = render.heldBytes()
+    const empty = render.park()
     const block = upload('block')
     render.setRegion(block)
     const { quads, modelInstances } = block.mesh
-    expect(render.heldBytes() - empty).toBe(quads.byteLength + modelInstances!.cells.byteLength * 2)
+    const [vertices, indices] = shape.mock.results[0]!.value.update.mock.calls[0]!
+    const geometry = vertices.byteLength + indices.byteLength
+    const uploadBytes =
+      quads.byteLength + modelInstances!.cells.byteLength + modelInstances!.runs.byteLength
+    expect(render.park() - empty).toBe(
+      uploadBytes + 2 * (geometry + modelInstances!.cells.byteLength)
+    )
     render.removeRegion('block')
-    expect(render.heldBytes()).toBe(empty)
+    expect(render.park() - empty).toBe(geometry)
+    render.refreshMaterials()
+    expect(render.park()).toBe(empty)
   })
 
   it('projects all handles with one layout read and keeps zoom rays independent', async () => {

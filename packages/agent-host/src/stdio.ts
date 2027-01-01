@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { createAgentHost, agentHostLimits, agentHostStatus } from './host'
 import { handleMcpRpc } from './mcp'
 import {
+  isProvider,
   parseTurnRequest,
   parseSteerRequest,
   parseSignInCode,
@@ -126,10 +127,7 @@ async function runStdioHost() {
     try {
       if (message.version !== 1)
         throw new Error('The agent host version does not match the IDE. Reinstall Salp.')
-      if (
-        message.type === 'login' &&
-        (message.provider === 'codex' || message.provider === 'claude')
-      ) {
+      if (message.type === 'login' && isProvider(message.provider)) {
         operation.signIn = signInProvider(message.provider, send, signal)
         await operation.signIn.done
         // Providers that wait for a message still use the login they started with.

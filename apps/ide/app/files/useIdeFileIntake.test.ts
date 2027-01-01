@@ -831,3 +831,23 @@ it('leaves composer drops inside editor groups to the composer', async () => {
   expect(filesFromDrop).not.toHaveBeenCalled()
   expect(f.open).not.toHaveBeenCalled()
 })
+
+it('accepts a loose file while the previous session is being released', async () => {
+  const f = setup(false)
+  const { activeProject } = f.documents
+  const gate = Promise.withResolvers<void>()
+  const dispose = vi.fn(() => gate.promise)
+  f.documents.startProject({ ...f.opened, session: { ...f.opened.session, dispose } })
+  const next = { ...f.opened, id: 'next', session: { ...f.opened.session, dispose: vi.fn() } }
+  const switching = activeProject.change({ prepare: () => next })
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+  try {
+    await f.intake.accept([file('during.txt')])
+    expect(f.open).toHaveBeenCalledOnce()
+  } finally {
+    gate.resolve()
+    await switching
+  }
+  expect(f.documents.groupStore.listTabs()[0]?.path).toMatch(/during\.txt$/)
+  await activeProject.close()
+})

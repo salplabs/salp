@@ -2,18 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { SALP_INSTRUCTIONS } from '@salplabs/agent-host/instructions'
 import { clipContent, createMentionFiles, filterMentionPaths, turnContext } from './threads/context'
 import { readNdjson } from './ndjson'
-import { defaultModel, effortsFor, modelsFor } from './models'
+import { AGENT_EFFORTS } from '@salplabs/agent-host/protocol'
+import { defaultModel, PROGRAMS } from './models'
 import { sanitizeThread, titleFromPrompt } from './threads/threads'
 import { applyAgentEvent } from './threads/transcript'
 import { toMessageViews } from './threads/outcomes'
 
 describe('agent models', () => {
   it('lists Claude Code aliases and Codex model ids', () => {
-    expect(modelsFor('claude').map(model => model.id)).toContain('sonnet')
-    expect(modelsFor('codex').map(model => model.id)).toContain('gpt-6.1-sol')
+    expect(PROGRAMS.claude.models.map(model => model.id)).toContain('sonnet')
+    expect(PROGRAMS.codex.models.map(model => model.id)).toContain('gpt-6.1-sol')
     expect(defaultModel('codex')).toBe('gpt-6.1-sol')
-    expect(effortsFor('claude')).not.toContain('minimal')
-    expect(effortsFor('codex')).not.toContain('minimal')
+    expect(AGENT_EFFORTS).not.toContain('minimal')
   })
 })
 
@@ -136,8 +136,7 @@ describe('agent transcript', () => {
       provider: 'claude',
       model: 'sonnet',
       effort: 'medium',
-      providerSessionId: null,
-      sessionReady: false,
+      session: null,
       createdAt: 1,
       updatedAt: 2,
       messages: [{ id: 'm', role: 'user', text: 'hi', createdAt: 1 }, { id: 'bad' }]

@@ -9,6 +9,9 @@ export function mockParticleRenderer<K extends string>(
     setPixelRatio() {}
     setSize() {}
     render() {}
+    park() {
+      return 0
+    }
     dispose() {
       counts[disposeKey]++
     }

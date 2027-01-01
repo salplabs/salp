@@ -120,7 +120,7 @@ async function openFirst() {
   }
   /** A file that the user opened by itself, with unsaved text. */
   const openLoose = async () => {
-    const { openedFiles } = session.project
+    const { openedFiles } = session.files
     const disk = { text: 'loose', write: Promise.resolve() }
     const writing = vi.fn()
     const path = openedFiles.add({

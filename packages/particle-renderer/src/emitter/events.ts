@@ -1,3 +1,4 @@
+import type { ParticleRuntimeOptions } from '../types'
 import type { ParticleState } from '../arena'
 import type { ParticleEffectInstance } from '../emitter'
 
@@ -9,15 +10,24 @@ export type QueuedParticleEffect = {
 }
 
 const maxEventVisits = 1024
-export const emptyQueuedEffects: QueuedParticleEffect[] = []
+export const emptyQueuedEffects: readonly QueuedParticleEffect[] = []
 
 type EventHost = Pick<
   ParticleEffectInstance,
-  'program' | 'random' | 'expressions' | 'addDiagnosticOnce' | 'path' | 'finishEvent'
+  | 'program'
+  | 'random'
+  | 'expressions'
+  | 'addDiagnosticOnce'
+  | 'path'
+  | 'dispatchParticleEffect'
+  | 'eventPositionInBlocks'
 >
 
 export class ParticleEvents {
-  constructor(private readonly host: EventHost) {}
+  constructor(
+    private readonly host: EventHost,
+    private readonly onSound: ParticleRuntimeOptions['onSoundEvent']
+  ) {}
 
   readonly #eventStack: {
     definition: unknown
@@ -65,8 +75,7 @@ export class ParticleEvents {
   run(
     name: string,
     particle: ParticleState | undefined,
-    deferEffects: boolean,
-    effects: QueuedParticleEffect[]
+    deferred: QueuedParticleEffect[] | undefined
   ) {
     // A reentrant trigger from a host callback starts an independent path.
     const start = this.#eventDepth
@@ -118,12 +127,83 @@ export class ParticleEvents {
               continue
             }
           }
-          this.host.finishEvent(event, frame.name, particle, deferEffects, effects)
+          this.#finishEvent(event, frame.name, particle, deferred)
         }
         this.#popEvent()
       }
     } finally {
       while (this.#eventDepth > start) this.#popEvent()
+    }
+  }
+
+  #finishEvent(
+    event: Record<string, unknown>,
+    eventName: string,
+    particle: ParticleState | undefined,
+    deferred: QueuedParticleEffect[] | undefined
+  ) {
+    const expression = event.expression
+    if (typeof expression === 'string') {
+      // Bedrock evaluates event expressions in the emitter context, even
+      // when the event was fired by an individual particle.
+      this.host.expressions.evaluateEmitter(expression)
+    }
+
+    const log = event.log
+    if (typeof log === 'string' || (log && typeof log === 'object' && !Array.isArray(log))) {
+      const message =
+        typeof log === 'string'
+          ? log
+          : typeof (log as Record<string, unknown>).message === 'string'
+            ? ((log as Record<string, unknown>).message as string)
+            : JSON.stringify(log)
+      this.host.addDiagnosticOnce({
+        severity: 'info',
+        code: 'particle-event-log',
+        component: `events.${eventName}.log`,
+        path: this.host.path,
+        message
+      })
+    }
+    const effect = event.particle_effect
+    if (effect && typeof effect === 'object' && !Array.isArray(effect)) {
+      const effectRecord = effect as Record<string, unknown>
+      if (typeof effectRecord.effect === 'string' && effectRecord.effect.length > 0) {
+        const queued: QueuedParticleEffect = {
+          name: eventName,
+          effect: effectRecord.effect,
+          type: typeof effectRecord.type === 'string' ? effectRecord.type : undefined,
+          preEffectExpression:
+            typeof effectRecord.pre_effect_expression === 'string'
+              ? effectRecord.pre_effect_expression
+              : undefined
+        }
+        if (deferred) deferred.push(queued)
+        else this.host.dispatchParticleEffect(queued, particle)
+      }
+    }
+
+    const sound = event.sound_effect
+    if (sound && typeof sound === 'object' && !Array.isArray(sound)) {
+      const soundRecord = sound as Record<string, unknown>
+      const soundName = soundRecord.event_name ?? soundRecord.sound
+      if (typeof soundName === 'string' && soundName.length > 0) {
+        const evaluate = (value: unknown) =>
+          typeof value === 'string' || typeof value === 'number'
+            ? particle
+              ? this.host.expressions.evaluateParticle(particle, value)
+              : this.host.expressions.evaluateEmitter(value)
+            : undefined
+        this.onSound?.({
+          name: eventName,
+          sound: soundName,
+          position: this.host.eventPositionInBlocks(particle),
+          volume: evaluate(soundRecord.volume),
+          pitch: evaluate(soundRecord.pitch),
+          sourcePath: this.host.path,
+          sourceInstance: this.host
+        })
+      }
     }
   }
 

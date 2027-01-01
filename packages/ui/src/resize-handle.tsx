@@ -4,7 +4,7 @@ import { bindDrag } from '@ui-sdk/core'
 import * as layoutStyles from './layout.styles'
 import { classes } from './classes'
 
-export interface ResizeHandleProps extends Omit<
+interface ResizeHandleProps extends Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'children' | 'onPointerDown' | 'onKeyDown'
 > {

@@ -6,7 +6,7 @@ import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 
 /** The open project, for rendering and for commands. */
 export type ProjectSelection = {
-  /** A signal. It follows a switch only after Solid has settled, so commands don't use it. */
+  /** Tracks project changes and renames for rendering. */
   project: Accessor<OpenedProject | null>
   /** The project that is open right now. Reading it tracks nothing. */
   projectNow(): OpenedProject | null

@@ -11,7 +11,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-const shown = () => document.querySelector<HTMLElement>('.salp-hover:not([hidden])')
+const shown = () => document.querySelector<HTMLElement>('.pegea-hover:not([hidden])')
 const explain = () => {
   json.menu()
   json.menuItems.now[0]!.find(({ id }) => id === 'explain')!.onSelect!()

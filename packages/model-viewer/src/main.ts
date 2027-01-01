@@ -67,9 +67,8 @@ export type { EntityPassRequest } from './model'
 import type { GeometryPass } from './scene/geometryPasses'
 export type { GeometryPass } from './scene/geometryPasses'
 import type { LayerEffects, EffectLayer } from './animations/animator'
-export type { AnimationSoundPlayer, EffectLayer } from './animations/animator'
 
-export type ModelViewerAnimationState = {
+type ModelViewerAnimationState = {
   id: string | null
   playing: boolean
   time: number
@@ -130,31 +129,37 @@ export type ModelViewerTransform = {
   resize?: { axis: 0 | 1 | 2; side: 1 | -1; amount: number }
 }
 
+type TransformDrag =
+  | {
+      kind: 'gizmo'
+      position: [number, number, number]
+      rotation: [number, number, number]
+      scale: [number, number, number]
+    }
+  | {
+      kind: 'resize'
+      handle: ResizeHandle
+      origin: Vector3
+      direction: Vector3
+      scale: number
+      start: number
+      amount: number
+      pointerId: number
+    }
+
 type ModelViewerSnap = {
-  enabled: boolean
   translation: number
   rotation: number
   scale: number
 }
-export type ModelViewerTransformSpace = 'local' | 'world'
-export type ModelViewerDisplayOptions = {
+type ModelViewerTransformSpace = 'local' | 'world'
+type ModelViewerDisplayOptions = {
   /** Ground grid and north marker. */
   grid: boolean
   /** Skinned edge overlay of every visible face. */
   wireframe: boolean
 }
 const SELECTION_OUTLINE_COLOR = 0xffd166
-
-/**
- * Line material for edges drawn on top of their own faces. Lines and the
- * triangles they outline share depth, so a plain depth test z-fights; a small
- * clip-space bias toward the camera keeps visible edges while hidden ones
- * stay occluded.
- */
-function createDepthBiasedLineMaterial(color: number, opacity: number) {
-  const material = new LineBasicMaterial({ color, transparent: true, opacity })
-  return material
-}
 
 function sameSelection(
   a: ModelViewerSelection | null | undefined,
@@ -183,7 +188,11 @@ export class ModelEditorViewport extends ViewportCamera {
   } | null = null
   protected transformSpace: ModelViewerTransformSpace = 'local'
   protected wireframeOverlay: Mesh | null = null
-  protected readonly wireframeMaterial = createDepthBiasedLineMaterial(0x9ca3af, 0.7)
+  protected readonly wireframeMaterial = new LineBasicMaterial({
+    color: 0x9ca3af,
+    transparent: true,
+    opacity: 0.7
+  })
   /** Oriented outline of the selected bone subtree / extra selections. */
   protected selectionOverlay: Mesh | null = null
   protected readonly selectionOverlayMaterial = new LineBasicMaterial({
@@ -230,11 +239,7 @@ export class ModelEditorViewport extends ViewportCamera {
   protected scaleSnapStep = 0.1
   protected editMode: ModelViewerEditMode = 'orbit'
   protected editSelection: ModelViewerSelection | null = null
-  protected transformStart: {
-    position: [number, number, number]
-    rotation: [number, number, number]
-    scale: [number, number, number]
-  } | null = null
+  private drag: TransformDrag | null = null
   /** The click after a gizmo drag must leave the selection alone. */
   protected transformInteractionPending = false
   protected transformInteractionClearTimer: ReturnType<typeof setTimeout> | null = null
@@ -276,7 +281,7 @@ export class ModelEditorViewport extends ViewportCamera {
     })
   }
   protected readonly onCanvasPointerLeave = () => {
-    if (!this.resizeDrag && this.resizeHandles?.setHovered(null)) this.requestRendering()
+    if (!this.drag && this.resizeHandles?.setHovered(null)) this.requestRendering()
     this.hoverPointer = null
     this.setHoverHit(null)
   }
@@ -308,33 +313,19 @@ export class ModelEditorViewport extends ViewportCamera {
       this.applyScaleGridSnap()
       this.selectionHelper?.update()
       this.setHoverHit(null)
-      if (this.dragging) this.scheduleLiveTransform()
+      if (this.drag) this.scheduleLiveTransform()
     })
-    // BedrockTransformHandles dispatches mouseDown/mouseUp. Listening
-    // to these events keeps ViewportOrbit out of the way while an axis handle is
-    // active and lets the UI consume the following click as a gizmo interaction.
     this.transformControls.addEventListener('mouseDown', () => {
-      this.transformInteractionPending = true
-      if (this.transformInteractionClearTimer !== null) {
-        clearTimeout(this.transformInteractionClearTimer)
-        this.transformInteractionClearTimer = null
-      }
-      this.controls.enabled = false
-      this.captureTransformStart()
-      this.dragging = true
+      const object = this.transformControls.object
+      if (!object) return
+      this.beginDrag({
+        kind: 'gizmo',
+        position: [object.position.x, object.position.y, object.position.z],
+        rotation: [object.rotation.x, object.rotation.y, object.rotation.z],
+        scale: [object.scale.x, object.scale.y, object.scale.z]
+      })
     })
-    this.transformControls.addEventListener('mouseUp', () => {
-      this.controls.enabled = true
-      this.dragging = false
-      this.cancelLiveTransform()
-      this.commitTransform()
-      // `click` follows pointerup synchronously. Clear after that so a drag
-      // which does not produce a click cannot suppress the next model click.
-      this.transformInteractionClearTimer = setTimeout(() => {
-        this.transformInteractionPending = false
-        this.transformInteractionClearTimer = null
-      }, 0)
-    })
+    this.transformControls.addEventListener('mouseUp', () => this.endDrag(true))
     this.scene.add(this.transformControls.getHelper())
 
     canvasElement.addEventListener('pointerdown', this.onResizePointerDown, true)
@@ -447,10 +438,7 @@ export class ModelEditorViewport extends ViewportCamera {
       this.clearModelOverlays()
       // Frames keep rendering while the new model loads; the gizmo must not
       // stay attached to an object that has left the scene.
-      this.transformControls.detach()
-      this.removeSelectionHelper()
-      this.removePivotMarker()
-      this.removePivotControl()
+      this.detachEditSelection()
       const groupRotation = this.model.getGroup().rotation.clone()
       this.modelStage.remove(this.model.getGroup())
       // The effect layers belong to the viewer: the next model's clips fire into them.
@@ -489,8 +477,9 @@ export class ModelEditorViewport extends ViewportCamera {
     return update
   }
 
-  heldBytes() {
-    return this.renderer.heldBytes()
+  park() {
+    this.frames.rest()
+    return this.renderer.rest()
   }
 
   dispose() {
@@ -500,8 +489,7 @@ export class ModelEditorViewport extends ViewportCamera {
     this.canvasElement.removeEventListener('pointermove', this.onCanvasPointerMove)
     this.canvasElement.removeEventListener('pointerleave', this.onCanvasPointerLeave)
     this.canvasElement.removeEventListener('pointerdown', this.onResizePointerDown, true)
-    this.endResizeDrag(false)
-    this.removeResizeHandles()
+    this.detachEditSelection()
     if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame)
     this.hoverFrame = null
     this.cameraListeners.clear()
@@ -515,9 +503,6 @@ export class ModelEditorViewport extends ViewportCamera {
     disposeGuide(this.itemDisplay?.frame)
     this.controls.dispose()
     this.transformControls.dispose()
-    this.removeSelectionHelper()
-    this.removePivotMarker()
-    this.removePivotControl()
     disposeGuide(this.coordinateOverlayGroup)
     this.coordinateOverlayGroup = null
     this.clearModelOverlays()
@@ -580,7 +565,7 @@ export class ModelEditorViewport extends ViewportCamera {
   updateGeometry(next: IGeoSchema, changes: readonly GeometryChange[]): boolean {
     if (this.disposed) return false
     // A live update during a drag keeps the gizmo on what it is dragging.
-    const dragging = this.dragging
+    const dragging = !!this.drag
     const geometry = this.model.getCompiledGeometry()
     if (!this.model.updateGeometry(next, changes, { keepSelectionProxy: dragging })) return false
     // A UV hint can add or remove a face. Only a local update keeps the compiled buffers.
@@ -604,8 +589,6 @@ export class ModelEditorViewport extends ViewportCamera {
     this.onTransformChange = listener
   }
   protected onTransformChange?: (transform: ModelViewerTransform) => void
-  /** A gizmo drag is in progress: geometry updates are live previews of it. */
-  protected dragging = false
   private liveFrame: number | null = null
 
   /** Report the drag so far, at most once a frame. */
@@ -613,7 +596,7 @@ export class ModelEditorViewport extends ViewportCamera {
     if (!this.onTransformChange || this.liveFrame !== null) return
     this.liveFrame = requestAnimationFrame(() => {
       this.liveFrame = null
-      if (!this.dragging) return
+      if (!this.drag) return
       const transform = this.currentTransform()
       if (transform) this.onTransformChange?.(transform)
     })
@@ -635,7 +618,7 @@ export class ModelEditorViewport extends ViewportCamera {
     return true
   }
 
-  setSnap(enabled: boolean, values?: Partial<Omit<ModelViewerSnap, 'enabled'>>) {
+  setSnap(enabled: boolean, values?: Partial<ModelViewerSnap>) {
     this.snapEnabled = enabled
     const translation = values?.translation ?? 1
     const rotation = MathUtils.degToRad(values?.rotation ?? 15)
@@ -1251,17 +1234,17 @@ export class ModelEditorViewport extends ViewportCamera {
     this.attachEditSelection()
   }
 
-  protected attachEditSelection() {
-    if (this.transformControls.dragging) {
-      this.cancelLiveTransform()
-      this.dragging = false
-      this.transformInteractionPending = false
-    }
+  private detachEditSelection() {
+    this.endDrag(false)
     this.transformControls.detach()
     this.removeResizeHandles()
     this.removeSelectionHelper()
     this.removePivotMarker()
     this.removePivotControl()
+  }
+
+  protected attachEditSelection() {
+    this.detachEditSelection()
     this.rebuildSelectionOverlay()
     this.controls.enabled = true
     // Select mode is represented as orbit mode by the viewer because it does
@@ -1373,8 +1356,8 @@ export class ModelEditorViewport extends ViewportCamera {
     )
       return
     const target = this.transformControls.object
-    const start = this.transformStart
-    if (!target || !start) return
+    const start = this.drag
+    if (!target || start?.kind !== 'gizmo') return
     const size = this.model.cubeProxy(this.editSelection.bone, this.editSelection.cube)?.size
     if (!size) return
     for (let axis = 0; axis < 3; axis++) {
@@ -1465,34 +1448,39 @@ export class ModelEditorViewport extends ViewportCamera {
     this.selectionHelper = undefined
   }
 
-  protected captureTransformStart() {
-    const object = this.transformControls.object
-    if (!object) return
-    this.transformStart = {
-      position: [object.position.x, object.position.y, object.position.z],
-      rotation: [object.rotation.x, object.rotation.y, object.rotation.z],
-      scale: [object.scale.x, object.scale.y, object.scale.z]
-    }
+  private beginDrag(drag: TransformDrag) {
+    this.consumeTransformInteraction()
+    this.drag = drag
+    this.controls.enabled = false
+    this.transformInteractionPending = true
   }
 
-  protected commitTransform() {
-    const transform = this.currentTransform()
-    this.transformStart = null
+  private endDrag(commit: boolean) {
+    const drag = this.drag
+    if (!drag) return
+    const transform = commit ? this.currentTransform() : null
+    this.drag = null
+    if (drag.kind === 'resize') {
+      window.removeEventListener('pointermove', this.onResizePointerMove)
+      window.removeEventListener('pointerup', this.onResizePointerUp)
+      window.removeEventListener('pointercancel', this.onResizePointerUp)
+      this.resizeHandles?.setActive(null)
+    }
+    this.cancelLiveTransform()
+    this.controls.enabled = true
+    if (!commit) {
+      this.transformInteractionPending = false
+      return
+    }
+    // A click follows pointerup synchronously. A later click can select again.
+    this.transformInteractionClearTimer = setTimeout(() => {
+      this.transformInteractionPending = false
+      this.transformInteractionClearTimer = null
+    }, 0)
     if (transform) this.onTransformEnd?.(transform)
   }
 
-  // ── Face handles: scale a cube on one side ────────────────────────────
-
   protected resizeHandles: ResizeHandles | null = null
-  private resizeDrag: {
-    handle: ResizeHandle
-    origin: Vector3
-    direction: Vector3
-    scale: number
-    start: number
-    amount: number
-    pointerId: number
-  } | null = null
 
   /** Put face handles on a cube; false when it has no proxy to sit on. */
   protected attachResizeHandles(bone: string, cube: number): boolean {
@@ -1510,7 +1498,7 @@ export class ModelEditorViewport extends ViewportCamera {
   /** Light the arm under the pointer, as the move gizmo lights its axes. */
   private hoverResizeHandle(event: PointerEvent) {
     const handles = this.resizeHandles
-    if (!handles || this.resizeDrag || this.disposed) return
+    if (!handles || this.drag || this.disposed) return
     let handle: ResizeHandle | null = null
     if (event.buttons === 0) {
       const rect = this.canvasElement.getBoundingClientRect()
@@ -1531,7 +1519,7 @@ export class ModelEditorViewport extends ViewportCamera {
 
   private readonly onResizePointerDown = (event: PointerEvent) => {
     const handles = this.resizeHandles
-    if (!handles || event.button !== 0 || this.disposed) return
+    if (!handles || this.drag || event.button !== 0 || this.disposed) return
     const rect = this.canvasElement.getBoundingClientRect()
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1546,24 +1534,22 @@ export class ModelEditorViewport extends ViewportCamera {
     event.preventDefault()
     const line = handles.axisLine(handle)
     handles.setActive(handle)
-    this.resizeDrag = {
+    this.beginDrag({
+      kind: 'resize',
       handle,
       ...line,
       start: closestLineParameter(this.raycaster.ray, line.origin, line.direction),
       amount: 0,
       pointerId: event.pointerId
-    }
-    this.controls.enabled = false
-    this.dragging = true
-    this.transformInteractionPending = true
+    })
     window.addEventListener('pointermove', this.onResizePointerMove)
     window.addEventListener('pointerup', this.onResizePointerUp)
     window.addEventListener('pointercancel', this.onResizePointerUp)
   }
 
   private readonly onResizePointerMove = (event: PointerEvent) => {
-    const drag = this.resizeDrag
-    if (!drag || event.pointerId !== drag.pointerId) return
+    const drag = this.drag
+    if (drag?.kind !== 'resize' || event.pointerId !== drag.pointerId) return
     const rect = this.canvasElement.getBoundingClientRect()
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1580,33 +1566,14 @@ export class ModelEditorViewport extends ViewportCamera {
   }
 
   private readonly onResizePointerUp = (event: PointerEvent) => {
-    if (this.resizeDrag && event.pointerId === this.resizeDrag.pointerId) this.endResizeDrag(true)
-  }
-
-  private endResizeDrag(commit: boolean) {
-    const drag = this.resizeDrag
-    window.removeEventListener('pointermove', this.onResizePointerMove)
-    window.removeEventListener('pointerup', this.onResizePointerUp)
-    window.removeEventListener('pointercancel', this.onResizePointerUp)
-    if (!drag) return
-    const transform = this.currentTransform()
-    this.resizeDrag = null
-    this.resizeHandles?.setActive(null)
-    this.dragging = false
-    this.cancelLiveTransform()
-    this.controls.enabled = true
-    if (commit && transform) this.onTransformEnd?.(transform)
-    // `click` follows pointerup synchronously; let it see the drag, then forget it.
-    this.transformInteractionClearTimer = setTimeout(() => {
-      this.transformInteractionPending = false
-      this.transformInteractionClearTimer = null
-    }, 0)
+    if (this.drag?.kind === 'resize' && event.pointerId === this.drag.pointerId) this.endDrag(true)
   }
 
   /** The gizmo's change since the drag began, or null without one. */
   protected currentTransform(): ModelViewerTransform | null {
-    const drag = this.resizeDrag
-    if (drag && this.editSelection)
+    const drag = this.drag
+    if (!drag || !this.editSelection) return null
+    if (drag.kind === 'resize')
       return {
         selection: this.editSelection,
         mode: 'scale',
@@ -1616,9 +1583,9 @@ export class ModelEditorViewport extends ViewportCamera {
         resize: { axis: drag.handle.axis, side: drag.handle.side, amount: drag.amount }
       }
     const object = this.transformControls.object
-    const start = this.transformStart
+    const start = drag
     const selection = this.editSelection
-    if (!object || !start || !selection || this.editMode === 'orbit') return null
+    if (!object || this.editMode === 'orbit') return null
     return {
       selection,
       mode: this.editMode === 'pivot' ? 'move' : this.editMode,

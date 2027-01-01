@@ -14,7 +14,7 @@ export function createOpenAnimation(
     modelResource()?.value.value?.animationPath ?? props.animationPath ?? null
   )
   const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>(
-    typeof storedModelView.selectedAnimation === 'string' ? storedModelView.selectedAnimation : null
+    storedModelView.selectedAnimation
   )
   const [animateStatus, setAnimateStatus] = createSignal<string | null>(null)
 

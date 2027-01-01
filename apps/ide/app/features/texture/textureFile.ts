@@ -36,6 +36,8 @@ type TextureResource = BinaryResource<TextureResourceState> & {
   readonly flipbookDocument: Readonly<ReadonlyPort<DocumentResource | null>>
   /** Load the canonical bytes once and share that promise with the pane. */
   ensureLoaded(): Promise<boolean>
+  /** Queued edits of this texture expire when its flipbook is discarded. */
+  flipbookRevision(): number
   setFlipbookDocument(path: string | null): DocumentResource | null
   /** The studio's layer source file, saved and reverted with the texture. */
   readonly layerDocument: Readonly<ReadonlyPort<DocumentResource | null>>
@@ -54,6 +56,7 @@ export function createTextureFile(
   file: OpenFile
 ): TextureResource {
   const { services } = store
+  let flipbookRevision = 0
   const flipbook = createSidecarOwner(store)
   const flipbookDocument = flipbook.document
   // Layer files hold megabytes of pixels that only the studio reads, from their text.
@@ -94,6 +97,8 @@ export function createTextureFile(
         }
       },
       beforeRevert: async kept => {
+        const metadata = flipbook.snapshot()
+        if (!metadata || !kept?.has(metadata)) flipbookRevision++
         for (const sync of layerSyncs) sync.cancel()
         let reverted = true
         for (const owner of sidecars) {
@@ -129,6 +134,7 @@ export function createTextureFile(
   return Object.assign(baseResource, {
     members: () => sidecars.flatMap(owner => owner.snapshot() ?? []),
     flipbookDocument,
+    flipbookRevision: () => flipbookRevision,
     ensureLoaded,
     flush: async () => {
       await initialLoad

@@ -85,16 +85,19 @@ export type ParticleDiagnostic = {
 }
 
 export type ParticleTextureStatus = {
-  state: 'fallback' | 'loading' | 'ready' | 'error'
   reference?: string
   sourcePath?: string
   resolvedPath?: string
-  /** True when no source file could be resolved; false means decoding failed. */
-  missing?: boolean
-  width?: number
-  height?: number
-  reason?: string
-}
+} & (
+  | { state: 'loading' }
+  | { state: 'ready'; width: number; height: number }
+  | {
+      state: 'fallback'
+      /** False when the source was found but could not be decoded. */
+      missing: boolean
+      reason: string
+    }
+)
 
 export type ParticleProfileSample = {
   effectPath?: string
@@ -174,8 +177,6 @@ export type ParticlePreviewSpawner = {
   interval?: number
 }
 
-export type ParticleEventPosition = Vec3
-
 /** Opaque simulation clock owned by a host such as an animation clip. */
 export type ParticleClock = {
   readonly id: symbol
@@ -188,7 +189,7 @@ export type ParticleEffectEvent = {
   type?: string
   attachment?: ParticleAttachment
   /** World-space Bedrock position of the particle which emitted the event. */
-  position?: ParticleEventPosition
+  position?: Vec3
   /** Bedrock velocity inherited by particle_with_velocity effects. */
   velocity?: Vec3
   /** Expression evaluated once when the child effect starts. */
@@ -211,7 +212,7 @@ type ParticleEffectEventHandler = (event: ParticleEffectEvent) => void
 export type ParticleSoundEvent = {
   name: string
   sound: string
-  position?: ParticleEventPosition
+  position?: Vec3
   volume?: number
   pitch?: number
   sourcePath?: string
@@ -252,7 +253,7 @@ export type ParticleRuntimeOptions = {
   onProfile?: (sample: ParticleProfileSample) => void
 }
 
-export type ParticleAttachmentOptions = {
+export type ParticleEffectInstanceOptions = {
   path?: string
   attachment?: ParticleAttachment
   playback?: 'once' | 'looping'
@@ -282,8 +283,6 @@ export type ParticleAttachmentOptions = {
    */
   seed?: number
 }
-
-export type ParticleEffectInstanceOptions = ParticleAttachmentOptions
 
 export type ParticleEffectInstance = {
   hidden: boolean

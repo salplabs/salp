@@ -1,6 +1,5 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
-import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { agentToolkits } from '~/features/agentToolkits'
 import { createIdeDocuments } from '../../../../test/workspace'
 import { captureProjectOperation } from '~/project/projectOperation'
@@ -73,7 +72,7 @@ function draftOver(
   return { draft, lint, workspace: scopeAgentWorkspace(draft.workspace, () => true) }
 }
 
-it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'animation'] as const)(
+it.each(['model', 'animation'] as const)(
   'applies production %s commands to the draft in one batch with one check',
   async kind => {
     const value =
@@ -160,13 +159,7 @@ it.runIf(IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')).each(['model', 'ani
   }
 )
 
-it.runIf(
-  IDE_TOOLS.some(
-    tool =>
-      tool.name === 'ApplyEdits' &&
-      (tool.inputSchema.properties as Record<string, unknown> | undefined)?.guards
-  )
-)('preserves curve metadata created after planning in the production animation path', async () => {
+it('preserves curve metadata created after planning in the production animation path', async () => {
   const path = 'RP/animations/test.animation.json',
     sidecar = `salp/animation-curves/${path}`
   const source = JSON.stringify({

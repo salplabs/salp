@@ -23,7 +23,7 @@ export class VirtualList {
   #top = 0
   readonly #spacer = document.createElement('div')
   readonly #rows: ListRow[] = []
-  readonly #id = `salp-list-${++lastId}`
+  readonly #id = `pegea-list-${++lastId}`
 
   constructor(
     private readonly render: RenderRow,
@@ -31,7 +31,7 @@ export class VirtualList {
     private readonly onPick: (index: number) => void
   ) {
     const { element } = this
-    element.className = 'salp-list'
+    element.className = 'pegea-list'
     element.id = this.#id
     element.setAttribute('role', 'listbox')
     element.append(this.#spacer)
@@ -132,7 +132,7 @@ export class VirtualList {
   #addRow(): void {
     const create = (name: string, parent: HTMLElement) => {
       const created = document.createElement('div')
-      created.className = `salp-list-${name}`
+      created.className = `pegea-list-${name}`
       parent.append(created)
       return created
     }

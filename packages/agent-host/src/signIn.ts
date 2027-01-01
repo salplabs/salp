@@ -16,9 +16,13 @@ export function signInProvider(
   signal: AbortSignal
 ): ProviderSignIn {
   try {
-    return provider === 'codex'
-      ? { done: codexLogin(providerBinary('codex'), emit, signal), submitCode: () => false }
-      : claudeLogin(providerBinary('claude'), emit, signal)
+    const binary = providerBinary(provider)
+    switch (provider) {
+      case 'codex':
+        return { done: codexLogin(binary, emit, signal), submitCode: () => false }
+      case 'claude':
+        return claudeLogin(binary, emit, signal)
+    }
   } catch (error) {
     return { done: Promise.reject(error), submitCode: () => false }
   }

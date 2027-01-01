@@ -7,7 +7,6 @@ import { ParticleEffectInstance } from './emitter'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 import type {
   ParticleAssetResolver,
-  ParticleAttachmentOptions,
   ParticleClock,
   ParticleDocument,
   ParticleEffectEvent,
@@ -126,7 +125,7 @@ export class ParticleRuntime {
   }
 
   attachEffect(
-    options: ParticleAttachmentOptions = {},
+    options: ParticleEffectInstanceOptions = {},
     effect?: ParticleDocument | Record<string, unknown>
   ): ParticleEffectInstance {
     if (this.#disposed) throw new Error('Particle runtime has been disposed.')

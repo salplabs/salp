@@ -176,6 +176,8 @@ function stagingDocument(
     reserveTransaction: () => ({ ready: Promise.resolve(), release() {} }),
     canStageTransaction: () => false,
     stageTransaction: () => {},
+    separateTransaction: () => {},
+    dropTransaction: () => {},
     canStageSource: () => true,
     stageSource: (next: string) => {
       document.source.value = next
@@ -524,7 +526,10 @@ it.each(['rename', 'delete', 'rescan'] as const)(
         ? workspace.withMoveReservation('a', 'b', wait)
         : kind === 'delete'
           ? workspace.deletePath('a', {
-              removeOnDisk: wait,
+              removeOnDisk: async () => {
+                await wait()
+                return ['a']
+              },
               publishMutation: async () => {},
               closeOpen: () => {}
             })
@@ -585,7 +590,7 @@ it('closes open resources only after delete mutation succeeds', async () => {
   const workspace = controller(() => [])
   const closeOpen = vi.fn()
   await workspace.deletePath('a.json', {
-    removeOnDisk: async () => {},
+    removeOnDisk: async () => ['a.json'],
     publishMutation: async () => {},
     closeOpen
   })
@@ -597,7 +602,7 @@ it('surfaces mutation failure after a successful delete without closing resource
   const closeOpen = vi.fn()
   await expect(
     workspace.deletePath('a.json', {
-      removeOnDisk: async () => {},
+      removeOnDisk: async () => ['a.json'],
       publishMutation: async () => {
         throw new Error('session closed')
       },
@@ -670,7 +675,7 @@ it('invalidates clean caches on rescan and removes dirty assets on delete', asyn
   expect(workspace.sources.getBytes('Pack/cached.png')).toBeNull()
   expect(workspace.sources.getBytes('Pack/live.png')).toEqual(new Uint8Array([2]))
   await workspace.deletePath('Pack', {
-    removeOnDisk: async () => {},
+    removeOnDisk: async () => ['Pack'],
     publishMutation: async () => {},
     closeOpen: () => {}
   })

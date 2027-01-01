@@ -94,9 +94,12 @@ void entry.lifetime
 const stop = () => {
   if (entry.stopped) return
   entry.stopped = true
-  entry.lifetime.dispose()
-  for (const remove of entry.iconRegistrations) remove()
-  entry.iconRegistrations = []
+  try {
+    entry.lifetime.dispose()
+  } finally {
+    for (const remove of entry.iconRegistrations) remove()
+    entry.iconRegistrations = []
+  }
 }
 const onPageHide = (event: PageTransitionEvent) => {
   if (event.persisted) return

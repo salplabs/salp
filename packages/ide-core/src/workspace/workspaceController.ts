@@ -539,20 +539,21 @@ export class WorkspaceController<
   async deletePath(
     path: string,
     ops: {
-      removeOnDisk: () => Promise<void>
-      publishMutation: () => Promise<void>
+      relatedPaths?: readonly string[]
+      removeOnDisk: () => Promise<readonly string[]>
+      publishMutation: (deleted: readonly string[]) => Promise<void>
       closeOpen: (path: string) => void
     }
   ): Promise<void> {
     return this.storageEffect(async () => {
-      const releaseSaves = await this.holdSaves(path)
+      const releaseSaves = await this.holdSaves(path, ...(ops.relatedPaths ?? []))
       try {
         this.assertOpen()
-        await ops.removeOnDisk()
+        const deleted = await ops.removeOnDisk()
         this.assertOpen()
-        this.sources.invalidate(path)
+        for (const file of deleted) this.sources.invalidate(file)
         try {
-          await ops.publishMutation()
+          await ops.publishMutation(deleted)
           this.assertOpen()
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
@@ -561,8 +562,10 @@ export class WorkspaceController<
             { cause: error }
           )
         }
-        this.sources.removePath(path)
-        ops.closeOpen(path)
+        for (const file of deleted) {
+          this.sources.removePath(file)
+          ops.closeOpen(file)
+        }
       } finally {
         releaseSaves()
       }

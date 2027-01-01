@@ -509,7 +509,7 @@ describe('Copy ownership for selected UI text', () => {
       content.className = 'pegea-content'
       content.tabIndex = 0
       const hover = document.createElement('div')
-      hover.className = 'salp-popup'
+      hover.className = 'pegea-popup'
       hover.textContent = 'Hover documentation selected for copying'
       f.output.replaceWith(editor)
       editor.append(content, hover)

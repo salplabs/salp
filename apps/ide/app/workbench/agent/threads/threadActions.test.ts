@@ -163,3 +163,25 @@ describe('thread actions', () => {
     expect(archived()).toBe(0)
   })
 })
+
+it.each(['switch', 'rewind'])('discards the pending fork session on %s', async action => {
+  const { agent, id } = setup()
+  vi.mocked(streamAgentTurn).mockImplementationOnce(answers('original', 'Prior answer'))
+  await agent.turns.submit(id, 'First prompt')
+  agent.actions.fork(id)
+  const copy = agent.threads.activeId.now!
+  if (action === 'switch') {
+    agent.providers.observe({
+      providers: [{ id: 'codex', label: 'Codex', available: true, detail: null }]
+    })
+    agent.actions.setProvider(copy, 'codex')
+  } else {
+    await agent.actions.rewind(copy, agent.threads.findNow(copy)!.messages[0]!.id, false)
+  }
+  await agent.turns.submit(copy, 'Next prompt')
+  expect(lastTurn().prompt).toBe('Next prompt')
+  expect(lastTurn().resumeSessionId).toBeNull()
+  expect(lastTurn()).not.toHaveProperty('fork')
+  if (action === 'switch') expect(lastTurn().context).toContain('Prior answer')
+  else expect(lastTurn().context).not.toContain('Prior answer')
+})

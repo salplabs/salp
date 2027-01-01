@@ -1,3 +1,4 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 // @vitest-environment jsdom
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
@@ -27,19 +28,12 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
       extras: {},
       geometries: [geometry]
     })[0],
-    storedModelView: {},
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
     getPreview: () => null,
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
-    writeSessionModelView: vi.fn()
+    persistModelViewState: vi.fn()
   })
   const { selectedBoneName, selectedCubeIndex, selectedLocatorName } = selection
   const mutateLabels: string[] = []

@@ -14,7 +14,8 @@ import { IDE_PREFERENCES, type PreferenceDefinition } from './preferenceDefiniti
 import {
   IDE_SETTINGS_CATEGORIES,
   IDE_SETTINGS_SECTIONS,
-  UPDATES_SETTINGS_SECTION
+  UPDATES_SETTINGS_SECTION,
+  type SettingsSectionDefinition
 } from './sections'
 import { editorChoices, editorDefaultsStore, selectedEditor } from '~/files/editorDefaults'
 import type { MinecraftSyncController } from '~/minecraft/useMinecraftSync'
@@ -107,7 +108,7 @@ function isPreference(id: string): id is PreferenceId {
   return Object.hasOwn(IDE_PREFERENCES, id)
 }
 
-const SERVER_SECTION = {
+const SERVER_SECTION: SettingsSectionDefinition = {
   id: 'dedicated-server',
   label: 'Dedicated Server',
   icon: 'i-lucide-server',
@@ -130,15 +131,15 @@ export function createSettings(
   const server = output.host.server
   const desktop = () => library.workspace.runtimeKind() === 'tauri'
   const insertAfter = (
-    sections: typeof IDE_SETTINGS_SECTIONS,
-    id: string,
-    section: (typeof IDE_SETTINGS_SECTIONS)[number]
+    sections: readonly SettingsSectionDefinition[],
+    id: (typeof IDE_SETTINGS_SECTIONS)[number]['id'],
+    section: SettingsSectionDefinition
   ) => {
     const index = sections.findIndex(candidate => candidate.id === id)
     return [...sections.slice(0, index + 1), section, ...sections.slice(index + 1)]
   }
   const sections = createMemo(() => {
-    let result = IDE_SETTINGS_SECTIONS
+    let result: readonly SettingsSectionDefinition[] = IDE_SETTINGS_SECTIONS
     if (desktop()) result = insertAfter(result, 'keybinds', UPDATES_SETTINGS_SECTION)
     if (server.available) result = insertAfter(result, 'worlds', SERVER_SECTION)
     return result

@@ -598,6 +598,7 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     expect(report).toContain('Project: native (report)')
     expect(report).toContain('Connecting to the language server…')
     lsp.clearLog()
+    expect(lsp.diagnosticsReport()).not.toContain('Connecting to the language server…')
     await whenSettled()
     expect(lsp.log()).toEqual([])
     await lsp.disconnect()

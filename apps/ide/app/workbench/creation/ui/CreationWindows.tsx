@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import type { Session } from '~/session/createSession'
+import type { createCreation } from '~/session/creation'
 import {
   JigsawCreationWindow,
   StructureCreationWindow,
@@ -8,7 +8,7 @@ import {
 import { TextureCreationWindow } from './TextureCreationWindow'
 import { TextureSetupWindow } from './TextureSetupWindow'
 
-export type Creation = Session['creation']
+export type Creation = ReturnType<typeof createCreation>
 
 /** `keyed` creates a new window for each request, which resets the form. */
 export function CreationWindows(props: { creation: Creation }) {

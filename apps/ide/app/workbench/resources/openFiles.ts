@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { isReadonlyResourcePath } from './resourceAccess'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
@@ -79,15 +80,16 @@ export class OpenFiles {
   }
 
   /** A file or folder was renamed. Nothing else changes the path of an open file. */
-  move(from: string, to: string, adoptReadonly = false): void {
-    this.removed(from)
+  move(move: WorkspaceMove): void {
+    for (const [from] of move.pairs) this.removed(from)
     const moved: Entry[] = []
     for (const entry of this.entries) {
-      const suffix = documentPathSuffix(entry.path, from)
-      if (suffix === null) continue
+      const next = move.destination(entry.path)
+      if (next === undefined) continue
       this.unindex(entry)
-      if (adoptReadonly) entry.readers = undefined
-      entry.path = to + suffix
+      if (move.adoptReadonly && documentPathSuffix(entry.path, move.from) !== null)
+        entry.readers = undefined
+      entry.path = next
       moved.push(entry)
     }
     for (const entry of moved) {

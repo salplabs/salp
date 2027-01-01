@@ -103,7 +103,7 @@ export class Hover {
     private readonly view: HoverSurface,
     private readonly source: HoverSource
   ) {
-    this.#popup = new Popup(view, 'salp-hover')
+    this.#popup = new Popup(view, 'pegea-hover')
     const options = { signal: this.#abort.signal }
     view.canvas.addEventListener('pointermove', this.#moved, { ...options, passive: true })
     view.canvas.addEventListener('pointerleave', this.#left, options)

@@ -112,9 +112,10 @@ export function createScriptDebugger(
   }
 
   function enter(kind: 'running' | 'paused') {
-    const sessionId = session.sessionIdNow()
-    if (!sessionId) throw new Error(`Cannot enter ${kind} without a session`)
-    session.enter({ kind, sessionId })
+    const phase = session.phaseNow()
+    if (phase.kind !== 'paused' && phase.kind !== 'running')
+      throw new Error(`Cannot enter ${kind} without a session`)
+    session.enter({ ...phase, kind })
   }
 
   function configureSettings(patch: Partial<DebuggerConnectionSettings>) {
@@ -211,8 +212,9 @@ export function createScriptDebugger(
 
   /** Builds reload connected games on this computer; say so for others, which they can't. */
   function onBuildSucceeded() {
-    if (statusNow() !== 'running' && statusNow() !== 'paused') return
-    if (settings.values.now.mode === 'listen' && connection.values.now.peerTrusted) return
+    const phase = session.phaseNow()
+    if (phase.kind !== 'running' && phase.kind !== 'paused') return
+    if (settings.values.now.mode === 'listen' && phase.peer.trusted) return
     log('system', 'Build finished. Reload scripts in Minecraft once it has the new pack.')
   }
 
@@ -271,7 +273,7 @@ export function createScriptDebugger(
     ...inspection.values.read,
     ...inspection.watches.values.read,
     ...target.values.read,
-    ...connection.values.read,
+    lastBuildFailed: () => connection.lastBuildFailed.value,
     remoteCommand: settings.remoteCommand,
     listenCommand: settings.listenCommand,
     statusLabel,
@@ -285,12 +287,12 @@ export function createScriptDebugger(
       ...inspection.values.now,
       ...inspection.watches.values.now,
       ...target.values.now,
-      ...connection.values.now
+      lastBuildFailed: connection.lastBuildFailed.now
     }),
     start: connection.start,
     configure: connection.configure,
     applyConfiguration: connection.applyConfiguration,
-    rejoinWorld: connection.rejoinWorld,
+    rejoinWorld: session.rejoinWorld,
     dispose: connection.dispose,
     configureSettings,
     refreshProject: target.refreshProject,

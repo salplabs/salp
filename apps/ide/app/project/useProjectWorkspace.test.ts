@@ -685,12 +685,11 @@ it('keeps a project open when the user declines closing it and does not ask agai
   ports.openSession.mockResolvedValueOnce(session)
   const closeMissingProject = vi.fn(async () => false)
   const workspace = setup()
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: (target, commit) => (target === 'missing' ? closeMissingProject() : commit()),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  workspace.setClosing({
+    guard: (_, __, select) =>
+      select((target, commit) => (target === 'missing' ? closeMissingProject() : commit())),
+    reportCleanup: vi.fn()
+  })
   await flushPromises()
   await workspace.openProject('native')
   ports.exists.mockResolvedValue(false)
@@ -1363,12 +1362,10 @@ it('keeps the open project when the user wants to stay after the next one has lo
   ports.openSession.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
   const confirmReplace = vi.fn(async () => true)
   const workspace = setup()
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: async (_, commit) => (await confirmReplace()) && commit(),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  workspace.setClosing({
+    guard: (_, __, select) => select(async (_, commit) => (await confirmReplace()) && commit()),
+    reportCleanup: vi.fn()
+  })
   await flushPromises()
   await workspace.openProject('native')
   const opened = workspace.projectNow()
@@ -1454,12 +1451,10 @@ it('asks before reading an archive or showing a folder picker', async () => {
   const workspace = setup()
   const read = vi.fn(async () => new Uint8Array())
   const before = vi.fn(async () => false)
-  workspace.setClosing(() => ({
-    before,
-    confirm: vi.fn(),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  workspace.setClosing({
+    guard: before,
+    reportCleanup: vi.fn()
+  })
   await workspace.openFolder()
   await workspace.importArchive('example.mcaddon', read)
   expect(before).toHaveBeenCalledTimes(2)
@@ -1473,19 +1468,17 @@ it('cancels removing an open project before its files leave the catalog', async 
   await flushPromises()
   const opened = preparedProject('saved')
   await activate(workspace, opened)
-  workspace.setClosing(() => ({
-    before: () => true,
-    confirm: async () => false,
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  workspace.setClosing({
+    guard: (_, __, select) => select(async () => false),
+    reportCleanup: vi.fn()
+  })
   await workspace.removeFromCatalog('saved', true)
   expect(ports.removeCatalog).not.toHaveBeenCalled()
   expect(workspace.projectNow()).toBe(opened)
   expect(opened.session.dispose).not.toHaveBeenCalled()
 })
 
-it('blocks reopening during session disposal and deletion, then permits retry after failure', async () => {
+it('blocks reopening during disposal and deletion, then restores the project on failure', async () => {
   ports.projects.mockResolvedValue({ projects: [entry('saved')], libraries: [] })
   const workspace = setup()
   await flushPromises()
@@ -1504,10 +1497,11 @@ it('blocks reopening during session disposal and deletion, then permits retry af
   await Promise.all([reopening, workspace.openProject('saved')])
   removed.reject(new Error('File is open'))
   await removal
-  expect(ports.openCatalog).not.toHaveBeenCalled()
-  expect(workspace.projectNow()).toBeNull()
-  await workspace.openProject('saved')
+  expect(ports.openCatalog).toHaveBeenCalledOnce()
   expect(workspace.projectNow()?.id).toBe('saved')
+  expect(shown(workspace).error).toBe('File is open')
+  await workspace.openProject('saved')
+  expect(ports.openCatalog).toHaveBeenCalledTimes(2)
 })
 
 it('rejects a catalog candidate that finishes preparing after its files were deleted', async () => {
@@ -1521,4 +1515,19 @@ it('rejects a catalog candidate that finishes preparing after its files were del
   await opening
   expect(workspace.projectNow()).toBeNull()
   expect(stale.session.dispose).toHaveBeenCalledOnce()
+})
+
+it('keeps a newer selection when deletion of the previous project fails', async () => {
+  const workspace = setup()
+  const removed = Promise.withResolvers<void>()
+  ports.removeCatalog.mockReturnValue(removed.promise)
+  await activate(workspace, preparedProject('saved'))
+  const removal = workspace.removeFromCatalog('saved', true)
+  await vi.waitFor(() => expect(ports.removeCatalog).toHaveBeenCalledOnce())
+  const next = preparedProject('other')
+  await activate(workspace, next)
+  removed.reject(new Error('File is open'))
+  await removal
+  expect(ports.openCatalog).not.toHaveBeenCalled()
+  expect(workspace.projectNow()).toBe(next)
 })

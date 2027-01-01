@@ -1,4 +1,4 @@
-import { errorMessage, type AgentEvent } from '@salplabs/agent-host/protocol'
+import { errorMessage } from '@salplabs/agent-host/protocol'
 import { Cell } from '~/shared/cell'
 import { usePreferenceValues } from '~/settings/idePreferences'
 import { expireDeadlines } from './deadlines'
@@ -6,7 +6,13 @@ import { createThreadPersistence, type ThreadStore } from './threadStore'
 import { threadFamily } from './threadTree'
 import type { ToolImageStore } from '../tools/toolImageStore'
 import type { AgentThread, AgentThreadMode, AgentTranscriptMessage } from './threads'
-import { applyAgentEvent, growRows, isStreamed, withGrowing } from './transcript'
+import {
+  applyAgentEvent,
+  growRows,
+  isStreamed,
+  withGrowing,
+  type TranscriptEvent
+} from './transcript'
 
 const UNDO_MS = 8_000
 
@@ -227,7 +233,7 @@ export function createProjectThreads(options: {
     },
 
     /** Apply what a running agent did or wrote to its thread. Steps are saved. */
-    receive(id: string, event: AgentEvent) {
+    receive(id: string, event: TranscriptEvent) {
       const thread = findNow(id)
       if (!thread) return
       if (isStreamed(event)) {
@@ -240,6 +246,7 @@ export function createProjectThreads(options: {
         updatedAt: Date.now()
       }))
       if (event.type === 'tool' && event.status !== 'running') storeImages(id, event.id)
+      void save()
     },
 
     /** Set marks on some threads; with `text`, the user can take it back. */
@@ -314,7 +321,7 @@ export function createProjectThreads(options: {
           if (!thread.desk || thread === desk) return [thread]
           if (!thread.messages.length) return []
           // Its session was started as a Desk; the next turn starts a new one with a recap.
-          return [{ ...thread, desk: undefined, providerSessionId: null, sessionReady: false }]
+          return [{ ...thread, desk: undefined, session: null }]
         })
       )
       // Only a complete list may decide which images have lost their thread.

@@ -74,3 +74,22 @@ describe('CoalescingTask', () => {
     await expect(task.request()).rejects.toThrow('closed')
   })
 })
+
+it('cancels a waiting batch and accepts another before the active build finishes', async () => {
+  const first = deferred<number>()
+  const task = new CoalescingTask(vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(3))
+  const active = task.request()
+  await Promise.resolve()
+  const a = task.request()
+  const b = task.request()
+  task.cancelPending()
+  const next = task.request()
+  await Promise.all([
+    expect(a).rejects.toThrow('cancelled'),
+    expect(b).rejects.toThrow('cancelled')
+  ])
+  first.resolve(1)
+  expect(await active).toBe(1)
+  expect(await next).toBe(3)
+  await task.close()
+})

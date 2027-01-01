@@ -16,7 +16,7 @@ export function updateState(path, result, required = 3, force = false) {
   writeJson(path, { consecutive_passes: passes })
   return force || previous >= required || passes >= required
 }
-main(import.meta.url, () => {
+await main(import.meta.main, () => {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {

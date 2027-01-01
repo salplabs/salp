@@ -80,12 +80,12 @@ function setup() {
   const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
   const options = {
     props: { path: 'RP/entity/hero.json', context },
-    storedModelView: {},
+    initialTime: 0,
     modelResource: createShallowCell(null)[0],
     document: () => null,
     loading: () => false,
     sidePanel,
-    setSidePanel,
+    openMotion: () => setSidePanel('animate'),
     tool,
     writeTool,
     bones: createDerived(() => []),
@@ -181,8 +181,11 @@ describe('Animate audio binding', () => {
           }
         })
         options.setSelectedAnimation('jump')
-        binding.clock.setPlayingAnimationIds(['walk', 'jump'])
-        binding.clock.setPausedAnimationIds(['walk', 'jump'])
+        binding.transport.includeClip('walk')
+        binding.transport.includeClip('jump')
+        await settledTick()
+        binding.transport.pauseAnimation('walk')
+        binding.transport.pauseAnimation('jump')
         await settledTick()
         const requireEffects = vi.spyOn(getEffects(), 'require')
         binding.replaceClip('jump', { bones: {} })

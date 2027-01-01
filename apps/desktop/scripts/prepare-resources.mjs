@@ -2,7 +2,7 @@
 /** Stage the resources required by both Tauri hooks and direct Cargo checks. */
 import { join } from 'node:path'
 import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
-import { ROOT, run, isMain } from './commands.mjs'
+import { ROOT, run } from '../../../.github/scripts/commands.mjs'
 
 /** Tauri bundles the data and its attribution using the resource patterns. */
 export function prepareResources() {
@@ -12,7 +12,7 @@ export function prepareResources() {
   run(process.execPath, ['packages/agent-host/scripts/package.mjs'])
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     prepareResources()
   } catch (error) {

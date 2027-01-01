@@ -459,7 +459,7 @@ export class JsonPane {
   readonly handle: EditorPaneHandle = {
     focusEditor: () => this.json.view.focus(),
     // About 29 bytes for an entry of the file, and as much for a row.
-    heldBytes: () => (this.json.form.tape.count + this.json.form.rows.count) * 29,
+    park: () => (this.json.form.tape.count + this.json.form.rows.count) * 29,
     persistTransientState: () => {
       this.json.view.field.finish(true)
       this.save()

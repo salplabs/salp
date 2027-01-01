@@ -12,8 +12,6 @@ export type ResourceTransaction = {
   readonly members: Set<TransactionResource>
   /** Members whose whole text the app wrote out again, so its layout is not the author's. */
   readonly rewrites: Set<TransactionResource>
-  /** One of the members dropped this step from its history, so no one can move it any more. */
-  isForgotten?: boolean
   /** Synchronize a projection after all members move and before observers run. */
   onStage?: (direction: HistoryDirection) => void
   readonly restore: Set<(direction: HistoryDirection) => void | Promise<void>>
@@ -23,9 +21,38 @@ export interface TransactionResource {
   transactionEntries(direction: HistoryDirection): readonly ResourceTransaction[]
   canStageTransaction(transaction: ResourceTransaction, direction: HistoryDirection): boolean
   stageTransaction(transaction: ResourceTransaction, direction: HistoryDirection): void
+  /** Keeps its part of the step as a step of its own, because it can't follow the other files. */
+  separateTransaction(transaction: ResourceTransaction): void
+  /** Forgets a step that it could redo, because another file of it has a newer edit instead. */
+  dropTransaction(transaction: ResourceTransaction): void
   publishSource(): Promise<void>
   /** Reserves the existing mutation queue before later edits can be admitted. */
   reserveTransaction(): { ready: Promise<void>; release(): void }
+}
+
+/** What a file has of a shared step, as a step of its own. The other files go on without it. */
+export function separateStep(
+  step: ResourceTransaction,
+  file: TransactionResource
+): ResourceTransaction {
+  const { owner, order, label, scope, members, rewrites } = step
+  members.delete(file)
+  return {
+    owner,
+    order,
+    label,
+    scope,
+    members: new Set([file]),
+    rewrites: new Set(rewrites.has(file) ? [file] : []),
+    restore: new Set()
+  }
+}
+
+type TransactionEvents = {
+  /** A file no longer needs the others of a step. */
+  left?(): void
+  /** Undo or redo in one file left out these, which have newer edits. */
+  leftOut?(files: readonly TransactionResource[], direction: HistoryDirection): void
 }
 
 /** One activation serializes transactions; resource histories own every transition and cursor. */
@@ -33,13 +60,18 @@ export class ResourceTransactions {
   private active = true
   private pending: Promise<unknown> | null = null
 
-  /** `onForgotten` runs when the members of a shared step no longer need each other. */
-  constructor(private readonly onForgotten?: () => void) {}
+  constructor(private readonly events: TransactionEvents = {}) {}
 
-  /** A history dropped its entry of this step. */
-  forget(transaction: ResourceTransaction): void {
-    transaction.isForgotten = true
-    if (this.active && transaction.members.size > 1) this.onForgotten?.()
+  /**
+   * A file no longer has this step. The others can still undo their part, but after a new edit in
+   * one of them, redo would bring back only some of the files.
+   */
+  leave(transaction: ResourceTransaction, file: TransactionResource, direction: HistoryDirection) {
+    const { members } = transaction
+    members.delete(file)
+    if (!members.size) return
+    if (direction === 'redo') for (const other of [...members]) other.dropTransaction(transaction)
+    if (this.active) this.events.left?.()
   }
 
   create(scope?: object): ResourceTransaction {
@@ -82,6 +114,7 @@ export class ResourceTransactions {
     return result
   }
 
+  /** Undo or redo in one file. It also works there if other files of the step have newer edits. */
   moveResource(
     resource: TransactionResource,
     direction: HistoryDirection,
@@ -121,14 +154,16 @@ export class ResourceTransactions {
       reservation: ReturnType<TransactionResource['reserveTransaction']>
     }
   ): Promise<boolean> {
-    const members = [...transaction.members]
-    const reservations = members.map(resource =>
+    const reservations = [...transaction.members].map(resource =>
       resource === reserved?.resource ? reserved.reservation : resource.reserveTransaction()
     )
     let publications: Promise<void>[] = []
     try {
       await Promise.all(reservations.map(reservation => reservation.ready))
-      if (!isCurrent() || !this.canMove(transaction, direction)) return false
+      if (!isCurrent()) return false
+      if (reserved) this.leaveOut(transaction, direction, reserved.resource)
+      if (!this.canMove(transaction, direction)) return false
+      const members = [...transaction.members]
       for (const resource of members) resource.stageTransaction(transaction, direction)
       transaction.onStage?.(direction)
       // Capture every publication while the complete batch is still reserved.
@@ -151,36 +186,31 @@ export class ResourceTransactions {
     if (failures.length) throw new AggregateError(failures, 'Could not publish transaction')
     return true
   }
+
+  /** Separates the files that can't move the step together with `resource`. */
+  private leaveOut(
+    transaction: ResourceTransaction,
+    direction: HistoryDirection,
+    resource: TransactionResource
+  ): void {
+    if (!this.active || !resource.canStageTransaction(transaction, direction)) return
+    const files = [...transaction.members].filter(
+      file => !file.canStageTransaction(transaction, direction)
+    )
+    if (!files.length) return
+    for (const file of files) file.separateTransaction(transaction)
+    this.events.leftOut?.(files, direction)
+  }
 }
 
 /** A chronological view over canonical histories, with no additional undo stack. */
 export function resourceHistory(resources: () => readonly TransactionResource[], scope?: object) {
-  const entries = (direction: HistoryDirection) => {
-    // Files whose next steps can't be moved any more, which also blocks their steps behind those.
-    const blocked = new Set<TransactionResource>()
-    // The steps of the files that had to be asked, because one step can block many others.
-    let steps: Map<TransactionResource, Set<ResourceTransaction>> | undefined
-    const canReach = (transaction: ResourceTransaction) => {
-      const { isForgotten, members } = transaction
-      if (!isForgotten && !(blocked.size && [...members].some(member => blocked.has(member))))
-        return true
-      for (const member of members) {
-        let own = steps?.get(member)
-        if (!own) {
-          own = new Set(member.transactionEntries(direction))
-          steps ??= new Map()
-          steps.set(member, own)
-        }
-        if (own.has(transaction)) blocked.add(member)
-      }
-      return false
-    }
-    return [...new Set(resources().flatMap(resource => resource.transactionEntries(direction)))]
+  const entries = (direction: HistoryDirection) =>
+    [...new Set(resources().flatMap(resource => resource.transactionEntries(direction)))]
+      .filter(transaction => !scope || transaction.scope === scope)
       .sort((left, right) =>
         direction === 'undo' ? right.order - left.order : left.order - right.order
       )
-      .filter(transaction => canReach(transaction) && (!scope || transaction.scope === scope))
-  }
   const peek = (direction: HistoryDirection) => entries(direction)[0]
   const canMove = (direction: HistoryDirection) => {
     const transaction = peek(direction)

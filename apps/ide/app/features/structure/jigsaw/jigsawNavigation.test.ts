@@ -7,7 +7,7 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '../../../../test/workspace'
 import { createStructureTab } from '../structureContracts'
-import { structureSessionDefinition } from '../structureSessionDefinition'
+import { structureSessionDefinition } from '../ui/parts'
 import type { JigsawAssembly, StructureResource } from '../structureResource'
 
 const seed = 'BP/worldgen/structure_sets/village.json'

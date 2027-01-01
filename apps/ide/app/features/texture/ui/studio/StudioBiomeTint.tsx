@@ -16,7 +16,7 @@ export function StudioBiomeTint(props: { studio: TextureStudio }) {
     tints().find(tint => tint.id === biome.selectedBiomeTintId[0]())
   )
   return (
-    <div class="flex min-h-0 flex-col gap-3 overflow-y-auto p-2 text-xs">
+    <div class="flex flex-col gap-3 p-2 text-xs">
       <Switch
         label="Show tinted"
         description={

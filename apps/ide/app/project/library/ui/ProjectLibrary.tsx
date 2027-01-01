@@ -32,48 +32,16 @@ import {
   projectNeedsAttention,
   selectRecentProjects
 } from '../libraryCatalog'
-import type { CreateProjectResult, LibraryCreateRequest } from '../libraryTypes'
-import type { Accessor } from '@solidjs/signals'
-import type { useProjectWorkspace } from '../../useProjectWorkspace'
-import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
-import type { ProjectPackIcon } from '../useProjectPackIcons'
+import type {
+  CreateProjectResult,
+  LibraryCreateRequest,
+  LibraryDependencies
+} from '../libraryTypes'
 import { LibraryWelcome } from './LibraryWelcome'
 import { LibraryRename } from './LibraryRename'
 import { LibraryFolderDrop } from './LibraryFolderDrop'
 import { ProjectCard } from './ProjectCard'
 import { NewProjectWindow } from './NewProjectWindow'
-
-export type LibraryDependencies = {
-  library: {
-    readonly workspace: Pick<
-      ReturnType<typeof useProjectWorkspace>,
-      | 'hub'
-      | 'catalogProjects'
-      | 'libraries'
-      | 'project'
-      | 'scaffoldCatalog'
-      | 'catalogBusy'
-      | 'catalogLabel'
-      | 'loading'
-      | 'error'
-      | 'openFolder'
-      | 'linkLibrary'
-      | 'toggleFavorite'
-      | 'renameInCatalog'
-      | 'locateProject'
-      | 'unlinkLibrary'
-      | 'ensureScaffoldCatalog'
-    >
-    readonly visible: Accessor<boolean>
-    readonly icons: Accessor<Record<string, ProjectPackIcon>>
-    readonly createRequest: Accessor<number>
-    consumeCreateRequest(request: number): void
-    openRecent(id: string): unknown
-    remove(id: string, deleteFiles: boolean): unknown
-    create(request: LibraryCreateRequest): Promise<CreateProjectResult>
-  }
-  files: { readonly intake: Pick<ReturnType<typeof useIdeFileIntake>, 'pick'> }
-}
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
 export function ProjectLibrary(props: { session: LibraryDependencies }) {

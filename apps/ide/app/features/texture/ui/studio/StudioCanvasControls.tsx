@@ -33,6 +33,7 @@ function railTools() {
 }
 
 export type CanvasControls = {
+  heldBytes(): number
   zoomBy(direction: number): void
   fit(): void
   actualSize(): void

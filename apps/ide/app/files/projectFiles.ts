@@ -7,9 +7,11 @@ import { mapConcurrent } from '@salplabs/task-queue'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import {
   findStudioMoves,
+  kindOf,
+  studioPaths,
+  studioEntryKind,
   makeRoom,
-  type FileSteps,
-  type PathMove
+  type FileSteps
 } from '~/workbench/editor/studioFiles'
 import type { WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from './notFound'
@@ -177,6 +179,12 @@ export async function allOrNothing(
   try {
     await work({
       fs: operation.fs,
+      ensureParents: path =>
+        ensureProjectParentDirectories(operation.fs, path, folder => {
+          finished.push(async () => {
+            if (!(await fs.list(folder)).length) await fs.remove(folder)
+          })
+        }),
       async trash(path) {
         const { id } = await trashEntry(operation, path, operation.isCurrent)
         return async () => {
@@ -230,8 +238,7 @@ async function copyEntry(
   publish: Publish
 ): Promise<void> {
   const { fs } = operation
-  const { moves: studioMoves } = await findStudioMoves(fs, path, to)
-  const moves: PathMove[] = [[path, to], ...studioMoves]
+  const { pairs: moves } = await findStudioMoves(fs, documents.resources, path, to)
   // A file that is still being saved would be copied with its old or only part of its new text.
   const open = moves.flatMap(([from]) => documents.resources.within(from))
   await Promise.allSettled(open.map(resource => resource.flush?.()))
@@ -244,6 +251,7 @@ async function copyEntry(
       const isOnDisk = from === path || (await fs.exists(from))
       if (!isOnDisk && !unsaved.length) continue
       if (from !== path) await makeRoom(steps, move)
+      else await steps.ensureParents(target)
       if (isOnDisk) await fs.copy(from, target)
       steps.done(() => operation.project.fs.remove(target))
       for (const { path, content } of unsaved) {
@@ -261,6 +269,48 @@ async function copyEntry(
   })
 }
 
+async function deleteEntry(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  change: Extract<EntryChange, { kind: 'delete' }> | { kind: 'remove'; path: string },
+  publish: Publish
+) {
+  const { fs, controller, assertCurrent } = operation
+  const { path } = change
+  const discarded = change.kind === 'delete' ? change.discarded : undefined
+  const kind = await kindOf(fs, path)
+  const candidates = studioPaths(path, kind === 'directory')
+  return controller.deletePath(path, {
+    relatedPaths: candidates,
+    async removeOnDisk() {
+      const paths = [path]
+      for (const candidate of candidates)
+        if ((await studioEntryKind(fs, documents.resources, candidate)) === kind)
+          paths.push(candidate)
+      const unsaved = documents.unsavedWork
+        .filesNow({ paths })
+        .find(resource => !discarded?.includes(resource))
+      if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
+      await allOrNothing(operation, async steps => {
+        for (const companion of paths.slice(1))
+          if (await fs.exists(companion)) steps.done(await steps.trash(companion))
+        if (change.kind === 'remove') return fs.remove(path)
+        await trashEntry(
+          operation,
+          path,
+          () => operation.isCurrent() && (change.isCurrent?.() ?? true)
+        )
+      })
+      return paths
+    },
+    publishMutation: paths => publish(paths.map(path => ({ kind: 'unlink', path }))),
+    closeOpen(deleted) {
+      assertCurrent()
+      documents.closeDeleted(deleted, discarded)
+    }
+  })
+}
+
 /**
  * Runs a file operation and publishes the result. Throws if a new file would replace an open
  * document or unsaved changes.
@@ -274,26 +324,7 @@ export function writeEntries(
   const { controller, fs, assertCurrent } = operation
   const path = change.kind === 'copy' ? change.to : change.path
   if (change.kind === 'remove' || change.kind === 'delete') {
-    const discarded = change.kind === 'delete' ? change.discarded : undefined
-    return controller.deletePath(path, {
-      async removeOnDisk() {
-        const unsaved = documents.unsavedWork
-          .filesNow({ paths: [path] })
-          .find(resource => !discarded?.includes(resource))
-        if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
-        if (change.kind === 'remove') return fs.remove(path)
-        await trashEntry(
-          operation,
-          path,
-          () => operation.isCurrent() && (change.isCurrent?.() ?? true)
-        )
-      },
-      publishMutation: () => publish([{ kind: 'unlink', path }]),
-      closeOpen() {
-        assertCurrent()
-        documents.closeDeleted(path, discarded)
-      }
-    })
+    return deleteEntry(operation, documents, change, publish)
   }
   if (change.kind === 'rescan')
     return controller.rescan(path, { publishMutation: () => publish([{ kind: 'rescan', path }]) })

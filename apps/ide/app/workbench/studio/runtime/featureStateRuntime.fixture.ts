@@ -21,7 +21,7 @@ export function featureStateRuntime(
     },
     preview: usePreviewResourceBinding,
     panels: (descriptors, options) =>
-      createEditorPanelLayout(typeof descriptors === 'function' ? descriptors : () => descriptors, {
+      createEditorPanelLayout(descriptors, {
         ...options,
         memory: { load: () => editorPanelsOf(viewState) ?? null, save() {} }
       }),

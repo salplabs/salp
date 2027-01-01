@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createEffect, createMemo, createSignal, markRaw, type Accessor } from '@solidjs/signals'
 
 import { Cell } from '~/shared/cell'
@@ -299,15 +300,15 @@ export function useExplorerTree(options: {
   }
 
   /** Re-key expansion state and cached listings after a folder is renamed or moved. */
-  function remapExpanded(from: string, to: string) {
-    const moved = (path: string) =>
-      isPathEqualOrUnder(path, from) ? `${to}${path.slice(from.length)}` : path
+  function remapExpanded(move: WorkspaceMove) {
+    const moved = (path: string) => move.destination(path) ?? path
+    const affected = (path: string) => move.destination(path) !== undefined
     // An expanded folder without a listing would show as open and empty.
-    if ([...children.now.keys()].some(path => isPathEqualOrUnder(path, from)))
+    if ([...children.now.keys()].some(affected))
       children.set(
         new Map(
           [...children.now].map(([path, entries]) => {
-            if (!isPathEqualOrUnder(path, from)) return [path, entries]
+            if (!affected(path)) return [path, entries]
             const listing = entries.map(entry => ({ ...entry, path: moved(entry.path) }))
             const local = rules.get(entries)
             if (local) rules.set(listing, local)
@@ -315,7 +316,7 @@ export function useExplorerTree(options: {
           })
         )
       )
-    if (![...expanded.now].some(path => isPathEqualOrUnder(path, from))) return
+    if (![...expanded.now].some(affected)) return
     saveExpanded(new Set([...expanded.now].map(moved)))
   }
 

@@ -50,9 +50,9 @@ function icon(
 export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
   const first = root.firstElementChild
   if (first?.tagName == 'H3') {
-    root.classList.add('salp-doc-card')
+    root.classList.add('pegea-doc-card')
     style(root, 'card', theme)
-    first.classList.add('salp-doc-kicker')
+    first.classList.add('pegea-doc-kicker')
     style(first, 'kicker', theme)
   }
 
@@ -72,7 +72,7 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
 
   for (const quote of root.querySelectorAll('blockquote')) {
     if (!quote.querySelector('code')) continue
-    quote.classList.add('salp-doc-location')
+    quote.classList.add('pegea-doc-location')
     style(quote, 'location', theme)
     for (const text of quote.querySelectorAll('p')) style(text, 'locationText', theme)
     for (const code of quote.querySelectorAll('code')) style(code, 'locationCode', theme)
@@ -82,7 +82,7 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
 
   for (const list of root.querySelectorAll('ul')) {
     if (!list.querySelector('li > a')) continue
-    list.classList.add('salp-doc-members')
+    list.classList.add('pegea-doc-members')
     style(list, 'members', theme)
     for (const item of list.querySelectorAll(':scope > li')) {
       style(item, 'member', theme)
@@ -109,7 +109,7 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
           : node.nodeName != 'CODE'
       )
     ) {
-      chips.classList.add('salp-doc-values')
+      chips.classList.add('pegea-doc-values')
       style(chips, 'values', theme)
       for (const code of chips.querySelectorAll('code')) style(code, 'value', theme)
     }
@@ -118,7 +118,7 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
   // On a card, a final paragraph made only of links (and " · " separators) is the action row.
   const last = root.lastElementChild
   if (
-    root.classList.contains('salp-doc-card') &&
+    root.classList.contains('pegea-doc-card') &&
     last &&
     last != first &&
     last.tagName == 'P' &&
@@ -129,7 +129,7 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
         : node.nodeName != 'A'
     )
   ) {
-    last.classList.add('salp-doc-actions')
+    last.classList.add('pegea-doc-actions')
     style(last, 'actions', theme)
     // Drop the " · " separators; the row spaces its links with CSS instead.
     for (const node of Array.from(last.childNodes))
@@ -146,12 +146,12 @@ export function decorate(root: HTMLElement, theme?: DocumentationTheme) {
 
   for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     const href = anchor.getAttribute('href') || ''
-    if (FILE_LINK.test(href)) anchor.classList.add('salp-doc-link', 'salp-doc-link-file')
+    if (FILE_LINK.test(href)) anchor.classList.add('pegea-doc-link', 'pegea-doc-link-file')
     else if (EXTERNAL_LINK.test(href)) {
-      anchor.classList.add('salp-doc-link', 'salp-doc-link-external')
+      anchor.classList.add('pegea-doc-link', 'pegea-doc-link-external')
       anchor.rel = 'noopener noreferrer'
       anchor.removeAttribute('target')
-      if (!anchor.closest('.salp-doc-actions')) {
+      if (!anchor.closest('.pegea-doc-actions')) {
         style(anchor, 'link', theme)
         const glyph = icon(theme, 'external')
         if (glyph) anchor.append(glyph)

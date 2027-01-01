@@ -1,3 +1,4 @@
+import { untilAborted } from '@salplabs/task-queue'
 import { requestJsonEditorModels } from '@salplabs/ide-runtime/browser/json-editor'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import { lspLanguageIdFromPath } from '~/workbench/codeEditor/editorLanguage'
@@ -13,15 +14,7 @@ export async function requestDraftJsonEditorModels(
 ) {
   const signal = options.signal
   signal?.throwIfAborted()
-  if (signal) {
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-      void connection.ready
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener('abort', abort))
-    })
-  } else await connection.ready
+  await untilAborted(connection.ready, signal)
   signal?.throwIfAborted()
   const scratch = agentSchemaScratchPath(path)
   const uri = connection.toFileUri(scratch)

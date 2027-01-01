@@ -15,7 +15,7 @@ it.each([
     studios.track({
       isShown: () => false,
       isConnected,
-      handleNow: () => (untrack(isConnected) ? { heldBytes: () => 1_000 } : null),
+      handleNow: () => (untrack(isConnected) ? { park: () => 1_000 } : null),
       keep: () => keep,
       close
     })

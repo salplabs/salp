@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { editorCatalog } from '../../test/editors'
 import { describe, expect, it } from 'vitest'
 import { type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
@@ -54,7 +55,10 @@ describe('feature-owned recovery tabs', () => {
       expect(tab).not.toHaveProperty('projectPath')
       if (tab.kind === 'model-edit') {
         expect(tab.animateLaunchId).toBe(4)
-        editorCatalog().tabs.moveTabPaths(tab, 'RP/a.animation.json', 'RP/renamed.animation.json')
+        editorCatalog().tabs.moveTabPaths(
+          tab,
+          new WorkspaceMove('RP/a.animation.json', 'RP/renamed.animation.json')
+        )
         expect(tab.animationPath).toBe('RP/renamed.animation.json')
       }
     }

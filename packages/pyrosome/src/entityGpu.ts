@@ -341,6 +341,11 @@ export async function gpuEntity(
       }
     },
     releaseModels,
+    webgpu: true,
+    rest() {
+      target.rest()
+      return (params?.size ?? 0) + uniforms.data.byteLength
+    },
     dispose() {
       sprites?.dispose()
       grid?.dispose()

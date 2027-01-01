@@ -1,35 +1,35 @@
 import { createEffect, createMemo, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
 import type { useIdePrefs } from '~/settings/useIdePrefs'
-import { useProjectExport } from '~/builds/useProjectExport'
+import { useProjectExport } from './useProjectExport'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { updatePreference } from '~/settings/idePreferences'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { StaleProjectOperation } from '~/project/projectOperation'
 import type { DraftTests } from '~/workbench/agent/tools/draftTest'
 import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
-import { useBuildSession } from '~/builds/useBuildSession'
-import { useBuildSource } from '~/builds/useBuildSource'
+import { useBuildSession } from './useBuildSession'
+import { useBuildSource } from './useBuildSource'
 import { useMinecraftSync } from '~/minecraft/useMinecraftSync'
-import { useExportStatus } from '~/builds/useExportStatus'
+import { useExportStatus } from './useExportStatus'
 import { useServerMove } from '~/minecraft/useServerMove'
 import { useDeviceLink } from '~/minecraft/useDeviceLink'
 import { useLiveReload } from '~/minecraft/useLiveReload'
-import { useBuildMethod } from '~/builds/useBuildMethod'
+import { useBuildMethod } from './useBuildMethod'
 import {
   developmentProfile,
   exportChannels,
   findProfile,
   profileLabel,
   serverPin
-} from '~/builds/buildProfiles'
+} from './buildProfiles'
 import { createBuildProfile, createServer } from './buildProfile'
-import type { ProjectServices } from './project'
-import type { createWorldDiscovery } from './worlds'
+import type { ProjectServices, ProjectScope } from '~/session/project'
+import type { createWorldDiscovery } from '~/minecraft/worlds/worldDiscovery'
 
 export type Build = ReturnType<typeof createBuild>
 
-export function createBuild(options: { project: ProjectServices }) {
+export function createBuild(options: { project: ProjectScope }) {
   const { workspace, documents, lifetime } = options.project
   const exportStatus = useExportStatus({
     scope: () => {
@@ -71,21 +71,16 @@ export type Builds = ReturnType<typeof createBuilds>
 /** What builds the open project: its server, the builds themselves and the profile they use. */
 export function createBuilds(
   options: Parameters<typeof createServer>[0] &
-    Pick<Parameters<typeof createBuildProfile>[0], 'config' | 'idePrefs' | 'persistentStorage'>
+    Pick<Parameters<typeof createBuildProfile>[0], 'idePrefs' | 'persistentStorage'>
 ) {
   const server = createServer(options)
   const engine = createBuild({ project: options.project })
   const profile = createBuildProfile({ ...options, server, build: engine.build })
-  return { ...engine, server, profile }
-}
-
-export function createProjectExport(
-  { workspace, documents, lifetime }: ProjectServices,
-  { build, exportStatus }: Build,
-  options: Pick<Parameters<typeof useProjectExport>[0], 'buildProfiles' | 'toast'>
-) {
-  return useProjectExport({
-    ...options,
+  const { workspace, documents, lifetime, config } = options.project
+  const { build, exportStatus } = engine
+  const projectExport = useProjectExport({
+    buildProfiles: config.buildProfiles,
+    toast: options.toast,
     workspace,
     lifetime,
     beforeExport: async () => {
@@ -98,37 +93,27 @@ export function createProjectExport(
     exportSourceRevision: () => documents.controller.storageRevision,
     exportStatus
   })
+  return { ...engine, server, profile, projectExport }
 }
 
 export type BuildTargets = ReturnType<typeof createBuildTargets>
 
-export function createBuildTargets(options: {
-  project: ProjectServices
-  builds: Builds
-  idePrefs: ReturnType<typeof useIdePrefs>
-  projectExport: ReturnType<typeof useProjectExport>
-  config: ProjectConfig
-  scriptDebugger: ScriptDebugger | undefined
-  toast: NotificationSink
-  markBuild(): void
-  saveAll(): Promise<boolean>
-  openConsole(): void
-  showServerPanel(): void
-}) {
-  const {
-    project: { workspace, lifetime },
-    projectExport,
-    config,
-    idePrefs,
-    scriptDebugger,
-    toast,
-    saveAll,
-    openConsole,
-    showServerPanel
-  } = options
-  const { build, buildSession, buildSource, exportStatus, server } = options.builds
+export function createBuildTargets(
+  { workspace, lifetime, config }: Pick<ProjectServices, 'workspace' | 'lifetime' | 'config'>,
+  builds: Builds,
+  { openConsole, showServerPanel }: { openConsole(): void; showServerPanel(): void },
+  options: {
+    idePrefs: Pick<ReturnType<typeof useIdePrefs>, 'askBuildProfile' | 'watchBuilds'>
+    scriptDebugger: ScriptDebugger | undefined
+    toast: NotificationSink
+    markBuild(): void
+    saveAll(): Promise<boolean>
+  }
+) {
+  const { idePrefs, scriptDebugger, toast, saveAll } = options
+  const { build, buildSession, buildSource, exportStatus, server, projectExport } = builds
   const { native, bdsServer, serverInUse } = server
-  const { selectProfile, ensureDevelopmentProfile } = options.builds.profile
+  const { selectProfile, ensureDevelopmentProfile } = builds.profile
   const minecraftSync = useMinecraftSync({
     project: workspace.project,
     projectNow: workspace.projectNow,

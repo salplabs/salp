@@ -2,7 +2,8 @@ import { availableTools } from './capabilities'
 import type { Options as ClaudeOptions, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { QUESTION_TRANSPORT_TIMEOUT_MS } from './questions'
 
-import type { AgentAccess, AgentEffort, AgentEvent, AgentTurnRequest } from './protocol'
+import { PROVIDER_LABELS } from './protocol'
+import type { AgentAccess, AgentEvent, AgentTurnRequest } from './protocol'
 import type { AgentLimits, AgentProviderStatus } from './protocol'
 import { claudeLimits } from './limits'
 import {
@@ -55,10 +56,6 @@ export type ClaudeQuery = (input: {
   prompt: AsyncIterable<SDKUserMessage>
   options?: Record<string, unknown>
 }) => AsyncIterable<unknown> & { close?: () => void }
-
-function claudeEffort(effort: AgentEffort): Exclude<AgentEffort, 'minimal'> {
-  return effort === 'minimal' ? 'low' : effort
-}
 
 function mcpUrl(origin: string): string {
   return `${origin.replace(/\/$/, '')}/api/agent/mcp`
@@ -167,7 +164,7 @@ export function createClaudeRunner(query: ClaudeQuery, options: ClaudeRuntime) {
       !!request.suggestions
     ])
 
-  /** Claude Code deletes old sessions, and older Salp versions kept theirs elsewhere. */
+  /** Claude Code can delete an old session while the IDE still has its transcript. */
   async function resumable(request: AgentTurnRequest): Promise<boolean> {
     if (!request.resumeSessionId) return false
     if (!options.claudeSessionExists) return true
@@ -189,7 +186,7 @@ export function createClaudeRunner(query: ClaudeQuery, options: ClaudeRuntime) {
       cwd,
       ...(options.claudeBinary ? { pathToClaudeCodeExecutable: options.claudeBinary } : {}),
       model: request.model,
-      effort: claudeEffort(request.effort),
+      effort: request.effort,
       includePartialMessages: true,
       ...(request.suggestions ? { promptSuggestions: true } : {}),
       permissionMode: PERMISSION_MODES[request.access],
@@ -473,7 +470,7 @@ export async function claudeStatus(binary: string): Promise<AgentProviderStatus>
     const authenticated = JSON.parse(result).loggedIn === true
     return {
       id: 'claude',
-      label: 'Claude Code',
+      label: PROVIDER_LABELS.claude,
       available: authenticated,
       authenticated,
       detail: authenticated

@@ -1,4 +1,5 @@
-import { modelLabel, providerLabel } from '../models'
+import { PROVIDER_LABELS } from '@salplabs/agent-host/protocol'
+import { modelLabel } from '../models'
 import { For, Show } from 'solid-js'
 import {
   Button,
@@ -36,7 +37,7 @@ export function AgentPanel(props: { threads: AgentThreads }) {
     const { provider, model } =
       threads.list.value.find(thread => thread.id === threads.activeId.value) ??
       providers.defaults.value
-    return `${providerLabel(provider)} · ${modelLabel(provider, model)}`
+    return `${PROVIDER_LABELS[provider]} · ${modelLabel(provider, model)}`
   }
   useSidebarPanelFocus('agent', () => filter?.focus({ preventScroll: true }))
   return (

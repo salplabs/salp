@@ -1,29 +1,8 @@
 import type { FormCommand } from '@salplabs/editor-json-form/view'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { sourceTab } from '~/workbench/editor/tabDefinition'
 
-export interface IdeJsonFormTab extends IdeTabBase {
-  kind: 'json-form'
-  path: string
-  sourceDocument: true
-}
-
-type IdeJsonFormTabInput = {
-  id?: string
-  path: string
-  title?: string
-  preview?: boolean
-}
-
-export function createJsonFormTab(input: IdeJsonFormTabInput): IdeJsonFormTab {
-  return {
-    id: input.id ?? createTabId(),
-    kind: 'json-form',
-    path: input.path,
-    sourceDocument: true,
-    title: input.title ?? `Visual · ${titleFromPath(input.path)}`,
-    preview: input.preview ?? false
-  }
-}
+export const createJsonFormTab = sourceTab('json-form', 'Visual')
+export type IdeJsonFormTab = ReturnType<typeof createJsonFormTab>
 
 export type JsonFormCommandTarget = {
   runRowCommand?: (command: FormCommand) => void

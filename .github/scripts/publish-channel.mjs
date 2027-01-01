@@ -25,7 +25,7 @@ export function prunedTags(tags, channel, keep) {
   return tags.filter(tag => tag.includes(`-${channel}.`)).slice(keep)
 }
 
-main(import.meta.url, async () => {
+await main(import.meta.main, async () => {
   const { values } = parseArgs({
     options: {
       channel: { type: 'string' },

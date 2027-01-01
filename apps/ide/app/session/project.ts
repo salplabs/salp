@@ -1,33 +1,34 @@
+import { createConfigEditor } from '~/project/configEditor'
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
 import { EditorCatalog } from '~/workbench/editor/editorCatalog'
-import { createEffect, createSignal, setContext, untrack } from '@solidjs/signals'
-import { parseIdeProjectConfig, parseJsonc } from '@salplabs/ide-runtime/browser'
+import { createEffect, createMemo, setContext, untrack } from '@solidjs/signals'
 import { useFolderSetupPrompt } from '~/project/useFolderSetupPrompt'
 import { createEditorFiles } from '~/files/editorFiles'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { useIdePrefs } from '~/settings/useIdePrefs'
-import { createIdeDocuments, type IdeDocuments } from '~/files/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useIdePanels } from '~/shell/useIdePanels'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { ProjectConfig } from '~/project/useProjectConfig'
+import { useProjectConfig, type ProjectConfig } from '~/project/useProjectConfig'
 import { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
 import { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
-import { useProjectPackIcons } from '~/project/library/useProjectPackIcons'
 import { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import { VoxelClipboardKey } from '~/workbench/editor/voxelClipboardModel'
-import type { CreateProjectResult, LibraryCreateRequest } from '~/project/library/libraryTypes'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { createOpenedFileStore } from '~/files/openedFiles'
 import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
-import { editProjectJson } from '~/files/projectFiles'
 import type { ProjectLifetime } from '~/project/projectOperation'
 import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
 import type { trackFiles } from './files'
-import { isMobileViewport } from './layout'
 
-export type ProjectServices = ReturnType<typeof createProject>
+export type ProjectServices = Pick<
+  ReturnType<typeof createProject>,
+  'workspace' | 'documents' | 'lifetime' | 'openedFiles' | 'config' | 'configEditor' | 'native'
+>
+export type ProjectScope = Pick<ProjectServices, 'workspace' | 'documents' | 'lifetime'>
+export type EditorProject = ProjectScope & Pick<ProjectServices, 'openedFiles'>
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
@@ -52,82 +53,17 @@ export function createProject(
   return {
     documents,
     openedFiles,
+    native: createMemo(
+      () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
+    ),
+    config: useProjectConfig({ workspace, lifetime }),
+    configEditor: createConfigEditor(lifetime, documents),
     fileConflicts: useOpenedFileConflicts(openedFiles, documents),
     initialProjectId,
     folderSetup,
     workspace,
     lifetime
   }
-}
-
-export function createLibrary(options: {
-  workspace: Workspace
-  panels: Panels
-  openSidebarPane(id: 'explorer'): void
-  assetChanges: Parameters<typeof useProjectPackIcons>[0]['assetChanges']
-}) {
-  const { workspace, panels, openSidebarPane } = options
-  const [createRequest, setCreateRequest] = createSignal(0)
-  const icons = useProjectPackIcons({
-    projects: workspace.catalogProjects,
-    catalogBusy: workspace.catalogBusy,
-    current: workspace.project,
-    assetChanges: options.assetChanges,
-    fileSystem: workspace.catalogProjectFileSystem
-  })
-  function openProjectCreation() {
-    panels.hideSidebarForLibrary()
-    panels.showPanel('library')
-    setCreateRequest(previous => previous + 1)
-  }
-  /**
-   * Resolves once the project was opened, failed or was cancelled. New project stays open until
-   * then.
-   */
-  async function create(payload: LibraryCreateRequest): Promise<CreateProjectResult> {
-    return payload.destination === 'native'
-      ? workspace.createNativeProject(payload)
-      : payload.destination === 'library' && payload.libraryId
-        ? workspace.createInLibrary(payload.libraryId, payload)
-        : workspace.createBrowserProject(payload)
-  }
-  function openRecent(id: string) {
-    if (workspace.projectNow()?.id === id) {
-      openSidebarPane('explorer')
-      if (!isMobileViewport()) panels.showPanel('editor')
-      return
-    }
-    void workspace.openProject(id)
-  }
-  return {
-    workspace,
-    icons,
-    createRequest,
-    openProjectCreation,
-    consumeCreateRequest(request: number) {
-      if (request === createRequest()) setCreateRequest(0)
-    },
-    create,
-    openRecent,
-    remove: workspace.removeFromCatalog
-  }
-}
-
-export function createConfigEditor(lifetime: ProjectLifetime, documents: IdeDocuments) {
-  /** Applies `edit` to `config.json` and saves it the way an editor does. */
-  async function editProjectConfig(edit: (source: string, config: unknown) => string) {
-    const operation = lifetime.capture()
-    if (!operation) throw new Error('No project is open.')
-    await editProjectJson(operation, documents, 'config.json', edit)
-  }
-  async function previewProjectConfig(edit: (source: string, config: unknown) => string) {
-    const operation = lifetime.capture()
-    if (!operation) return []
-    const source = await operation.readText('config.json')
-    const next = edit(source, await operation.run(() => parseJsonc(source)))
-    return (await operation.run(() => parseIdeProjectConfig(next))).profiles
-  }
-  return { editProjectConfig, previewProjectConfig }
 }
 
 export function restoreProject({
@@ -143,7 +79,7 @@ export function restoreProject({
   languageService: ReturnType<typeof useLanguageService>
   editorPrefs: ReturnType<typeof useEditorPrefs>
   idePrefs: ReturnType<typeof useIdePrefs>
-  project: ProjectServices
+  project: ProjectScope
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
   toast: NotificationSink
@@ -192,8 +128,7 @@ export function restoreProject({
     if (!projectDocuments.activation.pending()) return 'idle'
     return workspace.project() ? 'tabs' : 'opening'
   }
-  const configEditor = createConfigEditor(lifetime, documents)
-  return { projectDocuments, restorePhase, configEditor, editorFiles }
+  return { projectDocuments, restorePhase, editorFiles }
 }
 
 export function watchProject(options: {

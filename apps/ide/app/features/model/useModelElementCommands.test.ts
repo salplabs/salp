@@ -1,3 +1,4 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { whenSettled } from '~/shared/settled'
 import {
@@ -119,19 +120,12 @@ describe('useModelElementCommands', () => {
     const [model, writeModel] = createCell<GeometryDocument | null>(document())
     const selection = useModelSelectionState({
       document: model,
-      storedModelView: {},
+      restored: restoreModelView({}),
       sidePanel: () => 'none',
       isElementLocked: () => false,
       emitState: vi.fn(),
       getPreview: () => null,
-      writeSessionModelView: vi.fn(),
-      getViewPersistExtras: () => ({
-        texturePath: null,
-        uvPxPerTexel: 4,
-        layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-        selectedAnimation: null,
-        animateTime: 0
-      })
+      persistModelViewState: vi.fn()
     })
     selection.selectBone(geometry.bones[0]!)
     await whenSettled()

@@ -60,7 +60,7 @@ export function createStateReport(
           ? {
               animationIds: animation.clips.animationIds,
               selectedAnimation: openAnimation.selectedAnimation(),
-              playingIds: [...clock.playingAnimationIds()],
+              playingIds: [...transport.playingIds()],
               playing: transport.animatePlaying(),
               time: clock.animateTime(),
               length: clock.animateLength()

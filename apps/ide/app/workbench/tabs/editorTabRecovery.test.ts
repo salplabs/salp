@@ -7,6 +7,7 @@ import { createDiffTab, createFileTab, createMediaTab, type IdeTabBase } from '.
 interface RecoveryProbeTab extends IdeTabBase {
   kind: 'recovery-probe'
   path: string
+  extra?: number
   metadataPath: string
   mode: string
 }

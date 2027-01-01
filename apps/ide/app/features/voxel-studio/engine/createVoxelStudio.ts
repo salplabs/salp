@@ -1,6 +1,7 @@
 import { createVoxelGhost } from './voxelGhost'
 import { needsEditableSource, type StudioToolId } from '../studioToolList'
-import { createEffect } from '@solidjs/signals'
+import { createEffect, getContext } from '@solidjs/signals'
+import { ViewShown } from '@salplabs/ui/view-shown'
 import type { Accessor } from '@solidjs/signals'
 import {
   createSignal,
@@ -238,7 +239,15 @@ export function createVoxelStudio(options: {
     clipboard: options.clipboard,
     tool,
     lastPointer: () => lastPointer,
-    sample,
+    pointerAnchor(event, size) {
+      if (!renderer) return null
+      const ray = renderer.screenRay(event.clientX, event.clientY)
+      const anchor = raycastVoxels(ray, source.isSolid, 1024)?.adjacent ?? workingPlane(ray)
+      if (!anchor) return null
+      anchor.x -= Math.floor(size.x / 2)
+      anchor.z -= Math.floor(size.z / 2)
+      return anchor
+    },
     targetCell: () => {
       const target = camera.navigation?.snapshot().target ?? { x: 0, y: source.planeY(), z: 0 }
       return { x: Math.floor(target.x), y: Math.floor(target.y), z: Math.floor(target.z) }
@@ -253,7 +262,7 @@ export function createVoxelStudio(options: {
     duplicateSelection,
     transformPlacement,
     placement,
-    setPlacement,
+    placementClick,
     followPointer,
     placementKey,
     commitPlacement,
@@ -285,7 +294,7 @@ export function createVoxelStudio(options: {
           ? { cell: pointer.plane, face: null, block: null }
           : null
     )
-    if (placement() || gesture()) {
+    if (selection.placingNow() || gesture()) {
       overlays.setCursor(null, null)
     } else {
       if (dragPointer === null) tool().pointerMove?.(pointer, false)
@@ -306,7 +315,7 @@ export function createVoxelStudio(options: {
   function onCanvasPointerMove(event: PointerEvent) {
     if (dragPointer !== null && event.pointerId !== dragPointer) return
     lastPointer = event
-    if (placement()) followPointer(event)
+    followPointer(event)
     if (dragPointer === null) scheduleHover()
   }
 
@@ -361,18 +370,7 @@ export function createVoxelStudio(options: {
     if (camera.navigation?.pointerDown(event)) return
     if (event.button !== 0) return
     event.preventDefault()
-    const currentPlacement = placement()
-    if (currentPlacement) {
-      if (!currentPlacement.follow) {
-        // A locked placement follows the pointer again on click.
-        const following = { ...currentPlacement, follow: true }
-        setPlacement(following)
-        followPointer(event, following)
-        return
-      }
-      void commitPlacement(event.shiftKey)
-      return
-    }
+    if (placementClick(event)) return
     if (!editable() && options.inspect) {
       const pointer = sample(event)
       if (pointer && options.inspect.click(pointer)) {
@@ -395,10 +393,7 @@ export function createVoxelStudio(options: {
   }
 
   function onNavigationClick(button: 1 | 2, event: PointerEvent) {
-    if (placement() && button === 2) {
-      cancelPlacement()
-      return
-    }
+    if (button === 2 && cancelPlacement()) return
     const pointer = sample(event)
     if (!pointer) return
     if (button === 1) {
@@ -543,6 +538,11 @@ export function createVoxelStudio(options: {
     return { fogColor: 0xb7cfe8, fogNear, fogFar }
   }
 
+  const isShown = getContext(ViewShown)
+  createEffect(isShown, shown => {
+    if (shown) renderer?.requestRender()
+  })
+
   async function mount() {
     const element = canvas()
     if (!element) return
@@ -553,6 +553,7 @@ export function createVoxelStudio(options: {
     )
     renderer = await createVoxelRenderer({
       canvas: element,
+      isShown,
       textures,
       library: () => options.library(),
       onFrame,
@@ -714,16 +715,13 @@ export function createVoxelStudio(options: {
     viewport,
     setViewport,
     ready,
-    /** For a view that nobody sees. The next frame takes the memory again. */
-    rest: () => renderer?.rest(),
-    heldBytes: () => renderer?.heldBytes() ?? 0,
+    park: () => renderer?.park() ?? 0,
     stats,
     missing: missing.list,
     hover,
     hint,
     busy,
     placement,
-    setPlacement,
     hasClipboard,
     persisted,
     updatePersisted,

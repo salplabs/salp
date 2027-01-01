@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 /** Deterministic regular-file inventory; directory symlinks are not traversed. */
 export const files = root =>
@@ -22,14 +21,13 @@ export function required(values, ...keys) {
   for (const key of keys) if (!values[key]) throw new Error(`Missing --${key}`)
   return values
 }
-export function main(meta, action, { errorExitCode = 1 } = {}) {
-  if (process.argv[1] && meta === pathToFileURL(resolve(process.argv[1])).href) {
-    Promise.resolve()
-      .then(action)
-      .catch(error => {
-        console.error(error.message)
-        process.exitCode = error.exitCode ?? errorExitCode
-      })
+export async function main(isEntry, action, { errorExitCode = 1 } = {}) {
+  if (!isEntry) return
+  try {
+    await action()
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = error.exitCode ?? errorExitCode
   }
 }
 export async function stopChild(child, graceMs = 5000) {

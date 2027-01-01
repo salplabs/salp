@@ -62,6 +62,58 @@ const exported = (build: number) => ({
 })
 
 describe('useDeviceLink', () => {
+  it('ignores a restored page after the window has closed', async () => {
+    const restored = Promise.withResolvers<typeof running>()
+    native.deviceLinkStatus.mockReturnValue(restored.promise)
+    native.listenDeviceRequests.mockResolvedValue(() => {})
+    mount(vi.fn())
+    await settle()
+    expect(native.deviceLinkStatus).toHaveBeenCalledOnce()
+    owners.at(-1)!.dispose()
+    restored.resolve(running)
+    await settle()
+    expect(native.listenDeviceRequests).not.toHaveBeenCalled()
+  })
+
+  it('keeps an export from a stopped page off its replacement', async () => {
+    native.startDeviceLink.mockResolvedValue(running)
+    native.listenDeviceRequests.mockResolvedValue(() => {})
+    native.reportDeviceBuild.mockResolvedValue(undefined)
+    native.publishToDevices.mockResolvedValue(exported(0))
+    const first = Promise.withResolvers<unknown>()
+    const link = mount(
+      vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValue({ label: 'New', version: '2', files: [] })
+    )
+    const showing = link.show()
+    await settle()
+    await link.stop()
+    const reopening = link.show()
+    await settle()
+    first.resolve({ label: 'Old', version: '1', files: [] })
+    await Promise.all([showing, reopening])
+    expect(native.publishToDevices).toHaveBeenCalledOnce()
+    expect(native.publishToDevices).toHaveBeenCalledWith('New', [], { version: '2', build: 0 })
+    expect(link.status().running).toBe(true)
+  })
+
+  it('ignores a pending start after stop', async () => {
+    const starting = Promise.withResolvers<typeof running>()
+    native.startDeviceLink.mockReturnValue(starting.promise)
+    native.listenDeviceRequests.mockResolvedValue(() => {})
+    native.reportDeviceBuild.mockResolvedValue(undefined)
+    const link = mount(vi.fn())
+    const showing = link.show()
+    await settle()
+    await link.stop()
+    starting.resolve(running)
+    await showing
+    expect(link.status().running).toBe(false)
+    expect(native.listenDeviceRequests).not.toHaveBeenCalled()
+  })
+
   it('offers the next build after a failed export', async () => {
     native.deviceLinkStatus.mockResolvedValue(running)
     native.startDeviceLink.mockResolvedValue(running)

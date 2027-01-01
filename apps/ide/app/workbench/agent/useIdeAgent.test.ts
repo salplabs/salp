@@ -38,8 +38,7 @@ const NOW = 1_000_000
 /** Works on after a break, with the session its provider knows. */
 const thread: AgentThread = {
   ...createAgentThread({ id: 'works', provider: 'claude', model: '', effort: 'medium', now: NOW }),
-  providerSessionId: 'session-1',
-  sessionReady: true,
+  session: { kind: 'resume', id: 'session-1' },
   messages: [{ id: 'asked', role: 'user', text: 'Add a firefly', createdAt: NOW }],
   resumeAt: NOW + 60_000
 }

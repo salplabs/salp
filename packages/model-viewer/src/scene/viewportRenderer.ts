@@ -139,6 +139,7 @@ function prepare(surface: Pick<BillboardSurface, 'primitive'>, object: Helper) {
   const matrix = new Float32Array(16)
   return {
     object,
+    bytes: 2 * (vertices.byteLength + (payload?.byteLength ?? 0)),
     frame: 0,
     depth: material.depthTest,
     positions,
@@ -377,9 +378,37 @@ export class ViewportRenderer {
       this.copy.drawImage(this.source, 0, 0)
     }
   }
-  /** About how many bytes the textures take, decoded and on the GPU. Shapes are far smaller. */
-  heldBytes() {
-    return this.images.reduce((sum, { width, height }) => sum + width * height * 8, 0)
+  /** Keep the presented frame. Count shared mesh storage and decoded images once per viewport. */
+  rest() {
+    const pass = this.pass
+    let bytes = (pass?.rest() ?? 0) + this.guides.heldBytes()
+    const buffers = new Set<ArrayBufferLike>()
+    for (const mesh of new Set(this.meshes)) {
+      const { positions, normals, uvs, bones, indices, pose, visibility, boxes } = mesh
+      for (const data of [positions, normals, uvs, bones, indices, pose, visibility])
+        buffers.add(data.buffer)
+      if (!pass) continue
+      // WebGPU aligns storage to four bytes and stages the visibility mask.
+      bytes +=
+        pose.byteLength +
+        (pass.webgpu ? 8 * Math.ceil(visibility.length / 4) : visibility.byteLength)
+      // Box instances use one index buffer for six faces.
+      bytes += boxes
+        ? boxes.byteLength + 36 * Uint32Array.BYTES_PER_ELEMENT
+        : positions.byteLength +
+          normals.byteLength +
+          uvs.byteLength +
+          (pass.webgpu ? 4 * Math.ceil(bones.length / 2) : bones.byteLength) +
+          indices.byteLength
+    }
+    for (const buffer of buffers) bytes += buffer.byteLength
+    for (const image of new Set(this.images)) bytes += image.width * image.height * (pass ? 8 : 4)
+    const textures = new Set<EntityImage>()
+    return (
+      bytes +
+      this.sprites.heldBytes(this.first, textures) +
+      this.secondary.heldBytes(this.second, textures)
+    )
   }
   dispose() {
     if (this.disposed) return
@@ -402,6 +431,11 @@ let frameId = 0
 
 export class GuideList {
   triangles = 0
+  heldBytes() {
+    let bytes = 0
+    for (const entry of this.entries) bytes += entry.bytes
+    return bytes
+  }
   get calls() {
     return this.count
   }

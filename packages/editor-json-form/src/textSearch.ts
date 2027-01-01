@@ -1,3 +1,4 @@
+import { escapeRegExp } from '@salplabs/json-source'
 import type { FormEntries } from './formEntries'
 import { forEachPiece, type Change, type Text } from '@salplabs/pegea/document'
 import { grown } from '@salplabs/columns'
@@ -7,8 +8,6 @@ import type { FormDocument } from './formDocument'
 
 /** Longer texts are compared with the whole file at once, because every piece would overlap. */
 const LONGEST_PIECEWISE = 1024
-
-const literalPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * Goes through a file in pieces, without a copy of it, to look for a text. A match belongs to the
@@ -66,7 +65,7 @@ export class FormMatches {
     if (this.flags.length < count) this.flags = new Uint8Array(count + (count >> 3))
     else this.flags.fill(0)
     const own = this.flags
-    const literal = literalPattern(needle)
+    const literal = escapeRegExp(needle)
     const pattern = new RegExp(literal, 'gi')
     const look = (letter?: string) => {
       let entry = 0

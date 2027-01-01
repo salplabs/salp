@@ -12,10 +12,7 @@ import type { ExplorerWrite } from './explorerProgress'
 
 /** Copies and moves entries within the project: the clipboard, Duplicate, and dragging. */
 export function useExplorerTransfers(
-  context: ExplorerWrite<
-    'fs' | 'projectKey' | 'projectName',
-    'expand' | 'findEntry' | 'remapExpanded'
-  >,
+  context: ExplorerWrite<'fs' | 'projectKey' | 'projectName', 'expand'>,
   options: {
     clipboardStore: ExplorerClipboardStore
     /** A duplicate gets its name right away. */
@@ -83,7 +80,6 @@ export function useExplorerTransfers(
             host.applyMutation({ kind: 'rename', path: item.path, to: destination })
           )
           operation.assertCurrent()
-          if (item.kind === 'directory') tree.remapExpanded(item.path, destination)
           touched.add(parentPath(item.path))
         } else {
           await operation.runWrite(() =>
@@ -162,10 +158,8 @@ export function useExplorerTransfers(
             })
             continue
           }
-          const kind = tree.findEntry(path)?.kind
           await operation.runWrite(() => host.applyMutation({ kind: 'rename', path, to }))
           operation.assertCurrent()
-          if (kind === 'directory') tree.remapExpanded(path, to)
           touched.add(parentPath(path))
           last = to
           task.update({ completed: ++completed })

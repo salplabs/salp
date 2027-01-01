@@ -1,28 +1,18 @@
-/**
- * Path-kind helpers used by workspace / session registration.
- * Kept free of the code editor so shell cold paths can classify documents
- * without pulling the editor graph.
- */
-
-export function isJsonDocumentPath(uri: string): boolean {
-  let value = uri
+/** The shell classifies documents before the code editor loads. */
+function documentPath(uri: string): string {
   try {
-    value = decodeURIComponent(uri)
+    return decodeURIComponent(uri).toLowerCase()
   } catch {
-    // Keep the original URI when it contains malformed escape sequences.
+    return uri.toLowerCase()
   }
-  const lower = value.toLowerCase()
-  return lower.endsWith('.json') || lower.endsWith('.jsonc') || lower.endsWith('.material')
 }
 
-export function isMcfunctionDocumentPath(uri: string): boolean {
-  let value = uri
-  try {
-    value = decodeURIComponent(uri)
-  } catch {
-    // Keep the original URI when it contains malformed escape sequences.
-  }
-  return value.toLowerCase().endsWith('.mcfunction')
+function isJson(path: string): boolean {
+  return path.endsWith('.json') || path.endsWith('.jsonc') || path.endsWith('.material')
+}
+
+export function isJsonDocumentPath(uri: string): boolean {
+  return isJson(documentPath(uri))
 }
 
 export function isScriptDocumentPath(uri: string): boolean {
@@ -30,5 +20,6 @@ export function isScriptDocumentPath(uri: string): boolean {
 }
 
 export function isFormattableDocumentPath(uri: string): boolean {
-  return isJsonDocumentPath(uri) || isMcfunctionDocumentPath(uri) || isScriptDocumentPath(uri)
+  const path = documentPath(uri)
+  return isJson(path) || path.endsWith('.mcfunction') || isScriptDocumentPath(uri)
 }

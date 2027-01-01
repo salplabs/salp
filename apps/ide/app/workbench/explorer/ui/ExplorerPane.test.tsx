@@ -269,6 +269,7 @@ describe('native Solid Explorer', () => {
           return fs
         },
         projectKey: 'trash-workflow-qa',
+        unsavedPaths: {},
         openEditors: [],
         captureProjectOperation(): SidebarProjectOperation {
           const isCurrent = () => active

@@ -1,3 +1,4 @@
+import { restoreModelView } from '../modelViewSettings'
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import type { GeometryDocument, ModelClipboardPayload } from '@salplabs/editor-model'
@@ -23,13 +24,12 @@ function setup() {
     const [modelClipboard, setModelClipboard] = createSignal<ModelClipboardPayload | null>(null)
     const selection = useModelSelectionState({
       document,
-      storedModelView: {},
+      restored: restoreModelView({}),
       sidePanel: () => 'animate',
       isElementLocked: () => false,
       emitState: vi.fn(),
       getPreview: () => null,
-      getViewPersistExtras: () => ({}) as never,
-      writeSessionModelView: vi.fn()
+      persistModelViewState: vi.fn()
     })
     const geometry = createGeometryCommands({
       ...selection,

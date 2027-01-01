@@ -12,22 +12,16 @@ import type { ProjectQueries } from '~/files/projectQueries'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/project/projectOperation'
-import {
-  requestKnowledge,
-  requestLightningFind,
-  vanillaQueries,
-  requestWorldBlocks
-} from '@salplabs/ide-runtime/browser'
+import { requestKnowledge } from '@salplabs/ide-runtime/browser'
 import {
   listProjectDrafts,
   openProjectDraft,
   type ProjectDraft
 } from '@salplabs/ide-runtime/browser/drafts'
-import { layeredFiles, releaseFor } from '~/workbench/preview/layeredFiles'
+import { layeredFiles } from '~/workbench/preview/layeredFiles'
 import type { AgentToolkit, GeometrySources } from '../tools/visualToolkit'
 import type { ModelCommandToolkit } from '../tools/modelCommandToolkit'
 import { hasUnsavedResourceChangesNow, revisionNow } from '@salplabs/ide-core/workspace'
-import { requestDraftJsonEditorModels } from '~/language/client/requestDraftJsonEditorModels'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import type { AgentProject } from './workspace'
 import { createAgentDraft, draftIdOf, type AgentDraft } from './drafts'
@@ -39,7 +33,7 @@ export type IdeAgentWorkspaceOptions = {
   sidebarHost: Pick<SidebarHost, 'readText'>
   listProjectFiles: (project: OpenedProject) => Promise<string[]>
   findProjectMatches: ReturnType<typeof useProjectSearch>['findProjectMatches']
-  queries: Pick<ProjectQueries, 'connected' | 'indexReady' | 'indexError' | 'connection'>
+  queries: Pick<ProjectQueries, 'agent' | 'indexReady' | 'indexError' | 'connection'>
   /** Create Feature's planner, for ListFeatures and CreateFeature. */
   featurePlanner?: FeaturePlanner
   toolkits: AgentToolkits
@@ -73,16 +67,7 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
     })
     return {
       readText: path => reader.readText!(path),
-      requestLightningFind: async params => {
-        const query = queries.connected(owner.controller)
-        if (!query) return []
-        return query.run(async () =>
-          requestLightningFind(query.connection, {
-            ...params,
-            vanilla: await releaseFor(undefined)
-          })
-        )
-      }
+      requestLightningFind: params => queries.agent.find(owner.controller, params)
     }
   }
   function captureAgentOperation(ownsRequest?: () => boolean) {
@@ -170,15 +155,7 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
         ...(toolkit.id !== 'structure' ? { geometrySources: geometrySources(operation) } : {}),
         ...(toolkit.id === 'structure'
           ? {
-              // The layered index's library; the release's alone before it is ready.
-              requestWorldBlocks: async () => {
-                const query = queries.connected(operation.controller)
-                const vanilla = await releaseFor(undefined)
-                if (!query && !vanilla) throw new Error('No block library is available.')
-                return (query ?? operation).run(() =>
-                  requestWorldBlocks(query?.connection ?? vanillaQueries, vanilla)
-                )
-              }
+              requestWorldBlocks: () => queries.agent.worldBlocks(operation)
             }
           : {}),
         isCurrent: operation.isCurrent,
@@ -239,23 +216,8 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
       return body.length > 20_000 ? `${body.slice(0, 20_000)}\n…[truncated]` : body
     },
     knowledge: {
-      /**
-       * Analyse an isolated document with the same path suffix so the language server picks the right file type and
-       * format_version. It is opened and closed around the query and never touches disk or Problems.
-       */
-      async schemaModels(path, source, pointers, recursive) {
-        const operation = queries.connected()
-        if (!operation) throw new Error('Language analysis is not running yet. Retry in a moment.')
-        const lsp = operation.connection
-        await operation.run(() => lsp.ready)
-        return operation.run(() =>
-          requestDraftJsonEditorModels(lsp, path, source, pointers, {
-            recursive,
-            skipValidation: true,
-            signal: operation.signal
-          })
-        )
-      },
+      schemaModels: (path, source, pointers, recursive) =>
+        queries.agent.schemaModels(path, source, pointers, recursive),
       request: request => requestKnowledge(request)
     },
     ...(featurePlanner

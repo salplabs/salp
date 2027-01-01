@@ -53,7 +53,7 @@ export function createStudioCamera(options: {
 
   /** Navigation gizmo drags (orbit, pan, zoom) for devices without a middle button. */
   function beginNavDrag(kind: 'orbit' | 'pan' | 'zoom', event: PointerEvent) {
-    navigation?.beginDrag(event, kind, (event.currentTarget as Element) ?? undefined, true)
+    navigation?.pointerDown(event, kind)
   }
 
   function setSpeed(value: number) {

@@ -151,8 +151,13 @@ it.each([
     for (let line = firstLine; line <= lastLine; line++) shown.add(line)
     for (const line of [firstPinned, lastPinned]) if (line >= 0) shown.add(line)
     const expected = [...shown].sort((a, b) => a - b)
-    plan.clear()
-    for (const line of expected) plan.add(line, 0, 0, -1, null, 0)
+    plan.length = expected.length
+    for (const [at, line] of expected.entries()) {
+      plan.lines[at] = line
+      plan.segments[at] = plan.starts[at] = plan.tops[at] = 0
+      plan.ends[at] = -1
+      plan.breaks[at] = null
+    }
     rows.update(model.text, plan, changes > 0)
     expect(rows.all.map(row => row.line)).toEqual(expected)
     expect(rows.all.map(row => row.from)).toEqual(expected.map(line => model.text.lineStart(line)))

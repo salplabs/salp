@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'smol-toml'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from './commands.mjs'
 
 const DESKTOP_CONFIG = 'apps/desktop/src-tauri/tauri.conf.json'
 const VSCODE_MANIFEST = 'apps/vscode/package.json'
@@ -168,7 +168,7 @@ export function checksums(directory) {
   return result
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,

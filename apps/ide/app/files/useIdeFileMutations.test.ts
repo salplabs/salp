@@ -494,7 +494,8 @@ it('puts the file back and releases every destination when moving its curves fai
   const f = fixture()
   const curves = 'salp/animation-curves/old.ts'
   const release = vi.fn()
-  Object.assign(f.documents.resources, { reserveMove: async () => release })
+  const reserveMove = vi.fn(async () => release)
+  Object.assign(f.documents.resources, { reserveMove })
   Object.assign(f.project.projectNow()!.fs, {
     list: async (folder: string) => listFiles(['old.ts', curves], folder),
     exists: async (path: string) => path === curves
@@ -508,7 +509,15 @@ it('puts the file back and releases every destination when moving its curves fai
     [curves, 'salp/animation-curves/new.ts'],
     ['new.ts', 'old.ts']
   ])
-  expect(release).toHaveBeenCalledTimes(3)
+  expect(reserveMove).toHaveBeenCalledExactlyOnceWith(
+    [
+      ['old.ts', 'new.ts'],
+      [curves, 'salp/animation-curves/new.ts'],
+      ['art/layers/old.ts.layers', 'art/layers/new.ts.layers']
+    ],
+    expect.any(Function)
+  )
+  expect(release).toHaveBeenCalledOnce()
   expect(f.remapPath).not.toHaveBeenCalled()
   expect(f.updateReferences).not.toHaveBeenCalled()
   expect(f.applyChanges).not.toHaveBeenCalled()

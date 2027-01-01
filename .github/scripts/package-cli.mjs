@@ -19,7 +19,7 @@ export const PLATFORMS = {
 export async function createArchive(file, stage, names = readdirSync(stage).sort()) {
   await create({ file, cwd: stage, gzip: true, portable: true }, names)
 }
-main(import.meta.url, async () => {
+await main(import.meta.main, async () => {
   const { values } = parseArgs({
     options: {
       platform: { type: 'string' },

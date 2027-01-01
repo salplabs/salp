@@ -32,10 +32,6 @@ export async function requestJsonEditorModel(
 /**
  * Editor models at several pointers of one document in a single round trip,
  * in request order. Budget and cancellation failures propagate to the caller.
- *
- * `beforeIndexed` answers while the project is still indexing, from the open
- * document and the bundled catalog; project-wide reference values arrive once
- * indexing finishes, so callers should ask again then.
  */
 export async function requestJsonEditorModels(
   connection: LanguageQueryConnection,
@@ -44,7 +40,7 @@ export async function requestJsonEditorModels(
   signal?: AbortSignal,
   options?: ModelOptions
 ): Promise<Array<JsonEditorModel | null>> {
-  const shapes = await requestShapes(connection, uri, pointers, signal, options)
+  const shapes = await requestShapes(connection, uri, pointers, 'models', signal, options)
   return shapes.map((shape, index) => {
     if (!shape) return null
     const pointer = pointers[index]!
@@ -53,6 +49,9 @@ export async function requestJsonEditorModels(
 }
 
 /**
+ * Views use the open document and bundled catalog during indexing. Refresh them once the
+ * project index can supply reference values.
+ *
  * The same models the way `read` sees them. What it makes of a shape stays with the shape: it
  * is the same for all places and files that look like that, and goes when the shape is forgotten.
  * There should be one `read` for all requests, because a shape keeps what the last one has made.
@@ -65,7 +64,7 @@ export async function requestJsonEditorViews<T>(
   signal?: AbortSignal,
   options?: ModelOptions
 ): Promise<Array<JsonEditorView<T> | null>> {
-  const shapes = await requestShapes(connection, uri, pointers, signal, options)
+  const shapes = await requestShapes(connection, uri, pointers, 'views', signal, options)
   return shapes.map(shape => {
     if (!shape) return null
     if (shape.read !== read) {
@@ -81,7 +80,7 @@ export interface JsonEditorView<T> {
   readonly diagnostics: JsonEditorModel['diagnostics']
 }
 
-type ModelOptions = { recursive?: boolean; skipValidation?: boolean; beforeIndexed?: boolean }
+type ModelOptions = { recursive?: boolean; skipValidation?: boolean }
 
 /** What models have in common that only differ in where they are. */
 interface ModelShape {
@@ -94,6 +93,7 @@ async function requestShapes(
   connection: LanguageQueryConnection,
   uri: string,
   pointers: readonly string[],
+  kind: 'models' | 'views',
   signal?: AbortSignal,
   options?: ModelOptions
 ): Promise<Array<ModelShape | null>> {
@@ -113,7 +113,7 @@ async function requestShapes(
     },
     'jsonEditorModels',
     signal,
-    { beforeIndexed: options?.beforeIndexed }
+    { beforeIndexed: kind === 'views' }
   )
   return answer.models.map((model, index) => {
     const name = answer.shapes?.[index]

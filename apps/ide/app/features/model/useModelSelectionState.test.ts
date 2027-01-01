@@ -2,7 +2,7 @@ import { createEffect, createSignal as createCell, type Accessor } from '@solidj
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import { storedBooleanRecord, storedRecord } from './runtime/modelViewSettings'
+import { restoreModelView, storedBooleanRecord, storedRecord } from './runtime/modelViewSettings'
 import { useModelSelectionState } from './runtime/useModelSelectionState'
 import { createEditedGeometry } from './runtime/session/editedGeometry'
 import { createPreviewGeometry } from './runtime/edit/previewGeometry'
@@ -13,19 +13,12 @@ import type { GeometryDocument } from '@salplabs/editor-model'
 function selectionState(document: Accessor<GeometryDocument | null>) {
   return useModelSelectionState({
     document,
-    storedModelView: {},
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
     getPreview: () => null,
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
-    writeSessionModelView: vi.fn()
+    persistModelViewState: vi.fn()
   })
 }
 

@@ -9,23 +9,6 @@ import {
 import { IDE_TOOLS } from '@salplabs/agent-host/tools'
 import { editVisualSource } from './modelCommands'
 import { scopeAgentWorkspace, type AgentWorkspace } from './tools'
-vi.mock('@salplabs/agent-host/tools', async importOriginal => {
-  const actual = await importOriginal<typeof import('@salplabs/agent-host/tools')>()
-  return {
-    ...actual,
-    IDE_TOOLS: actual.IDE_TOOLS.some(tool => tool.name === 'ApplyEdits')
-      ? actual.IDE_TOOLS
-      : [
-          ...actual.IDE_TOOLS,
-          {
-            name: 'ApplyEdits',
-            mutating: true,
-            description: '',
-            inputSchema: { properties: { guards: { type: 'array' } } }
-          }
-        ]
-  }
-})
 const command = { op: 'cube_vector', bone: 'body', cube: 0, field: 'size', value: [1, 2, 3] }
 const input = {
   path: 'RP/models/test.geo.json',

@@ -46,6 +46,9 @@ export interface EntityDraw {
 /** Top-left origin and exclusive right and bottom edges, in source pixels. */
 export type PixelRect = { left: number; top: number; right: number; bottom: number }
 export interface EntityPass {
+  readonly webgpu?: true
+  /** Discard frame attachments and report the retained uniform storage. */
+  rest(): number
   /** Keep live storage across ordering, visibility and texture changes. */
   releaseModels(meshes?: readonly EntityMesh[], images?: readonly EntityImage[]): void
   repaint?(image: EntityImage, rect?: PixelRect): void

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSignal } from '@solidjs/signals'
+import { Cell } from '~/shared/cell'
 import { useToast } from '~/shell/notifications/useToast'
 import { whenSettled } from '~/shared/settled'
 import { flushPromises, mountOwner } from '../../../../test/owner'
@@ -50,12 +50,8 @@ function mountStudio(
   loading: () => string | null = () => null
 ) {
   // Surface sampling misses this buried cell; the authoritative read does not.
-  let epoch = 0
-  const [historyGeneration, setHistoryGeneration] = createSignal(0)
-  const resetHistory = () => {
-    epoch++
-    setHistoryGeneration(epoch)
-  }
+  const historyGeneration = new Cell(0)
+  const resetHistory = () => historyGeneration.set(historyGeneration.now + 1)
   const source = {
     kind: 'world',
     editable: () => true,
@@ -63,7 +59,6 @@ function mountStudio(
     error: () => null,
     revision: () => 0,
     historyGeneration,
-    historyEpoch: () => epoch,
     blockAt: () => null,
     canEdit: (_cell: { x: number }): boolean => true,
     apply: vi.fn(async (_edits: StudioEdit[]) => 1),
@@ -288,7 +283,7 @@ describe('world studio commits', () => {
     await whenSettled()
     expect(studio.placement()).toMatchObject({ follow: true, anchor: { x: 6, y: 0, z: 1 } })
 
-    studio.setPlacement({ ...studio.placement()!, follow: false })
+    studio.onKeyDown(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
     await whenSettled()
     canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 8 }))
     await whenSettled()
@@ -299,16 +294,11 @@ describe('world studio commits', () => {
     const { studio, source } = mountStudio()
     const count = 4000
     const block = { name: 'minecraft:stone', states: {}, version: 1 }
-    studio.setPlacement({
-      label: 'Move',
-      follow: false,
-      clear: { min: { x: 0, y: 0, z: 0 }, max: { x: count - 1, y: 0, z: 0 } },
-      anchor: { x: count, y: 0, z: 0 },
-      clipboard: {
-        size: { x: count, y: 1, z: 1 },
-        blocks: Array.from({ length: count }, (_, dx) => ({ dx, dy: 0, dz: 0, block }))
-      }
-    })
+    studio.setSelection({ min: { x: 0, y: 0, z: 0 }, max: { x: count - 1, y: 0, z: 0 } })
+    source.readBox = async () => Array.from({ length: count }, (_, x) => ({ x, y: 0, z: 0, block }))
+    await studio.moveSelection()
+    const nudge = new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true })
+    for (let x = 0; x < count; x += 8) studio.onKeyDown(nudge)
     await whenSettled()
     const prepend = vi.spyOn(Array.prototype, 'unshift')
     let shifted = 0
@@ -475,4 +465,36 @@ describe('world studio commits', () => {
     expect(studio.busy()).toBe(false)
     expect(flushed).toBe(true)
   })
+})
+
+it('commits the latest nudge once when commands run before the next render', async () => {
+  const { studio, source } = mountStudio()
+  const block = { name: 'minecraft:stone', states: {}, version: 1 }
+  source.readBox = async () => [{ x: 1, y: 1, z: 1, block }]
+  await studio.duplicateSelection()
+  await whenSettled()
+  for (const key of ['ArrowRight', 'ArrowRight', 'Enter', 'Enter']) {
+    studio.onKeyDown(new KeyboardEvent('keydown', { key }))
+  }
+  await studio.flush()
+  expect(source.apply).toHaveBeenCalledOnce()
+  expect(source.apply.mock.calls[0]![0]).toEqual([{ x: 3, y: 1, z: 1, block, voxelData: {} }])
+})
+
+it('clears only the uncovered source cells when a move overlaps its destination', async () => {
+  const { studio, source } = mountStudio()
+  const block = { name: 'minecraft:stone', states: {}, version: 1 }
+  studio.setSelection({ min: { x: 1, y: 1, z: 1 }, max: { x: 2, y: 1, z: 1 } })
+  source.readBox = async () => [1, 2].map(x => ({ x, y: 1, z: 1, block }))
+  await studio.moveSelection()
+  studio.onKeyDown(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  await studio.commitPlacement()
+  expect(source.apply).toHaveBeenCalledWith(
+    [
+      { x: 1, y: 1, z: 1, block: null, voxelData: {} },
+      { x: 2, y: 1, z: 1, block, voxelData: {} },
+      { x: 3, y: 1, z: 1, block, voxelData: {} }
+    ],
+    'move'
+  )
 })

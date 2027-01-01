@@ -1,3 +1,4 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createExplorerNavigation } from './explorerNavigation'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { MenuItem } from '@salplabs/ui'
@@ -34,6 +35,7 @@ export function createExplorer(options: {
   host: ExplorerHost
   toast: NotificationSink
   clipboardStore: ExplorerClipboardStore
+  subscribeMoves(listener: (move: WorkspaceMove) => void): () => void
   savedGroups?: SavedTabGroups | null
   touchedPaths?: () => Iterable<string>
   /** Whether the user can see the Explorer. It follows the active tab only then. */
@@ -94,6 +96,13 @@ export function createExplorer(options: {
       if (!disposed) setError(message)
     }
   })
+  onCleanup(
+    options.subscribeMoves(move => {
+      tree.remapExpanded(move)
+      setFocused(path => path && (move.destination(path) ?? path))
+      setSelection(paths => paths.map(path => move.destination(path) ?? path))
+    })
+  )
   const { revealRequest, reveal, isBehind, activePaths } = createExplorerNavigation(
     host,
     tree,

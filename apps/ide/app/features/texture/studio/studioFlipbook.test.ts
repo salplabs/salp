@@ -28,6 +28,7 @@ async function openStudio(...entries: object[]) {
   const parseJsonc = async (source: string) => JSON.parse(source)
   const services = {
     readBytes: async () => bytes,
+    readExternalBytes: async () => bytes,
     readText,
     readExternalText: readText,
     saveText: savesText(async () => true),
@@ -64,6 +65,7 @@ async function openStudio(...entries: object[]) {
   })
   return {
     studio,
+    resource,
     flipbooks,
     fallbackRead,
     switchBack() {
@@ -249,4 +251,21 @@ it('never loads the active map into a previous map after a delayed failure', asy
   pending.resolve(false)
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(fallbackRead).not.toHaveBeenCalled()
+})
+
+it('drops queued timing edits when the texture is discarded', async () => {
+  const { studio, flipbooks, resource } = await openStudio(STONE)
+  await vi.waitFor(() => {
+    flushSignals()
+    expect(studio.flipbook()?.heuristic).toBe(false)
+  })
+  const gate = Promise.withResolvers<void>()
+  vi.spyOn(flipbooks, 'flushEdits').mockImplementationOnce(() => gate.promise)
+  studio.editFlipbook({ ticks_per_frame: 7 })
+  await Promise.resolve()
+  expect(await resource.discard!()).toBe(true)
+  gate.resolve()
+  await studio.flush()
+  expect(entriesOf(flipbooks)).toEqual([STONE])
+  expect(flipbooks.snapshot().dirty).toBe(false)
 })

@@ -17,8 +17,8 @@ import type {
   StructureCreateInput,
   WorldCreateInput
 } from '~/workbench/creation/voxelCreation'
-import type { ProjectServices } from './project'
-import type { createWorldFolders } from './worlds'
+import type { ProjectScope } from './project'
+import type { createWorldFolders } from '~/minecraft/worlds/worldDiscovery'
 
 const loadTextures = () => import('~/features/texture/createTextures')
 const loadVoxels = () => import('~/workbench/creation/voxelCreation')
@@ -35,7 +35,7 @@ type WorldRequest = { directory: string; target: 'project' | 'server' }
 
 /** The dialogs that create textures, structures and worlds. */
 export function createCreation(options: {
-  project: ProjectServices
+  project: ProjectScope
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
   fileOpeners: ReturnType<typeof useIdeFileOpeners>

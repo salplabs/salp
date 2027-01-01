@@ -40,9 +40,7 @@ export type VoxelStudioSource = {
   /** Bumped whenever blocks change, for UI that reads blocks. */
   readonly revision: Accessor<number>
   /** Bumped when retained undo/redo history is discarded. */
-  readonly historyGeneration?: Accessor<number>
-  /** Immediate generation query for admitted mutation guards. */
-  historyEpoch?(): number
+  readonly historyGeneration?: { readonly now: number; readonly value: number }
   /** Inclusive space that may be edited. Worlds use very large X/Z limits. */
   limits: () => Box
   /** Bounds of existing content for framing, or null when empty. */

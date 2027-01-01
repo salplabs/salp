@@ -1,7 +1,8 @@
+import { PROVIDER_LABELS } from '@salplabs/agent-host/protocol'
 import { For, Show } from 'solid-js'
 import { Button, Popover, Progress } from '@salplabs/ui'
 import type { AgentLimitWindow } from '@salplabs/agent-host/protocol'
-import { providerLabel } from '../models'
+
 import { formatDeadline } from '../threads/threadStatus'
 import { useAgent } from './AgentContext'
 import type { AgentThreadView } from '../agentView'
@@ -139,7 +140,7 @@ export function AgentUsage(props: {
         </Show>
         <div class="flex flex-col gap-3 border-t border-[var(--salp-divider-color)] pt-3">
           <h3 class="text-xs text-[var(--salp-text-muted)]">
-            {`${providerLabel(provider())} plan limits`}
+            {`${PROVIDER_LABELS[provider()]} plan limits`}
           </h3>
           <For
             each={limits()?.windows ?? []}

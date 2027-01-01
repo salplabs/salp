@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMain, run } from './commands.mjs'
+import { run } from './commands.mjs'
 import { checkTag, isLatest, releaseChannel, remoteTags } from './release.mjs'
 
 /** What `npm install` gives people who ask for no version has to stay the newest stable release. */
@@ -21,7 +21,7 @@ export async function isPublished(name, version, request = fetch) {
   return ok
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values } = parseArgs({
       options: {

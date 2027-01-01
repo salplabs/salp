@@ -2,14 +2,7 @@ export { classes } from './classes'
 export * from './appearance'
 export * from './icon'
 export * from './spinner'
-export {
-  Button,
-  ButtonFrame,
-  IconButton,
-  ButtonGroup,
-  type ButtonProps,
-  type IconButtonProps
-} from './button'
+export { Button, IconButton, ButtonGroup, type ButtonProps } from './button'
 export { Badge, Count } from './badge'
 export * from './alert'
 export * from './card'
@@ -20,14 +13,13 @@ export * from './toolbar-row'
 export * from './sidebar-frame'
 export * from './panel'
 export * from './divider'
-export { ResizeHandle, type ResizeHandleProps } from './resize-handle'
+export { ResizeHandle } from './resize-handle'
 export * from './controls'
 export * from './overlays'
 export * from './color-picker'
 export * from './color-mode-button'
 export * from './chat'
 export * from './provider'
-export { OverlayMountContext, useOverlayMount } from './overlay-mount'
 export * from './command-palette'
 export * from './quick-pick'
 export * from './listbox'
@@ -108,7 +100,6 @@ export * from './agent-thread'
 export * from './agent-transcript'
 export * from './agent-tool'
 export type { AgentStatusTone } from './status-tone'
-export { exposeButtonsToAgents } from './agent-buttons'
 
 export * from './collapsible'
 

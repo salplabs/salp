@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampEditorPanelSize,
-  createEditorPanelActionGroup,
-  createEditorPanelActions,
   createEditorPanelLayoutState,
   editorPanelToggleIcon,
   editorPanelCanCollapse,
@@ -12,7 +10,10 @@ import {
   editorPanelShowsRailControl,
   setEditorPanelCollapsed,
   setEditorPanelOpen,
-  type EditorPanelActionState,
+  type EditorPanelActionState
+} from '@salplabs/ui/editor-panel-model'
+import {
+  createEditorPanelActionGroup,
   type EditorPanelCommandTarget,
   type EditorPanelDescriptor
 } from './editorPanels'
@@ -227,7 +228,7 @@ describe('shared editor panels', () => {
 
   it('generates right-aligned actions from descriptors', () => {
     const child = { ...descriptors[4]!, id: 'child', parentId: 'right' }
-    const group = createEditorPanelActions(descriptors, {
+    const group = createEditorPanelActionGroup(descriptors, {
       sizes: {},
       collapsed: { left: false, right: true },
       open: { left: true, right: true },
@@ -243,7 +244,7 @@ describe('shared editor panels', () => {
     expect(group.actions[0]!.title).toBe('Left')
     expect(group.actions[1]!.title).toBe('Right')
     expect(group.actions[0]!.tooltip).toBe('Left')
-    const withChild = createEditorPanelActions([...descriptors, child], {
+    const withChild = createEditorPanelActionGroup([...descriptors, child], {
       sizes: {},
       collapsed: {},
       open: {},
@@ -267,7 +268,7 @@ describe('shared editor panels', () => {
     const identified = [
       { ...descriptors[2]!, icon: 'i-lucide-clapperboard', defaultKeybind: { key: 'a' } }
     ]
-    const group = createEditorPanelActions(identified, {
+    const group = createEditorPanelActionGroup(identified, {
       sizes: {},
       collapsed: { right: false },
       open: { right: true },
@@ -287,7 +288,7 @@ describe('shared editor panels', () => {
       open: { left: true },
       activeMobileTab: null
     }
-    const group = createEditorPanelActions(descriptors, current, {
+    const group = createEditorPanelActionGroup(descriptors, current, {
       getState: () => current
     })
     const action = group.actions.find(entry => entry.id === 'editor.panel.left')!

@@ -65,8 +65,9 @@ export function createSeeking(
   }
 
   function endScrub() {
+    const time = frame === null ? clock.animateTime() : pendingTime
     cancelFrame()
-    seekViewer(clock.animateTime())
+    seekViewer(time)
     emitState()
     if (!resumesPlayback) return
     resumesPlayback = false

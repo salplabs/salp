@@ -2,7 +2,6 @@ import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { createLifetime } from '~/shared/owner'
 import { createParticleTransport } from './runtime/particleTransport'
-import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
 
 it('scrubs a linked effect past the loop of the open file', async () => {
   const [elapsed, setElapsed] = createSignal(0)
@@ -12,14 +11,11 @@ it('scrubs a linked effect past the loop of the open file', async () => {
   const lifetime = createLifetime(null)
   const transport = lifetime.run(() =>
     createParticleTransport({
-      previewSettings: copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS),
-      setPreviewSettings: () => {},
       initial: { playing: false, time: 0 },
       life: () => null,
       picked: () => false,
       part: () => ({ start: 1, length: 4 }),
-      emitState: () => {},
-      saveSession: () => {}
+      emitState: () => {}
     } as never)
   )
   transport.setPreview({
@@ -53,16 +49,13 @@ it('publishes the viewer state after toggling playback and finishing a scrub', a
   const lifetime = createLifetime(null)
   const transport = lifetime.run(() =>
     createParticleTransport({
-      previewSettings: copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS),
-      setPreviewSettings: () => {},
       initial: { playing: true, time: 0 },
       life: () => null,
       picked: () => false,
       part: () => null,
-      emitState: (patch?: { playing?: boolean }) => {
-        reported.push(patch?.playing ?? transport.playing())
-      },
-      saveSession: () => {}
+      emitState: () => {
+        reported.push(transport.playing())
+      }
     } as never)
   )
   try {
@@ -104,7 +97,6 @@ it('shows the texture that the preview decoded, whatever the index knows of it',
   const lifetime = createLifetime(null)
   const transport = lifetime.run(() =>
     createParticleTransport({
-      previewSettings: copyParticlePreviewSettings(DEFAULT_PARTICLE_PREVIEW_SETTINGS),
       initial: { playing: false, time: 0 },
       emitState: () => {}
     } as never)

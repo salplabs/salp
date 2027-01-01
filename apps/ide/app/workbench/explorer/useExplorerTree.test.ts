@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createRoot, createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
@@ -81,7 +82,7 @@ it('keeps a renamed folder open with its contents', async () => {
   await tree.expand('fx')
   await tree.expand('fx/hot')
   listings.set('', [{ name: 'art', path: 'art', kind: 'directory' }])
-  tree.remapExpanded('fx', 'art')
+  tree.remapExpanded(new WorkspaceMove('fx', 'art'))
   await tree.refreshDirectories([''])
   expect(visible()).toEqual(['art', 'art/hot', 'art/hot/a.png'])
 })

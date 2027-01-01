@@ -410,6 +410,7 @@ export class FlowPane implements Host {
       this.files.isClosing = true
       this.catalogs.dispose()
     },
+    hasPendingEdits: () => this.files.hasPendingPlaces,
     flush: () => this.files.flush(),
     persistTransientState: () => this.files.flush(),
     undo: () => this.moveHistory('undo'),
@@ -420,7 +421,7 @@ export class FlowPane implements Host {
     pasteClipboard: async () => this.clipboard.paste(),
     canCopySelection: () => this.selection.current.value.count > 0,
     canPasteClipboard: () => !this.files.isReadonly.value,
-    revert: () => this.files.revert(),
+    revert: () => this.files.revert(this.view),
     focusEditor: () => this.view.element.focus({ preventScroll: true })
   }
 

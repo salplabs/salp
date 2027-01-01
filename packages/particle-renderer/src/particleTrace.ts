@@ -3,6 +3,8 @@ import type { ParticleEffectInstance } from './emitter'
 import { ParticleRuntime } from './runtime'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from './units'
 import type {
+  ParticleBounds,
+  Vec3,
   ParticleDocument,
   ParticleEffectEvent,
   ParticleEffectInstanceOptions,
@@ -11,9 +13,6 @@ import type {
 
 /** One particle's span in absolute effect time. `diedAt` is null while it outlives the trace. */
 export type ParticleLife = { id: number; bornAt: number; diedAt: number | null; lifetime: number }
-
-type Point = [number, number, number]
-export type ParticleBounds = { min: Point; max: Point }
 
 /** One start of another effect by this one's events. */
 export type ParticleFiring = {
@@ -143,8 +142,8 @@ async function trace(input: ParticleTraceInput, last?: number): Promise<Followed
   const paths: ParticlePath[] = []
   const firings: ParticleFiring[] = []
   let peak = 0
-  const min: Point = [Infinity, Infinity, Infinity]
-  const max: Point = [-Infinity, -Infinity, -Infinity]
+  const min: Vec3 = [Infinity, Infinity, Infinity]
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
   // This runs for every particle of every step, so it reads the columns of the arena instead of
   // the views a particle has on them.
   const record = ({ id, slot, bornAt }: ParticleState, columns: ParticleArena['columns']) => {

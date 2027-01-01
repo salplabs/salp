@@ -4,7 +4,11 @@ Salp can build a project in the browser, in a module worker and on a folder that
 
 1. Call `window.showDirectoryPicker({ mode: 'readwrite' })` in the page.
 2. Send the folder to the worker.
-3. In the worker, load Salp and its Bedrock data, register the folder and send requests:
+3. In the [worker](../examples/browser-host/worker.js), load the workspace module and its Bedrock data, then register the folder with `registerProjectRoot`.
+4. Send `openSession` with the registered path and pass its `sessionId` to `buildSession`. The worker encodes each request with `encodeFrame` and decodes the response from `dispatch` with `decodeFrame`.
+5. Dispose the session when done. Always call `unregisterProjectRoot`, even if opening or disposing the session failed.
+
+If you use the package with a bundler, replace the example's relative imports with the package entries:
 
 ```js
 import init, {
@@ -15,30 +19,6 @@ import init, {
 } from '@salplabs/salp-wasm/workspace'
 import { decodeFrame, encodeFrame } from '@salplabs/salp-wasm/frame'
 import bedrockDataUrl from '@salplabs/salp-wasm/bedrock-data'
-
-await init()
-const data = await fetch(bedrockDataUrl)
-initializeBedrockData(new Uint8Array(await data.arrayBuffer()))
-
-async function request(domain, request) {
-  return decodeFrame(await dispatch(encodeFrame({ domain, request }))).response
-}
-
-const path = 'my-project'
-registerProjectRoot(path, folder)
-
-const { sessionId } = await request('build', {
-  type: 'openSession',
-  path,
-  options: { mode: 'production' }
-})
-try {
-  const result = await request('build', { type: 'buildSession', sessionId })
-  console.log(result.filesWritten, result.warnings)
-} finally {
-  await request('build', { type: 'disposeSession', sessionId })
-  unregisterProjectRoot(path)
-}
 ```
 
 A failed request throws an error with a code, a message and paths.

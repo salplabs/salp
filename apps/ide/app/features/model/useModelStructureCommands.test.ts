@@ -1,3 +1,4 @@
+import { restoreModelView } from './runtime/modelViewSettings'
 import { whenSettled } from '~/shared/settled'
 import {
   createMemo as createDerived,
@@ -46,18 +47,11 @@ function createContext() {
   })
   const selection = useModelSelectionState({
     document,
-    storedModelView: {},
+    restored: restoreModelView({}),
     sidePanel: () => 'none',
     isElementLocked: () => false,
     emitState: vi.fn(),
-    writeSessionModelView: vi.fn(),
-    getViewPersistExtras: () => ({
-      texturePath: null,
-      uvPxPerTexel: 4,
-      layout: { open: {}, collapsed: {}, sizes: {}, activeMobileTab: null },
-      selectedAnimation: null,
-      animateTime: 0
-    }),
+    persistModelViewState: vi.fn(),
     getPreview: () => null
   })
   const [refs, setRefs] = createCell<ModelElementRef[]>([{ kind: 'bone', bone: 'root' }])

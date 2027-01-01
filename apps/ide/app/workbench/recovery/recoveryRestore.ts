@@ -1,3 +1,4 @@
+import { sameBytes } from '~/shared/sameBytes'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { onDisk } from '~/files/notFound'
@@ -7,7 +8,7 @@ import { groupsWith } from '~/workbench/tabs/ideGroups'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
 import { isBinary, isExternalPath } from './recoveryCapture'
 import { withLeftPlaces } from './reloadPlaces'
-import { sameRecoveryBytes, type RecoveredWork, type RecoveryDraft } from './workspaceRecovery'
+import type { RecoveredWork, RecoveryDraft } from './workspaceRecovery'
 
 type Draft<Kind extends RecoveryDraft['kind']> = Extract<RecoveryDraft, { kind: Kind }>
 
@@ -165,7 +166,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
     const disk = await onDisk(async () => bytesOf(await project.fs.readBytes(draft.path)))
     if (!isCurrent()) return false
     const bytes = bytesOf(draft.bytes)
-    if (sameRecoveryBytes(bytes, disk ?? null)) return true
+    if (disk && sameBytes(bytes, disk)) return true
     const resource = await ownerOf(draft, isBinary)
     if (!resource) return false
     await resource.flush()

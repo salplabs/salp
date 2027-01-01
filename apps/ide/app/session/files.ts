@@ -1,6 +1,4 @@
 import { useExtensionProjectFiles } from '~/files/useExtensionProjectFiles'
-import { useIdeFileIntake } from '~/files/useIdeFileIntake'
-import type { ProjectConfig } from '~/project/useProjectConfig'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import {
   createEffect,
@@ -14,14 +12,12 @@ import type { SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { GitDiff } from '@salplabs/ide-runtime/browser/shell'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
-import { useIdeFileOpeners, type IdeFileOpenersOptions } from '~/files/useIdeFileOpeners'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { useIdePanels } from '~/shell/useIdePanels'
 import type { NotificationSink } from '~/shell/notifications/notifications'
 import { formatBundledNotices, loadBundledNotices } from '~/shell/notifications/bundledNotices'
 import type { FooterHint } from '~/workbench/editorPanels/footerHints'
-import { preferenceSnapshot } from '~/settings/idePreferences'
-import type { createSavedGroups } from './documents'
-import type { ProjectServices } from './project'
+import type { EditorProject, ProjectServices } from './project'
 
 type ExtensionFileOptions = Parameters<typeof useExtensionProjectFiles>[0]
 
@@ -32,7 +28,11 @@ const SIDEBAR_OPEN_OPTIONS: Partial<Record<string, { preview?: boolean; split?: 
   image: { split: true }
 }
 
-export function trackFiles({ workspace, documents, openedFiles }: ProjectServices) {
+export function trackFiles({
+  workspace,
+  documents,
+  openedFiles
+}: Pick<ProjectServices, 'workspace' | 'documents' | 'openedFiles'>) {
   const [explorerRevision, setExplorerRevision] = createSignal(0)
   const [cursor, setCursor] = createSignal<{ line: number; column: number } | null>(null)
   const [hints, setHints] = createSignal<FooterHint[]>([])
@@ -101,7 +101,7 @@ export function createExtensionFiles({
   remove,
   imported
 }: Pick<ExtensionFileOptions, 'icon' | 'remove' | 'imported'> & {
-  project: ProjectServices
+  project: Pick<ProjectServices, 'documents' | 'lifetime'>
   publisher: ProjectFiles['publisher']
   files: ReturnType<typeof createFileCommands>
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
@@ -121,38 +121,8 @@ export function createExtensionFiles({
   })
 }
 
-export function createFileOpeners({
-  project: { workspace, documents, openedFiles },
-  config,
-  savedTabGroups,
-  ...options
-}: Pick<IdeFileOpenersOptions, 'panels' | 'languageService' | 'requestFeatureGroup' | 'editor'> & {
-  project: ProjectServices
-  config: ProjectConfig
-  savedTabGroups: ReturnType<typeof createSavedGroups>
-}) {
-  /** What the studios read, if there is a file to open. */
-  const contextsNow = () =>
-    workspace.hasProject() || openedFiles.count() ? documents.resources.services.contexts : null
-  const fileOpeners = useIdeFileOpeners({
-    ...options,
-    workspace,
-    documents,
-    openedFiles,
-    modelPreviewContext: () => contextsNow()?.model ?? null,
-    textureContext: () => contextsNow()?.texture ?? null,
-    structureRoot: () => config.packRoots().behaviorPack ?? 'BP',
-    savedGroups: {
-      enabled: () => preferenceSnapshot().openSavedGroupForFile,
-      openForFile: savedTabGroups.openForFile
-    }
-  })
-  onCleanup(documents.subscribeMoves(fileOpeners.navigation.move))
-  return fileOpeners
-}
-
 export function createFileCommands(options: {
-  project: ProjectServices
+  project: EditorProject
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   panels: ReturnType<typeof useIdePanels>
   scheduleWatchBuild(): void
@@ -298,51 +268,4 @@ export function createFileCommands(options: {
     openSource,
     openSidebarFileWith
   }
-}
-
-export function createFileIntake(options: {
-  project: ProjectServices
-  fileOpeners: ReturnType<typeof useIdeFileOpeners>
-  config: ProjectConfig
-  publisher: ProjectFiles['publisher']
-  toast: NotificationSink
-  initialWorkspaceReady: Promise<void>
-  refreshGitStatusQuietly(): Promise<void>
-  refreshExplorer(): void
-}) {
-  const {
-    project: { workspace, documents, openedFiles, lifetime },
-    fileOpeners,
-    toast,
-    initialWorkspaceReady,
-    refreshGitStatusQuietly,
-    refreshExplorer
-  } = options
-  const { packRoots, refreshProjectContext } = options.config
-  const { captureFileChangeNotifications, markProjectIndexDirty } = options.publisher
-  return useIdeFileIntake({
-    workspace,
-    lifetime,
-    documents,
-    files: openedFiles,
-    toast,
-    initialWorkspaceReady,
-    packRoots: () => packRoots(),
-    open: (path, placement) =>
-      fileOpeners.openExplorerFile(path, {
-        preview: false,
-        ...(placement?.mode === 'open'
-          ? { targetGroupId: placement.groupId }
-          : placement
-            ? { beside: { groupId: placement.groupId, side: placement.mode } }
-            : {})
-      }),
-    captureFileChangeNotifications,
-    async refresh() {
-      markProjectIndexDirty()
-      refreshExplorer()
-      await refreshProjectContext()
-      void refreshGitStatusQuietly()
-    }
-  })
 }

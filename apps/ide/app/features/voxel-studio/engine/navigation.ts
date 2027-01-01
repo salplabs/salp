@@ -102,12 +102,12 @@ export function createNavigation(options: {
   const velocity = new three.Vector3()
   let gesture: NavigationGesture = null
   let pointerId: number | null = null
-  let button = -1
+  let capture: Element | null = null
+  let click: 1 | 2 | null = null
   let startX = 0
   let startY = 0
   let lastX = 0
   let lastY = 0
-  let moved = false
   let pivot: Cell = target
   /**
    * Center of the last framed box, until the camera moves elsewhere. The ray
@@ -487,11 +487,11 @@ export function createNavigation(options: {
     const deltaY = event.clientY - lastY
     lastX = event.clientX
     lastY = event.clientY
-    if (!moved && Math.hypot(event.clientX - startX, event.clientY - startY) > CLICK_SLOP) {
-      moved = true
-      if (button === 2) setGesture('look')
+    if (click) {
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) <= CLICK_SLOP) return
+      if (click === 2) setGesture('look')
+      click = null
     }
-    if (!moved) return
     if (gesture === 'look') {
       cancelTransition()
       if (view !== 'perspective') setView('perspective')
@@ -513,80 +513,47 @@ export function createNavigation(options: {
 
   function endPointer(event: PointerEvent) {
     if (event.pointerId !== pointerId) return
-    window.removeEventListener('pointermove', onPointerMove)
-    window.removeEventListener('pointerup', endPointer)
-    window.removeEventListener('pointercancel', endPointer)
-    try {
-      canvas.releasePointerCapture(event.pointerId)
-    } catch {
-      // The pointer may already be released.
-    }
-    const wasClick = !moved && event.type === 'pointerup'
-    const released = button
-    pointerId = null
-    button = -1
+    const released = click
+    releasePointer()
     setGesture(null)
-    // Shift only flies down while looking; release it with the gesture.
+    // Shift only flies down while looking.
     pressed.delete('ShiftLeft')
     pressed.delete('ShiftRight')
-    if (wasClick && (released === 1 || released === 2)) options.onClick?.(released, event)
+    if (released && event.type === 'pointerup') options.onClick?.(released, event)
   }
 
-  /** Begin a drag gesture from any element (viewport or navigation gizmo). */
-  function beginDrag(
-    event: PointerEvent,
-    kind: Exclude<NavigationGesture, null | 'look'>,
-    element: Element = canvas,
-    center = false
-  ) {
-    if (pointerId !== null) return
+  function pointerDown(event: PointerEvent, gizmo?: 'orbit' | 'pan' | 'zoom'): boolean {
+    if (pointerId !== null) return true
+    let kind: Exclude<NavigationGesture, 'look'>
+    if (gizmo) kind = gizmo
+    else if (event.button === 0 && event.altKey) {
+      kind = event.metaKey || event.ctrlKey ? 'zoom' : event.shiftKey ? 'pan' : 'orbit'
+    } else if (event.button === 1 || event.button === 2) {
+      click = event.button
+      kind = click === 2 ? null : event.shiftKey ? 'pan' : 'orbit'
+    } else return false
+
     pointerId = event.pointerId
-    button = event.button
     startX = lastX = event.clientX
     startY = lastY = event.clientY
-    moved = true
-    const rect = canvas.getBoundingClientRect()
-    const anchorX = center ? rect.left + rect.width / 2 : event.clientX
-    const anchorY = center ? rect.top + rect.height / 2 : event.clientY
-    if (kind === 'zoom') {
-      startX = anchorX
-      startY = anchorY
+    if (kind) {
+      const rect = gizmo ? canvas.getBoundingClientRect() : null
+      const x = rect ? rect.left + rect.width / 2 : startX
+      const y = rect ? rect.top + rect.height / 2 : startY
+      if (kind === 'zoom') {
+        startX = x
+        startY = y
+      }
+      pivot = pivotAt(kind, x, y)
     }
-    pivot = pivotAt(kind, anchorX, anchorY)
     setGesture(kind)
     try {
+      const element = gizmo && event.currentTarget instanceof Element ? event.currentTarget : canvas
       element.setPointerCapture(event.pointerId)
+      capture = element
     } catch {
-      // Synthetic events cannot be captured.
+      // Window listeners still handle a pointer that cannot be captured.
     }
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', endPointer)
-    window.addEventListener('pointercancel', endPointer)
-    event.preventDefault()
-  }
-
-  /** Returns true when navigation takes the pointer. */
-  function pointerDown(event: PointerEvent): boolean {
-    if (pointerId !== null) return true
-    if (event.button === 0 && event.altKey) {
-      // One-button navigation: Alt orbits, Alt+Shift pans, Alt+Cmd/Ctrl zooms.
-      beginDrag(event, event.metaKey || event.ctrlKey ? 'zoom' : event.shiftKey ? 'pan' : 'orbit')
-      return true
-    }
-    if (event.button !== 1 && event.button !== 2) return false
-    pointerId = event.pointerId
-    button = event.button
-    startX = lastX = event.clientX
-    startY = lastY = event.clientY
-    moved = false
-    if (event.button === 2) {
-      setGesture(null)
-    } else {
-      const kind = event.shiftKey ? 'pan' : 'orbit'
-      pivot = pivotAt(kind, event.clientX, event.clientY)
-      setGesture(kind)
-    }
-    canvas.setPointerCapture(event.pointerId)
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', endPointer)
     window.addEventListener('pointercancel', endPointer)
@@ -737,17 +704,25 @@ export function createNavigation(options: {
     pressed.clear()
   }
 
-  function dispose() {
+  function releasePointer() {
+    if (pointerId === null) return
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', endPointer)
     window.removeEventListener('pointercancel', endPointer)
+    try {
+      capture?.releasePointerCapture(pointerId)
+    } catch {
+      // The pointer may already be released.
+    }
+    capture = null
+    pointerId = null
+    click = null
   }
 
   sync()
 
   return {
     pointerDown,
-    beginDrag,
     keyDown,
     keyUp,
     wheel,
@@ -759,7 +734,7 @@ export function createNavigation(options: {
     restore,
     setSpeed,
     blur,
-    dispose,
+    dispose: releasePointer,
     get view() {
       return transition?.endView ?? view
     },

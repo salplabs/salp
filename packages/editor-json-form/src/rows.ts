@@ -16,6 +16,8 @@ const COLUMNS = ['kind', 'entry', 'depth', 'parent', 'detail'] as const
 
 /** The visible lines of a form, as one array per property. A long file has tens of thousands. */
 export class Rows {
+  /** Parent indices refer to the full list even while building part of it. */
+  offset = 0
   count = 0
   kind = new Uint8Array(64)
   /** The value of a field, the owner of an absent setting, or the group that has a problem. */
@@ -28,7 +30,8 @@ export class Rows {
   /** What the value itself has to look like, if anybody knows. Empty behind the last row. */
   readonly shape: (Shape | null)[] = []
 
-  clear(): void {
+  clear(offset = 0): void {
+    this.offset = offset
     this.count = 0
   }
 
@@ -67,8 +70,9 @@ export class Rows {
     this.shape.fill(null, this.count, before)
   }
 
-  /** Puts all rows of `from` in the place of those from `first` to `end`. */
-  splice(first: number, end: number, from: Rows): void {
+  /** Replaces a range and returns the first row after it. */
+  splice(from: Rows, end: number): number {
+    const first = from.offset
     const { count, shape } = this
     const next = first + from.count
     const grown = next - end
@@ -85,6 +89,8 @@ export class Rows {
     for (let row = 0; row < from.count; row++) shape[first + row] = from.shape[row]!
     this.count = count + grown
     this.release(count)
+    from.shape.fill(null, 0, from.count)
+    return next
   }
 
   /** The first row behind a row and everything that is listed in it. */

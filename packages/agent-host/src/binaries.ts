@@ -1,3 +1,4 @@
+import type { AgentProviderId } from './protocol'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -40,7 +41,7 @@ export function findOnPath(
  * replacement. Claude Code has no equivalent: it is only run from the user's own CLI install.
  */
 export function appBundledBinaries(
-  provider: 'codex' | 'claude',
+  provider: AgentProviderId,
   platform = process.platform,
   home = homedir(),
   applications = ['/Applications', join(home, 'Applications')],
@@ -66,8 +67,8 @@ export function appBundledBinaries(
  * that includes the user's login-shell directories, never a webview request.
  */
 export function providerBinary(
-  provider: 'codex' | 'claude',
-  bundled: (provider: 'codex' | 'claude') => string[] = appBundledBinaries
+  provider: AgentProviderId,
+  bundled: (provider: AgentProviderId) => string[] = appBundledBinaries
 ): string {
   const supplied = process.env[overrides[provider]]
   if (supplied) return supplied
@@ -83,8 +84,8 @@ export function providerBinary(
 
 /** Whether a provider can be launched at all; availability checks must not throw. */
 export function providerBinaryOrNull(
-  provider: 'codex' | 'claude',
-  bundled?: (provider: 'codex' | 'claude') => string[]
+  provider: AgentProviderId,
+  bundled?: (provider: AgentProviderId) => string[]
 ): string | undefined {
   try {
     return providerBinary(provider, bundled)

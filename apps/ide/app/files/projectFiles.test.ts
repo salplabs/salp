@@ -54,7 +54,7 @@ function fixture(saved: Record<string, string>) {
       return text
     },
     readBytes: async (path: string) => encode(await fs.readText(path)),
-    createDirectory: async () => {},
+    createDirectory: async (_path: string) => {},
     createFile: async (path: string, text: string) => void files.set(path, text),
     writeText: vi.fn(async (path: string, text: string) => void files.set(path, text)),
     writeBytes: (path: string, bytes: Uint8Array) => fs.writeText(path, decode(bytes)),
@@ -811,4 +811,105 @@ it('publishes the text of a document opened while the disk move is pending', asy
   }
   await f.apply({ kind: 'rename', path: 'BP/a', to: 'BP/b' })
   expect(f.notify).toHaveBeenCalledWith('BP/b/x.json', '{"changed":true}')
+})
+
+it('renames a texture and its layers when the disk ignores case and refuses aliases', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels', [LAYERS]: '{}' })
+  const { rename } = f.fs
+  f.fs.exists = async path =>
+    [...f.files.keys()].some(key => key.toLowerCase() === path.toLowerCase())
+  f.fs.rename = async (from, to) => {
+    if (await f.fs.exists(to)) throw new Error('Already exists')
+    await rename(from, to)
+  }
+  await f.apply({ kind: 'rename', path: TEXTURE, to: 'RP/textures/A.png' })
+  expect(Object.fromEntries(f.files)).toEqual({
+    'RP/textures/A.png': 'pixels',
+    'art/layers/RP/textures/A.png.layers': '{}'
+  })
+})
+it.each(['rename', 'copy'] as const)(
+  'leaves the first unsaved layer alone during a %s of a similarly named folder',
+  async kind => {
+    const path = TEXTURE + '.layers'
+    const f = fixture({ [TEXTURE]: 'pixels', [path + '/notes']: 'notes' })
+    const layer = await f.edit(LAYERS, 'draft')
+    await f.apply({ kind, path, to: 'RP/other' })
+    expect(layer.path).toBe(LAYERS)
+    expect(layer.snapshot().source).toBe('draft')
+    expect(f.files.has('art/layers/RP/other')).toBe(false)
+  }
+)
+it('removes only newly created empty parents after a failed move', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels', [LAYERS]: '{}' })
+  const directories = new Set<string>()
+  const { rename, remove, list } = f.fs
+  f.fs.createDirectory = async (path: string) => void directories.add(path)
+  f.fs.list = async path => (directories.has(path) ? [] : list(path))
+  f.fs.remove = async path => {
+    directories.delete(path)
+    await remove(path)
+  }
+  f.fs.rename = async (from, to) => {
+    if (from === LAYERS) throw new Error('locked')
+    await rename(from, to)
+  }
+  await expect(
+    f.apply({ kind: 'rename', path: TEXTURE, to: 'RP/new/nested/b.png' })
+  ).rejects.toThrow('locked')
+  expect([...directories]).toEqual([])
+  expect(f.files.get(TEXTURE)).toBe('pixels')
+})
+it.each([
+  [TEXTURE, LAYERS],
+  [ANIMATION, CURVES]
+])('deletes the studio data of %s', async (path, data) => {
+  const f = fixture({ [path]: 'source', [data]: 'saved' })
+  await f.apply({ kind: 'delete', path })
+  expect([...f.files]).toEqual([])
+  expect(f.notify).toHaveBeenCalledWith(data, null)
+})
+
+it('keeps unsaved companion data and its file unless both can be discarded', async () => {
+  const f = fixture({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+  const layer = await f.edit(LAYERS, 'draft')
+  await expect(f.apply({ kind: 'delete', path: TEXTURE })).rejects.toThrow('unsaved changes')
+  expect(layer.snapshot().source).toBe('draft')
+  expect(f.files.get(TEXTURE)).toBe('source')
+})
+
+it('restores a companion if deleting its owner fails', async () => {
+  const f = fixture({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+  const { remove } = f.fs
+  f.fs.remove = async path => {
+    if (path === TEXTURE) throw new Error('locked')
+    await remove(path)
+  }
+  await expect(f.apply({ kind: 'delete', path: TEXTURE })).rejects.toThrow('locked')
+  expect(Object.fromEntries(f.files)).toEqual({ [TEXTURE]: 'source', [LAYERS]: 'saved' })
+})
+
+it('keeps clipboard entries under their new folder after a move', async () => {
+  const f = fixture({ [TEXTURE]: 'pixels' })
+  const clipboard = newLifetime().run(() =>
+    f.documents.explorerClipboard.forProject(() => 'project')
+  )
+  clipboard.set([{ path: TEXTURE, kind: 'file' }], 'copy')
+  await f.apply({ kind: 'rename', path: 'RP', to: 'Pack' })
+  expect(clipboard.current()?.items).toEqual([{ path: 'Pack/textures/a.png', kind: 'file' }])
+})
+
+it('reserves and releases every destination together when a move fails', async () => {
+  const f = fixture({ [ANIMATION]: '{}', [CURVES]: '{}' })
+  const paths = ['RP/b.json', 'salp/animation-curves/RP/b.json', 'art/layers/RP/b.json.layers']
+  const open = (path: string) =>
+    f.documents.resources.acquireDocument(path, { initialSource: '{}' })
+  f.fs.rename = async () => {
+    for (const path of paths) expect(() => open(path)).toThrow('is being moved')
+    throw new Error('Locked')
+  }
+  await expect(f.apply({ kind: 'rename', path: ANIMATION, to: 'RP/b.json' })).rejects.toThrow(
+    'Locked'
+  )
+  for (const path of paths) open(path).release()
 })

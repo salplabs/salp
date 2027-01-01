@@ -1,3 +1,4 @@
+import { formatSource } from '@salplabs/ide-runtime/browser/shell'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { isFormattableDocumentPath } from '~/language/client/documentPathKinds'
 
@@ -16,7 +17,6 @@ export function projectFormatter(fs: Pick<ProjectFileSystem, 'readText'>): TextF
     if (!source || !isFormattableDocumentPath(path)) return source
     try {
       config ??= fs.readText('config.json').catch(() => undefined)
-      const { formatSource } = await import('@salplabs/ide-runtime/browser/shell')
       return (await formatSource({ path, source, config: await config })) ?? source
     } catch {
       return source

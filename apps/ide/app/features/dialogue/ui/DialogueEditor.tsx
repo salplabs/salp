@@ -55,7 +55,7 @@ function DialogueContent(props: { model: DocumentStudioModel<DialogueStudioProps
     },
     layout
   )
-  const readOnly = () => !!feature.props.readonly
+  const readOnly = createMemo(() => !!feature.props.readonly)
   const sceneLinks = createMemo(
     () =>
       (api.selectedScene()?.buttons ?? []).filter(

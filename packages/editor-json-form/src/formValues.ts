@@ -10,10 +10,6 @@ export function jsonValueType(value: unknown): FormJsonType | null {
   return null
 }
 
-export function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-
 /** Whether a value of type `actual` satisfies a schema type. */
 function typeAccepts(type: FormJsonType, actual: FormJsonType | null): boolean {
   return actual === type || (type === 'number' && actual === 'integer')

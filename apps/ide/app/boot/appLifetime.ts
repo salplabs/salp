@@ -26,6 +26,11 @@ export function createApplicationLifetime<Owner extends ApplicationOwner>(
     }
     return creating
   }
+  function unmount() {
+    const remove = presentation
+    presentation = undefined
+    remove?.()
+  }
   return {
     hasPresentation: () => !!presentation,
     async refresh(preparePresentation: () => Promise<PresentationMount<Owner>>) {
@@ -34,8 +39,8 @@ export function createApplicationLifetime<Owner extends ApplicationOwner>(
       try {
         const [current, mount] = await Promise.all([prepareOwner(), preparePresentation()])
         if (disposed || request !== revision) return
-        presentation?.()
-        presentation = undefined
+        unmount()
+        if (disposed || request !== revision) return
         const cleanup = mount(current)
         if (disposed || request !== revision) cleanup()
         else presentation = cleanup
@@ -47,10 +52,14 @@ export function createApplicationLifetime<Owner extends ApplicationOwner>(
       if (disposed) return
       disposed = true
       revision++
-      presentation?.()
-      presentation = undefined
-      owner?.dispose()
+      creating = undefined
+      const current = owner
       owner = undefined
+      try {
+        unmount()
+      } finally {
+        current?.dispose()
+      }
     }
   }
 }

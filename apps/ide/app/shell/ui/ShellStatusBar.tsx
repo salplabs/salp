@@ -57,9 +57,7 @@ export function ShellStatusBar(props: {
   const server = () => snapshot().outputContent?.host.server.status
   const serverState = () => server()?.state
   const terminals = () => snapshot().outputContent?.host.terminal.sessions ?? []
-  const liveTerminals = () =>
-    terminals().filter(session => session.state === 'running' || session.state === 'starting')
-      .length
+  const liveTerminals = () => terminals().filter(session => session.state === 'running').length
   const failedTerminal = () => terminals().some(session => session.state === 'error')
   const terminalOutput = createMemo(() =>
     terminals().reduce((total, session) => total + session.outputStart + session.output.length, 0)

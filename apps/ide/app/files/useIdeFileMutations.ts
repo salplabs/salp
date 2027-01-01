@@ -1,7 +1,8 @@
+import type { PathMove } from '@salplabs/ide-core/workspace'
 import { isTextFilePath } from '@salplabs/ide-runtime/browser'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { mapConcurrent } from '@salplabs/task-queue'
-import { findStudioMoves, kindOf, makeRoom, type PathMove } from '~/workbench/editor/studioFiles'
+import { findStudioMoves, kindOf, makeRoom } from '~/workbench/editor/studioFiles'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   configuredWorldFilter,
@@ -73,28 +74,27 @@ export function useIdeFileMutations(options: {
     }
 
     const { path, to } = change
-    let references: (() => Promise<boolean>) | undefined
-    let failure: unknown
-    if (updateNames) {
-      try {
-        references = await updateFileReferences(path, to)
-      } catch (error) {
-        failure = error
-      }
-      assertCurrent()
+    let references: (() => Promise<boolean>) | { error: unknown } | undefined
+    try {
+      if (updateNames) references = await updateFileReferences(path, to)
+    } catch (error) {
+      references = { error }
     }
-    const { kind, moves } = await findStudioMoves(fs, path, to)
+    assertCurrent()
+    const { directory, pairs, companions } = await findStudioMoves(
+      fs,
+      documents.resources,
+      path,
+      to
+    )
     let committed: CommittedMove | undefined
     try {
       await controller.withMoveReservation(
         path,
         to,
         async () => {
-          const pairs: PathMove[] = [[path, to], ...moves]
-          const releases: (() => void)[] = []
+          const release = await documents.resources.reserveMove(pairs, fs.exists)
           try {
-            for (const [from, target] of pairs)
-              releases.push(await documents.resources.reserveMove(from, target, fs.exists))
             const movedCompanions = await moveOnDisk(operation, pairs)
             assertCurrent()
             const open = documents.resources.documentsWithin(path).map(document => ({
@@ -102,18 +102,18 @@ export function useIdeFileMutations(options: {
               path: document.path,
               to: to + documentPathSuffix(document.path, path)
             }))
-            committed = { ...change, directory: kind === 'directory', movedCompanions, open }
+            committed = { ...change, directory, movedCompanions, open }
             controller.sources.invalidate(path)
             controller.sources.invalidate(to)
           } finally {
-            for (const release of releases) release()
+            release()
           }
           // No tab may open between releasing the destinations and moving the documents.
-          documents.remapPath(path, to, moves)
+          documents.remapPath(path, to, companions)
           await publishMove(operation, documents, events, committed)
           assertCurrent()
         },
-        moves.flat()
+        companions.flat()
       )
     } catch (error) {
       if (!committed || !isCurrent()) throw error
@@ -122,21 +122,21 @@ export function useIdeFileMutations(options: {
       warn(description)
     } finally {
       if (committed && isCurrent()) refresh()
-      // Reference edits may save files. They run after the holds end, even if publication failed.
-      if (committed && updateNames && isCurrent()) {
-        try {
-          if (references && !(await references()))
-            failure = `Files that changed in the meantime still name “${committed.path}”.`
-        } catch (error) {
-          failure = error
-        }
-        if (failure && isCurrent())
-          toast.add({
-            title: 'References were not updated',
-            description: describeError(failure),
-            color: 'warning'
-          })
-      }
+    }
+
+    // Reference edits can save files. Run them after the holds end, even if publication failed.
+    if (!references || !isCurrent()) return
+    try {
+      if ('error' in references) throw references.error
+      if (!(await references()))
+        throw new Error(`Files that changed in the meantime still name “${path}”.`)
+    } catch (error) {
+      if (isCurrent())
+        toast.add({
+          title: 'References were not updated',
+          description: describeError(error),
+          color: 'warning'
+        })
     }
   }
 
@@ -166,9 +166,21 @@ async function moveOnDisk(operation: ProjectOperation, pairs: readonly PathMove[
         if (!(await fs.exists(from))) continue
         await makeRoom(steps, pair)
         movedCompanions.push(pair)
+      } else await steps.ensureParents(target)
+      const rename = async (source: string, destination: string) => {
+        await fs.rename(source, destination)
+        steps.done(() => operation.project.fs.rename(destination, source))
       }
-      await fs.rename(from, target)
-      steps.done(() => operation.project.fs.rename(target, from))
+      // A host that refuses to overwrite an existing name can see the file itself at target.
+      if (
+        from !== target &&
+        from.toLowerCase() === target.toLowerCase() &&
+        (await fs.exists(target))
+      ) {
+        const temporary = from.slice(0, from.lastIndexOf('/') + 1) + '.salp-' + crypto.randomUUID()
+        await rename(from, temporary)
+        await rename(temporary, target)
+      } else await rename(from, target)
     }
   })
   return movedCompanions

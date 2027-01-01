@@ -51,7 +51,7 @@ export function createDesktopClose(
 }
 
 export function connectDesktop(options: {
-  project: ProjectServices
+  workspace: Pick<ProjectServices['workspace'], 'runtimeKind' | 'clear'>
   closing: Closing
   git: ReturnType<typeof useIdeGitStatus>
   disconnect(): Promise<void>
@@ -61,7 +61,7 @@ export function connectDesktop(options: {
   updateMobileViewport(): void
 }) {
   const {
-    project: { workspace },
+    workspace,
     closing,
     git: {
       refreshGitStatusOnWindowFocus,

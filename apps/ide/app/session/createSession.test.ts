@@ -12,10 +12,13 @@ import { AgentViewKey } from '~/workbench/agent/agentViewKey'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { setKeybindOverride } from '~/shell/actions/keybinds'
-import { createSession, type Session } from './createSession'
+import { createSession } from './createSession'
 import { createUiExtensions } from '~/extensions/createUiExtensions'
 import { createWorkbenchHost } from '~/shell/host'
 import { mountWorkbenchSession } from '~/shell/mount'
+import { createShell } from './workbench/createShell'
+import { IdeDocumentsKey } from '~/workbench/editor/ideInjectionKeys'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 
 // Uses the real session. Only parsing and the background WASM download are mocked.
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
@@ -51,7 +54,7 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
   try {
     await vi.waitFor(() => expect(session.library.visible()).toBe(true))
     expect(session.shell.hasProject()).toBe(false)
-    expect(session.projectDiagnostics.counts()).toEqual({ errors: 0, warnings: 0, infos: 0 })
+    expect(session.problemCounts()).toEqual({ errors: 0, warnings: 0, infos: 0 })
     expect(session.editor.documents.groupStore.listTabs()).toEqual([])
   } finally {
     scope.dispose()
@@ -61,9 +64,12 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
 
 it('runs the command palette and settings through the mounted window', async () => {
   localStorage.clear()
-  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
-    mountWorkbenchSession(extensions, editorCatalog().definitions)
-  )
+  let documents: IdeDocuments | null = null
+  const owner = createWorkbenchHost(createUiExtensions(), extensions => {
+    const host = mountWorkbenchSession(extensions, editorCatalog().definitions)
+    documents = getContext(IdeDocumentsKey)
+    return host
+  })
   const { state, commands, windows } = owner.host
   try {
     await whenSettled()
@@ -81,22 +87,22 @@ it('runs the command palette and settings through the mounted window', async () 
     expect(registry.list().some(action => action.id === 'work.summonAgent')).toBe(false)
   } finally {
     owner.dispose()
-    await windows!.session.editor.documents.dispose()
+    await documents!.dispose()
   }
 })
 
 it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
   localStorage.clear()
   installIdeEditors((await import('~/features/editors')).editors)
-  const owner = createWorkbenchHost(createUiExtensions(), extensions =>
-    mountWorkbenchSession(extensions, editorCatalog().definitions)
-  )
-  const session = owner.host.windows!.session as Session
+  const scope = createLifetime()
+  const session = scope.run(() => createSession(editorCatalog().definitions))
+  const extensions = createUiExtensions()
+  scope.run(() => createShell(session, extensions))
   const { documents } = session.editor
   try {
     expect(editors.create).not.toHaveBeenCalled()
     const open = () =>
-      session.project.openedFiles.add({
+      session.files.openedFiles.add({
         id: 'note',
         name: 'note.txt',
         read: async () => new Uint8Array(),
@@ -113,7 +119,8 @@ it('keeps one workspace for editors, with the agent and Create Feature of the wi
     await whenSettled()
     expect(editors.create).toHaveBeenCalledTimes(2)
   } finally {
-    owner.dispose()
+    scope.dispose()
+    extensions.dispose()
     await documents.dispose()
   }
   expect(editors.release).toHaveBeenCalledTimes(2)
@@ -151,11 +158,11 @@ it('runs app chords from the session but not from form fields, and leaves editor
 
     expect(press(document.body, 'k', { ctrlKey: true })).toBe(true)
     await whenSettled()
-    expect(session.shortcuts.pending()).toMatchObject({ key: 'k', primary: true })
+    expect(session.pendingChord()).toMatchObject({ key: 'k', primary: true })
     press(document.body, 'x')
     await whenSettled()
     expect(run).toHaveBeenCalledOnce()
-    expect(session.shortcuts.pending()).toBeNull()
+    expect(session.pendingChord()).toBeNull()
 
     expect(press(input, 'k', { ctrlKey: true })).toBe(false)
     expect(press(input, 'x')).toBe(false)

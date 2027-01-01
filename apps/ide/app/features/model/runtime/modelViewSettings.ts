@@ -59,8 +59,16 @@ export function storedBooleanRecord(value: unknown): Record<string, boolean> {
   ) as Record<string, boolean>
 }
 
-export function restoreModelView(stored: Record<string, unknown>) {
+export type ModelView = ReturnType<typeof restoreModelView>
+
+export function restoreModelView(value: unknown) {
+  const stored = storedRecord(value)
   return {
+    texturePath: typeof stored.texturePath === 'string' ? stored.texturePath : null,
+    selectedAnimation:
+      typeof stored.selectedAnimation === 'string' ? stored.selectedAnimation : null,
+    animateTime: typeof stored.animateTime === 'number' ? stored.animateTime : 0,
+    timelineView: pick(['dope', 'graph'], stored.timelineView, 'dope'),
     sidePanel: pick(['none', 'texture', 'animate'], String(stored.sidePanel), 'none'),
     tool: pick(['select', 'move', 'rotate', 'scale', 'pivot'], String(stored.tool), 'select'),
     cameraView: pick(MODEL_CAMERA_VIEWS, String(stored.cameraView), 'perspective'),

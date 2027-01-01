@@ -1,11 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  getOwner,
-  onCleanup,
-  runWithOwner
-} from '@solidjs/signals'
+import { createEffect, createMemo, getOwner, onCleanup } from '@solidjs/signals'
+import { Cell } from '~/shared/cell'
 import {
   hideRegion,
   hideView,
@@ -60,41 +54,38 @@ export function useIdePanels(
   } catch {
     /* Invalid persisted layout uses first-project defaults. */
   }
-  const current = {
-    activePanel: 'library' as ContentPanelId,
-    layout: restoreShellLayout(savedLayout, defaultViews)
-  }
-  let layoutBeforeLibrary: typeof current.layout | null = null
-  const [read, publish] = createSignal({ ...current })
-  function commit() {
-    options.storage?.write(serializeShellLayout(current.layout))
-    runWithOwner(null, () => publish({ ...current }))
-  }
-  const layout = createMemo(() => read().layout)
-  const activePanel = createMemo(() => read().activePanel)
+  const panel = new Cell<ContentPanelId>('library')
+  const projectLayout = new Cell(restoreShellLayout(savedLayout, defaultViews))
+  projectLayout.onChange = next => options.storage?.write(serializeShellLayout(next))
+  const hiddenForLibrary = new Cell(false)
+  const hideBoth = (value: typeof projectLayout.now) =>
+    hideRegion(hideRegion(value, 'left'), 'right')
+  const layout = createMemo(() =>
+    hiddenForLibrary.value ? hideBoth(projectLayout.value) : projectLayout.value
+  )
   createEffect(primarySide, side => {
     if (side === previousSide) return
     previousSide = side
-    current.layout = { ...current.layout, left: current.layout.right, right: current.layout.left }
-    commit()
+    projectLayout.set({ left: projectLayout.now.right, right: projectLayout.now.left })
   })
   if (getOwner())
     onCleanup(
       onSidebarPanesChanged(() => {
         const retained = (['left', 'right'] as const).flatMap(region =>
-          current.layout[region].views.map(id => ({ id, defaultRegion: region }))
+          projectLayout.now[region].views.map(id => ({ id, defaultRegion: region }))
         )
         const known = new Set(retained.map(view => view.id))
         const added = IDE_SHELL_VIEWS.filter(view => !known.has(view.id)).map(defaultView)
-        let next = restoreShellLayout(serializeShellLayout(current.layout), [...retained, ...added])
+        let next = restoreShellLayout(serializeShellLayout(projectLayout.now), [
+          ...retained,
+          ...added
+        ])
         for (const region of ['left', 'right'] as const) {
           const active = next[region].active
           if (active && !isSidebarPaneId(active)) next = hideRegion(next, region)
         }
-        current.layout = next
-        if (current.activePanel.startsWith('extension.') && !isSidebarPaneId(current.activePanel))
-          current.activePanel = 'editor'
-        commit()
+        projectLayout.set(next)
+        if (panel.now.startsWith('extension.') && !isSidebarPaneId(panel.now)) panel.set('editor')
       })
     )
   const regionPanes = createMemo<Record<ShellRegionId, SidebarPaneId | null>>(() => ({
@@ -111,68 +102,56 @@ export function useIdePanels(
     }),
     { equals: (a, b) => samePanes(a.left, b.left) && samePanes(a.right, b.right) }
   )
-  function showPanel(id: ContentPanelId) {
-    current.activePanel = id
-    commit()
-  }
   function showSidebar(id: SidebarPaneId) {
     if (!isSidebarPaneId(id)) return
-    current.layout = showView(current.layout, id)
-    showPanel(id)
+    hiddenForLibrary.set(false)
+    projectLayout.set(showView(projectLayout.now, id))
+    panel.set(id)
   }
   function hideSidebar(id?: SidebarPaneId) {
-    const hidden = id
-      ? [id]
-      : [current.layout.left.active, current.layout.right.active].filter(pane => pane !== null)
-    current.layout = id
-      ? hideView(current.layout, id)
-      : hideRegion(hideRegion(current.layout, 'left'), 'right')
-    if (hidden.some(pane => pane === current.activePanel)) current.activePanel = 'editor'
-    commit()
+    if (
+      id
+        ? panel.now === id
+        : isSidebarPaneId(panel.now) && isViewVisible(projectLayout.now, panel.now)
+    )
+      panel.set('editor')
+    projectLayout.set(id ? hideView(projectLayout.now, id) : hideBoth(projectLayout.now))
   }
   function regionReopenPane(region: ShellRegionId): SidebarPaneId | null {
-    const state = current.layout[region]
+    const state = projectLayout.now[region]
     return state.last && state.views.includes(state.last) && isSidebarPaneId(state.last)
       ? state.last
       : (state.views.find(isSidebarPaneId) ?? null)
   }
   function movePane(id: SidebarPaneId, region: ShellRegionId, index?: number) {
-    current.layout = moveView(current.layout, id, region, index)
-    commit()
+    projectLayout.set(moveView(projectLayout.now, id, region, index))
   }
   function hideSidebarForLibrary() {
-    if (current.layout.left.active !== null || current.layout.right.active !== null)
-      layoutBeforeLibrary = current.layout
-    hideSidebar()
+    if (isSidebarPaneId(panel.now) && isViewVisible(projectLayout.now, panel.now))
+      panel.set('editor')
+    hiddenForLibrary.set(true)
   }
   function onProjectOpened() {
-    if (layoutBeforeLibrary) {
-      current.layout = layoutBeforeLibrary
-      layoutBeforeLibrary = null
-      commit()
-    } else if (!initialized) showSidebar('explorer')
+    hiddenForLibrary.set(false)
+    if (!initialized) showSidebar('explorer')
     initialized = true
-    showPanel('editor')
-  }
-  function onProjectClosed() {
-    showPanel('library')
+    panel.set('editor')
   }
   return {
     primarySide,
-    activePanel,
+    activePanel: () => panel.value,
     layout,
     regionPanes,
     regionViews,
-    snapshot: () => ({ ...current }),
     isPaneVisible: (id: SidebarPaneId) => isViewVisible(layout(), id),
-    paneRegion: (id: SidebarPaneId): ShellRegionId => regionOf(current.layout, id) ?? 'left',
+    paneRegion: (id: SidebarPaneId): ShellRegionId => regionOf(projectLayout.now, id) ?? 'left',
     regionReopenPane,
-    showPanel,
+    showPanel: (id: ContentPanelId) => panel.set(id),
     showSidebar,
     hideSidebar,
     hideSidebarForLibrary,
     movePane,
     onProjectOpened,
-    onProjectClosed
+    onProjectClosed: () => panel.set('library')
   }
 }

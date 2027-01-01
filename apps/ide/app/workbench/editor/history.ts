@@ -1,4 +1,4 @@
-import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
+import type { ResourceTransaction, TransactionResource } from '@salplabs/ide-core/workspace'
 import { HistoryEntries } from './historyEntries'
 
 export interface HistoryController {
@@ -60,7 +60,10 @@ export interface ReversibleHistory<T> {
   reset(): void
   markClean(): void
   startSave(): () => void
-  transactionEntries?(direction: 'undo' | 'redo'): ResourceTransaction[]
+  member?: TransactionResource
+  transactionEntries(direction: 'undo' | 'redo'): ResourceTransaction[]
+  separateTransaction(transaction: ResourceTransaction): void
+  dropTransaction(transaction: ResourceTransaction): void
 }
 
 /**

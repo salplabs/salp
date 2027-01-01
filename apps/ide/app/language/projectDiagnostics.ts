@@ -1,26 +1,27 @@
+import type { FileWorkspace } from '~/files/fileWorkspace'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { writeClipboardText } from '@salplabs/ui'
 import { createLocalCi } from '~/builds/localCi'
-import { createProjectLintPlanApplier } from '~/language/projectLintOperations'
-import { useProjectLint } from '~/language/useProjectLint'
-import { useContentLogDiagnostics } from '~/language/useContentLogDiagnostics'
-import { useProjectDiagnostics } from '~/language/useProjectDiagnostics'
-import { createProjectLanguageOperations } from '~/language/projectLanguageOperations'
+import { createProjectLintPlanApplier } from './projectLintOperations'
+import { useProjectLint } from './useProjectLint'
+import { useContentLogDiagnostics } from './useContentLogDiagnostics'
+import { useProjectDiagnostics } from './useProjectDiagnostics'
+import { createProjectLanguageOperations } from './projectLanguageOperations'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { createPanelLayout } from './layout'
-import type { Build } from './build'
-import type { useLanguageService } from '~/language/useLanguageService'
+import type { Layout } from '~/session/layout'
+import type { Build } from '~/builds/projectBuild'
+import type { useLanguageService } from './useLanguageService'
 import type { useIdePanelHost } from '~/workbench/output/panelHost'
 import type { useToast } from '~/shell/notifications/useToast'
 import { StaleProjectOperation } from '~/project/projectOperation'
-import type { ProjectServices } from './project'
-import type { createFileCommands } from './files'
+import type { ProjectServices } from '~/session/project'
+import type { createFileCommands } from '~/session/files'
 
 type Language = ReturnType<typeof useLanguageService>
 
 /** Lets the language server and the editor change project files and open them. */
 export function answerLanguageRequests(
-  { documents, lifetime }: ProjectServices,
+  { documents, lifetime }: Pick<ProjectServices, 'documents' | 'lifetime'>,
   languageService: Language,
   {
     openFileLocation,
@@ -52,8 +53,8 @@ export function startupGate(diagnosticsSettled: () => boolean) {
   return createMemo(() => diagnosticsSettled() || waited())
 }
 
-export function createLint(options: {
-  project: ProjectServices
+function createLint(options: {
+  project: Pick<ProjectServices, 'documents' | 'lifetime'>
   dirtyCount(): number
   create(path: string): Promise<void>
   toast: ReturnType<typeof useToast>
@@ -186,7 +187,7 @@ export function createLint(options: {
   }
 }
 
-export function reportLanguage(
+function reportLanguage(
   languageService: Language,
   toast: ReturnType<typeof useToast>,
   showLanguageServerLog: () => void
@@ -235,32 +236,39 @@ export function reportLanguage(
   return { restartLanguageServer: languageService.restart, copyLanguageServerReport }
 }
 
-export function createContentLog(
-  workspace: ProjectServices['workspace'],
-  bottomPanel: ReturnType<typeof createPanelLayout>['bottomPanel'],
-  startupSettled: () => boolean,
-  projectFileList: () => Promise<string[]> | string[]
+export type Diagnostics = ReturnType<typeof createDiagnostics>
+
+export function createDiagnostics(
+  project: Pick<ProjectServices, 'workspace' | 'native' | 'documents' | 'lifetime'>,
+  { files, projectFiles, mutations }: Pick<FileWorkspace, 'files' | 'projectFiles' | 'mutations'>,
+  { bottomPanel, showProblems, showLanguageServerLog }: Layout['panelLayout'],
+  options: {
+    languageService: Language
+    build: Pick<Build['build'], 'state'>
+    startupSettled(): boolean
+    toast: ReturnType<typeof useToast>
+  }
 ) {
-  return useContentLogDiagnostics({
+  const { languageService, build, startupSettled, toast } = options
+  const { workspace, native, documents } = project
+  const lint = createLint({
+    project,
+    dirtyCount: documents.dirtyCount,
+    toast,
+    files,
+    showProblems,
+    create: path =>
+      mutations.applyExplorerMutation({ kind: 'create', path, content: '', mode: 'ensure' })
+  })
+  const contentLog = useContentLogDiagnostics({
     project: workspace.project,
-    native: createMemo(
-      () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
-    ),
-    files: projectFileList,
+    native,
+    files: projectFiles.listShown,
     enabled: createMemo(
       () => startupSettled() || (bottomPanel.open() && bottomPanel.activeTab() === 'problems')
     )
   })
-}
-
-export function createDiagnostics(
-  workspace: ProjectServices['workspace'],
-  languageService: Language,
-  build: Build['build'],
-  contentLog: ReturnType<typeof createContentLog>,
-  lint: ReturnType<typeof createLint>
-) {
-  return useProjectDiagnostics({
+  const projectDiagnostics = useProjectDiagnostics({
     table: languageService.problemTable,
     language: languageService.problemRevision,
     build: build.state,
@@ -268,4 +276,10 @@ export function createDiagnostics(
     lint: lint.problems,
     projectRoot: createMemo(() => workspace.project()?.locationKey ?? '')
   })
+  return {
+    projectDiagnostics,
+    contentLog,
+    lint,
+    ...reportLanguage(languageService, toast, showLanguageServerLog)
+  }
 }

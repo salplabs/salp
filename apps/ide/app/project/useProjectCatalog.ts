@@ -1,3 +1,4 @@
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createMemo, onCleanup, onSettled, untrack } from '@solidjs/signals'
 import {
   catalogProjectFileSystem as webCatalogProjectFileSystem,
@@ -63,6 +64,7 @@ function whenIdle(signal: AbortSignal): Promise<void> {
  */
 export function useProjectCatalog({
   openProject,
+  reopen,
   isNative,
   initialProjectId
 }: {
@@ -70,6 +72,7 @@ export function useProjectCatalog({
     ActiveProject,
     'projectNow' | 'subscribeProjectChange' | 'change' | 'rename' | 'remove'
   >
+  reopen: (previous: OpenedProject) => Promise<OpenedProject>
   isNative: boolean
   initialProjectId?: string | null
 }) {
@@ -408,18 +411,19 @@ export function useProjectCatalog({
   async function removeFromCatalog(id: string, deleteFiles = false) {
     const entry = findProject(id)
     if (entry?.origin === 'fsa-library' || entry?.libraryId) return
-    await openProject.remove(id, async () => {
-      if (isNative) {
-        await (await loadDesktopRuntime()).removeNativeRecentProject(id)
-        return
-      }
-      setError(null)
-      try {
-        await removeCatalogProject(id, deleteFiles)
-      } catch (cause) {
-        setError(messageOf(cause))
-      }
-    })
+    setError(null)
+    try {
+      await openProject.remove(
+        id,
+        async () => {
+          if (isNative) await (await loadDesktopRuntime()).removeNativeRecentProject(id)
+          else await removeCatalogProject(id, deleteFiles)
+        },
+        reopen
+      )
+    } catch (cause) {
+      setError(messageOf(cause))
+    }
   }
 
   async function renameInCatalog(id: string, name: string) {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import type { ExplorerHost } from './explorerHost'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { whenSettled } from '~/shared/settled'
@@ -262,11 +263,18 @@ function fixture() {
   } as unknown as ExplorerHost
   const scope = createLifetime()
   scopes.push(scope)
+  let moved: (move: WorkspaceMove) => void = () => {}
   const explorer = scope.run(() =>
     createExplorer({
       host,
       toast,
       savedGroups: saved,
+      subscribeMoves(listener) {
+        moved = listener
+        return () => {
+          moved = () => {}
+        }
+      },
       clipboardStore: createExplorerClipboardStore(),
       touchedPaths: () => touched(),
       shown,
@@ -280,6 +288,7 @@ function fixture() {
   }
   return {
     explorer,
+    moved,
     row,
     scope,
     host,
@@ -888,4 +897,16 @@ it('names the packs by their root folders, whatever the filter shows', async () 
   test.explorer.filter.setQuery('loose')
   await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
   expect(test.explorer.packs()).toBe(packs)
+})
+
+it('follows a folder moved outside the Explorer', async () => {
+  const test = fixture()
+  await loaded(test)
+  test.explorer.setFocused('BP/one.json')
+  test.explorer.setSelection(['BP/one.json', 'loose.json'])
+  await whenSettled()
+  test.moved(new WorkspaceMove('BP', 'Pack'))
+  await whenSettled()
+  expect(test.explorer.focused()).toBe('Pack/one.json')
+  expect(test.explorer.selection()).toEqual(['Pack/one.json', 'loose.json'])
 })

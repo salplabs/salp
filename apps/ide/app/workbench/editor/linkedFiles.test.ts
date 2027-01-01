@@ -1,3 +1,4 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { describe, expect, it, vi } from 'vitest'
 import { whenSettled } from '~/shared/settled'
 import { linkedFilesFixture } from './linkedFilesTestFixtures'
@@ -244,7 +245,7 @@ describe('linked files', () => {
     await files.create(A, '{"value":1}')
     disk.set(B, '{"value":1}')
     disk.delete(A)
-    resources.moveFiles(A, B)
+    resources.moveFiles(new WorkspaceMove(A, B))
     await files.undo()
     expect(disk.size).toBe(0)
   })

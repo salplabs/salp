@@ -191,9 +191,3 @@ export function createWorkspaceRecoveryStore(
     }
   }
 }
-
-export function sameRecoveryBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
-  if (left === null || right === null || left.length !== right.length) return false
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
-  return true
-}

@@ -13,7 +13,7 @@ Limits are never raised. [Backend performance](../../../docs/backend-performance
 | --- | --- |
 | CLI, total and per crate | `node .github/scripts/cli-size.mjs` on a Mac with Apple Silicon. Other systems only build |
 | Workspace and world WASM | `pnpm build:wasm --release` prints raw and compressed sizes |
-| Startup download | `pnpm -C apps/ide bench:ui` (`download`). Needs the release WASM. `--quick` skips it |
+| Startup download | `pnpm -C apps/ide bench:ui` (`download`). Needs the release WASM. `--quick` reports the size without checking the limit |
 | Editor packages | `pnpm -C <package-dir> test <*budget.test.ts>` |
 | Renderer | `pnpm -C packages/pyrosome size` |
 

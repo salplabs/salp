@@ -23,7 +23,7 @@ export function ParticleStart() {
   const busy = () => context.readOnly() || studio.assets.applying()
   const started = (applied: boolean) => applied && studio.show('recipe')
   return (
-    <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+    <div class="space-y-3 p-3">
       <p class="text-2xs leading-relaxed text-[var(--salp-text-muted)]">
         Pick an effect, then change it in the Recipe. One undo brings back what this file had.
       </p>

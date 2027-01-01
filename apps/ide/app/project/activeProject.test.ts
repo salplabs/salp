@@ -36,13 +36,13 @@ function askBeforeOpening(
   selection: Selection,
   confirm: (next: OpenedProject) => Promise<boolean>
 ) {
-  selection.setClosing(() => ({
-    before: () => true,
-    confirm: async (next, commit) =>
-      (typeof next === 'string' || (await confirm(next))) && commit(),
-    reportCleanup: vi.fn(),
-    release: async () => {}
-  }))
+  selection.setClosing({
+    guard: (_, __, select) =>
+      select(
+        async (next, commit) => (typeof next === 'string' || (await confirm(next))) && commit()
+      ),
+    reportCleanup: vi.fn()
+  })
 }
 
 it('classifies a shared path from the new project after switching', async () => {
@@ -183,6 +183,8 @@ it('reports the end of a project before anything of it closes, and then the next
   const next = project('next')
   const changes: string[] = []
   selection.subscribeProjectChange((previous, current) => {
+    expect(selection.project()).toBe(current)
+    expect(selection.projectNow()).toBe(current)
     const isOpen = documents.controller.sources.active
     changes.push(`${previous?.id ?? '-'} to ${current?.id ?? '-'}, open: ${isOpen}`)
   })
@@ -400,4 +402,23 @@ it('does not open a folder picked after the window closed', async () => {
   expect(await opening).toBe(false)
   expect(prepare).not.toHaveBeenCalled()
   expect(current()).toBeNull()
+})
+
+it('keeps ordinary operations retired while the old session closes', async () => {
+  const { documents, selection } = setup()
+  const gate = Promise.withResolvers<void>()
+  const old = project('old', () => gate.promise)
+  await open(selection, old)
+  const next = project('next')
+  const opening = open(selection, next)
+  await vi.waitFor(() => expect(old.session.dispose).toHaveBeenCalledOnce())
+  const operation = documents.controller.captureOperation()
+  const admitted = operation.isCurrent()
+  gate.resolve()
+  expect(await opening).toBe(true)
+  expect(admitted).toBe(false)
+  expect(operation.signal.aborted).toBe(true)
+  expect(operation.isCurrent()).toBe(false)
+  expect(documents.controller.project).toBe(next)
+  await selection.close()
 })

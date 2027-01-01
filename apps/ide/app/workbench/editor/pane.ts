@@ -9,7 +9,6 @@ import {
 } from '@solidjs/signals'
 import { createLifetime } from '~/shared/owner'
 import { shallowEqual } from '~/shared/shallowEqual'
-import { shownComponent } from './defineEditor'
 import type { EditorCatalog } from './editorCatalog'
 import type { EditorSession } from './editorDefinitions'
 import type { EditorPane, FeaturePane, PaneStatus } from './editorPane'
@@ -130,7 +129,7 @@ function openSession(
     }
     if (parts.createText) return { content: parts.createText(pane) }
     const { isReady = () => true, open } = parts.createPane(pane)
-    const component = shownComponent(parts.component)
+    const { component } = parts
     const ready = createMemo<boolean | PaneStatus>(isReady)
     const [feature, show] = createSignal<FeaturePane | null>(null, { ownedWrite: true })
     return {

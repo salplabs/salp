@@ -47,20 +47,17 @@ describe('layered preview reads', () => {
     expect(using(/\blayeredFiles\(/)).toEqual(
       expect.arrayContaining(['app/files/projectFileServices.ts'])
     )
-    const services = files.find(file => file.path === 'app/files/useIdePreviewServices.ts')!
-    expect(services.text).toContain(
-      'queries.layered(controller, connection => request(connection ?? vanillaQueries))'
-    )
-    expect(files.find(file => file.path === 'app/features/model/modelContext.ts')!.text).toMatch(
-      /requestFeatureVisual\(\s*connection,\s*path,\s*await releaseFor\(path\)\s*\)/
-    )
+    expect(
+      using(
+        /import\s*\{[^}]*\brequestFeatureVisual\b[^}]*\} from '@salplabs\/ide-runtime\/browser'/
+      )
+    ).toEqual(['app/files/projectQueries.ts'])
   })
 
   it('reads every studio file through the shared layered reader', () => {
     for (const path of [
       'app/files/projectFileServices.ts',
-      'app/files/useIdePreviewServices.ts',
-      'app/features/model/modelContext.ts',
+      'app/files/projectQueries.ts',
       'app/features/particle/particleContext.ts',
       'app/features/voxel-studio/engine/blockTextures.ts',
       'app/features/shared/worldBlocks.ts',

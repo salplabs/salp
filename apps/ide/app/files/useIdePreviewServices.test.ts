@@ -321,8 +321,9 @@ it.each([false, true])(
 
 it('asks the release about a vanilla file, but nobody about a file that was opened by itself', async () => {
   const openedFiles = createOpenedFileStore(editorCatalog().tabs)
+  const version = { edition: 'stable', version: '1.21.0', revision: 'a'.repeat(40) }
   openedFiles.registerVanillaCatalog({
-    version: { edition: 'stable', version: '1.21.0', revision: 'a'.repeat(40) },
+    version,
     files: [{ path: 'resource_pack/models/entity/cow.geo.json' }]
   } as never)
   const loose = openedFiles.add({
@@ -349,7 +350,8 @@ it('asks the release about a vanilla file, but nobody about a file that was open
   })
   expect(await model.requestModelAssets(vanilla)).toMatchObject({ seedIdentifiers: ['demo:seed'] })
   await model.requestFeatureVisual!(vanilla)
-  expect(requests.visual).toHaveBeenCalledOnce()
+  const { vanillaQueries } = await import('@salplabs/ide-runtime/browser')
+  expect(requests.visual).toHaveBeenCalledExactlyOnceWith(vanillaQueries, vanilla, version)
   expect(await model.requestFeatureGroup!(vanilla)).toMatchObject({ seedIdentifier: 'demo:seed' })
 })
 
@@ -1106,10 +1108,25 @@ it('publishes background drafts to model and particle views before indexing', as
   }
 })
 
-it('rejects a layered answer from a replaced connection in the same project', async () => {
+it('does not send a preview to a retired server after resolving the release', async () => {
   const { services, languageService, documents } = indexedPreview(project('reconnect'))
+  requests.assets.mockClear()
   const pending = services.contexts().model.requestModelAssets('RP/models/test.geo.json')
   languageService.setConnection(() => ({}))
+  await expect(pending).rejects.toThrow('stale')
+  expect(requests.assets).not.toHaveBeenCalled()
+  await documents.dispose()
+})
+
+it('rejects a layered answer from a replaced connection in the same project', async () => {
+  const { services, languageService, documents } = indexedPreview(project('reconnect'))
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof requests.assets>>>()
+  requests.assets.mockClear().mockReturnValueOnce(reply.promise)
+  const pending = services.contexts().model.requestModelAssets('RP/models/test.geo.json')
+  await vi.waitFor(() => expect(requests.assets).toHaveBeenCalledOnce())
+  languageService.setConnection(() => ({}))
+  flush()
+  reply.resolve({ seedIdentifiers: [], owners: [] })
   await expect(pending).rejects.toThrow('stale')
   await documents.dispose()
 })

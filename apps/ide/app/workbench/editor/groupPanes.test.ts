@@ -33,7 +33,7 @@ vi.mock('./pane', () => ({
       persistTransientState: () => void pane.saved++,
       hasPendingEdits: () => pane.isPending,
       flush: async () => pane.flush?.(),
-      get heldBytes() {
+      get park() {
         const bytes = BYTES[input.tab?.kind ?? '']
         return bytes === undefined ? undefined : () => bytes
       }
@@ -300,4 +300,42 @@ it('keeps a closing pane while a draft still has no document after flushing', as
   expect(pane.flush).toHaveBeenCalledOnce()
   expect(pane.disposed).toBe(false)
   expect(group.hidden()).toEqual([FLOW.id])
+})
+
+it('retries a failed handoff while the studio stays hidden', async () => {
+  const group = openGroup(TEXTURE)
+  const pane = group.paneOf(TEXTURE)
+  pane.isPending = true
+  pane.flush = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('busy'))
+    .mockImplementation(() => {
+      pane.isPending = false
+    })
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    group.show(FILE)
+    await vi.waitFor(() => expect(pane.isPending).toBe(false))
+    expect(pane.flush).toHaveBeenCalledTimes(2)
+    expect(group.hidden()).toEqual([TEXTURE.id])
+  } finally {
+    report.mockRestore()
+  }
+})
+
+it('shares an unfinished handoff with eviction', async () => {
+  const group = openGroup(WORLD)
+  const pane = group.paneOf(WORLD)
+  pane.isPending = true
+  let finish = () => {}
+  pane.flush = vi.fn(() => new Promise<void>(resolve => (finish = resolve)))
+  group.show(TEXTURE)
+  group.show(FILE)
+  pane.isPending = false
+  finish()
+  await vi.waitFor(() => {
+    flush()
+    expect(pane.disposed).toBe(true)
+  })
+  expect(pane.flush).toHaveBeenCalledOnce()
 })

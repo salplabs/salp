@@ -7,7 +7,6 @@ import { assertPhase } from '@salplabs/task-queue'
 import { Cell } from '~/shared/cell'
 import type { ProjectSelection } from '~/project/projectOperation'
 
-type TerminalSessionState = 'starting' | 'running' | 'exited' | 'error'
 export type TerminalSessionTab = {
   id: string
   label: string
@@ -15,52 +14,27 @@ export type TerminalSessionTab = {
   cwd: string
   output: string
   /** Characters dropped before `output`; `outputStart + output.length` only grows. */ outputStart: number
-  state: TerminalSessionState
-  error: string | null
-}
+} & (
+  | { state: 'running'; error: null }
+  | { state: 'error'; error: string }
+  | { state: 'exited'; error: string | null }
+)
 const MAX_OUTPUT_LENGTH = 1024 * 1024
-
-function transitionSessionState(
-  current: TerminalSessionState,
-  next: TerminalSessionState,
-  event: string
-): TerminalSessionState {
-  switch (next) {
-    case 'starting':
-      assertPhase(current, ['starting'] as const, event)
-      break
-    case 'running':
-      assertPhase(current, ['starting', 'running'] as const, event)
-      break
-    case 'exited':
-      assertPhase(current, ['starting', 'running', 'error'] as const, event)
-      break
-    case 'error':
-      assertPhase(current, ['starting', 'running', 'error'] as const, event)
-      break
-  }
-  return next
-}
 
 /** Terminal commands own immediate session membership; Solid publishes immutable rows. */
 export function useTerminalSessions({ projectNow, subscribeProjectChange }: ProjectSelection) {
   const [sessions, setSessions] = createSignal<TerminalSessionTab[]>([])
-  const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null)
+  const selected = new Cell<string | null>(null)
   const creating = new Cell(false)
   let lifetime: object | null = {}
   const [error, setError] = createSignal<string | null>(null)
-  const nativeSessions = new Map<string, NativeTerminalSession>()
-  let currentSessions: TerminalSessionTab[] = [],
-    selected: string | null = null
+  const nativeSessions = new Map<string, { native: NativeTerminalSession; tail: string }>()
+  let currentSessions: TerminalSessionTab[] = []
   const publishSessions = (next: TerminalSessionTab[]) => {
     currentSessions = next
     setSessions(next)
   }
-  const select = (id: string | null) => {
-    selected = id
-    setActiveSessionId(id)
-  }
-  const sessionNow = () => currentSessions.find(session => session.id === selected) ?? null
+  const sessionNow = () => currentSessions.find(session => session.id === selected.now) ?? null
   const updateSession = (
     id: string,
     update: (session: TerminalSessionTab) => TerminalSessionTab
@@ -71,7 +45,6 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
    * The cwd probe marker can be split across stdout chunks. Showing half of it and then stripping it
    * later would shift the output offsets xterm has already consumed, so the tail is held back instead.
    */
-  const pendingTails = new Map<string, string>()
   const MARKER_START = '__SALP_CWD__'
   function holdBackTail(text: string): number {
     const open = text.lastIndexOf(MARKER_START)
@@ -81,15 +54,16 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
     return text.length
   }
   function appendOutput(id: string, data: string, flush = false) {
-    if (!nativeSessions.has(id)) return
+    const channel = nativeSessions.get(id)
+    if (!channel) return
     const marker = /__SALP_CWD__([\s\S]*?)__SALP_CWD_END__\r?\n?/g
-    let text = (pendingTails.get(id) ?? '') + data,
+    let text = channel.tail + data,
       cwd: string | null = null,
       match: RegExpExecArray | null
     while ((match = marker.exec(text))) if (match[1]) cwd = match[1].trim()
     text = text.replace(marker, '')
     const keep = flush ? text.length : holdBackTail(text)
-    pendingTails.set(id, text.slice(keep))
+    channel.tail = text.slice(keep)
     text = text.slice(0, keep)
     if (!text && cwd === null) return
     updateSession(id, session => {
@@ -106,10 +80,10 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
   function onEvent(event: NativeTerminalEvent) {
     if (event.kind === 'output') appendOutput(event.sessionId, event.data ?? '')
     else {
-      updateSession(event.sessionId, session => ({
-        ...session,
-        state: transitionSessionState(session.state, 'exited', 'process-exit')
-      }))
+      updateSession(event.sessionId, session => {
+        assertPhase(session.state, ['running', 'error'], 'process-exit')
+        return { ...session, state: 'exited' }
+      })
       appendOutput(
         event.sessionId,
         `\n[process exited${event.exitCode == null ? '' : ` with code ${event.exitCode}`}]\n`,
@@ -133,7 +107,7 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
       const native = await openNativeTerminalSession(project.locationKey, event => {
         if (!isCurrent()) return
         if (!registered) early.push(event)
-        else if (nativeSessions.get(event.sessionId) === registered) onEvent(event)
+        else if (nativeSessions.get(event.sessionId)?.native === registered) onEvent(event)
       })
       if (!isCurrent()) {
         await native.close()
@@ -146,12 +120,12 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
         cwd: native.cwd,
         output: '',
         outputStart: 0,
-        state: transitionSessionState('starting', 'running', 'session-open'),
+        state: 'running',
         error: null
       }
-      nativeSessions.set(session.id, native)
+      nativeSessions.set(session.id, { native, tail: '' })
       publishSessions([...currentSessions, session])
-      select(session.id)
+      selected.set(session.id)
       registered = native
       for (const event of early) if (event.sessionId === session.id) onEvent(event)
       early.length = 0
@@ -165,7 +139,7 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
   }
   const ensureSession = async () => sessionNow() ?? (await createSession())
   const selectSession = (id: string) => {
-    if (currentSessions.some(session => session.id === id)) select(id)
+    if (currentSessions.some(session => session.id === id)) selected.set(id)
   }
   function renameSession(id: string, label: string) {
     const next = label.trim()
@@ -178,38 +152,41 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
       outputStart: session.outputStart + session.output.length
     }))
   async function closeSession(id: string) {
-    const native = nativeSessions.get(id)
+    const native = nativeSessions.get(id)?.native
     nativeSessions.delete(id)
-    pendingTails.delete(id)
     if (native) {
       const owner = lifetime
-      await native.close()
+      try {
+        await native.close()
+      } catch (cause) {
+        if (owner !== lifetime || nativeSessions.has(id)) return
+        // The native channel closes even on failure. Keep the output until the tab is dismissed.
+        const message = cause instanceof Error ? cause.message : String(cause)
+        updateSession(id, session => ({ ...session, state: 'error', error: message }))
+        return
+      }
       if (owner !== lifetime || nativeSessions.has(id)) return
     }
     const index = currentSessions.findIndex(session => session.id === id)
     if (index < 0) return
     const next = currentSessions.filter(session => session.id !== id)
     publishSessions(next)
-    if (selected === id) select(next[Math.min(index, next.length - 1)]?.id ?? null)
+    if (selected.now === id) selected.set(next[Math.min(index, next.length - 1)]?.id ?? null)
   }
   async function write(input: string, command: boolean) {
     const session = sessionNow()
-    const native = session ? nativeSessions.get(session.id) : null
+    const native = session ? nativeSessions.get(session.id)?.native : null
     if (!session || !native || session.state !== 'running' || !input) return
     if (command) appendOutput(session.id, `$ ${input}\n`)
     try {
       await native.write(command ? `${input}\n${native.cwdProbe}\n` : input)
     } catch (cause) {
-      if (nativeSessions.get(session.id) !== native) return
+      if (nativeSessions.get(session.id)?.native !== native) return
       if (currentSessions.find(row => row.id === session.id)?.state === 'exited') return
       const message = cause instanceof Error ? cause.message : String(cause)
       updateSession(session.id, current => ({
         ...current,
-        state: transitionSessionState(
-          current.state,
-          'error',
-          command ? 'command-error' : 'write-error'
-        ),
+        state: 'error',
         error: message
       }))
       appendOutput(session.id, `[terminal error] ${message}\n`)
@@ -218,12 +195,12 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
   /** Ctrl+C: the host signals what the shell is running; a pipe-backed shell has no PTY to do it. */
   async function interruptSession() {
     const session = sessionNow()
-    const native = session ? nativeSessions.get(session.id) : null
+    const native = session ? nativeSessions.get(session.id)?.native : null
     if (!session || !native || session.state !== 'running') return
     try {
       await native.interrupt()
     } catch (cause) {
-      if (nativeSessions.get(session.id) !== native) return
+      if (nativeSessions.get(session.id)?.native !== native) return
       appendOutput(
         session.id,
         `[terminal error] ${cause instanceof Error ? cause.message : String(cause)}\n`
@@ -234,17 +211,17 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
     lifetime = markDisposed || !lifetime ? null : {}
     const open = [...nativeSessions.values()]
     nativeSessions.clear()
-    pendingTails.clear()
     publishSessions([])
-    select(null)
+    selected.set(null)
     creating.set(false)
-    await Promise.all(open.map(session => session.close().catch(() => undefined)))
+    setError(null)
+    await Promise.all(open.map(({ native }) => native.close().catch(() => undefined)))
   }
   onCleanup(subscribeProjectChange(() => void disposeSessions()))
   onCleanup(() => void disposeSessions(true))
   return {
     sessions,
-    activeSessionId,
+    activeSessionId: () => selected.value,
     creating: () => creating.value,
     error,
     createSession,

@@ -1,5 +1,5 @@
 /** Desktop-only page; the browser IDE always serves its current build. */
-export const UPDATES_SETTINGS_SECTION: SettingsSectionDefinition = {
+export const UPDATES_SETTINGS_SECTION = {
   id: 'updates',
   label: 'Updates',
   icon: 'i-lucide-refresh-cw',
@@ -14,14 +14,13 @@ export const UPDATES_SETTINGS_SECTION: SettingsSectionDefinition = {
       description: 'Recovery options for a release with a serious bug.'
     }
   ]
-}
+} as const satisfies SettingsSectionDefinition
 
-type SettingsSectionDefinition = {
+export type SettingsSectionDefinition = {
   id: string
   label: string
   icon: string
-  /** Navigation category: workbench, project or integrations. */
-  category: string
+  category: (typeof IDE_SETTINGS_CATEGORIES)[number]['id']
   description?: string
   groups: readonly { id: string; label: string; description?: string }[]
 }
@@ -32,7 +31,7 @@ export const IDE_SETTINGS_CATEGORIES = [
   { id: 'integrations', label: 'Integrations' }
 ] as const
 
-export const IDE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
+export const IDE_SETTINGS_SECTIONS = [
   {
     id: 'appearance',
     label: 'Appearance',
@@ -159,4 +158,11 @@ export const IDE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
       { id: 'conversation', label: 'Conversation' }
     ]
   }
-]
+] as const satisfies readonly SettingsSectionDefinition[]
+
+type Section = (typeof IDE_SETTINGS_SECTIONS)[number] | typeof UPDATES_SETTINGS_SECTION
+
+/** A preference can only appear in a group on its own page. */
+export type PreferenceLocation = {
+  [Page in Section as Page['id']]: { section: Page['id']; group: Page['groups'][number]['id'] }
+}[Section['id']]

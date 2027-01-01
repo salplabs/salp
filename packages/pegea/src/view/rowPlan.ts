@@ -25,33 +25,12 @@ export class RowPlan {
   firstColumn = 0
   lastColumn = 0
 
-  clear(): void {
-    this.length = 0
-  }
-
-  add(
-    line: number,
-    segment: number,
-    start: number,
-    end: number,
-    breaks: Breaks | null,
-    top: number
-  ): void {
-    const at = this.length++
-    this.breaks[at] = breaks
-    this.lines[at] = line
-    this.segments[at] = segment
-    this.starts[at] = start
-    this.ends[at] = end
-    this.tops[at] = top
-  }
-
   direction: -1 | 1 = 1
   shownOffset = NaN
   isFar = false
 
   open(): void {
-    this.clear()
+    this.length = 0
     this.firstVisible = 0
     this.lastVisible = -1
     this.shownOffset = NaN
@@ -92,7 +71,7 @@ export class RowPlan {
     this.preparedFrom = from
     this.preparedTo = to
     this.#preparedBase = view.vertical.base
-    this.clear()
+    this.length = 0
     this.firstColumn = Math.max(0, view.horizontal.offset / view.charWidth)
     this.lastColumn = (view.horizontal.offset + view.width) / view.charWidth
 
@@ -159,16 +138,14 @@ export class RowPlan {
     lineTop = view.layout.topOf(line),
     rows = view.layout.rowsOf(line)
   ): void {
-    if (rows === 1 && !segment) this.add(line, 0, 0, -1, null, lineTop)
-    else
-      this.add(
-        line,
-        segment,
-        view.segmentStart(line, segment),
-        view.segmentStart(line, segment + 1),
-        view.breaksOf(line),
-        lineTop + segment * view.lineHeight
-      )
+    const at = this.length++
+    const wrapped = rows !== 1 || segment
+    this.lines[at] = line
+    this.segments[at] = segment
+    this.starts[at] = wrapped ? view.segmentStart(line, segment) : 0
+    this.ends[at] = wrapped ? view.segmentStart(line, segment + 1) : -1
+    this.breaks[at] = wrapped ? view.breaksOf(line) : null
+    this.tops[at] = wrapped ? lineTop + segment * view.lineHeight : lineTop
   }
 }
 

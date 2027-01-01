@@ -1,4 +1,4 @@
-import type { PathMove } from '~/workbench/editor/studioFiles'
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import {
   createTabId,
   type IdeFileTab,
@@ -460,23 +460,13 @@ export class EditorGroupStore {
   }
 
   /** Remap tab paths after a file/folder rename (exact match or under `from/`). */
-  remapPath(
-    from: string,
-    to: string,
-    adoptReadonly = false,
-    companions: readonly PathMove[] = []
-  ): void {
+  remapPath(move: WorkspaceMove): void {
     try {
       const tabs = this.listTabs()
-      if (adoptReadonly)
-        for (const tab of tabs) if (sameDocumentPath(tab.path, from)) tab.readonly = false
+      if (move.adoptReadonly)
+        for (const tab of tabs) if (sameDocumentPath(tab.path, move.from)) tab.readonly = false
       const changed = tabs
-        .filter(tab => {
-          let moved = this.descriptions.moveTabPaths(tab, from, to)
-          for (const [source, target] of companions)
-            if (this.descriptions.moveTabPaths(tab, source, target)) moved = true
-          return moved
-        })
+        .filter(tab => this.descriptions.moveTabPaths(tab, move))
         .map(tab => tab.id)
       this.tabGroups.didRemapPaths(changed)
     } finally {

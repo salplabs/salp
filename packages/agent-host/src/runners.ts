@@ -1,4 +1,4 @@
-import { errorMessage, type AgentEvent, type AgentTurnRequest } from './protocol'
+import { PROVIDER_LABELS, errorMessage, type AgentEvent, type AgentTurnRequest } from './protocol'
 import { UsageLimitError } from './limits'
 import { createAppServerRunner, codexStatus, codexLimits, type CodexRuntime } from './codex'
 import {
@@ -16,8 +16,8 @@ type RunnerOptions = ClaudeRuntime &
   }
 
 export const providers = {
-  claude: { label: 'Claude Code', status: claudeStatus, limits: claudeUsageLimits },
-  codex: { label: 'Codex', status: codexStatus, limits: codexLimits }
+  claude: { status: claudeStatus, limits: claudeUsageLimits },
+  codex: { status: codexStatus, limits: codexLimits }
 }
 
 export function createAgentRunner(options: RunnerOptions) {
@@ -44,7 +44,7 @@ export function createAgentRunner(options: RunnerOptions) {
     try {
       const runner = runners[request.provider]
       if (!runner) {
-        const { label } = providers[request.provider]
+        const label = PROVIDER_LABELS[request.provider]
         throw new Error(`${label} is not installed. Install ${label}, then try again.`)
       }
       const suggestion = await runner(request, send, signal)

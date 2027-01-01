@@ -32,14 +32,18 @@ type ProjectAssetWriterOptions = {
 /** Create every missing parent directory before writing a project asset. */
 export async function ensureProjectParentDirectories(
   fs: ProjectFileSystem,
-  path: string
+  path: string,
+  created?: (folder: string) => void
 ): Promise<void> {
   const parts = path.split('/').filter(Boolean)
   parts.pop()
   let current = ''
   for (const part of parts) {
     current = current ? `${current}/${part}` : part
-    if (!(await fs.exists(current))) await fs.createDirectory(current)
+    if (!(await fs.exists(current))) {
+      await fs.createDirectory(current)
+      created?.(current)
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import { Alert, Button, EditorPanelHost, LoadingState, ViewShown } from '@salpla
 import { viewAssetListener } from '~/workbench/preview/assetListener'
 import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
 import { isOpenedFilePath } from '~/files/openedFiles'
+import { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
 import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import { studioPanelDescriptors } from '../../studio/studioPanels'
 import type { TextureAdjustmentKind } from '@salplabs/editor-texture'
@@ -117,10 +118,12 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
         before.hasBiomeTint === next.hasBiomeTint
     }
   )
-  const layout = createEditorPanelLayout(() => studioPanelDescriptors(panelOptions()), {
-    memory: model.commands.panelMemory
-  })
-  createEffect(panelOptions, () => layout.refreshDescriptors(), { defer: true })
+  const layout = createEditorPanelLayout(
+    createMemo(() => studioPanelDescriptors(panelOptions())),
+    {
+      memory: model.commands.panelMemory
+    }
+  )
   const [isTintKnown, setTintKnown] = createSignal(false)
   const [areModelsKnown, setModelsKnown] = createSignal(false)
   /** The panels show once they know what they list. */
@@ -189,23 +192,18 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       })
   )
 
-  // Status bar hints follow the active tool; the provider reads the latest state when asked.
-  createEffect(
+  const hints = useFooterHintBinding(
     () => paneProps().footerHints,
-    hints =>
-      hints?.register(() =>
-        studioFooterHints({
-          tool: untrack(studio.tool),
-          hasSelection: !!untrack(studio.selection),
-          canAnimate: untrack(studio.canAnimate)
-        })
-      )
+    () =>
+      studioFooterHints({
+        tool: untrack(studio.tool),
+        hasSelection: !!untrack(studio.selection),
+        canAnimate: untrack(studio.canAnimate)
+      })
   )
-  createEffect(
-    () => [studio.tool(), !!studio.selection(), studio.canAnimate()],
-    () => untrack(paneProps).footerHints?.invalidate(),
-    { defer: true }
-  )
+  createEffect(() => [studio.tool(), !!studio.selection(), studio.canAnimate()], hints.invalidate, {
+    defer: true
+  })
 
   onSettled(() => {
     const handle: EditorPaneHandle = {
@@ -225,7 +223,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       canCutSelection: () => !!untrack(studio.selection),
       canPasteClipboard: studio.commands.canPaste,
       panels: layout,
-      heldBytes: () => 0,
+      park: () => controls?.heldBytes() ?? 0,
       capabilities: {
         texture: {
           setTool: studio.commands.setTool,
@@ -353,11 +351,11 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
           renderPanel={panel => {
             if (panel.id === 'colors')
               return (
-                <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                <>
                   <StudioChannels studio={studio} map={mapName()} />
                   <ColorPanel studio={studio} />
                   <LayersPanel studio={studio} />
-                </div>
+                </>
               )
             if (panel.id === 'frames') return <FrameTimeline studio={studio} />
             if (panel.id === 'material')

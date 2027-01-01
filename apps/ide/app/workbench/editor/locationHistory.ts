@@ -1,5 +1,6 @@
+import type { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { createSignal, runWithOwner } from '@solidjs/signals'
-import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
+import { normalizeDocumentPath } from './documentIdentity'
 
 export type DocumentLocation = { path: string; line: number; column: number; tabId?: string }
 const same = (left: DocumentLocation | undefined, right: DocumentLocation) =>
@@ -58,10 +59,10 @@ export function createLocationHistory(
       changed()
     },
     /** Going back to a renamed file opens it under its new name. */
-    move(from: string, to: string) {
+    move(move: WorkspaceMove) {
       for (const [index, entry] of entries.entries()) {
-        const suffix = documentPathSuffix(entry.path, from)
-        if (suffix !== null) entries[index] = normalize({ ...entry, path: to + suffix })
+        const path = move.destination(entry.path)
+        if (path !== undefined) entries[index] = normalize({ ...entry, path })
       }
     },
     async go(direction: -1 | 1) {

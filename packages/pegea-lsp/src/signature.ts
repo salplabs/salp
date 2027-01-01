@@ -25,7 +25,7 @@ export class SignatureHelp {
     private readonly connection: LspConnection,
     private readonly renderMarkup: (content: string | lsp.MarkupContent) => Promise<HTMLElement>
   ) {
-    this.#popup = new Popup(view, 'salp-signature')
+    this.#popup = new Popup(view, 'pegea-signature')
     this.#unsubscribe = view.model.subscribe(this.#updated)
   }
 

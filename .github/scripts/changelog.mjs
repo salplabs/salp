@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ROOT, isMain, run } from './commands.mjs'
+import { ROOT, run } from './commands.mjs'
 import { AREA_PATHS, SCOPES, TITLE } from './github-labels.mjs'
 import { compareVersions, releaseChannel } from './release.mjs'
 
@@ -179,7 +179,7 @@ export function checkTitle(title) {
     )
 }
 
-if (isMain(import.meta.url)) {
+if (import.meta.main) {
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,

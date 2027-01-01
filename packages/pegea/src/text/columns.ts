@@ -1,3 +1,5 @@
+import type { Text } from './text'
+
 const isWide = (code: number) =>
   code >= 0x1100 &&
   (code <= 0x115f ||
@@ -14,6 +16,10 @@ export const characterColumns = (code: number): number => (isWide(code) ? 2 : 1)
 /** Whether a character is the first half of one that takes two units. */
 export const startsPair = (line: string, at = 0): boolean =>
   (line.charCodeAt(at) & 0xfc00) === 0xd800
+
+/** Whether cutting the document here would separate a surrogate pair. */
+export const splitsPair = (text: Text, at: number): boolean =>
+  text.slice(at - 1, at + 1).codePointAt(0)! > 0xffff
 
 /**
  * The column of an offset in a line. The characters before `from` are known to take up `column`

@@ -1,18 +1,11 @@
-import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
-import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
-import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
-import type { PreviewServices } from '~/files/useIdePreviewServices'
-import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
+import type { FileWorkspace, EditingFiles } from '~/files/fileWorkspace'
 import type { useProjectExport } from '~/builds/useProjectExport'
-import type { ProjectConfig } from '~/project/useProjectConfig'
 import { createMemo } from '@solidjs/signals'
 import type {
   SidebarHost,
   SidebarOpenEditor,
   SidebarOpenOptions
 } from '~/shell/sidebar/sidebarHost'
-import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import type { ExplorerHost } from '~/workbench/explorer/explorerHost'
 import type { SourceControlHost } from '~/workbench/sourceControl/sourceControlHost'
 import type { SearchHost } from '~/workbench/search/searchHost'
@@ -23,58 +16,46 @@ import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { ProjectSearchMatch } from '@salplabs/ide-runtime/protocol'
 import { useUnusedFiles } from '~/files/useUnusedFiles'
 import { preferenceSnapshot } from '~/settings/idePreferences'
-import type { createFileCommands, trackFiles } from './files'
-import type { createLayout, createPanelLayout } from './layout'
+import type { Layout } from './layout'
 import type { createCreation } from './creation'
-import type { ProjectServices } from './project'
+import type { ProjectScope, ProjectServices } from './project'
 
 export function createSidebar(
-  options: Pick<
-    ExplorerHost,
-    | 'featureGroups'
-    | 'duplicateFeature'
-    | 'vanillaImport'
-    | 'setClipboardTarget'
-    | 'applyMutation'
-    | 'withFileGuard'
-  > & {
+  project: ProjectScope & Pick<ProjectServices, 'config'>,
+  layout: Pick<Layout, 'panels' | 'requests' | 'panelLayout' | 'sidebarLayout'>,
+  access: EditingFiles &
+    Pick<FileWorkspace, 'projectSearch' | 'editor' | 'savedTabGroups' | 'git' | 'status'>,
+  options: Pick<ExplorerHost, 'featureGroups' | 'duplicateFeature' | 'vanillaImport'> & {
     worldRoots(): readonly string[]
     problems(): ExplorerHost['problems']
     extensionHost: ExtensionsHost['extensionHost']
-    requests: SidebarRequests
-    revealPathInEditor(path: string, line?: number, column?: number): unknown
-    requestClose(tabIds: readonly string[]): void
-    withDirtyGuard: SourceControlHost['withDirtyGuard']
-    project: ProjectServices
-    status: ReturnType<typeof trackFiles>
-    layout: ReturnType<typeof createLayout>
-    panelLayout: ReturnType<typeof createPanelLayout>
-    previewServices: PreviewServices
-    projectFiles: ProjectFiles
-    projectSearch: ReturnType<typeof useProjectSearch>
-    projectExport: ReturnType<typeof useProjectExport>
-    config: ProjectConfig
-    fileOpeners: ReturnType<typeof useIdeFileOpeners>
-    fileIntake: ReturnType<typeof useIdeFileIntake>
-    files: ReturnType<typeof createFileCommands>
-    git: ReturnType<typeof useIdeGitStatus>
+    projectExport: Pick<
+      ReturnType<typeof useProjectExport>,
+      'exportTemplateAction' | 'exportWorldAction'
+    >
     creation: ReturnType<typeof createCreation>
   }
 ) {
+  const { workspace, documents, lifetime, config } = project
   const {
-    project: { workspace, documents, lifetime },
-    layout: { panels },
+    panels,
+    requests,
     panelLayout: { showServerPanel },
-    previewServices,
-    projectFiles,
-    projectSearch,
-    projectExport,
+    sidebarLayout: { setClipboardTarget }
+  } = layout
+  const {
+    files,
     fileOpeners,
     fileIntake,
-    git,
-    creation
-  } = options
-  const { files, requests, status, config } = options
+    projectFiles,
+    projectSearch,
+    previewServices,
+    editor,
+    mutations,
+    projectDocuments: { closing }
+  } = access
+  const { status, git } = access
+  const { projectExport, creation } = options
   const unusedFiles = useUnusedFiles({
     enabled: () => preferenceSnapshot().explorerUnusedHints,
     visible: () => panels.isPaneVisible('explorer'),
@@ -192,14 +173,14 @@ export function createSidebar(
     }
     openFile = openFile
     openWith = (openerId: string, path: string) => void files.openSidebarFileWith(openerId, path)
-    setClipboardTarget = options.setClipboardTarget
+    setClipboardTarget = setClipboardTarget
     activateEditor(groupId: string, tabId: string) {
       panels.showPanel('editor')
       documents.setActiveTab(groupId, tabId)
       documents.focusGroup(groupId)
     }
     closeEditors(editors: readonly SidebarOpenEditor[]) {
-      if (editors.length) options.requestClose(editors.map(editor => editor.tabId))
+      if (editors.length) closing.request(editors.map(editor => editor.tabId))
     }
     revealInExplorer = requests.revealInExplorer
     get problems() {
@@ -210,7 +191,7 @@ export function createSidebar(
     }
     importFiles = fileIntake.importFiles
     pickImportFiles = fileIntake.pickImport
-    applyMutation = options.applyMutation
+    applyMutation = mutations.applyUserMutation
     get revealInFileManager() {
       return workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
         ? files.revealInFileManager
@@ -223,7 +204,7 @@ export function createSidebar(
     get gitStatus() {
       return git.gitStatus()
     }
-    withFileGuard = options.withFileGuard
+    withFileGuard = closing.withFileGuard
     findInFolder(path: string) {
       requests.focusSearch({ include: path ? `${path}/**` : null })
     }
@@ -244,11 +225,11 @@ export function createSidebar(
     subscribeProjectChange = workspace.subscribeProjectChange
     openFile = openFile
     revealInExplorer = requests.revealInExplorer
-    applyMutation = options.applyMutation
+    applyMutation = mutations.applyUserMutation
     refreshGitStatus = git.refreshGitStatus
     openDiff = files.openGitDiff
     worktreeChanged = files.onGitWorktreeChanged
-    withDirtyGuard = options.withDirtyGuard
+    withDirtyGuard = closing.withDirtyGuard
     unsavedEditsNow(paths: readonly string[]) {
       return new DiscardedEdits(documents.unsavedWork.filesNow({ paths }))
     }
@@ -289,7 +270,7 @@ export function createSidebar(
             beside: beside(opening)
           })
         )
-        await operation.run(() => options.revealPathInEditor(match.path, match.line, match.column))
+        await operation.run(() => editor()?.revealPath(match.path, match.line, match.column))
       } catch (error) {
         if (operation.isCurrent()) throw error
       }
@@ -328,7 +309,7 @@ export function createSidebar(
 
   class ExtensionServices extends ProjectBinding implements ExtensionsHost {
     extensionHost = options.extensionHost
-    withDirtyGuard = options.withDirtyGuard
+    withDirtyGuard = closing.withDirtyGuard
   }
   const extensions: ExtensionsHost = new ExtensionServices()
 
@@ -346,8 +327,8 @@ export function createSidebar(
     readText = readText
     listProjectFiles = explorer.listProjectFiles
     resolveFileIcon = config.resolveProjectFileIcon
-    withFileGuard = options.withFileGuard
-    withDirtyGuard = options.withDirtyGuard
+    withFileGuard = closing.withFileGuard
+    withDirtyGuard = closing.withDirtyGuard
     subscribeProjectChange = workspace.subscribeProjectChange
     refreshGitStatus = git.refreshGitStatus
     worktreeChanged = files.onGitWorktreeChanged
@@ -360,5 +341,13 @@ export function createSidebar(
   }
   const host: SidebarHost = new AgentFiles()
 
-  return { host, explorer, search, sourceControl, worlds, extensions }
+  return {
+    savedGroups: access.savedTabGroups,
+    host,
+    explorer,
+    search,
+    sourceControl,
+    worlds,
+    extensions
+  }
 }

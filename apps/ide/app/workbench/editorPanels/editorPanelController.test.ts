@@ -4,12 +4,11 @@ import { createSignal, flush } from '@solidjs/signals'
 import { invokeAction } from '~/shell/actions/actions'
 
 import { describe, expect, it, vi } from 'vitest'
+import { createEditorPanelActionGroup, type EditorPanelDescriptor } from './editorPanels'
 import {
   createEditorPanelLayoutState,
-  createEditorPanelActionGroup,
-  type EditorPanelDescriptor,
   type EditorPanelLayoutState
-} from './editorPanels'
+} from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
 
 const panels: EditorPanelDescriptor[] = [
@@ -120,7 +119,6 @@ describe('editor panel controller', () => {
     expect(layout.snapshot().open.texture).toBe(false)
     setEmpty(false)
     flush()
-    layout.refreshDescriptors()
     expect(layout.snapshot().open.texture).toBe(true)
 
     const [later, setLater] = createSignal(true)
@@ -132,7 +130,6 @@ describe('editor panel controller', () => {
     chosen.setOpen('texture', false)
     setLater(false)
     flush()
-    chosen.refreshDescriptors()
     expect(chosen.snapshot().open.texture).toBe(false)
     scope.dispose()
   })
@@ -161,13 +158,11 @@ describe('editor panel controller', () => {
     layout.setSize('timeline', 350)
     setDefinitions(() => panels.filter(panel => panel.id !== 'timeline'))
     await whenSettled()
-    layout.refreshDescriptors()
     expect(layout.snapshot().activeMobileTab).toBe('preview')
     expect(layout.isVisible('timeline')).toBe(false)
     expect(await invokeAction(command, { hasProject: true, dirtyCount: 0 })).toBe(false)
     setDefinitions(() => panels)
     await whenSettled()
-    layout.refreshDescriptors()
     expect(layout.snapshot().sizes.timeline).toBe(350)
     expect(layout.snapshot().open.timeline).toBe(true)
     scope.dispose()
@@ -188,7 +183,6 @@ describe('editor panel controller', () => {
     )!
     setDefinitions(() => panels)
     await whenSettled()
-    layout.refreshDescriptors()
     expect(layout.snapshot().sizes.timeline).toBe(375)
     expect(layout.isVisible('timeline')).toBe(true)
     scope.dispose()
@@ -205,15 +199,26 @@ describe('editor panel controller', () => {
       let saved: Partial<EditorPanelLayoutState> | null = { activeMobileTab: 'timeline' }
       const memory = { load: () => saved, save: (state: EditorPanelLayoutState) => (saved = state) }
       const layout = scope.run(() => createEditorPanelLayout(definitions, { memory }))!
-      layout.refreshDescriptors()
       expect(layout.snapshot().activeMobileTab).toBe('preview')
       if (chosen) layout.activate(chosen)
       setDefinitions(() => panels)
       await whenSettled()
-      layout.refreshDescriptors()
       expect(layout.snapshot().activeMobileTab).toBe(expected)
       scope.dispose()
     }
+  })
+
+  it('remembers an explicit choice of the fallback before a lazy panel returns', () => {
+    const scope = createLifetime()
+    const without = panels.filter(panel => panel.id !== 'timeline')
+    let saved: Partial<EditorPanelLayoutState> = { activeMobileTab: 'timeline' }
+    const memory = { load: () => saved, save: (state: EditorPanelLayoutState) => (saved = state) }
+    const layout = scope.run(() => createEditorPanelLayout(() => without, { memory }))
+    expect(layout.snapshot().activeMobileTab).toBe('preview')
+    layout.activate('preview')
+    scope.dispose()
+    const reopened = createEditorPanelLayout(() => panels, { memory })
+    expect(reopened.snapshot().activeMobileTab).toBe('preview')
   })
 
   it('isolates layout state across editors', () => {

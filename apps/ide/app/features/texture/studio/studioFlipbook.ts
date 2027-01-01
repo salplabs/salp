@@ -23,6 +23,16 @@ export function createStudioFlipbook(
   const writes = new SerialQueue({ defer: true })
   /** Fields of the texture's flipbook entry that were edited here and aren't in the file yet. */
   let unwrittenFields: Partial<FlipbookEntry> = {}
+  let revision = 0
+
+  function pendingFields(resource: TextureResource) {
+    const current = resource.flipbookRevision()
+    if (revision !== current) {
+      revision = current
+      unwrittenFields = {}
+    }
+    return unwrittenFields
+  }
 
   /**
    * Keep the texture's flipbook entry in step with its frames. An explicit
@@ -76,17 +86,19 @@ export function createStudioFlipbook(
   ) {
     if (!options.context()) return
     // Each map of a texture set has its own.
-    const unwritten = Object.assign(unwrittenFields, patch)
+    const unwritten = Object.assign(pendingFields(resource), patch)
+    const started = revision
+    const isCurrent = () => resource.flipbookRevision() === started
     void writes.enqueue(async () => {
       try {
         const fields = { ...unwritten }
-        if (!Object.keys(fields).length) return
+        if (!isCurrent() || !Object.keys(fields).length) return
         const target = resource.setFlipbookDocument(jsonPath)
         if (!target) return
         await target.flushEdits()
         const isWritten = await target.edit(
           doc => updateFlipbookEntryChanges(doc, entry.flipbook_texture, entryIndex, fields),
-          { allowInvalid: true }
+          { allowInvalid: true, isCurrent }
         )
         if (isWritten)
           for (const key of Object.keys(fields) as (keyof FlipbookEntry)[])
@@ -104,7 +116,8 @@ export function createStudioFlipbook(
     current: SpriteDocument,
     jsonPath: string,
     resolved: ResolvedFlipbook | null,
-    bind: Partial<FlipbookEntry>
+    bind: Partial<FlipbookEntry>,
+    isCurrent: () => boolean
   ) {
     const target = resource.setFlipbookDocument(jsonPath)
     if (!target) return
@@ -128,10 +141,10 @@ export function createStudioFlipbook(
         ;({ entryIndex, entry } = next)
         return next.changes
       },
-      { allowInvalid: true }
+      { allowInvalid: true, isCurrent }
     )
     // Somebody changed the file first, so the texture still has no entry that edits could go to.
-    if (!isAdded) return
+    if (!isAdded || !isCurrent()) return
     cleanIfSaved(target)
     if (bind !== unwrittenFields) return
     flipbook.set({
@@ -172,7 +185,9 @@ export function createStudioFlipbook(
   }
 
   function queueRegistration(resource: TextureResource, current: SpriteDocument) {
-    const bind = unwrittenFields
+    const bind = pendingFields(resource)
+    const started = revision
+    const isCurrent = () => resource.flipbookRevision() === started
     const resolved = flipbook.now
     if (resolved && !resolved.heuristic) return
     void writes.enqueue(async () => {
@@ -182,8 +197,8 @@ export function createStudioFlipbook(
         if (latest && !latest.heuristic) return
         const jsonPath =
           latest?.jsonPath ?? flipbookJsonPathFor(resource.sourcePaths?.[0] ?? options.path())
-        if (!jsonPath) return
-        await appendEntry(resource, current, jsonPath, latest, bind)
+        if (!jsonPath || !isCurrent()) return
+        await appendEntry(resource, current, jsonPath, latest, bind, isCurrent)
       } catch {
         // Flipbook metadata is optional. The strip is saved either way.
       }

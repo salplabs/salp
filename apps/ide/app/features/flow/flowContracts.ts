@@ -1,29 +1,8 @@
 import type { FlowAlignment } from '@salplabs/editor-flow'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
+import { sourceTab } from '~/workbench/editor/tabDefinition'
 
-export interface IdeFlowTab extends IdeTabBase {
-  kind: 'flow'
-  path: string
-  sourceDocument: true
-}
-
-type IdeFlowTabInput = {
-  id?: string
-  path: string
-  title?: string
-  preview?: boolean
-}
-
-export function createFlowTab(input: IdeFlowTabInput): IdeFlowTab {
-  return {
-    id: input.id ?? createTabId(),
-    kind: 'flow',
-    path: input.path,
-    sourceDocument: true,
-    title: input.title ?? `Flow · ${titleFromPath(input.path)}`,
-    preview: input.preview ?? false
-  }
-}
+export const createFlowTab = sourceTab('flow', 'Flow')
+export type IdeFlowTab = ReturnType<typeof createFlowTab>
 
 /** What commands and shortcuts can do with an open flow editor. */
 export interface FlowEditorCapabilities {

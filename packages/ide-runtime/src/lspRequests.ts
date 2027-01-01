@@ -32,6 +32,7 @@ export async function oneShotRequest<T>(
   let isAnswered = false
   try {
     await Promise.race([connection.ready, promise])
+    if (signal?.aborted) throw aborted()
     stop = connection.expectAnswer(id, resolve)
     timer = setTimeout(() => reject(new Error(`${method} timed out`)), TIMEOUT_MS)
     const { uri } = (params.textDocument ?? {}) as { uri?: string }

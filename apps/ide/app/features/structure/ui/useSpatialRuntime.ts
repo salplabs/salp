@@ -7,10 +7,8 @@ import {
   onCleanup,
   onSettled,
   untrack,
-  useContext,
   snapshot as commandSnapshot
 } from 'solid-js'
-import { ViewShown } from '@salplabs/ui'
 import type { EditorPanelCommands } from '@salplabs/ui/editor-panel-model'
 import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import {
@@ -134,7 +132,6 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   const jigsaw = editor
     ? createJigsawRuntime({ editor, viewState, layout, openPath: model.commands.openPath })
     : null
-  if (jigsaw) createEffect(descriptors, () => untrack(layout.refreshDescriptors), { defer: true })
   const worldViewBlocks = createMemo(
     () => Math.max(props().worldRenderDistance, props().worldFarDistance ?? 0) * 16
   )
@@ -154,9 +151,6 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     })
   )
   jigsaw?.attach(studio.camera, studio.setAnnotations)
-  createEffect(useContext(ViewShown), isShown => {
-    if (!isShown) studio.rest()
-  })
   const focus = () => studio.viewport()?.focus({ preventScroll: true })
   /** A jigsaw's own resource only reads its assembly again; `discard` also drops its files' edits. */
   const revert = async (discard = true) => {
@@ -195,7 +189,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       if (jigsaw) await props().files?.flush()
     },
     hasPendingEdits: () => studio.busy() || !!jigsaw?.editor.busy(),
-    heldBytes: studio.heldBytes,
+    park: studio.park,
     revert: () => revert(),
     reload: async () => {
       await revert(!jigsaw)

@@ -11,7 +11,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const ICONS = resolve(import.meta.dirname, '../src-tauri/icons')
 function hasTool(tool) {
@@ -82,7 +81,7 @@ export function generateMacosIcon({
   return output
 }
 
-if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   try {
     const source = process.argv[2] ? resolve(process.argv[2]) : join(ICONS, 'icon.png')
     const output = process.argv[3] ? resolve(process.argv[3]) : join(ICONS, 'icon.icns')

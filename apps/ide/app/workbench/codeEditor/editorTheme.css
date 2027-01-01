@@ -79,15 +79,15 @@
     var(--salp-editor-font-family, var(--font-mono, ui-monospace, monospace));
 }
 
-.salp-popup {
-  --salp-popup-background: var(--salp-surface);
-  --salp-popup-text: var(--salp-text);
-  --salp-popup-faded: var(--salp-text-muted);
-  --salp-popup-border: light-dark(var(--salp-border), var(--salp-border-accented));
-  --salp-popup-selected: var(--salp-surface-elevated);
-  --salp-popup-hovered: color-mix(in oklab, var(--salp-surface-elevated) 55%, transparent);
-  --salp-popup-match: var(--salp-accent);
-  --salp-popup-link: var(--salp-editor-link, var(--salp-info));
+.pegea-popup {
+  --pegea-popup-background: var(--salp-surface);
+  --pegea-popup-text: var(--salp-text);
+  --pegea-popup-faded: var(--salp-text-muted);
+  --pegea-popup-border: light-dark(var(--salp-border), var(--salp-border-accented));
+  --pegea-popup-selected: var(--salp-surface-elevated);
+  --pegea-popup-hovered: color-mix(in oklab, var(--salp-surface-elevated) 55%, transparent);
+  --pegea-popup-match: var(--salp-accent);
+  --pegea-popup-link: var(--salp-editor-link, var(--salp-info));
   /* It shows the severities of problems in the colors of the editor. */
   --pegea-error: var(--salp-danger);
   --pegea-warning: var(--salp-warning);

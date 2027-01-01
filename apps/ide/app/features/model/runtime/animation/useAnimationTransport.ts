@@ -1,7 +1,7 @@
 import type { AnimationClock } from './clock'
 import type { ModelAnimationPreviewViewer } from '../../modelAnimationBindingTypes'
 import type { Accessor } from '@solidjs/signals'
-import { createMemo, getOwner } from '@solidjs/signals'
+import { createMemo, createSignal, getOwner } from '@solidjs/signals'
 import { whenSettled } from '~/shared/settled'
 
 type AnimationTransportViewer = Pick<
@@ -17,17 +17,7 @@ type AnimationTransportViewer = Pick<
 
 type AnimationTransportOptions = {
   selectedAnimation: Accessor<string | null>
-  clock: Pick<
-    AnimationClock,
-    | 'playingAnimationIds'
-    | 'setPlayingAnimationIds'
-    | 'pausedAnimationIds'
-    | 'setPausedAnimationIds'
-    | 'animateTime'
-    | 'setAnimateTime'
-    | 'setAnimateLength'
-    | 'duration'
-  >
+  clock: Pick<AnimationClock, 'animateTime' | 'setAnimateTime' | 'setAnimateLength' | 'duration'>
   activeClip: () => { loop?: boolean | 'hold_on_last_frame' } | null
   getViewer: () => AnimationTransportViewer | null
   shouldRefreshOnTick?: () => boolean
@@ -38,6 +28,10 @@ type AnimationTransportOptions = {
 /** Owns viewer playback bookkeeping and the lightweight timeline poller. */
 export function useAnimationTransport(options: AnimationTransportOptions) {
   const { clock } = options
+  // The viewer already returns both arrays on each tick. Keep those references and
+  // release its event lists immediately.
+  const [playingIds, setPlayingIds] = createSignal<string[]>([])
+  const [pausedIds, setPausedIds] = createSignal<string[]>([])
   const owner = getOwner()
   function publishPlayback() {
     void whenSettled(
@@ -53,11 +47,7 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
 
   const animatePlaying = createMemo(() => {
     const id = options.selectedAnimation()
-    return (
-      id != null &&
-      clock.playingAnimationIds().includes(id) &&
-      !clock.pausedAnimationIds().includes(id)
-    )
+    return id != null && playingIds().includes(id) && !pausedIds().includes(id)
   })
 
   const timelinePlayhead = createMemo(() => {
@@ -104,10 +94,10 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
       }
       clock.setAnimateTime(nextTime)
       const { playingIds: playing, pausedIds: paused } = state
-      const previous = clock.playingAnimationIds()
-      const previousPaused = clock.pausedAnimationIds()
-      clock.setPlayingAnimationIds(playing)
-      clock.setPausedAnimationIds(paused)
+      const previous = playingIds()
+      const previousPaused = pausedIds()
+      setPlayingIds(playing)
+      setPausedIds(paused)
       if (playing.length === paused.length) stopAnimateTransport()
       if (
         paused.some(id => !previousPaused.includes(id)) ||
@@ -121,20 +111,18 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
   }
 
   function isClipMarkedPlaying(id: string) {
-    return clock.playingAnimationIds().includes(id)
+    return playingIds().includes(id)
   }
 
   function isClipPaused(id: string) {
-    return isClipMarkedPlaying(id) && clock.pausedAnimationIds().includes(id)
+    return isClipMarkedPlaying(id) && pausedIds().includes(id)
   }
 
   function pauseAnimation(id: string) {
     if (!isClipMarkedPlaying(id)) return
     options.getViewer()?.pauseAnimation?.(id)
-    const previous = clock.pausedAnimationIds()
-    const paused = previous.includes(id) ? previous : [...previous, id]
-    clock.setPausedAnimationIds(paused)
-    if (clock.playingAnimationIds().every(clip => paused.includes(clip))) stopAnimateTransport()
+    const paused = setPausedIds(previous => (previous.includes(id) ? previous : [...previous, id]))
+    if (playingIds().every(clip => paused.includes(clip))) stopAnimateTransport()
     publishPlayback()
   }
 
@@ -142,27 +130,64 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
     if (!isClipPaused(id)) return
     const played = options.getViewer()?.playAnimation?.(id, { exclusive: false })
     if (played === false) return
-    clock.setPausedAnimationIds(clock.pausedAnimationIds().filter(clipId => clipId !== id))
+    setPausedIds(current => current.filter(clipId => clipId !== id))
     startAnimateTransport()
     publishPlayback()
   }
 
-  /** Stop clips together: a write shows in its signal only after a flush, so one call per clip would undo the last. */
+  function includeClip(id: string) {
+    setPlayingIds(current => (current.includes(id) ? current : [...current, id]))
+  }
+
+  /** Keep only clips the new viewer can play, including those held on a frame. */
+  function restoreStack(
+    viewer: AnimationTransportViewer,
+    loaded: string[],
+    id: string,
+    time: number,
+    play = false
+  ) {
+    const playing = setPlayingIds(current => {
+      const next = current.filter(id => loaded.includes(id))
+      if (play && !next.includes(id)) next.push(id)
+      return next
+    })
+    const paused = setPausedIds(current => current.filter(id => playing.includes(id)))
+    for (const other of playing) viewer.setClipPlaying?.(other, true)
+    viewer.seekAnimation?.(id, time)
+    for (const other of paused) viewer.pauseAnimation?.(other)
+    if (
+      playing.includes(id) &&
+      !paused.includes(id) &&
+      viewer.playAnimation?.(id, { exclusive: false }) === false
+    )
+      return false
+    if (playing.length > paused.length) startAnimateTransport()
+    else stopAnimateTransport()
+    return true
+  }
+
+  function clearStack() {
+    setPlayingIds([])
+    setPausedIds([])
+    stopAnimateTransport()
+  }
+
+  function removeClips(...ids: string[]) {
+    const playing = setPlayingIds(current => current.filter(id => !ids.includes(id)))
+    const paused = setPausedIds(current => current.filter(id => !ids.includes(id)))
+    if (playing.length === paused.length) stopAnimateTransport()
+    return playing.length
+  }
+
   function stopAnimationClip(...ids: string[]) {
     if (!ids.length) return
     const viewer = options.getViewer()
     for (const id of ids) stopViewerAnimation(viewer, id)
-    const playing = clock.playingAnimationIds().filter(clipId => !ids.includes(clipId))
-    const paused = clock.pausedAnimationIds().filter(clipId => !ids.includes(clipId))
-    clock.setPlayingAnimationIds(playing)
-    clock.setPausedAnimationIds(paused)
-    if (playing.length === 0) {
-      stopAnimateTransport()
+    if (!removeClips(...ids)) {
       clock.setAnimateTime(0)
       for (const id of ids) viewer?.seekAnimation?.(id, 0)
       viewer?.resetToBindPose?.()
-    } else if (playing.every(clipId => paused.includes(clipId))) {
-      stopAnimateTransport()
     }
     publishPlayback()
   }
@@ -171,10 +196,8 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
   function stopForPose() {
     const id = options.selectedAnimation()
     if (!id || !animatePlaying()) return
-    const remaining = clock.playingAnimationIds().filter(other => other !== id)
-    clock.setPlayingAnimationIds(remaining)
+    removeClips(id)
     stopViewerAnimation(options.getViewer(), id)
-    if (!remaining.length) stopAnimateTransport()
   }
 
   function stopSelectedAnimation() {
@@ -183,6 +206,11 @@ export function useAnimationTransport(options: AnimationTransportOptions) {
   }
 
   return {
+    playingIds,
+    includeClip,
+    restoreStack,
+    clearStack,
+    removeClips,
     animatePlaying,
     timelinePlayhead,
     stopViewerAnimation,

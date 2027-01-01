@@ -21,7 +21,11 @@ describe('TabStateStore', () => {
   })
   it('opens a closed file where its text was left', () => {
     const store = owned(() => new TabStateStore())
-    const definition = { version: 1, create: () => ({ zoom: 1 }), place: 'file:a.json' }
+    const definition = {
+      version: 1,
+      create: () => ({ zoom: 1 }),
+      place: { kind: 'file', path: 'a.json' }
+    }
     const textScroll = { line: 40, offset: 3, left: 0 }
     const textSelection = { ranges: [{ anchor: 5, head: 5 }], main: 0 }
     store.getOrCreate('first', definition)
@@ -29,7 +33,9 @@ describe('TabStateStore', () => {
     store.connect('first', () => ({ textScroll, textSelection }))
     store.remove('first')
     expect(store.getOrCreate('second', definition)).toEqual({ zoom: 1, textScroll, textSelection })
-    expect(store.getOrCreate('other', { ...definition, place: 'file:b.json' })).toEqual({ zoom: 1 })
+    expect(
+      store.getOrCreate('other', { ...definition, place: { kind: 'file', path: 'b.json' } })
+    ).toEqual({ zoom: 1 })
     store.clear()
     expect(store.getOrCreate('third', definition)).toEqual({ zoom: 1 })
   })
@@ -166,4 +172,20 @@ describe('TabStateStore', () => {
     expect(restored).not.toBe(original)
     expect(original.panel.open).toBe(false)
   })
+})
+
+it('remembers the new name when an editor closes after a move', () => {
+  const store = owned(() => new TabStateStore())
+  const definition = { version: 1, create: () => ({}), place: { kind: 'file', path: 'a.json' } }
+  const textScroll = { line: 40, offset: 3, left: 0 }
+  store.getOrCreate('first', definition)
+  store.connect('first', () => ({ textScroll }))
+  definition.place.path = 'b.json'
+  store.remove('first')
+  expect(
+    store.getOrCreate('second', { ...definition, place: { kind: 'file', path: 'b.json' } })
+  ).toEqual({ textScroll })
+  expect(
+    store.getOrCreate('other', { ...definition, place: { kind: 'file', path: 'a.json' } })
+  ).toEqual({})
 })

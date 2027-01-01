@@ -4,14 +4,11 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelPreviewTab } from './modelContracts'
 import { modelPreviewActionAdapter, modelPreviewControls } from './modelPreviewControls'
-import {
-  modelEditSessionDefinition,
-  modelPreviewSessionDefinition
-} from './modelSessionDefinitions'
+import { modelEditSessionDefinition, modelPreviewSessionDefinition } from './ui/parts'
 import {
   serverBlockSessionDefinition,
   serverEntitySessionDefinition
-} from '~/features/serverPreview/serverPreviewSessionDefinitions'
+} from '~/features/serverPreview/ui/parts'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab

@@ -1,5 +1,7 @@
+import type { FormDocument } from './formDocument'
+import { FIELD } from './rows'
 import { grown } from '@salplabs/columns'
-import { ARRAY, NONE, type Tags, type Tape } from '@salplabs/json-source/tape'
+import { ARRAY, Edits, NONE, type Tags, type Tape } from '@salplabs/json-source/tape'
 import type { FormSchema } from './formSchema'
 import { Kinds, type Kind, type Shape } from './shapes'
 
@@ -101,7 +103,20 @@ export class FormEntries {
   }
 
   /** An explicit reorder carries the original handles with the moved entries. */
-  moved: ReturnType<Tags['reordered']> | null = null
+  private moved: ReturnType<Tags['reordered']> | null = null
+
+  move(form: Pick<FormDocument, 'apply'>, entry: number, to: number): boolean {
+    const { tape } = this
+    const edits = new Edits(tape)
+    const move = edits.move(tape.parent(entry), tape.indexOf(entry), to)
+    if (!move) return false
+    this.moved = this.tags.reordered(move)
+    try {
+      return form.apply(edits.finish())
+    } finally {
+      this.moved = null
+    }
+  }
 
   follow(isWhole: boolean): boolean {
     const moved = isWhole ? null : this.moved
@@ -146,7 +161,7 @@ export class FormEntries {
   }
 
   /** False when this entry and its ancestors were already requested. */
-  request(entry: number, version: number, handles: number[]): boolean {
+  private request(entry: number, version: number, handles: number[]): boolean {
     const { tape } = this
     if (entry === NONE || tape.kind(entry) > ARRAY) return true
     const id = this.idOf(entry)
@@ -157,8 +172,28 @@ export class FormEntries {
     return true
   }
 
-  finishRequests(handles: number[]): void {
+  wanted(
+    form: Pick<FormDocument, 'rows' | 'root' | 'showsMembers'>,
+    version: number,
+    first: number,
+    last: number
+  ): number[] {
+    const { rows } = form
+    const { tape } = this
+    const handles: number[] = []
+    for (let at = form.root; at !== NONE; at = tape.parent(at)) this.request(at, version, handles)
+    let parent = NONE
+    for (let row = Math.max(0, first); row <= last && row < rows.count; row++) {
+      if (rows.kind[row] === FIELD && form.showsMembers(row))
+        this.request(rows.entry[row]!, version, handles)
+      if (rows.parent[row] === parent) continue
+      parent = rows.parent[row]!
+      for (let up = parent; up !== NONE; up = rows.parent[up]!) {
+        if (!this.request(rows.entry[up]!, version, handles)) break
+      }
+    }
     for (let i = 0; i < handles.length; i++) this.flags[handles[i]! % HANDLE]! &= ~WANTED
+    return handles
   }
 
   install(

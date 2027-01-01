@@ -1,6 +1,7 @@
 import { createMemo, getOwner, onCleanup } from '@solidjs/signals'
 import { isProjectPathEqualOrUnder } from '@salplabs/ide-runtime/browser/shell'
 import type { SidebarProjectOperation } from '~/shell/sidebar/sidebarHost'
+import { studioPaths } from '~/workbench/editor/studioFiles'
 import { Cell } from '~/shared/cell'
 import { taskProgress } from '~/shell/taskProgress'
 import { baseName, parentPath, topLevelEntries, type FileTreeEntry } from './fileTree'
@@ -9,7 +10,10 @@ import type { ExplorerWrite } from './explorerProgress'
 
 /** Asks before it deletes, offers the files that belong to the same feature, and moves to Trash. */
 export function useExplorerDelete(
-  context: ExplorerWrite<'featureGroups' | 'listProjectFiles' | 'withFileGuard', never>
+  context: ExplorerWrite<
+    'featureGroups' | 'listProjectFiles' | 'withFileGuard' | 'unsavedPaths',
+    never
+  >
 ) {
   const { host, tree, toast, pending, beginPending, reportError, reportOperationError } = context
   let active = true
@@ -108,8 +112,15 @@ export function useExplorerDelete(
     const operation = deleteOwner,
       intent = deleteIntent
     if (!active || !operation?.isCurrent() || targets.length === 0) return
+    const paths = targets.map(target => target.path)
+    const unsaved = Object.keys(host.unsavedPaths)
+    for (const { path, kind } of targets)
+      for (const companion of studioPaths(path, kind === 'directory'))
+        for (const file of unsaved)
+          if (kind === 'directory' ? file.startsWith(companion + '/') : file === companion)
+            paths.push(file)
     await host.withFileGuard(
-      targets.map(target => target.path),
+      paths,
       discarded => confirmDeleteTargets(targets, operation, intent, discarded),
       'Unsaved files before moving to Trash',
       'Save or discard edits in the selected files before retaining their saved contents?'

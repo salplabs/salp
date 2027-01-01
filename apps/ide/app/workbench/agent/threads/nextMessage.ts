@@ -41,7 +41,7 @@ export function createNextMessage(options: {
   const mentions = new Cell<ByThread<readonly string[]>>({})
   const queued = new Cell<ByThread<readonly QueuedAgentPrompt[]>>({})
   /** What the user may say next, as the thread's provider sees it. */
-  const suggestions = new Cell<ByThread<string>>({})
+  const suggestions = new Cell<ByThread<{ turnId: string; text?: string }>>({})
   /** Text selected in an editor, and its file, which need not be the open one any more. */
   const selection = new Cell<AgentMessageContext['selection']>(null)
   let lastCaptured: string | null = null
@@ -156,14 +156,23 @@ export function createNextMessage(options: {
       mentions.set(without(mentions.now, NEW_THREAD_KEY))
     },
 
-    suggest(id: string, text: string) {
-      suggestions.set({ ...suggestions.now, [id]: text })
+    /** The stream can deliver its suggestion after a later turn has finished. */
+    expectSuggestion(id: string, turnId: string) {
+      suggestions.set({ ...suggestions.now, [id]: { turnId } })
+    },
+    suggest(id: string, turnId: string, text: string) {
+      if (suggestions.now[id]?.turnId === turnId)
+        suggestions.set({ ...suggestions.now, [id]: { turnId, text } })
+    },
+    endSuggestion(id: string, turnId: string) {
+      const current = suggestions.now[id]
+      if (current?.turnId === turnId && !current.text) suggestions.set(without(suggestions.now, id))
     },
     dropSuggestion(id: string) {
       if (id in suggestions.now) suggestions.set(without(suggestions.now, id))
     },
     useSuggestion(id: string) {
-      const text = suggestions.now[id]
+      const text = suggestions.now[id]?.text
       if (text) setDraft(id, text)
     },
 

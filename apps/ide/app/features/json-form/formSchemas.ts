@@ -299,7 +299,7 @@ export class FormSchemas {
         pointers,
         formSchemaFromEditorModel,
         signal,
-        { recursive: false, skipValidation: !!client, beforeIndexed: true }
+        { recursive: false, skipValidation: !!client }
       )
     } catch (error) {
       if (signal.aborted || !isJsonEditorBudgetError(error)) throw error

@@ -2,7 +2,7 @@ import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { Accessor, Component } from 'solid-js'
 import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import type { IdeActionGroup } from '~/shell/actions/actions'
-import type { SessionDefinition } from './editorDefinitions'
+import type { SessionDefinition, EditorSessionSetup, EditorViewState } from './editorDefinitions'
 import type { PaneModel, PaneStatus, TextPane } from './editorPane'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { PaneContent, SessionPane } from './paneInput'
@@ -44,7 +44,7 @@ export type EditorParts<Tab extends IdeTab = IdeTab> = { session: SessionDefinit
       /** Connects a session to what the component needs. Runs when the group shows it. */
       createPane(pane: SessionPane<Tab>): PaneContent
       /** Gets the model that the pane creates, see `editorParts`. */
-      component: PaneComponent<never>
+      component: PaneComponent<PaneModel>
       createText?: undefined
     }
   | {
@@ -60,12 +60,20 @@ type PaneComponent<Model> = Component<{ model: Model }> & {
   preload?(): Promise<unknown>
 }
 
-/** Checks that the pane of an editor creates the model that its component needs. */
-export const editorParts = <Tab extends IdeTab, Model extends PaneModel>(parts: {
-  session: SessionDefinition<Tab>
-  createPane(pane: SessionPane<NoInfer<Tab>>): PaneContent<NoInfer<Model>>
+/** Only the catalog needs a common type for editors with different models. */
+export function editorParts<
+  Tab extends IdeTab,
+  Setup extends EditorSessionSetup,
+  View extends EditorViewState,
+  State,
+  Model extends PaneModel
+>(parts: {
+  session: SessionDefinition<Tab, Setup, View, State>
+  createPane: (pane: NoInfer<SessionPane<Tab, Setup, View, State>>) => PaneContent<NoInfer<Model>>
   component: PaneComponent<Model>
-}): EditorParts<Tab> => parts
+}): EditorParts<Tab> {
+  return parts as unknown as EditorParts<Tab>
+}
 
 type TabOf<Kind extends IdeTab['kind']> = Extract<IdeTab, { kind: Kind }>
 
@@ -75,7 +83,3 @@ export function defineEditor<Kind extends IdeTab['kind']>(
 ): EditorDefinition<TabOf<NoInfer<Kind>>> {
   return definition
 }
-
-/** The component as the workbench shows it, with the model that its own pane made. */
-export const shownComponent = (component: PaneComponent<never>) =>
-  component as Component<{ model: PaneModel }>

@@ -14,10 +14,10 @@ import { projectSavedTabGroupIo } from '~/workbench/editor/projectSavedTabGroups
 import { featureFileOpener } from '~/workbench/tabs/openFeatureFile'
 import { prepareSavedTabView } from '~/workbench/tabs/savedTabViews'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { ProjectServices } from './project'
+import type { ProjectScope } from './project'
 
 export function createFeatureTabs(options: {
-  project: ProjectServices
+  project: Pick<ProjectScope, 'documents' | 'lifetime'>
   previewServices: PreviewServices
   commandBar: ReturnType<typeof useCommandBarSearch>
   config: ProjectConfig
@@ -80,7 +80,7 @@ export function createFeatureTabs(options: {
 }
 
 export function createSavedGroups(options: {
-  project: Pick<ProjectServices, 'workspace' | 'documents' | 'lifetime'>
+  project: ProjectScope
   syncMode(): 'manual' | 'live'
   refreshGitStatus(): Promise<unknown>
 }) {

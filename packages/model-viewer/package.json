@@ -24,7 +24,6 @@
     "build": "vp build",
     "bench": "node ../molang/scripts/build-compiler.mjs --release && vp test bench --fsModuleCachePath=node_modules/.cache/vitest --run --reporter=verbose",
     "typecheck": "tsc --noEmit",
-    "dev": "vp dev ./playground",
     "test": "vp test --fsModuleCachePath=node_modules/.cache/vitest"
   },
   "dependencies": {

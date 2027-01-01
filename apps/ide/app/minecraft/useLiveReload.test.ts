@@ -2,7 +2,7 @@ import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { LiveReloadStatus, ReloadPolicy } from '@salplabs/protocol'
 import { createLifetime } from '~/shared/owner'
-import { whenSettled } from '~/shared/settled'
+import { settle } from '../../test/settle'
 import { useLiveReload } from './useLiveReload'
 
 const native = vi.hoisted(() => ({
@@ -31,12 +31,6 @@ const debug = { connected: debugging, peerTrusted: local, reloadWorld: vi.fn() }
 let notify: () => void
 const owners: ReturnType<typeof createLifetime>[] = []
 
-const settle = async () => {
-  for (let i = 0; i < 6; i++) {
-    await new Promise(resolve => setTimeout(resolve, 0))
-    await whenSettled()
-  }
-}
 const read = async (path: string): Promise<LiveReloadStatus> => {
   const policy = policies[path] ?? 'ask'
   return running
@@ -211,6 +205,31 @@ it('says why it could not start, and tries again when shown', async () => {
   await settle()
   expect(live.error()).toBeNull()
   expect(live.connected()).toBe(false)
+})
+
+it('ignores a failed reload after switching projects', async () => {
+  const { live, setPath } = setup()
+  await settle()
+  const reload = Promise.withResolvers<never>()
+  native.reloadMinecraft.mockReturnValueOnce(reload.promise)
+  const pending = live.reload()
+  setPath('/b')
+  await settle()
+  reload.reject(new Error('Old project'))
+  await pending
+  await settle()
+  expect(live.open()).toBe(false)
+  expect(live.error()).toBeNull()
+})
+
+it('forgets a connection error when closing the project', async () => {
+  native.startLiveReload.mockRejectedValueOnce(new Error('No free port'))
+  const { live, setPath } = setup()
+  await settle()
+  expect(live.error()).toContain('No free port')
+  setPath(null)
+  await settle()
+  expect(live.error()).toBeNull()
 })
 
 it('saves a choice even if another project opens before its turn', async () => {

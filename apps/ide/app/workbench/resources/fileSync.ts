@@ -1,4 +1,4 @@
-import { isOperationRetired } from '@salplabs/ide-core/workspace'
+import { isOperationRetired, OperationRetiredError } from '@salplabs/ide-core/workspace'
 import { untrack } from '@solidjs/signals'
 import type { SaveResult } from '~/files/documentWriter'
 import type { ReversibleHistory } from '~/workbench/editor/history'
@@ -243,7 +243,11 @@ export function createFileSync<C>(
         }
         if (useDisk && resolved.external !== null)
           return loadAndPublish(resolved.external, isCurrent)
-        if (!useDisk && !isSame(disk, resolved.external)) setDisk(resolved.external, false)
+        if (!useDisk) {
+          // The user chose this baseline. Earlier attempts no longer authorize a replacement.
+          attempts = []
+          if (!isSame(disk, resolved.external)) setDisk(resolved.external, false)
+        }
         conflict = null
         return true
       }, false)
@@ -386,9 +390,17 @@ export function createFileSync<C>(
     },
     isChanged,
     isUnsaved,
-    /** Whether a save may replace these contents of the file. */
-    isExpected: (found: C | null) =>
-      found === null ? disk == null : isSame(disk, found) || isAttempt(found),
+    /** A refused write cannot explain a later change on disk. */
+    isExpected(found: DiskRead<C>): boolean {
+      if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
+      if (
+        found !== undefined &&
+        (found === null ? disk == null : isSame(disk, found) || isAttempt(found))
+      )
+        return true
+      attempts.pop()
+      return false
+    },
     loaded,
     markClean,
     report,

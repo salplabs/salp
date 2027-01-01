@@ -1,7 +1,7 @@
+import { WorkspaceMove } from '@salplabs/ide-core/workspace'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { expect, it } from 'vitest'
 import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
-import { documentPathSuffix } from './documentIdentity'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
@@ -71,7 +71,7 @@ it('hosts a second resource editor through its tab definition and shared binary 
   expect(binary.snapshot().value).toBe(1)
 
   // The feature's secondary path controls session identity, independently of the primary path.
-  workspace.groupStore.remapPath('indexes', 'metadata')
+  workspace.groupStore.remapPath(new WorkspaceMove('indexes', 'metadata'))
   expect(first.path).toBe('assets/scene.bin')
   expect(first.indexPath).toBe('metadata/scene.json')
   const refreshed = host.acquire(first)
@@ -113,11 +113,8 @@ it('reveals and retains dynamic secondary sources for an independent contributed
           get sourcePaths() {
             return paths
           },
-          filesMoved: (from: string, to: string) => {
-            paths = paths.map(path => {
-              const suffix = documentPathSuffix(path, from)
-              return suffix === null ? path : `${to}${suffix}`
-            })
+          filesMoved: (move: WorkspaceMove) => {
+            paths = paths.map(path => move.destination(path) ?? path)
           }
         }))
       ]

@@ -126,7 +126,7 @@ function createThreadView(
       return thread().resumeAt ?? null
     },
     get suggestion() {
-      return preferences.agentSuggestions() ? (next.suggestions.value[id] ?? null) : null
+      return preferences.agentSuggestions() ? (next.suggestions.value[id]?.text ?? null) : null
     },
     get settings() {
       return settings()

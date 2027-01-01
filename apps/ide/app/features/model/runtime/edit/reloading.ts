@@ -9,7 +9,7 @@ import type { ModelEditState } from './state'
 export function bindModelLoading(
   props: ModelEditPanelProps,
   {
-    state: { selection, document, texturePaths },
+    state: { selection, document, texturePaths, writeModelViewState },
     openAnimation,
     animation,
     session
@@ -30,7 +30,7 @@ export function bindModelLoading(
       untrack(() => {
         if (path === previous) return
         // Persist UI/document state under the path we are leaving.
-        if (previous && document()) selection.writeModelViewState()
+        if (previous && document()) writeModelViewState()
         animation.resetInitialTool()
         void session.initDocument()
       }),

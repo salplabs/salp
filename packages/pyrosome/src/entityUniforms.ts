@@ -5,7 +5,7 @@ import type { EntityDraw, EntityMesh } from './entity'
  * Binding ranges exclude the padding between aligned records. */
 export class EntityUniforms {
   readonly stride: number
-  private data = new Float32Array(0)
+  data = new Float32Array(0)
   constructor(alignment: number) {
     this.stride = Math.ceil(224 / alignment) * alignment
   }

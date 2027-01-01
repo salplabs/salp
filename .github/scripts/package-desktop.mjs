@@ -40,7 +40,7 @@ export function desktopAssets(platform, bundleRoot) {
   })
 }
 
-main(import.meta.url, async () => {
+await main(import.meta.main, async () => {
   const { values } = parseArgs({
     options: {
       platform: { type: 'string' },

@@ -85,3 +85,14 @@ it('reports failure for the batch and accepts subsequent work', async () => {
   expect(seen).toEqual([2])
   expect(queue.idle).toBe(true)
 })
+
+it('accepts undefined as the newest waiting value', async () => {
+  const seen: (number | undefined)[] = []
+  const queue = createLatestValueQueue((value: number | undefined) => {
+    seen.push(value)
+  })
+  const pending = queue.push(1)
+  await queue.push(undefined)
+  await pending
+  expect(seen).toEqual([undefined])
+})

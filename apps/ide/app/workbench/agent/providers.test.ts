@@ -117,3 +117,19 @@ it('remembers what new threads start with', () => {
   })
   expect(again.defaults.now.webSearch).toBe(true)
 })
+
+it('keeps live usage updates while fetching plan limits', async () => {
+  const { providers } = setup()
+  providers.observe(host(true))
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof fetchAgentLimits>>>()
+  vi.mocked(fetchAgentLimits).mockReturnValueOnce(pending.promise)
+  const refresh = providers.refreshLimits()
+  const live = { id: 'day', label: 'Daily', usedPercent: 50, resetsAt: null }
+  providers.addLimits('claude', [live])
+  providers.addLimits('codex', [live])
+  const week = { ...live, id: 'week' }
+  pending.resolve({ claude: { checkedAt: 1, windows: [{ ...live, usedPercent: 10 }, week] } })
+  await refresh
+  expect(providers.limits.now.claude?.windows).toEqual([live, week])
+  expect(providers.limits.now.codex?.windows).toEqual([live])
+})

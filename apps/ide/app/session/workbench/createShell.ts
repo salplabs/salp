@@ -24,8 +24,8 @@ import { createWorkbenchWorkspace } from './workspace'
 
 export function createShell(session: Session, extensions: UiExtensionHost): WorkbenchHost {
   useUiExtensions(session, extensions)
-  const { files, shell, sidebar, sidebarLayout, editor, output, closing } = session
-  const { folderSetup } = session.project
+  const { files, shell, sidebar, editor, output, closing, folderSetup, layout } = session
+  const { sidebarLayout } = layout
   const commandBar = createCommandBar(session, reportError)
   const notices = createNotices(session, reportError)
   const agent = createLatePart(async () => {
@@ -63,6 +63,7 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
   const explorer = createExplorer({
     host: sidebar.explorer,
     toast,
+    subscribeMoves: editor.documents.subscribeMoves,
     clipboardStore: editor.documents.explorerClipboard,
     savedGroups: sidebar.savedGroups,
     touchedPaths: () => session.agent()?.changes.touchedPaths() ?? [],
@@ -121,7 +122,24 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
     reportError
   })
   const commands = createShellCommands({ session, workflows, colorMode, safely, agent })
-  const windows = { session, commands, colorMode }
+  const { library, creation, exportDialog, deviceLink, buildMethod } = session
+  const windows = {
+    session: {
+      shell,
+      layout,
+      library,
+      files: { intake: files.intake },
+      editor: { documents: editor.documents },
+      output,
+      creation,
+      exportDialog,
+      deviceLink,
+      buildMethod,
+      liveReload
+    },
+    commands,
+    colorMode
+  }
   return {
     commands,
     state: createSessionState({

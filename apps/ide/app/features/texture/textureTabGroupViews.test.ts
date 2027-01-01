@@ -8,7 +8,7 @@ import {
   workbenchSessionDefinitions
 } from '../../../test/editorRegistry'
 import { openTabGroupView } from '~/workbench/tabs/savedTabViews'
-import { textureSessionDefinition } from './textureSessionDefinition'
+import { textureSessionDefinition } from './ui/parts'
 import { createTextureTab } from './textureContracts'
 
 const cleanups: Array<() => Promise<void>> = []

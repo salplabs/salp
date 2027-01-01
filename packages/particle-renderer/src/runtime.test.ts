@@ -4707,7 +4707,7 @@ describe('ParticleRuntime', () => {
         }
       }
     })
-    expect(missing.textureStatus.missing).toBe(true)
+    expect(missing.textureStatus).toMatchObject({ state: 'fallback', missing: true })
     expect(missing.diagnostics.some(entry => entry.code === 'texture-missing')).toBe(true)
     expect(missing.billboardBatch).not.toBeNull()
     expect(missing.visible).toBe(true)
@@ -4732,7 +4732,7 @@ describe('ParticleRuntime', () => {
         }
       }
     })
-    expect(decode.textureStatus.missing).toBe(false)
+    expect(decode.textureStatus).toMatchObject({ state: 'fallback', missing: false })
     expect(decode.textureStatus.resolvedPath).toBe('textures/particle/invalid.png')
     expect(decode.diagnostics.some(entry => entry.code === 'texture-decode-failed')).toBe(true)
     decodeRuntime.advance(1 / 60)
