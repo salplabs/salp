@@ -8,6 +8,7 @@ import {
   createBinaryResource,
   createProjectBinaryResource
 } from '~/workbench/resources/binaryResource'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createFilePlan, prepareDraft } from './filePlan'
 import { writeEntries } from './projectFiles'
 import { captureProjectOperation } from './projectOperation'
@@ -38,7 +39,7 @@ type Harness = ReturnType<typeof harness>
  * merge, optionally a binary), as the planner does, and return its apply.
  */
 async function planned(test: Harness, options: { binary?: boolean } = {}) {
-  const operation = captureProjectOperation(test.workspace.currentProject as never, test.documents)!
+  const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
   const capture = createFilePlan(operation, test.documents, test)
   const lang = upsertLangEntries(await capture.readText(LANG), [
     ['entity.demo:mud_pig.name', 'Mud Pig']
@@ -192,10 +193,7 @@ describe('authored feature plan publication', () => {
       if (index >= 0) directories.splice(index, 1)
       else test.files.delete(path)
     }
-    const operation = captureProjectOperation(
-      test.workspace.currentProject as never,
-      test.documents
-    )!
+    const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
     const capture = createFilePlan(operation, test.documents, test)
     const writes = ['BP/items/a.json', 'BP/items/b.json', 'BP/c.json'].map(path => ({
       path,
@@ -309,10 +307,7 @@ describe('authored feature plan publication', () => {
 
   it('takes back a companion draft the language server was told about but nobody opened', async () => {
     const test = harness()
-    const operation = captureProjectOperation(
-      test.workspace.currentProject as never,
-      test.documents
-    )!
+    const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
     const notify = vi.fn(async (path: string, source: string | null) => {
       if (path === FLIPBOOK && source !== null) throw new Error('server stopped')
     })
@@ -339,10 +334,7 @@ describe('a rename to where a document is open', () => {
 
   function renaming() {
     const test = harness({ [FROM]: '{}' })
-    const operation = captureProjectOperation(
-      test.workspace.currentProject as never,
-      test.documents
-    )!
+    const operation = captureProjectOperation(test.workspace.projectNow as never, test.documents)!
     const rename = vi.spyOn(test.fs, 'rename')
     test.documents.open({ path: FROM, content: '{}', preview: false })
     return {
@@ -377,14 +369,14 @@ describe('a rename to where a document is open', () => {
     ['folder', 'BP/entities', 'BP/animals']
   ])('moves no closed %s onto a draft that was never saved', async (_, from, to) => {
     const { documents, move, rename } = renaming()
-    documents.close(documents.getByPath(FROM)!.id)
+    documents.closeDeleted(FROM)
     const draft = { content: '{"to":1}', baseline: null, dirty: true, preview: false }
     documents.open({ path: TO, ...draft })
     documents.open({ path: 'BP/animals/pig.json', ...draft })
 
     await expect(move(from, to)).rejects.toThrow(`${TO} is still open`)
     expect(rename).not.toHaveBeenCalled()
-    documents.close(documents.getByPath(TO)!.id)
+    documents.closeDeleted(TO, new DiscardedEdits(documents.unsavedWithinNow(TO)))
     await move(from, to)
     expect(rename).toHaveBeenCalledWith(from, to)
   })
@@ -434,15 +426,15 @@ describe('a rename to where a document is open', () => {
     await expect(move(FROM, TO)).rejects.toThrow('Disk is full')
     documents.open({ path: TO, content: '{}', preview: false })
     await expect(move(FROM, TO)).rejects.toThrow(`${TO} is still open`)
-    documents.close(documents.getByPath(TO)!.id)
+    documents.closeDeleted(TO)
     expect(() => documents.resources.acquireDocument(TO).release()).not.toThrow()
   })
 
   it('works once that document is closed', async () => {
     const { documents, move } = renaming()
     const moving = documents.getResource(FROM)!
-    const { active } = documents.open({ path: TO, content: '{}', preview: false })
-    documents.close(active.id)
+    documents.open({ path: TO, content: '{}', preview: false })
+    documents.closeDeleted(TO)
     await move(FROM, TO)
     expect(documents.getResource(TO)).toBe(moving)
     expect(documents.getResource(FROM)).toBeUndefined()

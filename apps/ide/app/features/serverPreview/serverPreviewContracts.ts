@@ -6,14 +6,15 @@ import {
 } from '~/workbench/editor/ideTabs'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
-interface IdeServerEntityPreviewTab extends IdeTabBase {
+export interface IdeServerEntityPreviewTab extends IdeTabBase {
   kind: 'server-entity-preview'
   path: string
 }
-interface IdeServerBlockPreviewTab extends IdeTabBase {
+export interface IdeServerBlockPreviewTab extends IdeTabBase {
   kind: 'server-block-preview'
   path: string
 }
+export type IdeServerPreviewTab = IdeServerEntityPreviewTab | IdeServerBlockPreviewTab
 type ServerPreviewTabInput = { id?: string; path: string; title?: string; preview?: boolean }
 const lifecycle: EditorTabLifecycle = {
   editable: false,

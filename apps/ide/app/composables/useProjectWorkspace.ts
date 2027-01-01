@@ -111,13 +111,6 @@ async function loadDesktopRuntime() {
 export type ProjectWorkspaceOptions = {
   initialProjectId?: string | null
   beforeReleaseCurrent?(current: OpenedProject | null, next: OpenedProject | null): Promise<void>
-  /** Asks whether `next` may replace the open project, which was usable while `next` loaded. */
-  confirmReplace?(next: OpenedProject): Promise<boolean>
-  /**
-   * Closes the open project after its folder disappeared. The page routes this through its
-   * unsaved-changes guard; resolve `false` to keep the project open. Defaults to closing.
-   */
-  closeMissingProject?(close: () => Promise<void>): Promise<boolean>
   /** Asks before an opened folder of packs gets a `config.json`. Without it, none does. */
   confirmFolderSetup?: ConfirmFolderSetup
 }
@@ -730,6 +723,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     }
   }
 
+  let confirmReplace: ((next: OpenedProject) => Promise<boolean>) | undefined
   const selection = createProjectSelection<OpenedProject>({
     current: () => commandState.project,
     publish(opened) {
@@ -747,7 +741,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     },
     release: opened => opened.session.dispose(),
     beforeReleaseCurrent: options.beforeReleaseCurrent,
-    confirmReplace: options.confirmReplace
+    confirmReplace: async next => (await confirmReplace?.(next)) ?? true
   })
   const disposeCurrent = () => selection.close()
 
@@ -1302,6 +1296,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
   // A project the user chose to keep open after its folder vanished is not asked about again.
   let keptMissing: OpenedProject | null = null
   const settledSelection = () => catalogMutations === 0 && !workspaceIsLoading(workspacePhase)
+  let closeMissing: ((close: () => Promise<void>) => Promise<boolean>) | undefined
   async function closeIfFolderMissing() {
     const current = commandState.project
     if (checkingOpenFolder || !current || current.origin !== 'native') return
@@ -1315,7 +1310,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
       markProjectMissing(current.id)
       setError(missingFolderMessage(entry ?? current))
       const close = () => disposeCurrent()
-      const closed = await (options.closeMissingProject?.(close) ?? close().then(() => true))
+      const closed = await (closeMissing?.(close) ?? close().then(() => true))
       if (!closed) keptMissing = current
     } catch (cause) {
       console.warn('[salp] Could not close a project whose folder is missing.', cause)
@@ -1412,7 +1407,21 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
 
   return {
     snapshot,
-    currentProject: () => commandState.project,
+    /**
+     * Sets what decides whether `next` may replace the open project, which was usable while `next`
+     * loaded. Without it, every project may.
+     */
+    onReplace(handler: NonNullable<typeof confirmReplace>) {
+      confirmReplace = handler
+    },
+    /**
+     * Sets what closes the open project after its folder disappeared. It calls `close`, or resolves
+     * to `false` to keep the project open. Without it, the project just closes.
+     */
+    onFolderMissing(handler: NonNullable<typeof closeMissing>) {
+      closeMissing = handler
+    },
+    projectNow: () => commandState.project,
     /** Transfer a prepared session into canonical selection ownership. */
     activateProject: (opened: OpenedProject) => beginProjectSelection()(opened),
     runtimeKind,

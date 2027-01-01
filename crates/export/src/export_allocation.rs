@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+use xxhash_rust::xxh3::xxh3_128;
 
 const LIMIT: usize = 1024 * 1024;
 /// Maximum supported size of artifact receipts in bytes.
@@ -36,6 +37,9 @@ struct Record {
     label: String,
     last: u64,
     sequence: u64,
+    /// What the pack held when it got version `last`, as in [`Group::contents`].
+    #[serde(default)]
+    contents: String,
 }
 /// The channels `ledger` has allocated versions on.
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,12 +60,6 @@ pub(crate) fn channels(ledger: &str) -> Option<Vec<String>> {
 /// The channel a `label` has under one history, or one CI scope.
 fn channel(label: &str, authority: &str) -> String {
     format!("{label}-{authority}")
-}
-/// One version for several archives, each with its own allocation.
-#[derive(Debug)]
-pub(crate) struct Reservation {
-    pub(crate) ledger: String,
-    pub(crate) allocations: Vec<ExportAllocation>,
 }
 
 pub fn validate_label(label: &str) -> Result<()> {
@@ -103,44 +101,54 @@ pub type ArchiveFiles = BTreeMap<String, Vec<u8>>;
 /// depend on how a zip lays them out. File contents use XXH3-128, which
 /// detects changed exports about ten times faster than SHA-256 over assets.
 pub(crate) fn files_digest(files: &ArchiveFiles) -> String {
-    entries_digest(
-        files
-            .iter()
-            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
-    )
+    entries_digest(hashed(files).into_iter())
 }
 
-/// [`files_digest`] of entries sorted by path.
-fn entries_digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
+/// The paths of `files`, sorted, each with the hash of its content.
+fn hashed(files: &ArchiveFiles) -> Vec<(&str, u128)> {
+    files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), xxh3_128(bytes)))
+        .collect()
+}
+
+/// [`files_digest`] of [`hashed`] entries.
+fn entries_digest<'a>(entries: impl Iterator<Item = (&'a str, u128)>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"salp-archive-files-v2");
-    for (path, bytes) in files {
+    for (path, hash) in entries {
         hasher.update((path.len() as u64).to_le_bytes());
         hasher.update(path.as_bytes());
-        hasher.update(xxhash_rust::xxh3::xxh3_128(bytes).to_be_bytes());
+        hasher.update(hash.to_be_bytes());
     }
     hex(&hasher.finalize())
 }
 
-/// The packs a version is for: their header UUIDs and the highest version one
-/// was authored with. A pack that several archives hold counts once.
-#[derive(Default)]
+/// The packs of one archive, which holds each of them once.
 struct Packs {
-    ids: BTreeSet<String>,
+    /// Their header UUIDs, each with the digest of the files in its folder.
+    contents: BTreeMap<String, String>,
+    /// The highest version one was authored with.
     authored: u64,
+    /// [`files_digest`] of the archive.
+    source_digest: String,
 }
 
 impl Packs {
-    /// The packs of one archive, which holds each of them once.
     fn scan(files: &ArchiveFiles) -> Result<Self> {
-        let mut packs = Self::default();
         if files.len() > 100_000 {
             return Err(miette!("export archive exceeds 100,000 entries"));
         }
+        let entries = hashed(files);
+        let mut contents = BTreeMap::new();
+        let mut authored = 0;
         for (path, bytes) in files {
-            if path != "manifest.json" && !path.ends_with("/manifest.json") {
+            let Some(folder) = path
+                .strip_suffix("manifest.json")
+                .filter(|folder| folder.is_empty() || folder.ends_with('/'))
+            else {
                 continue;
-            }
+            };
             if bytes.len() > LIMIT {
                 return Err(miette!("export manifest exceeds 1 MiB"));
             }
@@ -157,42 +165,79 @@ impl Packs {
                 .ok_or_else(|| {
                     miette!("manifest {path} has no header version of three numbers up to 65535")
                 })?;
-            packs.authored = packs.authored.max(encode(version)?);
-            if packs.ids.contains(&id) {
+            authored = authored.max(encode(version)?);
+            if contents.contains_key(&id) {
                 return Err(miette!("duplicate exported pack identity {id}"));
             }
-            packs.ids.insert(id);
+            // Without the folder's name, which depends on the archive's format.
+            let first = entries.partition_point(|(path, _)| *path < folder);
+            let held = entries[first..]
+                .iter()
+                .map_while(|(path, hash)| Some((path.strip_prefix(folder)?, *hash)));
+            contents.insert(id, entries_digest(held));
         }
-        if packs.ids.is_empty() {
+        if contents.is_empty() {
             return Err(miette!(
                 "no behavior/resource pack manifests available for version allocation"
             ));
         }
-        Ok(packs)
+        Ok(Self {
+            contents,
+            authored,
+            source_digest: entries_digest(entries.into_iter()),
+        })
     }
 
     fn scan_all(archives: &[&ArchiveFiles]) -> Result<Vec<Self>> {
         archives.iter().map(|files| Self::scan(files)).collect()
     }
 
-    fn union(archives: &[Self]) -> Self {
-        Self {
-            ids: archives
-                .iter()
-                .flat_map(|packs| packs.ids.iter().cloned())
-                .collect(),
-            authored: archives
-                .iter()
-                .map(|packs| packs.authored)
-                .max()
-                .unwrap_or(0),
-        }
-    }
-
     /// Names this set of packs in an allocation.
     fn project(&self) -> String {
-        let ids = self.ids.iter().map(String::as_str).collect::<Vec<_>>();
+        let ids = self.contents.keys().map(String::as_str).collect::<Vec<_>>();
         digest(ids.join("\0").as_bytes())
+    }
+}
+
+/// The highest version a pack of `archives` was authored with.
+fn highest_authored(archives: &[Packs]) -> u64 {
+    archives
+        .iter()
+        .map(|packs| packs.authored)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The packs of archives that get one version on the channel `label`. A pack
+/// that several of them hold counts once.
+struct Group<'a> {
+    label: &'a str,
+    /// Their keys in the ledger, each with a digest of what the pack holds.
+    contents: BTreeMap<String, String>,
+    authored: u64,
+}
+
+impl<'a> Group<'a> {
+    fn new(label: &'a str, archives: &[Packs]) -> Self {
+        // A label can name a pack differently in each archive.
+        let mut held = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for (id, contents) in archives.iter().flat_map(|packs| &packs.contents) {
+            held.entry(id).or_default().insert(contents);
+        }
+        let contents = held
+            .into_iter()
+            .map(|(id, contents)| {
+                let contents = contents.into_iter().collect::<String>();
+                // Half a digest, so a full ledger stays below its size limit.
+                let contents = digest(contents.as_bytes())[..32].to_owned();
+                (digest(format!("{id}\0{label}").as_bytes()), contents)
+            })
+            .collect();
+        Self {
+            label,
+            contents,
+            authored: highest_authored(archives),
+        }
     }
 }
 
@@ -222,8 +267,7 @@ pub(crate) fn build_allocations(
         return Err(miette!("build numbers start at 1"));
     }
     let packs = Packs::scan_all(archives)?;
-    let version = Packs::union(&packs)
-        .authored
+    let version = highest_authored(&packs)
         .max(minimum.map(encode).transpose()?.unwrap_or(0))
         .checked_add(number)
         .filter(|version| *version <= MAX_VERSION)
@@ -240,7 +284,7 @@ pub(crate) fn build_allocations(
         authority,
         sequence: number,
     };
-    Ok(version.allocate(label, archives, &packs))
+    Ok(version.allocate(label, &packs))
 }
 
 /// A channel's version, before it is given to archives.
@@ -251,42 +295,56 @@ struct Version {
 }
 
 impl Version {
-    /// This version for each of `archives`, which hold `packs`.
-    fn allocate(
-        &self,
-        label: &str,
-        archives: &[&ArchiveFiles],
-        packs: &[Packs],
-    ) -> Vec<ExportAllocation> {
+    /// This version for each of `archives`.
+    fn allocate(&self, label: &str, archives: &[Packs]) -> Vec<ExportAllocation> {
         archives
             .iter()
-            .zip(packs)
-            .map(|(files, packs)| ExportAllocation {
+            .map(|packs| ExportAllocation {
                 identity: self.identity.clone(),
                 authority: self.authority.clone(),
                 label: label.to_owned(),
                 project: packs.project(),
                 authored_version: decode(packs.authored),
                 sequence: self.sequence,
-                source_digest: files_digest(files),
+                source_digest: packs.source_digest.clone(),
             })
             .collect()
     }
 }
 
-/// Pure allocation of one version for `archives`. Prefer [`crate::Channel::assign`].
+/// When packs get a new version.
+#[derive(Clone, Copy)]
+pub(crate) enum Advance {
+    /// Once one of them holds something else than at its last version.
+    Changed,
+    Always,
+}
+
+/// One version for `archives`, and the next ledger when it changed. Prefer
+/// [`crate::Channel::assign`].
 pub(crate) fn reserve(
     archives: &[&ArchiveFiles],
     label: &str,
     previous: Option<&str>,
     minimum: Option<[u32; 3]>,
-) -> Result<Reservation> {
+    advance: Advance,
+) -> Result<(Vec<ExportAllocation>, Option<String>)> {
     let packs = Packs::scan_all(archives)?;
-    let (ledger, version) = advance(&Packs::union(&packs), label, previous, minimum)?;
-    Ok(Reservation {
-        ledger: write_ledger(&ledger)?,
-        allocations: version.allocate(label, archives, &packs),
-    })
+    let group = Group::new(label, &packs);
+    let minimum = minimum.map(encode).transpose()?.unwrap_or(0);
+    let mut ledger = read_ledger(previous)?;
+    let current = match advance {
+        Advance::Changed => ledger.unchanged(&group, minimum),
+        Advance::Always => None,
+    };
+    let (version, next) = match current {
+        Some(version) => (version, None),
+        None => {
+            let version = ledger.advance(&group, minimum)?;
+            (version, Some(write_ledger(&ledger)?))
+        }
+    };
+    Ok((version.allocate(label, &packs), next))
 }
 
 fn write_ledger(ledger: &Ledger) -> Result<String> {
@@ -316,7 +374,7 @@ impl PackRelease {
         Some(Self {
             key: digest(format!("{}\0{variant}", manifest.id).as_bytes()),
             version: encode(manifest.version).ok()?,
-            digest: entries_digest(files.iter().copied()),
+            digest: entries_digest(files.iter().map(|(path, bytes)| (*path, xxh3_128(bytes)))),
         })
     }
 }
@@ -402,72 +460,93 @@ fn read_ledger(previous: Option<&str>) -> Result<Ledger> {
     }
 }
 
-/// The next version of `packs` on the channel `label`, and the ledger that
-/// records it.
-fn advance(
-    packs: &Packs,
-    label: &str,
-    previous: Option<&str>,
-    minimum: Option<[u32; 3]>,
-) -> Result<(Ledger, Version)> {
-    validate_label(label)?;
-    let mut ledger = read_ledger(previous)?;
-    // Track each authored header independently. Adding/removing a pack must not
-    // reset an existing pack/template's counter by changing a pack-set hash.
-    let keys: Vec<_> = packs
-        .ids
-        .iter()
-        .map(|id| digest(format!("{id}\0{label}").as_bytes()))
-        .collect();
-    let added = keys
-        .iter()
-        .filter(|key| !ledger.records.contains_key(*key))
-        .count();
-    if ledger.records.len() + added > 4096 {
-        return Err(miette!(
-            "export authority has reached its 4096 pack/channel limit"
-        ));
+impl Ledger {
+    /// The version the packs of `group` have in common, unless one of them got
+    /// a newer one without the others.
+    fn latest(&self, group: &Group<'_>) -> Option<Version> {
+        let mut records = group.contents.keys().map(|key| self.records.get(key));
+        let first = records.next()??;
+        records
+            .all(|record| {
+                record.is_some_and(|record| {
+                    (record.last, record.sequence) == (first.last, first.sequence)
+                })
+            })
+            .then(|| self.version(group.label, first.last, first.sequence))
     }
-    let floor = keys
-        .iter()
-        .filter_map(|key| ledger.records.get(key).map(|r| r.last))
-        .max()
-        .unwrap_or(0)
-        .max(packs.authored);
-    let version = floor
-        .checked_add(1)
-        .filter(|v| *v <= MAX_VERSION)
-        .ok_or_else(|| {
-            miette!("Minecraft version space exhausted for this channel; choose a new channel")
-        })?
-        .max(minimum.map(encode).transpose()?.unwrap_or(0));
-    let sequence = keys
-        .iter()
-        .filter_map(|key| ledger.records.get(key).map(|r| r.sequence))
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .filter(|v| *v <= MAX_VERSION)
-        .ok_or_else(|| miette!("export sequence exhausted"))?;
-    for key in keys {
-        ledger.records.insert(
-            key,
-            Record {
-                label: label.to_owned(),
-                last: version,
-                sequence,
+
+    /// [`Self::latest`], from `minimum` on, if the packs still hold the same.
+    fn unchanged(&self, group: &Group<'_>, minimum: u64) -> Option<Version> {
+        group
+            .contents
+            .iter()
+            .all(|(key, contents)| {
+                self.records
+                    .get(key)
+                    .is_some_and(|record| record.contents == *contents && record.last >= minimum)
+            })
+            .then(|| self.latest(group))?
+    }
+
+    /// Give the packs of `group` the next version, at least `minimum`.
+    fn advance(&mut self, group: &Group<'_>, minimum: u64) -> Result<Version> {
+        validate_label(group.label)?;
+        // Track each authored header independently. Adding/removing a pack must not
+        // reset an existing pack/template's counter by changing a pack-set hash.
+        let records = || {
+            group
+                .contents
+                .keys()
+                .filter_map(|key| self.records.get(key))
+        };
+        let added = group.contents.len() - records().count();
+        if self.records.len() + added > 4096 {
+            return Err(miette!(
+                "export authority has reached its 4096 pack/channel limit"
+            ));
+        }
+        let last = records()
+            .map(|record| record.last)
+            .max()
+            .unwrap_or(0)
+            .max(group.authored)
+            .checked_add(1)
+            .filter(|version| *version <= MAX_VERSION)
+            .ok_or_else(|| {
+                miette!("Minecraft version space exhausted for this channel; choose a new channel")
+            })?
+            .max(minimum);
+        let sequence = records()
+            .map(|record| record.sequence)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .filter(|sequence| *sequence <= MAX_VERSION)
+            .ok_or_else(|| miette!("export sequence exhausted"))?;
+        for (key, contents) in &group.contents {
+            self.records.insert(
+                key.clone(),
+                Record {
+                    label: group.label.to_owned(),
+                    last,
+                    sequence,
+                    contents: contents.clone(),
+                },
+            );
+        }
+        Ok(self.version(group.label, last, sequence))
+    }
+
+    fn version(&self, label: &str, version: u64, sequence: u64) -> Version {
+        Version {
+            identity: ExportIdentity {
+                channel: channel(label, &self.authority),
+                version: decode(version),
             },
-        );
+            authority: self.authority.clone(),
+            sequence,
+        }
     }
-    let version = Version {
-        identity: ExportIdentity {
-            channel: channel(label, &ledger.authority),
-            version: decode(version),
-        },
-        authority: ledger.authority.clone(),
-        sequence,
-    };
-    Ok((ledger, version))
 }
 
 /// Whether `allocations`, one per archive, are one version and still the newest
@@ -478,21 +557,16 @@ pub(crate) fn still_latest(
     ledger: &str,
     allocations: &[&ExportAllocation],
 ) -> Result<bool> {
-    let Some((first, rest)) = allocations.split_first() else {
+    let Some(first) = allocations.first() else {
         return Ok(true);
     };
-    if rest
-        .iter()
-        .any(|other| other.identity != first.identity || other.sequence != first.sequence)
-    {
-        return Ok(false);
-    }
-    let packs = Packs::union(&Packs::scan_all(manifests)?);
-    let (_, next) = advance(&packs, &first.label, Some(ledger), None)?;
-    Ok(next.identity.channel == first.identity.channel
-        && next.authority == first.authority
-        && next.sequence == first.sequence.saturating_add(1)
-        && encode(next.identity.version)? == encode(first.identity.version)?.saturating_add(1))
+    let packs = Packs::scan_all(manifests)?;
+    let latest = read_ledger(Some(ledger))?.latest(&Group::new(&first.label, &packs));
+    Ok(latest.is_some_and(|latest| {
+        allocations.iter().all(|allocation| {
+            allocation.identity == latest.identity && allocation.sequence == latest.sequence
+        })
+    }))
 }
 
 /// What a world's receipt records beside its packs' identities.
@@ -805,19 +879,6 @@ pub fn native_state_path() -> Result<std::path::PathBuf> {
     Ok(state.join("export_authority_v1.json"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn reserve_native(
-    path: &std::path::Path,
-    archives: &[&ArchiveFiles],
-    label: &str,
-    minimum: Option<[u32; 3]>,
-) -> Result<Vec<ExportAllocation>> {
-    update_native(path, |previous| {
-        let reserved = reserve(archives, label, previous, minimum)?;
-        Ok((reserved.allocations, Some(reserved.ledger)))
-    })
-}
-
 /// Files an update to this ledger can change, including the temporary
 /// sibling that is renamed into place before a watcher sees the event.
 #[cfg(not(target_arch = "wasm32"))]
@@ -903,11 +964,20 @@ mod tests {
             .map(|(path, bytes)| (path.to_string(), bytes))
             .collect())
     }
-    /// One archive's reservation.
+    /// One archive's reservation and the ledger after it.
     #[derive(Debug)]
     struct Single {
         ledger: String,
         allocation: ExportAllocation,
+    }
+    fn reserve_group(
+        archives: &[&ArchiveFiles],
+        previous: Option<&str>,
+    ) -> (Vec<ExportAllocation>, String) {
+        let (allocations, next) =
+            super::reserve(archives, "local", previous, None, Advance::Changed).unwrap();
+        let ledger = next.or(previous.map(str::to_owned)).unwrap();
+        (allocations, ledger)
     }
     fn reserve_files(
         files: &ArchiveFiles,
@@ -915,11 +985,12 @@ mod tests {
         previous: Option<&str>,
         minimum: Option<[u32; 3]>,
     ) -> Result<Single> {
-        let mut reserved = super::reserve(&[files], label, previous, minimum)?;
-        assert_eq!(reserved.allocations.len(), 1);
+        let (mut allocations, next) =
+            super::reserve(&[files], label, previous, minimum, Advance::Changed)?;
+        assert_eq!(allocations.len(), 1);
         Ok(Single {
-            ledger: reserved.ledger,
-            allocation: reserved.allocations.remove(0),
+            ledger: next.or(previous.map(str::to_owned)).unwrap(),
+            allocation: allocations.remove(0),
         })
     }
     fn reserve(
@@ -945,14 +1016,11 @@ mod tests {
         )
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn reserve_native(
-        path: &std::path::Path,
-        archive: &[u8],
-        label: &str,
-        minimum: Option<[u32; 3]>,
-    ) -> Result<ExportAllocation> {
-        super::reserve_native(path, &[&archive_files(archive)?], label, minimum)
-            .map(|mut allocations| allocations.remove(0))
+    fn reserve_native(path: &std::path::Path, files: &ArchiveFiles) -> Result<ExportAllocation> {
+        update_native(path, |previous| {
+            super::reserve(&[files], "local", previous, None, Advance::Changed)
+        })
+        .map(|mut allocations| allocations.remove(0))
     }
     fn archive(version: [u32; 3]) -> Vec<u8> {
         let manifest = serde_json::to_vec(&serde_json::json!({"format_version":2,"header":{"uuid":"11111111-1111-4111-8111-111111111111","version":version},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":version}]})).unwrap();
@@ -1021,9 +1089,8 @@ mod tests {
             .into_temp_path();
         std::fs::remove_file(&state).unwrap();
         let path = std::path::Path::new(state.file_name().unwrap());
-        let source = archive([1, 0, 0]);
-        let first = reserve_native(path, &source, "local", None);
-        let second = reserve_native(path, &source, "local", None);
+        let first = reserve_native(path, &packs(b"a", false));
+        let second = reserve_native(path, &packs(b"b", false));
         std::fs::remove_file(path.with_extension("lock")).unwrap();
         let first = first.unwrap();
         let second = second.unwrap();
@@ -1032,8 +1099,8 @@ mod tests {
         assert_eq!(second.identity.version, [1, 0, 2]);
         assert_eq!(second.sequence, 2);
         assert_eq!(
-            reserve(
-                &source,
+            reserve_files(
+                &packs(b"c", false),
                 "local",
                 Some(&std::fs::read_to_string(path).unwrap()),
                 None
@@ -1062,8 +1129,8 @@ mod tests {
     #[test]
     fn archives_reserved_together_get_one_version_and_count_shared_packs_once() {
         let (addon, pack) = (packs(b"a", true), packs(b"b", false));
-        let first = super::reserve(&[&addon, &pack], "local", None, None).unwrap();
-        let [one, two] = first.allocations.as_slice() else {
+        let (allocations, ledger) = reserve_group(&[&addon, &pack], None);
+        let [one, two] = allocations.as_slice() else {
             panic!("an allocation per archive");
         };
         assert_eq!(one.identity, two.identity);
@@ -1077,15 +1144,17 @@ mod tests {
         assert!(super::finalize(addon.clone(), two, None).is_err());
 
         // A floor applies to all; a later group advances past every member.
-        let alone = reserve_files(&pack, "local", Some(&first.ledger), Some([3, 0, 0])).unwrap();
+        let alone = reserve_files(&pack, "local", Some(&ledger), Some([3, 0, 0])).unwrap();
         assert_eq!(alone.allocation.identity.version, [3, 0, 0]);
-        let next = super::reserve(&[&addon, &pack], "local", Some(&alone.ledger), None).unwrap();
+        let (next, ledger) = reserve_group(&[&addon, &pack], Some(&alone.ledger));
         assert!(next
-            .allocations
             .iter()
             .all(|allocation| allocation.identity.version == [3, 0, 1]
                 && allocation.sequence == 3
                 && allocation.identity.channel == one.identity.channel));
+        // Also when a pack isn't the same in all of them, the group keeps its version.
+        let (again, _) = reserve_group(&[&addon, &pack], Some(&ledger));
+        assert_eq!(again[0].identity, next[0].identity);
 
         let built = build_allocations(&[&addon, &pack], "local", "s", 5, None).unwrap();
         assert_eq!(built[0].identity, built[1].identity);
@@ -1096,13 +1165,13 @@ mod tests {
     #[test]
     fn a_group_is_latest_until_any_of_its_packs_gets_a_newer_version() {
         let (addon, pack) = (packs(b"a", true), packs(b"b", false));
-        let first = super::reserve(&[&addon, &pack], "local", None, None).unwrap();
-        let allocations = first.allocations.iter().collect::<Vec<_>>();
+        let (first, ledger) = reserve_group(&[&addon, &pack], None);
+        let allocations = first.iter().collect::<Vec<_>>();
         let archives = [&addon, &pack];
-        assert!(super::still_latest(&archives, &first.ledger, &allocations).unwrap());
-        assert!(latest(&pack, &first.ledger, allocations[1]).unwrap());
+        assert!(super::still_latest(&archives, &ledger, &allocations).unwrap());
+        assert!(latest(&pack, &ledger, allocations[1]).unwrap());
         // Another channel doesn't touch it; one pack's export on this one does.
-        let other = reserve_files(&pack, "beta", Some(&first.ledger), None).unwrap();
+        let other = reserve_files(&pack, "beta", Some(&ledger), None).unwrap();
         assert!(super::still_latest(&archives, &other.ledger, &allocations).unwrap());
         let newer = reserve_files(&pack, "local", Some(&other.ledger), None).unwrap();
         assert!(!super::still_latest(&archives, &newer.ledger, &allocations).unwrap());
@@ -1150,10 +1219,85 @@ mod tests {
     }
 
     #[test]
-    fn restart_release_changes_and_explicit_floors_never_reuse_or_lower_a_version() {
+    fn packs_keep_their_version_until_one_of_them_changes() {
+        let addon = packs(b"a", true);
+        let (first, ledger) = reserve_group(&[&addon], None);
+        let version = first[0].identity.version;
+        let next = |archives: &[&ArchiveFiles], ledger: &str| {
+            let (allocations, next) =
+                super::reserve(archives, "local", Some(ledger), None, Advance::Changed).unwrap();
+            (allocations[0].identity.version, next)
+        };
+        assert_eq!(next(&[&addon], &ledger), (version, None));
+        // In a world they have other folders and files around them.
+        let mut world = ArchiveFiles::from([("level.dat".into(), b"level".to_vec())]);
+        for (path, bytes) in &addon {
+            world.insert(format!("behavior_packs/Demo_{path}"), bytes.clone());
+        }
+        assert_eq!(next(&[&world], &ledger), (version, None));
+        assert_eq!(next(&[&addon, &world], &ledger), (version, None));
+        assert_eq!(next(&[&packs(b"a", false)], &ledger), (version, None));
+
+        // One changed pack gives both the next version, and going back to what
+        // they held before another one.
+        let [major, minor, patch] = version;
+        let (changed, newer) = next(&[&packs(b"b", true)], &ledger);
+        assert_eq!(changed, [major, minor, patch + 1]);
+        let (back, newer) = next(&[&addon], &newer.unwrap());
+        assert_eq!(back, [major, minor, patch + 2]);
+        // Packs with different versions get a common one.
+        let (_, newer) = next(&[&packs(b"b", false)], &newer.unwrap());
+        let (both, _) = next(&[&packs(b"b", true)], &newer.unwrap());
+        assert_eq!(both, [major, minor, patch + 4]);
+
+        // Without what a pack held, it counts as changed.
+        let mut old: serde_json::Value = serde_json::from_str(&ledger).unwrap();
+        for record in old["records"].as_object_mut().unwrap().values_mut() {
+            record.as_object_mut().unwrap().remove("contents");
+        }
+        let (after, _) = next(&[&addon], &old.to_string());
+        assert_eq!(after, [major, minor, patch + 1]);
+        // A caller that names only the manifests decides itself.
+        let (always, _) =
+            super::reserve(&[&addon], "local", Some(&ledger), None, Advance::Always).unwrap();
+        assert_eq!(always[0].identity.version, [major, minor, patch + 1]);
+    }
+
+    #[test]
+    fn a_full_ledger_fits_its_size_limit() {
+        let ledger = Ledger {
+            version: 1,
+            authority: "f".repeat(32),
+            records: (0..4096)
+                .map(|index| {
+                    let record = Record {
+                        label: "l".repeat(31),
+                        last: MAX_VERSION,
+                        sequence: MAX_VERSION,
+                        contents: "f".repeat(32),
+                    };
+                    (digest(format!("record {index}").as_bytes()), record)
+                })
+                .collect(),
+            releases: (0..MAX_RELEASES)
+                .map(|index| {
+                    let release = Release {
+                        version: MAX_VERSION,
+                        digest: digest(b"release"),
+                    };
+                    (digest(format!("release {index}").as_bytes()), release)
+                })
+                .collect(),
+        };
+        assert!(write_ledger(&ledger).is_ok());
+    }
+
+    #[test]
+    fn restart_release_changes_and_explicit_floors_never_lower_a_version() {
         let first = reserve(&archive([1, 0, 0]), "local", None, None).unwrap();
         assert_eq!(first.allocation.identity.version, [1, 0, 1]);
-        let second = reserve(&archive([1, 0, 0]), "local", Some(&first.ledger), None).unwrap();
+        let changed = packs(b"changed", false);
+        let second = reserve_files(&changed, "local", Some(&first.ledger), None).unwrap();
         assert_eq!(second.allocation.identity.version, [1, 0, 2]);
         assert_eq!(
             first.allocation.identity.channel,
@@ -1254,6 +1398,7 @@ mod tests {
         let second = reserve(&combined, "local", Some(&first.ledger), None).unwrap();
         assert_eq!(second.allocation.identity.version, [10, 0, 2]);
         files.retain(|path, _| !path.starts_with("BP/"));
+        files.insert("RP/new.png".into(), vec![1]);
         let removed = crate::write_zip(&files, zip::write::SimpleFileOptions::default()).unwrap();
         assert_eq!(
             reserve(&removed, "local", Some(&second.ledger), None)
@@ -1657,12 +1802,10 @@ mod tests {
     fn concurrent_native_process_handles_share_durable_authority_and_burn_admitted_versions() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("authority.json");
-        let bytes = std::sync::Arc::new(archive([1, 0, 0]));
         let threads: Vec<_> = (0..12)
-            .map(|_| {
-                let bytes = bytes.clone();
+            .map(|index| {
                 let path = path.clone();
-                std::thread::spawn(move || reserve_native(&path, &bytes, "local", None).unwrap())
+                std::thread::spawn(move || reserve_native(&path, &packs(&[index], false)).unwrap())
             })
             .collect();
         let mut allocations: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
@@ -1678,14 +1821,10 @@ mod tests {
             .iter()
             .all(|a| a.authority == allocations[0].authority));
         // A cancelled/failed delivery is never rolled back: the next export skips it.
-        assert_eq!(
-            reserve_native(&path, &bytes, "local", None)
-                .unwrap()
-                .sequence,
-            13
-        );
+        let files = packs(b"next", false);
+        assert_eq!(reserve_native(&path, &files).unwrap().sequence, 13);
         std::fs::write(&path, b"corrupt").unwrap();
-        assert!(reserve_native(&path, &bytes, "local", None).is_err());
+        assert!(reserve_native(&path, &files).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
     }
 }

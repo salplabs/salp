@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { Blob as NodeBlob } from 'node:buffer'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, within } from '@testing-library/dom'
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColorPanel, LayersPanel } from './studio/StudioPanels'
 import { opens } from '../studio/opens.fixture'
 import { TextureEditor } from './TextureEditor'
-import { testTextureSource } from '../../runtime/editor/texture/testTextureSource'
+import { testTextureSource } from './testTextureSource'
 import { acquireTextureResource } from '../../../app/features/texture/textureEditorResource'
 import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
 import { encodeImageBytes } from '../../../app/shared/image/imageCodec'
@@ -216,7 +217,7 @@ it('replays a folded undo step on the layered document back to the save point', 
   store.bindServices({
     readBytes: async () => bytes,
     readExternalBytes: async () => bytes,
-    saveBytes: async () => true
+    saveBytes: savesBytes(async () => true)
   })
   const resource = acquireTextureResource(path, store)
   const source = testTextureSource(
@@ -311,8 +312,8 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     ...context,
     readExternalText: async target => disk.get(target),
     readExternalBytes: async () => bytes,
-    saveBytes: async () => true,
-    saveText,
+    saveBytes: savesBytes(async () => true),
+    saveText: savesText(saveText),
     deleteFile
   })
   const resource = acquireTextureResource(path, store)

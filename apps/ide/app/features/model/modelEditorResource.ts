@@ -17,6 +17,7 @@ import { whenSettled } from '~/runtime/settled'
 import type { ReadonlyPort } from '~/runtime/ports'
 import { createResourceLifecycle } from '~/workbench/resources/resourceLifecycle'
 import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
+import { resourcePort } from '~/workbench/resources/resourcePort'
 import { assertPhase, SerialQueue } from '@salplabs/task-queue'
 import {
   type AnimationDocument,
@@ -192,11 +193,7 @@ export function acquireModelResource(
     const publishPreview = () => runWithOwner(null, () => setPreview({ ...previewDraft }))
     let memberDraft: ModelMembers = { geometry: null, animation: null, curves: null }
     const [readMembers, setMembers] = createSignal(memberDraft)
-    const sourceDocuments = {
-      get value() {
-        return readMembers()
-      }
-    }
+    const sourceDocuments = resourcePort(readMembers)
     const updateMembers = (next: ModelMembers) => {
       memberDraft = next
       runWithOwner(null, () => setMembers(next))
@@ -231,7 +228,6 @@ export function acquireModelResource(
       () => Object.values(readMembers()).filter((member): member is DocumentResource => !!member)
     )
     const previewPublication = createResourceLifecycle({
-      revision: () => collection.snapshot().revision,
       setError: message => {
         previewDraft.error = message
         publishPreview()
@@ -563,17 +559,9 @@ export function acquireModelResource(
       bindSources,
       commit,
       flush,
-      error: {
-        get value() {
-          return resourceError()
-        }
-      },
-      dirty: {
-        get value() {
-          return resourceDirty()
-        }
-      },
-      hasUnsavedChanges: () => previewDraft.failed || collection.hasUnsavedChanges(),
+      error: resourcePort(resourceError),
+      dirty: resourcePort(resourceDirty),
+      hasUnsavedChangesNow: () => previewDraft.failed || collection.hasUnsavedChangesNow(),
       get sourcePaths() {
         return [...new Set([seed, ...members().flatMap(resource => resource.sourcePaths ?? [])])]
       },

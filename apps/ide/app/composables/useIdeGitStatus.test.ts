@@ -23,7 +23,11 @@ it('queues one more status read for fresh callers while a read is in flight', as
     }
   }
   const { refreshGitStatus, gitStatus, dispose } = createRoot(dispose => ({
-    ...useIdeGitStatus({ project: () => project, panelVisible: () => false }),
+    ...useIdeGitStatus({
+      project: () => project,
+      projectNow: () => project,
+      panelVisible: () => false
+    }),
     dispose
   }))
   flush()

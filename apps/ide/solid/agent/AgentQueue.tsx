@@ -26,7 +26,7 @@ export function AgentQueue(props: { threadId: string }) {
                       icon="arrow-up"
                       loading={steering()}
                       disabled={!canSteer() || steering()}
-                      onClick={() => ui.run(() => ui.agent.steer(props.threadId, entry().id))}
+                      onClick={() => ui.run(() => ui.agent.runs.steer(props.threadId, entry().id))}
                     >
                       Send now
                     </Button>

@@ -1,3 +1,4 @@
+import { savesBytes } from '../../test/savedFiles'
 import { mountOwner } from '../../test/owner'
 import { workspaceActions, workspaceDefaults } from '../../test/editorWorkspace'
 
@@ -76,7 +77,7 @@ it('retains a dirty Structure resource and history across mode suspension while 
     documents,
     ...workspaceDefaults(),
     editorContexts: { structure: firstContext },
-    saveBytes: firstSave,
+    saveBytes: savesBytes(firstSave),
     parseMcstructure: async () => preview,
     openMcstructureSession: async () => retainedRustSession,
     projectResourceServices: {
@@ -122,10 +123,10 @@ it('retains a dirty Structure resource and history across mode suspension while 
     firstStore.dispose()
     expect(editorSessionContext(session)).toBeNull()
     await expect(
-      services.saveBytes!('BP/structures/a.mcstructure', new Uint8Array([8]))
+      services.saveBytes!({ path: 'BP/structures/a.mcstructure' }, new Uint8Array([8]))
     ).rejects.toThrow('closed')
     props.editorContexts = { structure: nextContext }
-    props.saveBytes = nextSave
+    props.saveBytes = savesBytes(nextSave)
     props.projectResourceServices = {
       authoredProject: { ...authoredProject },
       readBytes: nextRead,

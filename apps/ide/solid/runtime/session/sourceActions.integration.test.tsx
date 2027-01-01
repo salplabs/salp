@@ -1,8 +1,9 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createMemo, createSignal } from '@solidjs/signals'
-import '../../../test/installIdeComposition'
+import '../../../test/installEditors'
 import { fireEvent, render, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OBSERVE } from 'solid-js'
@@ -10,8 +11,7 @@ import { OBSERVE } from 'solid-js'
 import { useIdePrefs } from '~/composables/useIdePrefs'
 import { useEditorPrefs } from '~/composables/useEditorPrefs'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from '../../features/ideFeatures'
+import { installIdeEditors } from '../../features/editors'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
@@ -44,7 +44,7 @@ it.each([false, true])(
     const capture = OBSERVE!.diagnostics.capture()
     disposers.push(() => capture.stop())
     // Exercise cold feature admission, as the production entry does.
-    installIdeComposition(createIdeComposition)
+    installIdeEditors()
     const scope = createLifetime()
     const f = scope.run(() => {
       const documents = createIdeDocuments()
@@ -83,17 +83,16 @@ it.each([false, true])(
           toFileUri: null,
           contexts: {},
           resourceServices: {
-            readText: project.currentProject().fs.readText,
+            readText: project.projectNow().fs.readText,
             parseJsonc: JSON.parse
           },
-          saveText: async () => true,
-          saveBytes: async () => true,
-          listFiles: () => documents.files().map(file => file.path),
+          saveText: savesText(async () => true),
+          saveBytes: savesBytes(async () => true),
+          listFiles: () => documents.resources.documents().map(file => file.path),
           webRoot: () => null,
           onOverlay: vi.fn(),
           onImageOverlay: vi.fn(),
           requestClose: vi.fn(),
-          requestCloseMany: vi.fn(),
           openPath: vi.fn(),
           openSource: vi.fn(),
           revealPath: vi.fn(),
@@ -185,7 +184,7 @@ it.each([false, true])(
         expect(resource.history.undoSize).toBe(history)
       }
     }
-    expect(f.project.currentProject().fs.readText).not.toHaveBeenCalledWith(f.path)
+    expect(f.project.projectNow().fs.readText).not.toHaveBeenCalledWith(f.path)
     expect(
       capture.events.filter(event => /STRICT_READ|PRIMITIVE_IN|REACTIVE_WRITE/.test(event.code))
     ).toEqual([])

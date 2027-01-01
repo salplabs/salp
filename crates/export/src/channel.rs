@@ -7,7 +7,7 @@
 use miette::Result;
 use salp_protocol::ExportAllocation;
 
-use crate::export_allocation::{self, ArchiveFiles, PackRelease, WorldReceipt};
+use crate::export_allocation::{self, Advance, ArchiveFiles, PackRelease, WorldReceipt};
 
 /// Where a channel's version history lives.
 pub enum History<'a> {
@@ -27,25 +27,8 @@ pub enum History<'a> {
 pub struct Channel<'a> {
     pub label: &'a str,
     pub history: History<'a>,
-    /// Lowest version to allocate; versions still always advance.
+    /// Lowest version to allocate; changed packs still always get a higher one.
     pub minimum: Option<[u32; 3]>,
-}
-
-/// Archive entries to version, before their identity is rewritten.
-#[derive(Clone, Copy)]
-pub struct Archive<'a> {
-    pub files: &'a ArchiveFiles,
-    /// The allocation this archive was last published with.
-    pub previous: Option<&'a ExportAllocation>,
-}
-
-impl<'a> From<&'a ArchiveFiles> for Archive<'a> {
-    fn from(files: &'a ArchiveFiles) -> Self {
-        Self {
-            files,
-            previous: None,
-        }
-    }
 }
 
 /// The version archives publish under, and a browser's next ledger state.
@@ -53,56 +36,45 @@ impl<'a> From<&'a ArchiveFiles> for Archive<'a> {
 pub struct Assigned {
     /// One per archive, in order, all with the same version.
     pub allocations: Vec<ExportAllocation>,
+    /// Absent when the one given is still current.
     pub history: Option<String>,
 }
 
 impl Channel<'_> {
-    /// The one version `archives` publish under. A pack that several of them
-    /// hold counts once. They keep their previous version while all of them
-    /// are what it was allocated for and it is still the newest one of their
-    /// packs; otherwise all get the next one.
-    pub fn assign(&self, archives: &[Archive<'_>]) -> Result<Assigned> {
-        let files = archives
-            .iter()
-            .map(|archive| archive.files)
-            .collect::<Vec<_>>();
+    /// The one version `archives` publish under, before their identity is
+    /// rewritten. A pack that several of them hold counts once. Packs that hold
+    /// the same files as at their last version keep it, also in an archive of
+    /// another format; otherwise all get the next one.
+    pub fn assign(&self, archives: &[&ArchiveFiles]) -> Result<Assigned> {
+        self.reserve(archives, Advance::Changed)
+    }
+
+    /// The next version for the packs with `manifests`. For callers that know
+    /// themselves that the packs changed and don't pass their other files.
+    pub fn advance(&self, manifests: &ArchiveFiles) -> Result<ExportAllocation> {
+        let mut assigned = self.reserve(&[manifests], Advance::Always)?;
+        Ok(assigned.allocations.remove(0))
+    }
+
+    fn reserve(&self, archives: &[&ArchiveFiles], advance: Advance) -> Result<Assigned> {
+        let (label, minimum) = (self.label, self.minimum);
+        let reserve = |state: Option<&str>| {
+            export_allocation::reserve(archives, label, state, minimum, advance)
+        };
         let (allocations, history) = match self.history {
             #[cfg(not(target_arch = "wasm32"))]
-            History::File(path) => {
-                let allocations = match unchanged(archives, &files, path)? {
-                    Some(allocations) => allocations,
-                    None => {
-                        export_allocation::reserve_native(path, &files, self.label, self.minimum)?
-                    }
-                };
+            History::File(path) => (export_allocation::update_native(path, reserve)?, None),
+            History::State(state) => reserve(state)?,
+            History::Build { scope, number } => {
+                let allocations =
+                    export_allocation::build_allocations(archives, label, scope, number, minimum)?;
                 (allocations, None)
             }
-            History::State(state) => {
-                let reserved = export_allocation::reserve(&files, self.label, state, self.minimum)?;
-                (reserved.allocations, Some(reserved.ledger))
-            }
-            History::Build { scope, number } => (
-                export_allocation::build_allocations(
-                    &files,
-                    self.label,
-                    scope,
-                    number,
-                    self.minimum,
-                )?,
-                None,
-            ),
         };
         Ok(Assigned {
             allocations,
             history,
         })
-    }
-
-    /// [`Self::assign`] for one archive: its allocation and a browser's next
-    /// ledger state.
-    pub fn assign_one(&self, files: &ArchiveFiles) -> Result<(ExportAllocation, Option<String>)> {
-        let mut assigned = self.assign(&[files.into()])?;
-        Ok((assigned.allocations.remove(0), assigned.history))
     }
 }
 
@@ -125,28 +97,6 @@ pub fn note_releases(
         History::State(state) => export_allocation::note_releases(state, packs),
         History::Build { .. } => Ok(Default::default()),
     }
-}
-
-/// The previous allocations of `archives` while they are still current.
-#[cfg(not(target_arch = "wasm32"))]
-fn unchanged(
-    archives: &[Archive<'_>],
-    files: &[&ArchiveFiles],
-    path: &std::path::Path,
-) -> Result<Option<Vec<ExportAllocation>>> {
-    let Some(previous) = archives
-        .iter()
-        .map(|archive| archive.previous)
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    let same = files
-        .iter()
-        .zip(&previous)
-        .all(|(files, previous)| export_allocation::files_digest(files) == previous.source_digest);
-    Ok((same && still_latest(files, path, &previous)?)
-        .then(|| previous.into_iter().cloned().collect()))
 }
 
 /// The channels of the version history at `path`, whose exports carry their

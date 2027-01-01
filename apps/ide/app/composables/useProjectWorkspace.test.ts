@@ -654,7 +654,8 @@ it('keeps a project open when the user declines closing it and does not ask agai
   const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const closeMissingProject = vi.fn(async () => false)
-  const workspace = setup({ closeMissingProject })
+  const workspace = setup()
+  workspace.onFolderMissing(closeMissingProject)
   await flushPromises()
   await workspace.openProject('native')
   ports.exists.mockResolvedValue(false)
@@ -1307,7 +1308,8 @@ it('keeps the open project when the user wants to stay after the next one has lo
   const second = { dispose: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
   const confirmReplace = vi.fn(async () => true)
-  const workspace = setup({ confirmReplace })
+  const workspace = setup()
+  workspace.onReplace(confirmReplace)
   await flushPromises()
   await workspace.openProject('native')
   const opened = workspace.snapshot().project

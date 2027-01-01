@@ -18,6 +18,7 @@ const FEATURE_STUDIO_HOST_IMPORT = /['"]~\/features\/featureStudio\/featureStudi
 const COMPOSITION_WIRE_FILES = new Set([
   // App context wiring uses the same composition entry point as feature registration.
   'session/editor.ts',
+  'session/actions.ts',
   'session/features.ts',
   'session/creation.ts'
 ])
@@ -159,19 +160,18 @@ function* runtimeImports(source: ts.SourceFile) {
     yield node.moduleSpecifier.text
   }
 }
-it('keeps lazy contribution bodies off the cold composition import graph', () => {
+it('keeps the parts of the studios out of the list of editors', () => {
   const visited = new Set<string>()
   const pending = [
     join(appRoot, 'features/featureComposition.ts'),
-    join(ideRoot, 'solid/features/ideFeatures.ts')
+    join(ideRoot, 'solid/features/editors.ts')
   ]
   const bodies: string[] = []
   while (pending.length) {
     const file = pending.pop()!
     if (visited.has(file)) continue
     visited.add(file)
-    if (/features\/[^/]+\/[^/]+FeatureContribution\.ts$/.test(file))
-      bodies.push(relative(appRoot, file))
+    if (/features\/[^/]+\/parts\.ts$/.test(file)) bodies.push(relative(appRoot, file))
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
     for (const specifier of runtimeImports(source)) {
       const target = specifier.startsWith('.')
@@ -232,11 +232,11 @@ it('keeps studio controllers and presentations outside every native startup impo
       /^packages\/(?:ui\/gallery|example-ui-extension)\//.test(rel) ||
       (/^packages\/editor-[^/]+\//.test(rel) &&
         rel !== 'packages/editor-texture/src/flipbookFile.ts') ||
-      /^apps\/ide\/solid\/features\/(?:model|particle|texture|flow|json-form|spatial|dialogue|serverPreview|biome)\//.test(
+      // Only the definition of a studio is there from the start.
+      /^apps\/ide\/solid\/features\/(?:model|particle|texture|flow|json-form|spatial|world|dialogue|serverPreview|biome)\/(?!definition\.ts$)/.test(
         rel
       ) ||
-      /^apps\/ide\/solid\/runtime\/editor\/(?:model|texture|flow|json-form|spatial)\//.test(rel) ||
-      /\/features\/[^/]+\/(?:native|[^/]+FeatureContribution)\.ts$/.test(rel)
+      /\/features\/[^/]+\/(?:native|parts)\.ts$/.test(rel)
     )
       forbidden.push(rel)
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)

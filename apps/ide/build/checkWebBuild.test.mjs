@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vite-plus/test'
-import {
-  checkIdeStartup,
-  EXTENSION_IMPLEMENTATIONS,
-  STUDIO_CONTRIBUTIONS
-} from './checkWebBuild.mjs'
+import { checkIdeStartup, EXTENSION_IMPLEMENTATIONS, STUDIO_PARTS } from './checkWebBuild.mjs'
 
 function fixture() {
   const manifest = {
@@ -12,16 +8,14 @@ function fixture() {
       name: 'main',
       file: 'assets/main-hash.js',
       dynamicImports: [
-        '_compose-hash.js',
-        '_composition-hash.js',
+        '_editors-hash.js',
         'solid/runtime/host.ts',
         'solid/runtime/mount.ts',
         'solid/shell/mountShell.tsx',
         'solid/extensions/createUiExtensions.ts'
       ]
     },
-    '_compose-hash.js': { name: 'ideFeatures', file: 'assets/compose-hash.js' },
-    '_composition-hash.js': { name: 'ideComposition', file: 'assets/composition-hash.js' }
+    '_editors-hash.js': { name: 'editors', file: 'assets/editors-hash.js' }
   }
   for (const source of [
     'solid/runtime/host.ts',
@@ -42,10 +36,10 @@ function fixture() {
       isDynamicEntry: true
     }
   }
-  for (const [name, { source }] of Object.entries(STUDIO_CONTRIBUTIONS)) {
+  for (const [name, source] of Object.entries(STUDIO_PARTS)) {
     manifest[source] = { src: source, file: `assets/${name}-hash.js`, isDynamicEntry: true }
   }
-  manifest['_compose-hash.js'].dynamicImports = Object.keys(manifest).filter(key =>
+  manifest['_editors-hash.js'].dynamicImports = Object.keys(manifest).filter(key =>
     key.startsWith('solid/features/')
   )
   return {
@@ -59,7 +53,7 @@ function fixture() {
 test('reads hashed shared entry keys from HTML and follows asynchronous Solid bootstrap imports', () => {
   const result = checkIdeStartup(fixture())
   assert.equal(result.studios.length, 9)
-  assert.equal(result.reachable.has('_compose-hash.js'), true)
+  assert.equal(result.reachable.has('_editors-hash.js'), true)
   assert.equal(result.reachable.has('solid/shell/mountShell.tsx'), true)
   assert.equal(result.reachable.has('solid/extensions/createUiExtensions.ts'), true)
 })
@@ -80,7 +74,7 @@ test('recognizes the workbench loader inlined into the HTML entry', () => {
 test('detects a studio reached through an async shell bootstrap and through a new main async module', () => {
   for (const edge of ['shell', 'main']) {
     const input = fixture(),
-      studio = 'solid/features/flow/flowFeatureContribution.ts'
+      studio = 'solid/features/flow/parts.ts'
     if (edge === 'shell') input.manifest['solid/shell/mountShell.tsx'].imports = [studio]
     else {
       input.manifest['new-bootstrap'] = { file: 'assets/new.js', imports: [studio] }
@@ -88,7 +82,7 @@ test('detects a studio reached through an async shell bootstrap and through a ne
     }
     assert.throws(
       () => checkIdeStartup(input),
-      /flowFeatureContribution.ts leaked onto the startup import graph/
+      /flow\/parts.ts leaked onto the startup import graph/
     )
   }
 })
@@ -99,13 +93,13 @@ test('rejects missing manifest references, absent bootstrap modules, and missing
   const missingBootstrap = fixture()
   missingBootstrap.manifest['_main-hash.js'].dynamicImports = missingBootstrap.manifest[
     '_main-hash.js'
-  ].dynamicImports.filter(key => key !== '_compose-hash.js')
+  ].dynamicImports.filter(key => key !== '_editors-hash.js')
   assert.throws(
     () => checkIdeStartup(missingBootstrap),
-    /startup bootstrap solid\/features\/ideFeatures.ts is missing/
+    /startup bootstrap solid\/features\/editors.ts is missing/
   )
   const missingStudio = fixture()
-  delete missingStudio.manifest['solid/features/flow/flowFeatureContribution.ts']
+  delete missingStudio.manifest['solid/features/flow/parts.ts']
   assert.throws(() => checkIdeStartup(missingStudio), /exactly one flow studio/)
   assert.throws(
     () =>
@@ -122,14 +116,14 @@ test('requires offline icons in the startup graph and rejects contribution HTML 
   assert.throws(() => checkIdeStartup(input), /file-code must be bundled/)
   const preload = fixture()
   preload.html += '<link rel="modulepreload" href="/assets/flow-hash.js">'
-  assert.throws(() => checkIdeStartup(preload), /flowFeatureContribution.ts leaked/)
+  assert.throws(() => checkIdeStartup(preload), /flow\/parts.ts leaked/)
 })
 
 test('requires the separately lazy server preview and rejects loading it through bootstrap', () => {
   const input = fixture(),
-    source = 'solid/features/serverPreview/serverPreviewFeatureContribution.ts'
+    source = 'solid/features/serverPreview/parts.ts'
   input.manifest['solid/runtime/mount.ts'].imports = [source]
-  assert.throws(() => checkIdeStartup(input), /serverPreviewFeatureContribution.ts leaked/)
+  assert.throws(() => checkIdeStartup(input), /serverPreview\/parts.ts leaked/)
   delete input.manifest[source]
   assert.throws(() => checkIdeStartup(input), /exactly one server-preview studio/)
 })

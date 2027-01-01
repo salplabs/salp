@@ -474,10 +474,10 @@ export function createParticleStudio(
   // Until the file is read, the view and playback are placeholders. Recording
   // them would pass for a choice this tab made, and an empty file would then
   // open in the Recipe instead of the template gallery.
-  const undecided = () => untrack(loading)
+  const loadingNow = () => untrack(loading)
 
   function saveSession() {
-    if (undecided()) return
+    if (loadingNow()) return
     // Every update copies the state of the tab, so this is a single one.
     const camera = transport.preview()?.getCamera?.()
     features.updateViewState(draft =>
@@ -498,7 +498,7 @@ export function createParticleStudio(
   }
 
   function emitState(patch: Partial<ParticleEditorActionState> = {}) {
-    if (undecided()) return
+    if (loadingNow()) return
     callbacks()?.onStateChange?.({
       view: view(),
       playing: transport.playing(),
@@ -747,6 +747,7 @@ export function createParticleStudio(
   const exposed = {
     panels: layout,
     persistTransientState: saveSession,
+    heldBytes: () => 0,
     flush: async () => {
       await features.document()?.flush()
       await props.links?.flush()
@@ -762,7 +763,7 @@ export function createParticleStudio(
       viewport: {
         setCameraView: (view: ParticleEditorActionState['cameraView']) => {
           transport.preview()?.setCameraView(view)
-          emitState()
+          void whenSettled(() => emitState())
         },
         toggleProjection: () => transport.preview()?.toggleProjection(),
         frameAll: frame,

@@ -37,8 +37,8 @@ export function AgentTurnFiles(props: { thread: AgentThreadView; files: AgentFil
       )
   )
   const open = (file: AgentFileSummary) => {
-    if (pending().has(file.path)) ui.agent.openReview(props.thread.id, file.path)
-    else if (file.action !== 'deleted') ui.run(() => ui.agent.openProjectFile(file.path))
+    if (pending().has(file.path)) ui.agent.actions.openReview(props.thread.id, file.path)
+    else if (file.action !== 'deleted') ui.run(() => ui.agent.files.open(file.path))
   }
   return (
     <Show when={props.files.length}>

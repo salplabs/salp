@@ -1,3 +1,4 @@
+import { savesBytes, savesInto } from '../../../test/savedFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import type { EditorServices } from './editorDefinitions'
 import { acquireLinkedFiles } from './linkedFiles'
@@ -35,15 +36,8 @@ export function linkedFilesFixture(
       disk.delete(path)
     },
     // As the project does: a file that was on disk and is gone is not written again.
-    saveText: async (path, source) => {
-      const document = resources.documentAt(path)
-      if (!disk.has(path) && document && document.observedDisk() !== null) throw missing(path)
-      disk.set(path, source)
-      if (document?.snapshot().source === source) document.markClean()
-    },
-    saveBytes: async (path, bytes) => {
-      disk.set(path, bytes)
-    },
+    saveText: (document, text) => savesInto(disk as Map<string, string>)(document, text),
+    saveBytes: savesBytes((path, bytes) => disk.set(path, bytes)),
     ...services
   }
   const resources = new EditorResourceRegistry(fileServices)

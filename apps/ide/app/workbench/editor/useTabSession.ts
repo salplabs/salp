@@ -1,13 +1,23 @@
-import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
+import type { EditorSession } from './editorDefinitions'
 import type { IdeTab } from './ideTabs'
 import type { TabHost, TabInstance } from './tabHost'
 
-/** Only the currently displayed tab may create a session after its feature loads. */
+/** The session of a tab, or why there is none yet. */
+export type TabSession = {
+  session: Accessor<EditorSession | null>
+  loading: Accessor<boolean>
+  error: Accessor<string | null>
+  /** Tries again after an error. */
+  retry(): void
+}
+
+/** Acquires the session of the tab that shows, once its editor has loaded. */
 export function useTabSession(
   tab: () => IdeTab | null,
   host: TabHost,
   resolveTab?: (published: IdeTab) => IdeTab | null
-) {
+): TabSession {
   const [acquired, setAcquired] = createSignal<TabInstance | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [attempt, setAttempt] = createSignal(0)

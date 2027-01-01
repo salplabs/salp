@@ -90,10 +90,7 @@ import {
 
 export type FeaturePlannerOptions = {
   project(): OpenedProject | null
-  documents: Pick<
-    IdeDocuments,
-    'controller' | 'getResource' | 'readResourceSource' | 'resources' | 'getByPath'
-  >
+  documents: Pick<IdeDocuments, 'controller' | 'getResource' | 'readResourceSource' | 'resources'>
   /** The project's pack roots by type; a pack the project lacks is absent. */
   packRoots(): Readonly<Record<string, string | undefined>>
   /** The project namespace for suggested identifiers, such as `demo`. */

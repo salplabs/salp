@@ -1,6 +1,6 @@
 import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
-import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { documentStudioFixture } from '../studio/documentStudioFixture'
 import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { parseDialogueModel, type DialogueScene } from '../../../app/features/dialogue/model'

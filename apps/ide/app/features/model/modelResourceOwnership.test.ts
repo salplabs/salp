@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -54,10 +55,10 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
       if (!disk.has(path)) throw Object.assign(new Error('Missing'), { code: 'not-found' })
       return disk.get(path)
     },
-    saveText: async (path: string, source: string) => {
+    saveText: savesText(async (path: string, source: string) => {
       writes.push({ path, source })
       disk.set(path, source)
-    }
+    })
   }
   const host = new TabHost({
     registry: createEditorDefinitionRegistry(),
@@ -362,7 +363,7 @@ describe('Model live resource ownership', () => {
     })
     f.workspace.openInBackground({ path: curvePath, content: '{}' })
     f.workspace.open({ path: 'BP/other.json', content: '{}', preview: false })
-    f.workspace.setActive(animation.id)
+    expect(f.workspace.showFile(animationPath)).toBe(true)
     expect(f.workspace.activeTab()?.id).toBe(f.tab.id)
     expect(f.workspace.tabs().some(tab => tab.kind === 'file' && tab.path === animationPath)).toBe(
       false
@@ -376,13 +377,12 @@ describe('Model live resource ownership', () => {
     expect(modelIn(f.host.acquire(split))).toBe(f.model)
     f.workspace.closeTab(f.tab.id)
     await f.host.close(f.tab.id)
-    expect(f.workspace.getByPath(animationPath)?.id).toBe(animation.id)
-    expect(f.workspace.getResource(animationPath)).toBe(f.model.snapshotSources().animation)
+    expect(f.workspace.getResource(animationPath)).toBe(animation)
+    expect(f.model.snapshotSources().animation).toBe(animation)
 
     f.workspace.closeTab(split.id)
     await f.host.close(split.id)
     for (const path of [geometryPath, animationPath, curvePath]) {
-      expect(f.workspace.getByPath(path)).toBeUndefined()
       expect(f.workspace.getResource(path)).toBeUndefined()
     }
   })
@@ -537,12 +537,12 @@ describe('Model live resource ownership', () => {
       finish = resolve
     })
     const saveText = f.host.resources.services.saveText!
-    f.host.resources.services.saveText = async (path, source) => {
-      if (path === geometryPath) {
+    f.host.resources.services.saveText = async (document, source) => {
+      if (document.path === geometryPath) {
         writing()
         await gate
       }
-      return saveText(path, source)
+      return saveText(document, source)
     }
     const saving = f.model.save()
     await writeStarted

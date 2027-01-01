@@ -1,7 +1,7 @@
 import { followChanges } from '../../testState'
-import { createLatePart } from '~/runtime/latePart'
+import { createLatePart, type LatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
-import { createMemo, createSignal, setContext } from '@solidjs/signals'
+import { createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
 import { flush, OBSERVE } from 'solid-js'
@@ -10,8 +10,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createAgentController,
   type AgentController
-} from '../../../app/workbench/agent/useAgentSidebar'
+} from '../../../app/workbench/agent/agentController'
 import { createAgentThread, type AgentThread } from '../../../app/workbench/agent/threads'
+import { approvalsOf } from '../../../app/workbench/agent/run'
 import { draftIdOf } from '../../../app/workbench/agent/drafts'
 import type { AgentWorkspace } from '../../../app/workbench/agent/workspace'
 import { createMemoryThreadStore } from '../../../app/workbench/agent/threadStore'
@@ -19,8 +20,9 @@ import { withDrafts, type DraftStore } from '../../../test/agentDrafts'
 import type { SidebarHost } from '../../../app/shared/sidebarHost'
 import { createAgentView, type AgentView } from './agentView'
 import { AgentViewKey } from './agentViewKey'
-import { useAgentPane } from './panes'
-import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
+import { agentPane } from './panes'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
+import { showSession } from '../editor/sessionPane.fixture'
 import { AgentThreadEditor } from '../../agent/AgentThreadEditor'
 import { AgentReviewEditor } from '../../agent/AgentReviewEditor'
 import { AgentDock } from '../../agent/AgentDock'
@@ -99,14 +101,14 @@ function fixture(options: { reviewPaths?: string[]; stored?: AgentThread[] } = {
     model = createAgentView(agent, report)
   })
   cleanups.push(() => scope.dispose())
-  agent.observeHostStatus({
+  agent.providers.observe({
     providers: [
       { id: 'claude', label: 'Claude Code', available: true, detail: null },
       { id: 'codex', label: 'Codex', available: true, detail: null }
     ]
   })
-  agent.newThread()
-  const id = options.stored?.[0]?.id ?? agent.snapshot().activeId!
+  agent.actions.create()
+  const id = options.stored?.[0]?.id ?? agent.threads.activeId.now!
   // Threads load first, so the draft is there when the review asks for it.
   if (options.reviewPaths)
     drafts.set(`${projectKey}/${draftIdOf(id)}`, {
@@ -170,7 +172,7 @@ describe('native Agent over the real canonical controller', () => {
     input.focus()
     fireEvent.input(input, { target: { value: 'Where do cows spawn?' } })
     flush()
-    expect(f.agent.draftOf(f.id)).toBe('Where do cows spawn?')
+    expect(f.agent.next.draftNow(f.id)).toBe('Where do cows spawn?')
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
       expect(screen.getByRole('log', { name: 'Agent transcript' }).textContent).toContain(
@@ -181,7 +183,7 @@ describe('native Agent over the real canonical controller', () => {
     expect(screen.getByRole('textbox', { name: 'Agent prompt' })).toBe(input)
     expect(document.activeElement).toBe(input)
     // The finished turn folds behind what it did.
-    expect(screen.queryByText(/Explored 1 file/)).toBeNull()
+    await waitFor(() => expect(screen.queryByText(/Explored 1 file/)).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: /Worked for .* · Read 1 file/ }))
     flush()
     expect(screen.getByRole('log', { name: 'Agent transcript' }).textContent).toContain(
@@ -191,7 +193,7 @@ describe('native Agent over the real canonical controller', () => {
     flush()
     expect(screen.getByText('Checking spawn rules.')).toBeTruthy()
     expect(
-      f.agent.snapshot().threads[0]!.messages.some(message => message.text.includes('Cows spawn'))
+      f.agent.threads.list.now[0]!.messages.some(message => message.text.includes('Cows spawn'))
     ).toBe(true)
     checkDiagnostics(capture)
   })
@@ -208,7 +210,7 @@ describe('native Agent over the real canonical controller', () => {
     vi.stubGlobal('fetch', fetch)
     const f = fixture()
     await whenSettled()
-    await f.agent.submit(f.id, 'Fix the cow')
+    await f.agent.turns.submit(f.id, 'Fix the cow')
     mountThread(f)
     expect(await screen.findByText('Provider is busy')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Copy', exact: true })).toBeNull()
@@ -228,13 +230,13 @@ describe('native Agent over the real canonical controller', () => {
     })) as HTMLTextAreaElement
     expect(input.getAttribute('aria-haspopup')).toBe('listbox')
     f.model.setMentions(f.id, ['BP/entities/cow.json'])
-    expect(f.agent.mentionsOf(f.id)).toEqual(['BP/entities/cow.json'])
+    expect(f.agent.next.mentionsNow(f.id)).toEqual(['BP/entities/cow.json'])
     await screen.findByRole('button', { name: 'Remove BP/entities/cow.json' })
     fireEvent.click(screen.getByRole('button', { name: 'Include current file' }))
     flush()
-    expect(f.agent.snapshot().includeActiveFile).toBe(false)
+    expect(f.agent.providers.defaults.now.includeActiveFile).toBe(false)
     f.model.setProvider(f.id, 'codex')
-    expect(f.agent.snapshot().threads[0]!.provider).toBe('codex')
+    expect(f.agent.threads.list.now[0]!.provider).toBe('codex')
   })
   it('opens the named archived take from its job to use or reject the pending changes', async () => {
     const job = createAgentThread({
@@ -253,7 +255,7 @@ describe('native Agent over the real canonical controller', () => {
       draftOver: job.id
     }
     const f = fixture({ stored: [take, job], reviewPaths: ['RP/ghost.json'] })
-    await waitFor(() => expect(f.agent.changesetFor(take.id)).not.toBeNull())
+    await waitFor(() => expect(f.agent.changes.findNow(take.id)).not.toBeNull())
     const menu = f.model.menu(job.id).flat()
     expect(menu.find(item => item.id === 'archive')?.disabled).toBe(false)
     expect(menu.find(item => item.id === 'delete')?.disabled).toBe(true)
@@ -264,12 +266,12 @@ describe('native Agent over the real canonical controller', () => {
     mountThread(f)
     fireEvent.click(await screen.findByRole('button', { name: 'Use this take' }))
     await waitFor(() =>
-      expect(f.agent.changesetFor(job.id)?.entries[0]?.path).toBe('RP/ghost.json')
+      expect(f.agent.changes.findNow(job.id)?.entries[0]?.path).toBe('RP/ghost.json')
     )
-    await waitFor(() => expect(f.agent.snapshot().reviewing).toEqual([]))
+    await waitFor(() => expect(f.agent.review.inProgress.now.size).toBe(0))
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
-    await waitFor(() => expect(f.agent.changesetFor(take.id)).toBeNull())
-    expect(f.agent.changesetFor(job.id)?.entries[0]?.path).toBe('RP/ghost.json')
+    await waitFor(() => expect(f.agent.changes.findNow(take.id)).toBeNull())
+    expect(f.agent.changes.findNow(job.id)?.entries[0]?.path).toBe('RP/ghost.json')
     expect(
       f.model
         .menu(take.id)
@@ -280,12 +282,12 @@ describe('native Agent over the real canonical controller', () => {
 
   it('removes a restored review card once its changes are kept from the thread', async () => {
     const f = fixture({ reviewPaths: ['BP/entities/one.json', 'BP/entities/two.json'] })
-    await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+    await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
     mountThread(f)
     await screen.findByRole('button', { name: 'Agent changes' })
     fireEvent.click(screen.getByRole('button', { name: 'Keep all' }))
     flush()
-    await waitFor(() => expect(f.agent.changesetFor(f.id)).toBeNull())
+    await waitFor(() => expect(f.agent.changes.findNow(f.id)).toBeNull())
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Agent changes' })).toBeNull())
     expect(f.model.thread(f.id)?.review).toBeNull()
   })
@@ -293,9 +295,9 @@ describe('native Agent over the real canonical controller', () => {
   it.each(['Use the agent’s', 'Use mine'])('settles a review tab conflict with %s', async label => {
     const path = 'BP/entities/one.json'
     const f = fixture({ reviewPaths: [path] })
-    await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+    await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
     f.files[path] = 'mine'
-    await f.agent.acceptChanges(f.agent.changesetFor(f.id)!.id, [path])
+    await f.agent.review.accept(f.id, [path])
     const review = render(() => (
       <AgentReviewEditor model={{ agent: f.model, threadId: f.id, file: () => path }} />
     ))
@@ -305,13 +307,13 @@ describe('native Agent over the real canonical controller', () => {
     await tab.findByText('The project changed the same lines.')
     fireEvent.click(tab.getByRole('button', { name: label }))
     flush()
-    await waitFor(() => expect(f.agent.changesetFor(f.id)).toBeNull())
+    await waitFor(() => expect(f.agent.changes.findNow(f.id)).toBeNull())
     expect(f.files[path]).toBe(label === 'Use mine' ? 'mine' : '{}')
   })
 
   it('reviews one file without accepting siblings and ignores an approval of an earlier request', async () => {
     const f = fixture({ reviewPaths: ['BP/entities/one.json', 'BP/entities/two.json'] })
-    await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+    await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
     mountThread(f)
     const toggle = await screen.findByRole('button', { name: 'Agent changes' })
     expect(screen.queryByRole('button', { name: 'Review BP/entities/one.json' })).toBeNull()
@@ -344,13 +346,13 @@ describe('native Agent over the real canonical controller', () => {
     fireEvent.click(within(review.container).getByRole('button', { name: 'Keep file' }))
     flush()
     await waitFor(() =>
-      expect(f.agent.changesetFor(f.id)?.entries.map(entry => entry.path)).toEqual([
+      expect(f.agent.changes.findNow(f.id)?.entries.map(entry => entry.path)).toEqual([
         'BP/entities/two.json'
       ])
     )
     // Deciding the open file moves the review tab to the next undecided one.
     expect(f.bridge.openReviewTab).toHaveBeenLastCalledWith(f.id, 'BP/entities/two.json')
-    const decide = vi.spyOn(f.agent, 'decidePermission')
+    const decide = vi.spyOn(f.agent.runs, 'decidePermission')
     let finishPermission!: () => void
     vi.stubGlobal(
       'fetch',
@@ -370,8 +372,10 @@ describe('native Agent over the real canonical controller', () => {
           )
       )
     )
-    const permissionTurn = f.agent.submit(f.id, 'Run the reviewed command')
-    await waitFor(() => expect(f.agent.snapshot().pending?.requestId).toBe('latest'))
+    const permissionTurn = f.agent.turns.submit(f.id, 'Run the reviewed command')
+    await waitFor(() =>
+      expect(approvalsOf(f.agent.runs.findNow(f.id)!)[0]?.requestId).toBe('latest')
+    )
     f.model.decidePermission(f.id, 'retired', true)
     expect(decide).not.toHaveBeenCalled()
     finishPermission()
@@ -387,7 +391,7 @@ describe('native Agent over the real canonical controller', () => {
     cleanups.push(() => view.unmount())
     flush()
     editor.focus()
-    f.agent.requestSummon()
+    f.agent.desk.summon()
     flush()
     const input = (await screen.findByRole('textbox', {
       name: 'Ask the agent'
@@ -397,8 +401,10 @@ describe('native Agent over the real canonical controller', () => {
     expect(input.closest('[data-appearance="plain"]')).toBeTruthy()
     fireEvent.input(input, { target: { value: 'Keep this draft when minimized' } })
     flush()
-    expect(f.agent.draftOf(f.agent.snapshot().deskId!)).toBe('Keep this draft when minimized')
-    expect(f.agent.draftOf(f.id)).toBe('')
+    expect(f.agent.next.draftNow(f.agent.threads.deskNow()!.id)).toBe(
+      'Keep this draft when minimized'
+    )
+    expect(f.agent.next.draftNow(f.id)).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'Minimize agent' }))
     flush()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask the agent' })).toBeNull())
@@ -416,7 +422,7 @@ describe('native Agent over the real canonical controller', () => {
         throw new Error('Use the desktop app for local agents.')
       })
     )
-    await f.agent.refreshStatus()
+    await f.agent.providers.refresh()
     flush()
     await screen.findByRole('button', { name: 'Set up' })
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
@@ -425,7 +431,7 @@ describe('native Agent over the real canonical controller', () => {
   })
   it('holds the summon pill while provider status resolves and expands only into the connected panel', async () => {
     const f = fixture()
-    f.agent.observeHostStatus(null)
+    f.agent.providers.observe(null)
     let land!: () => void
     const refreshed = new Promise<void>(resolve => {
       land = resolve
@@ -433,9 +439,9 @@ describe('native Agent over the real canonical controller', () => {
     const model: AgentView = {
       ...f.model,
       run: async work => {
-        if (work !== f.agent.refreshStatus) return f.model.run(work)
+        if (work !== f.agent.providers.refresh) return f.model.run(work)
         await refreshed
-        f.agent.observeHostStatus({
+        f.agent.providers.observe({
           providers: [{ id: 'claude', label: 'Claude Code', available: true, detail: null }]
         })
       }
@@ -443,7 +449,7 @@ describe('native Agent over the real canonical controller', () => {
     const view = render(() => <AgentDock model={model} />)
     cleanups.push(() => view.unmount())
     flush()
-    f.agent.requestSummon()
+    f.agent.desk.summon()
     flush()
     const pill = await screen.findByRole('button', { name: /Connecting to the agent/ })
     expect(pill.getAttribute('aria-busy')).toBe('true')
@@ -462,9 +468,9 @@ describe('native Agent over the real canonical controller', () => {
 
   it('surfaces a restored review from an older thread in the pill and keeps it from the Desk', async () => {
     const f = fixture({ reviewPaths: ['BP/entities/one.json', 'BP/entities/two.json'] })
-    await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
-    f.agent.newThread()
-    expect(f.agent.snapshot().activeId).not.toBe(f.id)
+    await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
+    f.agent.actions.create()
+    expect(f.agent.threads.activeId.now).not.toBe(f.id)
     const view = render(() => <AgentDock model={f.model} />)
     cleanups.push(() => view.unmount())
     flush()
@@ -472,7 +478,7 @@ describe('native Agent over the real canonical controller', () => {
     flush()
     await screen.findByRole('textbox', { name: 'Ask the agent' })
     fireEvent.click(await screen.findByRole('button', { name: /^Keep the changes of/ }))
-    await waitFor(() => expect(f.agent.changesetFor(f.id)).toBeNull())
+    await waitFor(() => expect(f.agent.changes.findNow(f.id)).toBeNull())
   })
 
   it.each(['request', 'Cmd+I', 'Ctrl+I'] as const)(
@@ -491,7 +497,7 @@ describe('native Agent over the real canonical controller', () => {
       flush()
       const editor = screen.getByRole('button', { name: 'Other editor' })
       editor.focus()
-      if (trigger === 'request') f.agent.requestSummon()
+      if (trigger === 'request') f.agent.desk.summon()
       else
         expect(
           fireEvent.keyDown(editor, {
@@ -503,8 +509,8 @@ describe('native Agent over the real canonical controller', () => {
       flush()
       const prompt = await screen.findByRole('textbox', { name: 'Ask the agent' })
       await waitFor(() => expect(document.activeElement).toBe(prompt))
-      expect(f.agent.snapshot().activeId).toBe(f.id)
-      expect(f.agent.snapshot().deskId).not.toBe(f.id)
+      expect(f.agent.threads.activeId.now).toBe(f.id)
+      expect(f.agent.threads.deskNow()?.id).not.toBe(f.id)
     }
   )
 
@@ -514,7 +520,7 @@ describe('native Agent over the real canonical controller', () => {
     const view = render(() => <AgentDock model={f.model} />)
     cleanups.push(() => view.unmount())
     flush()
-    f.agent.requestSummon()
+    f.agent.desk.summon()
     flush()
     const dialog = await screen.findByRole('dialog', { name: 'Ask the agent' })
     expect(dialog.getAttribute('aria-modal')).toBe('false')
@@ -532,69 +538,67 @@ describe('native Agent over the real canonical controller', () => {
   })
 })
 
-it('opens an Agent pane from its session without reading the context, which depends on its handle', async () => {
+/** The pane of a thread, with the agent as the session lends it. */
+function showAgent(id: string, part: LatePart<AgentView>) {
+  const session = {
+    tab: { kind: 'agent', id: 'agent-tab', path: '', threadId: id },
+    resources: [],
+    viewState: {}
+  } as unknown as EditorSession
+  const [chrome, setChrome] = createSignal<() => unknown>(() => null)
+  const shown = showSession({ createPane: agentPane }, null, {
+    provide: () => setContext(AgentViewKey, part),
+    // The toolbar follows the commands of the pane, and the services follow the toolbar.
+    services: () => ({ fontSize: chrome()() ? 14 : 13 })
+  })
+  setChrome(() => shown.handle)
+  cleanups.push(shown.dispose)
+  return { ...shown, open: () => shown.select(session) }
+}
+
+it('opens a thread once it is settled, although its services follow its commands', async () => {
   const f = fixture()
-  const context = vi.fn(() => null)
-  const tab = { kind: 'agent', id: 'agent-tab', threadId: f.id }
-  const [session, setSession] = createSignal<{ tab: typeof tab } | null>(null)
-  const scope = createLifetime()
-  const adapter = scope.run(() => {
-    setContext(
-      AgentViewKey,
-      Object.assign(() => f.model, { error: () => null, load: async () => f.model, show() {} })
-    )
-    return useAgentPane({
-      key: createMemo(() => 'agent-key'),
-      session,
-      context,
-      props: createMemo(() => ({ threadId: f.id }))
-    } as unknown as PaneAdapterInput)
-  })!
-  cleanups.push(() => scope.dispose())
-  expect(adapter.pane()).toBeNull()
-  expect(adapter.handle()).toBeNull()
-  setSession({ tab })
+  const part = { error: () => null, load: async () => f.model, show() {} }
+  const shown = showAgent(
+    f.id,
+    Object.assign(() => f.model, part)
+  )
+  expect(shown.pane()).toBeNull()
+  expect(shown.handle()).toBeNull()
+  shown.open()
   await whenSettled()
   // Its threads still load, so it would show too little at first and then move.
-  expect(f.agent.snapshot().reviewLoading).toBe(true)
-  expect(adapter.pane()).toBeNull()
-  await waitFor(() => expect(adapter.pane()).not.toBeNull())
-  expect(adapter.pane()).toMatchObject({ renderer: 'agent', model: { threadId: f.id } })
-  expect(adapter.handle()).not.toBeNull()
-  setSession({ tab: { ...tab, kind: 'text' } })
+  expect(f.agent.changes.loading.now).toBe(true)
+  expect(shown.pane()).toBeNull()
+  await waitFor(() => expect(shown.pane()).not.toBeNull())
+  const pane = shown.pane()
+  expect(pane).toMatchObject({ type: 'feature', model: { threadId: f.id } })
+  expect(shown.handle()).not.toBeNull()
   await whenSettled()
-  expect(adapter.pane()).toBeNull()
-  expect(adapter.handle()).toBeNull()
-  expect(context).not.toHaveBeenCalled()
+  expect(shown.pane()).toBe(pane)
+  shown.select(null)
+  await whenSettled()
+  expect(shown.pane()).toBeNull()
+  expect(shown.handle()).toBeNull()
 })
 
 it('says when the code of the agent did not load, and tries again', async () => {
   const f = fixture()
-  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
   const load = vi.fn(async () => () => f.model)
   load.mockRejectedValueOnce(new Error('offline'))
-  const scope = createLifetime()
-  cleanups.push(() => scope.dispose())
-  const adapter = scope.run(() => {
-    setContext(AgentViewKey, createLatePart(load))
-    return useAgentPane({
-      key: () => 'agent-key',
-      session: () => ({ tab: { kind: 'agent', id: 'agent-tab', threadId: f.id } }),
-      props: () => ({ threadId: f.id })
-    } as unknown as PaneAdapterInput)
-  })!
-  await waitFor(() =>
-    expect(adapter.pane()).toMatchObject({ type: 'error', key: 'agent-key', message: 'offline' })
-  )
-  expect(adapter.handle()).toBeNull()
-  const failed = adapter.pane()
+  const shown = showAgent(f.id, createLatePart(load))
+  shown.open()
+  await waitFor(() => expect(shown.pane()).toMatchObject({ type: 'error', message: 'offline' }))
+  expect(shown.handle()).toBeNull()
+  const failed = shown.pane()
   if (failed?.type === 'error') failed.retry?.()
-  await waitFor(() => expect(adapter.pane()).toMatchObject({ type: 'feature', renderer: 'agent' }))
+  await waitFor(() => expect(shown.pane()).toMatchObject({ type: 'feature' }))
 })
 
 it('keeps queued follow-up controls stable while the current canonical turn streams', async () => {
   const f = fixture()
-  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
   let stream!: ReadableStreamDefaultController<Uint8Array>
   vi.stubGlobal(
     'fetch',
@@ -609,10 +613,10 @@ it('keeps queued follow-up controls stable while the current canonical turn stre
         )
     )
   )
-  const turn = f.agent.submit(f.id, 'First request')
+  const turn = f.agent.turns.submit(f.id, 'First request')
   await waitFor(() => expect(stream).toBeTruthy())
-  f.agent.setDraft(f.id, 'Then update the animation')
-  await f.agent.submit(f.id)
+  f.agent.next.setDraft(f.id, 'Then update the animation')
+  await f.agent.turns.submit(f.id)
   mountThread(f)
   const remove = await screen.findByRole('button', { name: 'Remove queued message' })
   stream.enqueue(
@@ -620,16 +624,11 @@ it('keeps queued follow-up controls stable while the current canonical turn stre
       `${JSON.stringify({ type: 'text', id: 'stream', text: 'Working on the first request', mode: 'replace' })}\n`
     )
   )
-  await waitFor(() =>
-    expect(f.agent.snapshot().threads[0]!.messages.some(message => message.id === 'stream')).toBe(
-      true
-    )
-  )
-  flush()
+  await screen.findByText('Working on the first request')
   expect(screen.getByRole('button', { name: 'Remove queued message' })).toBe(remove)
   fireEvent.click(remove)
   flush()
-  expect(f.agent.queuedEntriesOf(f.id)).toEqual([])
+  expect(f.agent.next.queuedNow(f.id)).toEqual([])
   stream.close()
   await turn
 })
@@ -642,7 +641,7 @@ it('shows the threads that the agent already knows when its view is made', async
     effort: 'medium'
   })
   const f = fixture({ stored: [{ ...thread, title: 'Stored' }] })
-  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
   const scope = createLifetime()
   cleanups.push(() => scope.dispose())
   expect(scope.run(() => createAgentView(f.agent, f.report))!.titleOf('one')).toBe('Stored')
@@ -656,7 +655,7 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
     ]
   })
   await waitFor(() => expect(f.model.threads().some(thread => thread.id === 'two')).toBe(true))
-  await waitFor(() => expect(f.agent.snapshot().reviewLoading).toBe(false))
+  await waitFor(() => expect(f.agent.changes.loading.now).toBe(false))
   let stream!: ReadableStreamDefaultController<Uint8Array>
   vi.stubGlobal(
     'fetch',
@@ -671,7 +670,7 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
         `${JSON.stringify({ type: 'text', id: 'stream', text, mode: 'replace' })}\n`
       )
     )
-  const turn = f.agent.submit('one', 'First request')
+  const turn = f.agent.turns.submit('one', 'First request')
   await waitFor(() => expect(stream).toBeTruthy())
   send('Working')
   const threadOf = (id: string) => f.model.thread(id)!
@@ -680,7 +679,7 @@ it('a streamed reply changes the messages of its own thread and nothing else', a
   const message = threadOf('one').messages.at(-1)
   const changed = await followChanges({
     threads: f.model.threads,
-    limits: () => f.model.state.limits,
+    limits: () => f.agent.providers.limits.value,
     'one.status': () => threadOf('one').status,
     'one.run': () => threadOf('one').run,
     'one.messages': () => shown('one'),

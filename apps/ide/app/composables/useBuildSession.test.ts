@@ -1,3 +1,4 @@
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createSignal } from '@solidjs/signals'
@@ -17,12 +18,12 @@ function pendingBuild(first: Promise<BuildStats>) {
     .fn()
     .mockImplementationOnce(() => first)
     .mockResolvedValue(stats)
-  const [opened, setOpened] = createSignal<OpenedProject | null>(project(build))
+  const opened = createTestProjectWorkspace<OpenedProject | null>(project(build))
   const scope = createLifetime()
   const state = scope.run(() =>
-    useBuildSession({ project: opened, buildMode: () => 'debug' as const })
+    useBuildSession({ workspace: opened, buildMode: () => 'debug' as const })
   )
-  return { build, setOpened, scope, state }
+  return { build, setOpened: opened.select, scope, state }
 }
 
 describe('build session lifecycle', () => {
@@ -49,7 +50,7 @@ describe('build session lifecycle', () => {
       const scope = createLifetime()
       const state = scope.run(() =>
         useBuildSession({
-          project: createSignal(project(vi.fn().mockRejectedValue(error)))[0],
+          workspace: createTestProjectWorkspace(project(vi.fn().mockRejectedValue(error))),
           buildMode: () => 'debug' as const
         })
       )
@@ -71,7 +72,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        project: createSignal(project(own))[0],
+        workspace: createTestProjectWorkspace(project(own)),
         buildMode: () => 'debug' as const,
         source: async opened =>
           testing ? ({ build: draft, cancel: vi.fn() } as never) : opened.session
@@ -99,7 +100,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        project: createSignal(project(vi.fn()))[0],
+        workspace: createTestProjectWorkspace(project(vi.fn())),
         buildMode: () => 'debug' as const,
         source: () => opening.promise
       })
@@ -120,7 +121,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        project: createSignal(project(build))[0],
+        workspace: createTestProjectWorkspace(project(build)),
         buildMode: () => 'debug' as const,
         beforeBuild: () => barrier.promise
       })
@@ -140,7 +141,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        project: createSignal(project(vi.fn(() => done.promise)))[0],
+        workspace: createTestProjectWorkspace(project(vi.fn(() => done.promise))),
         buildMode: () => 'debug' as const
       })
     )
@@ -163,7 +164,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        project: createSignal(project(build))[0],
+        workspace: createTestProjectWorkspace(project(build)),
         buildMode: () => 'debug' as const
       })
     )
@@ -247,7 +248,7 @@ describe('build session lifecycle', () => {
   it('ignores old progress and completion after replacing the session', async () => {
     const active = Promise.withResolvers<BuildStats>()
     let progress: ((phase: string) => void) | undefined
-    const [opened, setOpened] = createSignal<OpenedProject | null>(
+    const opened = createTestProjectWorkspace<OpenedProject | null>(
       project(phase => {
         progress = phase
         return active.promise
@@ -255,11 +256,11 @@ describe('build session lifecycle', () => {
     )
     const scope = createLifetime()
     const state = scope.run(() =>
-      useBuildSession({ project: opened, buildMode: () => 'debug' as const })
+      useBuildSession({ workspace: opened, buildMode: () => 'debug' as const })
     )
     const running = state.runBuild()
     await vi.waitFor(() => expect(progress).toBeTypeOf('function'))
-    setOpened(() => project(vi.fn().mockResolvedValue(stats), 'new-project'))
+    opened.select(() => project(vi.fn().mockResolvedValue(stats), 'new-project'))
     await whenSettled()
     progress!('old-progress')
     expect(state.snapshot().progress).not.toBe('old-progress')
@@ -283,7 +284,7 @@ it('ignores progress and results after a newer edit in the same session', async 
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: createSignal(project(host))[0],
+      workspace: createTestProjectWorkspace(project(host)),
       buildMode: () => 'debug' as const
     })
   )
@@ -303,7 +304,7 @@ it('clears completed diagnostics when their source changes without watch mode', 
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: createSignal(project(vi.fn().mockResolvedValue(stats)))[0],
+      workspace: createTestProjectWorkspace(project(vi.fn().mockResolvedValue(stats))),
       buildMode: () => 'debug' as const
     })
   )
@@ -325,7 +326,7 @@ it('switches the open session in place without building, forgetting the last res
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: createSignal(project(host))[0],
+      workspace: createTestProjectWorkspace(project(host)),
       buildMode: mode,
       setBuildMode
     })
@@ -354,7 +355,7 @@ it('drops the result of a build a switch overtook, but builds a save made around
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: createSignal(project(host))[0],
+      workspace: createTestProjectWorkspace(project(host)),
       buildMode: mode,
       setBuildMode: async next => void writeMode(() => next)
     })
@@ -379,7 +380,7 @@ it('reports a failed build mode switch', async () => {
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: createSignal(project(vi.fn()))[0],
+      workspace: createTestProjectWorkspace(project(vi.fn())),
       buildMode: mode,
       setBuildMode: async () => {
         throw new Error('cannot switch')
@@ -400,7 +401,7 @@ it('guards clear and captures protocol progress before native publication', asyn
   })
   const build = scope.run(() =>
     useBuildSession({
-      project: () => opened,
+      workspace: createTestProjectWorkspace(opened),
       buildMode: () => 'debug'
     })
   )
@@ -424,25 +425,17 @@ it('keeps watch builds on for the next project', async () => {
   vi.useFakeTimers()
   const first = vi.fn().mockResolvedValue(stats)
   const second = vi.fn().mockResolvedValue(stats)
-  const [opened, setOpened] = createSignal<OpenedProject | null>(project(first))
-  let changed!: (previous: OpenedProject | null, next: OpenedProject | null) => void
+  const opened = createTestProjectWorkspace<OpenedProject | null>(project(first))
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      project: opened,
-      buildMode: () => 'debug' as const,
-      subscribeProjectChange: listener => {
-        changed = listener
-        return () => {}
-      }
+      workspace: opened,
+      buildMode: () => 'debug' as const
     })
   )
   build.setWatchEnabled(true)
   build.scheduleWatchBuild()
-  const next = project(second, 'other')
-  const previous = opened()
-  setOpened(() => next)
-  changed(previous, next)
+  opened.select(() => project(second, 'other'))
   // The old project's pending build never runs; the next one is still watched.
   await vi.advanceTimersByTimeAsync(250)
   expect(first).not.toHaveBeenCalled()
@@ -467,7 +460,7 @@ it('builds saved changes only after one full build while watching', async () => 
   const scope = createLifetime()
   const state = scope.run(() =>
     useBuildSession({
-      project: createSignal(opened)[0],
+      workspace: createTestProjectWorkspace(opened),
       buildMode: () => 'debug' as const
     })
   )
@@ -537,7 +530,7 @@ it('retries a failed project watcher and tracks only after a successful full rea
   opened.session.watch = watch
   const scope = createLifetime()
   const state = scope.run(() =>
-    useBuildSession({ project: () => opened, buildMode: () => 'debug' })
+    useBuildSession({ workspace: createTestProjectWorkspace(opened), buildMode: () => 'debug' })
   )
   try {
     state.setWatchEnabled(true)
@@ -560,7 +553,7 @@ it('preserves a full manual request submitted immediately after cancelling the w
   const opened = project(build)
   const scope = createLifetime()
   const state = scope.run(() =>
-    useBuildSession({ project: () => opened, buildMode: () => 'debug' })
+    useBuildSession({ workspace: createTestProjectWorkspace(opened), buildMode: () => 'debug' })
   )
   try {
     const running = state.runBuild()
@@ -579,24 +572,17 @@ it('preserves a full manual request submitted immediately after cancelling the w
 it('builds the new project synchronously announced before reactive publication', async () => {
   const first = project(vi.fn().mockResolvedValue(stats))
   const second = project(vi.fn().mockResolvedValue(stats), 'second')
-  let current = first
-  let changed!: (previous: OpenedProject, next: OpenedProject) => void
+  const workspace = createTestProjectWorkspace<OpenedProject | null>(first)
   const scope = createLifetime()
   const state = scope.run(() =>
     useBuildSession({
-      project: () => first,
-      currentProject: () => current,
-      buildMode: () => 'debug',
-      subscribeProjectChange: listener => {
-        changed = listener
-        return () => {}
-      }
+      workspace,
+      buildMode: () => 'debug'
     })
   )
   try {
     await state.runBuild()
-    current = second
-    changed(first, second)
+    workspace.select(second)
     await state.runBuild()
     expect(second.session.build).toHaveBeenCalledOnce()
   } finally {

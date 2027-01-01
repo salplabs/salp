@@ -203,7 +203,7 @@ export function createTextureSetRenderer(
     invalidate()
   }
   function render() {
-    if (pass && fitted) frames.now()
+    if (pass && fitted) frames.drawImmediately()
   }
   function patch(index: number, image: Pixels, rect: PixelRect) {
     // Damage is in strip coordinates, but the GPU holds one square slot.

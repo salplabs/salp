@@ -4,8 +4,8 @@ export type FeatureTabEditorChoice = {
   label: string
   icon?: string
   added?: boolean
-  /** Canonical view kinds admitted by this opener; ownership is still path-specific. */
-  editorKinds?: readonly string[]
+  /** The kind of the tabs that it opens. */
+  editorKind?: string
   /** Exact current matching views when a feature declares multiple variants of one kind. */
   viewIds?: readonly string[]
 }

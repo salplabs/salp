@@ -246,7 +246,13 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
           renderHeaderTitle={panel => (
             <Switch>
               <Match when={panel.id === 'parts'}>
-                <ModelPartsTitle api={api} preview={studio.preview} />
+                <ModelPartsTitle
+                  api={api}
+                  preview={studio.preview}
+                  isUnsaved={
+                    studio.resource()?.dirty.value || studio.props.files?.dirty.value || false
+                  }
+                />
               </Match>
               <Match when={panel.id === 'inspector' && scenarioOpen()}>
                 <PanelIdentity

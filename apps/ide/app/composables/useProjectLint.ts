@@ -1,6 +1,6 @@
 import type { WorkspacePlanProgress } from '@salplabs/ide-core/workspace'
 import { taskProgress, updateWorkspaceTask } from '~/shared/taskProgress'
-import { Accessor, createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { createMemo, createSignal, onCleanup } from '@solidjs/signals'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type {
@@ -14,6 +14,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { lineStartsOf } from '~/utils/lineStarts'
 import type { ProblemDiagnostic } from '~/utils/problems'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 
 /**
  * Language findings already arrive live from the language server (same rule
@@ -252,17 +253,11 @@ export function planFixes(
 }
 
 export function useProjectLint(options: {
-  project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
-  subscribeProjectChange?: (listener: () => void) => () => void
+  lifetime: ProjectLifetime
   /** Unsaved editor text, linted instead of the file on disk. */
   overlays: () => LintOverlay[]
   /** Settle editor edits before linting. */
   beforeLint?: () => Promise<void>
-  /** Capture the document/source owner before a complete run or fix operation. */
-  captureOwner?: () => { isCurrent(): boolean } | null
-  /** Reactive activation marker used to clear findings and schedule a fresh run. */
-  ownerRevision?: () => unknown
   /** Stage text replacements as one undoable, unsaved workspace edit. */
   applyPlan: (
     paths: string[],
@@ -270,7 +265,6 @@ export function useProjectLint(options: {
     onProgress?: (progress: WorkspacePlanProgress) => void
   ) => Promise<number>
 }) {
-  const currentProject = options.currentProject ?? options.project
   const [report, setReport] = createSignal<LintReport | null>(null)
   const [running, setRunning] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
@@ -279,18 +273,13 @@ export function useProjectLint(options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let latest: Promise<LintReport | null> | null = null
 
-  function captureOwner() {
-    const opened = currentProject()
-    const owner = options.captureOwner?.()
-    const isCurrent = () =>
-      active &&
-      currentProject() === opened &&
-      (!options.captureOwner || owner?.isCurrent() === true)
-    return { opened, isCurrent }
+  function begin() {
+    const operation = options.lifetime.capture(() => active)
+    return { opened: operation?.project, isCurrent: () => !!operation?.isCurrent() }
   }
 
   async function execute(sources?: Map<string, string>): Promise<LintReport | null> {
-    const { opened, isCurrent } = captureOwner()
+    const { opened, isCurrent } = begin()
     if (!opened || !isCurrent()) return null
     const current = ++generation
     setRunning(() => true)
@@ -334,7 +323,7 @@ export function useProjectLint(options: {
 
   /** Include a newer run/save admitted while the original check was running. */
   async function settle(): Promise<LintReport | null> {
-    const { isCurrent } = captureOwner()
+    const { isCurrent } = begin()
     if (!isCurrent()) return null
     let pending = run()
     for (;;) {
@@ -390,7 +379,7 @@ export function useProjectLint(options: {
 
   /** Lint again, then stage every non-overlapping safe fix. Returns how many applied. */
   async function fixAll(): Promise<number> {
-    const { opened, isCurrent } = captureOwner()
+    const { opened, isCurrent } = begin()
     const sources = new Map<string, string>()
     if (!opened || !isCurrent()) return 0
     const task = taskProgress.start({
@@ -433,7 +422,7 @@ export function useProjectLint(options: {
     target: LintDiagnostic,
     title: string
   ): Promise<'applied' | 'resolved' | 'failed'> {
-    const { opened, isCurrent } = captureOwner()
+    const { opened, isCurrent } = begin()
     const sources = new Map<string, string>()
     if (!opened || !isCurrent()) return 'failed'
     const fresh = await start(sources)
@@ -449,33 +438,22 @@ export function useProjectLint(options: {
     return staged ? 'applied' : 'failed'
   }
 
-  let boundProject = currentProject()
-  let boundRevision = options.ownerRevision?.()
-  function retireOwner(opened = currentProject(), revision = options.ownerRevision?.()) {
-    if (opened === boundProject && revision === boundRevision) return
-    boundProject = opened
-    boundRevision = revision
-    generation++
-    latest = null
-    setReport(null)
-    setError(null)
-    setRunning(false)
-    if (timer) clearTimeout(timer)
-    timer = undefined
-    if (opened) schedule(0)
-  }
-  // Admission can run immediately after construction; its explicit run replaces
-  // this initial scheduled check before any host work starts.
-  if (boundProject) schedule(0)
-  const stopProject = options.subscribeProjectChange?.(() => retireOwner())
-  createEffect(
-    () => [options.project(), options.ownerRevision?.()] as const,
-    ([opened, revision]) => retireOwner(opened, revision),
-    { defer: true }
+  const checkOpened = () => options.lifetime.capture() && schedule(0)
+  onCleanup(
+    options.lifetime.onEnd(() => {
+      generation++
+      latest = null
+      setReport(null)
+      setError(null)
+      setRunning(false)
+      if (timer) clearTimeout(timer)
+      timer = undefined
+      checkOpened()
+    })
   )
+  checkOpened()
 
   onCleanup(() => {
-    stopProject?.()
     active = false
     generation++
     latest = null

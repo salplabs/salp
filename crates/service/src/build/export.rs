@@ -1039,7 +1039,7 @@ pub(crate) async fn export<H: Host + ?Sized>(
         let history = salp_export::History::State(ledger.as_deref());
         let archives = group
             .iter()
-            .map(|index| (&packaged[*index].files).into())
+            .map(|index| &packaged[*index].files)
             .collect::<Vec<_>>();
         let assigned = salp_export::Channel {
             label: channel,
@@ -1054,7 +1054,7 @@ pub(crate) async fn export<H: Host + ?Sized>(
         for (index, allocation) in group.into_iter().zip(assigned.allocations) {
             allocations[index] = Some(allocation);
         }
-        ledger = assigned.history;
+        ledger = assigned.history.or(ledger);
     }
     let mut exports = packaged
         .into_iter()
@@ -1517,7 +1517,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn allocated_exports_advance_across_formats_and_native_requests_reject_browser_state() {
+    async fn allocated_exports_share_versions_across_formats_and_native_requests_reject_browser_state(
+    ) {
         let manifest = r#"{"format_version":2,"header":{"name":"Behavior","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","version":[1,0,0]}]}"#;
         let host = MemHost::new(&[
             (
@@ -1531,25 +1532,23 @@ mod tests {
         request.channel = Some("local".into());
         let mut first_id = None;
         use salp_protocol::BuildMode::{Debug, Production};
-        for (index, (mode, format)) in [
-            (Production, ExportFormat::Mcaddon),
-            (Production, ExportFormat::Mcworld),
-            (Production, ExportFormat::Mctemplate),
-            (Debug, ExportFormat::Mcaddon),
-            (Debug, ExportFormat::Mcworld),
-            (Debug, ExportFormat::Mctemplate),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        // A template is a new pack, and development exports have a label.
+        for (mode, format, sequence) in [
+            (Production, ExportFormat::Mcaddon, 1),
+            (Production, ExportFormat::Mcworld, 1),
+            (Production, ExportFormat::Mctemplate, 2),
+            (Debug, ExportFormat::Mcaddon, 3),
+            (Debug, ExportFormat::Mcworld, 3),
+            (Debug, ExportFormat::Mctemplate, 4),
+        ] {
             request.mode = Some(mode);
             let world = format.is_world();
             request.world_path = world.then(|| "worlds/test".into());
             request.format = Some(format);
             let archive = export_project(&host, request.clone()).await.unwrap();
             let allocation = archive.exports[0].export_allocation.as_ref().unwrap();
-            assert_eq!(allocation.sequence, index as u64 + 1);
-            assert_eq!(allocation.identity.version, [1, 0, index as u32 + 1]);
+            assert_eq!(allocation.sequence, sequence);
+            assert_eq!(allocation.identity.version, [1, 0, sequence as u32]);
             assert!(archive.export_ledger.is_none());
             let files = unpack(archive);
             let path = if world {
@@ -1700,8 +1699,8 @@ mod tests {
             path: "/project".into(),
             ..ExportRequest::default()
         };
-        // Exporting again changes nothing about a release.
-        for run in 1..=2 {
+        // Exporting again changes nothing.
+        for _ in 0..2 {
             let result = export_project(&host, request.clone()).await.unwrap();
             let [release, side] = &result.exports[..] else {
                 panic!("two exports");
@@ -1713,7 +1712,7 @@ mod tests {
             let packs = header(&release.archives[0].bytes, "BP/manifest.json");
             assert_eq!(packs["uuid"], authored);
             assert_eq!(packs["version"], serde_json::json!([1, 0, 0]));
-            assert_eq!(side.version, Some([1, 0, run]));
+            assert_eq!(side.version, Some([1, 0, 1]));
             let packs = header(&side.archives[0].bytes, "manifest.json");
             assert_ne!(packs["uuid"], authored);
         }

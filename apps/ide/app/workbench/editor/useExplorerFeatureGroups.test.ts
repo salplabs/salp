@@ -1,3 +1,4 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { whenSettled } from '~/runtime/settled'
 import { createEffect, createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -5,8 +6,10 @@ import type { FeatureGroup, OpenedProject } from '@salplabs/ide-runtime/protocol
 import { createLifetime } from '~/runtime/owner'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { workbenchEditorDefinitions } from './builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useFeatureTabProject, type FeatureTabOpenScope } from './featureTabProject'
@@ -34,7 +37,7 @@ const group = (name: string, shared = 'RP/textures/shared.png'): FeatureGroup =>
 function setup(groups: FeatureGroup[] = [group('cow')]) {
   const scope = createLifetime()
   const documents = useIdeWorkspace([], {
-    tabHost: new TabHost({ registry: createEditorDefinitionRegistry(workbenchEditorDefinitions) })
+    tabHost: new TabHost({ registry: createEditorDefinitionRegistry(workbenchSessionDefinitions) })
   }) as IdeDocuments
   const readText = vi.fn(async () => '{}')
   const exists = vi.fn(async (_path: string) => true)
@@ -84,7 +87,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
     useFeatureTabProject({
       owner: () => {
         workspace.project()
-        return workspace.currentProject() === opened ? owner : null
+        return workspace.projectNow() === opened ? owner : null
       },
       revision: () => {
         revisionState()
@@ -95,7 +98,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
       importsState: () => 'ready',
       packRoots: () => ({}),
       listGroups,
-      isDirty: path => documents.hasDirtyResource(path),
+      isDirty: path => documents.isDirtyNow(path),
       openFile,
       beginNavigation: () => {
         const accepted = ++navigation
@@ -109,7 +112,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
     useExplorerFeatureGroups({
       project,
       documents,
-      currentProject: workspace.currentProject,
+      lifetime: createProjectLifetime(workspace, documents),
       showEditor: vi.fn(),
       reportError,
       reportMissing
@@ -513,7 +516,6 @@ it('publishes a complete feature group once instead of exposing each intermediat
   expect(f.documents.tabGroups.read().groups).toEqual([])
   expect(f.documents.tabGroups.renderSections(f.pane)).toEqual([])
   expect(f.documents.tabGroups.visibleTabs(f.pane)).toEqual([])
-  expect(f.documents.activeId()).toBeNull()
   gate.resolve(true)
   await opening
   await whenSettled()

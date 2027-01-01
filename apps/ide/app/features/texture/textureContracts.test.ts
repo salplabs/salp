@@ -52,7 +52,7 @@ describe('Texture feature tab ownership', () => {
     expect(tab.textureSetPath).toBe(expected)
     expect(tab.lifecycle!.identity(tab)).not.toBe(originalIdentity)
     expect(groups.referencesPath(input.path)).toBe(true)
-    expect(groups.closeTab(tab.id)?.tab.id).toBe(tab.id)
+    expect(groups.closeTab(tab.id)?.id).toBe(tab.id)
   })
 
   it('reuses the image URL while changing or explicitly clearing its composite association', () => {

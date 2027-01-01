@@ -27,7 +27,5 @@ export function viewRepresentsPath(
   return representedViewPaths(tab, resolve).some(source => sameDocumentPath(source, path))
 }
 export function viewMatchesEditor(tab: IdeTab, editor: FeatureTabEditorChoice): boolean {
-  return editor.viewIds
-    ? editor.viewIds.includes(tab.id)
-    : editor.editorKinds?.includes(tab.kind) === true
+  return editor.viewIds ? editor.viewIds.includes(tab.id) : editor.editorKind === tab.kind
 }

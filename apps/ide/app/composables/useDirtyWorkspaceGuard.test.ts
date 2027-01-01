@@ -14,13 +14,13 @@ describe('useDirtyWorkspaceGuard', () => {
       setDirtyCount(() => 0)
     })
     const first = guard.confirmLeave('Switch project', 'Save first?', save)
-    const original = guard.currentRequest()
+    const original = guard.requestNow()
     await expect(guard.confirmLeave('Quit')).resolves.toBe(false)
     await expect(guard.prompt('Revert', 'Discard?')).resolves.toBe('cancel')
-    expect(guard.currentRequest()).toBe(original)
+    expect(guard.requestNow()).toBe(original)
     original!.resolve('save')
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
-    expect(guard.currentRequest()).toBeNull()
+    expect(guard.requestNow()).toBeNull()
     await expect(guard.confirmLeave('Quit')).resolves.toBe(false)
     saved.resolve(undefined)
     await expect(first).resolves.toBe(true)
@@ -33,10 +33,10 @@ describe('useDirtyWorkspaceGuard', () => {
     const first = guard.confirmLeave('Quit', 'Save?', async () => {
       throw new Error('write failed')
     })
-    guard.currentRequest()!.resolve('save')
+    guard.requestNow()!.resolve('save')
     await expect(first).rejects.toThrow('write failed')
     const next = guard.confirmLeave('Quit')
-    guard.currentRequest()!.resolve('cancel')
+    guard.requestNow()!.resolve('cancel')
     await expect(next).resolves.toBe(false)
   })
 
@@ -47,7 +47,7 @@ describe('useDirtyWorkspaceGuard', () => {
       writeRequest
     })
     await expect(guard.confirmLeave()).resolves.toBe(true)
-    expect(guard.currentRequest()).toBeNull()
+    expect(guard.requestNow()).toBeNull()
   })
 
   it('treats accepted pane edits as dirty before their resource revision publishes', async () => {
@@ -60,8 +60,8 @@ describe('useDirtyWorkspaceGuard', () => {
     })
     expect(guard.hasDirty()).toBe(true)
     const leaving = guard.confirmLeave('Switch project')
-    expect(guard.currentRequest()).not.toBeNull()
-    guard.currentRequest()!.resolve('cancel')
+    expect(guard.requestNow()).not.toBeNull()
+    guard.requestNow()!.resolve('cancel')
     await expect(leaving).resolves.toBe(false)
     pendingEdits = false
     expect(guard.hasDirty()).toBe(false)
@@ -75,12 +75,12 @@ describe('useDirtyWorkspaceGuard', () => {
     })
 
     const pending = guard.confirmLeave()
-    expect(guard.currentRequest()).not.toBeNull()
-    guard.currentRequest()!.resolve('cancel')
+    expect(guard.requestNow()).not.toBeNull()
+    guard.requestNow()!.resolve('cancel')
     await expect(pending).resolves.toBe(false)
 
     const pendingDiscard = guard.confirmLeave()
-    guard.currentRequest()!.resolve('discard')
+    guard.requestNow()!.resolve('discard')
     await expect(pendingDiscard).resolves.toBe(true)
   })
 
@@ -96,7 +96,7 @@ describe('useDirtyWorkspaceGuard', () => {
     })
 
     const pending = guard.confirmLeave('t', 'd', onSaveAll)
-    guard.currentRequest()!.resolve('save')
+    guard.requestNow()!.resolve('save')
     await expect(pending).resolves.toBe(false)
     expect(onSaveAll).toHaveBeenCalled()
 
@@ -104,7 +104,7 @@ describe('useDirtyWorkspaceGuard', () => {
       setDirtyCount(() => 0)
     })
     const pendingOk = guard.confirmLeave('t', 'd', onSaveOk)
-    guard.currentRequest()!.resolve('save')
+    guard.requestNow()!.resolve('save')
     await expect(pendingOk).resolves.toBe(true)
   })
 
@@ -127,7 +127,7 @@ describe('useDirtyWorkspaceGuard', () => {
     })
 
     const pending = guard.confirmLeave('Unsaved changes', 'Save before leaving?', onSaveAll)
-    guard.currentRequest()!.resolve('save')
+    guard.requestNow()!.resolve('save')
     await saveStarted.promise
 
     let settled: boolean | undefined
@@ -163,7 +163,7 @@ describe('useDirtyWorkspaceGuard', () => {
     })
 
     const pending = guard.confirmLeave('t', 'd', onSaveAll)
-    guard.currentRequest()!.resolve('save')
+    guard.requestNow()!.resolve('save')
     await vi.waitFor(() => expect(finishSave).toBeDefined())
     finishSave?.()
     await expect(pending).resolves.toBe(false)
@@ -179,8 +179,8 @@ describe('useDirtyWorkspaceGuard', () => {
 
     const pending = guard.confirmLeave('Revert changes', 'Discard changes?', undefined, false)
 
-    expect(guard.currentRequest()?.allowSave).toBe(false)
-    guard.currentRequest()!.resolve('discard')
+    expect(guard.requestNow()?.allowSave).toBe(false)
+    guard.requestNow()!.resolve('discard')
     await expect(pending).resolves.toBe(true)
   })
 })

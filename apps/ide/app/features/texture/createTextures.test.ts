@@ -215,7 +215,7 @@ it('indents the files it starts as the project asks, and leaves an existing atla
   await createTexture(existing.target, blockTexture, 'demo')
   expect(source(existing, atlas)).toMatch(/^\{\n {2}"texture_data"/)
   const file = existing.documents.getResource(atlas)!
-  expect(file.detectDiskConflict(original)).toBe(false)
+  expect(file.observedDisk()).toBe(original)
   await file.undo()
   expect(file.snapshot()).toMatchObject({ source: original, dirty: false })
 })

@@ -74,8 +74,8 @@ function AgentReview(props: { threadId: string; file: string }) {
     () => files().find(file => file.path === props.file) ?? files()[0] ?? null
   )
   const index = () => files().findIndex(file => file.path === selected()?.path)
-  const locked = () => !!thread()?.reviewing || ui.state.reviewLoading
-  const open = (path: string) => ui.agent.openReview(props.threadId, path)
+  const locked = () => !!thread()?.reviewing || ui.agent.changes.loading.value
+  const open = (path: string) => ui.agent.actions.openReview(props.threadId, path)
   const step = (by: number) => {
     const next = files()[index() + by]
     if (next) open(next.path)
@@ -107,7 +107,7 @@ function AgentReview(props: { threadId: string; file: string }) {
       fallback={
         <div class="flex h-full items-center justify-center p-6">
           <Show
-            when={!ui.state.reviewLoading}
+            when={!ui.agent.changes.loading.value}
             fallback={<Empty icon="loader" title="Restoring changes to review" variant="inline" />}
           >
             <Empty
@@ -168,7 +168,7 @@ function AgentReview(props: { threadId: string; file: string }) {
               pendingComments={!!ui.draft(props.threadId).trim()}
               onDecide={(decision, prefer) => void decide(decision, [selected()!.path], prefer)}
               onComment={(line, text) => comment(selected()!.path, line, text)}
-              onThread={() => ui.agent.openThread(props.threadId)}
+              onThread={() => ui.agent.actions.open(props.threadId)}
             />
           )
         }
@@ -414,7 +414,7 @@ function FileComparison(props: {
             label="Open current file"
             tooltip="Open file"
             size="xs"
-            onClick={() => ui.run(() => ui.agent.openProjectFile(props.file.path))}
+            onClick={() => ui.run(() => ui.agent.files.open(props.file.path))}
           />
         </Show>
         <Button
@@ -436,8 +436,8 @@ function FileComparison(props: {
           Keep file
         </Button>
       </header>
-      <Show when={ui.state.reviewStorageError}>
-        <Alert tone="warning" title={ui.state.reviewStorageError!}>
+      <Show when={ui.agent.loadError()}>
+        <Alert tone="warning" title={ui.agent.loadError()!}>
           <Button
             size="xs"
             variant="link"

@@ -1,5 +1,5 @@
 import type { CiReport } from '@salplabs/ide-runtime/browser'
-import type { captureProjectOperation } from '~/utils/projectOperation'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 import type { useToast } from '~/composables/useToast'
 import { taskProgress } from '~/shared/taskProgress'
 
@@ -33,7 +33,7 @@ export function localCiResult(report: CiReport): Pick<Toast, 'title' | 'descript
 
 /** The command that runs what CI runs, one at a time. */
 export function createLocalCi(options: {
-  capture: () => ReturnType<typeof captureProjectOperation>
+  capture: ProjectLifetime['capture']
   request: (rootPath: string) => Promise<CiReport>
   dirtyCount: () => number
   toast: Pick<ReturnType<typeof useToast>, 'add'>

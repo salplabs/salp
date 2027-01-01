@@ -578,6 +578,15 @@ describe('OPFS project discovery', () => {
     }
   )
 
+  it.each(['UnknownError', 'SecurityError'])(
+    'says that a private window stores no files (%s)',
+    async name => {
+      testState.opfsError = new DOMException('The operation failed for an unknown reason', name)
+      await expect(createOpfsProject('Example')).rejects.toThrow('open Salp in a normal window')
+      expect((await listWebCatalog()).projects).toEqual([])
+    }
+  )
+
   it('reserves the project directory for only one concurrent creation', async () => {
     testState.opfsRoot = opfsRoot()
     const attempts = await Promise.allSettled([

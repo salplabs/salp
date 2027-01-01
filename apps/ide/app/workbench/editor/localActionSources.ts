@@ -1,7 +1,7 @@
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { openerSupports } from '~/shared/fileOpeners'
 import { isOpenedFilePath } from '~/utils/openedFiles'
-import { listIdeFileOpeners } from './ideCompositionStore'
+import { editorCatalog } from './editorCatalog'
 import type {
   EditorAction,
   EditorActionGroup,
@@ -102,7 +102,7 @@ function contributedOpenActions(context: LocalActionContext): EditorActionGroup[
   const tab = context.activeTab
   const open = context.onOpenWith
   if (tab?.kind !== 'file' || !open) return []
-  return listIdeFileOpeners().flatMap(opener => {
+  return editorCatalog().openers.flatMap(opener => {
     const action = opener.sourceAction
     if (
       !action ||

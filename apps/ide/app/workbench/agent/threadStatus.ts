@@ -1,4 +1,4 @@
-import type { AgentRunView } from './agentSession'
+import type { AgentRunView } from './run'
 import type { AgentThread } from './threads'
 
 export type ThreadStatus = {

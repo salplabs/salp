@@ -1,5 +1,5 @@
 import type { AssetKind } from '@salplabs/asset-source'
-import { hasUnsavedResourceChanges, type WorkspaceSources } from '@salplabs/ide-core/workspace'
+import { hasUnsavedResourceChangesNow, type WorkspaceSources } from '@salplabs/ide-core/workspace'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 import type { FeatureThumbnails } from '~/shared/preview/featureThumbnails'
@@ -8,7 +8,7 @@ import { createAssetKindResolver } from '~/shared/preview/assetKinds'
 
 type OpenText = Pick<
   DocumentResource,
-  'dirty' | 'hasUnsavedChanges' | 'observedDisk' | 'applyExternal'
+  'dirty' | 'hasUnsavedChangesNow' | 'observedDisk' | 'applyExternal' | 'snapshot'
 >
 
 type Readers = {
@@ -29,21 +29,22 @@ type Readers = {
 const lastChange = new WeakMap<OpenText, object>()
 
 /**
- * Show what a file holds now, unless it has unsaved edits: saving those finds
- * the conflict. A file that is gone keeps its text on screen.
+ * Shows what a file holds now. Unsaved edits stay, and saving them finds the conflict. If the file
+ * holds the same text, they are saved. A file that is gone keeps its text on screen.
  */
 async function reloadText(
   text: OpenText,
   read: () => Promise<string>,
   isCurrent: () => boolean
 ): Promise<void> {
-  if (hasUnsavedResourceChanges(text)) return
   const known = text.observedDisk()
   const source = await read().catch(() => known)
-  if (!isCurrent() || hasUnsavedResourceChanges(text)) return
+  if (!isCurrent()) return
+  const isUnsaved = hasUnsavedResourceChangesNow(text)
+  if (isUnsaved && source !== text.snapshot().source) return
   // The editor saved or loaded the file meanwhile, maybe after this read.
   if (text.observedDisk() !== known) return reloadText(text, read, isCurrent)
-  if (source !== null && source !== known)
+  if (source !== null && (isUnsaved || source !== known))
     await text.applyExternal(source, () => isCurrent() && text.observedDisk() === known)
 }
 

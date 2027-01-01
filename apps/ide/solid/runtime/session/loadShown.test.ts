@@ -33,9 +33,9 @@ function load(projectId: string | null, editor: string, panes: (string | null)[]
     panes,
     agent,
     threads,
-    contributions: {
+    editors: {
       ensure,
-      paneRegistrations: { renderer: () => Object.assign(() => null, { preload }) } as never
+      parts: () => ({ component: Object.assign(() => null, { preload }) }) as never
     }
   })
   return { agent, threads, ensure, preload }

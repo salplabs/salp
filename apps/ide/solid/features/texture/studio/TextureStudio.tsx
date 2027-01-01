@@ -9,6 +9,7 @@ import {
   useContext
 } from 'solid-js'
 import { Alert, Button, EditorPanelHost, LoadingState, ViewShown } from '@salplabs/ui'
+import { viewAssetListener } from '../../../../app/shared/preview/assetListener'
 import { previewReleaseRevision } from '../../../../app/shared/preview/previewReleaseRevision'
 import { isOpenedFilePath } from '../../../../app/utils/openedFiles'
 import { createEditorPanelLayout } from '../../../../app/workbench/panels/createEditorPanelLayout'
@@ -147,6 +148,9 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
   })
   const context = createMemo(() => paneProps().context)
+  const onAssetChange = viewAssetListener(change => {
+    if (change.path.endsWith('.json')) void studio.uv.refresh()
+  })
   const isIndexReady = createMemo(() => context()?.indexReady?.())
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
@@ -160,9 +164,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       void studio.uv.refresh().then(isLatest => {
         if (isLatest) setModelsKnown(true)
       })
-      return context?.subscribeAssetChanges?.(change => {
-        if (change.path.endsWith('.json')) void studio.uv.refresh()
-      })
+      return context?.subscribeAssetChanges?.(onAssetChange)
     }
   )
   /** F hides the side and bottom panels, leaving the canvas and its rail. */
@@ -232,6 +234,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       canCutSelection: () => !!untrack(studio.selection),
       canPasteClipboard: () => studio.commands.canPaste(),
       panels: layout,
+      heldBytes: () => 0,
       capabilities: {
         texture: {
           setTool: studio.commands.setTool,

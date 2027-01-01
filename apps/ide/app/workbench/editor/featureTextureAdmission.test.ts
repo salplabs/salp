@@ -7,8 +7,7 @@ import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { textureFileOpeners } from '~/features/texture/textureFileOpener'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
-import { ideContributions } from '~/workbench/editor/ideComposition'
-import { installFeatures } from '../../../test/installFeatures'
+import { openingEditor, replaceEditors } from '../../../test/editors'
 import { FeatureTabProjectKey, useFeatureTabProject } from './featureTabProject'
 import { TabGroupsKey } from './tabGroups'
 import { useFeatureTabNavigation } from './useFeatureTabNavigation'
@@ -37,8 +36,9 @@ it.each([
         static revokeObjectURL = vi.fn()
       }
     )
-    const previous = ideContributions().listFeatures()
-    installFeatures([{ id: 'texture-admission-test', openers: textureFileOpeners }])
+    const restoreEditors = replaceEditors([
+      { ...openingEditor('image', { label: 'Image' }), openers: textureFileOpeners }
+    ])
     const documents = createIdeDocuments()
     const anchor = documents.open({
       path: 'BP/entities/cow.json',
@@ -89,7 +89,7 @@ it.each([
     const owner = createLifetime()
     owner.run(() => {
       const features = useFeatureTabProject({
-        owner: project.currentProject,
+        owner: project.projectNow,
         revision: () => '1',
         ready: () => true,
         indexError: () => null,
@@ -125,7 +125,7 @@ it.each([
       )
       navigation = useFeatureTabNavigation({
         tabs: () => documents.tabs(),
-        currentTabs: () => documents.groupStore.listTabs(),
+        tabsNow: () => documents.groupStore.listTabs(),
         groupId: () => paneId,
         activeTabId: () => documents.groupStore.getGroup(paneId)?.activeTabId ?? null
       })
@@ -200,7 +200,7 @@ it.each([
       stop()
       owner.dispose()
       await documents.dispose()
-      installFeatures(previous)
+      restoreEditors()
     }
   }
 )

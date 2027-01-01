@@ -13,7 +13,7 @@ import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import { clearBedrockFileTypeCache } from '~/utils/bedrockFileTypes'
 import { modelActionAdapter } from '~/features/model/modelActionAdapter'
 import { openerSupports } from '~/shared/fileOpeners'
-import { listIdeFileOpeners } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 const FILE_TYPES: Record<string, string | null> = {
   'RP/entity/client.entity.json': 'clientEntity',
@@ -24,7 +24,7 @@ const FILE_TYPES: Record<string, string | null> = {
 }
 
 function supportsOpener(id: string, path: string): boolean {
-  return openerSupports(listIdeFileOpeners(), id, path, FILE_TYPES[path] ?? null)
+  return openerSupports(editorCatalog().openers, id, path, FILE_TYPES[path] ?? null)
 }
 
 function actionIds(groups: ReturnType<typeof createRuntimeLocalActionGroups>, category: string) {
@@ -131,7 +131,7 @@ describe('local editor action sources', () => {
     const openJsonForm = vi.fn()
     const path = 'RP/sounds/sound_definitions.json'
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: 'doc-1' }),
+      activeTab: createFileTab({ path }),
       onOpenWith: openJsonForm
     })
     const action = flattenActionGroups(groups).find(action => action.id === 'jsonForm.open')
@@ -145,7 +145,7 @@ describe('local editor action sources', () => {
     const openFlow = vi.fn()
     const path = 'BP/entities/cow.json'
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: 'doc-1' }),
+      activeTab: createFileTab({ path }),
       onOpenWith: openFlow,
       supportsFileOpener: supportsOpener
     })
@@ -163,7 +163,7 @@ describe('local editor action sources', () => {
   ])('emits one model preview action group for %s file tabs', async path => {
     const openModelEdit = vi.fn()
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: `${path}:document` }),
+      activeTab: createFileTab({ path }),
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
@@ -180,7 +180,7 @@ describe('local editor action sources', () => {
     const path = 'BP/entities/cow.json'
 
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: `${path}:document` }),
+      activeTab: createFileTab({ path }),
       onOpenWith: vi.fn(),
       supportsFileOpener: supportsOpener
     })
@@ -192,12 +192,12 @@ describe('local editor action sources', () => {
   it('offers both Model Studio and Server Block Preview for behavior-pack blocks', () => {
     const openModelEdit = vi.fn()
     const behaviorGroups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path: 'BP/blocks/custom_block.json', documentId: 'bp-block' }),
+      activeTab: createFileTab({ path: 'BP/blocks/custom_block.json' }),
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
     const resourceGroups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path: 'RP/blocks/custom_block.json', documentId: 'rp-block' }),
+      activeTab: createFileTab({ path: 'RP/blocks/custom_block.json' }),
       onOpenWith: openModelEdit,
       supportsFileOpener: supportsOpener
     })
@@ -212,7 +212,7 @@ describe('local editor action sources', () => {
     const path = 'BP/entities/cow.json'
     const open = vi.fn()
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: `${path}:document` }),
+      activeTab: createFileTab({ path }),
       onOpenWith: open,
       supportsFileOpener: supportsOpener
     })
@@ -228,7 +228,7 @@ describe('local editor action sources', () => {
     const path = 'BP/blocks/custom_block.json'
     const open = vi.fn()
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createFileTab({ path, documentId: `${path}:document` }),
+      activeTab: createFileTab({ path }),
       onOpenWith: open,
       supportsFileOpener: supportsOpener
     })

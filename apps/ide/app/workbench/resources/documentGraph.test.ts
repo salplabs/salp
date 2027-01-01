@@ -1,3 +1,4 @@
+import { savesWith } from '../../../test/savedFiles'
 import { whenSettled as settled } from '~/runtime/settled'
 import { createEffect, createRoot } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -155,7 +156,7 @@ it('announces accepted edits synchronously without treating initial reads or sav
     createDocumentResource({
       identity: 'native-admission',
       initialSource: '0',
-      save: async () => {}
+      save: savesWith(() => {})
     })
   )
   const admitted = vi.fn()
@@ -168,7 +169,7 @@ it('announces accepted edits synchronously without treating initial reads or sav
   const edit = resource.commit('1')
   expect(admitted).toHaveBeenCalledOnce()
   expect(resource.hasPendingEdits!()).toBe(true)
-  expect(resource.hasUnsavedChanges!()).toBe(true)
+  expect(resource.hasUnsavedChangesNow!()).toBe(true)
   expect(resource.snapshot().dirty).toBe(false)
   reservation.release()
   await edit
@@ -220,7 +221,7 @@ it('keeps projections readonly and guards explicit error and conflict commands b
   expect(resource.snapshot()).toMatchObject({ source: '0', revision: 1 })
   expect(resource.observeExternalSource('2')).toBe(false)
   await resource.commit('1')
-  expect(resource.detectDiskConflict('2')).toBe(true)
+  expect(await resource.applyExternal('2')).toBe('conflict')
   const revision = resource.snapshot().revision
   const admission = vi.fn()
   resource.subscribeEdits!(admission)

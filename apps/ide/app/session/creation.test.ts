@@ -1,3 +1,5 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
@@ -10,12 +12,11 @@ it('creates a structure in the pack that was open when the user submitted', asyn
   let behaviorPack = 'submitted'
   const project = { id: 'test', name: 'Test', fs: {} } as OpenedProject
   const openWith = vi.fn()
+  const workspace = createTestProjectWorkspace(project)
+  const documents = createIdeDocuments()
   const { structure } = createCreation({
-    project: {
-      workspace: { currentProject: () => project, project: () => project },
-      documents: createIdeDocuments()
-    },
-    projectCommands: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
+    project: { workspace, documents, lifetime: createProjectLifetime(workspace, documents) },
+    config: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
     fileOpeners: { openWith },
     toast: { add: vi.fn() },
     refreshExplorer: vi.fn()

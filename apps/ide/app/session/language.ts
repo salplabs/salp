@@ -8,48 +8,40 @@ import { useProjectDiagnostics } from '~/composables/useProjectDiagnostics'
 import { createProjectLanguageOperations } from '~/composables/projectLanguageOperations'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import type { createPanelLayout } from './layout'
-import type { createBuild } from './build'
-import {
-  useLanguageService,
-  type UseLanguageServiceOptions
-} from '~/composables/useLanguageService'
+import type { Build } from './build'
+import type { useLanguageService } from '~/composables/useLanguageService'
 import type { useIdePanelHost } from '~/composables/useIdePanelHost'
 import type { useToast } from '~/composables/useToast'
-import { captureProjectOperation, StaleProjectOperation } from '~/utils/projectOperation'
+import { StaleProjectOperation } from '~/utils/projectOperation'
 import type { Project } from './project'
 import type { createFileCommands } from './files'
 
 type Language = ReturnType<typeof useLanguageService>
 
-export function connectLanguage(
-  { workspace, documents }: Project,
-  options: Pick<
+/** Lets the language server and the editor change project files and open them. */
+export function answerLanguageRequests(
+  { documents, lifetime }: Project,
+  languageService: Language,
+  {
+    openFileLocation,
+    ...changes
+  }: Pick<
     Parameters<typeof createProjectLanguageOperations>[0],
     'captureFileChangeNotifications' | 'rename'
-  > &
-    Pick<UseLanguageServiceOptions, 'onOutsideChanges'> & {
-      openFileLocation: ReturnType<typeof useIdeFileOpeners>['openFileLocation']
-    }
+  > & {
+    openFileLocation: ReturnType<typeof useIdeFileOpeners>['openFileLocation']
+  }
 ) {
-  return useLanguageService({
-    project: workspace.project,
+  languageService.answerRequests({
+    ...createProjectLanguageOperations({ lifetime, documents, ...changes }),
     openLocation: (path, position, _owner, inTab) =>
-      options.openFileLocation(
+      openFileLocation(
         path,
         position && position.line + 1,
         position && position.character + 1,
         undefined,
         { inTab }
-      ),
-    currentProject: workspace.currentProject,
-    subscribeProjectChange: workspace.subscribeProjectChange,
-    onOutsideChanges: options.onOutsideChanges,
-    ...createProjectLanguageOperations({
-      project: workspace.currentProject,
-      documents,
-      captureFileChangeNotifications: options.captureFileChangeNotifications,
-      rename: options.rename
-    })
+      )
   })
 }
 
@@ -69,7 +61,7 @@ export function createLint(options: {
   showProblems(): void
 }) {
   const {
-    project: { workspace, documents },
+    project: { documents, lifetime },
     dirtyCount,
     toast,
     files,
@@ -77,24 +69,19 @@ export function createLint(options: {
   } = options
   const { openProblem, revealInFileManager } = files
   const projectLint = useProjectLint({
-    project: workspace.project,
-    captureOwner: () => captureProjectOperation(workspace.currentProject, documents),
-    ownerRevision: () => documents.activationRevision(),
+    lifetime,
     overlays: () =>
-      documents
-        .files()
-        .filter(file => documents.isDirty(file))
-        .map(file => ({
-          path: file.path,
-          text: documents.getResource(file.path)?.source.value ?? ''
-        })),
+      documents.resources
+        .documents()
+        .filter(document => documents.isDirtyNow(document.path))
+        .map(({ path, source }) => ({ path, text: source.value })),
     beforeLint: async () => {
-      const operation = captureProjectOperation(workspace.currentProject, documents)
+      const operation = lifetime.capture()
       if (!operation) throw new StaleProjectOperation()
       await operation.run(() => operation.controller.flush())
     },
     applyPlan: createProjectLintPlanApplier({
-      project: workspace.currentProject,
+      lifetime,
       documents,
       create: options.create
     })
@@ -111,7 +98,7 @@ export function createLint(options: {
     diagnostic,
     title
   ) => {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     try {
       const outcome = await projectLint.applyFix(diagnostic, title)
@@ -138,7 +125,7 @@ export function createLint(options: {
     applyLintFix,
     commands: {
       runCi: createLocalCi({
-        capture: () => captureProjectOperation(workspace.currentProject, documents),
+        capture: lifetime.capture,
         request: async rootPath =>
           (await import('@salplabs/ide-runtime/local-ci')).runLocalCi(rootPath),
         dirtyCount,
@@ -147,7 +134,7 @@ export function createLint(options: {
         showFiles: () => revealInFileManager('target/ci')
       }),
       run: async () => {
-        const operation = captureProjectOperation(workspace.currentProject, documents)
+        const operation = lifetime.capture()
         if (!operation) return
         showProblems()
         const report = await projectLint.run()
@@ -161,7 +148,7 @@ export function createLint(options: {
         }
       },
       fixAll: async () => {
-        const operation = captureProjectOperation(workspace.currentProject, documents)
+        const operation = lifetime.capture()
         if (!operation) return
         let fixed: number
         try {
@@ -269,7 +256,7 @@ export function createContentLog(
 export function createDiagnostics(
   workspace: Project['workspace'],
   languageService: Language,
-  build: ReturnType<typeof createBuild>['build'],
+  build: Build['build'],
   contentLog: ReturnType<typeof createContentLog>,
   lint: ReturnType<typeof createLint>
 ) {

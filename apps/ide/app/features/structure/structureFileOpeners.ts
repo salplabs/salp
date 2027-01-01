@@ -70,7 +70,6 @@ function openStructure(
 export const structureFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'structure-preview',
-    editorKinds: ['structure'],
     matchesView: tab => tab.kind === 'structure' && tab.mode === 'preview',
     actionId: 'explorer.structurePreview',
     label: 'Structure Preview',
@@ -83,7 +82,6 @@ export const structureFileOpeners: readonly FileOpenerDefinition[] = [
   },
   {
     id: 'structure-edit',
-    editorKinds: ['structure'],
     matchesView: tab => tab.kind === 'structure' && tab.mode === 'edit',
     actionId: 'explorer.structureEditor',
     label: 'Edit Structure',

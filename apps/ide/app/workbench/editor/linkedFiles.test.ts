@@ -17,15 +17,15 @@ describe('linked files', () => {
       'values'
     )
     expect(step?.label).toBe('values')
-    expect(files.hasUnsavedChanges()).toBe(true)
+    expect(files.hasUnsavedChangesNow()).toBe(true)
     expect([...disk.values()]).toEqual(['{"value":1}', '{"value":1}'])
     await files.undo()
     expect([await live(A), await live(B)]).toEqual(['{"value":1}', '{"value":1}'])
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
     await files.redo()
     await files.save()
     expect([...disk.values()]).toEqual(['{"value":2}', '{"value":2}'])
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
   })
 
   it('changes no file when one cannot change', async () => {
@@ -59,7 +59,7 @@ describe('linked files', () => {
     await files.edit([{ path: A, update: set(2) }])
     expect(other.resource.open(A)).toBe(files.open(A))
     release()
-    expect(other.resource.hasUnsavedChanges()).toBe(true)
+    expect(other.resource.hasUnsavedChangesNow()).toBe(true)
     expect(other.resource.open(A).snapshot().source).toBe('{"value":2}')
   })
 
@@ -70,7 +70,7 @@ describe('linked files', () => {
     await document.edit(() => '{"x":1}')
     await files.revert()
     expect(document.snapshot().source).toBe('')
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
     await document.edit(() => '{"x":2}')
     await files.save()
     expect(disk.get('salp/layout.json')).toBe('{"x":2}')
@@ -96,7 +96,7 @@ describe('linked files', () => {
     await files.undo()
     expect(disk.has(A)).toBe(false)
     // The open buffer must not write the removed file again.
-    expect(files.hasUnsavedChanges()).toBe(false)
+    expect(files.hasUnsavedChangesNow()).toBe(false)
     await files.save()
     expect(disk.has(A)).toBe(false)
     await files.redo()
@@ -159,6 +159,10 @@ describe('linked files', () => {
     await files.undo()
     expect(disk.has(A)).toBe(false)
     expect(document.snapshot()).toMatchObject({ source: '{"value":2}', dirty: true })
+    // The user decides whether to create the file again.
+    await files.save()
+    expect(disk.has(A)).toBe(false)
+    expect(await document.resolveConflict(false)).toBe(true)
     await files.save()
     expect(disk.get(A)).toBe('{"value":2}')
     expect(document.snapshot().dirty).toBe(false)

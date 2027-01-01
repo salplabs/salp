@@ -6,8 +6,9 @@ import { useBottomPanel } from '~/composables/useBottomPanel'
 import type { useIdeAppActions } from '~/composables/useIdeAppActions'
 import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
+import type { SidebarRequests } from '~/composables/useSidebarRequests'
 import { useWindowChrome } from '~/composables/useWindowChrome'
-import { whenSettled } from '~/runtime/settled'
+import type { SidebarClipboardTarget } from '~/shared/sidebarHost'
 import type { GuidedTourId } from '~/shared/guidedTours'
 import type { BottomPanelDescriptor } from '~/utils/bottomPanels'
 import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
@@ -19,6 +20,7 @@ import {
   sidebarNavigationItems,
   type IdeNavigationItem
 } from '~/utils/ideNavigation'
+import type { trackFiles } from './files'
 
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
@@ -228,10 +230,10 @@ export function createSidebarLayout(
   layout: ReturnType<typeof createLayout>,
   panelLayout: ReturnType<typeof createPanelLayout>,
   hasProject: () => boolean,
-  requestFocus: (id: SidebarPaneId) => void
+  { showPane }: SidebarRequests
 ) {
   const { panels, mobileViewport } = layout
-  const { toggleSidebarRegion, toggleSidebarPane, openSidebarPane } = panelLayout
+  const { toggleSidebarRegion, toggleSidebarPane } = panelLayout
   const desktopSidebarPaneId = createMemo<SidebarPaneId | null>(() =>
     mobileViewport() || !hasProject() ? null : panels.regionPanes().left
   )
@@ -258,13 +260,26 @@ export function createSidebarLayout(
       toggleSidebarPane(id)
       return
     }
-    openSidebarPane(id)
-    void whenSettled(() => requestFocus(id))
+    showPane(id)
   }
+  const [clipboardTarget, setClipboardTarget] = createSignal<SidebarClipboardTarget | null>(null, {
+    // Menus only need to know what is available. Commands read the current rows when they run.
+    equals: (previous, next) =>
+      previous?.canCopy === next?.canCopy && previous?.canPaste === next?.canPaste
+  })
+  // A hidden Explorer stays mounted and loses focus without an event, so it doesn't reset
+  // `clipboardTarget`.
+  const explorerShown = () =>
+    mobileViewport()
+      ? mobileSidebarPaneId() === 'explorer'
+      : desktopSidebarPaneId() === 'explorer' || desktopSecondaryPaneId() === 'explorer'
   return {
     desktopSidebarPaneId,
     desktopSecondaryPaneId,
     mobileSidebarPaneId,
+    /** What the focused Explorer can copy and paste. */
+    clipboardTarget: () => (explorerShown() ? clipboardTarget() : null),
+    setClipboardTarget: (target: SidebarClipboardTarget | null) => setClipboardTarget(() => target),
     toggleSidebar,
     toggleSecondarySidebar,
     focusOrToggleSidebarPane
@@ -277,11 +292,10 @@ export function createNavigation(options: {
   ideActions: ReturnType<typeof useIdeAppActions>['ideActions']
   actionContext: ReturnType<typeof useIdeAppActions>['actionContext']
   gitStatus: ReturnType<typeof useIdeGitStatus>['gitStatus']
-  dirtyCount(): number
-  hasEditor(): boolean
-  shownLooseFiles(): ReadonlySet<string>
+  status: Pick<ReturnType<typeof trackFiles>, 'dirtyCount' | 'hasEditor' | 'shownLooseFiles'>
 }) {
-  const { ideActions, actionContext, gitStatus, dirtyCount, hasEditor, shownLooseFiles } = options
+  const { ideActions, actionContext, gitStatus } = options
+  const { dirtyCount, hasEditor, shownLooseFiles } = options.status
   const { panels, mobileViewport } = options.layout
   const { toggleSidebarPane, openSidebarPane, showMobilePanel } = options.panelLayout
   const navigationActions = (mobile = false) =>

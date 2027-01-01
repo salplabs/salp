@@ -16,6 +16,7 @@ it('keeps the place of the toolbar only while the tab that shows still loads', (
     activeTab: () => tab,
     groupTabs: () => [],
     tabDirty: () => false,
+    tabSaving: () => false,
     tabSections: () => [],
     featureNavigation: {},
     renameGroup: () => null

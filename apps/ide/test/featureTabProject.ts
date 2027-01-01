@@ -14,7 +14,10 @@ export function installFeatureTabProject(
       revision,
       ready: () => true,
       indexError: () => null,
-      files: () => documents.files().map(file => file.path),
+      files: () => {
+        documents.resources.read()
+        return documents.resources.documents().map(document => document.path)
+      },
       importsState: () => 'ready',
       packRoots: () => ({}),
       isDirty: path => !!documents.resources.unsavedPaths[path],

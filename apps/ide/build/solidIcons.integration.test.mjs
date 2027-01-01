@@ -33,8 +33,10 @@ test('the production Solid pipeline renders shell and floating agent glyphs with
     import { AgentContext } from ${JSON.stringify(join(root, 'solid/agent/AgentContext.tsx'))};
     import { AgentSummonPanel } from ${JSON.stringify(join(root, 'solid/agent/AgentSummonPanel.tsx'))};
     const settings = { provider:'claude', model:'default', effort:'medium', models:[], efforts:[] };
-    const model = { agent:{}, defaults:()=>settings, threads:()=>[], thread:()=>undefined, providers:()=>[],
-      connected:()=>false, draft:()=>'', mentions:()=>[], state:{ canEdit:true, hostError:null, projectGeneration:1 } };
+    const agent = { providers:{error:{value:null},signingIn:{value:null},defaults:{value:{}}}, threads:{project:{value:1}},
+      files:{activeName:()=>null}, next:{selection:{value:null}} };
+    const model = { agent, defaults:()=>settings, threads:()=>[], thread:()=>undefined, providers:()=>[],
+      connected:()=>false, draft:()=>'', mentions:()=>[] };
     const shell = { menus:[], recentProjects:[], runtimeKind:'web', platform:'linux', hasProject:false,
       hasEditor:true, project:null, restore:{phase:'idle',project:null}, build:{busy:false,phase:'idle'}, shortcuts:{quickOpen:[],build:[]},
       navigation:{regions:{left:true,right:false}}, output:{open:false},

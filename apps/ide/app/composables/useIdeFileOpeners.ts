@@ -4,7 +4,7 @@ import type { Accessor } from '@solidjs/signals'
 import { whenSettled } from '~/runtime/settled'
 import type { SalpDiagnostic } from '@salplabs/ide-runtime/browser/shell'
 import { mediaKindForPath, mimeForPath } from '~/workbench/editor/mediaKinds'
-import { ideContributions } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import {
   extensionDefaultOpener,
   isExtensionOpener,
@@ -94,7 +94,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   /** The open under way, and whether the tab that it activates may take the focus. */
   let opening: { request: number; mayFocus: () => boolean } | null = null
   const fileOwner = (path?: string) =>
-    path && options.openedFiles?.has(path) ? options.openedFiles.owner : workspace.currentProject()
+    path && options.openedFiles?.has(path) ? options.openedFiles.owner : workspace.projectNow()
 
   function placeEditor({ beside, split }: EditorPlacement) {
     if (beside) {
@@ -113,7 +113,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     documents,
     project: fileOwner,
     waitForLanguageIndex: () =>
-      workspace.currentProject()
+      workspace.projectNow()
         ? options.languageService.waitForIndex().then(() => undefined)
         : Promise.resolve(),
     modelPreviewContext: () => options.modelPreviewContext(),
@@ -166,7 +166,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     if (!isTextFilePath(path) || documents.getResource(path)) return false
     const fileType = knownBedrockFileType(path)
     const opener = editorType
-      ? ideContributions().findFileOpener(editorType)
+      ? editorCatalog().findFileOpener(editorType)
       : fileType === undefined || TEXTURE_SET.test(path)
         ? undefined
         : preferredFileOpener({ path, fileType })
@@ -198,10 +198,10 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   function preferredFileOpener(target: { path: string; fileType: string | null }) {
     const preferred = defaultEditorFor(target, preferenceSnapshot().editorWorkflow)
     if (preferred === TEXT_EDITOR) return undefined
-    const opener = preferred ? ideContributions().findFileOpener(preferred) : undefined
+    const opener = preferred ? editorCatalog().findFileOpener(preferred) : undefined
     return opener?.open && opener.supports(target)
       ? opener
-      : ideContributions().defaultFileOpener(target)
+      : editorCatalog().defaultFileOpener(target)
   }
 
   /** Explicit "Open With": run the named contributed opener. */
@@ -218,7 +218,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const requestId = ++activationRequest
     const activation = captureOpenActivation(path)
     const isCurrent = () => activation() && requestId === activationRequest
-    const opener = ideContributions().findFileOpener(openerId)
+    const opener = editorCatalog().findFileOpener(openerId)
     if (!opener?.open) throw new Error(`No file opener registered for ${openerId}`)
     const opened = fileOwner(path)
     if (!opened || !isCurrent()) return
@@ -421,7 +421,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const isCurrent = currentOpenRequest(path, openOptions)
     if (!opened || !isCurrent()) return
     try {
-      const existing = documents.getByPath(path)
+      const existing = documents.getResource(path)
       let content: string | undefined
       if (!existing || !openOptions.preview) {
         content = await documents.readResourceSource(path)
@@ -444,17 +444,17 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         () => {
           if (
             openOptions.activate !== false &&
-            existing &&
+            documents.groupStore.sourceTabs(path).length &&
             openOptions.preview &&
             openOptions.reuseExisting !== false &&
             !openOptions.beside &&
             !openOptions.targetGroupId
           )
-            documents.setActive(existing.id)
+            documents.showFile(path)
           else
             documents.open({
               path,
-              content: content ?? '',
+              content,
               dirty: documents.getResource(path)?.dirty.value ?? false,
               preview: openOptions.preview,
               activate: openOptions.activate,
@@ -512,7 +512,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const savedGroups = options.savedGroups
     if (
       savedGroups?.enabled() &&
-      workspace.currentProject() &&
+      workspace.projectNow() &&
       !options.openedFiles?.has(path) &&
       !openOptions.editorType &&
       !openOptions.forceText &&
@@ -548,7 +548,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       const existing = activateExisting(path, openOptions)
       if (existing) return focusExisting(existing, isCurrent, openOptions)
       const opener = openOptions.editorType
-        ? ideContributions().findFileOpener(openOptions.editorType)
+        ? editorCatalog().findFileOpener(openOptions.editorType)
         : TEXTURE_SET.test(path)
           ? undefined
           : preferredFileOpener({ path, fileType })
@@ -657,7 +657,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
           return null
         const matches = opener.matchesView
           ? opener.matchesView(selectedTab, { path, fileType })
-          : !opener.editorKinds || opener.editorKinds.includes(selectedTab.kind)
+          : opener.editorKind === selectedTab.kind
         return matches ? selected : null
       }
       if (mediaKind === 'audio') {
@@ -708,7 +708,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         await withFocusPolicy(openOptions, () => openWithExtension(claimed.id, path))
         return
       }
-      const origin = currentLocation()
+      const origin = locationNow()
       const id = await withFocusPolicy(openOptions, () => openExplorerFileResult(path, openOptions))
       if (
         id &&
@@ -716,7 +716,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         openOptions.activate !== false &&
         documents.groupStore.getActiveTab()?.id === id
       ) {
-        const target = currentLocation()
+        const target = locationNow()
         if (target) navigation.record(origin, target)
       }
     } catch (cause) {
@@ -740,7 +740,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     })
   }
 
-  function currentLocation(requireSelection = false): DocumentLocation | null {
+  function locationNow(requireSelection = false): DocumentLocation | null {
     const tab = documents.groupStore.getActiveTab()
     if (!tab?.path) return null
     const text = documents.getResource(tab.path)?.document.text
@@ -760,8 +760,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
   }
   const navigation = createLocationHistory({
-    scope: workspace.currentProject,
-    current: () => currentLocation(true),
+    scope: workspace.projectNow,
+    current: () => locationNow(true),
     open: (location, current) =>
       openFileLocation(location.path, location.line, location.column, current, {
         record: false,
@@ -771,7 +771,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
 
   function selectTab(select: () => void, reason: 'select' | 'focus' = 'select') {
     const previous = documents.groupStore.getActiveTab()?.id
-    const origin = currentLocation()
+    const origin = locationNow()
     // Focus can follow an open that is still in progress.
     if (reason === 'select') {
       activationRequest++
@@ -779,7 +779,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }
     select()
     startSession()
-    const target = currentLocation()
+    const target = locationNow()
     if (previous !== documents.groupStore.getActiveTab()?.id && target)
       navigation.record(origin, target)
   }
@@ -797,7 +797,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     }: { record?: boolean; tabId?: string; inTab?: boolean } = {}
   ): Promise<boolean> {
     const activation = captureOpenActivation(path)
-    const origin = currentLocation()
+    const origin = locationNow()
     const isCurrent = () => activation() && current()
     if (!isCurrent()) return false
     const tab = tabId ? documents.groupStore.getTab(tabId) : undefined
@@ -877,14 +877,15 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     beginForegroundOpen,
     // Cold path metadata only: opening a large file picker never reads JSON source.
     fileEditorChoices: (path: string): FeatureTabEditorChoice[] =>
-      ideContributions()
-        .listFileOpeners()
-        .filter(opener => opener.open && opener.supports({ path, fileType: bedrockFileType(path) }))
+      editorCatalog()
+        .openers.filter(
+          opener => opener.open && opener.supports({ path, fileType: bedrockFileType(path) })
+        )
         .map(opener => ({
           id: opener.id,
           label: opener.label,
           icon: opener.icon,
-          editorKinds: opener.editorKinds,
+          editorKind: opener.editorKind,
           ...(opener.matchesView
             ? {
                 viewIds: documents

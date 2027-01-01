@@ -19,6 +19,7 @@ import type {
   ParticleRuntime,
   TextureSource
 } from '@salplabs/particle-renderer'
+import { viewAssetListener } from '~/shared/preview/assetListener'
 import { assetPathsMatch, resolvePreviewTextureSource } from '~/shared/preview/assetStore'
 import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
@@ -321,7 +322,7 @@ export function createParticlePreviewPanel(
     set assetChangeUnsubscribe(value) {
       assetChangeUnsubscribe = value
     },
-    onAssetChange,
+    onAssetChange: viewAssetListener(change => void onAssetChange(change)),
     get renderer() {
       return renderer
     },
@@ -345,7 +346,7 @@ export function createParticlePreviewPanel(
       return attachmentGroup
     },
     requestFrame,
-    drawNow: () => frames?.now()
+    drawImmediately: () => frames?.drawImmediately()
   })
 
   const { mountPreview } = createParticlePreviewMount({

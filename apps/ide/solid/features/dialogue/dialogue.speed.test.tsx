@@ -1,7 +1,7 @@
 import { singleSelection } from '@salplabs/pegea/document'
 import { it, expect } from 'vitest'
 import { createRoot, flush } from 'solid-js'
-import { documentStudioFixture } from '../../runtime/editor/remainders/documentStudioFixture'
+import { documentStudioFixture } from '../studio/documentStudioFixture'
 import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { DialogueGraph } from './dialogueGraph'

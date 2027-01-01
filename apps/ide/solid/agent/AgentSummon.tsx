@@ -29,7 +29,9 @@ const DOCKED_LIFT = '-translate-y-[7px]'
 export function AgentSummon(props: { dock?: HTMLElement | null }) {
   const ui = useAgent()
   const [open, setOpen] = createSignal(false)
-  const panelMounted = createMemo<boolean>(prev => prev === true || (open() && ui.state.canEdit))
+  const panelMounted = createMemo<boolean>(
+    prev => prev === true || (open() && ui.agent.files.canEdit())
+  )
   // Raised from the window edge while the panel is unfolded. It rises with the open and drops with the close, so the
   // collapsed pill never moves on its own.
   const [lifted, setLifted] = createSignal(false)
@@ -41,17 +43,14 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     if (value) queueMicrotask(() => dock?.settleFocus())
   }
   /** The Desk, unless the panel shows a single thread. */
-  const thread = createMemo(() => {
-    const id = ui.state.panelId ?? ui.state.deskId
-    return ui.thread(id)
-  })
+  const thread = createMemo(() => ui.thread(ui.agent.desk.threadId()))
   // Provider status is an async read seeded idle, so isPending observes the canonical
   // refresh while providers are unknown; the panel expands only once it has landed.
   const [requested, setRequested] = createSignal(false)
   const status = createMemo(() => {
     if (!requested()) return 'idle' as const
-    if (ui.providers().length || ui.state.hostError) return 'ready' as const
-    return ui.run(ui.agent.refreshStatus).then(() => 'ready' as const)
+    if (ui.providers().length || ui.agent.providers.error.value) return 'ready' as const
+    return ui.run(ui.agent.providers.refresh).then(() => 'ready' as const)
   })
   const connecting = () => isPending(status) && open()
   const reply = createMemo(() =>
@@ -105,32 +104,32 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
     return null
   })
   const pill = () =>
-    !ui.state.canEdit
+    !ui.agent.files.canEdit()
       ? null
       : connecting()
         ? 'Connecting to the agent…'
         : (summary()?.label ?? (props.dock ? 'Ask the agent' : null))
   const show = () => {
-    if (!ui.state.canEdit) return
+    if (!ui.agent.files.canEdit()) return
     if (open()) {
       dock?.focus()
       return
     }
-    ui.agent.captureSelection()
-    ui.agent.showInPanel(null)
-    ui.run(ui.agent.openDesk)
+    ui.agent.next.captureSelection()
+    ui.agent.desk.show(null)
+    ui.run(ui.agent.desk.openDesk)
     setRequested(true)
     setOpen(true)
   }
   // The dock returns focus to where the summon came from.
   const hide = () => setOpen(false)
   const openThread = () => {
-    if (thread() && !thread()!.desk) ui.agent.openThread(thread()!.id)
-    else ui.agent.newThread()
+    if (thread() && !thread()!.desk) ui.agent.actions.open(thread()!.id)
+    else ui.agent.actions.create()
     hide()
   }
   createEffect(
-    createMemo(() => ui.state.summonSignal),
+    createMemo(() => ui.agent.desk.summons.value),
     () => {
       untrack(show)
     },
@@ -139,24 +138,24 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
   // Somebody may have asked for the bar before this had loaded. `status` starts idle, so wait.
   onSettled(() =>
     untrack(() => {
-      if (ui.state.summonSignal) show()
+      if (ui.agent.desk.summons.value) show()
     })
   )
   createEffect(
-    createMemo(() => ui.state.projectGeneration),
+    createMemo(() => ui.agent.threads.project.value),
     () => {
       setOpen(false)
     }
   )
   createEffect(
-    createMemo(() => ui.state.canEdit),
+    createMemo(() => ui.agent.files.canEdit()),
     canEdit => {
       if (!canEdit) setOpen(false)
     }
   )
   useSummonShortcut(() =>
     untrack(() => {
-      if (!ui.state.canEdit) return false
+      if (!ui.agent.files.canEdit()) return false
       if (open()) hide()
       else show()
       return true
@@ -175,7 +174,7 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
           'transition-[translate] duration-300 ease-[cubic-bezier(.3,0,.2,1)] motion-reduce:transition-none',
         docked() && lifted() && DOCKED_LIFT
       )}
-      open={open() && ui.state.canEdit}
+      open={open() && ui.agent.files.canEdit()}
       ready={!connecting()}
       onOpenChange={next => (next ? show() : hide())}
       dismiss="panel"
@@ -208,7 +207,7 @@ export function AgentSummon(props: { dock?: HTMLElement | null }) {
         </Show>
       )}
     >
-      <Show when={ui.state.canEdit && (panelMounted() || open())}>
+      <Show when={ui.agent.files.canEdit() && (panelMounted() || open())}>
         {/* Folded, the panel waits: a long reply must not cost anything that nobody sees. */}
         <ViewShown value={() => open() || lifted()}>
           <Loading>

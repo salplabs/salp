@@ -1,289 +1,163 @@
 import { createEffect, createMemo, onCleanup, untrack } from '@solidjs/signals'
-import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
-import type {
-  EditorPaneActionBridge,
-  EditorPaneHandle,
-  EditorPaneRenderContext,
-  EditorPaneServices
-} from '~/workbench/editor/editorRegistry'
-import type { TabHost } from '~/workbench/editor/tabHost'
-import { claimFocus } from '~/workbench/editor/openingFocus'
-import { useTabSession } from '~/workbench/editor/useTabSession'
-import { paneViewState } from '~/workbench/editor/paneViewState'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext'
-import { ideContributions } from '~/workbench/editor/ideCompositionStore'
-import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
-import { usePaneAdapters } from './paneAdapters'
+import { claimFocus } from '~/workbench/editor/openingFocus'
 import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
+import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
+import { createSessionPane, type SessionPaneInput } from './sessionPane'
 
-export type WorkbenchPaneInput = {
-  tab: IdeTab | null
-  focused: boolean
-  services: EditorPaneServices | null
-  actions: EditorPaneActionBridge | null
-  tabHost: TabHost
-  currentTabs?: () => readonly IdeTab[]
-  /** Canonical membership/selection query; a tab command revokes admission immediately. */
-  isCurrentTab(tab: IdeTab): boolean
-  /** Whether the user sees the pane. A hidden one saves its state, but opens nothing. */
-  isShown?(): boolean
+export type EditorPaneInput = SessionPaneInput & {
+  readonly focused: boolean
   binding: EditorPaneBinding
 }
 
-/** Connect a retained canonical tab session to its native presentation owner. */
-export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle {
+/**
+ * The pane of an editor group or of a studio, with the commands of the editor that it shows. What
+ * comes before the editor has connected waits for it, such as the focus.
+ */
+export function createEditorPane(input: EditorPaneInput): EditorPaneHandle {
   createEffect(
-    () => ({ path: input.tab?.path, readonly: input.services?.readonly }),
+    () => ({ path: input.tab?.path, readonly: input.services.readonly }),
     ({ path, readonly }) => {
       if (path && readonly) return retainReadonlyResourcePath(path)
     }
   )
-  const { tabHost } = input
-  const { session, loading, error, retry } = useTabSession(
-    () => input.tab,
-    tabHost,
-    tab =>
-      input.currentTabs ? (input.currentTabs().find(current => current.id === tab.id) ?? null) : tab
-  )
-  let active = true
-  const isCurrent = (owner: EditorSession, paneKey: string) =>
-    active &&
-    input.isCurrentTab(owner.tab) &&
-    tabHost.get(owner.tab.id, owner.tab) === owner &&
-    `${owner.tab.id}:${tabHost.identity(owner.tab)}` === paneKey
-  const currentSession = () => {
-    const tab = input.tab
-    const current = tab && tabHost.get(tab.id, tab)
-    return current && input.isCurrentTab(current.tab) ? current : null
-  }
-  const history = useEditorSessionBinding(session, currentSession)
-  const actions = createMemo<EditorPaneActionBridge | null>(() => {
-    const owner = session(),
-      bridge = input.actions
-    if (!owner || !bridge) return null
-    const paneKey = `${owner.tab.id}:${tabHost.identity(owner.tab)}`
-    return {
-      ...bridge,
-      emit: event => {
-        if (!isCurrent(owner, paneKey)) return
-        const isShown = untrack(() => input.isShown?.() ?? true)
-        if (isShown || event.type === 'state-change') bridge.emit(event, owner.tab.id)
-      }
-    }
-  })
-  const context = createMemo<EditorPaneRenderContext | null>(() => {
-    const current = session(),
-      services = input.services,
-      tab = input.tab,
-      bridge = actions()
-    if (
-      !current ||
-      !services ||
-      !tab ||
-      !bridge ||
-      current.tab.id !== tab.id ||
-      tabHost.get(tab.id, tab) !== current
-    )
-      return null
-    return {
-      ...services,
-      tab,
-      session: current,
-      viewState: paneViewState(current),
-      actions: bridge
-    }
-  })
-  const key = createMemo(() =>
-    input.tab ? `${input.tab.id}:${tabHost.identity(input.tab)}` : 'empty'
-  )
-  const props = createMemo(() => {
-    const current = context()
-    return current
-      ? { ...current.session.definition.getProps(current), readonly: current.readonly }
-      : {}
-  })
-  const registrations = () => {
-    tabHost.definitionRevision()
-    return (
-      (tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.paneRegistrations ??
-      ideContributions().paneRegistrations
-    )
-  }
-  const adapters = usePaneAdapters(
-    {
-      kind: createMemo(() => input.tab?.kind ?? null),
-      key,
-      session,
-      context,
-      props,
-      loading,
-      error,
-      retry,
-      isCurrent,
-      binding: input.binding
-    },
-    registrations
-  )
-  createEffect(
-    () => ({
-      kind: input.tab?.kind,
-      pending: loading(),
-      failure: error(),
-      registered: adapters.hasAdapter(),
-      key: key()
-    }),
-    ({ kind, pending, failure, registered, key }) => {
-      if (kind && !registered && !pending)
-        input.binding.showPane({
-          type: 'error',
-          key,
-          message: failure ?? `No native editor is registered for ${kind}.`,
-          retry
-        })
-    }
-  )
-  let pendingFocus: { key: string; mayFocus: () => boolean } | null = null
-  let pendingReload: { key: string; owner: EditorSession | null } | null = null
-  let pendingReveal: {
-    key: string
-    line?: number
-    column?: number
-    isCurrent?: () => boolean
-  } | null = null
-  const handle = () =>
+  const { key, active, pane } = createSessionPane(input)
+  createEffect(pane, pane => input.binding.showPane(pane))
+  onCleanup(() => input.binding.showPane(null))
+
+  /** The commands of the editor, for what is shown about them. */
+  const handle = createMemo(() => active()?.handle() ?? null)
+  /** The same for running one. Null as soon as the tab is gone. */
+  const handleNow = () =>
     untrack(() => {
-      const owner = currentSession()
-      const paneKey = owner ? `${owner.tab.id}:${tabHost.identity(owner.tab)}` : ''
-      return owner && adapters.ownsSession(owner, paneKey) ? adapters.handle() : null
+      const opened = active()
+      return opened?.isCurrentNow() ? opened.handle() : null
     })
+  const sessionNow = () =>
+    untrack(() => {
+      const { tab } = input
+      const session = tab && input.tabHost.get(tab.id, tab)
+      return session && input.isCurrentTab(session.tab) ? session : null
+    })
+  const history = useEditorSessionBinding(input.session.session, sessionNow)
+
+  type Waiting = {
+    key: string
+    mayFocus?(): boolean
+    reload?: { session: EditorSession | null }
+    reveal?: { line?: number; column?: number; isCurrent?(): boolean }
+  }
+  let waiting: Waiting | null = null
+  /** For when the editor connects. Leaving the tab drops it, so a later visit does none of it. */
+  const wait = (request: Omit<Waiting, 'key'>) => {
+    const current = untrack(key)
+    waiting = { ...(waiting?.key === current ? waiting : null), ...request, key: current }
+  }
   createEffect(
-    () => ({
-      paneHandle: adapters.handle(),
-      key: key(),
-      focused: input.focused
-    }),
-    ({ paneHandle, key, focused }) => {
-      // Leaving a tab before its editor loads drops the request, so previewing it later keeps focus.
-      if (pendingFocus?.key !== key) pendingFocus = null
-      if (paneHandle && pendingFocus) {
-        const { mayFocus } = pendingFocus
-        pendingFocus = null
-        if (focused && mayFocus()) paneHandle.focusEditor?.()
-      }
-      const reload = pendingReload
-      if (reload) {
-        if (
-          reload.key !== key ||
-          (reload.owner && currentSession() !== reload.owner) ||
-          input.isShown?.() === false
-        ) {
-          pendingReload = null
-        } else if (paneHandle && handle() === paneHandle) {
-          pendingReload = null
-          void paneHandle.reload?.()
-        }
-      }
-      const reveal = pendingReveal
-      if (reveal) {
-        if (!focused || reveal.key !== key || reveal.isCurrent?.() === false) {
-          pendingReveal = null
-        } else {
-          const current = handle()
-          if (current) {
-            pendingReveal = null
-            current.revealPosition?.(reveal.line, reveal.column)
-          }
-        }
-      }
+    () => ({ handle: handle(), key: key(), focused: input.focused }),
+    ({ handle, key, focused }) => {
+      if (waiting?.key !== key) waiting = null
+      if (!waiting) return
+      if (!focused) delete waiting.reveal
+      if (!handle) return
+      const { mayFocus, reload, reveal } = waiting
+      waiting = null
+      if (focused && mayFocus?.()) handle.focusEditor?.()
+      if (
+        reload &&
+        (!reload.session || reload.session === sessionNow()) &&
+        input.isShown?.() !== false
+      )
+        void handle.reload?.()
+      if (reveal && reveal.isCurrent?.() !== false)
+        handle.revealPosition?.(reveal.line, reveal.column)
     }
   )
-  // Saves before a replacement is published. It must not depend on the focus: saving copies the
-  // state of the tab.
-  createEffect(adapters.handle, paneHandle => () => {
-    void paneHandle?.persistTransientState?.()
-  })
-  onCleanup(() => {
-    active = false
-    pendingReload = null
-    pendingReveal = null
-  })
+  onCleanup(() => (waiting = null))
+
+  const isReadonly = () => input.services.readonly
+  /** Commands that change the file. */
+  const edits = () => (isReadonly() ? null : handle())
+  const editsNow = () => (isReadonly() ? null : handleNow())
   return {
     get panels() {
-      return adapters.handle()?.panels
+      return handle()?.panels
     },
     get capabilities() {
-      return adapters.handle()?.capabilities
+      return handle()?.capabilities
     },
-    beforeClose: () => handle()?.beforeClose?.(),
+    beforeClose: () => handleNow()?.beforeClose?.(),
     get format() {
-      return input.services?.readonly ? undefined : handle()?.format
+      return editsNow()?.format
     },
     get canFormat() {
-      return input.services?.readonly ? undefined : adapters.handle()?.canFormat
+      return edits()?.canFormat
     },
     focusEditor() {
-      const current = handle()
-      if (!current) pendingFocus = { key: untrack(key), mayFocus: claimFocus() }
+      const current = handleNow()
+      if (!current) wait({ mayFocus: claimFocus() })
       else if (current.focusEditor) current.focusEditor()
       else untrack(() => input.binding.elements())?.pane.focus()
     },
     revealPosition(line, column, isCurrent) {
-      if (!active || isCurrent?.() === false) return
-      const current = handle()
-      // The tab can be active before its lazy renderer has attached a handle.
-      pendingReveal = current ? null : { key: untrack(key), line, column, isCurrent }
-      current?.revealPosition?.(line, column)
+      if (isCurrent?.() === false) return
+      const current = handleNow()
+      if (current) current.revealPosition?.(line, column)
+      else wait({ reveal: { line, column, isCurrent } })
     },
-    flush: () => handle()?.flush?.(),
-    hasPendingEdits: () => handle()?.hasPendingEdits?.() ?? false,
-    persistTransientState: () => handle()?.persistTransientState?.(),
+    flush: () => handleNow()?.flush?.(),
+    hasPendingEdits: () => handleNow()?.hasPendingEdits?.() ?? false,
+    persistTransientState: () => handleNow()?.persistTransientState?.(),
+    get heldBytes() {
+      const current = handleNow()
+      // While the editor loads, nobody knows yet whether it can stay.
+      return current ? current.heldBytes : () => 0
+    },
     undo: () => {
-      if (input.services?.readonly) return
-      const current = handle()
+      if (isReadonly()) return
+      const current = handleNow()
       if (current?.undo) current.undo()
       else void history.undo()
     },
     redo: () => {
-      if (input.services?.readonly) return
-      const current = handle()
+      if (isReadonly()) return
+      const current = handleNow()
       if (current?.redo) current.redo()
       else void history.redo()
     },
-    canUndo: () =>
-      !input.services?.readonly && Boolean(adapters.handle()?.canUndo?.() || history.canUndo()),
-    canRedo: () =>
-      !input.services?.readonly && Boolean(adapters.handle()?.canRedo?.() || history.canRedo()),
+    canUndo: () => !isReadonly() && Boolean(handle()?.canUndo?.() || history.canUndo()),
+    canRedo: () => !isReadonly() && Boolean(handle()?.canRedo?.() || history.canRedo()),
     get copySelection() {
-      return handle()?.copySelection
+      return handleNow()?.copySelection
     },
     get cutSelection() {
-      return input.services?.readonly ? undefined : handle()?.cutSelection
+      return editsNow()?.cutSelection
     },
     get pasteClipboard() {
-      return input.services?.readonly ? undefined : handle()?.pasteClipboard
+      return editsNow()?.pasteClipboard
     },
     get canCopySelection() {
-      return adapters.handle()?.canCopySelection
+      return handle()?.canCopySelection
     },
     get canCutSelection() {
-      return input.services?.readonly ? undefined : adapters.handle()?.canCutSelection
+      return edits()?.canCutSelection
     },
     get canPasteClipboard() {
-      return input.services?.readonly ? undefined : adapters.handle()?.canPasteClipboard
+      return edits()?.canPasteClipboard
     },
     get selectAll() {
-      return handle()?.selectAll
+      return handleNow()?.selectAll
     },
     get revert() {
-      return input.services?.readonly ? undefined : handle()?.revert
+      return editsNow()?.revert
     },
     reload() {
-      if (!active || input.isShown?.() === false) return
-      const current = handle()
+      if (input.isShown?.() === false) return
+      const current = handleNow()
       if (current) return current.reload?.()
-      pendingReload = { key: untrack(key), owner: currentSession() }
+      wait({ reload: { session: sessionNow() } })
     }
   }
 }

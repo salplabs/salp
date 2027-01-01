@@ -1,6 +1,5 @@
 import { createEffect, createSignal, setContext, untrack } from '@solidjs/signals'
 import { parseIdeProjectConfig, parseJsonc } from '@salplabs/ide-runtime/browser'
-import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import {
   useDirtyWorkspaceGuard,
   type DirtyGuardRequest
@@ -9,8 +8,9 @@ import { useFolderSetupPrompt } from '~/composables/useFolderSetupPrompt'
 import { createIdeDocuments, type IdeDocuments } from '~/composables/useIdeDocuments'
 import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
 import type { useIdePanels } from '~/composables/useIdePanels'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
+import { useOpenedFileAccess } from '~/composables/useOpenedFileAccess'
 import { useProjectDocumentServices } from '~/composables/useProjectDocumentServices'
 import { useProjectPackIcons } from '~/composables/useProjectPackIcons'
 import { useProjectWorkspace } from '~/composables/useProjectWorkspace'
@@ -21,7 +21,7 @@ import { createOpenedFileStore } from '~/utils/openedFiles'
 import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
 import { createProjectDocumentLifetime } from '~/utils/projectDocumentLifetime'
 import { editProjectJson } from '~/utils/projectFiles'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { createProjectLifetime, type ProjectLifetime } from '~/utils/projectOperation'
 import { reportSave } from '~/utils/reportSave'
 import { IdeDocumentsKey, IdeActivationKey } from '~/workbench/editor/ideInjectionKeys'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
@@ -31,17 +31,14 @@ import type { trackFiles } from './files'
 import { isMobileViewport } from './layout'
 
 export type Project = ReturnType<typeof createProject>
-type ProjectGuard = ReturnType<typeof createProjectGuard>
-type Guard = ProjectGuard['withDirtyGuard']
+type Guard = ReturnType<typeof createProjectGuard>['withDirtyGuard']
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
-export function createProject(
-  persistentStorage: PersistentStorage | null,
-  guard: Pick<ProjectGuard, 'withDirtyGuard' | 'confirmReplace'>
-) {
+export function createProject(persistentStorage: PersistentStorage | null) {
   const documents = createIdeDocuments()
   const openedFiles = createOpenedFileStore()
+  const openedFileAccess = useOpenedFileAccess(openedFiles, documents)
   setContext(IdeDocumentsKey, documents)
   setContext(IdeActivationKey, documents.activation)
   setContext(VoxelClipboardKey, documents.voxelClipboard)
@@ -54,54 +51,52 @@ export function createProject(
       await documentLifetime.beforeReleaseCurrent(current, next)
       if (next) openedFiles.clear()
     },
-    // Another session of the same project keeps its documents.
-    confirmReplace: async next =>
-      documents.controller.ownsAuthoredProject(next) || guard.confirmReplace(),
-    // Saving would recreate the deleted folder, so offer only discard or keep editing.
-    closeMissingProject: close =>
-      guard.withDirtyGuard(
-        close,
-        'Project folder missing',
-        'The project folder was moved or deleted. Close the project and discard unsaved changes?',
-        false
-      ),
     confirmFolderSetup: folderSetup.ask
   })
-  return { documents, openedFiles, initialProjectId, folderSetup, workspace }
+  const lifetime = createProjectLifetime(workspace, documents)
+  return {
+    documents,
+    openedFiles,
+    openedFileAccess,
+    initialProjectId,
+    folderSetup,
+    workspace,
+    lifetime
+  }
 }
 
 export function createProjectGuard(options: {
-  project(): OpenedProject | null
+  workspace: Pick<Workspace, 'projectNow' | 'onFolderMissing' | 'onReplace'>
   documents: IdeDocuments
   editor(): Pick<
     EditorCommands,
     'hasPendingEdits' | 'flushTab' | 'formatForSave' | 'saveAll'
   > | null
-  dirtyCount(): number
-  recovery(): Pick<
+  recovery: Pick<
     ReturnType<typeof useProjectDocumentServices>['recovery'],
-    'discard' | 'resumeDiscarded'
+    'discard' | 'resumeDiscarded' | 'storeNow'
   >
   toast: NotificationSink
 }) {
-  const { documents, editor, dirtyCount, toast } = options
+  const { workspace, documents, editor, recovery, toast } = options
   const [request, setRequest] = createSignal<DirtyGuardRequest | null>(null)
   const dirtyGuard = useDirtyWorkspaceGuard({
-    dirtyCount,
+    dirtyCount: documents.dirtyCount,
     writeRequest: setRequest,
     hasPendingEdits: () => editor()?.hasPendingEdits() ?? false,
-    hasUnsavedChanges: documents.hasUnsavedChanges,
+    hasUnsavedChangesNow: documents.hasUnsavedChangesNow,
     onDiscard: discard
   })
   /** What the user chose to discard. Edits made since then aren't in it. */
   let discarded: DiscardedEdits | null = null
-  const undecidedFiles = () =>
-    documents.unsavedWithin().filter(resource => !discarded?.includes(resource))
-  const hasUndecided = () => undecidedFiles().length > 0 || Boolean(editor()?.hasPendingEdits())
+  const undecidedFilesNow = () =>
+    documents.unsavedWithinNow().filter(resource => !discarded?.includes(resource))
+  const hasUndecidedNow = () =>
+    undecidedFilesNow().length > 0 || Boolean(editor()?.hasPendingEdits())
   async function discard(): Promise<boolean> {
-    discarded = new DiscardedEdits(documents.unsavedWithin())
-    await options.recovery().discard(discarded)
-    return undecidedFiles().length === 0
+    discarded = new DiscardedEdits(documents.unsavedWithinNow())
+    await recovery.discard(discarded)
+    return undecidedFilesNow().length === 0
   }
   /** Returns whether everything was saved. Failures are shown to the user. */
   const saveAll = () => reportSave(toast, () => editor()?.saveAll())
@@ -115,7 +110,7 @@ export function createProjectGuard(options: {
   /** Saves everything except what the user chose to discard. */
   async function saveAllDirty(): Promise<void> {
     if (!dirtyGuard.hasDirty()) return
-    if (discarded) await saveFiles(undecidedFiles)
+    if (discarded) await saveFiles(undecidedFilesNow)
     else await saveAll()
   }
   /** Finishes the edits that editors still hold. Returns false if one fails, and says so. */
@@ -135,7 +130,7 @@ export function createProjectGuard(options: {
   }
   function resumeDiscarded() {
     discarded = null
-    return options.recovery().resumeDiscarded()
+    return recovery.resumeDiscarded()
   }
   /** Asks about all unsaved files. */
   const confirmLeave = async (
@@ -144,7 +139,7 @@ export function createProjectGuard(options: {
     onSaveAll?: () => Promise<void>,
     allowSave?: boolean
   ): Promise<boolean> => {
-    if (dirtyGuard.isConfirming()) return false
+    if (dirtyGuard.isConfirmingNow()) return false
     discarded = null
     let canLeave = false
     try {
@@ -153,8 +148,10 @@ export function createProjectGuard(options: {
         description,
         onSaveAll,
         allowSave,
-        hasUndecided
+        hasUndecidedNow
       )
+      // Otherwise the copy from before the save comes back when the project opens again.
+      if (canLeave && !discarded) await recovery.storeNow()
       return canLeave
     } finally {
       // The user can discard and then cancel, if there were newer edits. Discarding can also fail.
@@ -178,14 +175,14 @@ export function createProjectGuard(options: {
     if (!ok) {
       return false
     }
-    const originalProject = options.project()
+    const originalProject = workspace.projectNow()
     const controller = documents.controller
     const activation = controller.captureOperation(() => documents.controller === controller)
     try {
       await action(discarded ?? undefined)
     } finally {
       discarded = null
-      const reopened = options.project()
+      const reopened = workspace.projectNow()
       const sameProject = originalProject && reopened && controller.ownsAuthoredProject(reopened)
       if (sameProject && activation.isCurrent() && dirtyGuard.hasDirty()) await resumeDiscarded()
     }
@@ -197,13 +194,13 @@ export function createProjectGuard(options: {
    */
   async function confirmReplace(): Promise<boolean> {
     if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
-    if (!hasUndecided()) return true
+    if (!hasUndecidedNow()) return true
     return dirtyGuard.confirmLeave(
       'Unsaved changes',
       'You changed files while the other project was loading. Save them before continuing?',
       saveAllDirty,
       true,
-      hasUndecided
+      hasUndecidedNow
     )
   }
   /**
@@ -217,7 +214,7 @@ export function createProjectGuard(options: {
     description: string
   ): Promise<boolean> {
     if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
-    const unsaved = () => [...new Set(paths.flatMap(path => documents.unsavedWithin(path)))]
+    const unsaved = () => [...new Set(paths.flatMap(path => documents.unsavedWithinNow(path)))]
     let choice: 'save' | 'discard' | 'cancel' = 'save'
     if (unsaved().length) choice = await dirtyGuard.prompt(title, description)
     if (choice === 'cancel') return false
@@ -228,17 +225,32 @@ export function createProjectGuard(options: {
     }
     return true
   }
+  // Saving would recreate the deleted folder, so offer only discard or keep editing.
+  workspace.onFolderMissing(close =>
+    withDirtyGuard(
+      close,
+      'Project folder missing',
+      'The project folder was moved or deleted. Close the project and discard unsaved changes?',
+      false
+    )
+  )
+  // Another session of the same project keeps its documents.
+  workspace.onReplace(async next => {
+    if (documents.controller.ownsAuthoredProject(next)) return true
+    const canReplace = await confirmReplace()
+    if (canReplace) await recovery.storeNow()
+    return canReplace
+  })
   function resolveDirty(action: 'save' | 'discard' | 'cancel') {
-    dirtyGuard.currentRequest()?.resolve(action)
+    dirtyGuard.requestNow()?.resolve(action)
   }
   return {
     withDirtyGuard,
     withFileGuard,
-    confirmReplace,
     saveAll,
     saveAllDirty,
     request,
-    currentRequest: dirtyGuard.currentRequest,
+    requestNow: dirtyGuard.requestNow,
     confirmLeave,
     resolveDirty
   }
@@ -303,19 +315,15 @@ export function createLibrary(options: {
   }
 }
 
-export function createProjectConfig(
-  currentProject: Workspace['currentProject'],
-  documents: IdeDocuments,
-  onSave: ReturnType<typeof useProjectDocumentServices>['persistence']['onSave']
-) {
+export function createConfigEditor(lifetime: ProjectLifetime, documents: IdeDocuments) {
   /** Applies `edit` to `config.json` and saves it the way an editor does. */
   async function editProjectConfig(edit: (source: string, config: unknown) => string) {
-    const operation = captureProjectOperation(currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) throw new Error('No project is open.')
-    await editProjectJson(operation, documents, 'config.json', edit, onSave)
+    await editProjectJson(operation, documents, 'config.json', edit)
   }
   async function previewProjectConfig(edit: (source: string, config: unknown) => string) {
-    const operation = captureProjectOperation(currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return []
     const source = await operation.readText('config.json')
     const next = edit(source, await operation.run(() => parseJsonc(source)))
@@ -325,25 +333,25 @@ export function createProjectConfig(
 }
 
 export function restoreProject({
-  project: { workspace, documents, openedFiles },
-  projectCommands: { packRoots, refreshProjectContext },
+  project: { workspace, documents, openedFiles, openedFileAccess, lifetime },
+  config: { packRoots, refreshProjectContext },
   publisher,
-  external,
   editor,
   toast,
   refreshExplorer
-}: Pick<Parameters<typeof useProjectDocumentServices>[0], 'external' | 'editor'> & {
+}: Pick<Parameters<typeof useProjectDocumentServices>[0], 'editor'> & {
   project: Project
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
-  publisher: ReturnType<typeof useIdePreviewServices>['publisher']
+  config: ProjectConfig
+  publisher: ProjectFiles['publisher']
   toast: NotificationSink
   refreshExplorer(): void
 }) {
   const projectDocuments = useProjectDocumentServices({
     workspace,
+    lifetime,
     documents,
     openedFiles,
-    external,
+    external: openedFileAccess,
     editor,
     behaviorPackRoot: () => packRoots().behaviorPack ?? 'BP',
     ...publisher,
@@ -358,12 +366,8 @@ export function restoreProject({
     if (!projectDocuments.activation.pending()) return 'idle'
     return workspace.project() ? 'tabs' : 'opening'
   }
-  const config = createProjectConfig(
-    () => workspace.currentProject(),
-    documents,
-    projectDocuments.persistence.onSave
-  )
-  return { projectDocuments, restorePhase, config }
+  const configEditor = createConfigEditor(lifetime, documents)
+  return { projectDocuments, restorePhase, configEditor }
 }
 
 export function watchProject(options: {

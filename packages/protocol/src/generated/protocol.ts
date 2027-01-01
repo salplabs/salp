@@ -528,7 +528,7 @@ label: string,
  */
 version?: string, files: Array<DeviceFile>,
 /**
- * Rises with every export the page offers.
+ * Rises when the page offers other files.
  */
 revision: number,
 /**

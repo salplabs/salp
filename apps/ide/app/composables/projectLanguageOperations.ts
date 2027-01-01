@@ -1,17 +1,12 @@
-import type { Accessor } from '@solidjs/signals'
 import { SourceText } from '~/workbench/editor/sourceText'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import {
-  captureProjectOperation,
-  type CaptureFileChangeNotifications
-} from '~/utils/projectOperation'
+import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/utils/projectOperation'
 import { fileEvents, writeEntries } from '~/utils/projectFiles'
 import type { IdeDocuments } from './useIdeDocuments'
-import type { LanguageOperationOwner, UseLanguageServiceOptions } from './useLanguageService'
+import type { LanguageOperationOwner, LanguageRequests } from './useLanguageService'
 
 type LanguageCallbacks = Pick<
-  UseLanguageServiceOptions,
+  LanguageRequests,
   | 'loadFile'
   | 'acquirePeek'
   | 'documentOf'
@@ -25,14 +20,14 @@ type LanguageCallbacks = Pick<
 
 /** Storage and canonical document callbacks belong to the requesting LSP owner. */
 export function createProjectLanguageOperations(options: {
-  project: Accessor<OpenedProject | null>
+  lifetime: ProjectLifetime
   documents: IdeDocuments
   captureFileChangeNotifications: CaptureFileChangeNotifications
   rename(input: { kind: 'rename'; path: string; to: string; content?: string }): Promise<void>
 }): LanguageCallbacks {
   const { documents } = options
   function capture(owner: LanguageOperationOwner) {
-    const operation = captureProjectOperation(() => options.project(), documents, owner.isCurrent)
+    const operation = options.lifetime.capture(owner.isCurrent)
     return operation?.project === owner.project ? operation : null
   }
   return {
@@ -52,45 +47,23 @@ export function createProjectLanguageOperations(options: {
     },
     acquirePeek(path, content, owner) {
       if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
-      const existing = documents.getByPath(path)
       // An open target already has its text and undo history. Never recreate
       // it if it closed between showing the preview and acquiring this lease.
-      const source =
-        existing ??
-        (content !== undefined && documents.openInBackground({ path, content, activate: false }))
-      if (!source) return null
-      const resource = documents.getResource(path)!
+      if (content === undefined && !documents.getResource(path)) return null
       // A tab may close while its preview still has focus.
-      const handle = documents.resources.acquireDocument(path)
-      const retainUnsaved = () => {
-        if (
-          !owner.isCurrent() ||
-          !resource.snapshot().dirty ||
-          documents.getResource(source.path) !== resource
-        )
-          return
-        const opened = documents.getByPath(source.path)
-        if (opened && documents.groupStore.referencesDocument(opened.id)) documents.pin(opened.id)
-        else
-          documents.open({
-            path: source.path,
-            content: resource.snapshot().source,
-            activate: false,
-            preview: false
-          })
-      }
+      const handle = documents.resources.acquireDocument(path, { initialSource: content })
+      const { resource } = handle
+      const isUnsaved = () => owner.isCurrent() && resource.snapshot().dirty
       return {
         document: resource.document,
-        retainUnsaved,
+        retainUnsaved() {
+          const { path } = resource
+          if (!isUnsaved() || documents.getResource(path) !== resource) return
+          if (documents.groupStore.sourceTabs(path).length) documents.pinFile(path)
+          else documents.open({ path, activate: false, preview: false })
+        },
         release() {
-          if (
-            !existing &&
-            owner.isCurrent() &&
-            documents.getByPath(source.path) === source &&
-            !documents.groupStore.referencesPath(source.path) &&
-            !documents.hasDirtyResource(source.path)
-          )
-            documents.close(source.id)
+          if (isUnsaved()) documents.resources.keep(resource)
           handle.release()
         }
       }
@@ -100,7 +73,7 @@ export function createProjectLanguageOperations(options: {
       const operation = capture(owner)
       if (!operation?.isCurrent()) return null
       try {
-        if (!documents.getByPath(path) || !documents.getResource(path)) {
+        if (!documents.getResource(path)) {
           const disk = await operation.readText(path)
           operation.assertCurrent()
           if (!documents.getResource(path)) {
@@ -108,8 +81,7 @@ export function createProjectLanguageOperations(options: {
             documents.open({ path, content: disk, preview: false, activate: false })
           }
         }
-        const opened = documents.getByPath(path)
-        if (opened) documents.pin(opened.id)
+        documents.pinFile(path)
         return documents.getResource(path)?.document ?? null
       } catch {
         // The file or its project closed in the meantime.
@@ -189,9 +161,7 @@ export function createProjectLanguageOperations(options: {
         await writeEntries(operation, documents, { kind: 'remove', path }, publish)
         return operation.isCurrent()
       } catch {
-        return (
-          operation.isCurrent() && !!input?.ignoreIfNotExists && !documents.hasDirtyResource(path)
-        )
+        return operation.isCurrent() && !!input?.ignoreIfNotExists && !documents.isDirtyNow(path)
       }
     }
   }

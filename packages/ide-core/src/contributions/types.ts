@@ -38,8 +38,3 @@ export type FileOpenerContribution<THost = unknown> = {
   opensByDefault?: (target: FileOpenTarget) => boolean
   open?: (request: FileOpenRequest, host: THost) => void | Promise<void>
 }
-
-export type IdeFeatureSettings = {
-  label: string
-  category: string
-}

@@ -1,4 +1,4 @@
-import type { EditorPaneDefinition } from './editorRegistry'
+import type { SessionDefinition } from './editorDefinitions'
 import { recoveryTabInput, isRecoveryPath } from './editorTabRecovery'
 import { createTabId, type EditorTabLifecycle, type IdeTabBase } from './ideTabs'
 import { documentPathSuffix } from './documentIdentity'
@@ -12,7 +12,7 @@ export interface FeatureCompositeProbeTab extends IdeTabBase {
 
 declare module './ideTabs' {
   interface ContributedEditorTabs {
-    'feature-composite-probe': FeatureCompositeProbeTab
+    'feature-composite-probe'?: FeatureCompositeProbeTab
   }
 }
 
@@ -52,9 +52,8 @@ export function reuseFeatureCompositeProbe(
 }
 
 /** Minimal contributed lifecycle for portable/restart tests without feature imports. */
-export const featureCompositeProbeDefinition: EditorPaneDefinition = {
-  type: 'feature-composite-probe',
-  getProps: () => ({}),
+export const featureCompositeProbeDefinition: SessionDefinition = {
+  kind: 'feature-composite-probe',
   createViewState: () => ({}),
   createSession: () => ({ resources: [] }),
   actionAdapter: { getState: () => ({}), writeState: () => {}, createGroups: () => [] },

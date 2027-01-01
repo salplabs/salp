@@ -21,7 +21,6 @@ function fakeProject() {
   } as unknown as ProjectFileSystem
   const applyChanges = vi.fn(async () => undefined)
   const session = { applyChanges } as unknown as ProjectSession
-  const writeFile = (_path: string, write: () => Promise<void>) => write()
   return {
     files,
     texts,
@@ -29,7 +28,6 @@ function fakeProject() {
     fs,
     session,
     applyChanges,
-    writeFile,
     sources: new WorkspaceSources()
   }
 }

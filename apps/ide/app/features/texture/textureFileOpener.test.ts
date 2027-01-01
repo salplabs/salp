@@ -117,3 +117,25 @@ it.each(['before read', 'during read'])('opens effective unsaved bytes %s', asyn
   if (timing === 'before read') expect(readBytes).not.toHaveBeenCalled()
   await documents.dispose()
 })
+
+it('forgets the bytes of an image when its last tab closes', async () => {
+  const documents = createIdeDocuments()
+  const path = 'RP/stone.png'
+  const opened = { fs: { readBytes: async () => new Uint8Array([1]) } }
+  vi.mocked(imageBytesToPreviewUrl).mockResolvedValueOnce('blob:image')
+  const host = {
+    documents,
+    project: () => opened,
+    showEditor: vi.fn(),
+    placeEditor: vi.fn(),
+    textureContext: () => null,
+    fail: vi.fn()
+  } as unknown as FileOpenerHost
+  await textureFileOpeners[0]!.open!({ path, intent: 'default', textureSetPath: null }, host)
+  expect(documents.controller.sources.getBytes(path)).toEqual(new Uint8Array([1]))
+  const [tab] = documents.tabs()
+  documents.closeTab(tab!.id)
+  await documents.tabHost.close(tab!.id)
+  expect(documents.controller.sources.getBytes(path)).toBeNull()
+  await documents.dispose()
+})

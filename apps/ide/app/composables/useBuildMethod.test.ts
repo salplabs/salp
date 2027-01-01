@@ -254,12 +254,12 @@ describe('useBuildMethod', () => {
     expect(calls).toEqual(['profile server'])
   })
 
-  it('keeps asking until a profile is chosen, and holds watch builds until then', async () => {
+  it('keeps asking until a profile is chosen', async () => {
     const { method, calls } = mount({ asking: true, failSwitch: true })
-    expect(method.unanswered()).toBe(true)
     await method.build()
     await expect(method.choose('device')).rejects.toThrow('config.json is invalid')
     expect(preferences.updatePreference).not.toHaveBeenCalled()
     expect(calls).toEqual(['check Minecraft'])
+    expect(method.choosing()).toBe(true)
   })
 })

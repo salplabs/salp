@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 // @vitest-environment jsdom
 import { mountedGroup, workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
 import { flushPromises, mountOwner } from '../../../test/owner'
@@ -58,7 +59,7 @@ it('reads, saves and publishes a document with the services its editors get', as
         ...workspaceDefaults(),
         projectResourceServices: null,
         readExternalText,
-        saveText,
+        saveText: savesText(saveText),
         publishOverlay
       },
       workspaceActions()
@@ -156,13 +157,65 @@ it('saves pending input in both panes and closes only the requested pane before 
   try {
     expect(documents.groupStore.getFocusedGroupId()).toBe(right)
     await view.commands.saveAll()
-    expect(props.saveText).toHaveBeenCalledWith(first.path, 'pending one.txt')
-    expect(props.saveText).toHaveBeenCalledWith(second.path, 'pending two.txt')
+    expect(props.saveText).toHaveBeenCalledWith(
+      expect.objectContaining({ path: first.path }),
+      'pending one.txt'
+    )
+    expect(props.saveText).toHaveBeenCalledWith(
+      expect.objectContaining({ path: second.path }),
+      'pending two.txt'
+    )
     await view.commands.closeFile(first.id)
     expect(beforeClose).toHaveBeenCalledOnce()
     expect(otherClose).not.toHaveBeenCalled()
     expect(documents.groupStore.getTab(first.id)).toBeUndefined()
     expect(documents.groupStore.getTab(second.id)).toBe(second)
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('saves and closes the pending input of a studio that is hidden behind another tab', async () => {
+  const documents = useIdeWorkspace()
+  const hidden = documents.open({ path: 'hidden.txt', content: 'one', preview: false }).tab
+  documents.open({ path: 'shown.txt', content: 'two', preview: false })
+  const props = { ...workspaceDefaults(), documents, projectResourceServices: null }
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(props, workspaceActions())
+  })
+  let typed: string | null = 'first'
+  const studio = {
+    beforeClose: vi.fn(),
+    hasPendingEdits: () => typed !== null,
+    async flush() {
+      if (typed === null) return
+      await documents.getResource(hidden.path)!.commit(typed, { allowInvalid: true })
+      typed = null
+    }
+  }
+  const unbind = view.bindGroup(
+    documents.groupStore.getFocusedGroupId(),
+    mountedGroup({ flush: async () => {} }),
+    () => new Map([[hidden.id, studio]])
+  )
+  try {
+    expect(view.commands.hasPendingEdits()).toBe(true)
+    await view.commands.saveAll()
+    expect(props.saveText).toHaveBeenCalledWith(
+      expect.objectContaining({ path: hidden.path }),
+      'first'
+    )
+    expect(view.commands.hasPendingEdits()).toBe(false)
+    typed = 'second'
+    await view.commands.flushTab(hidden.id)
+    expect(documents.getResource(hidden.path)!.snapshot().source).toBe('second')
+    await view.commands.closeFile(hidden.id)
+    expect(studio.beforeClose).toHaveBeenCalledOnce()
+    typed = 'third'
+    unbind()
+    expect(view.commands.hasPendingEdits()).toBe(false)
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()
@@ -296,7 +349,10 @@ it('serves and saves the next project when it opens while the workspace mounts, 
     documents.open({ path, content: '{}', preview: false })
     await documents.getResource(path)!.commit('{"edited":true}')
     await view.commands.saveActive({ format: false })
-    expect(input.saveText).toHaveBeenCalledExactlyOnceWith(path, '{"edited":true}')
+    expect(input.saveText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ path }),
+      '{"edited":true}'
+    )
     expect(documents.getResource(path)!.snapshot().dirty).toBe(false)
   } finally {
     wrapper.unmount()
@@ -327,7 +383,7 @@ it('reverts the tab it was asked for, not the one chosen while the answer was on
   try {
     const revert = view.commands.captureRevert()!
     documents.setActiveTab(group, second!)
-    const discarded = new DiscardedEdits(documents.unsavedWithin())
+    const discarded = new DiscardedEdits(documents.unsavedWithinNow())
     expect(await revert(discarded)).toBe(true)
     expect(revertShown).not.toHaveBeenCalled()
     expect(reverted).toHaveBeenCalledExactlyOnceWith(first)
@@ -354,10 +410,36 @@ it('reverts nothing if the pane still had an edit that the user has not seen in 
   flush.mockImplementationOnce(async () => void (await resource.commit('typed')))
   view.bindGroup(documents.groupStore.getFocusedGroupId(), mountedGroup({ revert, flush }))
   try {
-    const discarded = new DiscardedEdits(documents.unsavedWithin())
+    const discarded = new DiscardedEdits(documents.unsavedWithinNow())
     expect(await view.commands.captureRevert()!(discarded)).toBe(false)
     expect(revert).not.toHaveBeenCalled()
     expect(resource.snapshot()).toMatchObject({ source: 'typed', dirty: true })
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('enables Revert as soon as the open file has unsaved changes, and for the open file only', async () => {
+  const documents = useIdeWorkspace()
+  documents.open({ path: 'first.txt', content: 'first', preview: false })
+  documents.open({ path: 'second.txt', content: 'second', preview: false })
+  let canRevert!: () => boolean
+  const wrapper = mountOwner(() => {
+    const view = useSalpEditorWorkspace(
+      { documents, ...workspaceDefaults(), projectResourceServices: null },
+      workspaceActions()
+    )
+    canRevert = createMemo(() => view.commands.canRevertActive())
+  })
+  try {
+    expect(canRevert()).toBe(false)
+    await documents.getResource('second.txt')!.commit('edited')
+    await flushPromises()
+    expect(canRevert()).toBe(true)
+    documents.open({ path: 'first.txt', preview: false })
+    await flushPromises()
+    expect(canRevert()).toBe(false)
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()

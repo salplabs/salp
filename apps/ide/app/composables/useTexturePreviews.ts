@@ -17,7 +17,7 @@ const MAX_CACHED_PREVIEWS = 64
 /** Demand-loaded texture reads belong to the project, never the pane requesting them. */
 export function useTexturePreviews(options: {
   project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
+  projectNow?: () => OpenedProject | null
   packRoots: Accessor<Record<string, string>>
 }): TexturePreviewResolver {
   const lifetime = createLifetime()
@@ -38,7 +38,7 @@ export function useTexturePreviews(options: {
   })
   onCleanup(clear)
   return texture => {
-    const project = options.currentProject ? options.currentProject() : untrack(options.project)
+    const project = options.projectNow ? options.projectNow() : untrack(options.project)
     if (project !== activeProject) {
       clear()
       activeProject = project

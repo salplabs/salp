@@ -424,7 +424,7 @@ export function createVoxelStudio(options: {
     notify,
     setSelection,
     clipboard: options.clipboard,
-    currentTool: () => tool(),
+    tool: () => tool(),
     lastPointer: () => lastPointer,
     followPointer,
     targetCell: () => {
@@ -445,8 +445,10 @@ export function createVoxelStudio(options: {
     cancelPlacement
   } = selection
 
-  function followPointer(event: { clientX: number; clientY: number; shiftKey: boolean }) {
-    const current = placement()
+  function followPointer(
+    event: { clientX: number; clientY: number; shiftKey: boolean },
+    current = placement()
+  ) {
     if (!current?.follow) return
     const pointer = sample(event)
     const target = pointer ? placeTarget(pointer) : null
@@ -566,8 +568,9 @@ export function createVoxelStudio(options: {
     if (currentPlacement) {
       if (!currentPlacement.follow) {
         // A locked placement follows the pointer again on click.
-        setPlacement({ ...currentPlacement, follow: true })
-        followPointer(event)
+        const following = { ...currentPlacement, follow: true }
+        setPlacement(following)
+        followPointer(event, following)
         return
       }
       void commitPlacement(event.shiftKey)
@@ -1123,6 +1126,7 @@ export function createVoxelStudio(options: {
     ready,
     /** For a view that nobody sees. The next frame takes the memory again. */
     rest: () => renderer?.rest(),
+    heldBytes: () => renderer?.heldBytes() ?? 0,
     stats,
     missing: missing.list,
     hover,

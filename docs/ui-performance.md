@@ -17,12 +17,12 @@ Every click, key press and scroll step shows its result in the next frame at 120
 
 `pnpm -C apps/ide bench:ui` opens a generated project with 2,000 files in a headless browser and compares each action with `apps/ide/bench/limits.json`. Run `pnpm build:wasm --release` once in a new checkout.
 
-| Metric | Definition | Goal |
-| --- | --- | --- |
-| `response` | Main-thread time from the input to the first frame after its click or key event | below 8 ms |
-| `frame` | Main-thread time of the slowest later frame | below 8 ms |
-| `work` | Total main-thread time | proportional to the change |
-| `memory` | Bytes allocated by scripts, which cause garbage collection pauses | proportional to the change |
+| Metric     | Definition                                                                      | Goal                       |
+| ---------- | ------------------------------------------------------------------------------- | -------------------------- |
+| `response` | Main-thread time from the input to the first frame after its click or key event | below 8 ms                 |
+| `frame`    | Main-thread time of the slowest later frame                                     | below 8 ms                 |
+| `work`     | Total main-thread time                                                          | proportional to the change |
+| `memory`   | Bytes allocated by scripts, which cause garbage collection pauses               | proportional to the change |
 
 It also limits the startup download, the memory with an open project, and main-thread time per second while idle.
 
@@ -49,7 +49,7 @@ These rules extend the [Solid rules](solid-frontend.md).
 - Virtualized lists reuse rows and replace their data while scrolling. Keep the number of memos and effects per row low.
 - Attach listeners, tooltips, menus and hover buttons to the list instead of each row.
 - Read frequently changing state through `whileShown` in views that can be hidden. Commands read the state directly.
-- The last studio of a group stays mounted while another tab is shown (`createGroupPanes`). If it plays or listens on the window, it must check `ViewShown`. Popups close with their view. Use `closesWithView` for its dialogs, and cancel requests that would open something in `onViewHidden`.
+- Studios stay mounted while another tab is shown, until all hidden studios of the window together hold more than the limit in `keptStudios.ts`. They must not work meanwhile. See [Studios that stay open](solid-frontend.md#studios-that-stay-open).
 - Request a canvas frame only when its content changes, and the next one only while something moves. An external object that changes each frame reports it, and memos read the object then.
 - Read a single memo in the `mount` of a portal. Any change to a value it reads removes and reinserts the content, even if the target stays the same.
 - Initialize signals of a popup with their open value. Opening it in an effect renders and lays it out twice.

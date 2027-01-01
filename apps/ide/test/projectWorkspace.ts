@@ -7,7 +7,7 @@ export function createTestProjectWorkspace<T>(initial: T) {
   const listeners = new Set<(previous: T, next: T) => void>()
   return {
     project,
-    currentProject: () => current,
+    projectNow: () => current,
     snapshot: () => ({ project: current }),
     select(next: T | ((previous: T) => T)) {
       const previous = current

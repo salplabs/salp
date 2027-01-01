@@ -238,7 +238,7 @@ export type SidebarHost = {
     description: string
   ): Promise<boolean>
   /** The unsaved edits in the files at `paths`, which can be folders, for a dialog that drops them. */
-  unsavedEdits(paths: readonly string[]): DiscardedEdits
+  unsavedEditsNow(paths: readonly string[]): DiscardedEdits
 
   readonly search: SidebarSearchState
   find(query: ProjectSearchQuery): Promise<void>

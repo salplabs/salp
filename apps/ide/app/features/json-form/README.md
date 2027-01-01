@@ -6,7 +6,6 @@ Connects [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form
 | -------------------- | --------------------------------------------------------------- |
 | `jsonForm.ts`        | A form with schemas, code fields, menus and shortcuts           |
 | `jsonPane.ts`        | A Visual Editor tab with the state of its toolbars              |
-| `keptPane.ts`        | Keeps the forms of recently hidden tabs                         |
 | `formSchemas.ts`     | Requests editor models for visible groups and collects problems |
 | `formCode.ts`        | Molang and command fields                                       |
 | `transformerFile.ts` | The transformers in the comment at the top of a file            |
@@ -30,7 +29,7 @@ The language server resolves schemas and validates. To show more information in 
 - **Build settings** shows the transformers in the comment at the top of the file, the form the remaining notes.
 - Scrolling, typing and dragging must not run Solid code. Toolbars read a `Cell` that changes only with their content.
 - The form must not copy or parse the whole file.
-- Hidden forms do no work and update when they are shown again. A group keeps its two most recent studios mounted. Of the forms that other studios replaced, `keptPane.ts` keeps up to four without their Solid view.
+- Hidden forms do no work and update when they are shown again. They stay mounted like other studios.
 
 ```sh
 pnpm --dir packages/editor-json-form test

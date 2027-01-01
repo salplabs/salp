@@ -170,5 +170,5 @@ function createModelRuntime(source: ModelPaneModel) {
   onCleanup(() => {
     disposed = true
   })
-  return { api, preview, props, current, codeOptions }
+  return { api, preview, props, current, codeOptions, resource: ports.resource }
 }

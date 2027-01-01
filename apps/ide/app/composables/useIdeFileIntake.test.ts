@@ -1,4 +1,6 @@
+import { savesText } from '../../test/savedFiles'
 // @vitest-environment jsdom
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { flushPromises, mountOwner } from '../../test/owner'
@@ -10,8 +12,10 @@ import { createOpenedFileStore, type OpenedFile } from '~/utils/openedFiles'
 import { filesFromDrop } from '~/utils/browserOpenedFiles'
 import { listenFileLaunch, pickOpenedFiles } from '~/utils/fileLaunch'
 import { createIdeDocuments } from './useIdeDocuments'
-import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
-import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../test/editorRegistry'
 import { useIdeFileIntake } from './useIdeFileIntake'
 
 vi.mock('@salplabs/ide-runtime/browser', async original => ({
@@ -77,6 +81,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
   const wrapper = mountOwner(() => {
     intake = useIdeFileIntake({
       workspace: workspace as never,
+      lifetime: createProjectLifetime(project as never, documents),
       documents,
       files,
       initialWorkspaceReady,
@@ -157,7 +162,7 @@ it('opens loose files without creating a project and keeps their save destinatio
   await f.intake.accept([input])
   const path = f.open.mock.calls[0]![0]
   expect(path).toMatch(/^__opened__\/[^/]+\/arbitrary.json$/)
-  expect(f.workspace.currentProject()).toBeNull()
+  expect(f.workspace.projectNow()).toBeNull()
   expect(f.workspace.importArchive).not.toHaveBeenCalled()
   await f.files.writeText(path, 'changed')
   expect(input.write).toHaveBeenCalledWith(new TextEncoder().encode('changed'))
@@ -181,7 +186,7 @@ it.each(['before restore', 'during restore'])(
     f.workspace.select(() => restored)
     ready.resolve(undefined)
     await delivering
-    expect(f.workspace.currentProject()).toBe(restored)
+    expect(f.workspace.projectNow()).toBe(restored)
     expect(f.open.mock.calls[0]![0]).toMatch(/\/launched\.json$/)
     expect(f.files.count()).toBe(1)
   }
@@ -194,7 +199,7 @@ it('delivers an OS launch as a loose file when initial restore finishes without 
   const delivering = Promise.resolve(vi.mocked(listenFileLaunch).mock.calls[0]![0]([input]))
   ready.resolve(undefined)
   await delivering
-  expect(f.workspace.currentProject()).toBeNull()
+  expect(f.workspace.projectNow()).toBeNull()
   expect(f.open.mock.calls[0]![0]).toMatch(/\/launched\.json$/)
 })
 
@@ -347,7 +352,7 @@ it('opens an external file standalone while a project is active', async () => {
   expect(input.read).not.toHaveBeenCalled()
   const path = f.open.mock.calls[0]![0]
   expect(path).toMatch(/^__opened__\/[^/]+\/external.json$/)
-  expect(f.workspace.currentProject()).toBe(f.opened)
+  expect(f.workspace.projectNow()).toBe(f.opened)
   expect(f.fs.writeBytes).not.toHaveBeenCalled()
   await f.files.writeText(path, 'saved original')
   expect(input.write).toHaveBeenCalledWith(new TextEncoder().encode('saved original'))
@@ -377,12 +382,12 @@ it('keeps the adopted tab session and its unsaved edits, then saves into the pro
   const opened = f.open.mock.calls[0]![0]
   const saved = new Map<string, string>()
   f.documents.resources.bindServices({
-    saveText: async (target, text) => {
+    saveText: savesText(async (target, text) => {
       saved.set(target, text)
       return true
-    }
+    })
   })
-  f.documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchEditorDefinitions))
+  f.documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   const { tab } = f.documents.open({ path: opened, content: '{"value":1}', preview: false })
   const session = f.documents.tabHost.acquire(tab)
   const resource = f.documents.getResource(opened)!
@@ -557,7 +562,7 @@ it('continues a batch across its own successful archive activations', async () =
     'import'
   )
   expect(f.workspace.importArchive).toHaveBeenCalledTimes(2)
-  expect(f.workspace.currentProject()?.id).toBe('second-import')
+  expect(f.workspace.projectNow()?.id).toBe('second-import')
   expect(f.open).toHaveBeenCalledWith('chosen-folder/after.json')
 })
 

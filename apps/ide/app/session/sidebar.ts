@@ -1,8 +1,10 @@
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
 import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
+import type { PreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
 import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import type { useLanguageService } from '~/composables/useLanguageService'
 import { useIdeSidebarHost } from '~/composables/useIdeSidebarHost'
 import { useUnusedFiles } from '~/composables/useUnusedFiles'
@@ -23,7 +25,7 @@ export function createSidebar(
     | 'worldRoots'
     | 'problems'
     | 'extensionHost'
-    | 'listProjectFiles'
+    | 'requests'
     | 'setClipboardTarget'
     | 'revealPathInEditor'
     | 'requestClose'
@@ -36,8 +38,10 @@ export function createSidebar(
     layout: ReturnType<typeof createLayout>
     panelLayout: ReturnType<typeof createPanelLayout>
     languageService: ReturnType<typeof useLanguageService>
-    previewServices: ReturnType<typeof useIdePreviewServices>
+    previewServices: PreviewServices
+    projectFiles: ProjectFiles
     projectCommands: ReturnType<typeof useIdeProjectCommands>
+    config: ProjectConfig
     fileOpeners: ReturnType<typeof useIdeFileOpeners>
     fileIntake: ReturnType<typeof useIdeFileIntake>
     files: ReturnType<typeof createFileCommands>
@@ -46,11 +50,12 @@ export function createSidebar(
   }
 ) {
   const {
-    project: { workspace, documents },
-    layout: { panels, mobileViewport },
-    panelLayout: { showMobilePanel, openSidebarPane, showServerPanel },
+    project: { workspace, documents, lifetime },
+    layout: { panels },
+    panelLayout: { showServerPanel },
     languageService,
     previewServices,
+    projectFiles,
     projectCommands,
     fileOpeners,
     fileIntake,
@@ -65,11 +70,9 @@ export function createSidebar(
     revealNativePath
   } = options.files
   const {
-    packRoots,
     searchLoading,
     searchError,
     searchMatches,
-    resolveProjectFileIcon,
     exportTemplateAction,
     exportWorldAction,
     onProjectSearch,
@@ -78,12 +81,12 @@ export function createSidebar(
   const { gitStatus, gitStatusByPath, refreshGitStatus, onGitStatusChange } = git
   const unusedFiles = useUnusedFiles({
     enabled: () => preferenceSnapshot().explorerUnusedHints,
-    project: () => workspace.currentProject(),
+    project: () => workspace.projectNow(),
     revision: () => [
       languageService.indexReady(),
       languageService.indexRevision(),
       languageService.builtRevision(),
-      previewServices.projectIndexRevision()
+      projectFiles.revision()
     ],
     request: previewServices.requestUnusedFiles
   })
@@ -92,12 +95,13 @@ export function createSidebar(
     duplicateFeature: options.duplicateFeature,
     vanillaImport: options.vanillaImport,
     project: workspace.project,
-    currentProject: workspace.currentProject,
+    projectNow: workspace.projectNow,
     subscribeProjectChange: workspace.subscribeProjectChange,
+    lifetime,
     runtimeKind: workspace.runtimeKind,
     documents,
     activePath: options.status.activeFilePath,
-    packRoots,
+    packRoots: options.config.packRoots,
     worldRoots: options.worldRoots,
     refreshRevision: options.status.explorerRevision,
     problems: options.problems,
@@ -109,18 +113,15 @@ export function createSidebar(
     searchError,
     searchMatches,
     clearSearch: projectCommands.clearProjectSearch,
-    listProjectFiles: options.listProjectFiles,
-    resolveFileIcon: resolveProjectFileIcon,
+    listProjectFiles: projectFiles.listShown,
+    resolveFileIcon: options.config.resolveProjectFileIcon,
     openFile: fileOpeners.openExplorerFile,
     importFiles: fileIntake.importFiles,
     pickImportFiles: fileIntake.pickImport,
     openWith: openSidebarFileWith,
     setClipboardTarget: options.setClipboardTarget,
     revealPathInEditor: options.revealPathInEditor,
-    showPane: id => {
-      if (mobileViewport()) showMobilePanel(id)
-      else openSidebarPane(id)
-    },
+    requests: options.requests,
     showEditor: () => panels.showPanel('editor'),
     requestClose: options.requestClose,
     applyMutation: options.applyMutation,

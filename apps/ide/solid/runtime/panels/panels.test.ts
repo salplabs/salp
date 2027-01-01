@@ -1,4 +1,3 @@
-import { splitPublication } from '~/workbench/agent/agentState'
 import { whenSettled } from '~/runtime/settled'
 import { createLatePart } from '~/runtime/latePart'
 import { createLifetime } from '~/runtime/owner'
@@ -15,7 +14,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { captureOwnedOperation } from '@salplabs/ide-core/workspace'
 import type { SidebarHost, SidebarProjectOperation } from '~/shared/sidebarHost'
-import type { AgentController } from '~/workbench/agent/useAgentSidebar'
+import type { AgentController } from '~/workbench/agent/agentController'
 import { createSearch } from './search'
 import { createSourceControl } from './sourceControl'
 import { followChanges } from '../../testState'
@@ -239,20 +238,20 @@ function fixture() {
     worktreeChanged: vi.fn(async () => {}),
     openDiff: vi.fn(),
     applyMutation: vi.fn(async () => {}),
-    unsavedEdits: vi.fn(),
+    unsavedEditsNow: vi.fn(),
     withDirtyGuard: vi.fn(async (work: () => unknown) => {
       await work()
 
       return true
     }),
     captureProjectOperation(): SidebarProjectOperation {
-      const admitted = workspace.currentProject()
+      const admitted = workspace.projectNow()
       return {
         fs: admitted.fs,
         ...captureOwnedOperation({
           owner: admitted,
           generation: admitted.revision,
-          isCurrent: () => workspace.currentProject() === admitted
+          isCurrent: () => workspace.projectNow() === admitted
         })
       }
     }
@@ -923,7 +922,6 @@ describe('sidebar panels', () => {
 
   it('projects the existing Agent owner and cancels rename when project activation changes', async () => {
     const test = fixture()
-    const [renamingId, setRenamingId] = createSignal<string | null>(null)
     const threads = [
       {
         id: 'one',
@@ -933,73 +931,23 @@ describe('sidebar panels', () => {
         messages: [{ role: 'assistant', text: 'Finished.' }]
       }
     ]
-    const state = () => ({
-      threads,
-      activeThread: null,
-      activeId: 'one',
-      changesets: [],
-      runs: {},
-      statuses: {},
-      reviewing: [],
-      reviewLoading: false,
-      reviewStorageError: null,
-      threadStorageError: null,
-      hostError: null,
-      canEdit: true,
-      description: 'Codex',
-      pending: null,
-      question: null,
-      undoText: null,
-      sections: {},
-      renamingId: renamingId(),
-      renameDraft: ''
-    })
+    const cancelRename = vi.fn()
     const controller = {
-      threads: () => threads,
-      activeThread: () => null,
-      activeId: () => 'one',
-      changesets: () => [],
-      running: () => false,
-      runs: () => ({}),
-      statuses: () => ({}),
-      reviewing: () => [],
-      reviewLoading: () => false,
-      reviewStorageError: () => null,
-      threadStorageError: () => null,
-      hostError: () => null,
-      canEdit: () => true,
-      description: () => 'Codex',
-      pending: () => null,
-      question: () => null,
-      undoText: () => null,
-      renamingId,
-      renameDraft: () => '',
-      read: state,
-      state: splitPublication(state),
-      snapshot: state,
-      setRenameDraft: vi.fn(),
-      changesetFor: vi.fn(() => null),
-      openThread: vi.fn(),
-      beginRename: vi.fn((id: string) => {
-        setRenamingId(id)
-      }),
-      commitRename: vi.fn(),
-      cancelRename: vi.fn(() => {
-        setRenamingId(null)
-      }),
-      acceptChanges: vi.fn(),
-      rejectChanges: vi.fn(),
-      requestSummon: vi.fn()
+      threads: { list: { value: threads } },
+      runs: { all: { value: new Map() } },
+      changes: { list: { value: [] } },
+      states: { sections: () => ({}) },
+      actions: { cancelRename }
     } as unknown as AgentController
     const { model, scope } = test.setup(() =>
       createAgentThreads({ ...test.options, agent: controller })
     )
     expect(model.sections().done).toMatchObject([{ thread: { title: 'Thread' }, level: 0 }])
     expect(model.count()).toBe(1)
-    controller.beginRename('one')
+    expect(cancelRename).not.toHaveBeenCalled()
     test.workspace.select(previous => ({ ...previous, revision: previous.revision + 1 }))
     await whenSettled()
-    expect(renamingId()).toBeNull()
+    expect(cancelRename).toHaveBeenCalledOnce()
 
     model.setFilter('claude')
     await whenSettled()
@@ -1207,7 +1155,7 @@ describe('sidebar panels', () => {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create })
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke })
     runtime.list.mockResolvedValue([{ name: 'World', path: 'worlds/World' }])
-    test.workspace.currentProject().fs.exists = vi.fn(async () => true)
+    test.workspace.projectNow().fs.exists = vi.fn(async () => true)
     try {
       const { model, scope } = test.setup(() =>
         createWorlds({ ...test.options, active: () => true })
@@ -1339,7 +1287,7 @@ it('lists worlds while they show, and a picture reaches only its own row', async
   const picture = deferred<boolean>()
   // jsdom's own blobs have no URLs in Vitest.
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:picture')
-  test.workspace.currentProject().fs.exists = vi.fn(() => picture.promise)
+  test.workspace.projectNow().fs.exists = vi.fn(() => picture.promise)
   const [active, show] = createSignal(false)
   const { model } = test.setup(() => createWorlds({ ...test.options, active }))
   await whenSettled()

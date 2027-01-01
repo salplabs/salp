@@ -43,23 +43,16 @@ function createEntry(): Entry {
     stopped: false,
     lifetime: createApplicationLifetime<Owner>(async () => {
       const {
-        createIdeComposition,
-        installIdeComposition,
+        installIdeEditors,
         createWorkbenchHost,
         mountWorkbenchSession,
         createShellOutlets,
         createUiExtensions
       } = await loadWorkbench()
-      const composition = installIdeComposition(createIdeComposition)
+      installIdeEditors()
       markStartup(STARTUP_MARKS.contributionsInstalled)
       const host = createWorkbenchHost()
-      let extensions: ReturnType<typeof createUiExtensions>
-      try {
-        extensions = createUiExtensions()
-      } catch (cause) {
-        composition.dispose()
-        throw cause
-      }
+      const extensions = createUiExtensions()
       host.configureUiExtensions?.(extensions)
       const outlets = createShellOutlets()
       let session: ReturnType<typeof mountWorkbenchSession>
@@ -67,7 +60,6 @@ function createEntry(): Entry {
         session = mountWorkbenchSession(host)
       } catch (cause) {
         extensions.dispose()
-        composition.dispose()
         throw cause
       }
       return {
@@ -78,7 +70,6 @@ function createEntry(): Entry {
             session.dispose()
           } finally {
             extensions.dispose()
-            composition.dispose()
           }
         }
       }

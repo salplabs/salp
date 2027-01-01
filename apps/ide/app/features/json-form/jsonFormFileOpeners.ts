@@ -5,7 +5,6 @@ import type { FileOpenerDefinition } from '~/shared/fileOpeners'
 export const jsonFormFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'json-form',
-    editorKinds: ['json-form'],
     actionId: 'explorer.jsonForm',
     label: 'Visual Editor',
     icon: 'i-lucide-sliders-horizontal',
@@ -23,9 +22,7 @@ export const jsonFormFileOpeners: readonly FileOpenerDefinition[] = [
         request.path,
         'Could not open the Visual Editor',
         (input, documents) =>
-          documents.openSourceEditor(input, document =>
-            createJsonFormTab({ path: document.path, documentId: document.id })
-          ),
+          documents.openSourceEditor(input, document => createJsonFormTab({ path: document.path })),
         request
       )
   }

@@ -40,13 +40,11 @@ import { createTabDrag } from './tabDrag'
 export type SalpEditorGroupInput = {
   group: EditorGroup
   tabs: IdeTab[]
-  currentTabs?: () => readonly IdeTab[]
-  currentGroup?: () => EditorGroup | undefined
+  tabsNow?: () => readonly IdeTab[]
+  groupNow?: () => EditorGroup | undefined
   isFocusedGroup?: () => boolean
   /** The tab activating now was opened without taking keyboard focus. */
   preservesFocus?: () => boolean
-  /** Open documents by path. */
-  documentIds: ReadonlyMap<string, string>
   focused: boolean
   isCurrentTab?: (tab: IdeTab) => boolean
   readonly: boolean
@@ -54,7 +52,6 @@ export type SalpEditorGroupInput = {
   lspConnection: LanguageServerConnection | null
   parseJsonc?: (source: string) => Promise<unknown> | unknown
   toFileUri: ((path: string) => string) | null
-  isSaving: (documentId: string) => boolean
   canSplit: boolean
   canSplitTab?: (tabId: string) => boolean
   otherGroups: Array<{ id: string; label: string }>
@@ -188,12 +185,12 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
     return props.tabs.find(tab => tab.id === id) ?? null
   })
 
-  const { session: activeSession } = useTabSession(
+  const tabSession = useTabSession(
     () => activeTab(),
     props.tabHost,
-    tab =>
-      props.currentTabs ? (props.currentTabs().find(current => current.id === tab.id) ?? null) : tab
+    tab => (props.tabsNow ? (props.tabsNow().find(current => current.id === tab.id) ?? null) : tab)
   )
+  const { session: activeSession } = tabSession
 
   /** Tabs that edit a source document; their embedded inputs need its LSP URI. */
   const activeSourceTab = createMemo((): IdeTab | null => {
@@ -250,10 +247,7 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
     const existing = footerHintApis.get(tabId)
     if (existing) return existing
     const api = createFooterHintApi(() => {
-      if (
-        (props.currentGroup ? props.currentGroup() : untrack(() => props.group))?.activeTabId ===
-        tabId
-      ) {
+      if ((props.groupNow ? props.groupNow() : untrack(() => props.group))?.activeTabId === tabId) {
         actions.setHints(api.get())
       }
     })
@@ -288,7 +282,7 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
       scrollActiveTabIntoView()
       if (tabId && tabId !== previous?.tabId && focused && !props.preservesFocus?.()) {
         void whenSettled(() => {
-          const group = props.currentGroup ? props.currentGroup() : untrack(() => props.group)
+          const group = props.groupNow ? props.groupNow() : untrack(() => props.group)
           const ownsFocus = props.isFocusedGroup?.() ?? untrack(() => props.focused)
           if (!departed && group?.activeTabId === tabId && ownsFocus) pane()?.focusEditor?.()
         })
@@ -339,9 +333,9 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
     }
   }
 
-  function currentTabCommand(): IdeTab | null {
-    const group = props.currentGroup ? props.currentGroup() : props.group
-    return (props.currentTabs?.() ?? props.tabs).find(tab => tab.id === group?.activeTabId) ?? null
+  function activeTabNow(): IdeTab | null {
+    const group = props.groupNow ? props.groupNow() : props.group
+    return (props.tabsNow?.() ?? props.tabs).find(tab => tab.id === group?.activeTabId) ?? null
   }
 
   function bindPane(panel: EditorPaneHandle | null) {
@@ -357,16 +351,16 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
   function reloadPreviewForTab(tab: IdeTab) {
     const switching = tab.id !== props.group.activeTabId
     if (switching) actions.activateTab(tab.id)
-    const current = currentTabCommand()
+    const current = activeTabNow()
     if (current?.id === tab.id && current.kind === tab.kind)
       requestReload(current, props.tabHost.get(tab.id, current), switching)
   }
 
   function requestReload(tab: IdeTab, session: ReturnType<TabHost['get']>, switching = false) {
-    if (!tab.lifecycle?.reloadable || currentTabCommand() !== tab) return
+    if (!tab.lifecycle?.reloadable || activeTabNow() !== tab) return
     const host = props.tabHost
     const current = () =>
-      currentTabCommand() === tab &&
+      activeTabNow() === tab &&
       (!session || host.get(tab.id, tab) === session) &&
       (props.isCurrentTab?.(tab) ?? true)
 
@@ -540,6 +534,7 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
     toolbarControls,
     toggleTabGroup,
     activeTab,
+    tabSession,
     actionContext: groupActionContext,
     localActionGroups,
     paneActions,

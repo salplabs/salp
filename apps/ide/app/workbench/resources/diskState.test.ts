@@ -29,7 +29,7 @@ it('keeps a decision on the same conflict until the external file matches', () =
   expect(first?.external).toBe('updated')
   expect(disk.external('mine', mine, dirty)).toBe('ignored')
   expect(disk.conflict).toBeNull()
-  expect(disk.detectConflict('later', mine, dirty)).toBe(true)
+  disk.report('later')
   expect(disk.conflict).not.toBe(first)
   disk.keepDraft()
   expect(disk.baseline).toBe('later')

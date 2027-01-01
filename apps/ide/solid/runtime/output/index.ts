@@ -42,7 +42,7 @@ export function createOutput(options: {
   minecraft: MinecraftLink
   project: () => unknown
   /** The project now, before readers of `project` heard of a change. */
-  currentProject?: () => unknown
+  projectNow?: () => unknown
   reportError: (cause: unknown) => void
 }) {
   let disposed = false
@@ -51,7 +51,7 @@ export function createOutput(options: {
   })
   /** Reports a failure, unless the project it belongs to is gone by then. */
   const reporter = () => {
-    const current = options.currentProject ?? options.project
+    const current = options.projectNow ?? options.project
     const project = untrack(current)
     return (cause: unknown) => {
       if (!disposed && untrack(current) === project) options.reportError(cause)

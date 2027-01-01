@@ -3,13 +3,19 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { trackLifetimes } from '../../test/lifetimes'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { useIdeDocumentPersistence } from '~/composables/useIdeDocumentPersistence'
+import { createDocumentServices } from '../../test/documentServices'
 import { createIdeDocuments, type IdeDocuments } from '~/composables/useIdeDocuments'
+import { editProjectJson } from './projectFiles'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
+import { createProjectLifetime } from './projectOperation'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import { createFileTab } from '~/workbench/editor/ideTabs'
 
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
+  parseJsonc: async (source: string) => JSON.parse(source)
+}))
 vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
 vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
   async trashProjectPath(fs: ProjectFileSystem, path: string) {
@@ -27,6 +33,9 @@ afterEach(async () => {
   for (const documents of opened.splice(0)) await documents.dispose()
 })
 
+const encode = (text: string) => new TextEncoder().encode(text)
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
+
 /** A project in memory, with the services that save, move and delete its files. */
 function fixture(saved: Record<string, string>) {
   const files = new Map(Object.entries(saved))
@@ -42,9 +51,11 @@ function fixture(saved: Record<string, string>) {
       if (text === undefined) throw Object.assign(new Error(path), { code: 'not-found' })
       return text
     },
+    readBytes: async (path: string) => encode(await fs.readText(path)),
     createDirectory: async () => {},
     createFile: async (path: string, text: string) => void files.set(path, text),
     writeText: vi.fn(async (path: string, text: string) => void files.set(path, text)),
+    writeBytes: (path: string, bytes: Uint8Array) => fs.writeText(path, decode(bytes)),
     async rename(from: string, to: string) {
       for (const path of inside(from)) {
         files.set(to + path.slice(from.length), files.get(path)!)
@@ -58,7 +69,7 @@ function fixture(saved: Record<string, string>) {
       for (const path of inside(folder)) files.delete(path)
     }
   }
-  const applyChanges = vi.fn(async () => ({ revision: 1 }))
+  const applyChanges = vi.fn(async (_changes: readonly object[]) => ({ revision: 1 }))
   const project = createTestProjectWorkspace({
     id: 'project',
     fs,
@@ -67,6 +78,7 @@ function fixture(saved: Record<string, string>) {
   const lifetime = newLifetime()
   const documents = lifetime.run(createIdeDocuments)
   opened.push(documents)
+  const projectLifetime = createProjectLifetime(project, documents)
   const notify = vi.fn((_path: string, _source: string | null) => {})
   const publisher = {
     captureFileChangeNotifications: () => async (path: string, source: DraftSource | null) =>
@@ -75,35 +87,53 @@ function fixture(saved: Record<string, string>) {
     scheduleWatchBuild: () => {},
     markProjectIndexDirty: () => {}
   }
-  const persistence = lifetime.run(() =>
-    useIdeDocumentPersistence({
+  const { overlays, saves } = lifetime.run(() =>
+    createDocumentServices({
       ...publisher,
-      writeFile: (path, write) => documents.controller.write(path, write),
-      workspace: project as never,
+      lifetime: projectLifetime,
       documents,
-      editor: () => null,
-      refreshProjectContext: async () => {}
+      editor: () => null
     })
   )
   documents.resources.bindServices({
     readText: fs.readText,
-    saveText: (path, content) => persistence.onSave({ path, content }),
-    publishOverlay: (path, source, dirty) => persistence.onOverlay({ path, source, dirty })
+    readExternalText: fs.readText,
+    readExternalBytes: path => fs.readBytes(path),
+    ...saves,
+    publishOverlay: (path, source, dirty) => overlays.publish({ path, source, dirty })
   })
   const { applyExplorerMutation } = useIdeFileMutations({
-    workspace: project,
+    lifetime: projectLifetime,
     documents,
     publisher,
     updateFileReferences: async () => async () => true,
     toast: { add: vi.fn() }
   })
-  const unsaved = (path: string) => new DiscardedEdits(documents.unsavedWithin(path))
+  const unsavedNow = (path: string) => new DiscardedEdits(documents.unsavedWithinNow(path))
   async function edit(path: string, text: string) {
     documents.open({ path, content: files.get(path), preview: false })
     const resource = documents.getResource(path)!
     await resource.commit(text)
     return resource
   }
+  /** A binary file, whose value is its text. */
+  async function editBinary(path: string, text: string) {
+    const { resource } = documents.resources.acquire(`binary:${path}`, () =>
+      createProjectBinaryResource<string>({
+        identity: `binary:${path}`,
+        path,
+        decode,
+        encode,
+        clone: value => value,
+        services: documents.resources.services
+      })
+    )
+    await resource.load(encode(files.get(path)!))
+    await resource.commit(text)
+    return resource
+  }
+  const editJson = (path: string, text: string) =>
+    editProjectJson(projectLifetime.capture()!, documents, path, () => text)
   /** Holds back the next write until `finish`. */
   function slowWrite() {
     const started = Promise.withResolvers<void>()
@@ -121,8 +151,10 @@ function fixture(saved: Record<string, string>) {
     project,
     applyChanges,
     documents,
-    unsaved,
+    unsavedNow,
     edit,
+    editBinary,
+    editJson,
     slowWrite,
     notify,
     apply: applyExplorerMutation
@@ -234,6 +266,26 @@ it('closes the files of a deleted folder', async () => {
   expect(f.documents.resources.documents().map(({ path }) => path)).toEqual(['BP/ab.json'])
 })
 
+it('closes the files of a deleted folder that have no tab yet', async () => {
+  const f = fixture({ 'BP/a/x.json': '{}' })
+  f.documents.openInBackground({ path: 'BP/a/x.json', content: '{}' })
+  await f.apply({ kind: 'delete', path: 'BP/a' })
+  expect(f.documents.resources.list()).toEqual([])
+})
+
+it('indexes the unsaved text of files that only a studio has open when their folder moves', async () => {
+  const f = fixture({ 'BP/a/x.json': '{}' })
+  const studio = f.documents.resources.acquireDocument('BP/a/x.json')
+  await studio.resource.flush()
+  await studio.resource.commit('{"unsaved":1}')
+  f.applyChanges.mockClear()
+  await f.apply({ kind: 'rename', path: 'BP/a', to: 'BP/b' })
+  const changes = f.applyChanges.mock.calls.flatMap(([changes]) => changes)
+  expect(JSON.stringify(changes)).toContain(JSON.stringify('{"unsaved":1}'))
+  expect(studio.resource.path).toBe('BP/b/x.json')
+  studio.release()
+})
+
 it('deletes a folder with unsaved files only if they may be discarded', async () => {
   const f = fixture({ 'BP/a/x.json': '{}', 'BP/a/y.json': '{}' })
   await f.edit('BP/a/x.json', '{"a":1}')
@@ -241,7 +293,7 @@ it('deletes a folder with unsaved files only if they may be discarded', async ()
     'BP/a/x.json has unsaved changes. Save or revert them first.'
   )
   expect(f.files.size).toBe(2)
-  await f.apply({ kind: 'delete', path: 'BP/a', discarded: f.unsaved('BP/a') })
+  await f.apply({ kind: 'delete', path: 'BP/a', discarded: f.unsavedNow('BP/a') })
   expect(f.files.size).toBe(0)
   expect(f.documents.groupStore.listTabs()).toEqual([])
 })
@@ -250,7 +302,7 @@ it('closes an image with its file', async () => {
   const path = 'RP/a.png'
   const f = fixture({ [path]: 'pixels' })
   const { documents } = f
-  documents.openEditorTab(createFileTab({ id: 'image', path, documentId: 'none' }))
+  documents.openEditorTab(createFileTab({ id: 'image', path }))
   const { resource } = documents.resources.acquire('texture:RP/a.png', () =>
     createProjectBinaryResource<Uint8Array>({
       identity: 'texture:RP/a.png',
@@ -264,7 +316,7 @@ it('closes an image with its file', async () => {
   await resource.commit(new Uint8Array([2]))
   await expect(f.apply({ kind: 'delete', path })).rejects.toThrow('unsaved changes')
   expect(documents.groupStore.listTabs()).toHaveLength(1)
-  await f.apply({ kind: 'delete', path, discarded: f.unsaved(path) })
+  await f.apply({ kind: 'delete', path, discarded: f.unsavedNow(path) })
   expect(documents.groupStore.listTabs()).toEqual([])
 })
 
@@ -277,9 +329,12 @@ it('keeps a file of a deleted folder open if it was edited after the discard', a
     await edited.commit('{"a":2}')
     await remove(path)
   }
-  await f.apply({ kind: 'delete', path: 'BP/a', discarded: f.unsaved('BP/a') })
+  await f.apply({ kind: 'delete', path: 'BP/a', discarded: f.unsavedNow('BP/a') })
   expect(f.documents.groupStore.listTabs().map(tab => tab.path)).toEqual(['BP/a/y.json'])
   expect(edited.snapshot()).toMatchObject({ source: '{"a":2}', dirty: true })
+  // The user decides whether to create the file again.
+  expect(await edited.save()).toBe(false)
+  expect(await edited.resolveConflict(false)).toBe(true)
   expect(await edited.save()).toBe(true)
   expect(Object.fromEntries(f.files)).toEqual({ 'BP/a/y.json': '{"a":2}' })
 })
@@ -288,7 +343,7 @@ it('deletes no file that was edited after the discard', async () => {
   const f = fixture({ 'BP/a/x.json': '{}', 'BP/a/y.json': '{}' })
   const dirty = await f.edit('BP/a/x.json', '{"a":1}')
   f.documents.open({ path: 'BP/a/y.json', content: '{}', preview: false })
-  const discarded = f.unsaved('BP/a')
+  const discarded = f.unsavedNow('BP/a')
   await f.documents.getResource('BP/a/y.json')!.commit('{"b":1}')
   const remove = (path: string) => f.apply({ kind: 'delete', path, discarded })
   await expect(remove('BP/a')).rejects.toThrow('BP/a/y.json has unsaved changes')
@@ -313,7 +368,7 @@ it.each([
   await f.apply({ kind: 'rename', path, to })
   const movedCurves = `salp/animation-curves/${moved}`
   expect(Object.fromEntries(f.files)).toEqual({ [moved]: '{}', [movedCurves]: '{"old":1}' })
-  expect(f.documents.getByPath(movedCurves)?.path).toBe(movedCurves)
+  expect(resource.path).toBe(movedCurves)
   expect(f.documents.getResource(movedCurves)).toBe(resource)
   expect(await resource.save()).toBe(true)
   expect(f.files.get(movedCurves)).toBe('{"new":1}')
@@ -350,7 +405,7 @@ it('moves a texture back with its layers when the project changes during the ren
   const { rename } = f.fs
   f.fs.rename = async (from, to) => {
     await rename(from, to)
-    if (from === TEXTURE) f.project.select(() => ({ ...f.project.currentProject(), id: 'next' }))
+    if (from === TEXTURE) f.project.select(() => ({ ...f.project.projectNow(), id: 'next' }))
   }
   await expect(f.apply({ kind: 'rename', path: TEXTURE, to: 'RP/textures/b.png' })).rejects.toThrow(
     'stale'
@@ -434,11 +489,13 @@ it('finishes a copy while the new file is being saved', async () => {
   })
   const copy = f.apply({ kind: 'copy', path: 'a.json', to: 'b.json' })
   await started.promise
-  const resource = await f.edit('b.json', '{"b":1}')
-  const save = resource.save()
+  // The session gets the edit after the copy.
+  const edit = f.edit('b.json', '{"b":1}')
+  await pause()
+  const save = f.documents.getResource('b.json')!.save()
   await pause()
   finish.resolve()
-  const done = Promise.all([copy, save]).then(() => 'done')
+  const done = Promise.all([copy, edit, save]).then(() => 'done')
   expect(await Promise.race([done, pause().then(pause).then(pause)])).toBe('done')
   expect(f.files.get('b.json')).toBe('{"b":1}')
   expect(f.notify).toHaveBeenCalledWith('b.json', '{"b":1}')
@@ -542,7 +599,7 @@ it('renames a folder while a file in it saves another one with it', async () => 
       encode: async bytes => bytes,
       clone: bytes => bytes.slice(),
       services: {
-        async saveBytes(path) {
+        async saveBytes({ path }) {
           started.resolve()
           await finish.promise
           f.files.set(path, 'pixels')
@@ -562,4 +619,126 @@ it('renames a folder while a file in it saves another one with it', async () => 
     'Pack/a.png': 'pixels',
     'Pack/flipbook.json': '{"a":1}'
   })
+})
+
+it('keeps what was typed during a save and a rename', async () => {
+  const f = fixture({ 'a.json': '{}' })
+  const resource = await f.edit('a.json', '{"a":1}')
+  const write = f.slowWrite()
+  const save = resource.save()
+  await write.started
+  await resource.commit('{"a":2}')
+  const rename = f.apply({ kind: 'rename', path: 'a.json', to: 'b.json' })
+  await pause()
+  write.finish()
+  await Promise.all([save, rename])
+  expect([...f.files]).toEqual([['b.json', '{"a":1}']])
+  expect(resource.snapshot()).toMatchObject({
+    source: '{"a":2}',
+    dirty: true,
+    sourceConflict: false
+  })
+  expect(await resource.save()).toBe(true)
+  expect([...f.files]).toEqual([['b.json', '{"a":2}']])
+})
+
+it('creates a file that was deleted before the save only if the user keeps the edit', async () => {
+  const f = fixture({ 'a.json': '{}' })
+  const { remove } = f.fs
+  let save: Promise<boolean> | undefined
+  const resource = await f.edit('a.json', '{}')
+  f.fs.remove = async path => {
+    await resource.commit('{"a":1}')
+    save = resource.save()
+    await remove(path)
+  }
+  await f.apply({ kind: 'delete', path: 'a.json' })
+  expect(await save).toBe(false)
+  expect([...f.files]).toEqual([])
+  expect(f.documents.getResource('a.json')).toBe(resource)
+  expect(resource.snapshot()).toMatchObject({
+    source: '{"a":1}',
+    dirty: true,
+    sourceConflict: true,
+    externalSourceText: null
+  })
+  expect(await resource.resolveConflict(false)).toBe(true)
+  expect(await resource.save()).toBe(true)
+  expect([...f.files]).toEqual([['a.json', '{"a":1}']])
+})
+
+it('leaves a file alone that somebody else has changed', async () => {
+  const f = fixture({ 'a.json': '{}' })
+  const resource = await f.edit('a.json', '{"a":1}')
+  f.files.set('a.json', '{"outside":1}')
+  expect(await resource.save()).toBe(false)
+  expect(f.files.get('a.json')).toBe('{"outside":1}')
+  expect(resource.snapshot()).toMatchObject({
+    source: '{"a":1}',
+    dirty: true,
+    sourceConflict: true,
+    externalSourceText: '{"outside":1}'
+  })
+})
+
+it('knows what is on disk when the build session refuses a saved file', async () => {
+  const f = fixture({ 'a.json': '{}' })
+  const resource = await f.edit('a.json', '{"a":1}')
+  f.applyChanges.mockRejectedValueOnce(new Error('busy'))
+  await expect(resource.save()).rejects.toThrow('busy')
+  expect(resource.snapshot()).toMatchObject({ dirty: true, sourceConflict: false })
+  expect(resource.diskBaseline()).toBe('{"a":1}')
+  expect(await resource.save()).toBe(true)
+  expect(resource.snapshot().dirty).toBe(false)
+})
+
+it.each(['rename', 'delete'] as const)(
+  'finishes the save of a binary file before a %s',
+  async kind => {
+    const f = fixture({ 'a.png': 'saved' })
+    const resource = await f.editBinary('a.png', 'edited')
+    const write = f.slowWrite()
+    const save = resource.save()
+    await write.started
+    const change = f.apply(
+      kind === 'rename' ? { kind, path: 'a.png', to: 'b.png' } : { kind, path: 'a.png' }
+    )
+    await pause()
+    write.finish()
+    await change
+    expect(await save).toBe(true)
+    expect([...f.files]).toEqual(kind === 'rename' ? [['b.png', 'edited']] : [])
+  }
+)
+
+it('keeps a binary edit that is made while the save checks the disk', async () => {
+  const f = fixture({ 'a.png': 'saved' })
+  const resource = await f.editBinary('a.png', 'edited')
+  const { readBytes } = f.fs
+  f.fs.readBytes = async path => {
+    f.fs.readBytes = readBytes
+    await resource.commit('newer')
+    return readBytes(path)
+  }
+  expect(await resource.save()).toBe(false)
+  expect(f.files.get('a.png')).toBe('edited')
+  expect(resource.snapshot()).toMatchObject({ value: 'newer', dirty: true, conflict: false })
+  expect(await resource.save()).toBe(true)
+  expect(f.files.get('a.png')).toBe('newer')
+})
+
+it('edits a closed JSON file and closes it again', async () => {
+  const f = fixture({ 'config.json': '{}' })
+  await f.editJson('config.json', '{"name":"new"}')
+  expect(f.files.get('config.json')).toBe('{"name":"new"}')
+  expect(f.documents.resources.list()).toEqual([])
+})
+
+it('leaves no hidden unsaved changes when a closed JSON file cannot be saved', async () => {
+  const f = fixture({ 'config.json': '{}' })
+  f.fs.writeText.mockRejectedValueOnce(new Error('disk full'))
+  await expect(f.editJson('config.json', '{"name":"new"}')).rejects.toThrow('disk full')
+  expect(f.files.get('config.json')).toBe('{}')
+  expect(f.documents.hasUnsavedChangesNow()).toBe(false)
+  expect(f.documents.resources.list()).toEqual([])
 })

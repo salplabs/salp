@@ -42,14 +42,14 @@ export function ThreadTree(props: {
       typeAheadLabel={node => node.thread.title}
       rowTooltip={node => node.thread.title}
       onOpen={({ thread }, options) => {
-        if (options.repeat) agent().beginRename(thread.id)
-        else agent().openThread(thread.id)
+        if (options.repeat) agent().actions.beginRename(thread.id)
+        else agent().actions.open(thread.id)
       }}
       onKeyDown={(event, node) => {
         if (!node) return
-        if (event.key === 'F2') agent().beginRename(node.thread.id)
+        if (event.key === 'F2') agent().actions.beginRename(node.thread.id)
         else if (event.key === 'Delete' || event.key === 'Backspace')
-          agent().archiveThread(node.thread.id)
+          agent().removal.archive(node.thread.id)
         else return
         event.preventDefault()
       }}
@@ -74,19 +74,20 @@ function ThreadRow(props: {
   focused: boolean
   threads: AgentThreads
 }) {
-  const state = () => props.threads.state
   const agent = () => props.threads.agent
   const thread = createMemo(() => props.node.thread)
   const id = createMemo(() => thread().id)
-  const status = whileShown(() => state().statuses[id()] ?? null)
-  const run = whileShown(() => state().runs[id()])
+  const status = whileShown(() => agent().states.statuses()[id()] ?? null)
+  const run = whileShown(() => agent().runs.view(id()))
   const running = createMemo(() => !!run())
-  const active = createMemo(() => state().activeId === id())
-  const renaming = createMemo(() => state().renamingId === id())
-  const busy = createMemo(() => state().reviewLoading || state().reviewing.includes(id()))
+  const active = createMemo(() => agent().threads.activeId.value === id())
+  const renaming = createMemo(() => agent().actions.renaming.value?.id === id())
+  const busy = createMemo(
+    () => agent().changes.loading.value || agent().review.inProgress.value.has(id())
+  )
   // Read once per row: the summary makes the memos that this row follows.
   const summary = untrack(() => props.threads).summary(thread)
-  const { changes, review, aside } = summary
+  const { review, aside } = summary
   const detail = whileShown(summary.detail)
   /** One glyph says what a thread needs; quiet ones only say what they are. */
   const glyph = () => {
@@ -109,8 +110,8 @@ function ThreadRow(props: {
   }
   const expanded = () => props.threads.expanded(id())
   const settleReview = (keep: boolean) => {
-    const change = changes()!.id
-    props.threads.run(() => (keep ? agent().acceptChanges(change) : agent().rejectChanges(change)))
+    const { accept, reject } = agent().review
+    props.threads.run(() => (keep ? accept(id()) : reject(id())))
   }
   /** A button of the row; pressing it doesn't open the thread. */
   const press = (act: () => unknown) => (event: MouseEvent) => {
@@ -179,7 +180,7 @@ function ThreadRow(props: {
                 icon="archive"
                 label={`Archive ${thread().title}`}
                 tooltip="Archive"
-                onClick={press(() => agent().archiveThread(id()))}
+                onClick={press(() => agent().removal.archive(id()))}
               />
             }
           >
@@ -187,7 +188,7 @@ function ThreadRow(props: {
               <TreeActionButton
                 icon="square"
                 label="Stop agent"
-                onClick={press(() => agent().stop(id()))}
+                onClick={press(() => agent().runs.stop(id()))}
               />
             </Match>
             <Match when={review()}>
@@ -208,7 +209,7 @@ function ThreadRow(props: {
               <TreeActionButton
                 icon="check"
                 label="Mark as done"
-                onClick={press(() => agent().settle(id()))}
+                onClick={press(() => agent().actions.settle(id()))}
               />
             </Match>
           </Switch>
@@ -250,11 +251,11 @@ function ThreadRow(props: {
         }
       >
         <SidebarInlineInput
-          value={state().renameDraft}
+          value={agent().actions.renaming.value?.title ?? ''}
           label="Thread title"
-          onValueChange={value => agent().setRenameDraft(value)}
-          onCommit={() => agent().commitRename()}
-          onCancel={() => agent().cancelRename()}
+          onValueChange={value => agent().actions.setNewTitle(value)}
+          onCommit={() => agent().actions.commitRename()}
+          onCancel={() => agent().actions.cancelRename()}
         />
       </Show>
     </TreeRow>

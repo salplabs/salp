@@ -5,12 +5,11 @@ import {
   type ProjectFilePublisher
 } from '~/utils/projectFiles'
 import { mapConcurrent } from '@salplabs/task-queue'
-import {
-  captureProjectOperation,
-  type FileChangeNotifications,
-  type ProjectOperation
+import type {
+  FileChangeNotifications,
+  ProjectLifetime,
+  ProjectOperation
 } from '~/utils/projectOperation'
-import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   isBinaryProjectAsset,
@@ -21,7 +20,7 @@ import type { NotificationSink } from '~/utils/notifications'
 import type { IdeDocuments } from './useIdeDocuments'
 
 export function useIdeFileMutations(options: {
-  workspace: { currentProject(): OpenedProject | null }
+  lifetime: ProjectLifetime
   documents: IdeDocuments
   publisher: Omit<ProjectFilePublisher, 'emitAssetChange'>
   /**
@@ -31,7 +30,7 @@ export function useIdeFileMutations(options: {
   updateFileReferences: (from: string, to: string) => Promise<() => Promise<boolean>>
   toast: NotificationSink
 }) {
-  const { workspace, documents, publisher, updateFileReferences, toast } = options
+  const { lifetime, documents, publisher, updateFileReferences, toast } = options
 
   /** The files in the folder `path`, or `null` when it is a file. */
   async function listFolder(operation: ProjectOperation, path: string): Promise<string[] | null> {
@@ -50,7 +49,7 @@ export function useIdeFileMutations(options: {
     return files
   }
 
-  /** The text of an open file. Saves wait for the move, so this must not wait for them. */
+  /** The text of an open file. */
   async function openText(operation: ProjectOperation, path: string): Promise<string | undefined> {
     const resource = documents.getResource(path)
     await operation.run(() => resource?.flushEdits())
@@ -87,7 +86,7 @@ export function useIdeFileMutations(options: {
   }
 
   function begin() {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) throw new Error('No project is open')
     const events = fileEvents(
       operation,
@@ -121,26 +120,25 @@ export function useIdeFileMutations(options: {
       const [, ...studioChanges] = changes
       const { path: from, to } = payload
       const moved = await listFolder(operation, to)
-      const open: WorkspaceMutation[] = []
-      for (const file of documents.groupStore.listDocuments()) {
-        const suffix = documentPathSuffix(file.path, from)
-        if (!suffix) continue
-        open.push({
+      // The open files have moved already. Saves wait for the move, so this can't wait for them.
+      const open = documents.resources.documentsWithin(to)
+      await operation.run(() => Promise.all(open.map(document => document.flushEdits())))
+      const openChanges = () =>
+        open.map((document): WorkspaceMutation & { to: string } => ({
           kind: 'rename',
-          path: file.path,
-          to: `${to}${suffix}`,
-          content: (await openText(operation, file.path)) ?? ''
-        })
-      }
+          path: `${from}${documentPathSuffix(document.path, to)}`,
+          to: document.path,
+          content: document.snapshot().source
+        }))
       if (moved) {
-        await publish([
+        await publish(() => [
           { kind: 'rescan', path: from },
           { kind: 'rescan', path: to },
-          ...open,
+          ...openChanges(),
           ...studioChanges
         ])
         await operation.run(() => notify(from, null))
-        const published = new Set(open.map(mutation => mutation.to))
+        const published = new Set(open.map(document => document.path))
         await publishFiles(
           operation,
           notify,
@@ -148,18 +146,17 @@ export function useIdeFileMutations(options: {
         )
         return
       }
+      if (open.length) return publish(() => [...openChanges(), ...studioChanges])
 
       let content: string
       try {
-        content =
-          payload.content ?? (await openText(operation, from)) ?? (await operation.fs.readText(to))
+        content = payload.content ?? (await operation.fs.readText(to))
       } catch {
         operation.assertCurrent()
         // Binary files are indexed by path, without text.
         content = ''
       }
-
-      await publish([{ ...payload, content }, ...open, ...studioChanges])
+      await publish([{ ...payload, content }, ...studioChanges])
     })
     operation.assertCurrent()
     publisher.markProjectIndexDirty()

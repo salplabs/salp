@@ -11,7 +11,7 @@ import type { ExtensionHost } from '~/composables/useIdeExtensions'
 import type { IdeAppActionsOptions } from '~/composables/useIdeAppActions'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import type { useWorkspaceRecovery } from '~/composables/useWorkspaceRecovery'
-import type { useOpenedFileServices } from '~/composables/useOpenedFileServices'
+import type { OpenedFileAccess } from '~/composables/useOpenedFileAccess'
 import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
 import type { useLanguageService } from '~/composables/useLanguageService'
 import type { useEditorPrefs } from '~/composables/useEditorPrefs'
@@ -231,7 +231,7 @@ export type NoticeDependencies = {
   }
   files: {
     readonly conflicts: Pick<
-      ReturnType<typeof useOpenedFileServices>['conflicts'],
+      OpenedFileAccess['conflicts'],
       'choices' | 'error' | 'busy' | 'resolve'
     >
   }
@@ -306,7 +306,6 @@ export type EditorWorkspaceDependencies = {
       dirty: boolean
     }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishBinaryOverlay']>>
     readonly requestClose: EditorWorkspaceActions['requestClose']
-    readonly requestCloseMany: EditorWorkspaceActions['requestCloseMany']
     readonly openPath: EditorWorkspaceActions['openPath']
     readonly selectTab?: (select: () => void, reason?: 'select' | 'focus') => void
     readonly preservesFocus?: () => boolean

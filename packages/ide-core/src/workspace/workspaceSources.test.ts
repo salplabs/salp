@@ -20,16 +20,6 @@ it('isolates captured bytes from caller mutation and preserves path case', () =>
   expect(overlays.capture()).toHaveLength(1)
 })
 
-it('restores a mode capture without retaining its mutable transport arrays', () => {
-  const source = new WorkspaceSources()
-  source.set('a.png', new Uint8Array([3]))
-  const capture = source.capture()
-  source.clear()
-  source.restore(capture)
-  ;(capture[0] as { bytes: Uint8Array }).bytes[0] = 4
-  expect([...(source.capture()[0] as { bytes: Uint8Array }).bytes]).toEqual([3])
-})
-
 it('isolates equal paths and disposal across project source owners', async () => {
   const first = new WorkspaceSources()
   const second = new WorkspaceSources()
@@ -58,7 +48,7 @@ it('reads the newest live source if an edit arrives while reading disk', async (
   owner.set('a.png', new Uint8Array([2]))
   finish(new Uint8Array([1]))
   await expect(read).resolves.toEqual(new Uint8Array([2]))
-  owner.markClean('a.png')
+  owner.setDocument('a.png', new Uint8Array([2]), false)
   expect(owner.capture()).toEqual([])
   expect(owner.getBytes('a.png')).toEqual(new Uint8Array([2]))
 })

@@ -1,3 +1,4 @@
+import { savesBytes, savesInto, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 import {
@@ -21,7 +22,7 @@ describe('editor resources', () => {
       decode: bytes => [...bytes],
       encode: value => Uint8Array.from(value),
       clone: value => [...value],
-      services: { readExternalBytes, saveBytes }
+      services: { readExternalBytes, saveBytes: savesBytes(saveBytes) }
     })
     await resource.restoreDraft(new Uint8Array([1]), new Uint8Array([0]), new Uint8Array([0]))
     path = 'renamed.bin'
@@ -138,7 +139,7 @@ describe('editor resources', () => {
         decode: bytes => [...bytes],
         encode: value => Uint8Array.from(value),
         clone: value => [...value],
-        services: { readExternalBytes, saveBytes }
+        services: { readExternalBytes, saveBytes: savesBytes(saveBytes) }
       })
       await resource.restoreDraft(new Uint8Array([1]), new Uint8Array([0]), null)
       await resource.resolveConflict(false)
@@ -173,9 +174,7 @@ describe('editor resources', () => {
       const overlays: Array<{ source: string; dirty: boolean }> = []
       const resource = createDocumentResource({
         identity: 'same-baseline.txt',
-        save: async () => {
-          saved.push(resource.source.value)
-        },
+        save: savesWith(text => saved.push(text)),
         onOverlay: overlay => {
           overlays.push({ ...overlay, source: overlay.source.toString() })
         }
@@ -242,7 +241,7 @@ describe('editor resources', () => {
       decode: bytes => [...bytes],
       encode: value => Uint8Array.from(value),
       clone: value => [...value],
-      services: { saveBytes, readExternalBytes: async () => disk }
+      services: { saveBytes: savesBytes(saveBytes), readExternalBytes: async () => disk }
     })
     await resource.load(disk)
     await resource.restoreDraft(new Uint8Array([2]), new Uint8Array([1]), disk)
@@ -278,31 +277,39 @@ describe('editor resources', () => {
     resource.dispose()
   })
   it('refuses to overwrite an existing disk file before any baseline was observed', async () => {
-    const resource = createDocumentResource({
-      identity: 'unread.txt'
+    const disk = new Map([['unread.txt', 'unread external contents']])
+    const resource = createProjectDocumentResource({
+      identity: 'unread.txt',
+      path: 'unread.txt',
+      initialDisk: undefined,
+      services: { saveText: savesInto(disk) }
     })
     await resource.commit('local edit')
     expect(resource.observedDisk()).toBeNull()
-    expect(resource.detectDiskConflict('unread external contents')).toBe(true)
+    expect(await resource.save()).toBe(false)
+    expect(resource.sourceConflict.value).toBe(true)
+    expect(disk.get('unread.txt')).toBe('unread external contents')
     expect(resource.source.value).toBe('local edit')
     expect(resource.dirty.value).toBe(true)
     resource.dispose()
   })
 
   it('observes an existing empty disk file even when its source equals the initial buffer', async () => {
+    const disk = new Map([['empty.txt', 'external edit']])
     const resource = createProjectDocumentResource({
       identity: 'empty.txt',
       path: 'empty.txt',
-      services: { readExternalText: async () => '' }
+      services: { readExternalText: async () => '', saveText: savesInto(disk) }
     })
     await resource.flush()
     expect(resource.observedDisk()).toBe('')
     await resource.commit('local edit')
-    expect(resource.detectDiskConflict('external edit')).toBe(true)
+    expect(await resource.save()).toBe(false)
+    expect(resource.sourceConflict.value).toBe(true)
     resource.dispose()
   })
 
-  it('records a canonical read equal to a pending edit without marking that edit clean', async () => {
+  it('has no unsaved changes when the first read equals what was typed meanwhile', async () => {
     let read!: (value: string) => void
     const resource = createProjectDocumentResource({
       identity: 'matching.txt',
@@ -318,8 +325,8 @@ describe('editor resources', () => {
     read('matching')
     await resource.flush()
     expect(resource.observedDisk()).toBe('matching')
-    expect(resource.dirty.value).toBe(true)
-    expect(resource.detectDiskConflict('external edit')).toBe(true)
+    expect(resource.dirty.value).toBe(false)
+    expect(await resource.applyExternal('external edit')).toBe('applied')
     resource.dispose()
   })
 
@@ -493,7 +500,7 @@ describe('editor resources', () => {
     const file = createDocumentResource({
       identity: 'document:new.json',
       initialRead: async () => null,
-      save: async () => {}
+      save: savesWith(() => {})
     })
     await file.flush()
     await file.commit('{}')
@@ -603,9 +610,9 @@ describe('editor resources', () => {
           overlays.push(dirty)
           saved = bytes
         },
-        saveBytes: async (_path, bytes) => {
+        saveBytes: savesBytes(async (_path, bytes) => {
           saved = new Uint8Array(bytes)
-        },
+        }),
         readExternalBytes: async () => new Uint8Array(disk)
       },
       afterSave: () => {
@@ -727,7 +734,7 @@ describe('editor resources', () => {
   it('retires the earlier conflict when disk catches up to the dirty draft', async () => {
     const resource = createDocumentResource({
       identity: 'document:catch-up.txt',
-      save: async () => {},
+      save: savesWith(() => {}),
       initialSource: 'original'
     })
     await resource.commit('draft', { allowInvalid: true })
@@ -737,11 +744,11 @@ describe('editor resources', () => {
     expect(resource.externalSourceText.value).toBeNull()
     expect(await resource.resolveConflict(true)).toBe(false)
     expect(resource.source.value).toBe('draft')
-    expect(resource.dirty.value).toBe(true)
+    expect(resource.dirty.value).toBe(false)
     expect(await resource.undo()).toBe(true)
     expect(resource.source.value).toBe('original')
     expect(resource.dirty.value).toBe(true)
-    expect(resource.hasUnsavedChanges!()).toBe(true)
+    expect(resource.hasUnsavedChangesNow!()).toBe(true)
     expect(await resource.applyExternal('later')).toBe('conflict')
     expect(resource.source.value).toBe('original')
     expect(await resource.resolveConflict(false)).toBe(true)
@@ -751,7 +758,7 @@ describe('editor resources', () => {
   })
 
   it.each(['initial overlay', 'keep mine', 'original restored'])(
-    'checks the actual undo checkpoint when disk matches the draft after %s',
+    'has unsaved changes again after undo when disk matched the draft after %s',
     async scenario => {
       const overlay = scenario === 'initial overlay'
       const restored = scenario === 'original restored'
@@ -768,24 +775,27 @@ describe('editor resources', () => {
       }
       expect(await resource.applyExternal('conflict')).toBe('conflict')
       await resource.applyExternal(resource.source.value)
+      expect(resource.dirty.value).toBe(false)
       expect(await resource.undo()).toBe(true)
       if (!overlay) expect(await resource.undo()).toBe(true)
       expect(resource.source.value).toBe(overlay ? '' : 'original')
-      expect(resource.dirty.value).toBe(!restored)
-      if (!restored) expect(await resource.applyExternal('later')).toBe('conflict')
+      expect(resource.dirty.value).toBe(true)
+      expect(await resource.applyExternal('later')).toBe('conflict')
       resource.dispose()
     }
   )
 
   it('detects save conflicts against the last observed disk contents', async () => {
-    const resource = createDocumentResource({
-      identity: 'document:disk.json',
-      initialSource: 'disk-v1'
+    const resource = createProjectDocumentResource({
+      identity: 'document:disk.txt',
+      path: 'disk.txt',
+      initialSource: 'disk-v1',
+      services: { saveText: savesInto(new Map([['disk.txt', 'disk-v2']])) }
     })
     await resource.load('disk-v1', true)
     expect(resource.observedDisk()).toBe('disk-v1')
     await resource.commit('local-edit')
-    expect(resource.detectDiskConflict('disk-v2')).toBe(true)
+    expect(await resource.save()).toBe(false)
     expect(resource.snapshot().sourceConflict).toBe(true)
     expect(resource.snapshot().externalSourceText).toBe('disk-v2')
     resource.dispose()
@@ -1262,16 +1272,14 @@ describe('editor resources', () => {
   })
 
   it('flushes queued document edits before saving', async () => {
-    const sourceRef: { current?: () => string } = {}
     let written = ''
     const resource = createDocumentResource({
       identity: 'document:flush.json',
       initialSource: '0',
-      save: async () => {
-        written = sourceRef.current?.() ?? ''
-      }
+      save: savesWith(text => {
+        written = text
+      })
     })
-    sourceRef.current = () => resource.source.value
     await resource.flush()
     void resource.edit(async () => '1')
     await resource.save()
@@ -1287,7 +1295,7 @@ it('preserves an external text conflict across local editing until explicit reso
   const resource = createDocumentResource({
     identity: 'conflict',
     initialSource: 'disk',
-    save
+    save: savesWith(save)
   })
   await resource.commit('local')
   await resource.applyExternal('external')
@@ -1324,11 +1332,11 @@ it('does not take its own overlays and saves for outside changes, however fast t
         report(bytes.slice())
       },
       // The file watcher reports the write before the save returns.
-      saveBytes: async (_path, bytes) => {
+      saveBytes: savesBytes(async (_path, bytes) => {
         disk = bytes.slice()
         report(disk.slice())
         void resource.commit(99)
-      }
+      })
     }
   })
   await resource.load(disk)
@@ -1397,7 +1405,7 @@ describe('project binary service binding', () => {
     await resource.load(new Uint8Array([1]))
     await resource.commit(2)
     const saveBytes = vi.fn(async () => true)
-    services.saveBytes = saveBytes
+    services.saveBytes = savesBytes(saveBytes)
     await expect(resource.save()).resolves.toBe(true)
     expect(saveBytes).toHaveBeenCalledExactlyOnceWith('late.bin', new Uint8Array([2]))
     expect(resource.dirty.value).toBe(false)
@@ -1435,9 +1443,7 @@ describe('document source transformations', () => {
     const resource = createDocumentResource({
       identity: 'transform-save',
       initialSource: '0',
-      save: async () => {
-        saved.push(resource.source.value)
-      }
+      save: savesWith(text => saved.push(text))
     })
     await resource.flush()
     const first = resource.edit(async ({ text }) => {

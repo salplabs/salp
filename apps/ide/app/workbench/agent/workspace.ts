@@ -14,7 +14,7 @@ import type { AgentDraftHost } from './drafts'
 
 /*
  * The project surface the agent works through, kept apart from the tool dispatcher in
- * `./tools` so the agent session can scope a workspace without loading every tool.
+ * `./tools` so that the agent can scope a workspace without loading every tool.
  */
 
 export type AgentSearchHit = {

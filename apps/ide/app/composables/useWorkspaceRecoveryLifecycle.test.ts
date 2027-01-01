@@ -1,34 +1,28 @@
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 // @vitest-environment jsdom
 import { createLifetime } from '~/runtime/owner'
-import { createSignal, onCleanup } from '@solidjs/signals'
-import { storedSnapshot } from '../../test/recoverySnapshot'
+import { onCleanup } from '@solidjs/signals'
+import { memoryRecoveryStore } from '../../test/recoveryStore'
 import { mountOwner, flushPromises } from '../../test/owner'
 
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
-import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
-import type {
-  CapturedSnapshot,
-  WorkspaceRecoverySnapshot
-} from '~/workbench/editor/workspaceRecovery'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 it('preserves the last durable drafts when child teardown races a queued checkpoint', async () => {
   const documents = createIdeDocuments()
-  const registration = configureIdeFeatureEditors(documents.tabHost)
+  documents.tabHost.configureRegistry(editorCatalog())
   const readText = async () => 'original project source'
   documents.resources.bindServices({ readText, readExternalText: readText })
-  const [project] = createSignal({
+  const workspace = createTestProjectWorkspace({
     id: 'project',
     origin: 'native',
     locationKey: '/project',
     fs: { readText }
   } as unknown as OpenedProject)
-  let snapshot: WorkspaceRecoverySnapshot | null = null
-  const save = vi.fn(async (value: CapturedSnapshot) => {
-    snapshot = storedSnapshot(value)
-  })
+  const store = memoryRecoveryStore()
   let blockFlush = false
   let finishFlush!: () => void
   let startFlush!: () => void
@@ -43,10 +37,10 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
   const wrapper = mountOwner(() => {
     recovery = useWorkspaceRecovery({
       documents,
-      project,
+      workspace,
       publishBinary: vi.fn(),
       report: vi.fn(),
-      store: { load: async () => null, save },
+      store,
       flushEditors: async () => {
         if (blockFlush) {
           startFlush()
@@ -58,12 +52,12 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     child.run(() => onCleanup(() => documents.resources.clear()))
   })
   try {
-    await recovery.open(project())
+    await recovery.open(workspace.projectNow())
     documents.open({ path: 'source.ts', content: await readText(), preview: false })
     const resource = documents.getResource('source.ts')!
     await resource.commit('durable unsaved draft', { allowInvalid: true })
     await recovery.checkpoint()
-    expect(save).toHaveBeenCalledOnce()
+    expect(store.save).toHaveBeenCalledOnce()
     await resource.commit('new edit awaiting checkpoint', { allowInvalid: true })
     blockFlush = true
     const pending = recovery.checkpoint()
@@ -75,8 +69,8 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
     finishFlush()
     await pending
     await flushPromises()
-    expect(save).toHaveBeenCalledOnce()
-    expect((snapshot as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([
+    expect(store.save).toHaveBeenCalledOnce()
+    expect(store.snapshot()?.drafts).toEqual([
       {
         kind: 'text',
         path: 'source.ts',
@@ -87,7 +81,7 @@ it('preserves the last durable drafts when child teardown races a queued checkpo
   } finally {
     finishFlush()
     wrapper.unmount()
-    await registration.close()
+    await documents.tabHost.clear()
     await documents.dispose()
   }
 })

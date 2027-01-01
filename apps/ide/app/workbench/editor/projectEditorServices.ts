@@ -103,7 +103,14 @@ export function bindProjectEditorServices(
     readBytes: initialPorts.readBytes && call(ports => ports.readBytes),
     readExternalText: initialPorts.readExternalText && call(ports => ports.readExternalText),
     readExternalBytes: initialPorts.readExternalBytes && call(ports => ports.readExternalBytes),
-    saveText: initialPorts.saveText && call(ports => ports.saveText),
+    // What is on disk by the time a save ends stays true if the project was replaced meanwhile.
+    saveText:
+      initialPorts.saveText &&
+      (async (document, text) => {
+        const { saveText } = assertCurrent(untrack(current)).ports
+        if (!saveText) throw new Error('Editor project service is not available.')
+        return saveText(document, text)
+      }),
     saveBytes: initialPorts.saveBytes && call(ports => ports.saveBytes),
     createText: initialPorts.createText && call(ports => ports.createText),
     createBytes: initialPorts.createBytes && call(ports => ports.createBytes),

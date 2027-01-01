@@ -5,6 +5,7 @@ import { createDocumentResource } from '../resources/editorResources'
 import { SourceText } from './sourceText'
 import { whenSettled } from '~/runtime/settled'
 import { trackLifetimes } from '../../../test/lifetimes'
+import { savesWith } from '../../../test/savedFiles'
 
 const newLifetime = trackLifetimes()
 
@@ -80,7 +81,7 @@ describe('editing the text of a document directly', () => {
       parsed: null
     })
     expect(resource.read().parsed).toEqual([1])
-    expect(resource.hasUnsavedChanges!()).toBe(true)
+    expect(resource.hasUnsavedChangesNow!()).toBe(true)
     expect(overlays).toEqual([])
     await resource.flushEdits()
     expect(overlays).toEqual([{ source: '[123]', dirty: true }])
@@ -135,7 +136,7 @@ describe('editing the text of a document directly', () => {
   it('saves with the line ending of the file', async () => {
     let saved = ''
     const { resource, model, type } = await open('[\r\n1\r\n]', {
-      save: async () => void (saved = resource.snapshot().source)
+      save: savesWith(text => (saved = text))
     })
     expect(model.text.toString()).toBe('[\n1\n]')
     type(3, '2')

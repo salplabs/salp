@@ -40,6 +40,8 @@ export type ComboboxProps = Omit<SelectProps, 'options'> & {
   options: readonly SelectOption[]
   query: string
   onQueryChange: (query: string) => void
+  /** The typed text counts without a pick: closing the list keeps it, only Escape drops it. */
+  keepTyped?: boolean
   /** Open options on input focus/click. Defaults to true; false retains type-to-open behavior. */
   openOnFocus?: boolean
   /** Server-filtered options bypass local filtering. */

@@ -1,7 +1,28 @@
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { OperationRetiredError, type OperationRetirement } from '@salplabs/ide-core/workspace'
-import type { OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
+import type {
+  OpenedProject,
+  ProjectFileSystem,
+  ProjectSession
+} from '@salplabs/ide-runtime/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
+import type { Accessor } from '@solidjs/signals'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
+
+/** The open project, for rendering and for commands. */
+export type ProjectSelection = {
+  /** A signal. It follows a switch only after Solid has settled, so commands don't use it. */
+  project: Accessor<OpenedProject | null>
+  /** The project that is open right now. Reading it tracks nothing. */
+  projectNow(): OpenedProject | null
+  /**
+   * Calls `listener` before the change returns to its caller. A new name and a new build mode also
+   * replace the project object.
+   */
+  subscribeProjectChange(
+    listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
+  ): () => void
+}
 
 /** The project was closed, reopened or replaced while an operation was using it. */
 export class StaleProjectOperation extends OperationRetiredError {
@@ -9,6 +30,18 @@ export class StaleProjectOperation extends OperationRetiredError {
     super(retirement, 'Project operation is stale.')
     this.name = 'StaleProjectOperation'
   }
+}
+
+const sessionTurns = new WeakMap<ProjectSession, SerialQueue>()
+
+/**
+ * The turns of a session. It gets one change after the other, because an edit and a save or move of
+ * the same file would otherwise replace each other. Read the text to send when the turn starts.
+ */
+export function turnsOf(session: ProjectSession): SerialQueue {
+  let turns = sessionTurns.get(session)
+  if (!turns) sessionTurns.set(session, (turns = new SerialQueue({ defer: true })))
+  return turns
 }
 
 export function captureProjectOperation(
@@ -87,6 +120,35 @@ export function captureProjectOperation(
   })
 }
 
+/**
+ * The time from opening a project until it is closed or replaced. Its documents, connections, builds
+ * and operations end with it.
+ */
+export function createProjectLifetime(
+  workspace: Omit<ProjectSelection, 'project'>,
+  documents: Parameters<typeof captureProjectOperation>[1] &
+    Pick<IdeDocuments, 'subscribeActivation'>
+) {
+  return {
+    /**
+     * Starts an operation, or returns null without an open project. After an `await`, the operation
+     * tells whether the project is still open and `ownsRequest` still holds.
+     */
+    capture: (ownsRequest?: () => boolean) =>
+      captureProjectOperation(workspace.projectNow, documents, ownsRequest),
+    /** Calls `listener` when the project object changes and when its documents are released. */
+    onEnd(listener: () => void): () => void {
+      const stopProject = workspace.subscribeProjectChange(listener)
+      const stopDocuments = documents.subscribeActivation(listener)
+      return () => {
+        stopProject()
+        stopDocuments()
+      }
+    }
+  }
+}
+
+export type ProjectLifetime = ReturnType<typeof createProjectLifetime>
 export type ProjectOperation = NonNullable<ReturnType<typeof captureProjectOperation>>
 export type CaptureFileChangeNotifications = (
   operation: ProjectOperation

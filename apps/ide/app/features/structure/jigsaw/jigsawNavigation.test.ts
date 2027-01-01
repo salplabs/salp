@@ -1,3 +1,4 @@
+import { savesText } from '../../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/protocol'
 import { createEditorDefinitionRegistry } from '../../../../test/editorRegistry'
@@ -5,7 +6,7 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createStructureTab } from '../structureContracts'
-import { structureEditorDefinition } from '../structureEditorDefinition'
+import { structureSessionDefinition } from '../structureSessionDefinition'
 import type { JigsawAssembly, StructureResource } from '../structureResource'
 
 const seed = 'BP/worldgen/structure_sets/village.json'
@@ -136,11 +137,11 @@ describe('Jigsaw navigation representation', () => {
     const snapshot = assembly(),
       saveText = vi.fn(async () => {})
     const host = new TabHost({
-      registry: createEditorDefinitionRegistry([structureEditorDefinition]),
+      registry: createEditorDefinitionRegistry([structureSessionDefinition]),
       resources: new EditorResourceRegistry({
         readText: async () => '{}',
         listFiles: () => [],
-        saveText,
+        saveText: savesText(saveText),
         assembleJigsawPreview: async () => ({
           ...snapshot,
           preview,

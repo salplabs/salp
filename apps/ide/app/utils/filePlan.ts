@@ -1,6 +1,6 @@
 /** Creates and replaces whole files. Load it on demand to keep it out of the startup code. */
 import { executeFilePlan, type FilePlanWrite } from '@salplabs/ide-core/file-plan'
-import { FileChangedError, hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
+import { FileChangedError, hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
 import type { AssetKind } from '@salplabs/asset-source'
 import { joinProjectPath } from '@salplabs/ide-runtime/browser'
 import { createWorld } from '@salplabs/ide-runtime/browser/world-creation'
@@ -63,7 +63,7 @@ export async function writeStudioFile(
   const check = () => {
     if (
       resource !== documents.getResource(path) ||
-      documents.resources.forPath(path).some(hasUnsavedResourceChanges)
+      documents.resources.forPath(path).some(hasUnsavedResourceChangesNow)
     )
       throw new FileChangedError(path)
     if (!resource || !before) return
@@ -79,32 +79,31 @@ export async function writeStudioFile(
   }
   let created = false
   let follow: (() => Promise<unknown>) | undefined
-  await writeProjectAsset({
-    ...publisher,
-    path,
-    content,
-    kind: typeof content === 'string' ? undefined : 'texture',
-    sources: operation.sources,
-    fs: operation.fs,
-    session: operation.project.session,
-    notifyWorkspaceFileChange: publisher.captureFileChangeNotifications(operation),
-    isCurrent: operation.isCurrent,
-    writeFile: (path, write) =>
-      operation.controller.write(path, async () => {
-        operation.assertCurrent()
-        await write()
-      }),
-    beforeWrite: check,
-    written(saved, isNew) {
-      created = isNew
-      const open = typeof saved === 'string' ? documents.getResource(path) : undefined
-      if (!open || typeof saved !== 'string') return
-      const { source, revision, dirty } = open.snapshot()
-      // Apply it as an edit, so that it can be undone. If the editor has newer changes, it shows a
-      // conflict.
-      if (!dirty && (source === saved || open.stageSource(saved, revision))) open.markClean()
-      else follow = () => open.applyExternal(saved, operation.isCurrent)
-    }
+  const owned = typeof content === 'string' ? content : content.slice()
+  await operation.controller.write(path, async () => {
+    operation.assertCurrent()
+    await writeProjectAsset({
+      ...publisher,
+      path,
+      content: owned,
+      kind: typeof content === 'string' ? undefined : 'texture',
+      sources: operation.sources,
+      fs: operation.fs,
+      session: operation.project.session,
+      notifyWorkspaceFileChange: publisher.captureFileChangeNotifications(operation),
+      isCurrent: operation.isCurrent,
+      beforeWrite: check,
+      written(saved, isNew) {
+        created = isNew
+        const open = typeof saved === 'string' ? documents.getResource(path) : undefined
+        if (!open || typeof saved !== 'string') return
+        const { source, revision, dirty } = open.snapshot()
+        // Apply it as an edit, so that it can be undone. If the editor has newer changes, it shows a
+        // conflict.
+        if (!dirty && (source === saved || open.stageSource(saved, revision))) open.markClean()
+        else follow = () => open.applyExternal(saved, operation.isCurrent)
+      }
+    })
   })
   await follow?.()
   return created && operation.isCurrent()
@@ -156,7 +155,7 @@ type Progress = {
   onProgress?(completed: number, total: number): void
   isCurrent?: () => boolean
 }
-type Documents = Pick<IdeDocuments, 'getResource' | 'getByPath' | 'resources'>
+type Documents = Pick<IdeDocuments, 'getResource' | 'resources'>
 
 /** The project in which a dialog creates files, and how it publishes them. */
 export type CreationTarget = {
@@ -197,7 +196,10 @@ export function createFilePlan(
   async function apply(writes: readonly Write[], options: Progress = {}) {
     // A merge already contains the unsaved text of the editor. A replacement would discard it.
     for (const write of writes) {
-      if (!write.merge && documents.resources.forPath(write.path).some(hasUnsavedResourceChanges))
+      if (
+        !write.merge &&
+        documents.resources.forPath(write.path).some(hasUnsavedResourceChangesNow)
+      )
         throw new Error(`Save or revert ${write.path} first.`)
     }
     const drafts = options.drafts ?? NO_DRAFTS

@@ -168,3 +168,35 @@ export function applyAgentEvent(
       return current
   }
 }
+
+type StreamedEvent =
+  | Extract<AgentEvent, { type: 'text' | 'thinking' }>
+  | (Extract<AgentEvent, { type: 'tool' }> & { writing: AgentWriting })
+
+/** Arrives many times a second while the model writes. */
+export const isStreamed = (event: AgentEvent): event is StreamedEvent =>
+  event.type === 'text' ||
+  event.type === 'thinking' ||
+  (event.type === 'tool' && event.writing !== undefined)
+
+/** `messages` with the rows that are still being written, in their latest version. */
+export function withGrowing(
+  messages: readonly AgentTranscriptMessage[],
+  growing: readonly AgentTranscriptMessage[]
+): AgentTranscriptMessage[] {
+  return growing.reduce<AgentTranscriptMessage[]>(upsert, [...messages])
+}
+
+/**
+ * Apply a streamed piece to the rows being written. A row that is in `messages` already goes on from
+ * there, so those are searched when a row begins to grow, and not again for its next pieces.
+ */
+export function growRows(
+  messages: readonly AgentTranscriptMessage[],
+  growing: readonly AgentTranscriptMessage[],
+  event: StreamedEvent
+): AgentTranscriptMessage[] {
+  const id = ('parentId' in event && event.parentId) || event.id
+  const known = growing.some(row => row.id === id) || messages.findLast(row => row.id === id)
+  return applyAgentEvent(typeof known === 'object' ? [...growing, known] : growing, event)
+}

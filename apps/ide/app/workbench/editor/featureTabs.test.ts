@@ -36,7 +36,7 @@ describe('feature tab slots', () => {
     ])
     expect(slots.groupKey(child.id)).toBe('cow')
     expect(child.featureSlot?.groupLabel).toBe('demo:cow')
-    expect(slots.isDirty(child.id)).toBe(true)
+    expect(slots.isDirtyNow(child.id)).toBe(true)
     expect(workspace.getResource(first.path)).toBe(source)
     expect(workspace.tabState.get(first.id)).toEqual({ cursor: 23, scroll: 100 })
     expect(release).not.toHaveBeenCalled()
@@ -154,9 +154,9 @@ describe('feature tab slots', () => {
     expect(slots.groupKey(sharedId)).toBe('pig')
     expect(workspace.tabState.get(sharedId)).toEqual({ cursor: 9 })
     expect(slots.visibleTabs(workspace.snapshot().focusedGroupId)).toHaveLength(2)
-    expect(workspace.snapshot().documents.filter(file => file.path === 'shared.json')).toHaveLength(
-      1
-    )
+    expect(
+      workspace.resources.documents().filter(file => file.path === 'shared.json')
+    ).toHaveLength(1)
     await slots.switchMember(first.id, () => sharedId)
     expect((workspace.groupStore.getActiveTab() ?? null)?.id).toBe(child.id)
     expect(workspace.snapshot().tabs).toHaveLength(3)
@@ -280,9 +280,9 @@ describe('feature tab slots', () => {
 
   it('restores one selected representative and isolates cross-group recovery records', () => {
     const store = new EditorGroupStore()
-    const first = createFileTab({ id: 'first', path: 'a.json', documentId: 'a' })
-    const child = createFileTab({ id: 'child', path: 'b.json', documentId: 'b' })
-    const foreign = createFileTab({ id: 'foreign', path: 'c.json', documentId: 'c' })
+    const first = createFileTab({ id: 'first', path: 'a.json' })
+    const child = createFileTab({ id: 'child', path: 'b.json' })
+    const foreign = createFileTab({ id: 'foreign', path: 'c.json' })
     for (const tab of [first, child, foreign])
       tab.featureSlot = { id: 'slot', groupKey: 'cow', selected: true }
     store.restoreLayout(

@@ -59,7 +59,7 @@ function reload() {
   const page = mountOwner(() => {
     late = useIdeAgent({
       ready,
-      currentProject: () => project,
+      projectNow: () => project,
       sidebarHost: {
         projectKey: 'project',
         projectPath: null,
@@ -95,7 +95,7 @@ it('goes on with a working thread after a reload, though nobody opens the agent'
   await vi.advanceTimersByTimeAsync(30_000)
   expect(late.agent()).toBeNull()
   setReady(true)
-  await vi.waitFor(() => expect(late.agent()?.snapshot().threads).toHaveLength(1))
+  await vi.waitFor(() => expect(late.agent()?.threads.list.now).toHaveLength(1))
   expect(streamAgentTurn).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(31_000)
   await vi.waitFor(() => expect(streamAgentTurn).toHaveBeenCalledOnce())
@@ -111,7 +111,7 @@ it('goes on at once with a thread whose time came while the page was closed', as
   await vi.advanceTimersByTimeAsync(120_000)
   setReady(true)
   await vi.waitFor(() => expect(streamAgentTurn).toHaveBeenCalledOnce())
-  expect(late.agent()?.snapshot().threads[0]!.resumeAt).toBeUndefined()
+  expect(late.agent()?.threads.list.now[0]!.resumeAt).toBeUndefined()
 })
 
 it.each([false, true])(

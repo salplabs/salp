@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 // @vitest-environment jsdom
 import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
 import { createLifetime } from '~/runtime/owner'
@@ -34,7 +35,7 @@ it('does not republish a pending canonical document after activation clear', asy
     const [late] = await Promise.allSettled([editing, clearing])
     expect(late).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } })
     expect(publishOverlay).not.toHaveBeenCalled()
-    expect(documents.files()).toEqual([])
+    expect(documents.resources.documents()).toEqual([])
 
     documents.open({ path: 'fresh.json', content: '{}', preview: false })
     const fresh = documents.getResource('fresh.json')!
@@ -67,7 +68,7 @@ it('closes the old path on the language server when a file moves', async () => {
     flush()
     documents.remapPath('BP/scripts/util', 'BP/scripts/lib')
     flush()
-    expect(documents.files().map(file => file.path)).toEqual(['BP/scripts/lib/a.ts'])
+    expect(documents.resources.documents().map(file => file.path)).toEqual(['BP/scripts/lib/a.ts'])
     expect(dropFile).toHaveBeenCalledExactlyOnceWith('file:///BP/scripts/util/a.ts')
   } finally {
     owner.dispose()
@@ -89,7 +90,7 @@ it.each([
       documents,
       ...workspaceDefaults(),
       formatOnSaveJson,
-      saveText,
+      saveText: savesText(saveText),
       projectResourceServices: {
         readText: vi.fn(async () => '{}'),
         formatText: async (_path: string, source: string) =>

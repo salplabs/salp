@@ -2,23 +2,17 @@ import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
 import {
   WorkspaceController,
-  hasUnsavedResourceChanges,
+  hasUnsavedResourceChangesNow,
   type WorkspaceProjectIdentity
 } from '@salplabs/ide-core/workspace'
 import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
-import {
-  EditorGroupStore,
-  type CloseTabResult,
-  type EditorDocument,
-  type EditorDocumentInput,
-  type EditorTabOpenOptions
-} from './ideGroups'
+import type { DiscardedEdits } from '../resources/discardedEdits'
+import { EditorGroupStore, type EditorDocumentInput, type EditorTabOpenOptions } from './ideGroups'
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
-import { sameDocumentPath } from './documentIdentity'
+import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import { studioFileMoves, type PathMove } from '~/utils/studioFiles'
-import { languageFromPath } from '../codeEditor/editorLanguage'
-import { TabHost } from './tabHost'
+import { isEditableTab, TabHost } from './tabHost'
 import {
   flushResourceWork,
   hasPendingResourceWork,
@@ -31,21 +25,14 @@ export type IdeWorkspaceOptions = {
   tabHost?: TabHost
 }
 
-function createDocumentId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `document-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-}
-
 /**
- * Workspace document resources + VS Code-style editor groups.
- * `open` ensures a resource and opens/activates a file tab in the focused group.
+ * Opens and closes files and their tabs. The registry (`resources`) owns the files, `groupStore`
+ * the tabs and their order, and `tabHost` the editors of the tabs.
  */
 export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWorkspaceOptions) {
   const groups = new EditorGroupStore({
     sourcePaths: tab => tabHost.sourcePaths(tab),
-    isDirty: id => tabHost.isDirty(id)
+    isDirtyNow: id => tabHost.isDirtyNow(id)
   })
   const tabHost = options?.tabHost ?? new TabHost({ state: options?.tabState })
   tabHost.configureTabs(
@@ -96,8 +83,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     historyChanged: changedHistory,
     getDocument: getResource,
     retainDocument(path: string, source: string) {
-      openInBackground({ path, content: source, preview: false })
-      return getResource(path)!
+      return openInBackground({ path, content: source })
     },
     async readText(path: string) {
       const source = await resources.services.readExternalText?.(path)
@@ -116,14 +102,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     })
   }
 
-  function getDocument(id: string): EditorDocument | undefined {
-    return groups.getDocument(id)
-  }
-
-  function getDocumentByPath(path: string): EditorDocument | undefined {
-    return groups.getDocumentByPath(path)
-  }
-
   function getResource(path: string): DocumentResource | undefined {
     return resources.documentAt(path)
   }
@@ -137,79 +115,46 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   }
 
   const isUnsaved = (resource: AnyEditorResource) =>
-    hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource)
+    hasTrackedResourceWork(resource) || hasUnsavedResourceChangesNow(resource)
 
-  function hasDirtyResource(path: string): boolean {
+  /** Whether a file has unsaved changes, for commands. */
+  function isDirtyNow(path: string): boolean {
     return resources.forPath(path).some(isUnsaved)
   }
 
   /** The unsaved file at `path`, or all unsaved files in that folder. Without a path, all. */
-  function unsavedWithin(path?: string): AnyEditorResource[] {
+  function unsavedWithinNow(path?: string): AnyEditorResource[] {
     const files = path === undefined ? resources.list() : resources.within(path)
     // Each member of a collection is in the list itself.
     return files.filter(resource => resource.kind !== 'collection' && isUnsaved(resource))
   }
 
-  function openDocument(input: EditorDocumentInput, activate = true): EditorDocument {
-    const existing = getDocumentByPath(input.path)
-    if (existing) {
-      if (activate) groups.setActiveDocument(existing.id)
-      return existing
-    }
-
-    const { path, content, dirty } = input
-    const id = input.id ?? createDocumentId()
-    const resource = tabHost.retainDocumentResource(id, path, {
+  /** The caller releases the handle once a tab shows the document, or keeps the document. */
+  function openDocument({ path, content, dirty, baseline, readonly }: EditorDocumentInput) {
+    const existing = getResource(path)
+    const handle = resources.acquireDocument(path, {
       initialSource: content,
-      initialDisk: input.baseline,
+      initialDisk: baseline,
       initialDirty: dirty,
-      isReadonly: input.readonly
+      isReadonly: readonly
     })
-    const document: EditorDocument = {
-      id,
-      get path() {
-        return resource.path
-      },
-      get language() {
-        return languageFromPath(resource.path)
-      },
-      isSameDocument: path => sameDocumentPath(resource.path, path)
-    }
-    groups.registerDocument(document, activate)
     if (
+      existing &&
       content !== undefined &&
-      !hasDirtyResource(path) &&
-      resource.snapshot().source !== content
+      !isDirtyNow(path) &&
+      existing.snapshot().source !== content
     ) {
       // A studio can have the file already, and still be reading it.
-      const disk = resource.diskBaseline()
-      if (!dirty) void resource.load(content, true)
-      else if (input.baseline === undefined || input.baseline === disk)
-        void resource.commit(content, { allowInvalid: true })
+      const disk = existing.diskBaseline()
+      if (!dirty) void existing.load(content, true)
+      else if (baseline === undefined || baseline === disk)
+        void existing.commit(content, { allowInvalid: true })
       // The save compares the file with the version that the draft was made from.
-      else {
-        const current = disk === undefined ? input.baseline : disk
-        void resource.restoreDraft(content, input.baseline, current)
-      }
+      else void existing.restoreDraft(content, baseline, disk === undefined ? baseline : disk)
     }
-    return document
+    return handle
   }
 
-  function closeDocument(id: string): void {
-    tabHost.releaseDocumentResource(id)
-    groups.removeDocument(id)
-  }
-
-  function setActiveDocument(id: string): void {
-    groups.setActiveDocument(id)
-  }
-
-  if (initial) {
-    for (const item of initial) openDocument(item, item.activate !== false)
-  }
-
-  const files = createMemo(() => groups.read().documents)
-  const activeId = createMemo(() => groups.read().activeDocumentId)
   const groupList = createMemo(() => groups.read().groups)
   const tabList = createMemo(() => groups.read().tabs)
   const focusedGroupId = createMemo(() => groups.read().focusedGroupId)
@@ -218,100 +163,62 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     const active = state.groups.find(group => group.id === state.focusedGroupId)?.activeTabId
     return state.tabs.find(tab => tab.id === active) ?? null
   })
-  let savingDraft: readonly string[] = []
-  const [savingIds, publishSaving] = createSignal<string[]>([])
-  function writeSaving(next: typeof savingDraft): void {
-    savingDraft = next
-    runWithOwner(null, () => publishSaving([...next]))
-  }
-  const beginTabSaving = (state: readonly string[], id: string) =>
-    state.includes(id) ? state : [...state, id]
-  const finishTabSaving = (state: readonly string[], id: string) =>
-    state.includes(id) ? state.filter(entry => entry !== id) : state
-  const isTabSaving = (state: readonly string[], id: string) => state.includes(id)
 
-  // Seed tabs for any initial documents.
-  if (initial?.length) {
-    for (const item of initial) {
-      const doc = getDocumentByPath(item.path)
-      if (doc) {
-        groups.openFileInFocused(doc.path, doc.id, {
-          preview: item.dirty ? false : (item.preview ?? true),
-          activate: item.activate
-        })
-      }
+  if (initial) for (const input of initial) open(input)
+
+  function releaseTab(tab: IdeTab): void {
+    tab.lifecycle?.release?.(tab, groups.listTabs())
+    if (tab.kind === 'audio') {
+      const { objectUrl } = tab
+      if (!groups.listTabs().some(other => other.kind === 'audio' && other.objectUrl === objectUrl))
+        URL.revokeObjectURL(objectUrl)
     }
-  }
-
-  function releaseReplacedTabs(replacedTabs: IdeTab[]) {
-    for (const replaced of replacedTabs) {
-      replaced.lifecycle?.release?.(replaced, groups.listTabs())
-      if (replaced.kind === 'audio') {
-        if (
-          !groups
-            .listTabs()
-            .some(tab => tab.kind === 'audio' && tab.objectUrl === replaced.objectUrl)
-        )
-          URL.revokeObjectURL(replaced.objectUrl)
-        continue
+    if (isSourceDocumentTab(tab) || tab.lifecycle?.editable)
+      for (const path of tabHost.ownedPaths(tab)) {
+        if (groups.referencesPath(path)) continue
+        resources.drop(path)
+        // Saved bytes can be read from disk again.
+        controller.sources.invalidate(path)
       }
-      if (
-        replaced.kind !== 'file' ||
-        groups.referencesDocument(replaced.documentId) ||
-        groups.referencesPath(replaced.path)
-      )
-        continue
-      closeDocument(replaced.documentId)
-      writeSaving(finishTabSaving(savingDraft, replaced.documentId))
-    }
   }
 
-  function openAndSync<T extends { replaced: IdeTab[] }>(open: () => T, releaseReplaced = true): T {
+  function openAndSync<T extends { replaced: IdeTab[] }>(open: () => T): T {
     const result = open()
-    if (releaseReplaced) releaseReplacedTabs(result.replaced)
+    for (const tab of result.replaced) releaseTab(tab)
     return result
   }
 
   function open(input: EditorDocumentInput) {
-    if (input.activate !== false && input.reuseAcrossGroups !== false) {
-      const existingId = groups.tabGroups.activatePath(input.path, 'file', { groupedOnly: true })
+    const { path, readonly, activate } = input
+    const preview = input.dirty ? false : (input.preview ?? true)
+    if (activate !== false && input.reuseAcrossGroups !== false) {
+      const existingId = groups.tabGroups.activatePath(path, 'file', { groupedOnly: true })
       const existing = existingId ? groups.getTab(existingId) : undefined
       if (existing?.kind === 'file') {
         if (input.preview === false || input.dirty) groups.pinTab(existing.id)
-        const document = getDocument(existing.documentId)!
-        return { active: document, tab: existing }
+        return { active: getResource(existing.path)!, tab: existing }
       }
     }
-    const asPreview = input.dirty ? false : (input.preview ?? true)
-    const doc = openDocument(input, input.activate !== false)
-    const result = groups.openFileInFocused(doc.path, doc.id, {
-      preview: asPreview,
-      activate: input.activate,
-      readonly: input.readonly
-    })
-
-    releaseReplacedTabs(result.replaced)
-
-    return {
-      active: getDocument(doc.id) ?? doc,
-      tab: result.tab
+    const handle = openDocument(input)
+    try {
+      const { tab } = openAndSync(() =>
+        groups.openFileInFocused(path, { preview, activate, readonly })
+      )
+      return { active: handle.resource, tab }
+    } finally {
+      handle.release()
     }
   }
 
   /**
-   * Materialize a document resource without creating a text-editor tab.
-   *
-   * Visual editors use this for their shared save/build source. Opening a file
-   * tab here is surprising (even if it is restored in the background) and can
-   * replace a preview tab during the same render cycle.
+   * Opens a file without a tab, such as for an edit of several files. It stays open until its first
+   * tab closes, or the file itself.
    */
-  function openInBackground(input: EditorDocumentInput) {
-    const focusedTab = groups.getActiveTab(groups.getFocusedGroupId())
-    // A visual tab may materialize its own text source. Other background
-    // sources (for example multi-file replace) must not steal document focus.
-    const activate =
-      input.activate !== false && !!focusedTab && sameDocumentPath(focusedTab.path, input.path)
-    return openDocument(input, activate)
+  function openInBackground(input: EditorDocumentInput): DocumentResource {
+    const handle = openDocument(input)
+    resources.keep(handle.resource)
+    handle.release()
+    return handle.resource
   }
 
   function openDiff(input: {
@@ -382,177 +289,58 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   /** Let a feature create its own view over a canonical source document. */
   function openSourceEditor<T extends IdeSourceDocumentTab>(
     input: EditorDocumentInput,
-    createTab: (document: EditorDocument) => T
+    createTab: (document: DocumentResource) => T
   ) {
-    const document = openDocument(input, input.activate !== false)
-    return groups.openSourceEditorInFocused(createTab(document), {
-      reuseAcrossGroups: input.reuseAcrossGroups,
-      activate: input.activate
-    })
+    const handle = openDocument(input)
+    try {
+      return groups.openSourceEditorInFocused(createTab(handle.resource), {
+        reuseAcrossGroups: input.reuseAcrossGroups,
+        activate: input.activate
+      })
+    } finally {
+      handle.release()
+    }
   }
 
-  function updateMediaObjectUrl(path: string, objectUrl: string): boolean {
-    const updated = groups.updateMediaObjectUrl(path, objectUrl)
-    return updated
-  }
-
-  function clearTabViewState(tab: IdeTab) {
+  function closeTab(tabId: string): IdeTab | null {
+    const tab = groups.closeTab(tabId)
+    if (!tab) return null
     tabState.remove(tab.id)
+    releaseTab(tab)
+    return tab
   }
 
-  function closeTab(tabId: string): CloseTabResult | null {
-    const result = groups.closeTab(tabId)
-    if (!result) {
-      return null
+  /**
+   * Closes the tabs and documents of a file or folder that was deleted. Unsaved changes that aren't
+   * in `discarded` keep theirs open, also when they are in another file that only such a tab has.
+   */
+  function closeDeleted(path: string, discarded?: DiscardedEdits): void {
+    const isUndecided = (file: AnyEditorResource) => !discarded?.includes(file)
+    for (const tab of groups.listTabs()) {
+      if (documentPathSuffix(tab.path, path) === null || !isEditableTab(tab)) continue
+      if ([...unsavedWithinNow(tab.path), ...tabHost.lostFiles(tab.id)].some(isUndecided)) continue
+      closeTab(tab.id)
+      void tabHost.close(tab.id)
     }
-    clearTabViewState(result.tab)
-    result.tab.lifecycle?.release?.(result.tab, groups.listTabs())
-    if (result.tab.kind === 'audio') {
-      const objectUrl = result.tab.objectUrl
-      if (!groups.listTabs().some(tab => tab.kind === 'audio' && tab.objectUrl === objectUrl))
-        URL.revokeObjectURL(objectUrl)
-    }
-    // A dormant studio has no session handles yet, but still represents its
-    // canonical primary and secondary sources. Release only after the last view.
-    if (isSourceDocumentTab(result.tab) || result.tab.lifecycle?.editable) {
-      for (const path of tabHost.ownedPaths(result.tab)) {
-        if (groups.referencesPath(path)) continue
-        const background = getDocumentByPath(path)
-        if (background && !groups.referencesDocument(background.id)) {
-          closeDocument(background.id)
-          writeSaving(finishTabSaving(savingDraft, background.id))
-        }
-      }
-    }
-    // Keep document activeId pointing at a remaining resource when possible.
-    const focusedTab = groups.getActiveTab()
-    if (isSourceDocumentTab(focusedTab)) {
-      setActiveDocument(focusedTab.documentId)
-    }
-    return result
+    for (const document of resources.documentsWithin(path))
+      if (!unsavedWithinNow(document.path).some(isUndecided)) resources.drop(document.path)
   }
 
-  /** Close a document and every tab that references it. */
-  function close(documentId: string) {
-    groups.closeDocument(documentId)
-    closeDocument(documentId)
-    writeSaving(finishTabSaving(savingDraft, documentId))
-    const focusedTab = groups.getActiveTab()
-    if (isSourceDocumentTab(focusedTab) && getDocument(focusedTab.documentId)) {
-      setActiveDocument(focusedTab.documentId)
-    }
-  }
-
-  function setActive(documentId: string) {
-    setActiveDocument(documentId)
-    const doc = getDocument(documentId)
-    if (!doc) {
-      return
-    }
-    const found = groups.findTabByPath(doc.path)
-    if (found) {
-      groups.setActive(found.group.id, found.tab.id)
-    } else {
-      const sourceOwner = groups.findSourceOwner(doc.path)
-      if (sourceOwner) {
-        groups.setActive(sourceOwner.group.id, sourceOwner.tab.id)
-      } else {
-        groups.openFileInFocused(doc.path, doc.id, { preview: false })
-      }
-    }
-  }
-
-  function setActiveTab(groupId: string, tabId: string) {
-    groups.setActive(groupId, tabId)
-  }
-
-  function focusGroup(groupId: string) {
-    groups.focusGroup(groupId)
-    const tab = groups.getActiveTab(groupId)
-    if (isSourceDocumentTab(tab) && getDocument(tab.documentId)) {
-      setActiveDocument(tab.documentId)
-    }
-  }
-
-  function pin(documentId: string) {
-    groups.pinDocument(documentId)
-  }
-
-  function pinTab(tabId: string) {
-    groups.pinTab(tabId)
+  /** Goes to a tab that shows the file, preferably as text. Returns false if there is none. */
+  function showFile(path: string): boolean {
+    const found = groups.findTabByPath(path) ?? groups.findSourceOwner(path)
+    if (found) groups.setActive(found.group.id, found.tab.id)
+    return !!found
   }
 
   function unpinTab(tabId: string) {
     // A dirty editor must never become replaceable while it owns unsaved
     // state. TabHost applies the same rule when dirty state first changes.
-    if (tabHost.isDirty(tabId)) {
+    if (tabHost.isDirtyNow(tabId)) {
       groups.pinTab(tabId)
       return
     }
     groups.unpinTab(tabId)
-  }
-
-  function setSaving(id: string, saving: boolean) {
-    writeSaving(saving ? beginTabSaving(savingDraft, id) : finishTabSaving(savingDraft, id))
-  }
-
-  function isSaving(id: string) {
-    return isTabSaving(savingIds(), id)
-  }
-
-  function getByPath(path: string) {
-    return getDocumentByPath(path)
-  }
-
-  function splitRight(): boolean {
-    const ok = groups.splitRight()
-    if (ok) {
-      const tab = groups.getActiveTab()
-      if (isSourceDocumentTab(tab) && getDocument(tab.documentId)) {
-        setActiveDocument(tab.documentId)
-      }
-    }
-    return ok
-  }
-
-  function splitTabBeside(
-    tabId: string,
-    relativeToGroupId: string,
-    side: 'before' | 'after'
-  ): boolean {
-    const ok = groups.splitTabBeside(tabId, relativeToGroupId, side)
-    if (ok) {
-      const tab = groups.getTab(tabId)
-      if (isSourceDocumentTab(tab) && getDocument(tab.documentId)) {
-        setActiveDocument(tab.documentId)
-      }
-    }
-    return ok
-  }
-
-  function canSplitTabBeside(tabId: string, relativeToGroupId: string): boolean {
-    return groups.canSplitTabBeside(tabId, relativeToGroupId)
-  }
-
-  function createGroupBeside(relativeToGroupId: string, side: 'before' | 'after'): string | null {
-    return groups.createGroupBeside(relativeToGroupId, side)
-  }
-
-  function canCreateGroupBeside(): boolean {
-    return groups.canCreateGroupBeside()
-  }
-
-  function moveTab(
-    tabId: string,
-    toGroupId: string,
-    index?: number,
-    targetTabGroupId?: string | null
-  ) {
-    groups.moveTab(tabId, toGroupId, index, targetTabGroupId)
-    const tab = groups.getTab(tabId)
-    if (isSourceDocumentTab(tab) && getDocument(tab.documentId)) {
-      setActiveDocument(tab.documentId)
-    }
   }
 
   /** `studioMoves` are the studio files that moved with it. */
@@ -606,7 +394,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       await tabHost.clear()
     } finally {
       tabState.clear()
-      writeSaving([])
     }
     if (activationError) throw activationError
   }
@@ -631,7 +418,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       failures.push(error)
     }
     tabState.clear()
-    writeSaving([])
     controller = new WorkspaceController(controllerPorts)
     // Reserve the new authored owner before activation listeners bind services.
     if (nextProject && failures.length === 0) controller.bindAuthoredProject(nextProject)
@@ -647,11 +433,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       throw new AggregateError(failures, 'Could not dispose workspace activation')
   }
 
-  function isDirty(file: EditorDocument): boolean {
-    return hasDirtyResource(file.path)
-  }
-
-  function hasUnsavedChanges(): boolean {
+  function hasUnsavedChangesNow(): boolean {
     return resources.list().some(isUnsaved)
   }
 
@@ -667,11 +449,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     /** General-purpose state API for UI associated with a tab. */
     tabState,
     resources,
-    files,
-    activeId,
     dirtyCount: resources.unsavedCount,
-    isDirty,
-    savingIds,
     groups: groupList,
     tabs: tabList,
     focusedGroupId,
@@ -686,30 +464,26 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     openFeatureStudio,
     closeAgentThread,
     openSourceEditor,
-    updateMediaObjectUrl,
-    close,
     closeTab,
-    setActive,
-    setActiveTab,
-    focusGroup,
-    pin,
-    pinTab,
+    closeDeleted,
+    showFile,
+    updateMediaObjectUrl: groups.updateMediaObjectUrl.bind(groups),
+    setActiveTab: groups.setActive.bind(groups),
+    focusGroup: groups.focusGroup.bind(groups),
+    pinFile: groups.pinFile.bind(groups),
+    pinTab: groups.pinTab.bind(groups),
     unpinTab,
-    setSaving,
-    isSaving,
-    getByPath,
     getResource,
-    hasDirtyResource,
-    unsavedWithin,
-    hasUnsavedChanges,
+    isDirtyNow,
+    unsavedWithinNow,
+    hasUnsavedChangesNow,
     readResourceSource,
-    getDocument,
-    splitRight,
-    splitTabBeside,
-    canSplitTabBeside,
-    createGroupBeside,
-    canCreateGroupBeside,
-    moveTab,
+    splitRight: groups.splitRight.bind(groups),
+    splitTabBeside: groups.splitTabBeside.bind(groups),
+    canSplitTabBeside: groups.canSplitTabBeside.bind(groups),
+    createGroupBeside: groups.createGroupBeside.bind(groups),
+    canCreateGroupBeside: groups.canCreateGroupBeside.bind(groups),
+    moveTab: groups.moveTab.bind(groups),
     remapPath,
     adoptExternalPath,
     clear,

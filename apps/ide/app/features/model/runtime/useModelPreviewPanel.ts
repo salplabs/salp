@@ -45,6 +45,7 @@ import {
   missingTexture,
   type MissingAsset
 } from '~/shared/preview/missingAssets'
+import { viewAssetListener } from '~/shared/preview/assetListener'
 import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import {
   bonePatternMatcher,
@@ -259,6 +260,7 @@ type SavedCamera = {
 
 export type ViewerHandle = {
   loadedModel: Promise<void>
+  heldBytes: () => number
   dispose: () => void
   positionCamera: (scale?: number, rotate?: boolean) => void
   getViewport?: () => ModelViewerViewport
@@ -703,6 +705,8 @@ export function useModelPreviewPanel(
       (biomeTintUsages().length > 0 || canSimulateBiomeTint())
   )
 
+  let assetChanged = () => {}
+  const onAssetChange = viewAssetListener(() => assetChanged())
   function bindAssetSubscription(
     texturePath: string | null,
     materialPaths = materialTextureAssets().map(asset => asset.resolvedPath),
@@ -713,7 +717,8 @@ export function useModelPreviewPanel(
     const store = assetStore()
     const paths = [...(texturePath ? [texturePath] : []), ...materialPaths]
     if (!store || !paths.length) return
-    textureDocumentUnsubscribe = store.subscribeAsset(paths, changed)
+    assetChanged = changed
+    textureDocumentUnsubscribe = store.subscribeAsset(paths, onAssetChange)
   }
 
   function assetStore(): PreviewAssetStore | null {
@@ -757,7 +762,7 @@ export function useModelPreviewPanel(
     const next = resolvePreviewColorMode()
     if (next === previewColorMode()) return
     setPreviewColorMode(next)
-    applyViewerColorMode()
+    viewerSnapshot()?.setColorMode?.(next)
   }
 
   function applyViewerBiomeTint(instance: ViewerHandle | null = viewerSnapshot()) {
@@ -776,10 +781,6 @@ export function useModelPreviewPanel(
       category,
       layers
     )
-  }
-
-  function applyViewerColorMode(instance: ViewerHandle | null = viewerSnapshot()) {
-    instance?.setColorMode?.(previewColorMode())
   }
 
   /** The brush painting on the model, or null when the viewport selects and orbits. */
@@ -1220,7 +1221,7 @@ export function useModelPreviewPanel(
       instance.dispose()
       return null
     }
-    applyViewerColorMode(instance)
+    instance.setColorMode?.(previewColorMode())
     applyViewerBiomeTint(instance)
     instance.setCoordinateOverlays?.(props.coordinateOverlays ?? [])
     instance.positionCamera()
@@ -1603,7 +1604,7 @@ export function useModelPreviewPanel(
         void resting.then(state => {
           if (!runtimeSession.isCurrent(generation)) return
           writeEntityState(state)
-          applyEntity()
+          applyEntity(state)
         })
         setStatus(locatorOnlyWarning(props.geometryOverride))
         return
@@ -1742,7 +1743,7 @@ export function useModelPreviewPanel(
         viewerSnapshot()?.setGeometryFormat?.(geometryFormatVersion(document))
         setLoadedFormat(geometryFormatVersion(document))
         writeEntityState(state)
-        applyEntity()
+        applyEntity(state)
       }
       setStatus(locatorOnlyWarning(parsed))
     } catch (err) {
@@ -1843,10 +1844,10 @@ export function useModelPreviewPanel(
     )
     if (!state || !runtimeSession.isCurrent(generation)) return
     writeEntityState(state)
-    applyEntity()
+    applyEntity(state)
   }
 
-  function resizeViewerNow() {
+  function resizeViewer() {
     const current = viewerSnapshot()
     if (!current) {
       return
@@ -1869,8 +1870,8 @@ export function useModelPreviewPanel(
   function onResize() {
     // Resize right away so a panel opening never shows a stretched or cropped
     // frame; the trailing pass settles any drag-resize in progress.
-    resizeViewerNow()
-    resizeDebouncer ??= createTrailingDebouncer(resizeViewerNow, 100)
+    resizeViewer()
+    resizeDebouncer ??= createTrailingDebouncer(resizeViewer, 100)
     resizeDebouncer.schedule()
   }
 
@@ -1903,55 +1904,55 @@ export function useModelPreviewPanel(
   // The viewed entity may reference geometry being edited in another pane.
   // Read the event's draft directly. Waiting for the project index here loses
   // both the frame and the opportunity to patch a single cube in place.
-  createEffect(previewContext, ctx =>
+  let serial = 0
+  const onGeometryChange = viewAssetListener(change =>
     untrack(() => {
-      if (!ctx?.subscribeAssetChanges) return
-      let serial = 0
-      const unsubscribe = ctx.subscribeAssetChanges(change => {
-        if (props.geometryOverride || !drawnGeometry) return
-        const id = selectedGeometry()
-        const entry = groupedGeometries().find(item => item.geometryId === id)
-        if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
-        const request = ++serial
-        if (!change.parseDraft && typeof change.content !== 'string') return
-        const instance = viewerSnapshot()
-        const previous = drawnGeometry
-        const generation = runtimeSession.generation()
-        if (!instance || previous.description?.identifier !== id) return
-        void applyDraft()
-        async function applyDraft() {
-          try {
-            const document = await (change.parseDraft?.() ??
-              ctx!.parseJsonc(change.content as string))
-            if (request !== serial) return
-            const parent = await loadGeometryParents(ctx!, document)
-            if (
-              request !== serial ||
-              !runtimeSession.isCurrent(generation) ||
-              viewerSnapshot() !== instance ||
-              props.geometryOverride ||
-              drawnGeometry !== previous ||
-              selectedGeometry() !== id
-            )
-              return
-            const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
-            if (!next || !hasPreviewableGeometry(next)) return
-            const changes = geometryChanges(previous!, next)
-            if (changes.length && instance!.updateGeometry(next, changes)) {
-              drawnGeometry = next
-              setGeometry(next)
-            }
-          } catch {
-            // JSON is often incomplete while the user types. Keep the last valid geometry.
+      const ctx = previewContext()
+      if (!ctx || props.geometryOverride || !drawnGeometry) return
+      const id = selectedGeometry()
+      const entry = groupedGeometries().find(item => item.geometryId === id)
+      if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
+      const request = ++serial
+      if (!change.parseDraft && typeof change.content !== 'string') return
+      const instance = viewerSnapshot()
+      const previous = drawnGeometry
+      const generation = runtimeSession.generation()
+      if (!instance || previous.description?.identifier !== id) return
+      void applyDraft(ctx)
+      async function applyDraft(ctx: ModelPreviewContext) {
+        try {
+          const document = await (change.parseDraft?.() ?? ctx.parseJsonc(change.content as string))
+          if (request !== serial) return
+          const parent = await loadGeometryParents(ctx, document)
+          if (
+            request !== serial ||
+            !runtimeSession.isCurrent(generation) ||
+            viewerSnapshot() !== instance ||
+            props.geometryOverride ||
+            drawnGeometry !== previous ||
+            selectedGeometry() !== id
+          )
+            return
+          const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
+          if (!next || !hasPreviewableGeometry(next)) return
+          const changes = geometryChanges(previous!, next)
+          if (changes.length && instance!.updateGeometry(next, changes)) {
+            drawnGeometry = next
+            setGeometry(next)
           }
+        } catch {
+          // JSON is often incomplete while the user types. Keep the last valid geometry.
         }
-      })
-      return () => {
-        serial++
-        unsubscribe()
       }
     })
   )
+  createEffect(previewContext, ctx => {
+    const unsubscribe = ctx?.subscribeAssetChanges?.(onGeometryChange)
+    return () => {
+      serial++
+      unsubscribe?.()
+    }
+  })
 
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
@@ -2127,17 +2128,16 @@ export function useModelPreviewPanel(
 
   /**
    * Run the entity in the viewer: always in a preview, and in an editor only
-   * while the Play dock is open, so geometry edits keep the bind pose.
+   * while the Play dock is open, so geometry edits keep the bind pose. Pass a
+   * `state` that was just written: its signal changes only with the next flush.
    */
-  function applyEntity() {
+  function applyEntity(state = entityState()) {
     const viewer = viewerSnapshot()
     if (!viewer) return
-    // Plain mirrors: a setter's write is not readable from its signal until the next flush.
     const running = !props.geometryOverride || playing
     viewer.setClipScenario?.(clipScenario)
-    viewer.setEntityState?.(running ? entityState() : null)
+    viewer.setEntityState?.(running ? state : null)
     // Play runs the entity as the game does: what its clips and states fire plays too.
-    const state = entityState()
     if (playing && state) wireEntityEffects(viewer, state)
     // Effects preloaded for a Play about to start stay until it starts.
     else if (!preloadingEffects) releaseEntityEffects()
@@ -2173,12 +2173,14 @@ export function useModelPreviewPanel(
     if (!context || moduleLifetime.signal.aborted) return null
     if (effectSet?.context !== context || !effectSet.set.isCurrent()) {
       effectSet?.set.dispose()
-      const set = createEntityEffectSet(context)
+      const set = createEntityEffectSet(context, listener =>
+        runWithOwner(owner, () => viewAssetListener(listener))
+      )
       set.onResolved(() => reportMissing('effects', set.missing()))
       effectSet = { context, set }
     }
-    const owner = entityOwnerPath()
-    void effectSet.set.setOwners('entity', owner ? { paths: [owner], seed: owner } : null)
+    const seed = entityOwnerPath()
+    void effectSet.set.setOwners('entity', seed ? { paths: [seed], seed } : null)
     return effectSet.set
   }
   onCleanup(() => {
@@ -2806,6 +2808,7 @@ export function useModelPreviewPanel(
 
   const exposed = {
     ...itemDisplay,
+    heldBytes: () => untrack(runtimeSession.current)?.heldBytes() ?? 0,
     /** A block's declared states, or none for other files. */
     /** The texture layers drawn now (as the definition names them), bottom first. */
     textureLayers: () => textureLayers(),
@@ -3286,7 +3289,7 @@ export function useModelPreviewPanel(
       }
       if (!runtimeSession.isCurrent(generation)) return
       writeEntityState(state)
-      applyEntity()
+      applyEntity(state)
     },
     /** Whether scenarios can be saved to the project. */
     canSaveScenarios: () => !!props.context?.writeText,

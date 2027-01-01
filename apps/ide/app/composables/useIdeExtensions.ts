@@ -320,11 +320,11 @@ let singleton: ExtensionHost | null = null
 
 export function useIdeExtensions(options?: {
   project?: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
+  projectNow?: () => OpenedProject | null
 }): ExtensionHost {
   if (singleton) return singleton
   const project = options?.project ?? (() => null)
-  const currentProject = options?.currentProject ?? (() => untrack(project))
+  const projectNow = options?.projectNow ?? (() => untrack(project))
   const [snapshot, setSnapshot] = createSignal<ExtensionSnapshot>({
     records: [],
     effective: [],
@@ -404,9 +404,8 @@ export function useIdeExtensions(options?: {
   async function refresh(options?: { reuseGlobal?: boolean }) {
     if (disposed) return
     const revision = ++refreshRevision
-    const current = currentProject()
-    const isCurrent = () =>
-      !disposed && revision === refreshRevision && current === currentProject()
+    const current = projectNow()
+    const isCurrent = () => !disposed && revision === refreshRevision && current === projectNow()
     setLoading(() => true)
     setError(() => null)
     try {
@@ -451,7 +450,7 @@ export function useIdeExtensions(options?: {
 
   async function setEnabled(record: ExtensionRecord, enabled: boolean) {
     if (!record.manifest) return
-    const key = enabledKey(record.scope, currentProject()?.id)
+    const key = enabledKey(record.scope, projectNow()?.id)
     const values = storedJson<Record<string, boolean>>(key, {})
     values[record.manifest.id] = enabled
     persistJson(key, values)
@@ -461,8 +460,8 @@ export function useIdeExtensions(options?: {
   async function deleteExtension(record: ExtensionRecord) {
     if (record.scope === 'global') {
       await globalStore?.remove(record.directory)
-    } else if (currentProject()) {
-      await scopedExtensionStore(currentProject()!.fs).remove(record.directory)
+    } else if (projectNow()) {
+      await scopedExtensionStore(projectNow()!.fs).remove(record.directory)
     }
     await refresh()
   }
@@ -475,8 +474,8 @@ export function useIdeExtensions(options?: {
     } else {
       acceptedWorkspaceThemes = { ...acceptedWorkspaceThemes, [mode]: key }
       setWorkspaceThemes(acceptedWorkspaceThemes)
-      if (currentProject()) {
-        persistJson(themeKey('workspace', currentProject()!.id), acceptedWorkspaceThemes)
+      if (projectNow()) {
+        persistJson(themeKey('workspace', projectNow()!.id), acceptedWorkspaceThemes)
       }
     }
   }

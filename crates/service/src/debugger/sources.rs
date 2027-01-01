@@ -603,12 +603,12 @@ mod tests {
         ]);
         let mut export = [("BP/manifest.json".to_owned(), MANIFEST.into())].into();
         let ledger = crate::host::HostFs::export_ledger_path(&host).unwrap();
-        let (allocation, _) = salp_export::Channel {
+        let allocation = salp_export::Channel {
             label: "dev",
             history: salp_export::History::File(&ledger),
             minimum: None,
         }
-        .assign_one(&export)
+        .advance(&export)
         .unwrap();
         salp_export::apply_identity(&mut export, &allocation).unwrap();
         let exported = std::str::from_utf8(&export["BP/manifest.json"]).unwrap();

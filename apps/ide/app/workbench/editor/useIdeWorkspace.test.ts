@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -24,24 +25,28 @@ import {
 } from './featureTabTestFixtures'
 
 describe('useIdeWorkspace', () => {
-  it('publishes the start and end of a save to consumers of isSaving', async () => {
+  it('publishes the start and end of a save', async () => {
     const workspace = useIdeWorkspace()
-    const { id } = workspace.open({ path: 'slow.ts', content: 'draft' }).active
+    const disk = Promise.withResolvers<void>()
+    workspace.resources.bindServices({ saveText: savesText(() => disk.promise) })
+    const document = workspace.open({ path: 'slow.ts', content: 'draft' }).active
+    await document.commit('edited')
     const owner = createLifetime()
     const states: boolean[] = []
     try {
       owner.run(() =>
         createEffect(
-          () => workspace.isSaving(id),
+          () => !!workspace.resources.savingPaths['slow.ts'],
           saving => {
             states.push(saving)
           }
         )
       )
       await settledTick()
-      workspace.setSaving(id, true)
-      await settledTick()
-      workspace.setSaving(id, false)
+      const saving = document.save()
+      await vi.waitFor(() => expect(states).toEqual([false, true]))
+      disk.resolve()
+      expect(await saving).toBe(true)
       await settledTick()
       expect(states).toEqual([false, true, false])
     } finally {
@@ -81,7 +86,7 @@ describe('useIdeWorkspace', () => {
     const workspace = useIdeWorkspace()
     const visible = workspace.open({ path: 'visible.ts', content: 'visible' })
     const state = createMemo(() =>
-      JSON.stringify([workspace.activeId(), workspace.focusedGroupId(), workspace.activeTab()?.id])
+      JSON.stringify([workspace.focusedGroupId(), workspace.activeTab()?.id])
     )
     const changed = vi.fn(),
       owner = createLifetime()
@@ -100,7 +105,6 @@ describe('useIdeWorkspace', () => {
       expect(reused.tab.id).toBe(second.tab.id)
       expect(workspace.groupStore.getTab(first.tab.id)).toBeUndefined()
       await settledTick()
-      expect(workspace.snapshot().activeDocumentId).toBe(visible.active.id)
       expect((workspace.groupStore.getActiveTab() ?? null)?.id).toBe(visible.tab.id)
       expect(workspace.getResource('visible.ts')!.source.value).toBe('visible')
       expect(changed).not.toHaveBeenCalled()
@@ -122,11 +126,7 @@ describe('useIdeWorkspace', () => {
     const previous = workspace.tabGroups.snapshot()
     const changed = vi.fn()
     const selection = createMemo(() =>
-      [
-        workspace.focusedGroupId(),
-        workspace.activeId(),
-        ...workspace.groups().map(group => group.activeTabId)
-      ].join('\0')
+      [workspace.focusedGroupId(), ...workspace.groups().map(group => group.activeTabId)].join('\0')
     )
     const owner = createLifetime()
     owner.run(() => createEffect(selection, changed, { defer: true }))
@@ -140,7 +140,7 @@ describe('useIdeWorkspace', () => {
         preview: false
       })
       await settledTick()
-      expect(background.active.id).toBe(remote.active.id)
+      expect(background.active).toBe(remote.active)
       expect(background.tab.id).not.toBe(remote.tab.id)
       expect(workspace.groupStore.getGroup(left)!.tabIds).toContain(background.tab.id)
       expect(workspace.tabGroups.snapshot()).toEqual(previous)
@@ -151,12 +151,12 @@ describe('useIdeWorkspace', () => {
     }
   })
 
-  it('keeps source-document, contributed and media background opens out of document and pane selection', async () => {
+  it('keeps source-document, contributed and media background opens out of the selection', async () => {
     const workspace = useIdeWorkspace()
     const visible = workspace.open({ path: 'visible.ts', content: 'visible', preview: false })
     const changed = vi.fn()
     const selection = createMemo(() =>
-      JSON.stringify([workspace.activeId(), workspace.focusedGroupId(), workspace.activeTab()?.id])
+      JSON.stringify([workspace.focusedGroupId(), workspace.activeTab()?.id])
     )
     const owner = createLifetime()
     owner.run(() => createEffect(selection, changed, { defer: true }))
@@ -166,8 +166,7 @@ describe('useIdeWorkspace', () => {
       const source = () =>
         workspace.openSourceEditor(
           { path: 'source.ts', content: 'source', activate: false },
-          document =>
-            createFileTab({ path: document.path, documentId: document.id, preview: false })
+          document => createFileTab({ path: document.path, preview: false })
         )
       const sourceTab = source().tab
       expect(source().tab.id).toBe(sourceTab.id)
@@ -187,7 +186,6 @@ describe('useIdeWorkspace', () => {
       await settledTick()
       expect(workspace.snapshot().tabs).toHaveLength(4)
       expect((workspace.groupStore.getActiveTab() ?? null)?.id).toBe(visible.tab.id)
-      expect(workspace.snapshot().activeDocumentId).toBe(visible.active.id)
       expect(changed).not.toHaveBeenCalled()
     } finally {
       owner.dispose()
@@ -360,7 +358,7 @@ describe('useIdeWorkspace', () => {
 
     expect(workspace.resources).toBe(resources)
     expect(resources.forPath('src/a.ts')).toHaveLength(1)
-    workspace.close(workspace.getByPath('src/a.ts')!.id)
+    workspace.closeDeleted('src/a.ts')
     expect(resources.list()).toHaveLength(0)
   })
 
@@ -395,8 +393,8 @@ describe('useIdeWorkspace', () => {
 
   it('replaces preview tabs until edited', async () => {
     const workspace = useIdeWorkspace()
-    const { open, pin } = workspace
-    const files = () => workspace.snapshot().documents
+    const { open, pinFile } = workspace
+    const files = () => workspace.resources.documents()
     const tabs = () => workspace.snapshot().tabs
     open({ path: 'a.ts', content: 'a' })
     open({ path: 'b.ts', content: 'b' })
@@ -404,8 +402,8 @@ describe('useIdeWorkspace', () => {
     expect(tabs()).toHaveLength(1)
     expect(tabs()[0]?.preview).toBe(true)
 
-    await workspace.getResource(files()[0]!.path)!.commit('edited')
-    pin(files()[0]!.id)
+    await files()[0]!.commit('edited')
+    pinFile('b.ts')
     expect(tabs()[0]?.preview).toBe(false)
 
     open({ path: 'c.ts', content: 'c' })
@@ -422,7 +420,7 @@ describe('useIdeWorkspace', () => {
     const workspace = useIdeWorkspace([], { tabHost: host })
     const opened = workspace.open({ path: 'a.ts', content: 'a', preview: true })
     workspace.pinTab(opened.tab.id)
-    vi.spyOn(host, 'isDirty').mockReturnValue(true)
+    vi.spyOn(host, 'isDirtyNow').mockReturnValue(true)
 
     workspace.unpinTab(opened.tab.id)
     expect(opened.tab.preview).toBe(false)
@@ -435,26 +433,26 @@ describe('useIdeWorkspace', () => {
     expect(workspace.groupStore.canSplitRight()).toBe(true)
     expect(workspace.splitRight()).toBe(true)
     expect(workspace.snapshot().groups).toHaveLength(2)
-    expect(workspace.snapshot().documents).toHaveLength(2)
+    expect(workspace.resources.documents()).toHaveLength(2)
     expect(workspace.snapshot().tabs).toHaveLength(2)
 
     const rightTab = workspace
       .snapshot()
       .tabs.find(tab => tab.kind === 'file' && tab.path === 'b.ts')!
     workspace.closeTab(rightTab.id)
-    expect(workspace.snapshot().documents.map(file => file.path)).toEqual(['a.ts'])
+    expect(workspace.resources.documents().map(file => file.path)).toEqual(['a.ts'])
     expect(workspace.snapshot().groups).toHaveLength(1)
 
     const lastTab = workspace.snapshot().tabs[0]!
     workspace.closeTab(lastTab.id)
-    expect(workspace.snapshot().documents).toHaveLength(0)
+    expect(workspace.resources.documents()).toHaveLength(0)
   })
 
-  it('keeps the active document stable when materializing new or existing background sources', async () => {
+  it('keeps the selection when materializing new or existing background sources', async () => {
     const workspace = useIdeWorkspace()
     const visible = workspace.open({ path: 'BP/visible.json', content: '{}', preview: false })
     const changed = vi.fn()
-    const selection = createMemo(workspace.activeId)
+    const selection = createMemo(() => workspace.activeTab()?.id)
     const owner = createLifetime()
     owner.run(() => createEffect(selection, changed, { defer: true }))
     await settledTick()
@@ -462,7 +460,6 @@ describe('useIdeWorkspace', () => {
     try {
       const hidden = workspace.openInBackground({ path: 'BP/hidden.json', content: '{}' })
       workspace.openInBackground({ path: hidden.path, content: '{}' })
-      expect(workspace.groupStore.getActiveDocument()?.id).toBe(visible.active.id)
       expect(workspace.groupStore.getActiveTab(workspace.snapshot().focusedGroupId)?.id).toBe(
         visible.tab.id
       )
@@ -512,13 +509,12 @@ describe('useIdeWorkspace', () => {
   it('derives a document dirty state from the host resource when one exists', async () => {
     const workspace = useIdeWorkspace()
     workspace.open({ path: 'a.json', content: '{}', preview: false })
-    const file = workspace.getByPath('a.json')!
-    await workspace.getResource(file.path)!.flush()
-    expect(workspace.isDirty(file)).toBe(false)
+    await workspace.getResource('a.json')!.flush()
+    expect(workspace.isDirtyNow('a.json')).toBe(false)
     expect(workspace.dirtyCount()).toBe(0)
 
-    await workspace.getResource(file.path)!.commit('{"edited":true}')
-    expect(workspace.isDirty(file)).toBe(true)
+    await workspace.getResource('a.json')!.commit('{"edited":true}')
+    expect(workspace.isDirtyNow('a.json')).toBe(true)
     expect(workspace.dirtyCount()).toBe(1)
   })
 
@@ -537,7 +533,7 @@ describe('useIdeWorkspace', () => {
 
     expect(workspace.dirtyCount()).toBe(1)
     handle.release()
-    expect(workspace.hasUnsavedChanges()).toBe(false)
+    expect(workspace.hasUnsavedChangesNow()).toBe(false)
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
   })
 
@@ -547,7 +543,7 @@ describe('useIdeWorkspace', () => {
       const workspace = useIdeWorkspace([], { tabHost: host })
       const text = workspace.open({ path: 'BP/a.json', content: '{}', preview: false })
       const visual = workspace.openSourceEditor({ path: 'BP/a.json', content: '{}' }, document =>
-        createFlowTab({ path: document.path, documentId: document.id, preview: false })
+        createFlowTab({ path: document.path, preview: false })
       )
       // One view is mounted, and the other is a tab that nobody has looked at yet.
       host.acquire(text.tab)
@@ -559,7 +555,7 @@ describe('useIdeWorkspace', () => {
         files: Object.keys(workspace.resources.unsavedPaths),
         count: workspace.dirtyCount(),
         tabs: [text, visual, other]
-          .filter(({ tab }) => host.readDirty(tab.id))
+          .filter(({ tab }) => host.isDirty(tab.id))
           .map(({ tab }) => tab.id)
       })
       return { workspace, resource, text: text.tab.id, visual: visual.tab.id, state }
@@ -567,7 +563,7 @@ describe('useIdeWorkspace', () => {
 
     it('marks every view of a file until it is saved or undone', async () => {
       const { workspace, resource, text, visual, state } = await twoViews()
-      workspace.resources.bindServices({ saveText: async () => true })
+      workspace.resources.bindServices({ saveText: savesText(async () => true) })
       const clean = { files: [], count: 0, tabs: [] }
       const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
       expect(state()).toEqual(clean)
@@ -626,7 +622,7 @@ describe('useIdeWorkspace', () => {
       const { workspace, text } = await twoViews()
       const sources = vi.spyOn(workspace.tabHost, 'sourcePaths')
       const lookups = vi.spyOn(workspace.resources, 'forPath')
-      expect(workspace.tabHost.readDirty(text)).toBe(false)
+      expect(workspace.tabHost.isDirty(text)).toBe(false)
       expect(sources).not.toHaveBeenCalled()
       expect(lookups).not.toHaveBeenCalled()
     })
@@ -638,29 +634,27 @@ describe('useIdeWorkspace', () => {
     expect(workspace.snapshot().tabs.find(tab => tab.path === background.path)).toBeUndefined()
 
     await workspace.getResource(background.path)!.commit('{"edited":true}')
-    expect(workspace.isDirty(background)).toBe(true)
+    expect(workspace.isDirtyNow(background.path)).toBe(true)
     expect(workspace.dirtyCount()).toBe(1)
 
     workspace.open({ path: 'BP/visible.json', content: '{}', preview: false })
-    const tabbed = workspace.getByPath('BP/visible.json')!
-    await workspace.getResource(tabbed.path)!.flush()
-    await workspace.getResource(tabbed.path)!.commit('{"also":true}')
+    const tabbed = workspace.getResource('BP/visible.json')!
+    await tabbed.flush()
+    await tabbed.commit('{"also":true}')
     expect(workspace.dirtyCount()).toBe(2)
   })
 
-  it('keeps document identity metadata separate from resource source and history', async () => {
+  it('keeps the document of a file that moves, with its unsaved changes', async () => {
     const workspace = useIdeWorkspace()
     const document = workspace.openInBackground({ path: 'src/a.ts', content: 'a' })
 
-    await workspace.getResource(document.path)!.commit('edited')
+    await document.commit('edited')
     expect(document.path).toBe('src/a.ts')
-    expect(document.language).toBe('javascript')
-    expect(workspace.getResource(document.path)!.source.value).toBe('edited')
-    expect(workspace.getResource(document.path)!.dirty.value).toBe(true)
-
     workspace.remapPath('src', 'lib')
-    expect(workspace.getByPath('lib/a.ts')).toBe(document)
-    expect(workspace.resources.forPath('lib/a.ts')).toContain(workspace.getResource('lib/a.ts'))
+    expect(document.path).toBe('lib/a.ts')
+    expect(workspace.getResource('src/a.ts')).toBeUndefined()
+    expect(workspace.resources.forPath('lib/a.ts')).toEqual([document])
+    expect(document.snapshot()).toMatchObject({ source: 'edited', dirty: true })
   })
 
   it.each([
@@ -766,8 +760,7 @@ describe('useIdeWorkspace', () => {
     const workspace = useIdeWorkspace([
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }
     ])
-    const document = workspace.getByPath('BP/demo.jsonc')!
-    const resource = workspace.getResource(document.path)!
+    const resource = workspace.getResource('BP/demo.jsonc')!
     resource.readJson()
     await resource.flush()
 
@@ -922,7 +915,7 @@ describe('useIdeWorkspace', () => {
     expect(workspace.getResource(document.path)!.source.value).toBe('{"from":"file"}')
     expect(workspace.getResource(document.path)!.dirty.value).toBe(false)
     previewResource.release()
-    workspace.close(document.id)
+    workspace.closeDeleted(document.path)
   })
 
   it('waits for canonical source loading when reading a live resource', async () => {
@@ -969,17 +962,17 @@ describe('useIdeWorkspace', () => {
     expect(document.resource.source.value).toBe('{"live":true}\n')
     expect(document.resource.dirty.value).toBe(true)
     document.release()
-    workspace.close(workspace.getByPath('BP/demo.json')!.id)
+    workspace.closeDeleted('BP/demo.json')
   })
 
   it('disposeActivation closes the controller and installs a fresh one', async () => {
     const workspace = useIdeWorkspace()
     const first = workspace.controller
     workspace.openInBackground({ path: 'a.ts', content: 'a' })
-    expect(workspace.snapshot().documents).toHaveLength(1)
+    expect(workspace.resources.documents()).toHaveLength(1)
     await workspace.disposeActivation()
     expect(workspace.controller).not.toBe(first)
-    expect(workspace.snapshot().documents).toHaveLength(0)
+    expect(workspace.resources.documents()).toHaveLength(0)
     await workspace.controller.write('b.ts', async () => 1)
   })
 
@@ -1015,7 +1008,7 @@ describe('resource-owned Save All', () => {
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({ saveText })
+    workspace.resources.bindServices({ saveText: savesText(saveText) })
     await workspace.saveAll()
     expect(saveText).toHaveBeenCalledExactlyOnceWith('hidden.ts', 'edited')
     expect(workspace.dirtyCount()).toBe(0)
@@ -1025,10 +1018,10 @@ describe('resource-owned Save All', () => {
   it('continues after failure and leaves only the failed owner dirty', async () => {
     const workspace = useIdeWorkspace()
     workspace.resources.bindServices({
-      saveText: async path => {
+      saveText: savesText(async path => {
         if (path === 'failed.ts') throw new Error('Permission denied')
         return true
-      }
+      })
     })
     for (const path of ['first.ts', 'failed.ts', 'last.ts']) {
       workspace.openInBackground({ path, content: 'old' })
@@ -1045,7 +1038,7 @@ describe('resource-owned Save All', () => {
   it('persists canonical sources once when a collection and background view share them', async () => {
     const workspace = useIdeWorkspace()
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({ saveText })
+    workspace.resources.bindServices({ saveText: savesText(saveText) })
     workspace.openInBackground({ path: 'shared.ts', content: 'old' })
     const source = workspace.getResource('shared.ts')!
     await source.commit('edited')
@@ -1070,7 +1063,7 @@ describe('resource-owned Save All', () => {
           releases.push(() => resolve(true))
         })
     )
-    workspace.resources.bindServices({ saveText })
+    workspace.resources.bindServices({ saveText: savesText(saveText) })
     // Exceed SAVE_ALL_CONCURRENCY (8) so file-8.ts stays queued behind the active batch.
     for (let index = 0; index < 9; index++) {
       const path = `file-${index}.ts`
@@ -1095,13 +1088,13 @@ describe('resource-owned Save All', () => {
           finish = () => resolve(true)
         })
     )
-    workspace.resources.bindServices({ saveText })
+    workspace.resources.bindServices({ saveText: savesText(saveText) })
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     await workspace.getResource('hidden.ts')!.commit('edited')
     const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: workspace.dirtyCount,
-      hasUnsavedChanges: workspace.hasUnsavedChanges,
+      hasUnsavedChangesNow: workspace.hasUnsavedChangesNow,
       writeRequest
     })
     const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
@@ -1127,14 +1120,14 @@ describe('resource-owned Save All', () => {
           finish = () => resolve(true)
         })
     )
-    workspace.resources.bindServices({ saveText })
+    workspace.resources.bindServices({ saveText: savesText(saveText) })
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: workspace.dirtyCount,
-      hasUnsavedChanges: workspace.hasUnsavedChanges,
+      hasUnsavedChangesNow: workspace.hasUnsavedChangesNow,
       writeRequest
     })
     const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
@@ -1155,9 +1148,7 @@ describe('resource-owned Save All', () => {
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     await workspace.getResource('hidden.ts')!.commit('edited')
     await expect(workspace.saveAll()).rejects.toMatchObject({
-      errors: [
-        expect.objectContaining({ message: 'Text persistence is not available for hidden.ts.' })
-      ]
+      errors: [expect.objectContaining({ message: 'Saving is not available for hidden.ts.' })]
     })
     expect(workspace.dirtyCount()).toBe(1)
   })

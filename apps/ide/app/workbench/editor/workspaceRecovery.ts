@@ -4,21 +4,25 @@ import type { EditorRecoveryDraft, SerializedEditorTab } from './editorTabRecove
 import type { SerializedTabState } from './tabState'
 import type { SerializedTabGroup } from './tabGroups'
 import type { SourceText } from './sourceText'
-import { uniqueRevision } from './indexedRecoveryStorage'
+import { uniqueId } from './indexedRecoveryStorage'
 
 export type RecoveryDraft = EditorRecoveryDraft
 
-export type WorkspaceRecoverySnapshot = {
-  version: 1
-  projectKey: string
-  updatedAt: number
+export type RecoveryLayout = {
   groups: EditorGroup[]
   tabGroups: SerializedTabGroup[]
   focusedGroupId: string
   /** Media URLs are regenerated from the current project when restoring. */
   tabs: SerializedEditorTab[]
-  documents: Array<{ id: string; path: string }>
+  /** Paths of the text files that have a tab. */
+  documents: string[]
+}
+
+/** Everything that comes back when a project opens. */
+export type RecoveredWork = RecoveryLayout & {
+  /** By the ID of the tab. */
   viewStates: Record<string, SerializedTabState>
+  /** The newest is last. A file can have several if they were made in different windows. */
   drafts: RecoveryDraft[]
 }
 
@@ -27,249 +31,162 @@ export type CapturedDraft =
   | RecoveryDraft
   | (Omit<Extract<RecoveryDraft, { kind: 'text' }>, 'source'> & { source: string | SourceText })
 
-export type CapturedSnapshot = Omit<WorkspaceRecoverySnapshot, 'drafts'> & {
-  drafts: CapturedDraft[]
+/** The path of an unsaved file, or a number for a stored draft that could not be opened. */
+export type DraftId = string | number
+
+/** What differs from the last save. `null` removes an entry. */
+export type RecoveryChange = {
+  layout?: RecoveryLayout
+  viewStates: ReadonlyMap<string, SerializedTabState | null>
+  drafts: ReadonlyMap<DraftId, CapturedDraft | null>
+}
+
+/** What one window has stored for a project. Only this window writes it. */
+export type WindowCopy = {
+  windowId: string
+  /** Differs for every save of the window. */
+  updatedAt: number
+  layout: RecoveryLayout
+  viewStates: Record<string, SerializedTabState>
+  drafts: RecoveryDraft[]
+}
+
+export type RecoverySave = {
+  projectKey: string
+  windowId: string
+  updatedAt: number
+  change: RecoveryChange
+  /** Set if `change` is everything: it replaces the copy of the window and deletes these others. */
+  replaces?: readonly string[]
+}
+
+type Release = () => void | Promise<void>
+
+/** Where the copies of all windows are. */
+export type WorkspaceRecoveryStorage = {
+  read(projectKey: string): Promise<WindowCopy[]>
+  /**
+   * Stores all of it or nothing. False if the window has no copy that the change could apply to, for
+   * example because the user deleted the site data.
+   */
+  save(save: RecoverySave): Promise<boolean>
+  /** Marks a window as open until it releases the lock, closes or crashes. */
+  lockWindow(windowId: string): Promise<Release>
+  /** Locks the copy of a closed window. Null if the window is open or wrote after `copy` was read. */
+  takeOver(projectKey: string, copy: WindowCopy): Promise<Release | null>
 }
 
 export type WorkspaceRecoveryStore = {
-  load(projectKey: string): Promise<WorkspaceRecoverySnapshot | null>
+  load(projectKey: string): Promise<RecoveredWork | null>
   /**
    * Start the next `load(projectKey)` early, e.g. while the project itself opens.
    * The matching load returns this result; any other load runs normally.
    */
   prefetch?(projectKey: string): void
-  save(snapshot: CapturedSnapshot): Promise<void>
+  /**
+   * Stores what changed. The first save after a load has to be `complete`: it replaces everything
+   * that the load returned, except for the copies of other open windows. False if only a complete
+   * save can help, because the copy of this window is gone.
+   */
+  save(projectKey: string, change: RecoveryChange, complete: boolean): Promise<boolean>
   dispose?(): Promise<void>
 }
 
-type RecoveryWriter = {
-  writerId: string
-  revision: string
-  snapshot: WorkspaceRecoverySnapshot
-}
-
-type RecoveryRecord = {
-  version: 2
-  projectKey: string
-  writers: (Omit<RecoveryWriter, 'snapshot'> & { snapshot: CapturedSnapshot })[]
-}
-
-/** update must read, transform, and replace a record in one transaction. */
-export type WorkspaceRecoveryStorage = {
-  read(projectKey: string): Promise<unknown>
-  /**
-   * An undefined result keeps the current record without writing. The drafts that
-   * `change` gets may lack their contents, which it can only move along, unless it
-   * asks for them.
-   */
-  update(
-    projectKey: string,
-    change: (stored: unknown) => unknown,
-    options?: { withContents: boolean }
-  ): Promise<void>
-  retainWriter?(writerId: string): Promise<() => void | Promise<void>>
-  /** Lock a sole inactive writer only if the journal still matches the last read. */
-  adoptWriter?(projectKey: string, writerId: string): Promise<(() => Promise<void>) | null>
-  /** Run while holding an inactive writer's lock; false means it is still live. */
-  claimWriter?(writerId: string, claim: () => Promise<void>): Promise<boolean>
-}
-
-function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRecoverySnapshot {
-  if (!value || typeof value !== 'object') return false
-  const snapshot = value as Partial<WorkspaceRecoverySnapshot>
-  return (
-    snapshot.version === 1 &&
-    snapshot.projectKey === projectKey &&
-    Number.isFinite(snapshot.updatedAt) &&
-    typeof snapshot.focusedGroupId === 'string' &&
-    Array.isArray(snapshot.drafts) &&
-    Array.isArray(snapshot.tabs) &&
-    Array.isArray(snapshot.groups) &&
-    Array.isArray(snapshot.tabGroups) &&
-    Array.isArray(snapshot.documents) &&
-    snapshot.viewStates !== null &&
-    typeof snapshot.viewStates === 'object'
-  )
-}
-
-function readWriters(stored: unknown, projectKey: string): RecoveryWriter[] {
-  if (stored === undefined || stored === null) return []
-  if (
-    typeof stored === 'object' &&
-    'version' in stored &&
-    stored.version === 2 &&
-    'projectKey' in stored &&
-    stored.projectKey === projectKey &&
-    'writers' in stored &&
-    Array.isArray(stored.writers)
-  ) {
-    const writers = stored.writers as RecoveryWriter[]
-    const identities = new Set<string>()
-    let valid = true
-    for (const writer of writers) {
-      if (
-        !writer ||
-        typeof writer.writerId !== 'string' ||
-        typeof writer.revision !== 'string' ||
-        !validSnapshot(writer.snapshot, projectKey) ||
-        identities.has(writer.writerId)
-      ) {
-        valid = false
-        break
+function mergeCopies(copies: readonly WindowCopy[]): RecoveredWork | null {
+  const ordered = copies.toSorted((left, right) => left.updatedAt - right.updatedAt)
+  const latest = ordered.at(-1)
+  return latest
+    ? {
+        ...latest.layout,
+        viewStates: latest.viewStates,
+        drafts: ordered.flatMap(copy => copy.drafts)
       }
-      identities.add(writer.writerId)
-    }
-    if (valid) return writers
-  }
-  throw new Error(
-    'This workspace recovery snapshot uses an unsupported format. It has been retained.'
-  )
+    : null
 }
 
-function mergeSnapshots(writers: RecoveryWriter[]): WorkspaceRecoverySnapshot | null {
-  if (!writers.length) return null
-  // Stable ordering also preserves commit order when timestamps are equal.
-  const ordered = [...writers].sort(
-    (left, right) => left.snapshot.updatedAt - right.snapshot.updatedAt
-  )
-  const latest = ordered[ordered.length - 1]!.snapshot
-  return { ...latest, drafts: ordered.flatMap(writer => writer.snapshot.drafts) }
-}
-
-/** Each window publishes its own copy and only claims inactive, unchanged copies it loaded. */
+/**
+ * Each window writes a copy of its own. It takes over the copies of closed windows while it loads,
+ * and deletes them with its first save. So nothing is lost if it closes before that.
+ */
 export function createWorkspaceRecoveryStore(
   storage: WorkspaceRecoveryStorage = recoveryStorage()
 ): WorkspaceRecoveryStore {
-  const writerId = uniqueRevision()
-  let retainedWriter: Promise<() => void | Promise<void>> | null = null
-  const retainWriter = () =>
-    (retainedWriter ??= (storage.retainWriter?.(writerId) ?? Promise.resolve(() => {})).catch(
-      error => {
-        retainedWriter = null
-        throw error
-      }
-    ))
-  // Keep the sole previous writer locked until the first checkpoint. Opening
-  // a workspace then needs no draft re-encoding, file replacement or fsync.
-  let adopted: { key: string; id: string; revision: string; release(): Promise<void> } | undefined
+  const windowId = uniqueId()
+  let windowLock: Promise<Release> | null = null
+  const lockWindow = () =>
+    (windowLock ??= storage.lockWindow(windowId).catch(error => {
+      windowLock = null
+      throw error
+    }))
+  /** The copies of closed windows that this one has locked. */
+  let taken: { projectKey: string; locks: Map<string, Release> } | null = null
+  let updatedAt = 0
   let tail: Promise<unknown> = Promise.resolve()
-  let disposed = false
   let disposal: Promise<void> | null = null
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
-    if (disposed) return Promise.reject(new Error('Workspace recovery storage is closed.'))
+    if (disposal) return Promise.reject(new Error('Workspace recovery storage is closed.'))
     const result = tail.then(operation, operation)
     tail = result.catch(() => undefined)
     return result
   }
-  let prefetched: {
-    projectKey: string
-    result: Promise<WorkspaceRecoverySnapshot | null>
-  } | null = null
-  const load = (projectKey: string) => {
-    const early = prefetched
-    prefetched = null
-    if (early?.projectKey === projectKey) return early.result
-    return loadNow(projectKey)
+  async function releaseTaken(): Promise<void> {
+    const locks = taken?.locks.values() ?? []
+    taken = null
+    await Promise.all([...locks].map(release => release()))
   }
-  const loadNow = (projectKey: string): Promise<WorkspaceRecoverySnapshot | null> =>
+
+  const takeCopies = (projectKey: string): Promise<RecoveredWork | null> =>
     serialize(async () => {
-      await retainWriter()
-      const writers = readWriters(await storage.read(projectKey), projectKey)
-      const sole = writers.length === 1 ? writers[0] : undefined
-      if (sole && sole.writerId !== writerId && !adopted && storage.adoptWriter) {
-        const release = await storage.adoptWriter(projectKey, sole.writerId)
-        if (release) {
-          adopted = { key: projectKey, id: sole.writerId, revision: sole.revision, release }
-          return sole.snapshot
-        }
-        // Never take a writer that was live at load time, even if it exits now.
-        return mergeSnapshots(readWriters(await storage.read(projectKey), projectKey))
+      await lockWindow()
+      if (taken?.projectKey !== projectKey) await releaseTaken()
+      const { locks } = (taken ??= { projectKey, locks: new Map() })
+      const copies = await storage.read(projectKey)
+      let areFinal = true
+      for (const copy of copies) {
+        if (copy.windowId === windowId || locks.has(copy.windowId)) continue
+        const release = await storage.takeOver(projectKey, copy)
+        if (release) locks.set(copy.windowId, release)
+        else areFinal = false
       }
-      const observed = new Map(
-        writers
-          .filter(writer => writer.writerId !== writerId)
-          .map(writer => [writer.writerId, writer.revision])
-      )
-      let snapshot: WorkspaceRecoverySnapshot | null = null
-      // Claim only during load, before replay/discard decisions. A foreign
-      // writer that was live when loaded keeps its copy even if it later exits.
-      // Holding orphan locks through the transaction prevents two new windows
-      // from both adopting and subsequently discarding the same old journal.
-      const claim = async (ids: string[], acquired: Set<string>): Promise<void> => {
-        const id = ids[0]
-        if (id !== undefined) {
-          if (
-            storage.claimWriter &&
-            (await storage.claimWriter(id, () => claim(ids.slice(1), new Set([...acquired, id]))))
-          )
-            return
-          return claim(ids.slice(1), acquired)
-        }
-        const revision = uniqueRevision()
-        const adopt = (stored: unknown): RecoveryRecord | undefined => {
-          const current = readWriters(stored, projectKey)
-          snapshot = mergeSnapshots(current)
-          const moved = current.filter(
-            writer =>
-              writer.writerId === writerId ||
-              (acquired.has(writer.writerId) && observed.get(writer.writerId) === writer.revision)
-          )
-          if (!moved.some(writer => writer.writerId !== writerId)) return undefined
-          const ownSnapshot = mergeSnapshots(moved)!
-          return {
-            version: 2,
-            projectKey,
-            writers: [
-              ...current.filter(writer => !moved.includes(writer)),
-              { writerId, revision, snapshot: ownSnapshot }
-            ]
-          }
-        }
-        await storage.update(projectKey, adopt, { withContents: true })
-      }
-      await claim([...observed.keys()], new Set())
-      return snapshot
+      // A window that is still open may have written more since.
+      return mergeCopies(areFinal ? copies : await storage.read(projectKey))
     })
-  // The writer lock is independent of the project: take it while the workbench builds.
-  void retainWriter().catch(() => undefined)
+  let prefetched: { projectKey: string; result: Promise<RecoveredWork | null> } | null = null
+
+  // The lock is independent of the project: take it while the workbench builds.
+  void lockWindow().catch(() => undefined)
   return {
-    load,
+    load(projectKey) {
+      const early = prefetched
+      prefetched = null
+      return early?.projectKey === projectKey ? early.result : takeCopies(projectKey)
+    },
     prefetch(projectKey) {
-      if (prefetched || disposed) return
-      const result = loadNow(projectKey)
+      if (prefetched || disposal) return
+      const result = takeCopies(projectKey)
       result.catch(() => undefined)
       prefetched = { projectKey, result }
     },
-    save: snapshot =>
+    save: (projectKey, change, complete) =>
       serialize(async () => {
-        await retainWriter()
-        if (!validSnapshot(snapshot, snapshot.projectKey))
-          throw new Error('Cannot save an invalid workspace recovery snapshot.')
-        const revision = uniqueRevision()
-        const previous = adopted?.key === snapshot.projectKey ? adopted : undefined
-        await storage.update(snapshot.projectKey, (stored): RecoveryRecord => ({
-          version: 2,
-          projectKey: snapshot.projectKey,
-          writers: [
-            ...readWriters(stored, snapshot.projectKey).filter(
-              writer =>
-                writer.writerId !== writerId &&
-                !(writer.writerId === previous?.id && writer.revision === previous.revision)
-            ),
-            { writerId, revision, snapshot }
-          ]
-        }))
-        if (previous) {
-          adopted = undefined
-          await previous.release()
-        }
+        await lockWindow()
+        updatedAt = Math.max(Date.now(), updatedAt + 1)
+        const own = taken?.projectKey === projectKey ? [...taken.locks.keys()] : []
+        const isStored = await storage.save({
+          projectKey,
+          windowId,
+          updatedAt,
+          change,
+          ...(complete ? { replaces: own } : {})
+        })
+        if (isStored && complete && own.length) await releaseTaken()
+        return isStored
       }),
     dispose() {
       disposal ??= (async () => {
-        disposed = true
         await tail
-        const release = await retainedWriter
-        await Promise.all([release?.(), adopted?.release()])
+        const release = await windowLock
+        await Promise.all([release?.(), releaseTaken()])
       })()
       return disposal
     }

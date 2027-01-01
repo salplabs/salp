@@ -423,8 +423,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     }
     return ''
   })
-  const currentSessionId = () => debuggerSessionId(session.phase)
-  const currentStatus = () => debuggerStatusOf(session.phase)
+  const sessionIdNow = () => debuggerSessionId(session.phase)
+  const statusNow = () => debuggerStatusOf(session.phase)
   const isConfigured = () => debuggerConfigured(session.phase)
   const isPeerConfirmed = () => debuggerPeerConfirmed(session.phase)
 
@@ -473,12 +473,12 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 
   async function command(name: DebuggerCommand, args: Record<string, unknown> = {}) {
-    const id = currentSessionId()
+    const id = sessionIdNow()
     if (!id) throw new Error('Connect to Minecraft first')
     const response = (await send({ type: 'command', sessionId: id, command: name, args })) as {
       value: unknown
     }
-    if (id !== currentSessionId()) throw new Error('Debugger session changed')
+    if (id !== sessionIdNow()) throw new Error('Debugger session changed')
     return response.value
   }
 
@@ -491,7 +491,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     const write = previous
       .catch(() => {})
       .then(async () => {
-        if (!currentSessionId() || !isConfigured() || !isCurrent(epoch)) return
+        if (!sessionIdNow() || !isConfigured() || !isCurrent(epoch)) return
         const lines = activeLines(path)
         const result = (await command('setBreakpoints', { path, breakpoints: lines })) as {
           breakpoints?: BreakpointResult[]
@@ -563,7 +563,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     }
     applyState(patch)
     const epoch = generation()
-    const sessionId = currentSessionId()
+    const sessionId = sessionIdNow()
     if (previous.breakpointsActive !== draft.breakpointsActive && isConfigured())
       void syncAllBreakpoints().catch(cause => fail(epoch, cause))
     if (previous.pauseOnExceptions !== draft.pauseOnExceptions && sessionId && isConfigured()) {
@@ -657,7 +657,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   /** Resolves early when another refresh takes over, which is {@link watched} then. */
   const refreshWatches = () => (watched = evaluateWatches())
   async function evaluateWatches() {
-    if (currentStatus() !== 'paused') return
+    if (statusNow() !== 'paused') return
     const run = execution
     const refresh = ++watchRefresh
     const frameId = draft.selectedFrame?.id
@@ -777,7 +777,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     stackPending = true
     try {
       const stack = (await command('stackTrace', { threadId: draft.thread })) as Frame[]
-      if (!isCurrent(epoch) || run !== execution || currentStatus() !== 'paused') return
+      if (!isCurrent(epoch) || run !== execution || statusNow() !== 'paused') return
       stackPending = false
       commit(state => {
         state.frames = stack ?? []
@@ -793,7 +793,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 
   async function poll(epoch: number) {
-    const id = currentSessionId()
+    const id = sessionIdNow()
     if (!id || !isCurrent(epoch)) return
     try {
       const response = (await send({ type: 'poll', sessionId: id, waitMs: POLL_WAIT_MS })) as {
@@ -853,7 +853,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       await dispose()
       return
     }
-    if (isCurrent(epoch) && currentSessionId()) timer = setTimeout(() => void poll(epoch), 0)
+    if (isCurrent(epoch) && sessionIdNow()) timer = setTimeout(() => void poll(epoch), 0)
   }
 
   /** The project's module to debug: the one chosen, or the only one. */
@@ -897,7 +897,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
   async function loadSources() {
     const projectContext = context.project()
-    const sessionId = currentSessionId()
+    const sessionId = sessionIdNow()
     if (!projectContext || !sessionId || !draft.target) return
     const epoch = generation()
     const response = (await send({
@@ -941,7 +941,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
       state.error = ''
     })
     try {
-      const sessionId = currentSessionId()!
+      const sessionId = sessionIdNow()!
       if (!isConfigured()) {
         await send({
           type: 'configure',
@@ -1026,7 +1026,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
   /** Whether a failure in listen mode came from Minecraft disconnecting. */
   async function disconnected(epoch: number) {
-    const sessionId = currentSessionId()
+    const sessionId = sessionIdNow()
     if (draft.mode !== 'listen' || !sessionId || !isCurrent(epoch)) return false
     try {
       const response = (await send({ type: 'poll', sessionId, waitMs: 0 })) as {
@@ -1056,7 +1056,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   })
   /** Follow the same session once Minecraft connects again; breakpoints and watches stay. */
   function waitAgain() {
-    const sessionId = currentSessionId()
+    const sessionId = sessionIdNow()
     if (!sessionId) return
     const epoch = session.gate.bump()
     execution++
@@ -1091,7 +1091,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
     })
   }
   async function waitForMinecraft(epoch: number) {
-    const request = joinRequest(currentSessionId(), rejoin)
+    const request = joinRequest(sessionIdNow(), rejoin)
     rejoin = null
     try {
       const response = (await send(request)) as Attached | Waiting
@@ -1204,7 +1204,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
    * connected to Salp stays connected for live reload.
    */
   async function dispose() {
-    const id = currentSessionId()
+    const id = sessionIdNow()
     session = resetDebuggerSession(session)
     // Consent is for the session that asked, not the next one.
     rejoin = null
@@ -1241,7 +1241,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   }
 
   async function control(action: 'continue' | 'pause' | 'next' | 'stepIn' | 'stepOut') {
-    if (action === 'pause' ? currentStatus() !== 'running' : currentStatus() !== 'paused') return
+    if (action === 'pause' ? statusNow() !== 'running' : statusNow() !== 'paused') return
     const epoch = generation()
     const run = ++execution
     // Keep the inspection state until Minecraft accepts the request, so a
@@ -1280,7 +1280,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   const pause = () => control('pause')
   const continueExecution = () => control('continue')
   async function runMinecraftCommand(text: string) {
-    const id = currentSessionId()
+    const id = sessionIdNow()
     if (!id || !isConfigured()) throw new Error('Connect to Minecraft to run commands')
     await send({ type: 'runCommand', sessionId: id, command: text })
   }
@@ -1291,8 +1291,8 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
   async function reloadMinecraft(command: 'reload' | 'reload all') {
     const epoch = generation()
     try {
-      if (currentStatus() === 'paused') await control('continue')
-      if (currentStatus() !== 'running' || !isCurrent(epoch)) return
+      if (statusNow() === 'paused') await control('continue')
+      if (statusNow() !== 'running' || !isCurrent(epoch)) return
       await runMinecraftCommand(command)
     } catch (e) {
       fail(epoch, e)
@@ -1345,7 +1345,7 @@ export function createScriptDebugger(send: Send, openFile: OpenFile, context: Se
         await runMinecraftCommand(text)
         return
       }
-      if (currentStatus() !== 'paused') {
+      if (statusNow() !== 'paused') {
         log(
           'system',
           'Expressions are evaluated while paused. Start with / to run a Minecraft command.'

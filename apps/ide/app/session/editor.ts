@@ -12,23 +12,48 @@ import { openMcstructureSession, parseMcstructure } from '@salplabs/ide-runtime/
 import type { JigsawPreviewInput } from '@salplabs/ide-runtime/protocol'
 import { composeIdeEditorContexts } from '~/features/featureComposition'
 import { useOpenedFileServices } from '~/composables/useOpenedFileServices'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
+import type { PreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
 import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
 import type { useLanguageService } from '~/composables/useLanguageService'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import { useTexturePreviews } from '~/composables/useTexturePreviews'
 import { TexturePreviewKey } from '~/workbench/codeEditor/texturePreviewKey'
 import { GitChangesKey } from '~/workbench/codeEditor/gitChangesKey'
 import { useGitChangesSource } from '~/composables/useGitChangesSource'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import type { TextureSetupRequest } from '~/shared/assets/textureCreation'
 import type { Project, createProjectGuard } from './project'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
 
+/** The preview contexts of the project, which also read files opened without a project. */
+export function createPreviews(
+  { documents, openedFiles, openedFileAccess, lifetime }: Project,
+  {
+    modelPreviewContext: model,
+    imageEditContext: image,
+    particlePreviewContext: particle,
+    projectResourceServices: resources
+  }: PreviewServices
+) {
+  const merged = useOpenedFileServices(openedFiles, documents, openedFileAccess, {
+    model,
+    image,
+    particle,
+    resources,
+    lifetime
+  })
+  return {
+    model: createMemo(() => (model() || openedFiles.count() ? merged.model() : null)),
+    image: createMemo(() => (image() || openedFiles.count() ? merged.image() : null)),
+    particle: createMemo(() => (particle() || openedFiles.count() ? merged.particle() : null)),
+    resources: createMemo(() => (resources() || openedFiles.count() ? merged.resources() : null))
+  }
+}
+
 export function createEditorServices(options: {
   project: Project
-  previewServices: ReturnType<typeof useIdePreviewServices>
+  previews: ReturnType<typeof createPreviews>
   languageService: ReturnType<typeof useLanguageService>
   importExternalFile(path: string): Promise<void>
   requestSetup(payload: TextureSetupRequest): void
@@ -38,54 +63,28 @@ export function createEditorServices(options: {
   openSource(path: string): Promise<void>
 }) {
   const {
-    project: { workspace, documents, openedFiles },
-    previewServices,
+    project: { workspace, documents, lifetime },
+    previews,
     languageService,
     refreshGitStatusQuietly,
     withDirtyGuard,
     onGitWorktreeChanged
   } = options
-  const {
-    modelPreviewContext: projectModelPreviewContext,
-    projectResourceServices,
-    imageEditContext: projectImageEditContext,
-    particlePreviewContext: projectParticlePreviewContext
-  } = previewServices
-  const openedFileServices = useOpenedFileServices(openedFiles, documents, {
-    model: projectModelPreviewContext,
-    image: projectImageEditContext,
-    particle: projectParticlePreviewContext,
-    resources: projectResourceServices,
-    subscribeProjectChange: workspace.subscribeProjectChange
+  const resourceServices = createMemo(() => {
+    const services = previews.resources()
+    return services && { ...services, importExternalFile: options.importExternalFile }
   })
-  const modelPreviewContext = createMemo(() =>
-    projectModelPreviewContext() || openedFiles.count() ? openedFileServices.model() : null
-  )
-  const imageEditContext = createMemo(() =>
-    projectImageEditContext() || openedFiles.count() ? openedFileServices.image() : null
-  )
-  const particlePreviewContext = createMemo(() =>
-    projectParticlePreviewContext() || openedFiles.count() ? openedFileServices.particle() : null
-  )
-  const resourceServices = createMemo(() =>
-    projectResourceServices() || openedFiles.count()
-      ? {
-          ...openedFileServices.resources(),
-          importExternalFile: options.importExternalFile
-        }
-      : null
-  )
   const toFileUri = createMemo(() =>
     languageService.connection() ? (path: string) => languageService.toFileUri(path) ?? path : null
   )
   const contexts = createMemo(() => {
-    const owner = captureProjectOperation(workspace.currentProject, documents)
+    const owner = lifetime.capture()
     const git = owner?.project.git
     return {
       ...composeIdeEditorContexts({
-        model: modelPreviewContext(),
-        texture: imageEditContext(),
-        particle: particlePreviewContext(),
+        model: previews.model(),
+        texture: previews.image(),
+        particle: previews.particle(),
         textureActions: {
           updatePreview: payload => documents.updateMediaObjectUrl(payload.path, payload.objectUrl),
           requestSetup: options.requestSetup
@@ -118,13 +117,10 @@ export function createEditorServices(options: {
               async editSource(path: string) {
                 // Open the file in a pinned tab, so that closing the comparison can't discard
                 // unsaved edits.
-                const source = documents.getByPath(path) ? undefined : await owner.readText(path)
+                const source = documents.getResource(path) ? undefined : await owner.readText(path)
                 owner.assertCurrent()
-                const existing = documents.getByPath(path)
-                if (existing) documents.pin(existing.id)
-                else if (source !== undefined)
-                  documents.open({ path, content: source, activate: false, preview: false })
-                else return
+                if (documents.groupStore.sourceTabs(path).length) documents.pinFile(path)
+                else documents.open({ path, content: source, activate: false, preview: false })
                 const resource = documents.getResource(path)
                 await resource?.flush()
                 owner.assertCurrent()
@@ -136,9 +132,6 @@ export function createEditorServices(options: {
     }
   })
   return {
-    openedFileServices,
-    modelPreviewContext,
-    imageEditContext,
     toFileUri,
     contexts,
     resourceServices,
@@ -161,7 +154,7 @@ export function createEditorServices(options: {
 export function provideEditorPreviews(
   workspace: Project['workspace'],
   git: ReturnType<typeof useIdeGitStatus>,
-  { packRoots }: ReturnType<typeof useIdeProjectCommands>
+  { packRoots }: ProjectConfig
 ) {
   const { gitStatus, gitStatusByPath, refreshGitStatus } = git
   // Editors mark changed lines from the same Git status that the panels use.
@@ -185,20 +178,20 @@ export function createEditor(options: {
   idePrefs: ReturnType<typeof useIdePrefs>
   extensions: ReturnType<typeof useIdeExtensions>
   services: ReturnType<typeof createEditorServices>
-  previewServices: ReturnType<typeof useIdePreviewServices>
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
+  previewServices: PreviewServices
+  config: ProjectConfig
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
   languageService: ReturnType<typeof useLanguageService>
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   files: ReturnType<typeof createFileCommands>
   vanillaResources: ReturnType<typeof createFeatures>['vanillaResources']
   extensionProjectFiles: ReturnType<typeof useExtensionProjectFiles>
-  projectFileList(): Promise<string[]> | string[]
+  listFiles: ProjectFiles['listShown']
   revealPath(path: string): void
 }) {
   const { project, extensions, services, previewServices, projectDocuments, fileOpeners, files } =
     options
-  const { persistence } = projectDocuments
+  const { closing } = projectDocuments
   const colorMode = createMemo(() => extensions.resolvedTheme().mode)
   return {
     readonlyResources: options.vanillaResources.host,
@@ -206,7 +199,7 @@ export function createEditor(options: {
     extensionTabs: createExtensionTabs(project.documents, project.workspace.hasProject),
     featureGroups: previewServices.extensionFeatureGroups,
     references: previewServices.extensionReferences,
-    prefs: { ...options.editorPrefs, indentSpaces: options.projectCommands.indentSpaces },
+    prefs: { ...options.editorPrefs, indentSpaces: options.config.indentSpaces },
     idePrefs: options.idePrefs,
     documents: project.documents,
     get colorMode() {
@@ -231,10 +224,9 @@ export function createEditor(options: {
     saveBytes: projectDocuments.saveBytes,
     readExternalText: projectDocuments.readExternalText,
     readExternalBytes: projectDocuments.readExternalBytes,
-    listFiles: options.projectFileList,
+    listFiles: options.listFiles,
     webRoot: files.webProjectRoot,
-    requestClose: persistence.onRequestClose,
-    requestCloseMany: persistence.onRequestCloseMany,
+    requestClose: closing.request,
     openPath: fileOpeners.openExplorerFileFromEditor,
     selectTab: fileOpeners.selectTab,
     preservesFocus: fileOpeners.preservesFocus,

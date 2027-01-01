@@ -327,6 +327,24 @@ test('the build artifact runs plugin and generator modules', async () => {
             [137, 80, 78, 71],
             'saved binary bytes are included'
           )
+          // The browser keeps the version history between exports.
+          const onChannel = {
+            type: 'export',
+            path: 'script-fixture',
+            mode: 'production',
+            channel: 'test'
+          }
+          const first = await request(onChannel, 'exported')
+          const again = await request(
+            { ...onChannel, exportLedger: first.exportLedger },
+            'exported'
+          )
+          assert.deepEqual(again.exports[0].version, first.exports[0].version)
+          assert.equal(again.exportLedger, first.exportLedger)
+          savedHandle.bytes = new TextEncoder().encode('{"saved":3}')
+          const next = await request({ ...onChannel, exportLedger: again.exportLedger }, 'exported')
+          assert.equal(next.exports[0].version[2], first.exports[0].version[2] + 1)
+          savedHandle.bytes = new TextEncoder().encode('{"saved":2}')
           assert.equal(
             root.children.has('custom-output'),
             false,

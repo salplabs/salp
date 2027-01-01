@@ -7,7 +7,7 @@
  * and samples but keep their own particle runtimes and sound players, because
  * their clocks differ.
  */
-import type { AssetChange } from '@salplabs/asset-source'
+import type { AssetChange, AssetChangeListener } from '@salplabs/asset-source'
 import { captureOwnedOperation, type CapturedOperation } from '@salplabs/ide-core/workspace'
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 import type { ParticleRuntime } from '@salplabs/particle-renderer'
@@ -110,7 +110,11 @@ type SoundPlayerFactory = typeof createAnimationSoundPlayer
 export const NO_NAMES: EffectNames = { particles: [], sounds: [] }
 const SOUND_PATH = /(?:^|\/)sounds\//i
 
-export function createEntityEffectSet(context: EntityEffectSetContext): EntityEffectSet {
+/** `listen` lets a view that is hidden wait with the changes. */
+export function createEntityEffectSet(
+  context: EntityEffectSetContext,
+  listen = (listener: AssetChangeListener) => listener
+): EntityEffectSet {
   let disposed = false
   const lifetime: CapturedOperation =
     context.captureOperation?.(() => !disposed) ??
@@ -318,7 +322,7 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
   function subscribe() {
     if (subscribed || !context.subscribeAssetChanges) return
     subscribed = true
-    lifetime.own(context.subscribeAssetChanges(change => void onAssetChange(change)))
+    lifetime.own(context.subscribeAssetChanges(changed))
   }
 
   /** Without a change stream, watch each file the set's effects come from. */
@@ -349,13 +353,14 @@ export function createEntityEffectSet(context: EntityEffectSetContext): EntityEf
           const isParticle = [...particleEntries.values()].some(entry =>
             assetPathsMatch(entry.path, change.path)
           )
-          void onAssetChange(isParticle ? { ...change, kind: 'particle' } : change)
+          changed(isParticle ? { ...change, kind: 'particle' } : change)
         })
       )
       watched.set(path, release)
     }
   }
 
+  const changed = listen(change => void onAssetChange(change))
   async function onAssetChange(change: AssetChange) {
     if (!lifetime.isCurrent()) return
     const path = change.path.replace(/\\/g, '/')

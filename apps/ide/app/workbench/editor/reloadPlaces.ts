@@ -12,18 +12,18 @@ function storage(): Storage | null {
 }
 
 /**
- * Scrolling and moving the caret do not write to the journal, which would encode every draft. A
- * page that goes away has no time for that either, so it leaves only its places, all at once.
+ * Scrolling and moving the caret don't start a checkpoint. A page that goes away has no time for
+ * one, so it leaves only its places, all at once.
  */
 export function leavePlaces(project: string, places: Record<string, object>): void {
   try {
     storage()?.setItem(KEY, JSON.stringify({ project, places }))
   } catch {
-    // Without room, the places of the journal are used.
+    // Without room, the places of the last checkpoint are used.
   }
 }
 
-/** Puts the places that this window left into the states of the journal, which are older. */
+/** Puts the places that this window left into the states of the last checkpoint, which are older. */
 export function withLeftPlaces(
   project: string,
   states: Record<string, SerializedTabState>

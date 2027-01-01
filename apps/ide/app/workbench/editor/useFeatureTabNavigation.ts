@@ -28,7 +28,7 @@ import type {
 /** Picker navigation owns views locally; focusing an existing foreign view is explicit. */
 export function useFeatureTabNavigation(options: {
   tabs(): IdeTab[]
-  currentTabs?(): readonly IdeTab[]
+  tabsNow?(): readonly IdeTab[]
   groupId(): string
   activeTabId?(): string | null
   resolveFileIcon?: (path: string) => { icon: string; color?: string }
@@ -74,9 +74,9 @@ export function useFeatureTabNavigation(options: {
   let scopeGeneration = 0
   let pendingAdditions: Promise<void> = Promise.resolve()
   const tab = createMemo(() => options.tabs().find(item => item.id === openTabId()) ?? null)
-  const currentTabs = options.currentTabs ?? options.tabs
+  const tabsNow = options.tabsNow ?? options.tabs
   let openedTab: IdeTab | null = null
-  const commandTab = () => currentTabs().find(item => item.id === popup.tabId) ?? null
+  const commandTab = () => tabsNow().find(item => item.id === popup.tabId) ?? null
   const commandCandidates = () => {
     const active = commandTab()
     return popup.browsingFeatures && active && available(active) ? featuresOf(active) : []
@@ -162,7 +162,7 @@ export function useFeatureTabNavigation(options: {
     if (!active) return undefined
     const record = command ? state?.().groupForTab(active.id) : readGroupForTab(active.id)
     const local = new Set(record?.tabIds ?? [active.id])
-    return [...(command && options.currentTabs ? options.currentTabs() : workspaceTabs())]
+    return [...(command && options.tabsNow ? options.tabsNow() : workspaceTabs())]
       .sort((a, b) => Number(local.has(b.id)) - Number(local.has(a.id)))
       .find(item => available(item) && represents(item, memberPath))
   }
@@ -358,7 +358,7 @@ export function useFeatureTabNavigation(options: {
     })
   }
   async function open(item: IdeTab, browseFeatures = true) {
-    const canonical = currentTabs().find(tab => tab.id === item.id)
+    const canonical = tabsNow().find(tab => tab.id === item.id)
     if (!canonical) return
     item = canonical
     openedTab = canonical
@@ -433,7 +433,7 @@ export function useFeatureTabNavigation(options: {
     const record = slots.groupForTab(active.id)
     const localIds = record?.tabIds ?? [active.id]
     const ordered = [...new Set([...(record?.recentTabIds ?? []), ...localIds])]
-    const local = ordered.flatMap(id => currentTabs().find(item => item.id === id) ?? [])
+    const local = ordered.flatMap(id => tabsNow().find(item => item.id === id) ?? [])
     const existing = targetTabId
       ? local.find(item => matchesView(item, targetTabId, memberPath))
       : local.find(
@@ -475,7 +475,7 @@ export function useFeatureTabNavigation(options: {
       project.owner() === owner &&
       options.groupId() === groupId &&
       state() === slots &&
-      currentTabs().some(item => sameTab(item, active))
+      tabsNow().some(item => sameTab(item, active))
     const preferred = targetTabId
       ? workspaceTabs().find(item => available(item) && matchesView(item, targetTabId, memberPath))
       : choice

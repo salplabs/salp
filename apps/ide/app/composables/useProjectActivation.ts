@@ -5,7 +5,7 @@ import { useInitialWorkspaceRestore } from './useInitialWorkspaceRestore'
 
 type Workspace = Pick<
   ReturnType<typeof useProjectWorkspace>,
-  'initialProjectPlan' | 'currentProject' | 'openProject' | 'subscribeProjectChange'
+  'initialProjectPlan' | 'projectNow' | 'openProject' | 'subscribeProjectChange'
 >
 export type ProjectActivationDependencies = {
   workspace: Workspace
@@ -38,7 +38,7 @@ export function useProjectActivation({
   return useInitialWorkspaceRestore({
     restore: async signal => {
       const entry = await workspace.initialProjectPlan
-      if (!signal.aborted && !workspace.currentProject() && entry) {
+      if (!signal.aborted && !workspace.projectNow() && entry) {
         // The saved tabs do not depend on the opened project: read them meanwhile.
         recovery.prefetch?.(entry)
         await workspace.openProject(entry.id)

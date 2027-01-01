@@ -14,7 +14,7 @@ export function AgentAttachmentThumb(props: { path: string }) {
     path => {
       let active = true
       let made: string | null = null
-      void ui.agent.readAttachment(path).then(bytes => {
+      void ui.agent.next.readAttachment(path).then(bytes => {
         if (!active || !bytes) return
         made = URL.createObjectURL(new Blob([bytes.slice().buffer]))
         setUrl(made)

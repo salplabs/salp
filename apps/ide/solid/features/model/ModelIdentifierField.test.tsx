@@ -125,6 +125,31 @@ it('empties after adding what was picked or typed', async () => {
   expect(onCommit.mock.calls).toEqual([['head'], ['head'], ['leg*']])
 })
 
+it("keeps typed text for the caller's own Add button", async () => {
+  const [query, setQuery] = createSignal('')
+  render(() => (
+    <>
+      <IdentifierField
+        label="Bones"
+        choices={['head', 'leg0']}
+        query={query()}
+        onQueryChange={setQuery}
+        onCommit={() => {}}
+      />
+      <button type="button">Add</button>
+    </>
+  ))
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'Bones' })
+  field.focus()
+  fireEvent.input(field, { target: { value: 'leg*' } })
+  flush()
+  await screen.findByRole('listbox')
+  screen.getByRole('button', { name: 'Add' }).focus()
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  expect(field.value).toBe('leg*')
+  expect(query()).toBe('leg*')
+})
+
 it('loads its names again once the project index answers', async () => {
   const [ready, setReady] = createSignal(false)
   const preview = { exposed: { projectIndexReady: ready } } as unknown as ModelPreviewController

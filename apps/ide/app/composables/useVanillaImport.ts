@@ -22,7 +22,7 @@ import { mapConcurrent } from '@salplabs/task-queue'
 import { createFilePlan } from '~/utils/filePlan'
 import type { ProjectFilePublisher } from '~/utils/projectFiles'
 import type { NotificationSink } from '~/utils/notifications'
-import { captureProjectOperation, type ProjectOperation } from '~/utils/projectOperation'
+import type { ProjectLifetime, ProjectOperation } from '~/utils/projectOperation'
 import type { IdeDocuments } from './useIdeDocuments'
 
 export type VanillaImportSource = {
@@ -34,7 +34,7 @@ export type VanillaImportSource = {
 }
 
 export type VanillaImportOptions = ProjectFilePublisher & {
-  currentProject(): import('@salplabs/ide-runtime/protocol').OpenedProject | null
+  lifetime: ProjectLifetime
   documents: IdeDocuments
   packRoots(): Record<string, string>
   toast: NotificationSink
@@ -152,7 +152,7 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
   function open(mode: VanillaImportMode) {
     if (accepted.pending && current()) return
     close()
-    operation = captureProjectOperation(options.currentProject, options.documents)
+    operation = options.lifetime.capture()
     if (!operation) return
     update({ open: true, mode })
     void loadCatalog()
@@ -284,7 +284,7 @@ export function useVanillaImport(options: VanillaImportOptions): SidebarVanillaI
     async reviewFiles(version: VanillaVersion, paths: string[]) {
       if (accepted.pending && current()) throw new Error('Wait for the current import to finish')
       close()
-      operation = captureProjectOperation(options.currentProject, options.documents)
+      operation = options.lifetime.capture()
       if (!operation) throw new Error('Open a project before importing files')
       catalog = { version, files: [...new Set(paths)].map(path => ({ path })) }
       update({

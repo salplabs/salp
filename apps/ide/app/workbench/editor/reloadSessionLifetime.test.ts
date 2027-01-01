@@ -7,20 +7,18 @@ import { whenSettled } from '~/runtime/settled'
 import { createFileTab } from './ideTabs'
 import { TabHost } from './tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import type { EditorDefinition } from './editorDefinitions'
+import type { SessionDefinition } from './editorDefinitions'
 import { useSalpEditorGroup } from './useSalpEditorGroup'
 
 afterEach(() => vi.useRealTimers())
 
 function groupDefaults() {
   return {
-    documentIds: new Map(),
     focused: true,
     readonly: false,
     lspClient: null,
     lspConnection: null,
     toFileUri: null,
-    isSaving: () => false,
     canSplit: false,
     otherGroups: [],
     fontSize: 13,
@@ -37,9 +35,8 @@ it.each([
   'current session'
 ] as const)('scopes a pending preview reload to its captured owner: %s', async change => {
   vi.useFakeTimers()
-  const definition: EditorDefinition = {
-    type: 'file',
-    getProps: () => ({}),
+  const definition: SessionDefinition = {
+    kind: 'file',
     createViewState: () => ({}),
     createSession: () => ({ resources: [] }),
     actionAdapter: {
@@ -61,8 +58,8 @@ it.each([
     }
   }
   const host = new TabHost({ registry: createEditorDefinitionRegistry([definition]) })
-  const first = createFileTab({ id: 'first', path: 'a.json', documentId: 'a' })
-  const second = createFileTab({ id: 'second', path: 'b.json', documentId: 'b' })
+  const first = createFileTab({ id: 'first', path: 'a.json' })
+  const second = createFileTab({ id: 'second', path: 'b.json' })
   first.lifecycle = { editable: false, reloadable: true, identity: tab => tab.path }
   second.lifecycle = first.lifecycle
   const props = {
@@ -97,8 +94,8 @@ it.each([
 
 it('waits for the selected preview before reloading a background tab', async () => {
   const host = new TabHost({ registry: createEditorDefinitionRegistry([]) })
-  const first = createFileTab({ id: 'first', path: 'a.json', documentId: 'a' })
-  const second = createFileTab({ id: 'second', path: 'b.json', documentId: 'b' })
+  const first = createFileTab({ id: 'first', path: 'a.json' })
+  const second = createFileTab({ id: 'second', path: 'b.json' })
   second.lifecycle = { editable: false, reloadable: true, identity: tab => tab.path }
   const props = {
     group: { id: 'group', activeTabId: first.id, tabIds: [first.id, second.id] },
@@ -136,8 +133,8 @@ it('places group close actions before the group controls', async () => {
   const { setContext } = await import('@solidjs/signals')
   const { TabGroupsKey } = await import('./tabGroups')
   const host = new TabHost({ registry: createEditorDefinitionRegistry([]) })
-  const first = createFileTab({ id: 'first', path: 'a.json', documentId: 'a' })
-  const second = createFileTab({ id: 'second', path: 'b.json', documentId: 'b' })
+  const first = createFileTab({ id: 'first', path: 'a.json' })
+  const second = createFileTab({ id: 'second', path: 'b.json' })
   const record = {
     id: 'animals',
     paneId: 'group',
@@ -205,8 +202,8 @@ it.each([true, false])(
   'focuses a newly active tab unless its open preserves focus: %s',
   async preserves => {
     const host = new TabHost({ registry: createEditorDefinitionRegistry([]) })
-    const first = createFileTab({ id: 'first', path: 'a.json', documentId: 'a' })
-    const second = createFileTab({ id: 'second', path: 'b.json', documentId: 'b' })
+    const first = createFileTab({ id: 'first', path: 'a.json' })
+    const second = createFileTab({ id: 'second', path: 'b.json' })
     const [active, setActive] = createSignal(first.id)
     let preserving = false
     const props = {

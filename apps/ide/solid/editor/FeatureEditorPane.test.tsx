@@ -7,14 +7,11 @@ import { FeatureEditorPane } from './FeatureEditorPane'
 
 it('shows a studio in the same frame as its tab', () => {
   const target = document.createElement('div')
+  const component = (props: { model: { name: string } }) => <p>{props.model.name}</p>
   const pane = (name: string) =>
-    ({ type: 'feature', connectionId: name, renderer: 'studio', model: { name } }) as never
+    ({ type: 'feature', connectionId: name, component, model: { name } }) as never
   const [shown, show] = createSignal<EditorPane | null>(null)
-  const group = {
-    pane: shown,
-    studios: () => [],
-    renderer: () => (props: { model: unknown }) => <p>{(props.model as { name: string }).name}</p>
-  }
+  const group = { pane: shown, studios: () => [] }
   render(() => <FeatureEditorPane group={group} target={target} />)
   for (const name of ['texture', 'model']) {
     show(pane(name))
@@ -26,20 +23,17 @@ it('shows a studio in the same frame as its tab', () => {
 it('keeps the elements of a studio that waits behind another tab', () => {
   const target = document.createElement('div')
   const [shown, show] = createSignal('texture')
-  const group = {
-    pane: () => null,
-    studios: () => studios,
-    renderer: () => (props: { model: unknown }) => {
-      const isShown = useContext(ViewShown)
-      return <p data-name={(props.model as { name: string }).name}>{String(isShown())}</p>
-    }
+  const component = (props: { model: { name: string } }) => {
+    const isShown = useContext(ViewShown)
+    return <p data-name={props.model.name}>{String(isShown())}</p>
   }
   const studios = ['texture', 'model'].map(name => ({
     id: name,
     isShown: () => shown() === name,
-    pane: () =>
-      ({ type: 'feature', connectionId: name, renderer: 'studio', model: { name } }) as never
+    setView() {},
+    pane: () => ({ type: 'feature', connectionId: name, component, model: { name } }) as never
   }))
+  const group = { pane: () => null, studios: () => studios }
   render(() => <FeatureEditorPane group={group} target={target} />)
   const texture = target.querySelector('[data-name=texture]')!
   const isParked = () => texture.parentElement!.hasAttribute('data-parked')
@@ -58,8 +52,8 @@ it('keeps the elements of a studio that waits behind another tab', () => {
 it('says that the studio on show loads or failed, and nothing about a hidden one', () => {
   const [pane, setPane] = createSignal<EditorPane>({ type: 'loading', key: 'model', message: '' })
   const [isShown, show] = createSignal(true)
-  const studios = [{ id: 'model', isShown, pane }]
-  const group = { pane: () => null, studios: () => studios, renderer: () => () => null }
+  const studios = [{ id: 'model', isShown, pane, setView() {} }]
+  const group = { pane: () => null, studios: () => studios }
   const view = render(() => (
     <FeatureEditorPane group={group} target={document.createElement('div')} />
   ))

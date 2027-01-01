@@ -1,8 +1,8 @@
 import { normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_WORLD_DIRECTORY } from '@salplabs/ide-runtime/browser/shell'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import { createCreationDialog } from '~/runtime/creationDialog'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type {
@@ -11,7 +11,6 @@ import type {
   TextureSetupRequest
 } from '~/shared/assets/textureCreation'
 import type { NotificationSink } from '~/utils/notifications'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import type {
   createProjectWorld,
   JigsawCreateInput,
@@ -37,8 +36,8 @@ type WorldRequest = { directory: string; target: 'project' | 'server' }
 /** The dialogs that create textures, structures and worlds. */
 export function createCreation(options: {
   project: Project
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
-  publisher: ReturnType<typeof useIdePreviewServices>['publisher']
+  config: ProjectConfig
+  publisher: ProjectFiles['publisher']
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   worldFolders: ReturnType<typeof createWorldFolders>
   editProjectConfig: Parameters<typeof createProjectWorld>[1]['editProjectConfig']
@@ -47,11 +46,11 @@ export function createCreation(options: {
   refreshServer(): Promise<unknown>
 }) {
   const { publisher, fileOpeners, worldFolders, toast } = options
-  const { workspace, documents } = options.project
-  const { packRoots, projectNamespace: namespace } = options.projectCommands
+  const { workspace, documents, lifetime } = options.project
+  const { packRoots, projectNamespace: namespace } = options.config
   const shared = {
     project: workspace.project,
-    capture: () => captureProjectOperation(workspace.currentProject, documents),
+    capture: lifetime.capture,
     toast,
     created: options.refreshExplorer
   }

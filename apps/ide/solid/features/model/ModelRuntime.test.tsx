@@ -1,3 +1,4 @@
+import { savesText, savesWith } from '../../../test/savedFiles'
 import { rememberEditorPanels } from '../../../app/workbench/panels/editorPanelLayoutCache'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
@@ -245,6 +246,7 @@ async function fixture(
     /** What the project answers differently. */
     context?: Record<string, unknown>
     isViewerBroken?: boolean
+    onStateChange?: NonNullable<ReturnType<ModelPaneModel['callbacks']>>['onStateChange']
     /** Whether the studio shows, or waits behind another tab. */
     isShown?: () => boolean
   } = {}
@@ -285,9 +287,9 @@ async function fixture(
             path,
             services: {
               publishOverlay: async () => {},
-              saveText: async (path, source) => {
+              saveText: savesText(async (path, source) => {
                 disk.set(path, source)
-              },
+              }),
               readExternalText: async path => {
                 await new Promise(resolve => setTimeout(resolve, 0))
                 return disk.get(path) ?? ''
@@ -299,15 +301,14 @@ async function fixture(
             path,
             initialSource: disk.get(path) ?? '',
             onOverlay: async () => {},
-            save: async () => {
-              disk.set(path, doc.source.value)
-            }
+            save: savesWith(text => disk.set(path, text))
           })
       return doc
     })
   const owner = acquireModelResource(geometryPath, animationPath, registry, acquire)
   cleanups.push(owner.release)
   const resource = owner.resource
+  let openResource: typeof resource | undefined = resource
   await resource.load(
     snapshotModelResourceState({
       geometry: parseGeometryDocument(JSON.parse(geometrySource)),
@@ -334,9 +335,9 @@ async function fixture(
       if (text === undefined) throw notFound(path)
       return text
     },
-    saveText: async (path, source) => {
+    saveText: savesText(async (path, source) => {
       disk.set(path, source)
-    }
+    })
   })
   const linked = acquireLinkedFiles({
     tab: { id: 'model' } as never,
@@ -414,10 +415,10 @@ async function fixture(
   const model: ModelPaneModel = {
     kind: 'model-edit',
     props: () => ({ ...props, readonly: readonly() }),
-    callbacks: () => ({}),
+    callbacks: () => ({ onStateChange: options.onStateChange }),
     commands: {
       isCurrent: () => true,
-      resource: () => resource,
+      resource: () => openResource,
       viewState: () => viewState,
       updateViewState: edit => edit(viewState),
       panelMemory: rememberEditorPanels({
@@ -477,10 +478,14 @@ async function fixture(
     live,
     preview,
     result,
+    viewState,
     mount,
     extraAnimationPath,
     setReadonly,
     setups: () => setups,
+    closeResource: () => {
+      openResource = undefined
+    },
     handle: () => handle
   }
 }
@@ -559,6 +564,53 @@ it('owns one native viewer/controller and preserves canonical geometry gesture u
   expect(f.resource.dirty.value).toBe(false)
   expect(f.setups()).toBe(1)
   expect(viewers.length).toBe(1)
+})
+it('stores and reports the view as it is after a command', async () => {
+  const onStateChange = vi.fn()
+  const f = await fixture(false, { onStateChange })
+  const api = f.runtime().api!
+  const last = () => onStateChange.mock.lastCall![0]
+  const stored = () => f.viewState.modelView as Record<string, any>
+  api.setSnap(!api.snap())
+  await settledTick()
+  expect(last().snap).toBe(api.snap())
+  api.updateViewport({ grid: false })
+  await settledTick()
+  expect(last().viewport.grid).toBe(false)
+  expect(stored().viewport.grid).toBe(false)
+  api.setCameraView('top')
+  await settledTick()
+  expect(last().cameraView).toBe('top')
+  expect(stored()).toMatchObject({ cameraView: 'top', viewport: { projection: 'orthographic' } })
+  api.exposed.capabilities.model.hideSelection()
+  await settledTick()
+  expect(stored().hiddenBones).toEqual({ root: true })
+})
+it('keeps what it shows when the model is closed while a conflict is being resolved', async () => {
+  const f = await fixture()
+  const api = f.runtime().api!
+  const shown = api.document()
+  const resolving = api.resolveModelSourceConflict(true)
+  f.closeResource()
+  await resolving
+  await settledTick()
+  expect(api.document()).toBe(shown)
+})
+it('marks the model as unsaved until it is saved', async () => {
+  const f = await fixture(true)
+  const api = f.runtime().api!
+  const mark = () => f.result.queryByLabelText('Unsaved changes')
+  expect(mark()).toBeNull()
+  api.beginGesture()
+  api.updateCubeVector('origin', 0, '2')
+  api.endGesture('Move cube')
+  await vi.waitFor(() => {
+    flush()
+    expect(mark()).toBeTruthy()
+  })
+  await f.resource.save()
+  flush()
+  expect(mark()).toBeNull()
 })
 it('stands still and leaves the keyboard alone while it waits behind another tab', async () => {
   const [isShown, show] = createSignal(true)

@@ -3,17 +3,12 @@ import { whenSettled } from '~/runtime/settled'
 import { createEffect, createMemo, createRoot, createSignal } from '@solidjs/signals'
 
 import { expect, it, vi } from 'vite-plus/test'
-import { ideContributions } from '~/workbench/editor/ideComposition'
-import { installFeatures } from '../../test/installFeatures'
-import type {
-  IdeFeatureDescriptor,
-  LazyIdeFeatureContribution
-} from '~/workbench/editor/ideFeatureCatalog'
+import { openingEditor, replaceEditors } from '../../test/editors'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners, type IdeFileOpenersOptions } from './useIdeFileOpeners'
 import { bindUiFileContributions } from '~/extensions/uiFileContributions'
 import { createPreferenceStore } from '~/utils/idePreferences'
-import type { FileOpenerDefinition, FileOpenRequest, FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenRequest, FileOpenerHost } from '~/shared/fileOpeners'
 import {
   createFeatureCompositeProbe,
   reuseFeatureCompositeProbe
@@ -40,15 +35,6 @@ vi.mock('~/utils/bedrockFileTypes', () => ({
   knownBedrockFileType: (path: string) => fileTypes.known(path),
   resolveBedrockFileType: (path: string, source?: string) => fileTypes.resolve(path, source)
 }))
-
-function openerFeature(
-  id: string,
-  opener: Pick<FileOpenerDefinition, 'label' | 'open'> & Partial<FileOpenerDefinition>,
-  load?: LazyIdeFeatureContribution['load']
-): IdeFeatureDescriptor {
-  const openers = [{ id, actionId: id + '.open', icon: 'test', supports: () => true, ...opener }]
-  return load ? { id, openers, load } : { id, openers }
-}
 
 function fileOpeners<T>(
   project: ReturnType<typeof createTestProjectWorkspace<T>>,
@@ -79,9 +65,8 @@ it.each([
   const { promise: loading, resolve: started } = Promise.withResolvers<void>()
   const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
   const open = vi.fn()
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'delayed-test',
       {
         label: 'Test',
@@ -91,7 +76,6 @@ it.each([
       async () => {
         started()
         await gate
-        return {}
       }
     )
   ])
@@ -109,7 +93,7 @@ it.each([
     expect(open).not.toHaveBeenCalled()
   } finally {
     finish()
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })
@@ -235,9 +219,8 @@ it('preserves independent composite identities and passes the selected feature c
       reuseFeatureCompositeProbe(tab, input)
     )
   })
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'feature-composite-test',
       {
         label: 'Test',
@@ -257,7 +240,7 @@ it('preserves independent composite identities and passes the selected feature c
     expect(opened.mock.calls[0]![0]).toMatchObject({ relatedPaths: related })
     expect(documents.tabs()).toHaveLength(2)
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })
@@ -333,9 +316,8 @@ it('routes ordinary Explorer opens to a retained dirty member in its existing cu
 it('finds a composite view by its authored member without invoking the default opener again', async () => {
   const f = routingFixture()
   const opened = vi.fn()
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'already-open-composite',
       {
         label: 'Test',
@@ -366,7 +348,7 @@ it('finds a composite view by its authored member without invoking the default o
     expect(opened).not.toHaveBeenCalled()
     expect(f.readText).not.toHaveBeenCalled()
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await f.documents.dispose()
   }
 })
@@ -399,9 +381,8 @@ it('honors an explicit side open even when that file already belongs to a tab gr
 
 it('preserves explicit Open With placement while ordinary text navigation reuses the grouped view', async () => {
   const f = routingFixture()
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'explicit-text-routing',
       {
         label: 'Text',
@@ -427,7 +408,7 @@ it('preserves explicit Open With placement while ordinary text navigation reuses
     expect(independent.path).toBe(first.path)
     expect(f.documents.groupStore.getGroup(owner)?.tabIds).toContain(first.id)
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await f.documents.dispose()
   }
 })
@@ -527,13 +508,12 @@ it.each(['text', 'contributed'] as const)(
       id: 'background-open',
       fs: { readText: vi.fn(async () => 'fresh source') }
     })
-    const previous = ideContributions().listFeatures()
     const path = kind === 'text' ? 'fresh.txt' : 'fresh.probe'
-    installFeatures(
+    const restoreEditors = replaceEditors(
       kind === 'text'
         ? []
         : [
-            openerFeature(
+            openingEditor(
               'background-probe',
               {
                 label: 'Probe',
@@ -570,7 +550,7 @@ it.each(['text', 'contributed'] as const)(
       expect(focusEditor).not.toHaveBeenCalled()
     } finally {
       stop()
-      installFeatures(previous)
+      restoreEditors()
       await documents.dispose()
     }
   }
@@ -636,7 +616,7 @@ it.each(['text', 'beside', 'target', 'duplicate', 'background', 'connected', 'sp
   async mode => {
     const openForFile = vi.fn(async () => null)
     const f = routingFixture({ savedGroups: { enabled: () => true, openForFile } })
-    const previous = ideContributions().listFeatures()
+    let restoreEditors: (() => void) | undefined
     try {
       const anchor = f.documents.open({ path: 'anchor.txt', content: 'anchor', preview: false }).tab
       const originalPane = f.documents.focusedGroupId()
@@ -653,8 +633,8 @@ it.each(['text', 'beside', 'target', 'duplicate', 'background', 'connected', 'sp
       else if (mode === 'connected')
         await f.openers.openExplorerFileInGroup(path, target, () => true, [anchor.path])
       else {
-        installFeatures([
-          openerFeature(
+        restoreEditors = replaceEditors([
+          openingEditor(
             'saved-route-split',
             {
               label: 'Text',
@@ -678,7 +658,7 @@ it.each(['text', 'beside', 'target', 'duplicate', 'background', 'connected', 'sp
         expect(f.focusEditor).not.toHaveBeenCalled()
       }
     } finally {
-      if (mode === 'split') installFeatures(previous)
+      restoreEditors?.()
       await f.documents.dispose()
     }
   }
@@ -773,9 +753,8 @@ it('does not reveal an obsolete diagnostic after a newer file open supersedes it
 it('reveals a diagnostic after a contributed opener delegates to the text fallback', async () => {
   const openForFile = vi.fn(async () => null)
   const f = routingFixture({ savedGroups: { enabled: () => true, openForFile } })
-  const previous = ideContributions().listFeatures()
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'diagnostic-text-fallback',
       {
         label: 'Text',
@@ -798,7 +777,7 @@ it('reveals a diagnostic after a contributed opener delegates to the text fallba
       expect.any(Function)
     )
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await f.documents.dispose()
   }
 })
@@ -862,14 +841,13 @@ it.each(['text', 'audio'] as const)(
 
 it('finishes a background contributed text fallback after newer foreground navigation without stealing selection or focus', async () => {
   const f = routingFixture()
-  const previous = ideContributions().listFeatures()
   const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
   const opening = vi.fn(async (request: FileOpenRequest, host: FileOpenerHost) => {
     await gate
     await host.openText(request.path, { preview: false })
   })
-  installFeatures([
-    openerFeature(
+  const restoreEditors = replaceEditors([
+    openingEditor(
       'background-text-fallback',
       {
         label: 'Text',
@@ -906,13 +884,12 @@ it('finishes a background contributed text fallback after newer foreground navig
     expect(f.focusEditor).toHaveBeenCalledOnce()
   } finally {
     finish()
-    installFeatures(previous)
+    restoreEditors()
     await f.documents.dispose()
   }
 })
 
 it('resolves cold editor choices without reading files and admits an explicit background variant after newer foreground navigation', async () => {
-  const previous = ideContributions().listFeatures()
   const { promise: entered, resolve: enter } = Promise.withResolvers<void>()
   const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
   const typed = vi.fn(async (request: FileOpenRequest, host: FileOpenerHost) => {
@@ -928,21 +905,13 @@ it('resolves cold editor choices without reading files and admits an explicit ba
       })
     )
   })
-  installFeatures([
-    {
-      id: 'picker-types',
-      openers: [
-        {
-          id: 'typed',
-          actionId: 'typed.open',
-          label: 'Typed Studio',
-          icon: 'box',
-          editorKinds: ['feature-composite-probe'],
-          supports: () => true,
-          open: typed
-        }
-      ]
-    }
+  const restoreEditors = replaceEditors([
+    openingEditor(
+      'typed',
+      { label: 'Typed Studio', icon: 'box', open: typed },
+      undefined,
+      'feature-composite-probe'
+    )
   ])
   const documents = createIdeDocuments()
   const anchor = documents.open({ path: 'anchor.txt', content: 'anchor', preview: false }).tab
@@ -964,10 +933,10 @@ it('resolves cold editor choices without reading files and admits an explicit ba
           id: 'typed',
           label: 'Typed Studio',
           icon: 'box',
-          editorKinds: ['feature-composite-probe']
+          editorKind: 'feature-composite-probe'
         }
       ])
-    expect(project.currentProject().fs.readText).not.toHaveBeenCalled()
+    expect(project.projectNow().fs.readText).not.toHaveBeenCalled()
     const opening = openers.openExplorerFileInGroup('BP/asset.probe', left, () => true, [], {
       activate: false,
       editorType: 'typed'
@@ -994,16 +963,15 @@ it('resolves cold editor choices without reading files and admits an explicit ba
     expect(documents.groupStore.getGroup(left)?.tabIds).toContain(id)
   } finally {
     finish()
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })
 
 it('rejects unsupported explicit group editors and preserves a separate text view when a composite already represents its source', async () => {
-  const previous = ideContributions().listFeatures()
   const unsupported = vi.fn()
-  installFeatures([
-    openerFeature('picker-unsupported', {
+  const restoreEditors = replaceEditors([
+    openingEditor('picker-unsupported', {
       id: 'unsupported',
       actionId: 'unsupported.open',
       label: 'Unsupported',
@@ -1040,13 +1008,12 @@ it('rejects unsupported explicit group editors and preserves a separate text vie
     expect(id).not.toBe(studio.id)
     expect(documents.groupStore.getGroup(pane)?.activeTabId).toBe(studio.id)
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })
 
 it('returns an activation-only contributed view without substituting an unsupported existing editor', async () => {
-  const previous = ideContributions().listFeatures()
   const documents = createIdeDocuments()
   const studio = documents.openEditorTab(
     createFeatureCompositeProbe({ path: 'model.json', memberSource: 'clip.probe', preview: false })
@@ -1056,13 +1023,13 @@ it('returns an activation-only contributed view without substituting an unsuppor
   const open = vi.fn(async (_request: FileOpenRequest, host: FileOpenerHost) => {
     host.documents.setActiveTab(paneId, studio.id)
   })
-  installFeatures([
-    openerFeature('activation-only', {
-      label: 'Studio',
-      icon: 'box',
-      editorKinds: ['feature-composite-probe'],
-      open
-    })
+  const restoreEditors = replaceEditors([
+    openingEditor(
+      'activation-only',
+      { label: 'Studio', icon: 'box', open },
+      undefined,
+      'feature-composite-probe'
+    )
   ])
   const project = createTestProjectWorkspace({ fs: { readText: vi.fn() } })
   const openers = fileOpeners(project, documents)
@@ -1083,7 +1050,7 @@ it('returns an activation-only contributed view without substituting an unsuppor
       })
     ).toBeNull()
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await documents.dispose()
   }
 })
@@ -1405,8 +1372,9 @@ it.each([
       return source === undefined ? null : 'probe'
     }
     const opened = vi.fn(async (request: FileOpenRequest) => void (await request.readText!()))
-    const previous = ideContributions().listFeatures()
-    installFeatures([openerFeature('form-test', { label: 'Test', readsText: true, open: opened })])
+    const restoreEditors = replaceEditors([
+      openingEditor('form-test', { label: 'Test', readsText: true, open: opened })
+    ])
     const f = routingFixture()
     f.readText.mockResolvedValue('{"a":1}')
     try {
@@ -1424,7 +1392,7 @@ it.each([
       else expect(f.documents.getResource('BP/unknown.json')?.source.value).toBe('{"a":1}')
     } finally {
       Object.assign(fileTypes, { known, resolve })
-      installFeatures(previous)
+      restoreEditors()
       await f.documents.dispose()
     }
   }
@@ -1432,15 +1400,16 @@ it.each([
 
 it('leaves the text to an editor that loads the file by itself', async () => {
   const open = vi.fn()
-  const previous = ideContributions().listFeatures()
-  installFeatures([openerFeature('own-test', { label: 'Test', opensByDefault: () => true, open })])
+  const restoreEditors = replaceEditors([
+    openingEditor('own-test', { label: 'Test', opensByDefault: () => true, open })
+  ])
   const f = routingFixture()
   try {
     await f.openers.openExplorerFile('BP/known.js')
     expect(open).toHaveBeenCalledOnce()
     expect(f.readText).not.toHaveBeenCalled()
   } finally {
-    installFeatures(previous)
+    restoreEditors()
     await f.documents.dispose()
   }
 })
@@ -1452,7 +1421,7 @@ it('reports a file that cannot be read once', async () => {
   try {
     await f.openers.openExplorerFile('BP/gone.txt')
     expect(toastAdd).toHaveBeenCalledOnce()
-    expect(f.documents.files()).toEqual([])
+    expect(f.documents.resources.documents()).toEqual([])
   } finally {
     await f.documents.dispose()
   }

@@ -1,7 +1,8 @@
 import { createSignal } from '@solidjs/signals'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import {
-  hasUnsavedResourceChanges,
+  hasUnsavedResourceChangesNow,
   resourceHistory,
   ResourceTransactions,
   type HistoryDirection,
@@ -146,12 +147,15 @@ export function acquireLinkedFiles(
             ? ((await readText(path)) ?? '')
             : (readBytes ?? readExternalBytes ?? bytesUnavailable(path))(path),
         write: async (path, content) => {
-          const saved =
-            typeof content === 'string'
-              ? saveText && (await saveText(path, content))
-              : saveBytes && (await saveBytes(path, content))
-          if (saved === false || !(typeof content === 'string' ? saveText : saveBytes))
-            throw new Error(`Could not create ${path}.`)
+          if (!saveText || !saveBytes) throw new Error(`Could not create ${path}.`)
+          if (typeof content !== 'string') return saveBytes({ path }, content)
+          const file = { path, diskBaseline: () => null, snapshot: () => ({ source: content }) }
+          const result = await saveText(file, content)
+          if (result.kind === 'conflict') throw new Error(`${path} already exists.`)
+          await result.published
+          // A buffer that still shows this text has nothing left to save.
+          const open = context.resources.documentAt(path)
+          if (open?.snapshot().source === content) open.markClean()
         },
         remove: async (path, discarded) => {
           if (!deleteFile) throw new Error(`Deleting ${path} is not available.`)
@@ -170,7 +174,7 @@ export function acquireLinkedFiles(
           .forPath(path)
           .some(
             resource =>
-              hasUnsavedResourceChanges(resource) &&
+              hasUnsavedResourceChangesNow(resource) &&
               !(
                 resource.kind === 'document' && (resource as Document).snapshot().source === content
               )
@@ -195,14 +199,11 @@ export function acquireLinkedFiles(
           // Deleted elsewhere already: only the buffers are left.
           if (await io.exists(path)) await io.remove(path, discarded)
           // A buffer still open on it must not bring it back on Save, except with newer edits.
-          for (const resource of context.resources.forPath(path)) {
-            const isDiscarded = discarded.includes(resource)
-            if (resource.kind === 'document') {
-              if (isDiscarded) (resource as Document).markClean(null)
-              else (resource as Document).observeWrite(null)
-            } else if (isDiscarded && resource.kind === 'binary')
-              (resource as EditableEditorResource).markClean()
-          }
+          for (const resource of context.resources.forPath(path))
+            if (discarded.includes(resource)) {
+              if (resource.kind === 'document') (resource as Document).markClean(null)
+              else if (resource.kind === 'binary') (resource as EditableEditorResource).markClean()
+            }
         }
       }
       createdFiles.push(file)
@@ -421,9 +422,13 @@ export function acquireLinkedFiles(
       edit,
       moveTransaction,
       /** The linked documents, without textures and structures. */
-      opened: () => read().filter((member): member is Document => member.kind === 'document'),
+      opened: heldWhileHidden(() =>
+        read().filter((member): member is Document => member.kind === 'document')
+      ),
       /** Changes with every edit, undo, save and revert of a linked file. */
-      linkedRevision: () => read().reduce((total, member) => total + member.revision.value, 0),
+      linkedRevision: heldWhileHidden(() =>
+        read().reduce((total, member) => total + member.revision.value, 0)
+      ),
       get heldPaths() {
         return [...new Set(members().flatMap(member => member.sourcePaths ?? []))]
       },
@@ -437,7 +442,7 @@ export function acquireLinkedFiles(
         await collection.flush()
         let reverted = false
         for (const member of members())
-          if (hasUnsavedResourceChanges(member) && (await member.revert())) reverted = true
+          if (hasUnsavedResourceChangesNow(member) && (await member.revert())) reverted = true
         return reverted
       }
     }

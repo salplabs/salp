@@ -1,3 +1,4 @@
+import { savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -16,14 +17,14 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
     identity: 'a',
     path: 'a.json',
     initialSource: '1',
-    save: saveA,
+    save: savesWith(saveA),
     revert: revertA
   })
   const b = createDocumentResource({
     identity: 'b',
     path: 'b.json',
     initialSource: '1',
-    save: saveB,
+    save: savesWith(saveB),
     revert: revertB
   })
   const registry = createEditorDefinitionRegistry()
@@ -54,13 +55,11 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
   const host = new TabHost({ registry, resources })
   const composite = createFileTab({
     id: 'composite',
-    path: 'composite.json',
-    documentId: 'composite'
+    path: 'composite.json'
   })
   const other = createFileTab({
     id: 'other',
-    path: outsideView === 'composite' ? 'composite.json' : 'a.json',
-    documentId: 'a'
+    path: outsideView === 'composite' ? 'composite.json' : 'a.json'
   })
   const tabs = outsideView ? [composite, other] : [composite]
   host.configureTabs(() => tabs)
@@ -97,30 +96,22 @@ describe('batch close resource ownership', () => {
     }
   })
 
-  it.each(['single', 'batch'] as const)(
-    'discards only an exclusive composite child through the %s API',
-    async api => {
-      const f = await setup(true)
-      try {
-        expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual(['b.json'])
-        expect(f.host.hasExclusiveDirtyResources(f.composite.id)).toBe(true)
-        expect(
-          await (api === 'single'
-            ? f.host.discard(f.composite.id)
-            : f.host.discardTabs([f.composite.id]))
-        ).toBe(true)
-        expect(f.revertA).not.toHaveBeenCalled()
-        expect(f.revertB).toHaveBeenCalledOnce()
-        expect(f.a.snapshot().source).toBe('2')
-        expect(f.a.snapshot().dirty).toBe(true)
-        expect(f.b.snapshot().source).toBe('1')
-        expect(f.b.snapshot().dirty).toBe(false)
-        expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual([])
-      } finally {
-        await f.host.clear()
-      }
+  it('discards only an exclusive composite child', async () => {
+    const f = await setup(true)
+    try {
+      expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual(['b.json'])
+      expect(await f.host.discardTabs([f.composite.id])).toBe(true)
+      expect(f.revertA).not.toHaveBeenCalled()
+      expect(f.revertB).toHaveBeenCalledOnce()
+      expect(f.a.snapshot().source).toBe('2')
+      expect(f.a.snapshot().dirty).toBe(true)
+      expect(f.b.snapshot().source).toBe('1')
+      expect(f.b.snapshot().dirty).toBe(false)
+      expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual([])
+    } finally {
+      await f.host.clear()
     }
-  )
+  })
 
   it('protects every child retained inside another open composite view', async () => {
     const f = await setup('composite')
@@ -158,8 +149,8 @@ describe('batch close resource ownership', () => {
       f.b.markClean()
       // Close commands read canonical children before their native projections settle.
       expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual([])
-      expect(f.host.isDirty(f.composite.id)).toBe(false)
-      expect(f.host.hasExclusiveDirtyResources(f.composite.id)).toBe(false)
+      expect(f.host.isDirtyNow(f.composite.id)).toBe(false)
+      expect(f.host.dirtyCloseFiles([f.composite.id])).toEqual([])
     } finally {
       await f.host.clear()
     }

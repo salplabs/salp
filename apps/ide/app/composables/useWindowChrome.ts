@@ -109,7 +109,7 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
   }
 
   function updateOverlay(event?: WindowControlsOverlayEvent) {
-    if (!overlay || native() || mobile()) {
+    if (!overlay || native() || mediaQuery?.matches) {
       setOverlayVisible(() => false)
       setGeometry(() => null)
       return

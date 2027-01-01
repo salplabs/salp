@@ -1,3 +1,4 @@
+import { savesWith } from '../../../test/savedFiles'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   createMemo as createDerived,
@@ -24,7 +25,11 @@ import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import { acquireModelResource, snapshotModelResourceState } from './modelEditorResource'
+import {
+  acquireModelResource,
+  snapshotModelResourceState,
+  type ModelResource
+} from './modelEditorResource'
 import { useModelEditSession, type ModelEditSessionProps } from './runtime/useModelEditSession'
 import { useModelAnimationBinding } from './runtime/useModelAnimationBinding'
 import { resolvePreviewAssetsFromCache } from './previewAssets'
@@ -92,9 +97,7 @@ async function setup(
         initialSource: texts[path] ?? '',
         readonly: options.readonly,
         onOverlay: ({ source, dirty }) => publish(path, source, dirty),
-        save: async () => {
-          await options.save?.(store.documentAt(path)!.source.value)
-        }
+        save: savesWith(text => options.save?.(text))
       })
     )
   const handle = acquireModelResource(geometryPath, null, store, acquireDocument, publish)
@@ -112,7 +115,9 @@ async function setup(
     }),
     { publish: false }
   )
-  const [modelResource] = createShallowCell(handle.resource)
+  const [modelResource, setModelResource] = createShallowCell<ModelResource | undefined>(
+    handle.resource
+  )
   const [props, setProps] = createShallowMutable<ModelEditSessionProps>({
     path: geometryPath,
     context: {
@@ -268,6 +273,7 @@ async function setup(
     setConnectedAnimationPaths,
     createBinding,
     acquireDocument,
+    setModelResource,
     applyPreviewChange,
     emitError,
     persistViewState,
@@ -297,6 +303,17 @@ it('captures pending locks for undo and redo without adding a view-only history 
   expect(h.size()).toBe(1)
   await h.session.redo()
   expect(h.lockedElements()).toEqual({ root: true })
+  expect(h.size()).toBe(2)
+})
+
+it('undoes nothing in a model that was replaced while its last edit was being written', async () => {
+  const h = await setup()
+  h.setSize(2)
+  await h.session.flush()
+  const undone = h.session.undo()
+  h.setModelResource(undefined)
+  await undone
+  expect(h.resource.history.undoSize).toBe(1)
   expect(h.size()).toBe(2)
 })
 

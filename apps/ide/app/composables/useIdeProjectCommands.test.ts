@@ -1,3 +1,4 @@
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { taskProgress } from '~/shared/taskProgress'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
@@ -17,9 +18,12 @@ import {
 } from '@salplabs/ide-runtime/browser'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
-import { useIdeDocumentPersistence } from './useIdeDocumentPersistence'
+import { createDocumentServices } from '../../test/documentServices'
+import { useProjectConfig } from './useProjectConfig'
+import { useExportStatus } from './useExportStatus'
 import { useIdeProjectCommands } from './useIdeProjectCommands'
 import { pickBrowserFile } from '~/utils/pickBrowserFile'
+import { useSidebarRequests } from './useSidebarRequests'
 import { useIdeSidebarHost } from './useIdeSidebarHost'
 import { createSearch } from '../../solid/runtime/panels/search'
 import { createIdeDocuments } from './useIdeDocuments'
@@ -122,6 +126,8 @@ function setup() {
     })
   vi.mocked(downloadBytes).mockReset()
   const scope = createLifetime()
+  const lifetime = createProjectLifetime(opened as never, documents)
+  const config = scope.run(() => useProjectConfig({ workspace: opened as never, lifetime }))
   const commands = scope.run(() =>
     useIdeProjectCommands({
       workspace: {
@@ -129,8 +135,10 @@ function setup() {
         buildMode: () => 'debug',
         buildProfile: () => 'dev'
       } as never,
+      lifetime,
       documents,
       languageService: { connection } as never,
+      buildProfiles: config.buildProfiles,
       editor: () => null,
       toast,
       commandBarOpen,
@@ -139,12 +147,14 @@ function setup() {
       markProjectIndexDirty: vi.fn(),
       openExplorerFile: vi.fn(),
       beforeExport,
-      exportSourceRevision: () => documents.controller.storageRevision
+      exportSourceRevision: () => documents.controller.storageRevision,
+      exportStatus: useExportStatus({ scope: () => 'dev', resources: documents.resources })
     })
   )!
   return {
     documents,
     commands,
+    config,
     readText,
     writeText,
     search,
@@ -352,7 +362,7 @@ describe('saved-content project export', () => {
       }))
     )
     try {
-      await f.commands.refreshProjectContext()
+      await f.config.refreshProjectContext()
       await f.commands.exportProfileAction('beta')
       // One request makes both.
       expect(vi.mocked(exportProject).mock.calls.map(([options]) => options)).toEqual([
@@ -449,7 +459,7 @@ describe('saved-content project export', () => {
     const exporting = f.commands.exportPackAction('mcaddon')
     try {
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-      f.opened.select(() => ({ ...f.opened.currentProject(), id: 'another-project' }))
+      f.opened.select(() => ({ ...f.opened.projectNow(), id: 'another-project' }))
       finish(new Uint8Array([10]))
       await exporting
       expect(downloadBytes).not.toHaveBeenCalled()
@@ -629,7 +639,7 @@ describe('saved-content project export', () => {
       exported(new Uint8Array([1]), 'mcworld', 'Demo-Lobby.mcworld')
     ])
     try {
-      await f.commands.refreshProjectContext()
+      await f.config.refreshProjectContext()
       await f.commands.exportWorldAction({
         name: 'Lobby',
         path: 'worlds/Lobby',
@@ -805,7 +815,7 @@ describe('saved-content project export', () => {
       expect(exportProject).toHaveBeenCalledWith({
         rootPath: '/tmp/demo',
         directoryHandle: undefined,
-        session: f.opened.currentProject()!.session,
+        session: f.opened.projectNow()!.session,
         profile: 'dev',
         format: 'mcaddon'
       })
@@ -821,7 +831,7 @@ describe('saved-content project export', () => {
       expect(exportProject).toHaveBeenCalledWith({
         rootPath: '/tmp/demo',
         directoryHandle: undefined,
-        session: f.opened.currentProject()!.session,
+        session: f.opened.projectNow()!.session,
         profile: 'dev'
       })
     } finally {
@@ -842,7 +852,7 @@ describe('saved-content project export', () => {
     }
     f.readText.mockResolvedValue(JSON.stringify({ profiles: [empty] }))
     try {
-      await f.commands.refreshProjectContext()
+      await f.config.refreshProjectContext()
       await f.commands.exportProfileAction('empty')
       expect(exportProject).not.toHaveBeenCalled()
       expect(f.toast.add).toHaveBeenCalledWith(
@@ -888,7 +898,7 @@ describe('saved-content project export', () => {
 
 describe('project config persistence', () => {
   it('ignores an old project refresh that finishes after the new project loads', async () => {
-    const { commands, opened, readText, scope } = setup()
+    const { config, opened, readText, scope } = setup()
     let finishParse!: (config: ReturnType<typeof JSON.parse>) => void
     vi.mocked(parseIdeProjectConfig).mockImplementationOnce(
       () =>
@@ -896,39 +906,32 @@ describe('project config persistence', () => {
           finishParse = resolve
         })
     )
-    const oldRefresh = commands.refreshProjectContext('{"namespace":"old"}')
+    const oldRefresh = config.refreshProjectContext('{"namespace":"old"}')
     try {
       readText.mockResolvedValue('{"namespace":"new","packs":{"resourcePack":"new/RP"}}')
-      opened.select(() => ({ ...opened.currentProject(), id: 'next-project' }))
-      await vi.waitFor(() => expect(commands.projectNamespace()).toBe('new'))
+      opened.select(() => ({ ...opened.projectNow(), id: 'next-project' }))
+      await vi.waitFor(() => expect(config.projectNamespace()).toBe('new'))
       finishParse({ namespace: 'old', packs: { behaviorPack: 'old/BP' } })
       await oldRefresh
-      expect(commands.projectNamespace()).toBe('new')
-      expect(commands.packRoots()).toEqual({ resourcePack: 'new/RP' })
+      expect(config.projectNamespace()).toBe('new')
+      expect(config.packRoots()).toEqual({ resourcePack: 'new/RP' })
     } finally {
       scope.dispose()
     }
   })
 
   it('finishes a queued config save and refreshes namespace and pack roots', async () => {
-    const { documents, commands, opened, writeText, scope } = setup()
-    const persistence = scope.run(() =>
-      useIdeDocumentPersistence({
-        writeFile: (path, operation) => documents.controller.write(path, operation),
-        workspace: opened as never,
+    const { documents, config, opened, writeText, scope } = setup()
+    const { saves } = scope.run(() =>
+      createDocumentServices({
+        lifetime: createProjectLifetime(opened as never, documents),
         documents,
         editor: () => null,
-        captureFileChangeNotifications: () => vi.fn(async () => {}),
-        emitAssetChange: vi.fn(),
-        scheduleWatchBuild: vi.fn(),
-        markProjectIndexDirty: vi.fn(),
-        refreshProjectContext: commands.refreshProjectContext
+        refreshProjectContext: config.refreshProjectContext
       })
     )
-    documents.resources.bindServices({
-      saveText: (path, content) => persistence.onSave({ path, content })
-    })
-    const file = documents.openInBackground({ path: 'config.json', content: '{"old":true}' })
+    documents.resources.bindServices({ saveText: saves.saveText })
+    documents.openInBackground({ path: 'config.json', content: '{"old":true}' })
     const resource = documents.getResource('config.json')!
     const source = '{"namespace":"updated","packs":{"behaviorPack":"./behavior/"},"indentSpaces":2}'
     await resource.commit(source)
@@ -941,11 +944,11 @@ describe('project config persistence', () => {
       await saving
       expect(writeText).toHaveBeenCalledWith('config.json', source)
       expect(parseIdeProjectConfig).toHaveBeenCalledWith(source)
-      expect(commands.projectNamespace()).toBe('updated')
-      expect(commands.indentSpaces()).toBe(2)
-      expect(commands.packRoots()).toEqual({ behaviorPack: 'behavior' })
+      expect(config.projectNamespace()).toBe('updated')
+      expect(config.indentSpaces()).toBe(2)
+      expect(config.packRoots()).toEqual({ behaviorPack: 'behavior' })
       expect(resource.dirty.value).toBe(false)
-      expect(documents.isSaving(file.id)).toBe(false)
+      expect(resource.saving.value).toBe(false)
     } finally {
       scope.dispose()
     }
@@ -958,7 +961,7 @@ describe('project replacement', () => {
     const handle = {} as FileSystemDirectoryHandle
     vi.mocked(resolveWebProjectDirectoryHandle).mockResolvedValue(handle)
     opened.select(() => ({
-      ...opened.currentProject(),
+      ...opened.projectNow(),
       origin: 'opfs',
       locationKey: 'opfs:fixture'
     }))
@@ -972,7 +975,9 @@ describe('project replacement', () => {
   it('refuses grouped undo after an intervening member edit', async () => {
     const { documents, commands, scope } = setup()
     await commands.onProjectReplace(query, 'new', ['RP/a.json', 'RP/b.json'])
-    await Promise.all(documents.files().map(file => documents.getResource(file.path)!.flush()))
+    await Promise.all(
+      documents.resources.documents().map(file => documents.getResource(file.path)!.flush())
+    )
     expect(documents.controller.ownsHistory('undo', 'RP/a.json')).toBe(true)
     expect(documents.controller.ownsHistory('undo', 'RP/unrelated.json')).toBe(false)
     await documents.getResource('RP/b.json')!.commit('{"intervening":true}')
@@ -1028,15 +1033,17 @@ describe('project replacement', () => {
   it('rejects a plan after the project closes', async () => {
     const { documents, commands, search, scope } = setup()
     const original = search.planReplace.getMockImplementation()!
+    let clearing: Promise<void> | undefined
     search.planReplace.mockImplementationOnce(async (...args) => {
       const plan = await original(...args)
-      documents.clear()
+      clearing = documents.clear()
       return plan
     })
     await commands.onProjectReplace(query, 'new', ['RP/a.json'])
+    await clearing
     // Activation reset invalidates the in-flight command; do not keep a stale
     // error for a workspace that no longer owns the documents.
-    expect(documents.files()).toHaveLength(0)
+    expect(documents.resources.documents()).toHaveLength(0)
     expect(documents.controller.canUndo).toBe(false)
     scope.dispose()
   })
@@ -1048,7 +1055,7 @@ it('reuses the project search handle and releases it when the project changes', 
   await commands.onProjectSearch(query)
   await commands.onProjectSearch(query)
   expect(vi.mocked(createProjectSearch).mock.calls.length - before).toBe(1)
-  opened.select(() => ({ ...opened.currentProject(), id: 'next-project' }))
+  opened.select(() => ({ ...opened.projectNow(), id: 'next-project' }))
   await vi.waitFor(() => expect(search.dispose).toHaveBeenCalledOnce())
   scope.dispose()
   expect(search.dispose).toHaveBeenCalledOnce()
@@ -1065,7 +1072,7 @@ it('keeps command file lists owned by the requesting project activation', async 
   )
   f.setCommandBarOpen(() => true)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  f.opened.select(() => ({ ...f.opened.currentProject() }))
+  f.opened.select(() => ({ ...f.opened.projectNow() }))
   f.setCommandBarOpen(() => false)
   await vi.waitFor(() => expect(f.commands.commandFilesLoading()).toBe(false))
   f.listProjectFiles.mockResolvedValue(['BP/current.json'])
@@ -1099,11 +1106,13 @@ it('discards a delayed project search after the same project resets its document
 })
 
 function searchPanel(f: ReturnType<typeof setup>) {
-  const { host } = f.scope.run(() =>
+  const host = f.scope.run(() =>
     useIdeSidebarHost({
+      requests: useSidebarRequests(() => {}),
       project: f.opened.project,
-      currentProject: f.opened.currentProject,
+      projectNow: f.opened.projectNow,
       subscribeProjectChange: f.opened.subscribeProjectChange,
+      lifetime: createProjectLifetime(f.opened as never, f.documents),
       documents: f.documents,
       searchLoading: f.commands.searchLoading,
       searchError: f.commands.searchError,
@@ -1477,7 +1486,7 @@ it('rejects stale file-list errors after a project activation changes', async ()
   try {
     const pending = f.commands.collectCommandFiles()
     await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
-    f.opened.select(() => ({ ...f.opened.currentProject(), id: 'next-project' }))
+    f.opened.select(() => ({ ...f.opened.projectNow(), id: 'next-project' }))
     fail(new Error('Old project failed'))
     await pending
     expect(f.commands.commandFilesError()).toBeNull()

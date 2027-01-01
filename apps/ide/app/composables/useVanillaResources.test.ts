@@ -1,3 +1,5 @@
+import { savesText } from '../../test/savedFiles'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { expect, it, vi } from 'vitest'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createIdeDocuments } from './useIdeDocuments'
@@ -5,8 +7,10 @@ import { useVanillaResources } from './useVanillaResources'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { readVanillaFile } from '~/shared/vanillaSource'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
-import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
-import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
+import {
+  createEditorDefinitionRegistry,
+  workbenchSessionDefinitions
+} from '../../test/editorRegistry'
 import { createOpenedFileStore } from '~/utils/openedFiles'
 
 vi.mock('~/shared/vanillaSource', async original => ({
@@ -50,12 +54,12 @@ function fixture(extra: Partial<Parameters<typeof useVanillaResources>[0]> = {})
     fs,
     session: { applyChanges: vi.fn(async () => {}) }
   }
-  const workspace = createTestProjectWorkspace(project) as never as { currentProject(): never }
+  const workspace = createTestProjectWorkspace(project as never)
   const documents = createIdeDocuments()
-  documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchEditorDefinitions))
+  documents.tabHost.configureRegistry(createEditorDefinitionRegistry(workbenchSessionDefinitions))
   const imported = vi.fn()
   const resources = useVanillaResources({
-    currentProject: () => workspace.currentProject(),
+    lifetime: createProjectLifetime(workspace, documents),
     documents,
     packRoots: () => ({ behaviorPack: 'packs/behavior', resourcePack: 'packs/resources' }),
     captureFileChangeNotifications: () => vi.fn(async () => {}),
@@ -76,10 +80,10 @@ it('imports into the owning pack and preserves tab, session and view state while
   const bytes = new TextEncoder().encode('{"value":1}')
   vi.mocked(readVanillaFile).mockResolvedValue(bytes)
   f.documents.resources.bindServices({
-    saveText: async (target, text) => {
+    saveText: savesText(async (target, text) => {
       f.files.set(target, new TextEncoder().encode(text))
       return true
-    }
+    })
   })
   const { tab } = f.documents.open({ path, content: '{"value":1}', preview: false })
   const session = f.documents.tabHost.acquire(tab)

@@ -578,15 +578,19 @@ it('drains resources and captures physical write failures before rejecting the b
   expect(await barrier).toMatchObject({ errors: failures })
 })
 
-it('runs rename only after disk and mutation succeed', async () => {
+it('moves open resources after the files and before the workspace updates', async () => {
   const workspace = controller(() => [])
-  const renameOnDisk = vi.fn(async () => {})
-  const publishMutation = vi.fn(async () => {})
-  const remap = vi.fn()
-  await workspace.renamePath('a.json', 'b.json', { renameOnDisk, publishMutation, remap })
-  expect(renameOnDisk).toHaveBeenCalledOnce()
-  expect(publishMutation).toHaveBeenCalledOnce()
-  expect(remap).toHaveBeenCalledWith('a.json', 'b.json')
+  const steps: string[] = []
+  workspace.sources.set('a.png', new Uint8Array([1]))
+  await workspace.renamePath('a.png', 'b.png', {
+    renameOnDisk: async () => void steps.push('disk'),
+    remap: (from, to) => void steps.push(`${from} to ${to}`),
+    async publishMutation() {
+      steps.push('workspace')
+      expect(workspace.sources.getBytes('b.png')).toEqual(new Uint8Array([1]))
+    }
+  })
+  expect(steps).toEqual(['disk', 'a.png to b.png', 'workspace'])
 })
 
 it('does not remap when rename disk fails', async () => {
@@ -604,7 +608,7 @@ it('does not remap when rename disk fails', async () => {
   expect(remap).not.toHaveBeenCalled()
 })
 
-it('surfaces mutation failure after a successful rename without remapping', async () => {
+it('leaves resources at the new path when only the workspace update fails', async () => {
   const workspace = controller(() => [])
   const remap = vi.fn()
   await expect(
@@ -616,7 +620,7 @@ it('surfaces mutation failure after a successful rename without remapping', asyn
       remap
     })
   ).rejects.toThrow(/Filesystem rename succeeded.*workspace update failed/)
-  expect(remap).not.toHaveBeenCalled()
+  expect(remap).toHaveBeenCalledExactlyOnceWith('a.json', 'b.json')
 })
 
 it('closes open resources only after delete mutation succeeds', async () => {

@@ -6,7 +6,7 @@ import { BUFFERS } from '@salplabs/gpu'
  * showing an older frame, so there the last one is drawn again before the rest.
  *
  * `seconds` is the time since the frame before, 0 after a rest: nothing moved
- * meanwhile. A frame drawn by `now` instead of the display is `immediate`.
+ * meanwhile. A frame drawn by `drawImmediately` instead of the display is `immediate`.
  */
 export function frameLoop(
   draw: (seconds: number, now: number, immediate: boolean) => boolean,
@@ -50,7 +50,7 @@ export function frameLoop(
     request,
     rest,
     /** Draws at once, as after resizing a canvas, which clears it. */
-    now() {
+    drawImmediately() {
       cancel()
       again = BUFFERS
       run(performance.now(), true)

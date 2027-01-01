@@ -557,6 +557,7 @@ export function createVoxelTerrain(
     animating: () => fading.size > 0,
     keys: () => [...byKey.keys()],
     stats: () => ({ ...stats }),
+    heldBytes: () => arena.capacity() * VOXEL_QUAD_WORDS * 4,
     dispose
   }
 }

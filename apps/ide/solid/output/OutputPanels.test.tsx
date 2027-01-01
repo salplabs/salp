@@ -379,6 +379,37 @@ describe('native output presentation', () => {
     view.actions.remove()
     width.mockRestore()
   })
+  it('shows the samples of a new connection at once while the pointer is over a chart', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
+    const { state, commands } = fixture()
+    const send = commands.performance
+    const packet = (connection: number, entities?: number) => ({
+      type: 'diagnostics' as const,
+      connection,
+      schema: null,
+      frames: entities
+        ? [
+            {
+              event: {
+                type: 'StatEvent2',
+                tick: 1,
+                stats: [{ name: 'entities', values: [entities] }]
+              }
+            }
+          ]
+        : []
+    })
+    send.mockResolvedValueOnce(packet(1, 71)).mockResolvedValue(packet(1))
+    const view = mount(state, commands, 'performance')
+    await view.findByText('71')
+    fireEvent.pointerMove(view.getByLabelText('Entities'), { clientX: 0, clientY: 0 })
+    flush()
+    send.mockResolvedValueOnce(packet(2, 72)).mockResolvedValue(packet(2))
+    expect(await view.findByText('72', {}, { timeout: 3000 })).toBeTruthy()
+    view.unmount()
+    view.actions.remove()
+    width.mockRestore()
+  })
   it('restores a custom category when the schema arrives after reconnecting', async () => {
     const { state, commands } = fixture()
     const send = commands.performance

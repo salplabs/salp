@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+import { parseJsonc } from '@salplabs/ide-runtime/browser'
+import { afterEach, expect, it, vi } from 'vitest'
+import { opfsEntry } from '../../test/projectCatalog'
+import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/runtime/settled'
+import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createSession } from './createSession'
+
+const projects = vi.hoisted(() => new Map<string, unknown>())
+
+vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
+  openLanguageServer: () => new Promise(() => {}),
+  discoverProjectFiles: async () => [],
+  parseJsonc: vi.fn(async (source: string) => JSON.parse(source)),
+  parseIdeProjectConfig: async (source: string) => JSON.parse(source)
+}))
+vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
+  ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
+  scheduleIdleBuildWasmPrefetch: vi.fn(),
+  listWebCatalog: async () => ({ projects: [opfsEntry('one'), opfsEntry('two')], libraries: [] }),
+  checkWebCatalogProject: async (entry: object) => ({ entry, handle: {}, checkedAt: Date.now() }),
+  openCatalogProject: async (id: string) => projects.get(id)
+}))
+
+const PATH = 'BP/notes.txt'
+
+/** A project with files in memory. `held` delays its writes and builds. */
+function project(id: string) {
+  const files = new Map([
+    ['config.json', `{"namespace":"${id}"}`],
+    [PATH, id]
+  ])
+  const held = { write: Promise.resolve(), build: Promise.resolve() }
+  const writing = vi.fn()
+  const dispose = vi.fn(async () => {})
+  const building = vi.fn()
+  projects.set(id, {
+    ...opfsEntry(id),
+    buildMode: 'debug',
+    fs: {
+      list: async () => [],
+      exists: async (path: string) => files.has(path),
+      readText: async (path: string) => {
+        const text = files.get(path)
+        if (text === undefined) throw Object.assign(new Error('missing'), { code: 'not-found' })
+        return text
+      },
+      readBytes: async () => new Uint8Array(),
+      createDirectory: async () => {},
+      writeText: async (path: string, text: string) => {
+        writing(path)
+        await held.write
+        files.set(path, text)
+      }
+    },
+    session: {
+      applyChanges: async () => ({ revision: 1 }),
+      configure: async () => {},
+      setMode: async () => {},
+      cancel: () => {},
+      lint: async () => ({ diagnostics: [] }),
+      build: async () => {
+        building()
+        await held.build
+        return { warnings: [] }
+      },
+      dispose
+    }
+  })
+  return { files, held, writing, building, dispose }
+}
+
+const closers: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close()
+  projects.clear()
+})
+
+/** The real session with the first project open and its notes in a tab. */
+async function openFirst() {
+  localStorage.clear()
+  const one = project('one')
+  const two = project('two')
+  const scope = createLifetime()
+  const session = scope.run(createSession)
+  const { workspace } = session.library
+  const { documents } = session.editor
+  closers.push(async () => {
+    scope.dispose()
+    await documents.dispose()
+  })
+  /** What the user typed that the pane hasn't passed on yet. */
+  let typed: string | null = null
+  const editor: Partial<EditorCommands> = {
+    hasPendingEdits: () => typed !== null,
+    flushTab: async () => {
+      if (typed === null) return
+      const text = typed
+      typed = null
+      await documents.getResource(PATH)!.commit(text)
+    },
+    saveAll: () => documents.saveAll()
+  }
+  session.setEditor(editor as EditorCommands)
+  const opens = (id: string) =>
+    vi.waitFor(() => {
+      expect(workspace.projectNow()?.id).toBe(id)
+      expect(workspace.project()?.id).toBe(id)
+    })
+  await vi.waitFor(() => expect(session.library.visible()).toBe(true))
+  await workspace.openProject('one')
+  await opens('one')
+  const openNotes = async () => {
+    documents.resources.bindServices({
+      saveText: session.editor.saveText,
+      publishOverlay: (path, source, dirty) => session.editor.onOverlay({ path, source, dirty })
+    })
+    documents.open({ path: PATH, content: one.files.get(PATH)! })
+    await whenSettled()
+    return documents.getResource(PATH)!
+  }
+  return {
+    session,
+    workspace,
+    documents,
+    one,
+    two,
+    opens,
+    openNotes,
+    type: (t: string) => (typed = t)
+  }
+}
+
+it('saves the text that is still in a pane before another project opens', async () => {
+  const f = await openFirst()
+  await f.openNotes()
+  f.type('typed')
+  f.session.library.openRecent('two')
+  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
+  f.session.guard.resolveDirty('save')
+  await f.opens('two')
+  expect(f.one.files.get(PATH)).toBe('typed')
+  expect(f.two.files.get(PATH)).toBe('two')
+  expect(f.documents.hasUnsavedChangesNow()).toBe(false)
+})
+
+it('keeps the project and the text of a pane if the switch is cancelled', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  f.type('typed')
+  f.session.library.openRecent('two')
+  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
+  f.session.guard.resolveDirty('cancel')
+  await Promise.resolve()
+  expect(f.workspace.projectNow()?.id).toBe('one')
+  expect(notes.snapshot()).toMatchObject({ source: 'typed', dirty: true })
+  expect(f.one.files.get(PATH)).toBe('one')
+})
+
+it('asks and finishes a running save when a switch skips the first question', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  await notes.commit('typed')
+  const write = Promise.withResolvers<void>()
+  f.one.held.write = write.promise
+  const saving = notes.save()
+  await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+  const switching = f.workspace.openProject('two')
+  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
+  f.session.guard.resolveDirty('discard')
+  await whenSettled()
+  expect(f.one.dispose).not.toHaveBeenCalled()
+  write.resolve()
+  expect(await saving).toBe(true)
+  await switching
+  expect(f.one.files.get(PATH)).toBe('typed')
+  expect(f.one.dispose).toHaveBeenCalledOnce()
+  expect(f.two.files.get(PATH)).toBe('two')
+  expect(f.two.writing).not.toHaveBeenCalled()
+})
+
+it.each(['save', 'discard'] as const)(
+  'waits for a running save before it switches (%s)',
+  async decision => {
+    const f = await openFirst()
+    const notes = await f.openNotes()
+    await notes.commit('typed')
+    const write = Promise.withResolvers<void>()
+    f.one.held.write = write.promise
+    const saving = notes.save()
+    await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+    f.session.library.openRecent('two')
+    await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
+    f.session.guard.resolveDirty(decision)
+    await whenSettled()
+    expect(f.workspace.projectNow()?.id).toBe('one')
+    write.resolve()
+    expect(await saving).toBe(true)
+    await f.opens('two')
+    expect(f.one.files.get(PATH)).toBe('typed')
+    expect(f.two.writing).not.toHaveBeenCalled()
+  }
+)
+
+it('drops a change of the settings that is ready after the switch', async () => {
+  const f = await openFirst()
+  const parsing = Promise.withResolvers<void>()
+  const parsed = Promise.withResolvers<unknown>()
+  vi.mocked(parseJsonc).mockImplementationOnce(async () => {
+    parsing.resolve()
+    return parsed.promise
+  })
+  const edit = f.session.shell.editProjectConfig(() => '{"namespace":"late"}')
+  const rejected = expect(edit).rejects.toThrow()
+  await parsing.promise
+  await f.workspace.openProject('two')
+  await f.opens('two')
+  parsed.resolve({})
+  await rejected
+  expect(f.one.files.get('config.json')).toBe('{"namespace":"one"}')
+  expect(f.two.files.get('config.json')).toBe('{"namespace":"two"}')
+  expect(f.two.writing).not.toHaveBeenCalled()
+})
+
+it('does not show a build in the next project that ends after the switch', async () => {
+  const f = await openFirst()
+  const build = Promise.withResolvers<void>()
+  f.one.held.build = build.promise
+  const running = f.session.output.build.runBuild()
+  await vi.waitFor(() => expect(f.one.building).toHaveBeenCalled())
+  await f.workspace.openProject('two')
+  await f.opens('two')
+  build.resolve()
+  await running
+  await vi.waitFor(() => expect(f.session.output.build.state().phase).toBe('idle'))
+  expect(f.session.output.build.state().stats).toBeNull()
+})

@@ -7,6 +7,7 @@ import {
 } from '@salplabs/task-queue'
 
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
+import { nullIfMissing } from '~/utils/notFound'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import type {
   AnyEditorResource,
@@ -65,7 +66,9 @@ function isConflictResource(resource: AnyEditorResource): resource is Conflicted
 }
 
 function hasConflict(resource: ConflictedResource) {
-  return resource.kind === 'document' ? resource.snapshot().sourceConflict : resource.conflict.value
+  return resource.kind === 'document'
+    ? resource.snapshot().sourceConflict
+    : resource.snapshot().conflict
 }
 
 /** Conflicts for original files have their own lifetime, independent of project recovery. */
@@ -73,7 +76,7 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   let machine: ConflictResolveMachine = initialConflictResolve()
-  const currentConflicts = () =>
+  const conflictsNow = () =>
     documents.resources.list().filter(isConflictResource).filter(hasConflict)
   const conflicts = createMemo(() =>
     documents.resources
@@ -118,12 +121,11 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
 
   async function resolve(path: string, useDisk: boolean): Promise<boolean> {
     if (!conflictsAcceptWork(machine) || machine.phase === 'busy' || !files.has(path)) return false
-    const targets = currentConflicts()
+    const targets = conflictsNow()
       .filter(resource => resource.sourcePaths?.includes(path))
       .map(resource => ({
         resource,
-        revision:
-          resource.kind === 'document' ? resource.snapshot().revision : resource.revision.value
+        revision: resource.snapshot().revision
       }))
     if (!targets.length) return false
     const controller = documents.controller
@@ -143,33 +145,24 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
     setError(() => null)
     try {
       // Re-read the original: another program may have changed it again since Save failed.
-      const bytes = await operation.run(() => files.readBytes(path))
+      const bytes = await operation.run(() => nullIfMissing(() => files.readBytes(path)))
       if (!operation.isCurrent() || !areRegistered()) return false
-      if (
-        targets.some(
-          ({ resource, revision }) =>
-            (resource.kind === 'document'
-              ? resource.snapshot().revision
-              : resource.revision.value) !== revision
-        )
-      ) {
+      if (useDisk && !bytes)
+        throw new Error('The file was deleted. Keep your version to create it again.')
+      if (targets.some(({ resource, revision }) => resource.snapshot().revision !== revision)) {
         throw new Error('The file changed while resolving the conflict. Try again.')
       }
       for (const { resource, revision } of targets) {
         if (!hasConflict(resource)) continue
         if (!operation.isCurrent() || !documents.resources.forPath(path).includes(resource))
           return false
-        if (
-          (resource.kind === 'document'
-            ? resource.snapshot().revision
-            : resource.revision.value) !== revision
-        )
+        if (resource.snapshot().revision !== revision)
           throw new Error('The file changed while resolving the conflict. Try again.')
         if (resource.kind === 'document') {
-          const text = decodeFileText(files.displayPath(path), bytes)
+          const text = bytes && decodeFileText(files.displayPath(path), bytes)
           if (!resource.observeExternalSource(text, revision))
             throw new Error('The file changed while resolving the conflict. Try again.')
-        } else resource.observeExternalBytes(bytes.slice(), revision)
+        } else resource.observeExternalBytes(bytes, revision)
         if (!(await operation.run(() => resource.resolveConflict(useDisk, revision)))) {
           throw new Error('The file changed while resolving the conflict. Try again.')
         }
@@ -179,7 +172,7 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
       if (
         operation.isCurrent() &&
         areRegistered() &&
-        currentConflicts().some(resource => resource.sourcePaths?.includes(path))
+        conflictsNow().some(resource => resource.sourcePaths?.includes(path))
       ) {
         setError(() => (cause instanceof Error ? cause.message : String(cause)))
       }

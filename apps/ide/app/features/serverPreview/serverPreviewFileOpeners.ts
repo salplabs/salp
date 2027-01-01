@@ -65,35 +65,32 @@ const blockPreview: ServerPreviewKind = {
   open: (documents, input) => documents.openEditorTab(createServerBlockPreviewTab(input))
 }
 
-export const serverPreviewFileOpeners: readonly FileOpenerDefinition[] = [
-  {
-    id: 'server-entity-preview',
-    editorKinds: ['server-entity-preview'],
-    actionId: 'explorer.serverEntityPreview',
-    label: 'Server Entity Preview',
-    sourceAction: {
-      id: 'preview.viewServerEntity',
-      title: 'Preview',
-      category: 'Server Entity',
-      keywords: ['entity', 'server', 'preview']
-    },
-    icon: 'i-lucide-box',
-    supports: ({ fileType }) => supportsServerEntityPreviewType(fileType),
-    open: (request, host) => openServerPreview(host, request, entityPreview)
+export const serverEntityFileOpener: FileOpenerDefinition = {
+  id: 'server-entity-preview',
+  actionId: 'explorer.serverEntityPreview',
+  label: 'Server Entity Preview',
+  sourceAction: {
+    id: 'preview.viewServerEntity',
+    title: 'Preview',
+    category: 'Server Entity',
+    keywords: ['entity', 'server', 'preview']
   },
-  {
-    id: 'server-block-preview',
-    editorKinds: ['server-block-preview'],
-    actionId: 'explorer.serverBlockPreview',
-    label: 'Server Block Preview',
-    sourceAction: {
-      id: 'preview.viewServerBlock',
-      title: 'Preview',
-      category: 'Server Block',
-      keywords: ['block', 'server', 'preview']
-    },
-    icon: 'i-lucide-box',
-    supports: ({ fileType }) => supportsServerBlockPreviewType(fileType),
-    open: (request, host) => openServerPreview(host, request, blockPreview)
-  }
-]
+  icon: 'i-lucide-box',
+  supports: ({ fileType }) => supportsServerEntityPreviewType(fileType),
+  open: (request, host) => openServerPreview(host, request, entityPreview)
+}
+
+export const serverBlockFileOpener: FileOpenerDefinition = {
+  id: 'server-block-preview',
+  actionId: 'explorer.serverBlockPreview',
+  label: 'Server Block Preview',
+  sourceAction: {
+    id: 'preview.viewServerBlock',
+    title: 'Preview',
+    category: 'Server Block',
+    keywords: ['block', 'server', 'preview']
+  },
+  icon: 'i-lucide-box',
+  supports: ({ fileType }) => supportsServerBlockPreviewType(fileType),
+  open: (request, host) => openServerPreview(host, request, blockPreview)
+}

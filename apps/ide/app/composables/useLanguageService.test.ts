@@ -2,13 +2,14 @@ import { problemsOf } from '~/utils/problemTable'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
-import { createSignal, flush } from '@solidjs/signals'
+import type { ProjectSelection } from '~/utils/projectOperation'
+import { flush } from '@solidjs/signals'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
-  type UseLanguageServiceOptions,
+  type LanguageRequests,
   useLanguageService as createService
 } from './useLanguageService'
 import {
@@ -18,8 +19,13 @@ import {
 } from '@salplabs/ide-runtime/browser'
 
 const newLifetime = trackLifetimes()
-const useLanguageService: typeof createService = (...args) => {
-  return newLifetime().run(() => createService(...args))
+function useLanguageService({
+  workspace,
+  ...requests
+}: LanguageRequests & { workspace: ProjectSelection }) {
+  const service = newLifetime().run(() => createService(workspace))
+  service.answerRequests(requests)
+  return service
 }
 
 type ConnectionEvents = {
@@ -108,9 +114,13 @@ afterEach(() => {
   mocks.nextSeed = null
 })
 
-function nativeService(id: string, options: Partial<UseLanguageServiceOptions> = {}) {
+function nativeService(id: string, options: Partial<LanguageRequests> = {}) {
   return useLanguageService({
-    project: createSignal({ id, origin: 'native', locationKey: `/tmp/${id}` })[0] as never,
+    workspace: createTestProjectWorkspace({
+      id,
+      origin: 'native',
+      locationKey: `/tmp/${id}`
+    }) as never,
     loadFile: vi.fn(async () => null),
     documentOf: () => undefined,
     workspaceDocuments: () => [],
@@ -269,7 +279,7 @@ describe('useLanguageService recovery', () => {
   it('waits for an already detached host before opening a replacement', async () => {
     const project = { id: 'switch-close', origin: 'native', locationKey: '/tmp/switch-close' }
     const service = useLanguageService({
-      project: createSignal(project)[0] as never,
+      workspace: createTestProjectWorkspace(project) as never,
       loadFile: async () => null,
       documentOf: () => undefined,
       workspaceDocuments: () => [],
@@ -295,7 +305,7 @@ describe('useLanguageService recovery', () => {
 
   it('awaits release of a host still opening when disconnection starts', async () => {
     const service = useLanguageService({
-      project: () => null,
+      workspace: createTestProjectWorkspace(null),
       loadFile: async () => null,
       documentOf: () => undefined,
       workspaceDocuments: () => [],
@@ -394,9 +404,7 @@ describe('useLanguageService recovery', () => {
       locationKey: '/tmp/demo'
     })
     const service = useLanguageService({
-      project: project.project as never,
-      currentProject: project.currentProject as never,
-      subscribeProjectChange: project.subscribeProjectChange as never,
+      workspace: project as never,
       loadFile: vi.fn(async () => null),
       documentOf: () => undefined,
       workspaceDocuments: () => [],
@@ -555,6 +563,9 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     expect(mocks.connections).toHaveLength(opened)
     expect(mocks.connections.at(-1)?.dispose).toHaveBeenCalledOnce()
     expect(lsp.log().at(-1)).toMatchObject({ level: 'error' })
+    expect(lsp.log().at(-1)!.message).toBe(
+      `Language server stopped after ${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} reconnect attempts (worker crashed). Restart it from the status bar.`
+    )
 
     await lsp.restart()
     expect(lsp.status()).toBe('ready')
@@ -599,7 +610,8 @@ describe('useLanguageService recovery budget and diagnostics', () => {
 describe('files other programs change', () => {
   it('raises the index revision once per update and passes the paths on', async () => {
     const onOutsideChanges = vi.fn()
-    const lsp = nativeService('outside', { onOutsideChanges })
+    const lsp = nativeService('outside')
+    const stop = lsp.onOutsideChanges(onOutsideChanges)
     await vi.waitFor(() => expect(lsp.indexReady()).toBe(true))
     const before = lsp.indexRevision()
     const changes = { paths: ['BP/a.json', 'RP/b.png'], everything: false }
@@ -609,6 +621,10 @@ describe('files other programs change', () => {
     expect(lsp.indexRevision()).toBe(before + 1)
     expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith(changes)
     expect(mocks.clients.at(-1)!.storedOutside).toHaveBeenCalledExactlyOnceWith(changes)
+    stop()
+    connection.onOutsideChanges!(changes)
+    expect(onOutsideChanges).toHaveBeenCalledOnce()
+    lsp.onOutsideChanges(onOutsideChanges)
 
     // A connection that was given up has nothing to say about this project.
     await lsp.disconnect()
@@ -683,9 +699,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
   let finish!: (value: { path: string; content: string }) => void
   const openLocation = vi.fn()
   const service = useLanguageService({
-    project: project.project as never,
-    currentProject: project.currentProject as never,
-    subscribeProjectChange: project.subscribeProjectChange as never,
+    workspace: project as never,
     loadFile: () =>
       new Promise(resolve => {
         finish = resolve
@@ -698,7 +712,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
   await vi.waitFor(() => expect(service.status()).toBe('ready'))
   const old = mocks.clientOptions[0]!
   const pending = old.loadFile('a.json')
-  project.select(() => ({ ...project.currentProject() }))
+  project.select(() => ({ ...project.projectNow() }))
   finish({ path: 'a.json', content: '{}' })
   expect(await pending).toBeNull()
   await old.openLocation('a.json')
@@ -730,11 +744,11 @@ it('keeps notifications admitted during the same connection handshake', async ()
     initialize = resolve
   })
   const service = useLanguageService({
-    project: createSignal({
+    workspace: createTestProjectWorkspace({
       id: 'handshake-notify',
       origin: 'native',
       locationKey: '/tmp/lease'
-    })[0] as never,
+    }) as never,
     loadFile: async () => null,
     documentOf: () => undefined,
     workspaceDocuments: () => [],
@@ -756,11 +770,11 @@ it('keeps notifications admitted during the same connection handshake', async ()
 
 it('ignores a notification failure belonging to a retired connection generation', async () => {
   const service = useLanguageService({
-    project: createSignal({
+    workspace: createTestProjectWorkspace({
       id: 'late-notification',
       origin: 'native',
       locationKey: '/tmp/lease'
-    })[0] as never,
+    }) as never,
     loadFile: async () => null,
     documentOf: () => undefined,
     workspaceDocuments: () => [],

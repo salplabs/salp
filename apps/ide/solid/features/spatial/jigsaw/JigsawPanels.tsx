@@ -15,11 +15,7 @@ const fileName = (path: string) => path.split('/').at(-1) ?? path
 export function JigsawPartsTitle(props: PanelProps) {
   const e = () => props.jigsaw.editor
   const identifier = () => (e().structureSet() ?? e().structure())?.identifier ?? ''
-  const unsaved = () => {
-    const files = props.runtime.props.files
-    void files?.linkedRevision()
-    return files?.hasUnsavedChanges() ?? false
-  }
+  const unsaved = () => props.runtime.props.files?.dirty.value ?? false
   return (
     <PanelIdentity
       icon={e().structureSet() ? 'map' : 'puzzle'}

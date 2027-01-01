@@ -136,8 +136,7 @@ pub(crate) fn apply(
                 history: salp_export::History::File(identity.ledger.as_std_path()),
                 minimum: None,
             }
-            .assign_one(&authored)
-            .map(|(allocation, _)| allocation)
+            .advance(&authored)
             .map_err(|error| {
                 BuildError::Other(format!(
                     "Could not version the {} packs: {error}",

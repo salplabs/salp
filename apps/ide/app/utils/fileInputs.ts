@@ -11,7 +11,7 @@ import type { ProjectOperation } from './projectOperation'
 /** Captures disk and live inputs without replacing them with clean source-cache entries. */
 export function captureFileInputs(
   operation: ProjectOperation,
-  documents: Pick<IdeDocuments, 'getResource' | 'resources' | 'getByPath'>
+  documents: Pick<IdeDocuments, 'getResource' | 'resources'>
 ) {
   const inputs = new Map<string, AuthoredFilePrecondition>()
   const owners = new Map<string, ReturnType<typeof documents.getResource>>()
@@ -94,9 +94,7 @@ export function captureFileInputs(
     const states = await Promise.all(paths.map(capture))
     return paths.filter((path, index) => {
       const state = states[index]!
-      return (
-        state.disk !== null || state.document !== null || state.overlay || documents.getByPath(path)
-      )
+      return state.disk !== null || state.document !== null || state.overlay
     })
   }
   return {

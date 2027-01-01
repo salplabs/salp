@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
 
-it('guards every retained dirty member before a logical feature tab closes and deduplicates bulk requests', async () => {
+it('closes every member of a collapsed feature tab, each of them once', async () => {
   const documents = useIdeWorkspace()
   const first = documents.open({ path: 'a.json', content: '{}', preview: false }).tab
   await documents.tabGroups.switchMember(
@@ -14,7 +14,6 @@ it('guards every retained dirty member before a logical feature tab closes and d
     () => documents.open({ path: 'b.json', content: '{}', preview: false }).tab.id
   )
   const child = (documents.groupStore.getActiveTab() ?? null)!
-  await documents.getResource(first.path)!.commit('{"draft":true}')
   let view!: SalpEditorWorkspaceView
   const actions = workspaceActions()
   const wrapper = mountOwner(() => {
@@ -28,24 +27,15 @@ it('guards every retained dirty member before a logical feature tab closes and d
     )
   })
   try {
-    view.onRequestClose(child.id)
-    expect(actions.requestCloseMany).toHaveBeenCalledOnce()
-    const members = actions.requestCloseMany.mock.calls[0]![0]
-    expect(members).toEqual([
-      expect.objectContaining({ id: first.id, path: 'a.json', dirty: true }),
-      expect.objectContaining({ id: child.id, path: 'b.json', dirty: false })
-    ])
+    view.requestClose([child.id])
+    expect(actions.requestClose).toHaveBeenLastCalledWith([first.id, child.id])
     expect(documents.snapshot().tabs).toHaveLength(2)
-    actions.requestCloseMany.mockClear()
-    view.onRequestCloseMany([child.id, first.id])
-    expect(actions.requestCloseMany).toHaveBeenCalledWith(members)
-    actions.requestCloseMany.mockClear()
+    view.requestClose([child.id, first.id])
+    expect(actions.requestClose).toHaveBeenLastCalledWith([first.id, child.id])
     documents.tabGroups.toggleExpanded(documents.tabGroups.groupForTab(child.id)!.id)
-    view.onRequestClose(child.id)
-    expect(actions.requestClose).toHaveBeenCalledWith(
-      expect.objectContaining({ id: child.id, dirty: false })
-    )
-    expect(actions.requestCloseMany).not.toHaveBeenCalled()
+    view.requestClose([child.id])
+    expect(actions.requestClose).toHaveBeenLastCalledWith([child.id])
+    expect(actions.requestClose).toHaveBeenCalledTimes(3)
   } finally {
     wrapper.unmount()
     await documents.clear()

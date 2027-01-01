@@ -7,46 +7,24 @@ import { fileURLToPath } from 'node:url'
 import { htmlModuleFiles } from './inlineStartupAssets.mjs'
 import { checkNoVanillaAssets } from './vanillaAssets.mjs'
 
-export const STUDIO_CONTRIBUTIONS = {
-  'json-form': {
-    source: 'solid/features/json-form/jsonFormFeatureContribution.ts'
-  },
-  flow: {
-    source: 'solid/features/flow/flowFeatureContribution.ts'
-  },
-  spatial: {
-    source: 'solid/features/spatial/spatialFeatureContribution.ts'
-  },
-  world: {
-    source: 'solid/features/world/worldFeatureContribution.ts'
-  },
-  texture: {
-    source: 'solid/features/texture/textureFeatureContribution.ts'
-  },
-  model: {
-    source: 'solid/features/model/modelFeatureContribution.ts'
-  },
-  particle: {
-    source: 'solid/features/particle/particleFeatureContribution.ts'
-  },
-  dialogue: {
-    source: 'solid/features/dialogue/dialogueFeatureContribution.ts'
-  },
-  'server-preview': {
-    source: 'solid/features/serverPreview/serverPreviewFeatureContribution.ts'
-  }
+export const STUDIO_PARTS = {
+  'json-form': 'solid/features/json-form/parts.ts',
+  flow: 'solid/features/flow/parts.ts',
+  spatial: 'solid/features/spatial/parts.ts',
+  world: 'solid/features/world/parts.ts',
+  texture: 'solid/features/texture/parts.ts',
+  model: 'solid/features/model/parts.ts',
+  particle: 'solid/features/particle/parts.ts',
+  dialogue: 'solid/features/dialogue/parts.ts',
+  'server-preview': 'solid/features/serverPreview/parts.ts'
 }
 
 /** Vite can merge HTML entries and emit shared chunks under hashed manifest keys. */
 export function studioManifestEntries(manifest, { allowMissingServerPreview = false } = {}) {
-  return Object.entries(STUDIO_CONTRIBUTIONS).flatMap(([name, { source }]) => {
+  return Object.entries(STUDIO_PARTS).flatMap(([name, source]) => {
     const matches = Object.entries(manifest).filter(([key, entry]) => (entry.src ?? key) === source)
     if (allowMissingServerPreview && name === 'server-preview' && matches.length === 0) return []
-    assert.equal(
-      matches.length,
-      1,
-      `expected exactly one ${name} studio contribution in the manifest`
-    )
+    assert.equal(matches.length, 1, `expected exactly one ${name} studio in the manifest`)
     const [key, entry] = matches[0]
     assert.equal(entry.isDynamicEntry, true, `${source} must remain dynamic`)
     return [{ name, source, key, entry }]
@@ -90,8 +68,7 @@ function startupManifestGraph(manifest, html) {
   // galleries and examples have their own entry and cannot hide behind this graph.
   for (const key of main.dynamicImports ?? []) visit(key)
   for (const [source, name] of [
-    ['solid/features/ideFeatures.ts', 'ideFeatures'],
-    ['app/workbench/editor/ideComposition.ts', 'ideComposition'],
+    ['solid/features/editors.ts', 'editors'],
     ['solid/runtime/host.ts', 'host'],
     ['solid/runtime/mount.ts', 'mount'],
     ['solid/shell/mountShell.tsx', 'mountShell'],

@@ -4,12 +4,12 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
 interface ExampleSourceTab extends IdeTabBase {
   kind: 'example-source'
-  documentId: string
+  sourceDocument: true
   path: string
 }
 declare module '~/workbench/editor/ideTabs' {
   interface ContributedEditorTabs {
-    'example-source': ExampleSourceTab
+    'example-source'?: ExampleSourceTab
   }
 }
 
@@ -21,14 +21,14 @@ it('opens, reuses, renames and closes a feature-defined source tab without shell
       id: createTabId(),
       kind: 'example-source',
       path: document.path,
-      documentId: document.id,
+      sourceDocument: true,
       title: 'Example · cow.json',
       preview: false,
       presentation: { icon: 'i-example', titlePrefix: 'Example' }
     }))
   const first = open()
   expect(open().tab.id).toBe(first.tab.id)
-  expect(workspace.snapshot().documents).toHaveLength(1)
+  expect(workspace.resources.documents()).toHaveLength(1)
   workspace.remapPath('BP/entities', 'BP/mobs')
   expect(first.tab.path).toBe('BP/mobs/cow.json')
   expect(first.tab.title).toBe('Example · cow.json')

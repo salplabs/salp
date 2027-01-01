@@ -12,7 +12,7 @@ import {
  * one winning. An item or embedded look the file does not declare is the
  * placed one.
  */
-export function blockMaterialsNow(
+export function activeBlockMaterials(
   document: unknown,
   kind: BlockVisualKind,
   holds: (condition: string | null) => boolean | null

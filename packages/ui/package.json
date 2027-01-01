@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
     "./key-set": "./src/key-set.ts",
+    "./view-shown": "./src/view-shown.ts",
     "./motion": "./src/motion.ts",
     "./number-expression": "./src/controls/number-expression.ts",
     "./sidebar-types": "./src/sidebar-types.ts",

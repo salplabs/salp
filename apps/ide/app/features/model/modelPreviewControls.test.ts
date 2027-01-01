@@ -4,8 +4,14 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelPreviewTab } from './modelContracts'
 import { modelPreviewActionAdapter, modelPreviewControls } from './modelPreviewControls'
-import { modelEditorDefinitions } from './modelEditorDefinitions'
-import { serverPreviewEditorDefinitions } from '../serverPreview/serverPreviewEditorDefinitions'
+import {
+  modelEditSessionDefinition,
+  modelPreviewSessionDefinition
+} from './modelSessionDefinitions'
+import {
+  serverBlockSessionDefinition,
+  serverEntitySessionDefinition
+} from '../serverPreview/serverPreviewSessionDefinitions'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab
@@ -23,8 +29,10 @@ describe('Model viewer toolbar ownership', () => {
     'keeps model and server preview controls in their own sessions',
     async serverTab => {
       const registry = createEditorDefinitionRegistry([
-        ...modelEditorDefinitions,
-        ...serverPreviewEditorDefinitions
+        modelPreviewSessionDefinition,
+        modelEditSessionDefinition,
+        serverEntitySessionDefinition,
+        serverBlockSessionDefinition
       ])
       const host = new TabHost({ registry })
       const model = host.acquire(createModelPreviewTab({ id: 'model', path: 'RP/entity/cow.json' }))

@@ -303,7 +303,7 @@ export function useSourceControl(host: SidebarHost, toast: NotificationSink) {
     const untracked = targets
       .filter(entry => entry.untracked)
       .map(entry => entry.path.replace(/\/$/, ''))
-    const discarded = host.unsavedEdits(untracked)
+    const discarded = host.unsavedEditsNow(untracked)
     return mutate(
       async (git, owner) => {
         if (tracked.length > 0) await owner.runWrite(() => git.discard(tracked))

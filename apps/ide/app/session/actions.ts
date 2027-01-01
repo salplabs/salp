@@ -1,17 +1,18 @@
-import { createEffect, createSignal, untrack } from '@solidjs/signals'
+import { untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
 import { useIdeAppActions, type IdeAppActionsOptions } from '~/composables/useIdeAppActions'
 import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import type { createFeatureTabs } from './documents'
 import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
+import type { SidebarRequests } from '~/composables/useSidebarRequests'
 import type { useLanguageService } from '~/composables/useLanguageService'
-import type { SidebarClipboardTarget, SidebarHost } from '~/shared/sidebarHost'
+import type { SidebarHost } from '~/shared/sidebarHost'
+import { agentToolkits } from '~/features/featureComposition'
 import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
-import type { IdeAction } from '~/utils/actions'
 import { updatePreference } from '~/utils/idePreferences'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import type { Project, createLibrary } from './project'
 import type {
   createLayout,
@@ -20,7 +21,7 @@ import type {
   createLayoutDialogs
 } from './layout'
 import type { createWorldDiscovery } from './worlds'
-import type { createBuildTargets } from './build'
+import type { Builds, BuildTargets } from './build'
 import type { createDebugger } from './output'
 import type { createFeatures } from './features'
 import type { trackFiles } from './files'
@@ -28,6 +29,7 @@ import type { trackFiles } from './files'
 export function commandSources(
   dialogs: ReturnType<typeof createLayoutDialogs>,
   projectCommands: ReturnType<typeof useIdeProjectCommands>,
+  config: ProjectConfig,
   { featureTabProject, explorerFeatureGroups }: ReturnType<typeof createFeatureTabs>,
   openFile: ReturnType<typeof useIdeFileOpeners>['openExplorerFile']
 ) {
@@ -43,7 +45,7 @@ export function commandSources(
     featureGroupsError: featureTabProject.error,
     refreshFeatureGroups: featureTabProject.refresh,
     openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
-    resolveProjectFileIcon: projectCommands.resolveProjectFileIcon,
+    resolveProjectFileIcon: config.resolveProjectFileIcon,
     commandFiles: projectCommands.commandFiles,
     commandFilesLoading: projectCommands.commandFilesLoading,
     commandSymbols: projectCommands.commandSymbols,
@@ -60,7 +62,8 @@ type ActionSources = {
   project: Project
   layout: ReturnType<typeof createLayout>
   projectCommands: ReturnType<typeof useIdeProjectCommands>
-  targets: ReturnType<typeof createBuildTargets>
+  config: ProjectConfig
+  targets: BuildTargets
   featureStudio: ReturnType<typeof createFeatures>['featureStudio']
 }
 
@@ -74,8 +77,9 @@ export function createActions(
       | 'withDirtyGuard'
       | 'restartLanguageServer'
       | 'lint'
-      | 'newFile'
+      | 'agentActions'
     > & {
+      builds: Builds
       panelLayout: ReturnType<typeof createPanelLayout>
       sidebarLayout: ReturnType<typeof createSidebarLayout>
       dialogs: ReturnType<typeof createLayoutDialogs>
@@ -84,13 +88,14 @@ export function createActions(
       debugging: ReturnType<typeof createDebugger>
       status: ReturnType<typeof trackFiles>
       fileIntake: ReturnType<typeof useIdeFileIntake>
-      focusSearch(seed: string | null): void
+      sidebarRequests: SidebarRequests
     }
 ) {
   const {
     project: { workspace, documents },
-    layout: { panels, mobileViewport },
+    layout: { panels },
     projectCommands,
+    config,
     panelLayout,
     sidebarLayout,
     targets,
@@ -109,52 +114,21 @@ export function createActions(
   const { toggleConsole, showLibrary, openConsole, showLanguageServerLog, showProblems } =
     panelLayout
   const { openCommandBar, openProfileSettings, openServerSettings } = dialogs
-  const {
-    toggleSidebar,
-    toggleSecondarySidebar,
-    focusOrToggleSidebarPane,
-    desktopSidebarPaneId,
-    desktopSecondaryPaneId,
-    mobileSidebarPaneId
-  } = sidebarLayout
-  const {
-    bdsServer,
-    minecraftSync,
-    deviceLink,
-    liveReload,
-    buildMethod,
-    userBuild,
-    selectProfile,
-    launchDedicatedServer
-  } = targets
-  const {
-    exportPackAction,
-    exportTemplateAction,
-    exportWorldAction,
-    importPackAction,
-    refreshProjectContext
-  } = projectCommands
+  const { toggleSidebar, toggleSecondarySidebar, focusOrToggleSidebarPane } = sidebarLayout
+  const { bdsServer } = options.builds.server
+  const { selectProfile } = options.builds.profile
+  const { minecraftSync, deviceLink, liveReload, buildMethod, userBuild, launchDedicatedServer } =
+    targets
+  const { exportPackAction, exportTemplateAction, exportWorldAction, importPackAction } =
+    projectCommands
   /** The selected text that "Find in Files" starts with, if it is short and on a single line. */
   function selectionSearchSeed(): string | null {
     const text = typeof document === 'undefined' ? '' : (document.getSelection()?.toString() ?? '')
     return text && !text.includes('\n') && text.length <= 200 ? text : null
   }
-  const [clipboardTarget, setClipboardTarget] = createSignal<SidebarClipboardTarget | null>(null, {
-    // Menus only need to know what is available. Commands read the current rows when they run.
-    equals: (previous, next) =>
-      previous?.canCopy === next?.canCopy && previous?.canPaste === next?.canPaste
-  })
-  // A hidden Explorer stays mounted and loses focus without an event, so it doesn't reset
-  // `clipboardTarget`.
-  const explorerShown = () =>
-    mobileViewport()
-      ? mobileSidebarPaneId() === 'explorer'
-      : desktopSidebarPaneId() === 'explorer' || desktopSecondaryPaneId() === 'explorer'
-  /** The agent is created later and adds its commands then. */
-  const [agentCommands, setAgentCommands] = createSignal<IdeAction[]>([], { ownedWrite: true })
   const { ideActions, actionContext } = useIdeAppActions({
-    agentActions: agentCommands,
-    clipboardTarget: () => (explorerShown() ? clipboardTarget() : null),
+    agentActions: options.agentActions,
+    clipboardTarget: sidebarLayout.clipboardTarget,
     navigation: options.navigation,
     workspace,
     hasEditor,
@@ -215,8 +189,8 @@ export function createActions(
           },
           { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
         )),
-    newFile: options.newFile,
-    findInFiles: () => options.focusSearch(selectionSearchSeed()),
+    newFile: () => options.sidebarRequests.requestCreate('file'),
+    findInFiles: () => options.sidebarRequests.focusSearch({ seed: selectionSearchSeed() }),
     exportPackAction,
     developmentExportAction: projectCommands.developmentExportAction,
     openExportDialog: projectCommands.openExportDialog,
@@ -232,26 +206,21 @@ export function createActions(
       untrack(workspace.runtimeKind) === 'tauri' ? () => void liveReload.leaveWorld() : undefined,
     leaveMinecraftWorldAvailable: () => liveReload.canLeaveWorld(),
     exportProfileAction: projectCommands.exportProfileAction,
-    buildProfiles: projectCommands.buildProfiles,
+    buildProfiles: config.buildProfiles,
     buildDownloads: buildMethod.exports,
     templateWorlds: worlds.targets,
     worldDiscovery: worlds.status,
     exportTemplateAction,
     exportWorldAction,
     importPackAction,
-    refreshProjectContext,
+    refreshProjectContext: config.refreshProjectContext,
     openFeatureStudio: kind => featureStudio.open({ kind }),
     openSettings: dialogs.openSettings,
     openAbout: () => dialogs.setAboutOpen(true),
     minecraftSync,
     startGuidedTour: dialogs.startGuidedTour
   })
-  return {
-    ideActions,
-    actionContext,
-    setClipboardTarget: (target: SidebarClipboardTarget | null) => setClipboardTarget(() => target),
-    setAgentCommands
-  }
+  return { ideActions, actionContext }
 }
 
 export function connectAgent(
@@ -259,33 +228,32 @@ export function connectAgent(
     ready(): boolean
     sidebarHost: SidebarHost
     languageService: ReturnType<typeof useLanguageService>
-    previewServices: ReturnType<typeof useIdePreviewServices>
-    setAgentCommands: ReturnType<typeof createActions>['setAgentCommands']
+    projectFiles: ProjectFiles
   }
 ) {
   const {
-    project: { workspace, documents },
+    project: { workspace, documents, lifetime },
     layout: { panels },
     projectCommands,
     targets: { draftTests },
     featureStudio,
     sidebarHost,
     languageService,
-    previewServices
+    projectFiles
   } = options
-  const { agent, actions: threadActions } = useIdeAgent({
+  return useIdeAgent({
     ready: options.ready,
-    currentProject: workspace.currentProject,
+    projectNow: workspace.projectNow,
     sidebarHost,
     workspace: {
-      captureOperation: ownsRequest =>
-        captureProjectOperation(workspace.currentProject, documents, ownsRequest),
+      captureOperation: lifetime.capture,
       documents,
       sidebarHost,
       languageService,
-      listProjectFiles: opened => previewServices.listProjectFilesCached(opened),
+      listProjectFiles: projectFiles.list,
       findProjectMatches: projectCommands.findProjectMatches,
-      featurePlanner: featureStudio.planner
+      featurePlanner: featureStudio.planner,
+      toolkits: agentToolkits
     },
     bridge: {
       openThreadTab(threadId, title) {
@@ -305,6 +273,4 @@ export function connectAgent(
       drafts: draftTests
     }
   })
-  createEffect(threadActions, actions => void options.setAgentCommands(actions))
-  return agent
 }

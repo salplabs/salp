@@ -24,8 +24,9 @@ import {
   type ProjectDraft
 } from '@salplabs/ide-runtime/browser/drafts'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
-import type { GeometrySources } from './visualToolkit'
-import { ideContributions } from '~/workbench/editor/ideComposition'
+import type { AgentToolkit, GeometrySources } from './visualToolkit'
+import type { ModelCommandToolkit } from './modelCommandToolkit'
+import { hasUnsavedResourceChangesNow, revisionNow } from '@salplabs/ide-core/workspace'
 import { requestDraftJsonEditorModels } from '~/workbench/lsp/requestDraftJsonEditorModels'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import type { AgentProject } from './workspace'
@@ -42,14 +43,21 @@ export type IdeAgentWorkspaceOptions = {
     Partial<Pick<ReturnType<typeof useLanguageService>, 'indexReady' | 'indexError'>>
   /** Create Feature's planner, for ListFeatures and CreateFeature. */
   featurePlanner?: FeaturePlanner
+  toolkits: AgentToolkits
 }
+
+/** Loaders of the code that features lend to the agent's tools, by the id of the toolkit. */
+export type AgentToolkits = {
+  readonly [Id in Toolkit['id']]: () => Promise<Extract<Toolkit, { id: Id }>>
+}
+type Toolkit = AgentToolkit | ModelCommandToolkit
 
 /** Semantic questions come in bursts; analysis of a draft is not kept between them. */
 const DRAFT_ANALYSIS_IDLE = 60_000
 
 /** The agent adapts captured project operations to its tool contract. */
 export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): AgentProject {
-  const { documents, sidebarHost, languageService, featurePlanner } = options
+  const { documents, sidebarHost, languageService, featurePlanner, toolkits } = options
   /**
    * Layered geometry lookups, as previews resolve them: identifier finds
    * over the project and the selected release, reads through buffers,
@@ -81,14 +89,13 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
   }
   const live: Omit<AgentProject, 'drafts'> = {
     async capabilities() {
-      const contributions = ideContributions()
-      const operation = captureAgentOperation(() => ideContributions() === contributions)
+      const operation = captureAgentOperation()
       const error = languageService.indexError?.()
       const connected = !!languageService.connection()
       const ready = connected && (languageService.indexReady?.() ?? true)
       return operation.run(() =>
         captureProjectCapabilities({
-          toolkitIds: contributions.listAgentToolkitIds(),
+          toolkitIds: Object.keys(toolkits),
           featureKinds: featurePlanner?.kinds().map(kind => kind.id) ?? [],
           ...(featurePlanner ? { vanillaFeatures: () => featurePlanner.vanillaAvailable() } : {}),
           analysis: ready
@@ -134,23 +141,17 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
       return (await operation.fs.exists(path)) ? await operation.fs.readBytes(path) : null
     },
     async modelCommands() {
-      const contributions = ideContributions()
-      const operation = captureAgentOperation(() => ideContributions() === contributions)
-      const toolkit = await operation.run(() => contributions.loadAgentToolkit('model-commands'))
-      return toolkit?.id === 'model-commands' ? toolkit : undefined
+      const operation = captureAgentOperation()
+      return operation.run(toolkits['model-commands'])
     },
     async textures() {
-      const contributions = ideContributions()
-      const operation = captureAgentOperation(() => ideContributions() === contributions)
-      const toolkit = await operation.run(() => contributions.loadAgentToolkit('texture'))
-      return toolkit?.id === 'texture'
-        ? {
-            toolkit,
-            decode: (path: string, bytes: Uint8Array) => decodeImageBytes(path, bytes),
-            encode: (path: string, image: ImageData) => encodeImageBytes(path, image),
-            render: renderTexturePreview
-          }
-        : undefined
+      const operation = captureAgentOperation()
+      return {
+        toolkit: await operation.run(toolkits.texture),
+        decode: (path: string, bytes: Uint8Array) => decodeImageBytes(path, bytes),
+        encode: (path: string, image: ImageData) => encodeImageBytes(path, image),
+        render: renderTexturePreview
+      }
     },
     async images() {
       return {
@@ -159,67 +160,58 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
       }
     },
     async visuals(id) {
-      const contributions = ideContributions()
-      const operation = captureAgentOperation(() => ideContributions() === contributions)
-      const toolkit = await operation.run(() => contributions.loadAgentToolkit(id))
-      return toolkit &&
-        (toolkit.id === 'model' || toolkit.id === 'particle' || toolkit.id === 'structure')
-        ? {
-            toolkit,
-            ...(toolkit.id !== 'structure' ? { geometrySources: geometrySources() } : {}),
-            ...(toolkit.id === 'structure'
-              ? {
-                  // The layered index's library; the release's alone before it is ready.
-                  requestWorldBlocks: async () => {
-                    const connection = languageService.connection()
-                    const vanilla = await releaseFor(undefined)
-                    if (!connection && !vanilla) throw new Error('No block library is available.')
-                    return operation.run(() =>
-                      requestWorldBlocks(connection ?? vanillaQueries, vanilla)
-                    )
-                  }
-                }
-              : {}),
-            isCurrent: operation.isCurrent,
-            revision: path =>
-              JSON.stringify([
-                operation.controller.storageRevision,
-                documents.resources
-                  .forPath(path)
-                  .map(resource => [resource.identity, resource.revision.value])
-              ]),
-            async readBytes(path) {
-              for (const resource of documents.resources.forPath(path)) {
-                await operation.run(() => resource.flush?.())
-                if (resource.captureRecovery) {
-                  const captured = await operation.run(() => resource.captureRecovery!())
-                  const value = captured.find(entry => entry.path === path)
-                  if (value) return new Uint8Array(value.bytes)
-                }
-                if (
-                  resource.kind === 'binary' &&
-                  resource.sourcePaths?.length === 1 &&
-                  resource.sourcePaths[0] === path
-                ) {
-                  const binary =
-                    resource as import('~/workbench/resources/editorResources').BinaryResource<unknown>
-                  return new Uint8Array(await operation.run(() => binary.captureDraft()))
-                }
-                if (resource.hasUnsavedChanges?.() || resource.dirty.value)
-                  throw new Error(
-                    `Cannot capture the effective bytes for ${path}; the resource has unsaved changes.`
-                  )
+      const operation = captureAgentOperation()
+      const toolkit = await operation.run<AgentToolkit>(toolkits[id])
+      return {
+        toolkit,
+        ...(toolkit.id !== 'structure' ? { geometrySources: geometrySources() } : {}),
+        ...(toolkit.id === 'structure'
+          ? {
+              // The layered index's library; the release's alone before it is ready.
+              requestWorldBlocks: async () => {
+                const connection = languageService.connection()
+                const vanilla = await releaseFor(undefined)
+                if (!connection && !vanilla) throw new Error('No block library is available.')
+                return operation.run(() =>
+                  requestWorldBlocks(connection ?? vanillaQueries, vanilla)
+                )
               }
-              return (await operation.fs.exists(path)) ? operation.fs.readBytes(path) : null
-            },
-            decode: (path: string, bytes: Uint8Array) =>
-              operation.run(() => decodeImageBytes(path, bytes)),
-            render: (frames, cell) =>
-              operation.run(() =>
-                renderTexturePreview({ tiles: [...frames], scale: 1, grid: false, cell })
+            }
+          : {}),
+        isCurrent: operation.isCurrent,
+        revision: path =>
+          JSON.stringify([
+            operation.controller.storageRevision,
+            documents.resources
+              .forPath(path)
+              .map(resource => [resource.identity, revisionNow(resource)])
+          ]),
+        async readBytes(path) {
+          for (const resource of documents.resources.forPath(path)) {
+            await operation.run(() => resource.flush?.())
+            if (
+              resource.kind === 'binary' &&
+              resource.sourcePaths?.length === 1 &&
+              resource.sourcePaths[0] === path
+            ) {
+              const binary =
+                resource as import('~/workbench/resources/editorResources').BinaryResource<unknown>
+              return new Uint8Array(await operation.run(() => binary.captureDraft()))
+            }
+            if (hasUnsavedResourceChangesNow(resource))
+              throw new Error(
+                `Cannot capture the effective bytes for ${path}; the resource has unsaved changes.`
               )
           }
-        : undefined
+          return (await operation.fs.exists(path)) ? operation.fs.readBytes(path) : null
+        },
+        decode: (path: string, bytes: Uint8Array) =>
+          operation.run(() => decodeImageBytes(path, bytes)),
+        render: (frames, cell) =>
+          operation.run(() =>
+            renderTexturePreview({ tiles: [...frames], scale: 1, grid: false, cell })
+          )
+      }
     },
     async gitStatus() {
       const operation = options.captureOperation()

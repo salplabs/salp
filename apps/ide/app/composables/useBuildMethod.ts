@@ -130,11 +130,6 @@ export function useBuildMethod(options: {
     choosing,
     /** Whether Build downloads an export, which leaves watch builds nothing to update. */
     exports: () => !options.native(),
-    /**
-     * Whether Build will ask where to test first. Until then, nothing
-     * builds on its own: a watch build would go where the user hasn't chosen.
-     */
-    unanswered: () => options.native() && options.asking(),
     /** Build where the profile says, asking first if the user hasn't chosen. */
     async build(full = false) {
       if (!untrack(options.native)) return download(full)

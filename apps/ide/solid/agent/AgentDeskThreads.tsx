@@ -77,7 +77,7 @@ export function AgentDeskThreads() {
     if (files) return `${files} file${files === 1 ? '' : 's'} to review`
     return thread.status?.label ?? ''
   }
-  const locked = (thread: AgentThreadView) => thread.reviewing || ui.state.reviewLoading
+  const locked = (thread: AgentThreadView) => thread.reviewing || ui.agent.changes.loading.value
   return (
     <>
       <For each={jobsWithTakes()}>{job => <AgentTakes jobId={job} />}</For>
@@ -90,7 +90,7 @@ export function AgentDeskThreads() {
                   type="button"
                   aria-label={`Show ${thread().title}`}
                   class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-start text-xs"
-                  onClick={() => ui.agent.showInPanel(thread().id)}
+                  onClick={() => ui.agent.desk.show(thread().id)}
                 >
                   <Icon
                     name={glyph(thread()).icon}
@@ -112,19 +112,19 @@ export function AgentDeskThreads() {
                     label={`Start ${thread().title} now`}
                     tooltip="Start now"
                     size="xs"
-                    onClick={() => ui.agent.wake(thread().id)}
+                    onClick={() => ui.agent.actions.wake(thread().id)}
                   />
                 </Show>
                 <Show when={thread().review && !thread().run}>
-                  <Show when={ui.agent.nativeAgent}>
+                  <Show when={ui.agent.providers.native}>
                     <Button
                       size="xs"
                       variant="ghost"
                       aria-label={`Test the changes of ${thread().title}`}
                       disabled={locked(thread())}
-                      onClick={() => ui.run(() => ui.agent.testDraft(thread().id))}
+                      onClick={() => ui.run(() => ui.agent.test.start(thread().id))}
                     >
-                      {ui.agent.testing() === thread().id ? 'Test again' : 'Test'}
+                      {ui.agent.test.shown() === thread().id ? 'Test again' : 'Test'}
                     </Button>
                   </Show>
                   <Button

@@ -40,7 +40,7 @@ vi.mock('./useIdeActions', async () => {
   return {
     useIdeActions(options: {
       context: () => ActionContext
-      currentContext?: () => ActionContext
+      contextNow?: () => ActionContext
       actions: () => IdeAction[]
       groups?: () => IdeActionGroup[]
     }) {
@@ -51,9 +51,9 @@ vi.mock('./useIdeActions', async () => {
       })
       return {
         registry,
-        run: (id: string) => registry.run(id, options.currentContext?.() ?? options.context()),
+        run: (id: string) => registry.run(id, options.contextNow?.() ?? options.context()),
         handleKeydown: (event: KeyboardEvent) =>
-          registry.handleKeydown(event, options.currentContext?.() ?? options.context())
+          registry.handleKeydown(event, options.contextNow?.() ?? options.context())
       }
     }
   }

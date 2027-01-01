@@ -44,8 +44,8 @@ export function createIdentifierChoices<K>(
  * An identifier picked from `choices` or typed: a typed one is used as
  * written, so names nothing declares yet (or patterns such as `leg*`) work.
  * The text is a search until an option is picked, so leaving the field drops
- * it unless `keepTyped` is set. With `value` it edits that identifier; without one it adds what is
- * picked and empties for the next.
+ * it unless `keepTyped` or `query` is set. With `value` it edits that
+ * identifier; without one it adds what is picked and empties for the next.
  */
 export function IdentifierField(props: {
   label: string
@@ -70,11 +70,8 @@ export function IdentifierField(props: {
     setOwnQuery(next)
     props.onQueryChange?.(next)
   }
-  // The combobox puts the old name back before the field hears it was left, so this keeps the text.
-  let typed: string | null = null
   /** Show the field's identifier again, dropping a search that picked nothing. */
   const restore = () => {
-    typed = null
     if (props.query === undefined) setOwnQuery(props.value ?? '')
   }
   // Another value (another keyframe, an undo) replaces whatever was typed for the last one.
@@ -94,9 +91,7 @@ export function IdentifierField(props: {
   const commit = (value: string | null) => {
     const next = value?.trim()
     // Emptying the text reports null; it is still being typed.
-    if (!next) return
-    typed = null
-    if (next === props.value) return
+    if (!next || next === props.value) return
     props.onCommit(next)
     // The combobox reports the picked option as the query after this, so a field that adds
     // empties once it has.
@@ -106,7 +101,7 @@ export function IdentifierField(props: {
   const leave = (event: FocusEvent) => {
     const next = event.relatedTarget
     if (next instanceof Element && next.closest('[role="listbox"], [role="option"]')) return
-    const left = props.keepTyped ? typed?.trim() : undefined
+    const left = props.keepTyped ? query().trim() : undefined
     restore()
     if (left !== undefined && left !== (props.value ?? '')) props.onCommit(left)
   }
@@ -119,17 +114,10 @@ export function IdentifierField(props: {
       value={props.value || null}
       query={query()}
       onQueryChange={setQuery}
+      keepTyped={props.keepTyped || props.query !== undefined}
       onValueChange={commit}
       onCreate={commit}
-      inputRef={input => {
-        input.addEventListener('focusout', leave)
-        input.addEventListener('input', () => {
-          typed = input.value
-        })
-        input.addEventListener('keydown', event => {
-          if (event.key === 'Escape') typed = null
-        })
-      }}
+      inputRef={input => input.addEventListener('focusout', leave)}
       createLabel={value => `Use ${value}`}
       // An edited identifier can be removed again, as typing it empty could before.
       clearable={!!props.value}

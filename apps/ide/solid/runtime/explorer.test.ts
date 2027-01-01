@@ -19,10 +19,10 @@ import { followChanges } from '../testState'
 import { createExplorer } from './explorer'
 import { latePart } from '../../test/latePart'
 
-// The app installs contributions and a worker during bootstrap; this controller test needs neither.
-vi.mock('../../app/workbench/editor/ideComposition', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../app/workbench/editor/ideComposition')>()),
-  listIdeFileOpeners: () => []
+// The app installs editors and a worker when it starts. This test needs neither.
+vi.mock('../../app/workbench/editor/editorCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../app/workbench/editor/editorCatalog')>()),
+  editorCatalog: () => ({ openers: [] })
 }))
 vi.mock('../../app/utils/bedrockFileTypes', () => ({ bedrockFileType: () => null }))
 
@@ -139,7 +139,7 @@ function fixture() {
   const savedSync = vi.fn(async () => true)
   const savedReload = vi.fn(async () => {})
   const saved = {
-    currentGroups: () => acceptedSavedList,
+    listNow: () => acceptedSavedList,
     list: savedList,
     loading: savedLoading,
     error: savedError,
@@ -243,9 +243,9 @@ function fixture() {
     revealInExplorer: vi.fn(),
     revealInFileManager: null,
     captureProjectOperation(): SidebarProjectOperation {
-      const owner = project.currentProject()
+      const owner = project.projectNow()
       const epoch = acceptedActivation
-      const isCurrent = () => project.currentProject() === owner && acceptedActivation === epoch
+      const isCurrent = () => project.projectNow() === owner && acceptedActivation === epoch
       const assertCurrent = () => {
         if (!isCurrent()) throw new Error('Stale project')
       }
@@ -597,7 +597,7 @@ describe('the Explorer', () => {
       entryKind: 'file',
       paths: ['loose.json']
     })
-    test.project.select(() => ({ ...test.project.currentProject() }))
+    test.project.select(() => ({ ...test.project.projectNow() }))
     test.explorer.dropInto('BP')
     await whenSettled()
     expect(test.applyMutation).not.toHaveBeenCalled()
@@ -731,7 +731,7 @@ describe('the Explorer', () => {
     const saved = test.explorer.savedGroups!
     const menu = saved.menu(saved.list()[0]!)
     choose(menu, 'Rename Saved Group')
-    test.project.select(() => ({ ...test.project.currentProject() }))
+    test.project.select(() => ({ ...test.project.projectNow() }))
     test.replaceSavedList([savedGroup('animals', 'Replacement')])
     saved.rename('Wrong project')
     choose(menu, 'Remove Saved Group')
@@ -862,7 +862,7 @@ it('remembers the filter of each project', async () => {
   await loaded(test)
   test.explorer.filter.setQuery('two')
   await vi.waitFor(() => expect(test.explorer.filter.active()).toBe(true))
-  const first = test.project.currentProject()
+  const first = test.project.projectNow()
   test.project.select(() => ({ ...first, id: 'another' }))
   await loaded(test)
   expect(test.explorer.filter.query()).toBe('')

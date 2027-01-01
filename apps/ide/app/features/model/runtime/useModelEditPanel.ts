@@ -1,5 +1,6 @@
 import { plainGeometry } from './geometryDraft'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
+import { viewAssetListener } from '~/shared/preview/assetListener'
 import { whenSettled } from '~/runtime/settled'
 import {
   createMemo,
@@ -160,6 +161,7 @@ export function useModelEditPanel(
     revealBone,
     setAllBonesExpanded,
     setAllBonesVisible,
+    writeModelViewState,
     persistModelViewState,
     setSnap,
     snapModelValue,
@@ -365,7 +367,7 @@ export function useModelEditPanel(
     maybeApplyInitialAnimateMode,
     preloadAnimationData,
     applyPreviewChange,
-    persistViewState: persistModelViewState,
+    persistViewState: writeModelViewState,
     invalidateAnimationRequests,
     getAnimatePlaying: () => animatePlaying(),
     getActiveGeometryIdentifier: () => activeGeometry()?.description.identifier
@@ -535,7 +537,21 @@ export function useModelEditPanel(
       })
   )
 
+  let isReporting = false
+  /** Reports the state after the flush, when everything the command set can be read. */
   function emitState() {
+    if (isReporting) return
+    isReporting = true
+    void whenSettled(
+      () => {
+        isReporting = false
+        reportState()
+      },
+      { owner: null }
+    )
+  }
+
+  function reportState() {
     const selectionKindValue3 = selectionKind()
     const sidePanelValue2 = sidePanel()
     callbacks()?.onStateChange?.({
@@ -1158,7 +1174,7 @@ export function useModelEditPanel(
         if (next === previous) return
         if (previous && document()) {
           // Persist UI/document state under the path we are leaving.
-          persistModelViewState()
+          writeModelViewState()
         }
         resetInitialAnimateApplied()
         void initDocument()
@@ -1319,6 +1335,10 @@ export function useModelEditPanel(
     if (textureUnsubscribe) textureUnsubscribe()
   })
 
+  const onTextureChange = viewAssetListener(() => {
+    const path = untrack(texturePath)
+    if (path) void updateUvTextureWithContext(path)
+  })
   createEffect(
     () => texturePath(),
     path =>
@@ -1327,12 +1347,8 @@ export function useModelEditPanel(
         textureUnsubscribe?.()
         textureUnsubscribe = null
         if (!path) return
-        const store = props.context?.assetStore
-        if (store) {
-          textureUnsubscribe = store.subscribeAsset([path], () => {
-            void updateUvTextureWithContext(path)
-          })
-        }
+        textureUnsubscribe =
+          props.context?.assetStore?.subscribeAsset([path], onTextureChange) ?? null
       }),
     { defer: true }
   )
@@ -1395,6 +1411,7 @@ export function useModelEditPanel(
     reload: loadDocument,
     flush: session.flush,
     hasPendingEdits: session.hasPendingEdits,
+    heldBytes: () => previewRef()?.heldBytes() ?? 0,
     undo: studioUndo,
     redo: studioRedo,
     canUndo,

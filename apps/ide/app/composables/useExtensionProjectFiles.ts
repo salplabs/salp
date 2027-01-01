@@ -1,6 +1,5 @@
 import { FileChangedError, sameAuthoredBytes } from '@salplabs/ide-core/workspace'
 import type { ProjectFileHost, ProjectFileOpenOptions } from '@salplabs/ide-extension-api'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import { unsavedDocumentPaths } from '~/utils/projectFiles'
 import type { VanillaImportOptions } from './useVanillaImport'
 
@@ -20,11 +19,7 @@ export function useExtensionProjectFiles(
   }
 ): ProjectFileHost {
   const operation = (signal: AbortSignal) => {
-    const owner = captureProjectOperation(
-      options.currentProject,
-      options.documents,
-      () => !signal.aborted
-    )
+    const owner = options.lifetime.capture(() => !signal.aborted)
     if (!owner) throw new Error('Open a project first')
     return owner
   }

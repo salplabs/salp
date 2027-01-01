@@ -21,7 +21,6 @@ export type PortableEditorTab = SerializedEditorTab & {
 }
 const runtimeFields = new Set([
   'id',
-  'documentId',
   'objectUrl',
   'projectPath',
   'lifecycle',
@@ -109,20 +108,20 @@ export type EditorTabRecoveryContext = {
 }
 
 /** Feature factories reconstruct cold lifecycle/presentation and any preview leases. */
-export type EditorTabRecovery = {
+export interface EditorTabRecovery<Tab extends IdeTab = IdeTab> {
   /** Additional portable view metadata only, excluding buffers, resource payloads and owner IDs. */
-  serializeTab?: (tab: IdeTab) => SerializedEditorTab
-  restoreTab: (
+  serializeTab?(tab: Tab): SerializedEditorTab
+  restoreTab(
     serialized: SerializedEditorTab,
     context: EditorTabRecoveryContext
-  ) => IdeTab | null | Promise<IdeTab | null>
+  ): Tab | null | Promise<Tab | null>
   /** Create a suitable owner when a retained draft has no tab in the saved layout. */
-  openDraft?: (
+  openDraft?(
     draft: EditorRecoveryDraft,
     context: EditorTabRecoveryContext
-  ) => IdeTab | null | Promise<IdeTab | null>
+  ): Tab | null | Promise<Tab | null>
   /** Release a revived tab abandoned before its ownership transfers to a group. */
-  releaseTab?: (tab: IdeTab) => void
+  releaseTab?(tab: Tab): void
 }
 
 /** Gives a tab what it shows of its file. Null when the file is gone. */

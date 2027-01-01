@@ -1,7 +1,7 @@
 import { useExtensionProjectFiles } from '~/composables/useExtensionProjectFiles'
 import { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { useIdePreviewServices } from '~/composables/useIdePreviewServices'
+import type { ProjectConfig } from '~/composables/useProjectConfig'
+import type { ProjectFiles } from '~/composables/useProjectFiles'
 import {
   createEffect,
   createMemo,
@@ -17,7 +17,6 @@ import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/
 import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import type { useIdePanels } from '~/composables/useIdePanels'
 import type { NotificationSink } from '~/utils/notifications'
-import { captureProjectOperation } from '~/utils/projectOperation'
 import { formatBundledNotices, loadBundledNotices } from '~/utils/bundledNotices'
 import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { FooterHint } from '~/workbench/panels/footerHints'
@@ -93,7 +92,7 @@ export function watchGit(
 
 /** Gives interface extensions access to the project files. */
 export function createExtensionFiles({
-  project: { workspace, documents },
+  project: { lifetime, documents },
   icon,
   publisher,
   files,
@@ -102,13 +101,13 @@ export function createExtensionFiles({
   imported
 }: Pick<ExtensionFileOptions, 'icon' | 'remove' | 'imported'> & {
   project: Project
-  publisher: ReturnType<typeof useIdePreviewServices>['publisher']
+  publisher: ProjectFiles['publisher']
   files: ReturnType<typeof createFileCommands>
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
 }) {
   return useExtensionProjectFiles({
     icon,
-    currentProject: workspace.currentProject,
+    lifetime,
     documents,
     ...publisher,
     remove,
@@ -129,7 +128,7 @@ export function createFileCommands(options: {
   toast: NotificationSink
 }) {
   const {
-    project: { workspace, documents, openedFiles },
+    project: { workspace, documents, openedFiles, lifetime },
     fileOpeners,
     panels,
     toast
@@ -140,7 +139,7 @@ export function createFileCommands(options: {
     await native.revealNativePath(path)
   }
   async function revealInFileManager(path: string) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (workspace.runtimeKind() !== 'tauri' || !operation || operation.project.origin !== 'native')
       return
     const native = await operation.run(() => import('@salplabs/ide-runtime/desktop'))
@@ -187,7 +186,7 @@ export function createFileCommands(options: {
     })
   }
   async function onGitWorktreeChanged() {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     try {
       await operation.run(() =>
@@ -217,7 +216,7 @@ export function createFileCommands(options: {
     return resolveWebProjectDirectoryHandle(opened)
   }
   async function openProblem(path: string, line: number, column: number) {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+    const operation = lifetime.capture()
     if (!operation) return
     try {
       await operation.run(() =>
@@ -274,8 +273,8 @@ export function createFileCommands(options: {
 export function createFileIntake(options: {
   project: Project
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
-  previewServices: ReturnType<typeof useIdePreviewServices>
+  config: ProjectConfig
+  publisher: ProjectFiles['publisher']
   toast: NotificationSink
   initialWorkspaceReady: Promise<void>
   withDirtyGuard: Parameters<typeof useIdeFileIntake>[0]['withDirtyGuard']
@@ -283,7 +282,7 @@ export function createFileIntake(options: {
   refreshExplorer(): void
 }) {
   const {
-    project: { workspace, documents, openedFiles },
+    project: { workspace, documents, openedFiles, lifetime },
     fileOpeners,
     toast,
     initialWorkspaceReady,
@@ -291,11 +290,11 @@ export function createFileIntake(options: {
     refreshGitStatusQuietly,
     refreshExplorer
   } = options
-  const { packRoots, refreshProjectContext } = options.projectCommands
-  const { captureFileChangeNotifications, markProjectIndexDirty } =
-    options.previewServices.publisher
+  const { packRoots, refreshProjectContext } = options.config
+  const { captureFileChangeNotifications, markProjectIndexDirty } = options.publisher
   return useIdeFileIntake({
     workspace,
+    lifetime,
     documents,
     files: openedFiles,
     toast,

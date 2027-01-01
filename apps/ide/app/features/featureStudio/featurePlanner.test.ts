@@ -128,7 +128,7 @@ function harness(
     markProjectIndexDirty: vi.fn()
   }
   const planner = createLateFeaturePlanner({
-    project: workspace.currentProject as never,
+    project: workspace.projectNow as never,
     documents,
     packRoots: () => options.packRoots ?? { behaviorPack: 'BP', resourcePack: 'RP' },
     namespace: () => options.namespace ?? 'demo',

@@ -48,7 +48,8 @@ Snapshots are copy-on-write clones. A write copies only the affected page.
 - All changes go through `write()` of `LiveDatabase` (`salp_analysis`) or `IndexDatabase` (`salp_bedrock`). It cancels outdated jobs and returns mutable access to files and settings. No query can run until that is released.
 - Queries have no side effects and don't read files. Load the content first and pass it as an input.
 - Only the host publishes changes. Text changes and file list changes are separate.
-- Dependencies aren't tracked automatically. A result derived from several files needs an entry in `derived.rs` of `salp_bedrock` that defines its invalidation, and a comparison in `COMPARISONS` for the index tests. Both are enforced at compile time. The tests apply random edits and compare each result with one built from scratch.
+- A result derived from several files implements `Derive` in `salp_bedrock` and has a slot in the table of `derived.rs`. The parameter of `derive` lists its inputs. It can't read anything else, and an edit that changes one of them invalidates the result. Inputs are defined in `facts/inputs.rs`, next to the comparisons that decide whether an edit changes them. If an input gives more data, extend its comparison.
+- Each result also needs a comparison in `COMPARISONS` for the index tests, or they don't compile. The tests apply random edits and compare each result with one built from scratch.
 - The names in a file are only read through `file_facts.rs`. `ProjectIndexSession` is a standalone database for callers without a language session.
 - Plugins run outside this system, including plugins that replace a builtin loader.
 
@@ -80,7 +81,7 @@ Use `salp_bedrock::Layers` for this. The paths it returns are final and need no 
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
-- `apps/ide/solid/features` registers the editors and connects them to their logic in `apps/ide/app/features`. Studios are loaded when they are opened.
+- `apps/ide/solid/features` defines the editors and connects them to their logic in `apps/ide/app/features`. Studios are loaded when they are opened.
 - Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
 - Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
 - `apps/site` is independent of the app.

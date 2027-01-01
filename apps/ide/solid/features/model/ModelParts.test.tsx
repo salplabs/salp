@@ -108,8 +108,7 @@ function setup(
     activeGeometry: () => null,
     resolveTextureFilePath: () => null,
     outlinerModel: () => ({ actions: {} }),
-    openPath: vi.fn(),
-    exposed: { hasPendingEdits: () => false }
+    openPath: vi.fn()
   }
   const selection: PartsSelection = {
     look: () => null,
@@ -367,13 +366,13 @@ it('names a block in the Parts header by its identifier and file', () => {
   const api = {
     activeGeometry: () => ({ description: { identifier: 'geometry.lantern' } }),
     studioFocus: () => 'model',
-    setStudioFocus: vi.fn(),
-    exposed: { hasPendingEdits: () => false }
+    setStudioFocus: vi.fn()
   }
   render(() => (
     <ModelPartsTitle
       api={api as unknown as ModelController}
       preview={{ exposed } as unknown as ModelPreviewController}
+      isUnsaved={false}
     />
   ))
   expect(screen.getByText('demo:lantern')).toBeTruthy()
@@ -404,8 +403,7 @@ it('names the block that shows an opened geometry instead of offering a setup', 
     texturePaths: () => [],
     setTexturePaths: vi.fn(),
     texturePath: () => null,
-    setTexturePath: vi.fn(),
-    exposed: { hasPendingEdits: () => false }
+    setTexturePath: vi.fn()
   } as unknown as ModelController
   const preview = { exposed } as unknown as ModelPreviewController
   const selection = {
@@ -415,7 +413,7 @@ it('names the block that shows an opened geometry instead of offering a setup', 
   } as unknown as PartsSelection
   render(() => (
     <>
-      <ModelPartsTitle api={api} preview={preview} />
+      <ModelPartsTitle api={api} preview={preview} isUnsaved={false} />
       <ModelParts
         api={api}
         preview={preview}
@@ -455,8 +453,7 @@ function renderGeometrySetup(overrides: Record<string, unknown>) {
     texturePaths: () => [],
     setTexturePaths: vi.fn(),
     texturePath: () => null,
-    setTexturePath: vi.fn(),
-    exposed: { hasPendingEdits: () => false }
+    setTexturePath: vi.fn()
   }
   const selection = {
     look: () => null,

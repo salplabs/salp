@@ -23,20 +23,26 @@ export function AgentConnection(props: {
   onSetUp?(): void
 }) {
   const ui = useAgent()
+  const { providers } = ui.agent
   const copyLink = createCopyFeedback()
   const [code, setCode] = createSignal('')
   const label = () => providerLabel(props.provider)
   const provider = () => ui.providers().find(entry => entry.id === props.provider)
   const issue = createMemo((): Issue | null => {
-    if (ui.state.hostError)
-      return { kind: 'host', title: 'The agent host is not running', detail: ui.state.hostError }
-    if (ui.state.signingIn === props.provider)
+    if (providers.error.value)
+      return {
+        kind: 'host',
+        title: 'The agent host is not running',
+        detail: providers.error.value
+      }
+    const signIn = providers.signingIn.value
+    if (signIn?.provider === props.provider)
       return {
         kind: 'signingIn',
         title: 'Finish signing in in your browser',
-        detail: !ui.state.signInUrl
+        detail: !signIn.url
           ? 'Opening the sign-in page…'
-          : ui.state.signInAcceptsCode
+          : signIn.acceptsCode
             ? 'Salp opened the sign-in page. If it shows a code instead of returning here, paste the code below.'
             : 'Salp opened the sign-in page. This updates once the page says you are signed in.'
       }
@@ -46,7 +52,7 @@ export function AgentConnection(props: {
       return {
         kind: 'signIn',
         title: `Sign in to ${label()}`,
-        detail: signInDetail(props.provider, ui.agent.nativeAgent)
+        detail: signInDetail(props.provider, providers.native)
       }
     return {
       kind: 'unavailable',
@@ -57,7 +63,7 @@ export function AgentConnection(props: {
   const submitCode = (event: SubmitEvent) => {
     event.preventDefault()
     if (!code().trim()) return
-    void ui.run(() => ui.agent.submitSignInCode(code()))
+    void ui.run(() => providers.submitSignInCode(code()))
     setCode('')
   }
   return (
@@ -74,7 +80,7 @@ export function AgentConnection(props: {
               {issue()?.title ?? 'Connect Claude Code or Codex to start.'}
             </span>
             <Button size="xs" variant="link" onClick={props.onSetUp}>
-              {ui.state.signingIn ? 'Continue' : 'Set up'}
+              {providers.signingIn.value ? 'Continue' : 'Set up'}
             </Button>
           </div>
         </Show>
@@ -91,7 +97,9 @@ export function AgentConnection(props: {
             description={
               <>
                 {current().detail}
-                <Show when={current().kind === 'signingIn' && ui.state.signInAcceptsCode}>
+                <Show
+                  when={current().kind === 'signingIn' && providers.signingIn.value?.acceptsCode}
+                >
                   <form class="mt-3 flex gap-2" onSubmit={submitCode}>
                     <div class="min-w-0 flex-1">
                       <Input
@@ -108,9 +116,9 @@ export function AgentConnection(props: {
                     </Button>
                   </form>
                 </Show>
-                <Show when={ui.state.signInError}>
+                <Show when={providers.signInError.value}>
                   <p class="mt-2 text-xs text-[var(--salp-danger)]" role="alert">
-                    {ui.state.signInError}
+                    {providers.signInError.value}
                   </p>
                 </Show>
               </>
@@ -123,28 +131,28 @@ export function AgentConnection(props: {
                     <Button
                       size="xs"
                       variant="ghost"
-                      disabled={!!ui.state.signingIn}
-                      onClick={() => ui.run(ui.agent.refreshStatus)}
+                      disabled={!!providers.signingIn.value}
+                      onClick={() => ui.run(providers.refresh)}
                     >
                       Check again
                     </Button>
-                    <Show when={current().kind === 'signIn' && ui.agent.nativeAgent}>
+                    <Show when={current().kind === 'signIn' && providers.native}>
                       <Button
                         size="xs"
                         icon="external-link"
-                        disabled={!!ui.state.signingIn}
-                        onClick={() => ui.run(() => ui.agent.signIn(props.provider))}
+                        disabled={!!providers.signingIn.value}
+                        onClick={() => ui.run(() => providers.signIn(props.provider))}
                       >
-                        {ui.state.signInError ? 'Try again' : 'Sign in'}
+                        {providers.signInError.value ? 'Try again' : 'Sign in'}
                       </Button>
                     </Show>
                   </>
                 }
               >
-                <Button size="xs" variant="ghost" onClick={() => ui.agent.cancelSignIn()}>
+                <Button size="xs" variant="ghost" onClick={() => providers.cancelSignIn()}>
                   Cancel
                 </Button>
-                <Show when={ui.state.signInUrl}>
+                <Show when={providers.signingIn.value?.url}>
                   {url => (
                     <>
                       <Button

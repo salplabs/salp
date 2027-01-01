@@ -1,3 +1,4 @@
+import { savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createBinaryResource } from './binaryResource'
 import { createDocumentResource } from './editorResources'
@@ -13,7 +14,7 @@ function resourceFor(
   if (kind === 'document') {
     const resource = createDocumentResource({
       identity: kind,
-      save: hooks.save,
+      save: hooks.save && savesWith(hooks.save),
       onOverlay: ({ source }, isCurrent) => hooks.publish?.(Number(source), isCurrent)
     })
     return {
@@ -189,18 +190,20 @@ describe('resource adapter-specific pending work', () => {
     expect(resource.hasPendingWork!()).toBe(false)
   })
 
-  it('does not encode or save after disposal during binary conflict preflight', async () => {
+  it('writes nothing after disposal during binary conflict preflight', async () => {
     const gate = Promise.withResolvers<Uint8Array>()
     const started = Promise.withResolvers<void>()
-    const save = vi.fn(async () => {})
-    const encode = vi.fn((value: number) => new Uint8Array([value]))
-    const resource = createBinaryResource({
+    const write = vi.fn()
+    const resource = createBinaryResource<number>({
       identity: 'save-preflight',
       decode: bytes => bytes[0]!,
-      encode,
+      encode: value => new Uint8Array([value]),
       encodeOnCommit: false,
       clone: value => value,
-      save,
+      save: async (_bytes, check) => {
+        await check.checkDisk()
+        write()
+      },
       readExternal: async () => {
         started.resolve()
         return gate.promise
@@ -213,8 +216,7 @@ describe('resource adapter-specific pending work', () => {
     resource.dispose()
     gate.resolve(new Uint8Array([0]))
     await expect(saving).resolves.toBe(false)
-    expect(encode).not.toHaveBeenCalled()
-    expect(save).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
   })
 })
 

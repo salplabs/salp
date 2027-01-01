@@ -1,6 +1,11 @@
 import { disposeAll } from '@salplabs/ide-core'
 import { documentPathSuffix } from '../editor/documentIdentity'
-import { ResourceTransactions, type ResourceTransaction } from '@salplabs/ide-core/workspace'
+import {
+  isOperationRetired,
+  OperationRetiredError,
+  ResourceTransactions,
+  type ResourceTransaction
+} from '@salplabs/ide-core/workspace'
 import {
   createMemo,
   createSignal,
@@ -10,6 +15,7 @@ import {
   until
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import { isNotFound } from '~/utils/notFound'
 import { History } from '../editor/history'
 import type {
@@ -20,6 +26,7 @@ import type {
 } from './editorResourceTypes'
 import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
+import { resourcePort } from './resourcePort'
 
 /** Shared project-backed binary adapter used by textures and future binary assets. */
 export function createProjectBinaryResource<T>(
@@ -54,12 +61,10 @@ export function createProjectBinaryResource<T>(
           }
         }
       : {}),
-    save: async bytes => {
+    save: async (bytes, check) => {
       const saveBytes = services?.saveBytes
       if (!saveBytes) throw new Error('Binary saving is not available.')
-      if ((await saveBytes(resourcePath(), bytes)) === false) {
-        throw new Error(`Could not save ${resourcePath()}.`)
-      }
+      await saveBytes({ path: resourcePath(), ...check }, bytes)
     },
     revert: async kept => {
       await beforeRevert?.(kept)
@@ -106,6 +111,7 @@ function createOwnedBinaryResource<T>(
     historyRevision: 0
   }
   const [read, setPublication] = createSignal({ ...draft, dirty: false, baseDirty: false })
+  const followed = heldWhileHidden(read)
   function snapshot() {
     const baseDirty =
       draft.recovered || lifecycle.failed || history.dirty || lifecycle.pendingEdits > 0
@@ -125,7 +131,7 @@ function createOwnedBinaryResource<T>(
       clone: options.clone,
       equals: options.equals,
       track: () => {
-        read()
+        followed()
       },
       changed: version => {
         draft.historyRevision = version
@@ -202,12 +208,7 @@ function createOwnedBinaryResource<T>(
   const dirtyRead = createMemo(() => read().baseDirty || Boolean(options.additionalChanges?.read()))
   const reactiveRead = createMemo(() => ({ ...read(), dirty: dirtyRead() }))
   function port<K extends keyof typeof draft>(key: K) {
-    const readField = createMemo(() => reactiveRead()[key])
-    return {
-      get value() {
-        return readField()
-      }
-    }
+    return resourcePort(createMemo(() => reactiveRead()[key]))
   }
   let unsubscribeExternal: (() => void) | undefined
   let transactionOwner = new ResourceTransactions()
@@ -225,7 +226,6 @@ function createOwnedBinaryResource<T>(
       await pending?.done
     },
     readonly: options.readonly,
-    revision: () => draft.revision,
     setError: message => {
       draft.error = message
       publish()
@@ -279,7 +279,7 @@ function createOwnedBinaryResource<T>(
       }
     }, rejected)
 
-  async function loadNow(
+  async function loadUnqueued(
     bytesValue: Uint8Array,
     isCurrent: () => boolean = () => true
   ): Promise<boolean> {
@@ -315,7 +315,7 @@ function createOwnedBinaryResource<T>(
       draft.value = decoded
       if (previous !== null && previous !== decoded) disposeValue(previous)
       draft.bytes = new Uint8Array(bytesValue)
-      observedDiskBytes = new Uint8Array(bytesValue)
+      observedDiskBytes = draft.bytes
       draft.recovered = false
       draft.revision++
       encodedRevision = draft.revision
@@ -354,12 +354,12 @@ function createOwnedBinaryResource<T>(
     bytesValue: Uint8Array,
     isCurrent: () => boolean = () => true
   ): Promise<boolean> {
-    if (!(await loadNow(bytesValue, isCurrent))) return false
+    if (!(await loadUnqueued(bytesValue, isCurrent))) return false
     await emitOverlay(bytesValue, false)
     return true
   }
 
-  async function applyExternalNow(
+  async function applyExternalUnqueued(
     bytesValue: Uint8Array
   ): Promise<'applied' | 'conflict' | 'ignored'> {
     if (lifecycle.isDisposed()) return 'ignored'
@@ -372,14 +372,14 @@ function createOwnedBinaryResource<T>(
       draft.externalBytes = new Uint8Array(bytesValue)
       return 'conflict'
     }
-    return (await loadNow(bytesValue)) ? 'applied' : 'ignored'
+    return (await loadUnqueued(bytesValue)) ? 'applied' : 'ignored'
   }
 
   function isOwnBytes(bytesValue: Uint8Array): boolean {
     return [draft.bytes, savingBytes].some(own => own !== null && sameBytes(own, bytesValue))
   }
 
-  async function resolveConflictNow(
+  async function resolveConflictUnqueued(
     useExternal: boolean,
     isCurrent: () => boolean = () => true
   ): Promise<boolean> {
@@ -497,7 +497,7 @@ function createOwnedBinaryResource<T>(
     return promise
   }
 
-  async function commitNow(
+  async function commitUnqueued(
     next: T,
     commitOptions: { addHistory?: boolean }
   ): Promise<boolean | { publication: Promise<void> }> {
@@ -544,62 +544,73 @@ function createOwnedBinaryResource<T>(
     writeOwnedValue(options.clone(direction === 'undo' ? item!.before : item!.after))
   }
 
-  async function saveNow(): Promise<boolean> {
+  /**
+   * Throws if the file is neither what these edits are based on nor what is being saved, or if they
+   * are discarded by now.
+   */
+  async function checkDisk(): Promise<void> {
+    if (!options.readExternal) return assertOpen()
+    let disk: Uint8Array | null = null
+    let failure: unknown = new Error('Resolve the external file conflict before saving.')
+    try {
+      disk = await options.readExternal()
+    } catch (cause) {
+      failure = cause
+    }
+    assertOpen()
+    const isExpected = disk
+      ? [observedDiskBytes, savingBytes].some(known => known !== null && sameBytes(known, disk))
+      : observedDiskBytes === null && isNotFound(failure)
+    if (isExpected) return
+    draft.conflict = true
+    draft.externalBytes = disk?.slice() ?? null
+    throw failure
+  }
+  function assertOpen(): void {
+    if (lifecycle.isDisposed()) throw new OperationRetiredError('disposed')
+  }
+
+  async function saveUnqueued(): Promise<boolean> {
     if (
-      lifecycle.isDisposed() ||
       !lifecycle.isOpen() ||
+      options.readonly?.() ||
       draft.conflict ||
       !snapshot().dirty ||
       !options.save ||
       draft.bytes === null
     )
       return false
-    const saveRevision = draft.revision
-    const needsEncoding = options.encodeOnCommit === false || encodedRevision !== saveRevision
-    const savedValue = needsEncoding ? options.clone(draft.value as T) : undefined
-    let encoded: Uint8Array | null = needsEncoding ? null : new Uint8Array(draft.bytes)
-    return lifecycle.save(
-      async isCurrent => {
-        if (options.readExternal) {
-          let disk: Uint8Array | null = null
-          try {
-            disk = await options.readExternal()
-          } catch (cause) {
-            if (!isCurrent()) return
-            if (!isNotFound(cause) || observedDiskBytes !== null) {
-              draft.conflict = true
-              draft.externalBytes = null
-              throw cause
-            }
-          }
-          if (!isCurrent()) return
-          if (disk && (observedDiskBytes === null || !sameBytes(disk, observedDiskBytes))) {
-            draft.conflict = true
-            draft.externalBytes = disk.slice()
-            throw new Error('Resolve the external file conflict before saving.')
-          }
-        }
-        if (!isCurrent()) return
-        if (!encoded) encoded = new Uint8Array(await options.encode(savedValue as T))
-        if (!isCurrent()) return
-        savingBytes = encoded
-        try {
-          await options.save!(encoded)
-          if (!lifecycle.isDisposed()) observedDiskBytes = encoded.slice()
-        } finally {
-          savingBytes = null
-        }
-        await options.afterSave?.()
-      },
-      () => {
-        draft.bytes = encoded
-        encodedRevision = saveRevision
-        markClean()
-      }
+    const { revision } = draft
+    const isCurrent = () => lifecycle.isOpen() && draft.revision === revision
+    const isEncoded = options.encodeOnCommit !== false && encodedRevision === revision
+    const bytes = new Uint8Array(
+      isEncoded ? draft.bytes : await options.encode(options.clone(draft.value as T))
     )
+    if (!isCurrent()) return false
+    savingBytes = bytes
+    const markSaved = history.startSave()
+    try {
+      await options.save(bytes, { checkDisk, hasNewerEdits: () => draft.revision !== revision })
+      if (!lifecycle.isDisposed()) observedDiskBytes = bytes
+    } catch (cause) {
+      if (lifecycle.isDisposed() && isOperationRetired(cause)) return false
+      throw cause
+    } finally {
+      savingBytes = null
+    }
+    await options.afterSave?.()
+    if (!lifecycle.isOpen()) return false
+    draft.recovered = false
+    markSaved()
+    // What was changed meanwhile is still unsaved.
+    if (!isCurrent()) return false
+    draft.bytes = bytes
+    encodedRevision = revision
+    markClean()
+    return true
   }
 
-  async function revertNow(isCurrent: () => boolean, kept?: KeptFiles): Promise<boolean> {
+  async function revertUnqueued(isCurrent: () => boolean, kept?: KeptFiles): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen() || !options.revert) return false
     let next: Uint8Array | undefined
     try {
@@ -628,14 +639,14 @@ function createOwnedBinaryResource<T>(
     // their explicit serial transaction queue.
     if (!lifecycle.canAdmit()) return Promise.resolve(false)
     reloadIntent++
-    return loadNow(bytesValue)
+    return loadUnqueued(bytesValue)
   }
 
   function applyExternal(bytesValue: Uint8Array): Promise<'applied' | 'conflict' | 'ignored'> {
     // Published overlays and saves come back through the same subscription.
     // Compare on arrival: queued edits replace these bytes before the turn comes.
     if (isOwnBytes(bytesValue)) return Promise.resolve('ignored')
-    return enqueue(() => applyExternalNow(bytesValue), 'ignored' as const)
+    return enqueue(() => applyExternalUnqueued(bytesValue), 'ignored' as const)
   }
 
   function resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean> {
@@ -654,14 +665,14 @@ function createOwnedBinaryResource<T>(
           if (current === undefined || !isCurrent()) return false
           draft.externalBytes = current.slice()
         }
-        return resolveConflictNow(useExternal, isCurrent)
+        return resolveConflictUnqueued(useExternal, isCurrent)
       }, false)
     return useExternal ? lifecycle.enqueueSave(resolve, false) : resolve()
   }
 
   function commit(next: T, commitOptions: { addHistory?: boolean } = {}): Promise<boolean> {
     if (lifecycle.canAdmit()) reloadIntent++
-    const accepted = enqueue(() => commitNow(next, commitOptions), false, true)
+    const accepted = enqueue(() => commitUnqueued(next, commitOptions), false, true)
     // Wait outside the mutation queue so the next stroke can replace this overlay.
     return accepted.then(async result => {
       if (typeof result === 'boolean') return result
@@ -687,7 +698,7 @@ function createOwnedBinaryResource<T>(
   function save(): Promise<boolean> {
     return enqueueSave(async () => {
       await lifecycle.flushMutations()
-      return saveNow()
+      return saveUnqueued()
     }, false)
   }
 
@@ -697,14 +708,17 @@ function createOwnedBinaryResource<T>(
     const isCurrent = () => reloadIntent === intent
     return enqueueSave(
       () =>
-        enqueue(() => (isCurrent() ? revertNow(isCurrent, kept) : Promise.resolve(false)), false),
+        enqueue(
+          () => (isCurrent() ? revertUnqueued(isCurrent, kept) : Promise.resolve(false)),
+          false
+        ),
       false
     )
   }
 
   function markClean() {
     draft.recovered = false
-    if (draft.bytes) observedDiskBytes = new Uint8Array(draft.bytes)
+    if (draft.bytes) observedDiskBytes = draft.bytes
     lifecycle.failed = false
     history.markClean()
     publish()
@@ -740,17 +754,13 @@ function createOwnedBinaryResource<T>(
     get heldPaths() {
       return options.heldPaths?.() ?? []
     },
-    read: reactiveRead,
+    read: heldWhileHidden(reactiveRead),
     snapshot,
     value: port('value'),
     bytes: port('bytes'),
     loading: port('loading'),
     error: port('error'),
-    dirty: {
-      get value() {
-        return dirtyRead()
-      }
-    },
+    dirty: resourcePort(dirtyRead),
     history,
     externalBytes: port('externalBytes'),
     conflict: port('conflict'),
@@ -780,12 +790,12 @@ function createOwnedBinaryResource<T>(
       if (draft.value === null) throw new Error('Cannot recover an unloaded binary resource.')
       return new Uint8Array(await options.encode(draft.value))
     },
-    observedDisk: () => observedDiskBytes?.slice() ?? null,
+    observedDisk: () => observedDiskBytes,
     restoreDraft: (recoveredBytes, baseline, disk) => {
       if (lifecycle.canAdmit()) reloadIntent++
       return enqueue(async () => {
         if (lifecycle.isDisposed() || !lifecycle.isOpen()) return false
-        if (!(await loadNow(new Uint8Array(recoveredBytes)))) return false
+        if (!(await loadUnqueued(new Uint8Array(recoveredBytes)))) return false
         observedDiskBytes = baseline?.slice() ?? null
         draft.recovered = true
         // A draft of a file that never existed, which still does not, has no
@@ -801,7 +811,7 @@ function createOwnedBinaryResource<T>(
     },
     flush: lifecycle.flush,
     hasPendingWork: lifecycle.hasPendingWork,
-    hasUnsavedChanges: () =>
+    hasUnsavedChangesNow: () =>
       draft.recovered ||
       lifecycle.failed ||
       history.dirty ||

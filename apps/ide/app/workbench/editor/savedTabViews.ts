@@ -113,12 +113,7 @@ export async function prepareSavedTabView(
         controller.readText(descriptor.path, path => project.fs.readText(path))
       )
     operation.assertCurrent()
-    const document = documents.openInBackground({
-      path: descriptor.path,
-      content: source,
-      preview: false
-    })
-    restored.documentId = document.id
+    documents.openInBackground({ path: descriptor.path, content: source })
   }
   const tab = await documents.tabHost.restoreTab(restored, {
     projectPath: project.locationKey,

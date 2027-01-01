@@ -15,7 +15,7 @@ interface ProbeTab extends IdeTabBase {
 }
 declare module './ideTabs' {
   interface ContributedEditorTabs {
-    'binary-probe': ProbeTab
+    'binary-probe'?: ProbeTab
   }
 }
 
@@ -51,9 +51,8 @@ it('hosts a second resource editor through cold lifecycle contracts and shared b
   })
   const registry = createEditorDefinitionRegistry([])
   registry.register({
-    type: 'binary-probe',
+    kind: 'binary-probe',
     createViewState: () => ({}),
-    getProps: () => ({}),
     actionAdapter: { getState: () => null, writeState: () => {}, createGroups: () => [] },
     createSession: ({ tab, resources }) => ({
       resources: [
@@ -84,7 +83,7 @@ it('hosts a second resource editor through cold lifecycle contracts and shared b
   await binary.load(new Uint8Array([1]))
   await binary.commit(2)
   expect(first.preview).toBe(false)
-  expect(host.isDirty(first.id)).toBe(true)
+  expect(host.isDirtyNow(first.id)).toBe(true)
   expect(firstSession.history?.canUndo).toBe(true)
   await firstSession.history?.undo()
   expect(binary.snapshot().value).toBe(1)
@@ -124,8 +123,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   let paths = ['assets/scene.bin', 'metadata/index.json', 'metadata/extra.json']
   const registry = createEditorDefinitionRegistry([])
   registry.register({
-    type: 'binary-probe',
-    getProps: () => ({}),
+    kind: 'binary-probe',
     createViewState: () => ({}),
     actionAdapter: { getState: () => null, writeState: () => {}, createGroups: () => [] },
     createSession: ({ resources }) => ({
@@ -165,10 +163,9 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   host.acquire(first)
   for (const path of paths.slice(1))
     workspace.openInBackground({ path, content: '{}', dirty: true })
-  const extra = workspace.getByPath('metadata/extra.json')!
-  workspace.setActive(extra.id)
+  expect(workspace.showFile('metadata/extra.json')).toBe(true)
   expect(workspace.groupStore.getActiveTab()?.id).toBe(first.id)
-  expect(workspace.groupStore.referencesPath(extra.path)).toBe(true)
+  expect(workspace.groupStore.referencesPath('metadata/extra.json')).toBe(true)
   workspace.remapPath('metadata', 'indexes')
   expect(workspace.groupStore.findSourceOwner('indexes/extra.json')?.tab.id).toBe(first.id)
   workspace.createGroupBeside(workspace.snapshot().focusedGroupId, 'after')
@@ -177,7 +174,7 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   workspace.closeTab(first.id)
   expect(workspace.getResource('indexes/extra.json')?.dirty.value).toBe(true)
   workspace.closeTab(sibling.id)
-  expect(workspace.getByPath('indexes/index.json')).toBeUndefined()
-  expect(workspace.getByPath('indexes/extra.json')).toBeUndefined()
+  expect(workspace.getResource('indexes/index.json')).toBeUndefined()
+  expect(workspace.getResource('indexes/extra.json')).toBeUndefined()
   await workspace.clear()
 })

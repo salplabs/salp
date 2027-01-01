@@ -95,26 +95,25 @@ function setup(total = 0) {
     return true
   })
   const discarded = new DiscardedEdits([])
-  const unsavedEdits = vi.fn((_paths: readonly string[]) => discarded)
+  const unsavedEditsNow = vi.fn((_paths: readonly string[]) => discarded)
   const openDiff = vi.fn()
   const refreshGitStatus = vi.fn(async () => gitStatus())
   const host = {
     subscribeProjectChange: project.subscribeProjectChange,
     get git() {
-      return project.currentProject().git
+      return project.projectNow().git
     },
     get gitStatus() {
       return gitStatus()
     },
     get projectKey() {
-      return project.currentProject().id
+      return project.projectNow().id
     },
-    captureProjectOperation: () =>
-      captureProjectOperation(() => project.currentProject(), documents),
+    captureProjectOperation: () => captureProjectOperation(() => project.projectNow(), documents),
     applyMutation,
     worktreeChanged,
     withDirtyGuard,
-    unsavedEdits,
+    unsavedEditsNow,
     openDiff,
     refreshGitStatus
   } as unknown as SidebarHost
@@ -124,7 +123,7 @@ function setup(total = 0) {
   function replaceProject() {
     const nextGit = makeGit()
     project.select(
-      () => ({ ...project.currentProject(), fs: {}, git: nextGit }) as unknown as OpenedProject
+      () => ({ ...project.projectNow(), fs: {}, git: nextGit }) as unknown as OpenedProject
     )
     setGitStatus(() => ({ ...status, head: 'next-project' }))
     return nextGit
@@ -142,7 +141,7 @@ function setup(total = 0) {
     worktreeChanged,
     withDirtyGuard,
     discarded,
-    unsavedEdits,
+    unsavedEditsNow,
     openDiff,
     refreshGitStatus,
     replaceProject
@@ -452,7 +451,7 @@ describe('useSourceControl project ownership', () => {
       entry('one.json', { untracked: true }),
       entry('two.json', { untracked: true })
     ])
-    expect(f.unsavedEdits).toHaveBeenCalledExactlyOnceWith(['one.json', 'two.json'])
+    expect(f.unsavedEditsNow).toHaveBeenCalledExactlyOnceWith(['one.json', 'two.json'])
     expect(f.applyMutation).toHaveBeenCalledWith({
       kind: 'delete',
       path: 'one.json',

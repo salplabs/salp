@@ -1,10 +1,11 @@
+import { createDocumentServices } from '../../test/documentServices'
+import { savesText } from '../../test/savedFiles'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createSignal } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useIdeDocumentPersistence } from '~/composables/useIdeDocumentPersistence'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
@@ -28,7 +29,7 @@ function setup() {
   })
   documents.resources.bindServices({
     readExternalText: async path => disk.get(path),
-    saveText: write
+    saveText: savesText(write)
   })
   const tabs = ['a.json', 'b.json', 'clean.json'].map(path => {
     disk.set(path, '{}')
@@ -45,34 +46,28 @@ function setup() {
   const saveTabs = vi.fn((ids: readonly string[]) => documents.tabHost.saveTabs(ids))
   const discardTabs = vi.fn((ids: readonly string[]) => documents.tabHost.discardTabs(ids))
   const formatForSave = vi.fn(async (_path: string) => false)
+  const workspace = createTestProjectWorkspace({
+    id: 'batch-close',
+    fs: { readText: async (path: string) => disk.get(path) },
+    session: { applyChanges: vi.fn(async () => {}) }
+  } as never)
   const owner = createLifetime()
   owners.push(owner)
-  const persistence = owner.run(() =>
-    useIdeDocumentPersistence({
-      writeFile: (_path, operation) => operation(),
-      workspace: createTestProjectWorkspace({
-        id: 'batch-close',
-        fs: { readText: async (path: string) => disk.get(path) },
-        session: { applyChanges: vi.fn(async () => {}) }
-      }) as never,
+  const editor = {
+    closeFile,
+    flushTab,
+    saveTabs,
+    discardTabs,
+    formatForSave
+  }
+  const { closing } = owner.run(() =>
+    createDocumentServices({
+      lifetime: createProjectLifetime(workspace, documents as never),
       documents: documents as never,
-      editor: createSignal({
-        closeFile,
-        flushTab,
-        saveTabs,
-        discardTabs,
-        formatForSave,
-        dirtyCloseFiles: (ids: readonly string[]) => documents.tabHost.dirtyCloseFiles(ids)
-      })[0],
-      captureFileChangeNotifications: () => vi.fn(async () => {}),
-      emitAssetChange: vi.fn(),
-      scheduleWatchBuild: vi.fn(),
-      markProjectIndexDirty: vi.fn(),
-      refreshProjectContext: vi.fn(async () => {})
+      editor: () => editor
     })
   )
-  const request = () =>
-    persistence.onRequestCloseMany(tabs.map(tab => ({ id: tab.id, path: tab.path, dirty: false })))
+  const request = () => closing.request(tabs.map(tab => tab.id))
   const dirty = async (index: number) =>
     documents.getResource(tabs[index]!.path)!.commit('{"draft":true}')
   return {
@@ -86,7 +81,7 @@ function setup() {
     saveTabs,
     discardTabs,
     formatForSave,
-    persistence,
+    closing,
     request,
     dirty
   }
@@ -123,15 +118,15 @@ describe('aggregate unsaved group close', () => {
       await f.dirty(1)
     })
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
+    await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
     expect(f.flushTab).toHaveBeenCalledTimes(3)
-    expect(f.persistence.closeConfirmCount()).toBe(2)
-    expect(f.persistence.closeConfirmFiles().sort()).toEqual(['a.json', 'b.json'])
+    expect(f.closing.question()?.files).toHaveLength(2)
+    expect(f.closing.question()!.files.toSorted()).toEqual(['a.json', 'b.json'])
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
-    f.persistence.cancelCloseConfirm()
+    f.closing.answer('cancel')
     await whenSettled()
-    expect(f.persistence.closeConfirmOpen()).toBe(false)
+    expect(f.closing.question()).toBeNull()
     expect(f.documents.tabs()).toHaveLength(3)
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
     expect(f.documents.getResource('a.json')?.dirty.value).toBe(true)
@@ -144,7 +139,7 @@ describe('aggregate unsaved group close', () => {
       await f.dirty(0)
       await f.dirty(1)
       f.request()
-      await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(2))
+      await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(2))
       const port = decision === 'save' ? f.saveTabs : f.discardTabs
       let finish!: () => void
       const gate = new Promise<void>(resolve => {
@@ -158,10 +153,7 @@ describe('aggregate unsaved group close', () => {
         await gate
         return actual(ids)
       })
-      const pending =
-        decision === 'save'
-          ? f.persistence.saveAndCloseConfirm()
-          : f.persistence.discardAndCloseConfirm()
+      const pending = decision === 'save' ? f.closing.answer('save') : f.closing.answer('discard')
       await vi.waitFor(() => expect(port).toHaveBeenCalledOnce())
       expect(f.closeFile).not.toHaveBeenCalled()
       expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
@@ -169,7 +161,7 @@ describe('aggregate unsaved group close', () => {
       await pending
       expect(f.closeFile).toHaveBeenCalledTimes(3)
       expect(f.documents.tabs()).toHaveLength(0)
-      expect(f.persistence.closeConfirmOpen()).toBe(false)
+      expect(f.closing.question()).toBeNull()
       expect(f.disk.get('a.json')).toBe(decision === 'save' ? '{"draft":true}' : '{}')
       expect(f.write).toHaveBeenCalledTimes(decision === 'save' ? 2 : 0)
     }
@@ -181,8 +173,8 @@ describe('aggregate unsaved group close', () => {
       const f = setup()
       await f.dirty(0)
       f.request()
-      await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-      expect(f.persistence.closeConfirmFiles()).toEqual(['a.json'])
+      await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+      expect(f.closing.question()?.files).toEqual(['a.json'])
       if (when === 'before') f.flushTab.mockImplementationOnce(async () => void (await f.dirty(1)))
       else
         f.discardTabs.mockImplementationOnce(async ids => {
@@ -190,12 +182,12 @@ describe('aggregate unsaved group close', () => {
           await f.dirty(1)
           return discarded
         })
-      await f.persistence.discardAndCloseConfirm()
+      await f.closing.answer('discard')
       expect(f.documents.tabs()).toHaveLength(3)
       expect(f.documents.getResource('b.json')!.snapshot().dirty).toBe(true)
-      expect(f.persistence.closeConfirmOpen()).toBe(true)
-      expect(f.persistence.closeConfirmFiles()).toContain('b.json')
-      await f.persistence.discardAndCloseConfirm()
+      expect(f.closing.question()).not.toBeNull()
+      expect(f.closing.question()?.files).toContain('b.json')
+      await f.closing.answer('discard')
       expect(f.documents.tabs()).toHaveLength(0)
       expect(f.write).not.toHaveBeenCalled()
     }
@@ -209,8 +201,8 @@ describe('aggregate unsaved group close', () => {
       return true
     })
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(1))
-    await f.persistence.saveAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(1))
+    await f.closing.answer('save')
     expect(f.formatForSave.mock.calls).toEqual([['a.json']])
     expect(f.formatForSave.mock.invocationCallOrder[0]).toBeLessThan(
       f.saveTabs.mock.invocationCallOrder[0]!
@@ -230,8 +222,8 @@ describe('aggregate unsaved group close', () => {
       return true
     })
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(2))
-    await f.persistence.saveAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(2))
+    await f.closing.answer('save')
     expect(f.formatForSave.mock.calls.flat().sort()).toEqual(['a.json', 'b.json'])
     expect(f.disk.get('a.json')).toBe('{ "draft": true }')
     expect(f.disk.get('b.json')).toBe('{"draft":true}')
@@ -244,11 +236,11 @@ describe('aggregate unsaved group close', () => {
     let finish!: (formatted: boolean) => void
     f.formatForSave.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)))
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(1))
-    const pending = f.persistence.saveAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(1))
+    const pending = f.closing.answer('save')
     await vi.waitFor(() => expect(f.formatForSave).toHaveBeenCalledOnce())
-    f.persistence.cancelCloseConfirm()
-    await f.persistence.saveAndCloseConfirm()
+    f.closing.answer('cancel')
+    await f.closing.answer('save')
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.saveTabs).not.toHaveBeenCalled()
     finish(false)
@@ -262,8 +254,8 @@ describe('aggregate unsaved group close', () => {
     const f = setup()
     await f.dirty(0)
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(1))
-    await f.persistence.discardAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(1))
+    await f.closing.answer('discard')
     expect(f.formatForSave).not.toHaveBeenCalled()
   })
 
@@ -278,16 +270,16 @@ describe('aggregate unsaved group close', () => {
       })
       .mockRejectedValueOnce(new Error('Disk full'))
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmCount()).toBe(2))
-    await f.persistence.saveAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()?.files).toHaveLength(2))
+    await f.closing.answer('save')
     expect(f.closeFile).not.toHaveBeenCalled()
     expect(f.documents.tabGroups.get(f.groupId)?.tabIds).toHaveLength(3)
-    expect(f.persistence.closeConfirmOpen()).toBe(true)
-    expect(f.persistence.closeConfirmCount()).toBe(1)
+    expect(f.closing.question()).not.toBeNull()
+    expect(f.closing.question()?.files).toHaveLength(1)
     expect(f.documents.resources.list().some(resource => resource.dirty.value)).toBe(true)
-    await f.persistence.saveAndCloseConfirm()
+    await f.closing.answer('save')
     expect(f.documents.tabs()).toHaveLength(0)
-    expect(f.persistence.closeConfirmOpen()).toBe(false)
+    expect(f.closing.question()).toBeNull()
   })
 
   it('excludes a dirty shared file kept in another pane and never discards that sibling draft', async () => {
@@ -304,9 +296,9 @@ describe('aggregate unsaved group close', () => {
     }).tab
     f.documents.focusGroup(home)
     f.request()
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-    expect(f.persistence.closeConfirmFiles()).toEqual(['b.json'])
-    await f.persistence.discardAndCloseConfirm()
+    await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+    expect(f.closing.question()?.files).toEqual(['b.json'])
+    await f.closing.answer('discard')
     expect(f.documents.tabs().map(tab => tab.id)).toEqual([sibling.id])
     expect(f.documents.groupStore.getGroup(other)?.tabIds).toEqual([sibling.id])
     expect(f.documents.getResource('a.json')?.source.value).toBe('{"draft":true}')
@@ -328,14 +320,34 @@ describe('aggregate unsaved group close', () => {
     const members = f.documents.tabGroups.memberTabIds(f.tabs[0]!.id)
     const resource = f.documents.getResource('a.json')!
     const discard = vi.spyOn(resource, 'discard')
-    f.persistence.onRequestCloseMany(
-      members.map(id => ({ id, path: f.documents.groupStore.getTab(id)!.path, dirty: true }))
-    )
-    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
-    expect(f.persistence.closeConfirmFiles()).toEqual(['a.json'])
-    expect(f.persistence.closeConfirmCount()).toBe(1)
-    await f.persistence.discardAndCloseConfirm()
+    f.closing.request(members)
+    await vi.waitFor(() => expect(f.closing.question()).not.toBeNull())
+    expect(f.closing.question()?.files).toEqual(['a.json'])
+    expect(f.closing.question()?.files).toHaveLength(1)
+    await f.closing.answer('discard')
     expect(discard).toHaveBeenCalledOnce()
     expect(f.documents.tabs()).toHaveLength(0)
   })
+
+  it.each(['discard', 'cancel'] as const)(
+    'keeps a request that comes while the dialog is open until the answer: %s',
+    async choice => {
+      const f = setup()
+      const notes = f.documents.open({ path: 'notes.json', content: '{}', preview: false }).tab
+      await f.dirty(0)
+      f.request()
+      await vi.waitFor(() => expect(f.closing.question()?.files).toEqual(['a.json']))
+      f.closing.request([notes.id])
+      await whenSettled()
+      expect(f.documents.tabs()).toHaveLength(4)
+      await f.closing.answer(choice)
+      if (choice === 'discard') await vi.waitFor(() => expect(f.documents.tabs()).toEqual([]))
+      else {
+        // Cancelling the dialog keeps all tabs.
+        await whenSettled()
+        expect(f.documents.tabs()).toHaveLength(4)
+      }
+      expect(f.closing.question()).toBeNull()
+    }
+  )
 })

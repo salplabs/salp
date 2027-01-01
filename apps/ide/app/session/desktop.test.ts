@@ -67,9 +67,9 @@ it('waits for pending typing in every tab before deciding whether quitting needs
   await Promise.resolve()
   expect(f.events).toEqual(['one', 'two'])
   f.typing.resolve('last character')
-  await vi.waitFor(() => expect(f.guard.currentRequest()?.title).toBe('Quit Salp IDE'))
+  await vi.waitFor(() => expect(f.guard.requestNow()?.title).toBe('Quit Salp IDE'))
   expect(f.events).toEqual(['one', 'two', 'controller', 'ask'])
-  f.guard.currentRequest()!.resolve('save')
+  f.guard.requestNow()!.resolve('save')
   await quitting
   expect(f.saved()).toBe('last character')
   expect(f.events).toEqual([
@@ -96,8 +96,8 @@ it('refuses to quit if a pane cannot finish typing', async () => {
 it('leaves the panes alone when an update is cancelled', async () => {
   const f = fixture(true)
   const restart = f.prepareRestart()
-  expect(f.guard.currentRequest()?.title).toBe('Update Salp IDE')
-  f.guard.currentRequest()!.resolve('cancel')
+  expect(f.guard.requestNow()?.title).toBe('Update Salp IDE')
+  f.guard.requestNow()!.resolve('cancel')
   await expect(restart).resolves.toBe(false)
   expect(f.events).toEqual(['ask'])
 })

@@ -1,5 +1,4 @@
-import { createIdeComposition } from './features/ideFeatures'
-import { installIdeComposition } from '../app/workbench/editor/ideComposition'
+import { installIdeEditors } from './features/editors'
 import { createWorkbenchHost } from './runtime/host'
 import { mountWorkbenchSession } from './runtime/mount'
 import { createShellOutlets, mountSolidShell } from './shell/mountShell'
@@ -13,8 +12,7 @@ import type * as Dynamic from './loadWorkbench'
  * ~170 ms; the embedded bundle has no stale deploys to reload around.
  */
 const workbench = {
-  createIdeComposition,
-  installIdeComposition,
+  installIdeEditors,
   createWorkbenchHost,
   mountWorkbenchSession,
   createShellOutlets,

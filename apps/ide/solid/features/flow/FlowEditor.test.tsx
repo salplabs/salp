@@ -6,7 +6,7 @@ import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { singleSelection } from '@salplabs/pegea/document'
 import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
-import { jsonRowCommandForKey } from '../../runtime/editor/json-form/rowCommands'
+import { jsonRowCommandForKey } from '../json-form/rowCommands'
 import type { FlowServices } from './contracts'
 import { FlowEditor } from './FlowEditor'
 

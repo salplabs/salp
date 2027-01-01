@@ -7,7 +7,6 @@ const ENTITY_FILE = /(?:^|\/)entities\/[^/]+\.jsonc?$/i
 export const flowFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'flow',
-    editorKinds: ['flow'],
     actionId: 'explorer.flow',
     label: 'Flow Editor',
     icon: 'i-lucide-git-branch',
@@ -28,9 +27,7 @@ export const flowFileOpeners: readonly FileOpenerDefinition[] = [
           const path = input.path
           if (!ENTITY_FILE.test(path))
             throw new Error('Flow Editor only supports behavior-pack entity files.')
-          documents.openSourceEditor(input, document =>
-            createFlowTab({ path: document.path, documentId: document.id })
-          )
+          documents.openSourceEditor(input, document => createFlowTab({ path: document.path }))
         },
         request
       )

@@ -4,8 +4,7 @@ import { createMemo } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from '../../solid/features/ideFeatures'
+import { openingEditor, replaceEditors } from '../../test/editors'
 import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({
@@ -57,22 +56,18 @@ it.each(['target', 'independent'] as const)(
     const f = routingFixture()
     const openerId = `source-placement-${placement}`
     const path = 'group/source.json'
-    installIdeComposition(() =>
-      createIdeComposition([
+    const restoreEditors = replaceEditors([
+      openingEditor(
+        openerId,
         {
+          ...jsonFormFileOpeners[0]!,
           id: openerId,
-          openers: [
-            {
-              ...jsonFormFileOpeners[0]!,
-              id: openerId,
-              supports: () => true,
-              opensByDefault: target => target.path === path
-            }
-          ],
-          load: async () => ({})
-        }
-      ])
-    )
+          supports: () => true,
+          opensByDefault: target => target.path === path
+        },
+        async () => {}
+      )
+    ])
     try {
       await f.openers.openWith(openerId, path)
       const original = f.documents.activeTab()!
@@ -100,7 +95,7 @@ it.each(['target', 'independent'] as const)(
       ).toHaveLength(2)
       expect(f.readText).toHaveBeenCalledOnce()
     } finally {
-      installIdeComposition(createIdeComposition)
+      restoreEditors()
       await f.documents.dispose()
     }
   }

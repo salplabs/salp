@@ -18,7 +18,7 @@ export function useDirtyWorkspaceGuard(options: {
   writeRequest: Setter<DirtyGuardRequest | null>
   hasPendingEdits?: () => boolean
   /** Canonical admission reads authoritative document state before UI settlement. */
-  hasUnsavedChanges?: () => boolean
+  hasUnsavedChangesNow?: () => boolean
   /**
    * Called when the user chooses to discard. Returns false if there are newer edits by now, and
    * then the user is asked again.
@@ -30,7 +30,7 @@ export function useDirtyWorkspaceGuard(options: {
 
   function hasDirty(): boolean {
     return (
-      (options.hasUnsavedChanges?.() ?? options.dirtyCount() > 0) ||
+      (options.hasUnsavedChangesNow?.() ?? options.dirtyCount() > 0) ||
       Boolean(options.hasPendingEdits?.())
     )
   }
@@ -111,8 +111,8 @@ export function useDirtyWorkspaceGuard(options: {
 
   return {
     hasDirty,
-    currentRequest: () => currentRequest,
-    isConfirming: () => confirming,
+    requestNow: () => currentRequest,
+    isConfirmingNow: () => confirming,
     confirmLeave,
     prompt
   }

@@ -22,7 +22,6 @@ Known gaps and ideas. Remove entries when they are done.
 - The desktop app hasn't been measured.
 - Splitting the editor and opening a tab menu miss the goal in some runs.
 - Opening a studio has one frame above the goal, and a longer one on first use, mostly because of the number of elements.
-- The agent session publishes its whole state at once, which `splitPublication` splits into values.
 
 **Renderer** ([Pyrosome](../packages/pyrosome/README.md))
 

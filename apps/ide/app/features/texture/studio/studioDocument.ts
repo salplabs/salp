@@ -353,7 +353,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
         // Undo took the texture back to plain pixels and no layer file was ever
         // saved: drop the draft, or the texture stays unsaved at its saved state.
         if (!spriteNeedsLayerFile(sprite) && target.observedDisk() === null) {
-          if (target.hasUnsavedChanges?.()) await target.revert()
+          if (target.hasUnsavedChangesNow?.()) await target.revert()
           return
         }
         const text = source ?? (await encodeLayerFile(sprite, path, encodings))

@@ -42,7 +42,7 @@ export function AgentTakes(props: { jobId: string }) {
             size="xs"
             variant="ghost"
             disabled={locked() || working()}
-            onClick={() => ui.agent.closeTakes(props.jobId)}
+            onClick={() => ui.agent.review.closeTakes(props.jobId)}
           >
             Done
           </Button>
@@ -55,7 +55,8 @@ export function AgentTakes(props: { jobId: string }) {
                 paths.length > 0 && paths.every(path => take().take!.picked.includes(path))
               const made = createMemo(() => kinds(take()))
               const all = createMemo(() => made().flatMap(kind => kind.paths))
-              const use = (paths?: string[]) => ui.run(() => ui.agent.useTake(take().id, paths))
+              const use = (paths?: string[]) =>
+                ui.run(() => ui.agent.review.useTake(take().id, paths))
               return (
                 <article
                   aria-label={`Take ${letter()}`}
@@ -68,7 +69,7 @@ export function AgentTakes(props: { jobId: string }) {
                     type="button"
                     aria-label={`Open take ${letter()}`}
                     class="flex h-28 w-full cursor-pointer items-center justify-center overflow-hidden rounded-md bg-[var(--salp-surface-muted)]"
-                    onClick={() => ui.agent.openThread(take().id)}
+                    onClick={() => ui.agent.actions.open(take().id)}
                   >
                     <Show
                       when={take().take!.image}
@@ -112,15 +113,15 @@ export function AgentTakes(props: { jobId: string }) {
                       >
                         {picked(all()) ? 'In use' : 'Use this'}
                       </Button>
-                      <Show when={ui.agent.nativeAgent}>
+                      <Show when={ui.agent.providers.native}>
                         <Button
                           size="xs"
                           variant="outline"
                           aria-label={`Test take ${letter()}`}
                           disabled={locked()}
-                          onClick={() => ui.run(() => ui.agent.testDraft(take().id))}
+                          onClick={() => ui.run(() => ui.agent.test.start(take().id))}
                         >
-                          {ui.agent.testing() === take().id ? 'Test again' : 'Test'}
+                          {ui.agent.test.shown() === take().id ? 'Test again' : 'Test'}
                         </Button>
                       </Show>
                       <Show when={made().length > 1}>

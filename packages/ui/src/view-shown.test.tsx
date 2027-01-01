@@ -5,7 +5,7 @@ import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { Combobox, Select } from './controls'
 import { Dialog, Menu, Popover } from './overlays'
-import { ViewShown, whileShown } from './view-shown'
+import { collectWhileHidden, heldWhileHidden, ViewShown, whileShown } from './view-shown'
 import { VirtualTree } from './virtual-tree'
 
 it('keeps the rows of a hidden list as they are and shows the latest ones with it', () => {
@@ -61,6 +61,82 @@ function viewWith(content: () => JSX.Element) {
     flush()
   }
 }
+
+it('holds a shared value still for everything in a hidden view', () => {
+  const [value, setValue] = createSignal('a')
+  const read = vi.fn(value)
+  const shared = heldWhileHidden(read)
+  let run = () => ''
+  const show = viewWith(() => {
+    run = shared
+    return <p>{shared()}</p>
+  })
+  const outside = render(() => <b>{shared()}</b>)
+  flush()
+  const text = screen.getByRole('paragraph')
+  show(false)
+  read.mockClear()
+  for (const next of ['b', 'c']) {
+    setValue(next)
+    flush()
+  }
+  expect(text.textContent).toBe('a')
+  // What is outside of the view follows, and a command in it gets the current value.
+  expect(outside.container.textContent).toBe('c')
+  expect(run()).toBe('c')
+  show(true)
+  expect(text.textContent).toBe('c')
+  setValue('d')
+  flush()
+  expect(text.textContent).toBe('d')
+})
+
+it('stops following a shared value once its view is gone', () => {
+  const [value, setValue] = createSignal('a')
+  const read = vi.fn(value)
+  const shared = heldWhileHidden(read)
+  const [shown, show] = createSignal(true)
+  const view = render(() => (
+    <ViewShown value={shown}>
+      <p>{shared()}</p>
+    </ViewShown>
+  ))
+  flush()
+  show(false)
+  flush()
+  view.unmount()
+  flush()
+  read.mockClear()
+  setValue('b')
+  show(true)
+  flush()
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('tells a hidden listener the last change of each key when its view shows again', () => {
+  const run = vi.fn()
+  let listener = (_change: { path: string; revision: number }) => {}
+  const show = viewWith(() => {
+    listener = collectWhileHidden(run, change => change.path)
+    return null
+  })
+  listener({ path: 'a', revision: 1 })
+  expect(run).toHaveBeenCalledOnce()
+  show(false)
+  run.mockClear()
+  listener({ path: 'a', revision: 2 })
+  listener({ path: 'b', revision: 3 })
+  listener({ path: 'a', revision: 4 })
+  expect(run).not.toHaveBeenCalled()
+  show(true)
+  expect(run.mock.calls.map(([change]) => change)).toEqual([
+    { path: 'a', revision: 4 },
+    { path: 'b', revision: 3 }
+  ])
+  show(false)
+  show(true)
+  expect(run).toHaveBeenCalledTimes(2)
+})
 
 const options = [{ value: 'one', label: 'One' }]
 

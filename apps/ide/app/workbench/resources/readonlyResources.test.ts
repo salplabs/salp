@@ -1,3 +1,4 @@
+import { savesBytes, savesText } from '../../../test/savedFiles'
 import { expect, it, vi } from 'vitest'
 import { createProjectBinaryResource } from './binaryResource'
 import { createProjectDocumentResource } from './editorResources'
@@ -12,7 +13,7 @@ it('refuses text edits, transformations, transaction staging and saves until ado
     identity: path,
     path,
     initialSource: '{}',
-    services: { saveText }
+    services: { saveText: savesText(saveText) }
   })
   try {
     await resource.flush()
@@ -67,7 +68,7 @@ it('refuses binary edits and staging while allowing preview decode and later ado
     decode: bytes => bytes[0]!,
     encode: value => new Uint8Array([value]),
     clone: value => value,
-    services: { saveBytes }
+    services: { saveBytes: savesBytes(saveBytes) }
   })
   try {
     await resource.load(new Uint8Array([1]))

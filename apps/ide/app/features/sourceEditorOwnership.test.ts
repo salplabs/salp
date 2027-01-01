@@ -6,7 +6,7 @@ import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
 import type { FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
 import { openSourceDocument } from '~/shared/documentOpeners'
 import { isSourceDocumentTab } from '~/workbench/editor/ideTabs'
-import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 const owners: ReturnType<typeof createIdeDocuments>[] = []
 afterEach(async () => {
@@ -43,7 +43,7 @@ describe('feature-owned source editors', () => {
     'shares canonical source and history with text through the %s contribution',
     async (kind, opener) => {
       const f = fixture()
-      const registration = configureIdeFeatureEditors(f.documents.tabHost)
+      f.documents.tabHost.configureRegistry(editorCatalog())
       const path = 'BP/dialogue/example.json'
       const text = f.documents.open({ path, content: '{"scenes":[]}', preview: false })
       const source = f.documents.getResource(path)!
@@ -59,7 +59,7 @@ describe('feature-owned source editors', () => {
       expect(f.documents.getResource(path)).toBe(source)
       await source.undo()
       expect(source.source.value).toBe('{"scenes":[]}')
-      await registration.close()
+      await f.documents.tabHost.clear()
     }
   )
 
@@ -107,7 +107,7 @@ describe('feature-owned source editors', () => {
         expect(f.documents.getResource(path)).toBe(source)
         if (!isSourceDocumentTab(independent) || !isSourceDocumentTab(original))
           throw new Error('Expected canonical source editor views')
-        expect(independent.documentId).toBe(original.documentId)
+        expect(f.documents.resources.documentsWithin(path)).toEqual([source])
         expect(source.source.value).toBe('{"draft":true}')
         expect(source.dirty.value).toBe(true)
         await opener.open!({ path, fileType: null, intent: 'explicit' }, f.host)

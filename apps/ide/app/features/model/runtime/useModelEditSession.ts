@@ -455,13 +455,12 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   }
 
   async function moveHistory(direction: 'undo' | 'redo') {
-    const modelResourceValue7 = options.modelResource()
-    const resource = modelResourceValue7
+    const resource = options.modelResource()
     endGesture()
     await flush()
-    if (phase !== 'active' || !resource || resource !== modelResourceValue7) return
+    if (phase !== 'active' || !resource || resource !== options.modelResource()) return
     if (!(await resource[direction]())) return
-    if (phase !== 'active' || resource !== modelResourceValue7) return
+    if (phase !== 'active' || resource !== options.modelResource()) return
     const state = resource.snapshot().value
     if (state) restoreResourceState(state)
     options.persistViewState()

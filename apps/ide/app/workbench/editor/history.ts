@@ -59,6 +59,7 @@ export interface ReversibleHistory<T> {
   redo(): UndoItem<T> | undefined
   reset(): void
   markClean(): void
+  startSave(): () => void
   transactionEntries?(direction: 'undo' | 'redo'): ResourceTransaction[]
 }
 

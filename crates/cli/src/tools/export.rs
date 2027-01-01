@@ -533,18 +533,7 @@ impl Setup {
             {
                 return Err(error);
             }
-            let previous = group
-                .iter()
-                .map(|index| {
-                    reuse[*index]
-                        .as_ref()?
-                        .previous
-                        .as_ref()?
-                        .allocation
-                        .as_ref()
-                })
-                .collect::<Vec<_>>();
-            let allocations = self.version(args, &build, &group, &exports, &previous)?;
+            let allocations = self.version(args, &build, &group, &exports)?;
             for ((index, mut export), allocation) in group.into_iter().zip(exports).zip(allocations)
             {
                 let reuse = reuse[index].take();
@@ -592,7 +581,6 @@ impl Setup {
         build: &ExportBuild,
         group: &[usize],
         exports: &[ExportFiles],
-        previous: &[Option<&salp_protocol::ExportAllocation>],
     ) -> Result<Vec<Option<salp_protocol::ExportAllocation>>> {
         let Some(channel) = &self.plans[group[0]].settings.channel else {
             if let Versions::Release {
@@ -636,11 +624,7 @@ impl Setup {
         };
         let archives = exports
             .iter()
-            .zip(previous)
-            .map(|(export, previous)| salp_export::Archive {
-                files: &export.files,
-                previous: *previous,
-            })
+            .map(|export| &export.files)
             .collect::<Vec<_>>();
         let assigned = salp_export::Channel {
             label: channel,
@@ -1025,11 +1009,11 @@ pub(super) mod tests {
     async fn explicit_export_identity_rewrites_all_three_formats_without_editing_sources() {
         let authority = fixture("shared-authority");
         let mut previous_id = None;
-        let mut sequence = 0;
-        for format in [
-            ArchiveFormat::Mcaddon,
-            ArchiveFormat::Mcworld,
-            ArchiveFormat::Mctemplate,
+        // A world has the packs of the add-on; a template is a new one beside them.
+        for (format, patch) in [
+            (ArchiveFormat::Mcaddon, 1),
+            (ArchiveFormat::Mcworld, 1),
+            (ArchiveFormat::Mctemplate, 2),
         ] {
             let dir = fixture(&format!("identity-{}", format.extension()));
             let original = std::fs::read(dir.join("BP/manifest.json")).unwrap();
@@ -1064,8 +1048,7 @@ pub(super) mod tests {
                     .into_iter()
                     .collect();
             let mut ids = std::collections::BTreeSet::new();
-            sequence += 1;
-            let version = serde_json::json!([2, 0, sequence]);
+            let version = serde_json::json!([2, 0, patch]);
             assert!(!files.contains_key(Utf8Path::new("salp-export.json")));
             for (path, bytes) in &files {
                 if path.file_name() != Some("manifest.json") {

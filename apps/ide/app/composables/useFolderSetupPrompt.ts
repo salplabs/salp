@@ -25,5 +25,5 @@ export function useFolderSetupPrompt() {
       setRequest(asked)
     })
   onCleanup(() => current?.resolve(false))
-  return { ask, request, current: () => current }
+  return { ask, request, requestNow: () => current }
 }

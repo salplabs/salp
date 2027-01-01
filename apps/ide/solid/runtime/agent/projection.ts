@@ -1,4 +1,4 @@
-import { getOwner, runWithOwner } from '@solidjs/signals'
+import { createMemo, createProjection, getOwner, runWithOwner } from '@solidjs/signals'
 
 import {
   changeAction,
@@ -12,10 +12,11 @@ import {
   binaryReviewSize
 } from '../../../app/workbench/agent/changeReview'
 import { verificationPresentation } from '../../../app/workbench/agent/verificationPresentation'
-import type { AgentController } from '../../../app/workbench/agent/useAgentSidebar'
+import type { AgentController } from '../../../app/workbench/agent/agentController'
 import type { AgentTranscriptMessage } from '../../../app/workbench/agent/threads'
-import { toOutcomeParts } from '../../../app/workbench/agent/outcomes'
-import { toUiMessages } from '../../../app/workbench/agent/transcript'
+import { activityLine, toOutcomeParts } from '../../../app/workbench/agent/outcomes'
+import { toUiMessages, withGrowing } from '../../../app/workbench/agent/transcript'
+import { sameContents } from '~/utils/publication'
 import type { AgentMessageView, AgentReview, AgentSettings } from '../../agent/contracts'
 import type { AgentProviderId, AgentEffort } from '@salplabs/agent-host/protocol'
 
@@ -27,34 +28,103 @@ export function projectSettings(
     provider: settings.provider,
     model: settings.model,
     effort: settings.effort,
-    models: agent
-      .modelChoices(settings.provider)
+    models: agent.providers
+      .modelChoicesNow(settings.provider)
       .map(choice => ({ value: choice.id, label: choice.label })),
-    efforts: [...agent.modelEfforts(settings.provider, settings.model)]
+    efforts: [...agent.providers.modelEffortsNow(settings.provider, settings.model)]
   }
 }
+type Rows = readonly AgentTranscriptMessage[]
+
+const toMessageViews = (rows: Rows): AgentMessageView[] =>
+  toUiMessages(rows).map(message => ({ ...message, parts: toOutcomeParts(message.parts) }))
+
 /**
- * One thread's transcript for display. Rows are immutable, so turns whose rows are the same as
- * last time keep their view: while a reply streams, only its turn is projected again.
+ * The display of rows without those that grow. Rows are immutable, so turns whose rows are the same
+ * as last time keep their view.
  */
-export function createTranscript() {
-  let rows: readonly AgentTranscriptMessage[] = []
+function createSettledTranscript() {
+  let rows: Rows = []
   let view: AgentMessageView[] = []
-  return (next: readonly AgentTranscriptMessage[]): AgentMessageView[] => {
-    if (next === rows) return view
+  return (next: Rows): AgentMessageView[] => {
     let same = 0
     while (same < next.length && next[same] === rows[same]) same += 1
+    if (same === next.length && same === rows.length) return view
     // The turn the first difference belongs to starts at its prompt.
     let from = Math.min(same, next.length - 1)
     while (from > 0 && next[from]!.role !== 'user') from -= 1
     const start = view.findIndex(message => message.id === next[from]?.id)
     const kept = start > 0 ? view.slice(0, start) : []
-    for (const message of toUiMessages(next.slice(kept.length ? from : 0)))
-      kept.push({ ...message, parts: toOutcomeParts(message.parts) })
+    kept.push(...toMessageViews(next.slice(kept.length ? from : 0)))
     rows = next
     view = kept
     return view
   }
+}
+
+/**
+ * A transcript in two pieces: `settled`, and the `end` that a streamed piece can still change. Work
+ * folds into shared rows until the agent says something, so the end starts at the last thing it
+ * said before the rows that grow. However long the thread is, a piece costs only its end.
+ */
+function splitTranscript(rows: () => Rows, growing: () => Rows) {
+  const ids = createMemo(() => growing().map(row => row.id), { equals: sameContents })
+  const from = createMemo(() => {
+    const grows = new Set(ids())
+    let at = rows().length
+    if (!grows.size) return at
+    const first = rows().findIndex(row => grows.has(row.id))
+    if (first >= 0) at = first
+    while (at > 0 && ['tool', 'thinking'].includes(rows()[at - 1]!.role)) at -= 1
+    return at
+  })
+  const transcript = createSettledTranscript()
+  return {
+    settled: createMemo(() => transcript(rows().slice(0, from()))),
+    end: createMemo(() => toMessageViews(withGrowing(rows().slice(from()), growing())))
+  }
+}
+
+/** One thread's transcript for display. What a projection returns is merged, so rows on screen update in place. */
+export function createTranscript(rows: () => Rows, growing: () => Rows): () => AgentMessageView[] {
+  const { settled, end } = splitTranscript(rows, growing)
+  const before = createProjection<{ list: AgentMessageView[] }>(() => ({ list: settled() }), {
+    list: []
+  })
+  const added = createProjection<{ list: AgentMessageView[] }>(() => ({ list: end() }), {
+    list: []
+  })
+  return createMemo(() => {
+    const [first, ...later] = added.list
+    const reply = before.list.at(-1)
+    if (!first || reply?.role !== 'assistant') return [...before.list, ...added.list]
+    // The end goes on with this reply.
+    const parts = createMemo(() => [...reply.parts, ...first.parts])
+    const whole: AgentMessageView = {
+      id: reply.id,
+      role: 'assistant',
+      elapsed: reply.elapsed,
+      get parts() {
+        return parts()
+      }
+    }
+    return [...before.list.slice(0, -1), whole, ...later]
+  })
+}
+
+/** What a running thread does right now, in one short line. */
+export function createActivityLine(rows: () => Rows, growing: () => Rows): () => string | null {
+  // Only the last turn can say it.
+  const turn = createMemo(() => rows().slice(rows().findLastIndex(row => row.role === 'user') + 1))
+  const { settled, end } = splitTranscript(turn, growing)
+  const before = createMemo(() => settled().at(-1)?.parts ?? [])
+  const running = createMemo(() =>
+    before().filter(part => 'status' in part && part.status === 'running')
+  )
+  return createMemo(() => {
+    const now = end().at(-1)
+    return activityLine(now ? [...running(), ...now.parts] : before())
+  })
 }
 
 /** Makes something when it is first read, and keeps it as long as the owner calling this. */

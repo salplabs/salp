@@ -87,7 +87,7 @@ export class JsonPane {
   private width = 0
   private isPaused = false
 
-  constructor(private options: JsonPaneOptions) {
+  constructor(private readonly options: JsonPaneOptions) {
     const { source, filePath, identity } = options
     const state = jsonFormViewState(options.viewState)
     this.json = new JsonForm(source.document, {
@@ -147,20 +147,15 @@ export class JsonPane {
     schemas.disconnect()
     this.transformers.pause()
     form.pause()
-    view.element.remove()
     this.closeDefinitions()
-    this.isBuildOpen.set(false)
   }
 
-  /** Its tab is visible again, maybe in another group. Returns whether this is still its file. */
-  resume(options: JsonPaneOptions): boolean {
-    const { filePath, source } = this.options
-    if (options.filePath !== filePath || options.source.document !== source.document) return false
-    this.options = options
+  /** Its tab is visible again. Connect it to the language server after this. */
+  resume(): void {
+    if (!this.isPaused) return
     this.isPaused = false
     this.json.form.resume()
     this.transformers.resume()
-    return true
   }
 
   connect(server: FormServer): void {
@@ -445,6 +440,8 @@ export class JsonPane {
 
   readonly handle: EditorPaneHandle = {
     focusEditor: () => this.json.view.focus(),
+    // About 29 bytes for an entry of the file, and as much for a row.
+    heldBytes: () => (this.json.form.tape.count + this.json.form.rows.count) * 29,
     persistTransientState: () => {
       this.json.view.field.finish(true)
       this.save()

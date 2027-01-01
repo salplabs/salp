@@ -1,7 +1,7 @@
 import { createEffect } from '@solidjs/signals'
 
 import { createLatePart, type LatePart } from '~/runtime/latePart'
-import type { AgentController } from '~/workbench/agent/useAgentSidebar'
+import type { AgentController } from '~/workbench/agent/agentController'
 import { createExtensions } from './extensions'
 import type { PanelDependencies } from './owner'
 import { createSearch } from './search'
@@ -23,7 +23,7 @@ export function createPanels(
     ])
     return () => {
       const threads = createAgentThreads({ ...options, agent: controller })
-      threads.run(controller.refreshStatus)
+      threads.run(controller.providers.refresh)
       return threads
     }
   })

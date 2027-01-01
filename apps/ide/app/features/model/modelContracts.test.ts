@@ -28,7 +28,6 @@ describe('Model feature tab ownership', () => {
     expect(workspace.groupStore.getActiveTab(groupId)?.kind).toBe('model-edit')
     expect(workspace.snapshot().tabs).toHaveLength(1)
     expect(workspace.getResource('RP/models/entity/test.geo.json')?.snapshot().dirty).toBe(true)
-    expect(workspace.groupStore.getActiveDocument()?.path).toBe('RP/models/entity/test.geo.json')
   })
 
   it('retires background documents when the last model-edit tab for a path closes', () => {
@@ -45,11 +44,11 @@ describe('Model feature tab ownership', () => {
       dirty: true,
       preview: false
     })
-    expect(workspace.getByPath('RP/models/entity/test.geo.json')).toBeTruthy()
+    expect(workspace.getResource('RP/models/entity/test.geo.json')).toBeTruthy()
 
     workspace.closeTab(model.tab.id)
-    expect(workspace.getByPath('RP/models/entity/test.geo.json')).toBeUndefined()
-    expect(workspace.snapshot().documents).toHaveLength(0)
+    expect(workspace.getResource('RP/models/entity/test.geo.json')).toBeUndefined()
+    expect(workspace.resources.documents()).toHaveLength(0)
   })
 
   it('keeps a shared document when a file tab still references the path after model-edit closes', () => {
@@ -65,7 +64,7 @@ describe('Model feature tab ownership', () => {
         preview: false
       })
     )
-    expect(workspace.snapshot().documents).toHaveLength(1)
+    expect(workspace.resources.documents()).toHaveLength(1)
 
     workspace.closeTab(model.tab.id)
     expect(workspace.getResource('RP/models/entity/test.geo.json')?.source.value).toBe(

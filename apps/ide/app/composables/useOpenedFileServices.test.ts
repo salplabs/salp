@@ -1,8 +1,11 @@
+import { createTestProjectWorkspace } from '../../test/projectWorkspace'
+import { createProjectLifetime } from '~/utils/projectOperation'
 import { createMemo, createSignal } from '@solidjs/signals'
 import { mountOwner } from '../../test/owner'
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from './useIdeDocuments'
+import { useOpenedFileAccess, type OpenedFileAccess } from './useOpenedFileAccess'
 import { useOpenedFileServices } from './useOpenedFileServices'
 import { createOpenedFileStore } from '~/utils/openedFiles'
 import type {
@@ -34,17 +37,26 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function fixture(project?: Parameters<typeof useOpenedFileServices>[2]) {
+function fixture(contexts?: Omit<Parameters<typeof useOpenedFileServices>[3], 'lifetime'>) {
   const documents = createIdeDocuments()
+  const lifetime = createProjectLifetime(createTestProjectWorkspace(null), documents)
+  const none = () => null
   const files = createOpenedFileStore()
   const read = vi.fn<() => Promise<Uint8Array>>(async () =>
     new TextEncoder().encode('{"disk":true}')
   )
   const write = vi.fn<(bytes: Uint8Array) => Promise<void>>(async () => {})
   const path = files.add({ id: 'external', name: 'custom.json', read, write })
-  let services!: ReturnType<typeof useOpenedFileServices>
+  let services!: OpenedFileAccess & ReturnType<typeof useOpenedFileServices>
   const wrapper = mountOwner(() => {
-    services = useOpenedFileServices(files, documents, project)
+    const access = useOpenedFileAccess(files, documents)
+    services = {
+      ...access,
+      ...useOpenedFileServices(files, documents, access, {
+        lifetime,
+        ...(contexts ?? { model: none, image: none, particle: none, resources: none })
+      })
+    }
   })
   const result = { documents, files, path, read, write, services, wrapper }
   fixtures.push(result)
@@ -137,7 +149,7 @@ it('saves the captured bytes to the original host and cleans only that saved sou
   const f = fixture()
   const bytes = new Uint8Array([1, 2])
   f.services.publishBinaryOverlay(f.path, bytes, true)
-  const saving = f.services.resources().saveBytes!(f.path, bytes)
+  const saving = f.services.resources().saveBytes!({ path: f.path }, bytes)
   bytes[0] = 99
   await saving
   expect(f.write).toHaveBeenCalledWith(new Uint8Array([1, 2]))
@@ -150,7 +162,7 @@ it('keeps later image edits dirty while an earlier host write completes', async 
   const disk = Promise.withResolvers<void>()
   f.write.mockReturnValueOnce(disk.promise)
   f.services.publishBinaryOverlay(f.path, new Uint8Array([1]), true)
-  const saving = f.services.saveBytes(f.path, new Uint8Array([1]))
+  const saving = f.services.saveBytes({ path: f.path }, new Uint8Array([1]))
   await vi.waitFor(() => expect(f.write).toHaveBeenCalledOnce())
   f.services.publishBinaryOverlay(f.path, new Uint8Array([2]), true)
   disk.resolve()
@@ -167,9 +179,9 @@ it('serializes saves for one original file and cleans the final completed snapsh
   const secondDisk = Promise.withResolvers<void>()
   f.write.mockReturnValueOnce(firstDisk.promise).mockReturnValueOnce(secondDisk.promise)
   f.services.publishBinaryOverlay(f.path, new Uint8Array([1]), true)
-  const first = f.services.saveBytes(f.path, new Uint8Array([1]))
+  const first = f.services.saveBytes({ path: f.path }, new Uint8Array([1]))
   f.services.publishBinaryOverlay(f.path, new Uint8Array([2]), true)
-  const second = f.services.saveBytes(f.path, new Uint8Array([2]))
+  const second = f.services.saveBytes({ path: f.path }, new Uint8Array([2]))
   await vi.waitFor(() => expect(f.write).toHaveBeenCalledOnce())
   firstDisk.resolve()
   await first
@@ -188,7 +200,7 @@ it('retains the dirty overlay when the original host rejects a save', async () =
   const denied = new Error('Original file is read-only')
   f.write.mockRejectedValueOnce(denied)
   f.services.publishBinaryOverlay(f.path, new Uint8Array([1]), true)
-  await expect(f.services.saveBytes(f.path, new Uint8Array([1]))).rejects.toBe(denied)
+  await expect(f.services.saveBytes({ path: f.path }, new Uint8Array([1]))).rejects.toBe(denied)
   expect(f.documents.controller.sources.capture()).toEqual([
     { path: f.path, kind: 'binary-overlay', bytes: new Uint8Array([1]) }
   ])
@@ -200,7 +212,7 @@ it('rejects publication and saving through resource services from a retired acti
   await f.documents.clear()
   expect(() => old.publishBinaryOverlay!(f.path, new Uint8Array([1]), true)).toThrow('stale')
   expect(() => old.publishOverlay!(f.path, '{}', true)).toThrow('stale')
-  await expect(old.saveBytes!(f.path, new Uint8Array([1]))).rejects.toThrow('stale')
+  await expect(old.saveBytes!({ path: f.path }, new Uint8Array([1]))).rejects.toThrow('stale')
   expect(f.write).not.toHaveBeenCalled()
   expect(f.documents.controller.sources.capture()).toEqual([])
 })
@@ -214,7 +226,7 @@ it.each([false, true])(
     f.services.publishBinaryOverlay(f.path, new Uint8Array([1]), true)
     let settled = false
     const failure = new Error('Original storage disconnected')
-    const saving = f.services.saveBytes(f.path, new Uint8Array([1]))
+    const saving = f.services.saveBytes({ path: f.path }, new Uint8Array([1]))
     void saving.then(
       () => {
         settled = true
@@ -227,7 +239,7 @@ it.each([false, true])(
       ? expect(saving).rejects.toBe(failure)
       : expect(saving).resolves.toBeUndefined()
     await vi.waitFor(() => expect(f.write).toHaveBeenCalledOnce())
-    const queued = f.services.saveBytes(f.path, new Uint8Array([3]))
+    const queued = f.services.saveBytes({ path: f.path }, new Uint8Array([3]))
     const queuedResult = expect(queued).rejects.toThrow('stale')
     await f.documents.clear()
     f.services.publishBinaryOverlay(f.path, new Uint8Array([2]), true)
@@ -297,8 +309,6 @@ function mixedFixture() {
     authoredProject: owner,
     readExternalText,
     readExternalBytes,
-    saveText,
-    saveBytes,
     publishOverlay,
     publishBinaryOverlay,
     subscribeBytes,
@@ -347,10 +357,7 @@ it('reads external geometry and text alongside a project without changing its au
   f.read.mockResolvedValue(new TextEncoder().encode('{"minecraft:geometry":[]}'))
   f.documents.resources.bindServices({
     readExternalText: f.files.readText,
-    saveText: async (path, source) => {
-      await f.services.saveBytes(path, new TextEncoder().encode(source))
-      return true
-    },
+    saveText: f.services.saveText,
     publishOverlay: f.services.publishOverlay
   })
   f.documents.open({ path: f.path, content: '{"minecraft:geometry":[]}', preview: false })
@@ -452,14 +459,12 @@ it('routes PNG bytes, live updates, and saves to the original host while project
   f.services.resources().publishBinaryOverlay!(path, new Uint8Array([4, 5]), true)
   expect(bytesChanged).toHaveBeenCalledWith(new Uint8Array([4, 5]))
   expect(await f.services.image().readBytes(path)).toEqual(new Uint8Array([4, 5]))
-  await f.services.resources().saveBytes!(path, new Uint8Array([4, 5]))
+  await f.services.resources().saveBytes!({ path }, new Uint8Array([4, 5]))
   expect(write).toHaveBeenCalledExactlyOnceWith(new Uint8Array([4, 5]))
   expect(f.project.saveBytes).not.toHaveBeenCalled()
   expect(f.project.publishBinaryOverlay).not.toHaveBeenCalled()
   const projectPath = 'RP/textures/project.png'
   expect(await f.services.image().readBytes(projectPath)).toEqual(new Uint8Array([8, 9]))
-  await f.services.resources().saveBytes!(projectPath, new Uint8Array([7]))
-  expect(f.project.saveBytes).toHaveBeenCalledExactlyOnceWith(projectPath, new Uint8Array([7]))
   f.services.resources().publishBinaryOverlay!(projectPath, new Uint8Array([8]), true)
   expect(f.project.publishBinaryOverlay).toHaveBeenCalledExactlyOnceWith(
     projectPath,
@@ -489,7 +494,7 @@ it('keeps external save ports captured by mixed contexts within their original a
   const resources = f.services.resources()
   const particle = f.services.particle()
   await f.documents.clear()
-  await expect(resources.saveBytes!(f.path, new Uint8Array([1]))).rejects.toThrow('stale')
+  await expect(resources.saveBytes!({ path: f.path }, new Uint8Array([1]))).rejects.toThrow('stale')
   await expect(particle.writeBytes!(f.path, new Uint8Array([1]))).rejects.toThrow('stale')
   await expect(resources.readText!(f.path)).rejects.toThrow('stale')
   expect(f.write).not.toHaveBeenCalled()
@@ -578,65 +583,21 @@ it('routes direct document-resource saves and reverts to the external text host'
   }
 })
 
-it('keeps original project reads and text saves on their project resource ports', async () => {
+it('keeps original project reads on their project resource ports', async () => {
   const f = mixedFixture()
   const resources = f.services.resources()
   expect(await resources.readExternalText!('RP/entity/project.json')).toBe('{"projectDisk":true}')
   expect(await resources.readExternalBytes!('RP/textures/project.png')).toEqual(
     new Uint8Array([8, 8])
   )
-  await resources.saveText!('RP/entity/project.json', '{"savedProject":true}')
   expect(f.project.readExternalText).toHaveBeenCalledExactlyOnceWith('RP/entity/project.json')
   expect(f.project.readExternalBytes).toHaveBeenCalledExactlyOnceWith('RP/textures/project.png')
-  expect(f.project.saveText).toHaveBeenCalledExactlyOnceWith(
-    'RP/entity/project.json',
-    '{"savedProject":true}'
-  )
   expect(f.read).not.toHaveBeenCalled()
   expect(f.write).not.toHaveBeenCalled()
   await f.documents.clear()
   await expect(resources.readExternalText!('RP/entity/project.json')).rejects.toThrow('stale')
-  await expect(resources.saveText!('RP/entity/project.json', '{}')).rejects.toThrow('stale')
   expect(f.project.readExternalText).toHaveBeenCalledOnce()
-  expect(f.project.saveText).toHaveBeenCalledOnce()
 })
-
-it.each(['text', 'bytes'] as const)(
-  'preserves admitted mixed-project %s saves and their real failures on retirement',
-  async kind => {
-    for (const fails of [false, true]) {
-      const f = mixedFixture()
-      const disk = Promise.withResolvers<void>()
-      const failure = new Error('Project disk disconnected')
-      const resources = f.services.resources()
-      let settled = false
-      if (kind === 'text') f.project.saveText.mockReturnValueOnce(disk.promise)
-      else f.project.saveBytes.mockReturnValueOnce(disk.promise)
-      const saving = Promise.resolve(
-        kind === 'text'
-          ? resources.saveText!('RP/entity/project.json', '{}')
-          : resources.saveBytes!('RP/textures/project.png', new Uint8Array([1]))
-      )
-      void saving.then(
-        () => {
-          settled = true
-        },
-        () => {
-          settled = true
-        }
-      )
-      const result = fails
-        ? expect(saving).rejects.toBe(failure)
-        : expect(saving).resolves.toBeUndefined()
-      await f.documents.clear()
-      expect(settled).toBe(false)
-      if (fails) disk.reject(failure)
-      else disk.resolve()
-      await result
-      expect(f.documents.controller.sources.capture()).toEqual([])
-    }
-  }
-)
 
 function openExternalText(f: ReturnType<typeof fixture>) {
   const disk = { text: '{"original":true}' }
@@ -672,7 +633,7 @@ it.each([false, true])(
     const { resource, disk } = openExternalText(f)
     await resource.commit('{"salpEdit":true}')
     disk.text = '{"otherAppEdit":true}'
-    await expect(resource.save()).rejects.toThrow('Resolve the external file conflict')
+    expect(await resource.save()).toBe(false)
     expect(f.write).not.toHaveBeenCalled()
     expect(disk.text).toBe('{"otherAppEdit":true}')
     expect(resource.source.value).toBe('{"salpEdit":true}')
@@ -699,7 +660,7 @@ it('does not write or publish a text conflict when its disk check finishes after
       finish = resolve
     })
   )
-  const saving = f.services.saveBytes(f.path, new TextEncoder().encode(resource.source.value))
+  const saving = f.services.saveText(resource, resource.source.value)
   await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
   f.documents.controller.reset()
   finish(new TextEncoder().encode('{"otherAppEdit":true}'))
@@ -752,7 +713,7 @@ it.each(resolutionCases)(
     const { resource, disk } = openExternalText(f)
     await resource.commit('{"mine":true}')
     disk.text = '{"otherApp":1}'
-    await expect(resource.save()).rejects.toThrow('Resolve the external file conflict')
+    expect(await resource.save()).toBe(false)
     expect(f.services.conflicts.choices()).toEqual([
       { path: f.path, displayPath: 'custom.json', label: 'custom.json' }
     ])
@@ -842,7 +803,7 @@ async function conflictedTextFixture() {
   f.documents.open({ path: f.path, content: '{"original":true}', preview: false })
   const resource = f.documents.getResource(f.path)!
   await resource.commit('{"mine":true}')
-  expect(resource.detectDiskConflict('{"otherApp":1}')).toBe(true)
+  expect(await resource.applyExternal('{"otherApp":1}')).toBe('conflict')
   return { ...f, resource }
 }
 
@@ -937,3 +898,47 @@ it('does not resolve or report errors for a released resource when its original 
     replacement.release()
   }
 })
+
+it('resolves an image conflict in the moment it is found', async () => {
+  const f = fixture()
+  const path = f.files.add({
+    id: 'image',
+    name: 'texture.png',
+    read: async () => new Uint8Array([3]),
+    write: vi.fn()
+  })
+  const handle = f.documents.resources.acquire(`image:${path}`, () =>
+    imageResource(path, f.services.resources())
+  )
+  const { resource } = handle
+  try {
+    await resource.load(new Uint8Array([1]))
+    await resource.commit(new Uint8Array([2]))
+    const applied = resource.applyExternal(new Uint8Array([3]))
+    while (!resource.snapshot().conflict) await Promise.resolve()
+    expect(await f.services.conflicts.resolve(path, true)).toBe(true)
+    expect(await applied).toBe('conflict')
+    expect(resource.snapshot().value).toEqual(new Uint8Array([3]))
+  } finally {
+    await handle.release()
+  }
+})
+
+it.each([false, true])(
+  'can save an original that was deleted again (use disk: %s)',
+  async useDisk => {
+    const f = fixture()
+    const { resource, disk } = openExternalText(f)
+    await resource.commit('{"mine":true}')
+    f.read.mockRejectedValue(new DOMException('Gone', 'NotFoundError'))
+    expect(await resource.save()).toBe(false)
+    expect(resource.snapshot()).toMatchObject({ sourceConflict: true, externalSourceText: null })
+    expect(await f.services.conflicts.resolve(f.path, useDisk)).toBe(!useDisk)
+    expect(f.services.conflicts.error()).toBe(
+      useDisk ? 'The file was deleted. Keep your version to create it again.' : null
+    )
+    expect(await resource.save().catch(() => false)).toBe(!useDisk)
+    expect(disk.text).toBe(useDisk ? '{"original":true}' : '{"mine":true}')
+    expect(resource.snapshot()).toMatchObject({ source: '{"mine":true}', dirty: useDisk })
+  }
+)

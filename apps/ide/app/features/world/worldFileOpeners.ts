@@ -21,7 +21,6 @@ export function openWorldPreview(host: FileOpenerHost, path: string): void {
 export const worldFileOpeners: readonly FileOpenerDefinition[] = [
   {
     id: 'world-preview',
-    editorKinds: ['world'],
     actionId: 'explorer.worldPreview',
     label: 'World',
     icon: 'i-lucide-globe',

@@ -1,4 +1,4 @@
-import { serverPreviewFileOpeners } from './serverPreviewFileOpeners'
+import { serverBlockFileOpener, serverEntityFileOpener } from './serverPreviewFileOpeners'
 import type { EditorActionGroup } from '~/workbench/editor/editorActions'
 
 export function serverPreviewActions(
@@ -30,8 +30,8 @@ export function serverPreviewSettingsActions(
   kind: 'server-entity-preview' | 'server-block-preview'
 ): EditorActionGroup[] {
   const groups = serverPreviewActions(kind)
-  const opener = serverPreviewFileOpeners.find(opener => opener.id === kind)
-  if (opener?.sourceAction)
-    groups[0]!.actions.unshift({ ...opener.sourceAction, icon: opener.icon })
+  const { sourceAction, icon } =
+    kind === 'server-entity-preview' ? serverEntityFileOpener : serverBlockFileOpener
+  if (sourceAction) groups[0]!.actions.unshift({ ...sourceAction, icon })
   return groups
 }

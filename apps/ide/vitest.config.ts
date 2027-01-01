@@ -2,11 +2,7 @@ import { defineConfig } from 'vite-plus'
 import solid from '@solidjs/vite-plugin'
 import { fileURLToPath } from 'node:url'
 
-export const setupFiles = [
-  'test/browserStorage.ts',
-  'test/installIdeComposition.ts',
-  'test/setupUi.ts'
-]
+export const setupFiles = ['test/browserStorage.ts', 'test/installEditors.ts', 'test/setupUi.ts']
 
 export default defineConfig({
   plugins: [solid({ performanceTracks: false })],

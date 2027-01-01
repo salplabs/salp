@@ -17,7 +17,8 @@ function setup() {
     })
   )
   const deliver = (unsaved = true) => {
-    const run = status.start(unsaved)
+    const run = status.start()!
+    run.takeProject(unsaved)
     run.delivered()
     run.end()
   }
@@ -65,7 +66,8 @@ it('stays up to date when a save only writes an edit the export took in', async 
 
 it('counts a save that lands while the export is made', async () => {
   const { status, outdated } = setup()
-  const run = status.start(true)
+  const run = status.start()!
+  run.takeProject(true)
   status.changed('b.json')
   run.delivered()
   run.end()
@@ -77,7 +79,7 @@ it('belongs to the profile it was made with, and keeps the last one when an expo
   const { status, setScope, deliver, outdated } = setup()
   deliver()
   status.changed('b.json')
-  status.start(true).end()
+  status.start()!.end()
   await whenSettled()
   expect(outdated()).toBe(true)
   setScope('release')
@@ -89,4 +91,16 @@ it('belongs to the profile it was made with, and keeps the last one when an expo
   status.forget()
   await whenSettled()
   expect(status.status()).toBeNull()
+})
+
+it('runs one export at a time', async () => {
+  const { status } = setup()
+  const run = status.start()!
+  expect(status.busyNow()).toBe(true)
+  expect(status.start()).toBeNull()
+  run.end()
+  expect(status.busyNow()).toBe(false)
+  await whenSettled()
+  expect(status.busy()).toBe(false)
+  expect(status.start()).not.toBeNull()
 })

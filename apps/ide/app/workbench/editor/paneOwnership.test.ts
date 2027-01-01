@@ -2,12 +2,11 @@ import { whenSettled } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
 import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createWorkbenchPane } from '../../../solid/runtime/editor/pane'
-import { ideContributions } from './ideCompositionStore'
-import { useTextPane } from '../../../solid/runtime/editor/useTextPane'
+import { createEditorPane } from '../../../solid/runtime/editor/pane'
+import { replacePane } from '../../../test/editors'
 import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 import { createDocumentResource, type DocumentResource } from '../resources/editorResources'
-import type { EditorDefinition, EditorSessionFactoryContext } from './editorDefinitions'
+import type { SessionDefinition, EditorSessionFactoryContext } from './editorDefinitions'
 import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } from './editorRegistry'
 import { createFileTab, type IdeFileTab } from './ideTabs'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
@@ -23,15 +22,16 @@ vi.mock('~/workbench/editor/openingFocus', () => ({
   }
 }))
 
+let restorePane: (() => void) | undefined
 const owners: ReturnType<typeof createLifetime>[] = []
 afterEach(() => {
   for (const owner of owners.splice(0).reverse()) owner.dispose()
-  ideContributions().paneRegistrations.registerAdapter('file', useTextPane)
+  restorePane?.()
 })
 
-function createDefinition(onPersist?: () => void, exposePanels = false): EditorDefinition {
+function createDefinition(): SessionDefinition {
   return {
-    type: 'file',
+    kind: 'file',
     createViewState: () => ({}),
     actionAdapter: { getState: () => ({}), writeState: () => undefined, createGroups: () => [] },
     createSession: ({ tab, resources }: EditorSessionFactoryContext) => {
@@ -46,12 +46,7 @@ function createDefinition(onPersist?: () => void, exposePanels = false): EditorD
           )
         ]
       }
-    },
-    getProps: context => ({
-      source: (context.session.resources[0] as DocumentResource).source.value,
-      persist: onPersist,
-      panels: exposePanels
-    })
+    }
   }
 }
 const services: EditorPaneServices = { readonly: false, fontSize: 13, tabSize: 4, onCursor() {} }
@@ -68,32 +63,14 @@ async function mountPane(
   positionHandle?: () => EditorPaneHandle | null
 ) {
   let source: (() => unknown) | undefined
-  ideContributions().paneRegistrations.registerAdapter('file', incoming => {
-    return {
-      pane: createMemo(() => {
-        const props = incoming.props()
-        return {
-          type: 'feature' as const,
-          renderer: 'probe',
-          connectionId: Symbol('probe'),
-          key: incoming.key(),
-          model: props
-        }
-      }),
-      handle: createMemo<EditorPaneHandle | null>(() => {
-        if (positionHandle) return positionHandle()
-        const props = incoming.props()
-        return {
-          persistTransientState: () => (props.persist as (() => void) | undefined)?.(),
-          panels: props.panels
-            ? {
-                toggle() {},
-                snapshot: () => ({ sizes: {}, collapsed: {}, open: {}, activeMobileTab: null }),
-                hasPanel: () => true
-              }
-            : undefined
-        }
-      })
+  const emits: EditorPaneActionBridge['emit'][] = []
+  restorePane = replacePane('file', {
+    createPane({ session, connect, emit }) {
+      emits.push(emit)
+      const shown = createMemo<EditorPaneHandle | null>(() => positionHandle?.() ?? null)
+      createEffect(shown, handle => (handle ? connect(handle) : undefined))
+      const [resource] = session.resources as DocumentResource[]
+      return { open: () => ({ source: () => resource!.source.value }) }
     }
   })
   const owner = createLifetime()
@@ -105,6 +82,7 @@ async function mountPane(
     get tab() {
       return readTab()
     },
+    session: owner.run(() => useTabSession(readTab, tabHost)),
     isCurrentTab: (tab: import('~/workbench/editor/ideTabs').IdeTab) => acceptedTab === tab,
     get focused() {
       return focused()
@@ -116,16 +94,17 @@ async function mountPane(
       showPane(pane: import('~/workbench/editor/editorPane').EditorPane | null) {
         source =
           pane?.type === 'feature'
-            ? () => untrack(() => (pane.model as Record<string, unknown>).source)
+            ? () => untrack((pane.model as { source(): unknown }).source)
             : undefined
       },
       elements: () => null
     } as unknown as EditorPaneBinding
   }
-  const handle = owner.run(() => createWorkbenchPane(props))!
+  const handle = owner.run(() => createEditorPane(props))!
   await whenSettled()
   return {
     handle,
+    emits,
     source: () => source?.(),
     async setTab(next: IdeFileTab) {
       acceptedTab = next
@@ -143,7 +122,7 @@ async function mountPane(
 describe('native pane resource ownership', () => {
   it('saves the state of a pane once when it closes, and never when the focus moves', async () => {
     const persist = vi.fn()
-    const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
+    const tab = createFileTab({ id: 'pane', path: 'one.json', preview: false })
     const handle: EditorPaneHandle = { persistTransientState: persist }
     const pane = await mountPane(createHost(), tab, actions, () => handle)
     await pane.setFocused(false)
@@ -154,23 +133,23 @@ describe('native pane resource ownership', () => {
   })
 
   it('saves the state of a hidden pane, but lets it open nothing', () => {
-    const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
+    const tab = createFileTab({ id: 'pane', path: 'one.json', preview: false })
     const tabHost = createHost()
     const emit = vi.fn<EditorPaneActionBridge['emit']>()
     const [isShown, show] = createSignal(true)
     let send: EditorPaneActionBridge['emit'] | undefined
-    ideContributions().paneRegistrations.registerAdapter('file', incoming => {
-      const context = createMemo(() => incoming.context())
-      createEffect(context, current => {
-        send = current?.actions.emit
-      })
-      return { pane: () => null, handle: () => null }
+    restorePane = replacePane('file', {
+      createPane({ emit }) {
+        send = emit
+        return { open: () => ({}) }
+      }
     })
     const owner = createLifetime()
     owners.push(owner)
     owner.run(() =>
-      createWorkbenchPane({
+      createEditorPane({
         tab,
+        session: useTabSession(() => tab, tabHost),
         focused: true,
         services,
         actions: { ...actions, emit },
@@ -199,7 +178,7 @@ describe('native pane resource ownership', () => {
   it('keeps the canonical resource across remounts and reflects sibling edits', async () => {
     const resources = new EditorResourceRegistry()
     const host = createHost(createDefinition(), resources)
-    const tab = createFileTab({ id: 'pane', path: 'one.json', documentId: 'one', preview: false })
+    const tab = createFileTab({ id: 'pane', path: 'one.json', preview: false })
     const first = await mountPane(host, tab)
     const resource = resources.list()[0] as DocumentResource
     expect(first.source()).toBe('source:one.json')
@@ -221,7 +200,6 @@ describe('native pane resource ownership', () => {
     const tab = createFileTab({
       id: 'original-view',
       path: 'shared.json',
-      documentId: 'shared',
       preview: false
     })
     const first = await mountPane(host, tab)
@@ -255,14 +233,13 @@ describe('native pane resource ownership', () => {
     const tab = createFileTab({
       id: 'path-switch',
       path: 'one.json',
-      documentId: 'shared',
       preview: false
     })
     const pane = await mountPane(host, tab)
     const first = resources.list()[0] as DocumentResource
     await pane.setTab({ ...tab, path: 'two.json' })
     expect(pane.source()).toBe('source:two.json')
-    expect(resources.list()).toHaveLength(1)
+    await vi.waitFor(() => expect(resources.list()).toHaveLength(1))
     expect(resources.list()[0]).not.toBe(first)
     expect(await first.commit('stale', { allowInvalid: true })).toBe(false)
     pane.unmount()
@@ -272,7 +249,7 @@ describe('native pane resource ownership', () => {
   it('goes from one open tab to the next without a pane that loads', async () => {
     const host = createHost()
     const tabs = ['one', 'two'].map(name =>
-      createFileTab({ id: name, path: `${name}.json`, documentId: name, preview: false })
+      createFileTab({ id: name, path: `${name}.json`, preview: false })
     )
     const owner = createLifetime()
     owners.push(owner)
@@ -300,7 +277,7 @@ describe('native pane resource ownership', () => {
     vi.spyOn(host, 'prepare').mockResolvedValueOnce(() => false)
     const owner = createLifetime()
     owners.push(owner)
-    const tab = createFileTab({ id: 'late', path: 'a.json', documentId: 'a', preview: false })
+    const tab = createFileTab({ id: 'late', path: 'a.json', preview: false })
     const pane = owner.run(() => useTabSession(() => tab, host))!
     await vi.waitFor(() => expect(pane.error()).toBe('Editor tab closed while loading.'))
     expect(pane.loading()).toBe(false)
@@ -313,14 +290,13 @@ describe('native pane resource ownership', () => {
 
   it('persists transient native state when the active tab changes', async () => {
     const persist = vi.fn()
-    const host = createHost(createDefinition(persist))
+    const host = createHost()
     const tab = createFileTab({
       id: 'transient',
       path: 'one.json',
-      documentId: 'one',
       preview: false
     })
-    const pane = await mountPane(host, tab)
+    const pane = await mountPane(host, tab, actions, () => ({ persistTransientState: persist }))
     await pane.setTab({ ...tab, path: 'two.json' })
     expect(persist).toHaveBeenCalled()
     pane.unmount()
@@ -328,9 +304,14 @@ describe('native pane resource ownership', () => {
   })
 
   it('forwards the native panel controller through the pane handle', async () => {
-    const host = createHost(createDefinition(undefined, true))
-    const tab = createFileTab({ id: 'panels', path: 'one.json', documentId: 'one', preview: false })
-    const pane = await mountPane(host, tab)
+    const host = createHost()
+    const panels = {
+      toggle() {},
+      snapshot: () => ({ sizes: {}, collapsed: {}, open: {}, activeMobileTab: null }),
+      hasPanel: () => true
+    }
+    const tab = createFileTab({ id: 'panels', path: 'one.json', preview: false })
+    const pane = await mountPane(host, tab, actions, () => ({ panels }))
     await whenSettled()
     expect(pane.handle.panels?.hasPanel?.('inspector')).toBe(true)
     pane.unmount()
@@ -341,13 +322,13 @@ describe('native pane resource ownership', () => {
     'reloads only the requested session when it attaches (replaced: %s)',
     async replaced => {
       const host = createHost()
-      const tab = createFileTab({ id: 'preview', path: 'one.txt', documentId: 'one' })
+      const tab = createFileTab({ id: 'preview', path: 'one.txt' })
       const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
       const reload = vi.fn()
       const pane = await mountPane(host, tab, actions, handle)
       try {
         pane.handle.reload?.()
-        if (replaced) await pane.setTab({ ...tab, path: 'two.txt', documentId: 'two' })
+        if (replaced) await pane.setTab({ ...tab, path: 'two.txt' })
         attach({ reload })
         await whenSettled()
         await pane.setFocused(false)
@@ -361,7 +342,7 @@ describe('native pane resource ownership', () => {
 
   it('reveals the requested position when the text editor first attaches', async () => {
     const host = createHost()
-    const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt', documentId: 'problem' })
+    const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt' })
     const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
     const revealPosition = vi.fn()
     const pane = await mountPane(host, tab, actions, handle)
@@ -381,7 +362,7 @@ describe('native pane resource ownership', () => {
     'drops a pending reveal when the %s',
     async reason => {
       const host = createHost()
-      const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt', documentId: 'problem' })
+      const tab = createFileTab({ id: 'diagnostic', path: 'problem.txt' })
       const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
       const revealPosition = vi.fn()
       const pane = await mountPane(host, tab, actions, handle)
@@ -404,7 +385,7 @@ describe('native pane resource ownership', () => {
     'focuses a late editor only if its tab stayed active: left and returned %s',
     async left => {
       const host = createHost()
-      const tab = createFileTab({ id: 'late', path: 'one.txt', documentId: 'one' })
+      const tab = createFileTab({ id: 'late', path: 'one.txt' })
       const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
       const focusEditor = vi.fn()
       const pane = await mountPane(host, tab, actions, handle)
@@ -426,7 +407,7 @@ describe('native pane resource ownership', () => {
 
   it('leaves the focus where the user went while the editor loaded', async () => {
     const host = createHost()
-    const tab = createFileTab({ id: 'late', path: 'one.txt', documentId: 'one' })
+    const tab = createFileTab({ id: 'late', path: 'one.txt' })
     const [handle, attach] = createSignal<EditorPaneHandle | null>(null)
     const focusEditor = vi.fn()
     const pane = await mountPane(host, tab, actions, handle)
@@ -446,21 +427,14 @@ describe('native pane resource ownership', () => {
   })
 
   it('rejects captured actions after same-id replacement and activation disposal', async () => {
-    const captured: Array<EditorPaneActionBridge['emit']> = []
-    const definition = createDefinition()
-    const getProps = definition.getProps
-    definition.getProps = context => {
-      captured.push(context.actions.emit)
-      return getProps(context)
-    }
-    const host = createHost(definition)
-    const tab = createFileTab({ id: 'same-id', path: 'one.json', documentId: 'one' })
+    const host = createHost()
+    const tab = createFileTab({ id: 'same-id', path: 'one.json' })
     const emit = vi.fn()
     const pane = await mountPane(host, tab, { ...actions, emit })
     await whenSettled()
-    const oldEmit = captured.at(-1)!
+    const oldEmit = pane.emits.at(-1)!
     await pane.setTab({ ...tab, path: 'two.json' })
-    const currentEmit = captured.at(-1)!
+    const currentEmit = pane.emits.at(-1)!
     const event = { type: 'open-with' as const, openerId: 'probe', path: 'owned.bin' }
     oldEmit(event)
     expect(emit).not.toHaveBeenCalled()

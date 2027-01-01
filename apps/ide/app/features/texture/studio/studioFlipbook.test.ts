@@ -1,3 +1,4 @@
+import { savesText } from '../../../../test/savedFiles'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -28,7 +29,7 @@ async function openStudio(...entries: object[]) {
     readBytes: async () => bytes,
     readText,
     readExternalText: readText,
-    saveText: async () => true,
+    saveText: savesText(async () => true),
     parseJsonc
   }
   const store = new EditorResourceRegistry(services)

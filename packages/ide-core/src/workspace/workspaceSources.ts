@@ -1,6 +1,5 @@
 /** Structural transport capture consumed by build/lint adapters. */
 type WorkspaceBinaryOverlay = { path: string; kind: 'binary-overlay'; bytes: Uint8Array }
-type SourceChange = string | { path: string; kind?: string; bytes?: Uint8Array | number[] }
 
 export type WorkspaceAssetDocument = { path: string; source: Uint8Array }
 type SourceEntry = WorkspaceAssetDocument & { dirty: boolean }
@@ -100,11 +99,6 @@ export class WorkspaceSources {
     }
   }
 
-  markClean(path: string): void {
-    const source = this.sources.get(pathKey(path))
-    if (source) source.dirty = false
-  }
-
   clear(): void {
     const keys = [...this.sources.keys()]
     this.sources.clear()
@@ -150,16 +144,5 @@ export class WorkspaceSources {
       if (dirty && (!include || include(path)))
         overlays.push({ path, kind: 'binary-overlay', bytes: source.slice() })
     return overlays
-  }
-
-  restore(changes: readonly SourceChange[]): void {
-    for (const change of changes) {
-      if (typeof change !== 'string' && change.kind === 'binary-overlay' && change.bytes) {
-        this.set(
-          change.path,
-          change.bytes instanceof Uint8Array ? change.bytes : Uint8Array.from(change.bytes)
-        )
-      }
-    }
   }
 }

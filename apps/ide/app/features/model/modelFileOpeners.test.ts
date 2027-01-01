@@ -1,3 +1,4 @@
+import { savesText } from '../../../test/savedFiles'
 import {
   createMemo as createDerived,
   createSignal as createShallowCell,
@@ -374,7 +375,7 @@ it.each([undefined, 'animation'])(
     documents.resources.bindServices({
       parseJsonc: JSON.parse,
       readExternalText: f.readText,
-      saveText: vi.fn(async () => {})
+      saveText: savesText(vi.fn(async () => {}))
     })
     const anchor = documents.open({
       path: 'BP/entities/cow.json',
@@ -406,7 +407,7 @@ it.each([undefined, 'animation'])(
     vi.mocked(resolveAnimationAssets).mockReturnValueOnce(gate.promise)
     const [project] = createShallowCell(f.host.project(animationPath))
     const openers = useIdeFileOpeners({
-      workspace: { project, currentProject: project } as never,
+      workspace: { project, projectNow: project } as never,
       documents,
       panels: { showPanel: vi.fn() } as never,
       languageService: { connection: () => null, waitForIndex: async () => {} } as never,

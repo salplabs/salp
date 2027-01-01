@@ -1,6 +1,5 @@
-import { Accessor, createMemo, createSignal } from '@solidjs/signals'
-import { whenSettled } from '~/runtime/settled'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { Accessor, createMemo } from '@solidjs/signals'
+import type { ProjectLifetime } from '~/utils/projectOperation'
 
 import type {
   FileIconAppearance,
@@ -15,8 +14,8 @@ import type { SidebarHost, SidebarOpenEditor, SidebarOpenOptions } from '~/share
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import { sameItems } from '~/utils/shallowEqual'
 import type { ProblemPathSummary } from '~/utils/problems'
-import type { SidebarPaneId } from '~/utils/sidebarPanes'
 import type { IdeDocuments } from './useIdeDocuments'
+import type { SidebarRequests } from './useSidebarRequests'
 import type { ExtensionHost } from './useIdeExtensions'
 import type { TemplateExportTarget } from '~/utils/templateExport'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
@@ -39,10 +38,12 @@ const EMPTY_UNUSED: ReadonlyMap<string, string> = new Map()
  */
 export function useIdeSidebarHost(deps: {
   project: Accessor<OpenedProject | null>
-  currentProject?: () => OpenedProject | null
-  subscribeProjectChange?: (listener: () => void) => () => void
+  projectNow(): OpenedProject | null
+  subscribeProjectChange: SidebarHost['subscribeProjectChange']
+  lifetime: ProjectLifetime
   runtimeKind: Accessor<'web' | 'tauri'>
   documents: IdeDocuments
+  requests: SidebarRequests
   activePath: Accessor<string | null>
   packRoots: Accessor<Record<string, string>>
   worldRoots: Accessor<string[]>
@@ -63,9 +64,8 @@ export function useIdeSidebarHost(deps: {
   setClipboardTarget?: SidebarHost['setClipboardTarget']
   openWith: (openerId: string, path: string) => unknown
   revealPathInEditor: (path: string, line?: number, column?: number) => unknown
-  showPane: (id: SidebarPaneId) => void
   showEditor: () => void
-  requestClose: (payloads: Array<{ id: string; path: string; dirty: boolean }>) => void
+  requestClose: (tabIds: readonly string[]) => void
   featureGroups?: SidebarHost['featureGroups']
   duplicateFeature?: SidebarHost['duplicateFeature']
   vanillaImport?: SidebarHost['vanillaImport']
@@ -97,23 +97,7 @@ export function useIdeSidebarHost(deps: {
     paths: readonly string[]
   ) => Promise<void>
 }) {
-  const currentProject = deps.currentProject ?? deps.project
-  const [revealRequest, setRevealRequest] = createSignal<{ path: string; serial: number } | null>(
-    null
-  )
-  const [focusRequest, setFocusRequest] = createSignal<{
-    pane: SidebarPaneId
-    serial: number
-    section?: string
-  } | null>(null)
-  const [createRequest, setCreateRequest] = createSignal<{
-    kind: 'file' | 'directory'
-    serial: number
-  } | null>(null)
-  const [searchSeed, setSearchSeed] = createSignal<string | null>(null)
-  const [includeSeed, setIncludeSeed] = createSignal<string | null>(null)
-  let serial = 0
-
+  const { lifetime, projectNow, requests } = deps
   const openEditors = createMemo<SidebarOpenEditor[]>(
     () => {
       const documents = deps.documents
@@ -132,7 +116,7 @@ export function useIdeSidebarHost(deps: {
             path: tab.path,
             kind: tab.kind,
             preview: tab.preview,
-            dirty: documents.tabHost.readDirty(tabId),
+            dirty: documents.tabHost.isDirty(tabId),
             active: group.id === focusedGroup && group.activeTabId === tabId
           })
         }
@@ -142,28 +126,10 @@ export function useIdeSidebarHost(deps: {
     { equals: sameItems }
   )
 
-  function requestFocus(pane: SidebarPaneId, section?: string) {
-    setFocusRequest(() => ({ pane, serial: ++serial, section }))
-  }
-
   function beside(options?: SidebarOpenOptions) {
     if (!options?.side) return undefined
     const groupId = deps.documents.focusedGroupId()
     return groupId ? { groupId, side: 'after' as const } : undefined
-  }
-
-  /** Show the Search pane, optionally seeding the query and include pattern. */
-  function focusSearch(options: { seed?: string | null; include?: string | null } = {}) {
-    setSearchSeed(() => options.seed ?? null)
-    setIncludeSeed(() => options.include ?? null)
-    deps.showPane('search')
-    void whenSettled(() => requestFocus('search'))
-  }
-
-  /** Show the Explorer and start its inline create row. */
-  function requestCreate(kind: 'file' | 'directory') {
-    deps.showPane('explorer')
-    void whenSettled(() => setCreateRequest(() => ({ kind, serial: ++serial })))
   }
 
   // A plain object with getters over refs: reads are tracked by whichever
@@ -174,11 +140,11 @@ export function useIdeSidebarHost(deps: {
     duplicateFeature: deps.duplicateFeature,
     vanillaImport: deps.vanillaImport,
     readProject: deps.project,
-    // `currentProject` answers at once inside a command but notifies nobody, so
+    // `projectNow` answers at once inside a command but notifies nobody, so
     // both also read the project signal: whoever renders them follows a switch.
     get fs() {
       deps.project()
-      return currentProject()?.fs ?? null
+      return projectNow()?.fs ?? null
     },
     get projectName() {
       return deps.project()?.name
@@ -186,7 +152,7 @@ export function useIdeSidebarHost(deps: {
     subscribeProjectChange: deps.subscribeProjectChange,
     get projectKey() {
       deps.project()
-      return currentProject()?.id
+      return projectNow()?.id
     },
     get projectPath() {
       const project = deps.project()
@@ -205,11 +171,11 @@ export function useIdeSidebarHost(deps: {
       return deps.refreshRevision()
     },
     async listProjectFiles() {
-      const operation = captureProjectOperation(currentProject, deps.documents)
+      const operation = lifetime.capture()
       return operation ? operation.run(() => deps.listProjectFiles()) : []
     },
     async readText(path: string) {
-      const operation = captureProjectOperation(currentProject, deps.documents)
+      const operation = lifetime.capture()
       if (!operation) return null
       try {
         return await operation.readText(path)
@@ -234,13 +200,13 @@ export function useIdeSidebarHost(deps: {
       return openEditors()
     },
     get revealRequest() {
-      return revealRequest()
+      return requests.revealRequest()
     },
     get focusRequest() {
-      return focusRequest()
+      return requests.focusRequest()
     },
     get createRequest() {
-      return createRequest()
+      return requests.createRequest()
     },
     openFile: (path: string, options?: SidebarOpenOptions) =>
       void deps.openFile(path, {
@@ -257,18 +223,10 @@ export function useIdeSidebarHost(deps: {
     },
     closeEditors(editors: readonly SidebarOpenEditor[]) {
       if (editors.length === 0) return
-      deps.requestClose(
-        editors.map(editor => ({ id: editor.tabId, path: editor.path, dirty: editor.dirty }))
-      )
+      deps.requestClose(editors.map(editor => editor.tabId))
     },
-    revealInExplorer(path: string) {
-      deps.showPane('explorer')
-      setRevealRequest(() => ({ path, serial: ++serial }))
-    },
-    showPane(id: SidebarPaneId) {
-      deps.showPane(id)
-      void whenSettled(() => requestFocus(id))
-    },
+    revealInExplorer: requests.revealInExplorer,
+    showPane: id => requests.showPane(id),
 
     get problems() {
       return deps.problems()
@@ -279,7 +237,7 @@ export function useIdeSidebarHost(deps: {
 
     importFiles: deps.importFiles,
     pickImportFiles: deps.pickImportFiles,
-    captureProjectOperation: () => captureProjectOperation(currentProject, deps.documents),
+    captureProjectOperation: () => lifetime.capture(),
     applyMutation: deps.applyMutation,
     get revealInFileManager() {
       const project = deps.project()
@@ -315,8 +273,8 @@ export function useIdeSidebarHost(deps: {
     worktreeChanged: deps.worktreeChanged,
     withDirtyGuard: deps.withDirtyGuard,
     withFileGuard: deps.withFileGuard,
-    unsavedEdits: paths =>
-      new DiscardedEdits(paths.flatMap(path => deps.documents.unsavedWithin(path))),
+    unsavedEditsNow: paths =>
+      new DiscardedEdits(paths.flatMap(path => deps.documents.unsavedWithinNow(path))),
 
     search: {
       get loading() {
@@ -329,17 +287,17 @@ export function useIdeSidebarHost(deps: {
         return deps.searchMatches()
       },
       get seed() {
-        return searchSeed()
+        return requests.searchSeed()
       },
       get includeSeed() {
-        return includeSeed()
+        return requests.includeSeed()
       }
     },
     find: deps.find,
     replace: deps.replace,
     clearSearch: deps.clearSearch,
     async openMatch(match: ProjectSearchMatch, options?: SidebarOpenOptions) {
-      const operation = captureProjectOperation(currentProject, deps.documents)
+      const operation = lifetime.capture()
       if (!operation) return
       try {
         await operation.run(() =>
@@ -351,7 +309,7 @@ export function useIdeSidebarHost(deps: {
       }
     },
     findInFolder(path: string) {
-      focusSearch({ include: path ? `${path}/**` : null })
+      requests.focusSearch({ include: path ? `${path}/**` : null })
     },
 
     get extensionHost() {
@@ -359,5 +317,5 @@ export function useIdeSidebarHost(deps: {
     }
   }
 
-  return { host, focusSearch, requestFocus, requestCreate }
+  return host
 }

@@ -24,15 +24,15 @@ fn allocate(
     ledger: Option<&str>,
     minimum: Option<[u32; 3]>,
 ) -> Result<Reservation, miette::Report> {
-    let (allocation, ledger) = salp_export::Channel {
+    let mut assigned = salp_export::Channel {
         label,
         history: salp_export::History::State(ledger),
         minimum,
     }
-    .assign_one(&files(archive))?;
+    .assign(&[&files(archive)])?;
     Ok(Reservation {
-        allocation,
-        ledger: ledger.expect("browser state is returned"),
+        allocation: assigned.allocations.remove(0),
+        ledger: assigned.history.expect("the packs changed"),
     })
 }
 
@@ -161,7 +161,8 @@ async fn scaffolded_skin_packs_export_with_stable_versioned_format_one_identitie
         .await
         .unwrap();
     let first = allocate(&source, "local", None, None).unwrap();
-    let second = allocate(&source, "local", Some(&first.ledger), None).unwrap();
+    // The floor raises the version of unchanged packs.
+    let second = allocate(&source, "local", Some(&first.ledger), Some([0, 0, 3])).unwrap();
     let mut previous: Option<serde_json::Value> = None;
     for reservation in [&first, &second] {
         let files: BTreeMap<_, _> =
