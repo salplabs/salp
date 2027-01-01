@@ -99,7 +99,6 @@ pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 fn release_window_services(app: &tauri::AppHandle) {
     bootstrap::end_page_sessions(app);
-    app.state::<CloseGuard>().reset();
     let app = app.clone();
     std::thread::spawn(move || {
         if !app.state::<BackgroundShutdown>().in_progress() {

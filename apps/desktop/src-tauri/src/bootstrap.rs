@@ -313,7 +313,7 @@ async fn dispose_lsp_session(service: &DesktopService, session_id: String) {
 
 /// A page starts to load in the main window. After a reload or a crash, the page before
 /// it can't end its sessions any more. Call this before `page_load_started`.
-pub fn end_replaced_page(app: &AppHandle) {
+pub fn end_replaced_page<R: tauri::Runtime>(app: &AppHandle<R>) {
     if app.state::<BootstrapState>().had_page() {
         end_page_sessions(app);
     }
@@ -321,7 +321,8 @@ pub fn end_replaced_page(app: &AppHandle) {
 
 /// The page is gone: end the sessions it left open. Only pages open sessions, besides
 /// the one opened ahead for the first page.
-pub fn end_page_sessions(app: &AppHandle) {
+pub fn end_page_sessions<R: tauri::Runtime>(app: &AppHandle<R>) {
+    app.state::<crate::CloseGuard>().reset();
     // It is among the open sessions below if it is ready.
     let _ = app.state::<BootstrapState>().abandon_open();
     let Some(service) = app.try_state::<DesktopService>() else {
@@ -649,6 +650,32 @@ mod tests {
         let state = BootstrapState::default();
         assert!(state.abandon_open().is_none());
         assert!(!state.begin_open("/tmp/project".to_owned()));
+    }
+
+    fn page_app() -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.windows.clear();
+        let app = tauri::test::mock_builder()
+            .manage(BootstrapState::default())
+            .manage(crate::CloseGuard::default())
+            .build(context)
+            .unwrap();
+        app.state::<BootstrapState>().page_load_started();
+        app
+    }
+
+    #[test]
+    fn replaced_page_cannot_leave_a_quit_prompt_pending() {
+        let app = page_app();
+        let guard = app.state::<crate::CloseGuard>();
+        guard.set_ready(true);
+        assert!(guard.begin_request(true));
+        end_replaced_page(app.handle());
+        assert!(!guard.should_guard());
+        guard.set_ready(true);
+        assert!(guard.begin_request(false));
+        assert!(!guard.resolve(true));
+        assert!(guard.should_guard());
     }
 
     #[test]
