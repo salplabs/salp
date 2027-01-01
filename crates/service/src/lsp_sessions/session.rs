@@ -1225,7 +1225,7 @@ impl LspSessionState {
         }
         self.reload_retry_path.as_ref().is_some_and(|retry_path| {
             let changed_path = salp_fs::normalize_slashes(changed_path.trim_start_matches('/'));
-            changed_path == *retry_path || changed_path == "config.json"
+            salp_fs::is_within(retry_path, &changed_path) || changed_path == "config.json"
         })
     }
 

@@ -16,6 +16,7 @@ use salp_workspace::{
 
 use super::closed_lsp_session;
 use super::registry::{is_extension_path, LanguageSessions};
+use super::session::LspSessionState;
 use crate::follow::{excluded_roots, Follower};
 use crate::host::Host;
 #[cfg(feature = "build")]
@@ -122,29 +123,44 @@ fn ignored(root: &str, config: &str) -> Vec<Utf8PathBuf> {
 struct Plan {
     removed: Vec<String>,
     found: Vec<Utf8PathBuf>,
+    folders: Vec<(Utf8PathBuf, Known)>,
 }
 
 impl Plan {
+    /// Lost events, membership changes and repairs of a failed scan need a
+    /// full scan, even if the repaired file has its old text again.
+    fn new(state: &LspSessionState, paths: Vec<WatchedPath>) -> Option<Self> {
+        let mut plan = Self::default();
+        for WatchedPath { path, rescan } in paths {
+            if matches!(path.as_str(), "" | ".gitignore")
+                || salp_lsp::changes_installed_packages(&path)
+                || state.should_retry_reload(path.as_str())
+            {
+                return None;
+            }
+            if plan.folders.last().is_some_and(|(above, _)| path.starts_with(above)) {
+                continue;
+            }
+            if rescan {
+                let known = state.known_files(path.as_str());
+                plan.folders.push((path, known));
+            } else {
+                plan.found.push(path);
+            }
+        }
+        Some(plan)
+    }
+
     /// Compare changed folders and vanished paths with the disk. Costs nothing
     /// for the single files most changes are.
-    async fn new(
-        paths: Vec<(WatchedPath, Known)>,
+    async fn scan(
+        &mut self,
         sources: &WorkspaceSources,
         fs: &dyn ProjectFs,
         excluded: &SourceExclusions,
-    ) -> Self {
+    ) {
         let pruned = excluded.ignore().prune_rules();
-        let mut plan = Self::default();
-        let mut folder: Option<Utf8PathBuf> = None;
-        for (WatchedPath { path, rescan }, known) in paths {
-            // The folder a path is in was looked at as a whole.
-            if folder.as_ref().is_some_and(|above| path.starts_with(above)) {
-                continue;
-            }
-            if !rescan {
-                plan.found.push(path);
-                continue;
-            }
+        for (path, known) in self.folders.drain(..) {
             // Acquired types are part of the index, but no files on disk.
             let known = known.into_iter().filter(|(file, _)| {
                 salp_fs::layout::types_path(file).is_none() && !file.contains("node_modules/")
@@ -156,7 +172,7 @@ impl Plan {
             let mut unchanged = BTreeSet::new();
             for ((file, text), now) in names.into_iter().zip(texts).zip(now) {
                 let Some(now) = now.filter(|now| !now.is_dir) else {
-                    plan.removed.push(file.into_string());
+                    self.removed.push(file.into_string());
                     continue;
                 };
                 // Windows reports the folder of every changed file. Those that
@@ -169,16 +185,14 @@ impl Plan {
             if !salp_fs::is_pruned_directory(&path, &pruned) {
                 let files = fs.walk_files_filtered(&path, &pruned).await;
                 let files = files.unwrap_or_default().into_iter();
-                plan.found
+                self.found
                     .extend(files.filter(|file| !unchanged.contains(file)));
             }
-            folder = Some(path);
         }
-        plan
     }
 
     async fn load(
-        self,
+        mut self,
         outside: &Outside,
         sources: &Arc<WorkspaceSources>,
         fs: &dyn ProjectFs,
@@ -186,6 +200,7 @@ impl Plan {
         extensions: &ExtensionFiles,
         loaders: &ProjectLoaders,
     ) -> OutsideFiles {
+        self.scan(sources, fs, excluded).await;
         let mut texts = Vec::new();
         let mut assets = Vec::new();
         for path in self.found {
@@ -277,33 +292,43 @@ impl LanguageSessions {
         session_id: &str,
         paths: Vec<WatchedPath>,
     ) -> Result<Option<(LspOutsideChanges, bool)>, HostError> {
-        let (fs, outside) = {
+        let (fs, outside, sources) = {
             let handles = self.sessions.lease(session_id)?;
             let handles = handles.ok_or_else(closed_lsp_session)?;
-            (Arc::clone(&handles.fs), Arc::clone(&handles.outside))
+            (Arc::clone(&handles.fs), Arc::clone(&handles.outside), Arc::clone(&handles.sources))
         };
-        // The root stands for lost events. An ignore file decides which files
-        // the project has, and packages which of theirs are read.
-        let mut everything = paths.iter().any(|changed| {
-            matches!(changed.path.as_str(), "" | ".gitignore")
-                || salp_lsp::changes_installed_packages(&changed.path)
-        });
         let reload = outside.extensions_changed(fs.as_ref(), &paths).await;
+        if paths.iter().any(|changed| changed.path == CONFIG) {
+            sources.invalidate(CONFIG.into());
+        }
+        let plan = self.call_session(session_id, "outside changes", move |state| {
+            Box::pin(async move {
+                Plan::new(state, paths).map(|plan| (plan, state.extension_files()))
+            })
+        }).await?;
+        let mut everything = plan.is_none();
         let mut news = Vec::new();
-        if everything {
-            #[cfg(feature = "build")]
-            self.outdate_outputs(session_id, &SavedChanges::everything());
-        } else {
-            let (files, config) = self.load(session_id, &outside, paths).await?;
+        if let Some((plan, extensions)) = plan {
+            let config = sources.read_shared(fs.as_ref(), CONFIG.into()).await.ok();
+            let source = config.as_ref().and_then(SourceContent::text);
+            let config = source.and_then(|text| salp_project_config::parse_project_config(text).ok());
+            let excluded = SourceExclusions::new(fs.as_ref(), config.as_ref()).await;
+            let loaders = config
+                .map(|config| ProjectLoaders::new(&config, &extensions))
+                .unwrap_or_default();
+            let files = plan.load(&outside, &sources, fs.as_ref(), &excluded, &extensions, &loaders).await;
             news = self.apply(session_id, files).await?;
             // The config names the packs, so it decides which files count.
-            if let Some(config) = config.filter(|_| news.iter().any(|(path, _)| path == CONFIG)) {
+            if let Some(config) = source.filter(|_| news.iter().any(|(path, _)| path == CONFIG)) {
                 everything = true;
                 let root = fs.native_root().and_then(|root| root.to_str());
                 if let (Some(follower), Some(root)) = (outside.follower.get(), root) {
-                    follower.exclude(ignored(root, &config));
+                    follower.exclude(ignored(root, config));
                 }
             }
+        } else {
+            #[cfg(feature = "build")]
+            self.outdate_outputs(session_id, &SavedChanges::everything());
         }
         if !everything && !reload && news.is_empty() {
             return Ok(None);
@@ -327,56 +352,6 @@ impl LanguageSessions {
             everything,
         };
         Ok(Some((changes, everything || reload)))
-    }
-
-    /// Read what changed at `paths`, and the config if it is among them.
-    async fn load(
-        &self,
-        session_id: &str,
-        outside: &Outside,
-        paths: Vec<WatchedPath>,
-    ) -> Result<(OutsideFiles, Option<String>), HostError> {
-        let (fs, sources) = {
-            let handles = self.sessions.lease(session_id)?;
-            let handles = handles.ok_or_else(closed_lsp_session)?;
-            (Arc::clone(&handles.fs), Arc::clone(&handles.sources))
-        };
-        if paths.iter().any(|changed| changed.path == CONFIG) {
-            sources.invalidate(CONFIG.into());
-        }
-        let (paths, extensions) = self
-            .call_session(session_id, "outside changes", move |state| {
-                Box::pin(async move {
-                    let paths = paths.into_iter().map(|changed| {
-                        let known = match changed.rescan {
-                            true => state.known_files(changed.path.as_str()),
-                            false => Known::new(),
-                        };
-                        (changed, known)
-                    });
-                    (paths.collect::<Vec<_>>(), state.extension_files())
-                })
-            })
-            .await?;
-        let config = sources.read_shared(fs.as_ref(), CONFIG.into()).await.ok();
-        let source = config.as_ref().and_then(SourceContent::text);
-        let config = source.and_then(|text| salp_project_config::parse_project_config(text).ok());
-        let excluded = SourceExclusions::new(fs.as_ref(), config.as_ref()).await;
-        let loaders = config
-            .map(|config| ProjectLoaders::new(&config, &extensions))
-            .unwrap_or_default();
-        let files = Plan::new(paths, &sources, fs.as_ref(), &excluded)
-            .await
-            .load(
-                outside,
-                &sources,
-                fs.as_ref(),
-                &excluded,
-                &extensions,
-                &loaders,
-            )
-            .await;
-        Ok((files, source.map(str::to_owned)))
     }
 
     /// Returns the changed paths, and whether each is gone.

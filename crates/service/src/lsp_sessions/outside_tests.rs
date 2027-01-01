@@ -82,6 +82,16 @@ impl Project {
         next.await.expect("outside changes").unwrap()
     }
 
+    async fn changed(&self, paths: &[&str]) -> Option<LspOutsideChanges> {
+        let paths = paths.iter().map(|&path| WatchedPath {
+            path: path.into(),
+            rescan: !self.path(path).is_file(),
+        });
+        self.service.state.languages
+            .take_in(&self.service.host, &self.id, paths.collect())
+            .await.unwrap()
+    }
+
     /// Every changed path up to and with `last`, and in how many updates.
     async fn next_until(&self, last: &str) -> (Vec<String>, usize) {
         let mut paths = Vec::new();
@@ -314,6 +324,23 @@ async fn a_checkout_is_few_updates_and_one_file_costs_only_itself() {
     project.write("BP/items/one.json", "{\"b\":1}");
     let changes = languages.take_in(&project.service.host, &project.id, vec![one]);
     assert_eq!(changes.await.unwrap().unwrap().paths, ["BP/items/one.json"]);
+}
+
+#[tokio::test]
+async fn repairing_one_file_retries_the_whole_failed_checkout() {
+    const A: &str = "BP/items/a.json";
+    const B: &str = "BP/items/b.json";
+    let project = Project::open(&[(A, "{}"), (B, "{}")]).await;
+    project.write(".gitignore", "ignored/");
+    project.write(A, r#"{"new":true}"#);
+    fs::write(project.path(B), [0xff]).unwrap();
+    project.changed(&[".gitignore", A, B]).await;
+    assert_eq!(project.saved(A).await.as_deref(), Some("{}"));
+
+    project.write(B, "{}");
+    let changes = project.changed(&[B]).await;
+    assert_eq!(project.saved(A).await.as_deref(), Some(r#"{"new":true}"#));
+    assert!(changes.unwrap().everything);
 }
 
 #[tokio::test]
