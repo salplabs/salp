@@ -7,18 +7,13 @@ const image = (width: number, height: number) => ({
   data: Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i * i) >> 3)
 })
 
-it.each(['png', 'tga'] as const)(
-  'round-trips %s files of any size',
-  format => {
-    // The large one outgrows the instance, and the next one needs a new one.
-    for (const source of [image(3, 2), image(1200, 1100), image(16, 16)]) {
-      const file = encodeImage(format, source)
-      expect(decodeImage(format, file)).toEqual(source)
-    }
-    // Comparing five million values takes seconds on a busy machine.
-  },
-  30_000
-)
+it.each(['png', 'tga'] as const)('round-trips %s files of any size', format => {
+  // The large one outgrows the instance, and the next one needs a new one.
+  for (const source of [image(3, 2), image(1200, 1100), image(16, 16)]) {
+    const file = encodeImage(format, source)
+    expect(decodeImage(format, file)).toEqual(source)
+  }
+})
 
 it('reads a view into a larger buffer', () => {
   const file = encodeImage('png', image(5, 5))
