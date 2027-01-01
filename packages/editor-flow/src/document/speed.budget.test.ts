@@ -93,7 +93,7 @@ it('follows typing in a very large entity within a millisecond', () => {
   expect(value).toBeLessThan(1)
   expect(name).toBeLessThan(1)
   // Runners in CI share a slow machine with the tests of all other packages.
-  expect(open).toBeLessThan(process.env.CI ? 90 : 30)
+  expect(open).toBeLessThan(60)
 })
 
 it('round trips a graph connection through the source and undo', () => {
