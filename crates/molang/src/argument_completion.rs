@@ -200,10 +200,8 @@ impl MolangLanguageService {
                 .then(|| signature.parameters.last())
                 .flatten()
         })?;
-        let role = parameter.source.as_ref()?;
-        if role == "literal"
-            || (comparison && !matches!(role.as_str(), "entityProperty" | "blockState"))
-        {
+        let role = parameter.source?;
+        if role == "literal" || (comparison && !matches!(role, "entityProperty" | "blockState")) {
             return None;
         }
         let (range, prefix, quoted, closed_quote) = literal.map_or(
@@ -259,7 +257,7 @@ impl MolangLanguageService {
             values
         };
         Some(MolangArgumentCompletion {
-            source: role.clone(),
+            source: role.to_owned(),
             arguments,
             redirected,
             comparison,

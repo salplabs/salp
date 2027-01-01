@@ -40,15 +40,15 @@ impl ValueKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parameter {
-    pub name: String,
+    pub name: &'static str,
     pub kind: ValueKind,
-    pub source: Option<String>,
+    pub source: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
-    pub name: String,
-    pub documentation: String,
+    pub name: &'static str,
+    pub documentation: &'static str,
     pub parameters: Vec<Parameter>,
     pub minimum_arguments: usize,
     pub variadic: bool,
@@ -61,17 +61,17 @@ pub struct Signature {
 }
 
 static PARSED: OnceLock<Vec<Signature>> = OnceLock::new();
-static BY_NAME: OnceLock<HashMap<String, &'static Signature>> = OnceLock::new();
+static BY_NAME: OnceLock<HashMap<&'static str, &'static Signature>> = OnceLock::new();
 
 pub fn signatures() -> &'static [Signature] {
     PARSED.get_or_init(|| parse_catalog(SIGNATURES))
 }
 
-fn by_name() -> &'static HashMap<String, &'static Signature> {
+fn by_name() -> &'static HashMap<&'static str, &'static Signature> {
     BY_NAME.get_or_init(|| {
         signatures()
             .iter()
-            .map(|signature| (signature.name.clone(), signature))
+            .map(|signature| (signature.name, signature))
             .collect()
     })
 }
@@ -79,13 +79,13 @@ fn by_name() -> &'static HashMap<String, &'static Signature> {
 /// A concise, Molang-formatted title for hovers and signature help.
 pub(crate) fn signature_title(signature: &Signature) -> String {
     let call = if signature.constant {
-        signature.name.clone()
+        signature.name.to_owned()
     } else {
         let parameters = signature
             .parameters
             .iter()
             .map(|parameter| match parameter.kind {
-                ValueKind::Any => parameter.name.clone(),
+                ValueKind::Any => parameter.name.to_owned(),
                 kind => format!("{}: {}", parameter.name, kind.name()),
             })
             .collect::<Vec<_>>();
@@ -111,7 +111,7 @@ pub(crate) fn hover_documentation(signature: &Signature) -> String {
 pub fn query_signature(name: &str, target: Option<&str>) -> Option<&'static Signature> {
     let full = name.strip_prefix("query.").unwrap_or(name);
     let name = format!("query.{full}");
-    let signature = by_name().get(&name).copied()?;
+    let signature = by_name().get(name.as_str()).copied()?;
     is_available(signature, target).then_some(signature)
 }
 
@@ -150,9 +150,8 @@ pub(crate) fn engine_variable_label(label: &str) -> Option<&'static Signature> {
 }
 
 fn engine_variable_named(name: &str) -> Option<&'static Signature> {
-    by_name()
-        .get(&format!("variable.{}", name.to_ascii_lowercase()))
-        .copied()
+    let name = format!("variable.{}", name.to_ascii_lowercase());
+    by_name().get(name.as_str()).copied()
 }
 
 /// The engine variable `name`, the part after `variable.`, that the game
@@ -184,7 +183,7 @@ pub fn query_allowed(name: &str, context: &crate::MolangContext) -> bool {
 
 /// Check an already-resolved query without another catalog lookup.
 pub(crate) fn signature_allowed(signature: &Signature, context: &crate::MolangContext) -> bool {
-    context.queries.allows(&signature.name)
+    context.queries.allows(signature.name)
         && context
             .capabilities
             .as_ref()
@@ -232,7 +231,7 @@ pub fn documentation(name: &str) -> Option<String> {
     documentation_for(name, None)
 }
 
-fn parse_catalog(source: &str) -> Vec<Signature> {
+fn parse_catalog(source: &'static str) -> Vec<Signature> {
     source
         .lines()
         .enumerate()
@@ -249,7 +248,7 @@ fn parse_catalog(source: &str) -> Vec<Signature> {
         .collect()
 }
 
-fn parse_signature(line: &str) -> Option<Signature> {
+fn parse_signature(line: &'static str) -> Option<Signature> {
     let mut fields = line.splitn(5, '|');
     let name = fields.next()?.trim();
     let parameters = fields.next()?.trim();
@@ -302,8 +301,8 @@ fn parse_signature(line: &str) -> Option<Signature> {
         minimum_arguments = parameters.len();
     }
     Some(Signature {
-        name: name.into(),
-        documentation: documentation.into(),
+        name,
+        documentation,
         parameters,
         minimum_arguments,
         variadic,
@@ -315,21 +314,13 @@ fn parse_signature(line: &str) -> Option<Signature> {
     })
 }
 
-fn parse_parameter(parameter: &str) -> Option<Parameter> {
+fn parse_parameter(parameter: &'static str) -> Option<Parameter> {
     let (name, kind) = parameter.trim().split_once(':')?;
-    let (kind, source) = kind.split_once('@').map_or((kind, None), |(kind, source)| {
-        (kind, Some(source.to_owned()))
-    });
-    let (name, variadic) = name
-        .trim()
-        .strip_suffix("...")
-        .map_or((name.trim(), false), |name| (name, true));
+    let (kind, source) = kind
+        .split_once('@')
+        .map_or((kind, None), |(kind, source)| (kind, Some(source)));
     Some(Parameter {
-        name: if variadic {
-            format!("{name}...")
-        } else {
-            name.into()
-        },
+        name: name.trim(),
         kind: parse_kind(kind.trim())?,
         source,
     })

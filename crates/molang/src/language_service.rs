@@ -117,7 +117,7 @@ impl MolangCompletionIndex {
             }
             for signature in definitions::signatures() {
                 if signature.name.starts_with("math.") || signature.name.starts_with("query.") {
-                    names.insert(signature.name.as_str(), None);
+                    names.insert(signature.name, None);
                 }
             }
             names
@@ -129,7 +129,7 @@ impl MolangCompletionIndex {
         });
         // A variable unavailable for the target still carries its descriptive detail.
         for signature in definitions::engine_variables() {
-            let detail = definitions::signature_for(&signature.name, target)
+            let detail = definitions::signature_for(signature.name, target)
                 .is_none()
                 .then(|| {
                     format!(
@@ -138,7 +138,7 @@ impl MolangCompletionIndex {
                         signature.documentation
                     )
                 });
-            names.insert(&signature.name, detail);
+            names.insert(signature.name, detail);
         }
         for (name, doc) in &schema.symbols {
             names.insert(
@@ -712,7 +712,7 @@ impl MolangLanguageService {
             .parameters
             .iter()
             .map(|parameter| ParameterInformation {
-                label: ParameterLabel::Simple(parameter.name.clone()),
+                label: ParameterLabel::Simple(parameter.name.to_owned()),
                 documentation: None,
             })
             .collect();
@@ -1040,7 +1040,7 @@ fn query_context_diagnostic(
     };
     if let Some(signature) = definitions::signature_for(name, None) {
         if !definitions::signature_allowed(signature, context) {
-            let template = messages.entry((std::ptr::from_ref(context) as usize, signature.name.as_str())).or_insert_with(|| {
+            let template = messages.entry((std::ptr::from_ref(context) as usize, signature.name)).or_insert_with(|| {
                 let reason = if !context.queries.allows(name) {
                     let allowed = context
                         .queries

@@ -190,16 +190,12 @@ fn molang_context_profiles_cover_catalog_argument_roles_and_resolve_sources() {
         }
         for signature in salp_molang::definitions::signatures() {
             if !signature.name.starts_with("query.")
-                || !salp_molang::definitions::query_allowed(&signature.name, &context)
+                || !salp_molang::definitions::query_allowed(signature.name, &context)
             {
                 continue;
             }
             for parameter in &signature.parameters {
-                if let Some(role) = parameter
-                    .source
-                    .as_ref()
-                    .filter(|role| role.as_str() != "literal")
-                {
+                if let Some(role) = parameter.source.filter(|role| *role != "literal") {
                     assert!(
                         context.arguments.contains_key(role),
                         "{}: missing {role}",
