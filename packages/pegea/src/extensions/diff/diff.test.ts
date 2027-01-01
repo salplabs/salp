@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
+import { SLOWER } from '../../testSpeed'
 import { Text } from '../../text/text'
 import { compareLines, diffLines } from './lines'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
@@ -97,7 +98,7 @@ it('is fast for large files', () => {
     time = Math.min(time, performance.now() - start)
   }
   console.log(`Compare 200,000 lines: ${time.toFixed(1)} ms`)
-  expect(time).toBeLessThan(250)
+  expect(time).toBeLessThan(250 * SLOWER)
 })
 
 it('finds the words that changed', () => {
