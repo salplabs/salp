@@ -156,8 +156,7 @@ pub(crate) async fn prepare(
                         "{manifest_path}: invalid script entry `{entry}`"
                     )));
                 }
-                let entry = normalize_pack_path(entry);
-                let entry = directory.join(entry);
+                let entry = salp_fs::project_child(directory, &normalize_pack_path(entry));
                 if entry.extension() != Some("js") {
                     return Err(PipelineError::other(format!(
                         "{manifest_path}: script entry must end in .js"
