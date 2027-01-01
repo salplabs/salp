@@ -58,6 +58,8 @@ const KIND = {
 
 /** The request has a name instead of a number, which only the message says. */
 const NAMED = 128
+/** The message is about no request. 0 is the number of one. */
+const NO_REQUEST = 0xffff_ffff
 
 /** Kept between turns. A larger buffer was for a file that opened, and is let go. */
 const KEPT = 4096
@@ -118,7 +120,8 @@ class PortLink implements LspLink {
     const lane = laneOf(method) | (isNamed ? NAMED : 0)
     if (lane & LANE.sync) this.barrier.admitted++
     this.#sent++
-    this.#command(KIND.message, lane, 0, isNamed ? 0 : (id ?? 0), 0, 0, 0, 0, message)
+    const request = typeof id === 'number' ? id : NO_REQUEST
+    this.#command(KIND.message, lane, 0, request, 0, 0, 0, 0, message)
     if (method === 'textDocument/didClose' && uri !== undefined) this.#close(uri)
   }
 
@@ -393,9 +396,11 @@ export function serveEditorPort(
         case KIND.openLarge:
           queue.send(openMessage(decoder.decode(text), texts[large++]!), lane, undefined)
           break
-        case KIND.message:
-          queue.send(text, lane & ~NAMED, lane & NAMED ? nameOf(text) : value)
+        case KIND.message: {
+          const number = value === NO_REQUEST ? undefined : value
+          queue.send(text, lane & ~NAMED, lane & NAMED ? nameOf(text) : number)
           break
+        }
         default:
           // The version of an edit must not pass for a request that someone cancels.
           queue.send(
