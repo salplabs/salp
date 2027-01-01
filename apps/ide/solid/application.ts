@@ -79,16 +79,15 @@ export function syncThemeColor(mode: 'light' | 'dark') {
   probe.remove()
 }
 
-export function useNativeApplication(page: ApplicationDependencies) {
+export function useApplicationTheme(app: ApplicationDependencies) {
   onCleanup(installPreferenceTokens())
   let themeTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     if (themeTimer !== undefined) clearTimeout(themeTimer)
   })
   createEffect(
-    () => [page.editor.colorMode, page.editor.theme] as const,
-    (_nativeNext, _nativePrevious) => {
-      const [mode] = _nativeNext
+    () => [app.editor.colorMode, app.editor.theme] as const,
+    ([mode]) => {
       if (themeTimer !== undefined) clearTimeout(themeTimer)
       // Defer off the synchronous startup mount frame so computed style reads never stall paint.
       themeTimer = setTimeout(() => {

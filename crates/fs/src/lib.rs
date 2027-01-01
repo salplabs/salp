@@ -205,6 +205,12 @@ pub trait ProjectFs: Send + Sync {
         self.native_root().is_some()
     }
 
+    /// Whether writing to an existing file can change a different file than its
+    /// canonical path, as in a draft over a linked directory.
+    fn has_separate_targets(&self) -> bool {
+        false
+    }
+
     /// Where a path would land after writing it. Unlike source identity,
     /// this includes missing components and looks through draft overlays.
     fn resolve_target<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Utf8PathBuf> {
@@ -428,11 +434,12 @@ pub trait ProjectFs: Send + Sync {
     fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()>;
     /// Remove one directory only if empty. Rollback must never discard
     /// another writer's entries to make room for a restored file.
-    fn remove_empty_dir<'a>(&'a self, _path: &'a Utf8Path) -> FsFuture<'a, ()> {
-        Box::pin(async {
-            Err(FsError::Unsupported {
-                operation: "remove empty directory",
-            })
+    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            if !self.read_dir(path).await?.is_empty() {
+                return Err(FsError::Other(format!("the folder `{path}` is not empty")));
+            }
+            self.remove_dir_all(path).await
         })
     }
 

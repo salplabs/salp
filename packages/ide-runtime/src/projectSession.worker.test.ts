@@ -49,7 +49,7 @@ async function setup() {
             artifactMisses: 0,
             warnings: []
           },
-          permit: { session: 's1', revision }
+          permit: { session: 's1:attempt', revision }
         }
       }
     },
@@ -151,6 +151,12 @@ it('does not call Rust publication until the main thread grants the matching pre
   const { send, replies, commitBuild, requests } = await setup()
   send({ type: 'build', requestId: 2, session: 's1', revision: 0 })
   await vi.waitFor(() => expect(replies.some(message => message.type === 'prepared')).toBe(true))
+  expect(replies.find(message => message.type === 'prepared')).toEqual({
+    type: 'prepared',
+    requestId: 2,
+    session: 's1',
+    revision: 4
+  })
   const grant = {
     type: 'authorize',
     requestId: 2,
@@ -167,12 +173,12 @@ it('does not call Rust publication until the main thread grants the matching pre
   send(grant) // A consumed authorization cannot publish twice.
   await vi.waitFor(() =>
     expect(replies.find(message => message.type === 'built')).toMatchObject({
-      permit: { session: 's1', revision: 4 }
+      stats: { inputRevision: 4 }
     })
   )
   expect(commitBuild).toHaveBeenCalledOnce()
   expect(requests.find(({ request }) => request.type === 'commitSession')).toMatchObject({
-    request: { permit: { session: 's1', revision: 4 } }
+    request: { sessionId: 's1', permit: { session: 's1:attempt', revision: 4 } }
   })
 })
 

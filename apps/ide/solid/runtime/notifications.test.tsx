@@ -8,7 +8,7 @@ import { createNativeUpdater } from '~/composables/useNativeUpdate'
 import { createTaskProgress } from '~/shared/taskProgress'
 import { createToastQueue } from '~/composables/useToast'
 import { createNotifications } from './notifications'
-import { NativeNotifications } from '../notifications/NativeNotifications'
+import { NotificationToasts } from '../notifications/NotificationToasts'
 
 const cleanups: Array<() => void> = []
 /** ui-sdk announces toasts through shared live regions; the visible toast is its slot. */
@@ -27,7 +27,7 @@ function fixture() {
   const remove = vi.spyOn(queue, 'remove')
   const scope = createLifetime()
   const model = scope.run(() => createNotifications(queue, vi.fn()))!
-  const view = render(() => <NativeNotifications notifications={model} />)
+  const view = render(() => <NotificationToasts notifications={model} />)
   cleanups.push(
     () => scope.dispose(),
     () => view.unmount()

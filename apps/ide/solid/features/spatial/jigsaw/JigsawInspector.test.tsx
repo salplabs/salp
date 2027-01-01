@@ -77,13 +77,13 @@ it('ports pool, piece and connector navigation', async () => {
     expect(view.getByRole('spinbutton', { name: 'Weight piece 1' })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'room' }))
     flush()
-    expect(f.editor.selection[0]()).toEqual({ kind: 'element', pool: 'demo:start', index: 0 })
+    expect(f.editor.selection()).toEqual({ kind: 'element', pool: 'demo:start', index: 0 })
     expect(view.getByLabelText('Projection')).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Edit blocks' }))
     expect(open).toHaveBeenCalledExactlyOnceWith(f.templatePath)
     fireEvent.click(view.getByRole('button', { name: /demo:door/ }))
     flush()
-    expect(f.editor.selection[0]()?.kind).toBe('connector')
+    expect(f.editor.selection()?.kind).toBe('connector')
     expect(view.getByRole('radiogroup', { name: 'Connector direction' })).toBeTruthy()
     expect(view.getByRole('combobox', { name: 'Turns into' })).toBeTruthy()
     expect(view.getByRole('spinbutton', { name: 'Selection priority' })).toBeTruthy()
@@ -91,7 +91,7 @@ it('ports pool, piece and connector navigation', async () => {
     fireEvent.click(view.getByRole('radio', { name: 'Up' }))
     await waitFor(() => expect(f.connector().facing).toBe('up'))
     expect(await view.findByRole('radiogroup', { name: 'Connector rotation' })).toBeTruthy()
-    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await waitFor(() => expect(f.editor.busy()).toBe(false))
     flush()
     fireEvent.click(view.getByRole('radio', { name: '90°' }))
     await waitFor(() => expect(f.connector().rotation).toBe(1))
@@ -112,13 +112,13 @@ it('rejects edits while the canonical owner is busy and shows missing selections
   const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
   try {
     flush()
-    f.editor.busy[1](true)
+    f.editor.setBusy(true)
     flush()
     const up = view.getByRole('radio', { name: 'Up' })
     expect(up.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(up)
     expect(f.connectorPatches).toEqual([])
-    f.editor.busy[1](false)
+    f.editor.setBusy(false)
     f.editor.select({ kind: 'pool', identifier: 'demo:gone' })
     flush()
     expect(view.getByText('This item is no longer part of the pack')).toBeTruthy()
@@ -185,7 +185,7 @@ it('applies location and rarity presets as single edits', async () => {
   const f = inspectorFixture(true)
   const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
   const pick = async (label: string, option: RegExp) => {
-    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await waitFor(() => expect(f.editor.busy()).toBe(false))
     flush()
     const select = await view.findByRole('combobox', { name: label })
     fireEvent.click(select)
@@ -225,7 +225,7 @@ it('edits nested biome conditions without touching the others', async () => {
   const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
   const filters = () => JSON.parse(f.source(f.structurePath))['minecraft:jigsaw'].biome_filters
   const settled = async () => {
-    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await waitFor(() => expect(f.editor.busy()).toBe(false))
     flush()
   }
   try {
@@ -268,7 +268,7 @@ it('lets an alias stand for one pool, then for one of several', async () => {
   const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
   const aliases = () => JSON.parse(f.source(f.structurePath))['minecraft:jigsaw'].pool_aliases
   const type = async (label: string, text: string) => {
-    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await waitFor(() => expect(f.editor.busy()).toBe(false))
     flush()
     const input = view.getByRole('combobox', { name: label }) as HTMLInputElement
     fireEvent.focus(input)
@@ -318,7 +318,7 @@ it('returns to the opened file once the selection is gone, not while it is still
   try {
     f.editor.select({ kind: 'pool', identifier: 'demo:new' })
     await settle()
-    expect(f.editor.selection[0]()).toEqual({ kind: 'pool', identifier: 'demo:new' })
+    expect(f.editor.selection()).toEqual({ kind: 'pool', identifier: 'demo:new' })
     await f.editor.removeElement('demo:start', 0)
     await f.editor.undo()
     await settle()
@@ -326,10 +326,10 @@ it('returns to the opened file once the selection is gone, not while it is still
     await settle()
     await f.editor.redo()
     await settle()
-    expect(['set', 'structure']).toContain(f.editor.selection[0]()?.kind)
+    expect(['set', 'structure']).toContain(f.editor.selection()?.kind)
     f.editor.select(null)
     await settle()
-    expect(f.editor.selection[0]()).not.toBeNull()
+    expect(f.editor.selection()).not.toBeNull()
   } finally {
     view.unmount()
     f.dispose()
@@ -354,7 +354,7 @@ it('removes both biomes in a row, also before the graph follows', async () => {
   try {
     fireEvent.click(await view.findByRole('button', { name: 'Remove forest' }))
     await waitFor(() => expect(JSON.stringify(biomes())).not.toContain('forest'))
-    await waitFor(() => expect(f.editor.busy[0]()).toBe(false))
+    await waitFor(() => expect(f.editor.busy()).toBe(false))
     await new Promise(resolve => setTimeout(resolve, 20))
     flush()
     fireEvent.click(view.getByRole('button', { name: 'Remove plains' }))

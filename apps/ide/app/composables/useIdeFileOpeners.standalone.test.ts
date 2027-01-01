@@ -1,5 +1,5 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from './useIdeDocuments'
@@ -61,11 +61,11 @@ function fixture(source: string, modelContext: ModelPreviewContext | null = null
     documents,
     openedFiles: files,
     panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: createSignal(null), waitForIndex } as never,
+    languageService: { connection: () => null, waitForIndex } as never,
     modelPreviewContext: createMemo(() => modelContext),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   return { documents, files, path, read, waitForIndex, openers }
 }

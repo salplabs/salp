@@ -497,6 +497,8 @@ impl<'a> FileMutationBatch<'a> {
                 .unwrap_or(path)
         }
         let mut removed_paths = HashSet::new();
+        // The folders above them.
+        let mut emptied = HashSet::new();
         let result = async {
             for (mutation, key) in self.mutations.iter().zip(keys) {
                 let path = mutation.path();
@@ -506,6 +508,9 @@ impl<'a> FileMutationBatch<'a> {
                         continue;
                     }
                     removed_paths.insert(key.as_str());
+                    emptied.extend(key.match_indices('/').map(|(end, _)| &key[..end]));
+                } else if emptied.contains(key.as_str()) {
+                    self.remove_emptied_folder(fs, keys, key).await;
                 } else if let Some(depth) = key
                     .rmatch_indices('/')
                     .enumerate()
@@ -588,6 +593,25 @@ impl<'a> FileMutationBatch<'a> {
             });
         }
         result
+    }
+
+    /// Removes the folder with this key, whose files were removed, so that a
+    /// file can take its place. It stays if it holds anything else.
+    async fn remove_emptied_folder(&self, fs: &dyn ProjectFs, keys: &[String], folder: &str) {
+        for (mutation, key) in self.mutations.iter().zip(keys) {
+            let FileMutation::Remove { path } = mutation else {
+                continue;
+            };
+            if !crate::is_below(key, folder) {
+                continue;
+            }
+            let depth = key[folder.len()..].matches('/').count();
+            for parent in path.ancestors().skip(1).take(depth) {
+                if fs.remove_empty_dir(parent).await.is_err() {
+                    break;
+                }
+            }
+        }
     }
 
     async fn rollback(
@@ -1178,6 +1202,42 @@ mod tests {
         let batch = result.unwrap();
         assert_eq!(batch.commit_verified(&fs).await.unwrap(), 1);
         assert_eq!(fs.read(child).await.unwrap(), b"new");
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_native_directory_can_become_a_file_unless_it_holds_other_files() {
+        for other in [false, true] {
+            let root = &TestDirectory::new(&format!("folder-{other}")).0;
+            let fs = crate::NativeFs::new(root);
+            let folder = Utf8Path::new("pack/items");
+            let files = ["pack/items/a/b/1", "pack/items/a/2", "pack/items/c/3"];
+            for file in files {
+                fs.write(Utf8Path::new(file), b"old").await.unwrap();
+            }
+            let kept = Utf8Path::new("pack/items/a/kept");
+            if other {
+                fs.write(kept, b"kept").await.unwrap();
+            }
+            let mut changes =
+                Vec::from(files.map(|path| FileMutation::Remove { path: path.into() }));
+            changes.push(FileMutation::Write {
+                path: folder.into(),
+                bytes: b"new",
+            });
+            let batch = FileMutationBatch::prepare(&fs, changes).await.unwrap();
+            let result = batch.commit_verified(&fs).await;
+            if other {
+                result.unwrap_err();
+                for file in files {
+                    assert_eq!(fs.read(Utf8Path::new(file)).await.unwrap(), b"old");
+                }
+                assert_eq!(fs.read(kept).await.unwrap(), b"kept");
+            } else {
+                assert_eq!(result.unwrap(), 3);
+                assert_eq!(fs.read(folder).await.unwrap(), b"new");
+            }
+        }
     }
 
     #[cfg(feature = "native")]

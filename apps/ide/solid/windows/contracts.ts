@@ -1,5 +1,5 @@
 import type { useColorMode } from '~/composables/useColorMode'
-import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
+import type { Session } from '~/session/createSession'
 import type { WorkbenchCommands } from '../runtime/hostContracts'
 
 export type SettingsField = {
@@ -61,8 +61,21 @@ export type KeybindDraft = {
 }
 
 /** What the open session gives its windows, which make their own settings and tours of it. */
-export type Windows = {
-  page: ReturnType<typeof useIdeIndexPage>
+export type WindowsModel = {
+  session: Pick<
+    Session,
+    | 'shell'
+    | 'layout'
+    | 'library'
+    | 'editor'
+    | 'output'
+    | 'files'
+    | 'creation'
+    | 'exportDialog'
+    | 'deviceLink'
+    | 'buildMethod'
+    | 'liveReload'
+  >
   commands: WorkbenchCommands
   colorMode: ReturnType<typeof useColorMode>
 }

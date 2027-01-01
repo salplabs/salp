@@ -66,8 +66,8 @@ export function ParticleTimeline() {
           tracks={timeline.effectTracks()}
           groups={[]}
           snapStep={SNAP}
-          zoom={timeline.effectZoom[0]()}
-          onZoom={value => timeline.effectZoom[1](value)}
+          zoom={timeline.effectZoom()}
+          onZoom={value => timeline.setEffectZoom(value)}
           onSeek={time => void transport.clock.seek(time)}
           {...scrub}
           {...markers}
@@ -92,8 +92,8 @@ export function ParticleTimeline() {
               currentTime={transport.age()}
               tracks={timeline.particleTracks()}
               groups={[]}
-              zoom={timeline.particleZoom[0]()}
-              onZoom={value => timeline.particleZoom[1](value)}
+              zoom={timeline.particleZoom()}
+              onZoom={value => timeline.setParticleZoom(value)}
               onSeek={age => void transport.seekAge(age)}
               {...scrub}
               {...markers}

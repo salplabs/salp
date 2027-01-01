@@ -82,7 +82,11 @@ impl BuildPipeline for BuiltinPipeline {
                         .await?;
                 Ok(PreparedLoad {
                     bytes: Some(prepared.source.into_bytes()),
-                    imports: prepared.dependencies,
+                    imports: prepared
+                        .dependencies
+                        .into_iter()
+                        .map(|(path, read)| (path, Some(read)))
+                        .collect(),
                     absent: prepared.absent,
                     ..Default::default()
                 })

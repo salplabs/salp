@@ -336,12 +336,12 @@ fn outputs_are_up_to_date_for_the_editor_that_holds_them() {
             .unwrap();
         analysis
     };
-    let publish = |lane: Option<&str>, data: &str| {
+    let publish = |editor: Option<&str>, data: &str| {
         store.publish_outputs(
             store.begin_outputs(),
             salp_analysis::OutputProvenance::Development {
                 config: CONFIG.into(),
-                editor: lane.map(str::to_owned),
+                editor: editor.map(str::to_owned),
             },
             vec![salp_analysis::EffectiveOutput {
                 path: "BP/entities/cow.json".into(),
@@ -1041,12 +1041,12 @@ fn the_index_adopts_only_its_editor_lane_and_matching_configuration() {
             .unwrap();
         analysis
     };
-    let publish = |config: &str, lane: &str| {
+    let publish = |config: &str, editor: &str| {
         store.publish_outputs(
             store.begin_outputs(),
             OutputProvenance::Development {
                 config: config.into(),
-                editor: Some(lane.into()),
+                editor: Some(editor.into()),
             },
             vec![EffectiveOutput {
                 path: "BP/entities/generated.json".into(),

@@ -71,7 +71,7 @@ export function NewPieceForm(props: { scope: InspectorScope; pool: string; onDon
         <Button size="xs" variant="ghost" onClick={() => props.onDone()}>
           Cancel
         </Button>
-        <Button size="xs" type="submit" tone="primary" disabled={!valid() || e.busy[0]()}>
+        <Button size="xs" type="submit" tone="primary" disabled={!valid() || e.busy()}>
           Create piece
         </Button>
       </div>

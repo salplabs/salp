@@ -48,7 +48,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
     pane = documents.focusedGroupId()
   let revision = '1',
     navigation = 0
-  const revisionState = createSignal(revision)
+  const [revisionState, setRevisionState] = createSignal(revision)
   const listGroups = vi.fn(async () => groups)
   const openFile = vi.fn(
     async (
@@ -87,7 +87,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
         return workspace.currentProject() === opened ? owner : null
       },
       revision: () => {
-        revisionState[0]()
+        revisionState()
         return revision
       },
       ready: () => true,
@@ -134,7 +134,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
     exists,
     replaceRevision: () => {
       revision = '2'
-      revisionState[1](revision)
+      setRevisionState(revision)
     },
     navigate: () => {
       navigation++
@@ -200,7 +200,7 @@ describe('Explorer feature group admission', () => {
     })!
     const foreignIds = [...foreign.tabIds]
     const resource = f.documents.getResource(shared.path)!
-    await resource.commitSource('unsaved source')
+    await resource.commit('unsaved source', { allowInvalid: true })
     f.documents.focusGroup(f.pane)
     await f.controller.open(shared.path)
     const local = f.documents.tabGroups.list(f.pane)[0]!

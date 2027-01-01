@@ -42,7 +42,7 @@ impl ProjectFs for ReadLog {
     }
 }
 
-/// Written well before a build, so its metadata can vouch for it.
+/// Written well before a build, so its metadata can prove that it is unchanged.
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -199,6 +199,27 @@ async fn an_unchanged_project_with_scripts_reads_only_its_manifests() {
     let text = std::fs::read(&package).unwrap();
     std::fs::write(&package, text).unwrap();
     assert_reused(root, "an equal package").await;
+}
+
+#[tokio::test]
+async fn replacing_an_external_import_with_its_old_time_invalidates_the_bundle() {
+    let dir = project();
+    let root = dir.path();
+    build(root).await;
+    assert_reused(root, "unchanged import").await;
+    let package = root.join("node_modules/pkg/index.js");
+    let time = std::fs::metadata(&package).unwrap().modified().unwrap();
+    let original = std::fs::read_to_string(&package).unwrap();
+    std::fs::write(&package, original.replace("installed-1", "installed-2")).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(package)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    build_like_fresh(root, "a replacement with the same size and time").await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("installed-2"));
+    assert_reused(root, "rebuilt import").await;
 }
 
 #[tokio::test]
@@ -501,10 +522,9 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
     let mut session = ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
         .await
         .unwrap();
-    let started = salp_project::now_ns();
     session.build(&pipeline).await.unwrap();
     assert!(outputs(root)["BP/a.json"].contains('1'));
-    let sources = session.trusted_sources(&pipeline, started).await;
+    let sources = session.trusted_sources(&pipeline).await;
     write(root, "shared/value.ts", "export const value = 222;");
     if let Some(sources) = sources {
         let unchanged = salp_project::inputs_unchanged(fs.as_ref(), &config, &sources).await;
@@ -527,9 +547,8 @@ async fn debug_messages_and_single_scripts_are_recorded_too() {
             ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
                 .await
                 .unwrap();
-        let started = salp_project::now_ns();
         let stats = session.build(&pipeline).await.unwrap();
-        (stats, session.trusted_sources(&pipeline, started).await)
+        (stats, session.trusted_sources(&pipeline).await)
     };
     let dir = project();
     let root = dir.path();
@@ -582,9 +601,8 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
     let mut session = ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
         .await
         .unwrap();
-    let started = salp_project::now_ns();
     session.build(&pipeline).await.unwrap();
-    let sources = session.trusted_sources(&pipeline, started).await.unwrap();
+    let sources = session.trusted_sources(&pipeline).await.unwrap();
     assert_reused(root, "unchanged rules").await;
     write(root, ".gitignore", "BP/scripts/helper.js\n");
     write(

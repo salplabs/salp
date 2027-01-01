@@ -8,7 +8,6 @@ export type {
   EditorResourceBase,
   EditableEditorResource,
   DocumentCommitOptions,
-  DocumentTransformOptions,
   DocumentSnapshot,
   DocumentResource,
   BinaryResource,

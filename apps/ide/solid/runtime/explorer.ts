@@ -115,7 +115,8 @@ export function createExplorer(options: {
   const tree = useExplorerTree({
     fs: () => host.fs,
     projectKey: () => host.projectKey,
-    filterInput: [() => draft.filter, filter => updateDraft({ filter })],
+    filterInput: () => draft.filter,
+    setFilterInput: filter => updateDraft({ filter }),
     listProjectFiles: () => host.listProjectFiles(),
     onError: message => {
       if (!disposed) setError(message)
@@ -128,7 +129,7 @@ export function createExplorer(options: {
     clipboardStore: options.clipboardStore,
     reveal
   })
-  const { rows, pendingCreate, renamingPath, filterInput } = tree
+  const { rows, pendingCreate, renamingPath, filterInput, setFilterInput } = tree
   const focusedRow = () => {
     const row = findRow(rows(), focused())
     return row?.type === 'entry' ? row : null
@@ -149,7 +150,7 @@ export function createExplorer(options: {
     kind === 'directory'
       ? resolveDirectoryIcon(path, expanded, host.packRoots)
       : host.resolveFileIcon(path)
-  const rootEntries = createMemo(() => tree.children[0]().get(''))
+  const rootEntries = createMemo(() => tree.children().get(''))
   /** Root pack folders have a color of their own, so they also sum up what the project contains. */
   const packs = createMemo(() =>
     (rootEntries() ?? []).flatMap(({ path, name, kind }) => {
@@ -271,7 +272,7 @@ export function createExplorer(options: {
   ) {
     const owner = host.captureProjectOperation()
     if (!owner || (!asked && tree.isFiltering())) return
-    if (asked) filterInput[1]('')
+    if (asked) setFilterInput('')
     // Reserve the reveal before loading. A later request can finish first.
     const serial = ++revealSerial
     await owner.run(() => tree.expandAncestors(path))
@@ -382,8 +383,8 @@ export function createExplorer(options: {
     hasProject: () => !!host.fs,
     rows,
     packs,
-    loading: tree.loading[0],
-    pending: actions.pending[0],
+    loading: tree.loading,
+    pending: actions.pending,
     error,
     dismissError: () => void setError(null),
     resolveIcon,
@@ -396,20 +397,20 @@ export function createExplorer(options: {
     setOwnsEdit,
     revealRequest,
     filter: {
-      query: filterInput[0],
-      setQuery: filterInput[1],
+      query: filterInput,
+      setQuery: setFilterInput,
       active: tree.isFiltering,
-      loading: tree.filterLoading[0],
-      count: tree.filterMatchCount[0]
+      loading: tree.filterLoading,
+      count: tree.filterMatchCount
     },
     /** The name being typed, of a new entry or of the one at `renaming`. */
     input: {
-      creating: pendingCreate[0],
-      renaming: renamingPath[0],
-      value: actions.inputValue[0],
-      setValue: actions.inputValue[1],
+      creating: pendingCreate,
+      renaming: renamingPath,
+      value: actions.inputValue,
+      setValue: actions.setInputValue,
       message: actions.inputMessage,
-      commit: safe(() => (pendingCreate[0]() ? actions.commitCreate() : actions.commitRename())),
+      commit: safe(() => (pendingCreate() ? actions.commitCreate() : actions.commitRename())),
       cancel: actions.cancelInput
     },
     open: safe(
@@ -417,7 +418,7 @@ export function createExplorer(options: {
         row: ExplorerRow,
         { pinned, side, repeat }: { pinned?: boolean; side?: boolean; repeat?: boolean } = {}
       ) => {
-        if (row.type !== 'entry' || renamingPath[0]() === row.path) return
+        if (row.type !== 'entry' || renamingPath() === row.path) return
         if (row.kind === 'directory') return repeat ? undefined : tree.toggle(row.path)
         return host.openFile(row.path, {
           preview: !pinned,
@@ -428,7 +429,7 @@ export function createExplorer(options: {
       }
     ),
     rename: safe((row: ExplorerRow) => {
-      if (row.type === 'entry' && renamingPath[0]() !== row.path) actions.startRename(row)
+      if (row.type === 'entry' && renamingPath() !== row.path) actions.startRename(row)
     }),
     /** Opens a folder, or goes to the first entry of an open one. */
     expand: safe((row: ExplorerRow) => {
@@ -447,10 +448,10 @@ export function createExplorer(options: {
     }),
     /** Expands a pack's folder and scrolls it to the top, even if the filter leaves it out. */
     revealPack: safe((path: string) => {
-      filterInput[1]('')
+      setFilterInput('')
       // The root row is ready before its children. A slow listing must not steal focus later.
       reveal(path, true, 'start')
-      if (!tree.expanded[0]().has(path)) return tree.expand(path)
+      if (!tree.expanded().has(path)) return tree.expand(path)
     }),
     /** Next to the focused row, unless a folder is given. */
     create: safe((kind: 'file' | 'directory', directory: string = directoryOf(focusedRow())) =>
@@ -472,7 +473,7 @@ export function createExplorer(options: {
     /** Starts moving an entry, with the selection when it holds it; null when it can't move. */
     startDrag(row: ExplorerEntryRow) {
       const owner = host.captureProjectOperation()
-      if (disposed || !owner || renamingPath[0]() === row.path) return null
+      if (disposed || !owner || renamingPath() === row.path) return null
       const paths = selection().includes(row.key) ? selectedRows().map(row => row.path) : [row.path]
       dragging = { owner, paths }
       return { path: row.path, entryKind: row.kind, paths }
@@ -625,7 +626,7 @@ function createSavedGroups(
   const [busyWith, setBusy] = createSignal<Request | null>(() => (activation(), null))
   const [renameRequest, setRenaming] = createSignal<Request | null>(() => (activation(), null))
   const listed = (request: Request | null) =>
-    request && list[0]().includes(request.group) ? request.group : null
+    request && list().includes(request.group) ? request.group : null
   const busy = createMemo(() => listed(busyWith()))
   const renaming = createMemo(() => listed(renameRequest()))
   const valid = (request: Request | null) =>
@@ -634,13 +635,13 @@ function createSavedGroups(
   /** One at a time, as each one writes the list. */
   async function run(group: SavedTabGroup, operation: () => unknown, title: string) {
     const owner = host.captureProjectOperation()
-    if (!owner || valid(running) || loading[0]() || !exists(group)) return
+    if (!owner || valid(running) || loading() || !exists(group)) return
     const request = (running = { group, owner })
     setBusy(request)
     const current = () => running === request && owner.isCurrent()
     try {
       const done = await operation()
-      if (!done && current() && error[0]()) report(error[0](), title)
+      if (!done && current() && error()) report(error(), title)
     } catch (cause) {
       if (current()) report(cause, title)
     } finally {
@@ -653,9 +654,9 @@ function createSavedGroups(
   const open = (group: SavedTabGroup) =>
     run(group, () => saved.open(group.id), 'Could not open saved group')
   return {
-    list: list[0],
-    loading: loading[0],
-    error: error[0],
+    list,
+    loading,
+    error,
     hasPending: saved.hasPending,
     updating: (group: SavedTabGroup) => busy() === group || saved.isSyncing(group.id),
     focused,
@@ -678,7 +679,7 @@ function createSavedGroups(
     },
     menu(group: SavedTabGroup | null) {
       if (!group || !exists(group)) return []
-      const disabled = valid(running) || loading[0]()
+      const disabled = valid(running) || loading()
       return menuItems(
         [
           [

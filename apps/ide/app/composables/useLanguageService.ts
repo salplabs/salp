@@ -171,46 +171,46 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   const currentProject = () =>
     options.currentProject ? options.currentProject() : untrack(options.project)
 
-  const status = createSignal<LanguageServiceStatus>('idle')
-  const error = createSignal<string | null>(null)
+  const [status, setStatus] = createSignal<LanguageServiceStatus>('idle')
+  const [error, setError] = createSignal<string | null>(null)
   /** A connected server that computes and answers nothing meanwhile. */
-  const busy = createSignal(false)
-  const connection = createSignal<LanguageServerConnection | null>(null)
-  const client = createSignal<IdeLanguageClient | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [connection, setConnection] = createSignal<LanguageServerConnection | null>(null)
+  const [client, setClient] = createSignal<IdeLanguageClient | null>(null)
   /** Revision of the Rust project index visible to preview consumers. */
   let indexVersion = 0
   /** Single owner for index readiness; ready/failure signals are projections. */
   let indexState: LanguageIndexState = { phase: 'pending', failure: null }
-  const indexRevision = createSignal(0)
+  const [indexRevision, setIndexRevision] = createSignal(0)
   /** Changes when the index takes in a finished build, without an edit. */
-  const builtRevision = createSignal(0)
-  const indexReady = createSignal(false)
-  const diagnosticsSettled = createSignal(false)
-  const indexFailure = createSignal<string | null>(null)
-  const indexDisconnected = createSignal(false)
+  const [builtRevision, setBuiltRevision] = createSignal(0)
+  const [indexReady, setIndexReady] = createSignal(false)
+  const [diagnosticsSettled, setDiagnosticsSettled] = createSignal(false)
+  const [indexFailure, setIndexFailure] = createSignal<string | null>(null)
+  const [indexDisconnected, setIndexDisconnected] = createSignal(false)
   const indexError = createMemo(() => {
-    if (indexReady[0]()) return null
-    if (indexFailure[0]()) return indexFailure[0]()
-    if (status[0]() === 'idle' && indexDisconnected[0]()) return 'Language service is disconnected.'
-    if (status[0]() === 'error') return error[0]() ?? 'Language service is unavailable.'
+    if (indexReady()) return null
+    if (indexFailure()) return indexFailure()
+    if (status() === 'idle' && indexDisconnected()) return 'Language service is disconnected.'
+    if (status() === 'error') return error() ?? 'Language service is unavailable.'
     // A reconnect has detached the failed transport. Local editors remain
     // usable, but linked seeds must stop waiting until recovery succeeds.
-    return connectionIsBusy(status[0]()) ? error[0]() : null
+    return connectionIsBusy(status()) ? error() : null
   })
   function setIndex(next: LanguageIndexState) {
     indexState = next
-    indexReady[1](() => next.phase === 'ready')
-    indexFailure[1](() => next.failure)
+    setIndexReady(() => next.phase === 'ready')
+    setIndexFailure(() => next.failure)
   }
   /** The server's initial project scan, or null when it is not running. */
-  const indexing = createSignal<LanguageServiceIndexing | null>(null)
+  const [indexing, setIndexing] = createSignal<LanguageServiceIndexing | null>(null)
   /** The problems of the project. The language server's go in here, and others add theirs. */
   const problemTable = new ProblemTable()
-  const problemRevision = createSignal(0)
+  const [problemRevision, setProblemRevision] = createSignal(0)
   const pendingProblems = new Map<string, readonly LspDiagnostic[]>()
   let problemsTimer: ReturnType<typeof setTimeout> | null = null
   /** Lifecycle events and server log messages for the current IDE session. */
-  const log = createSignal<readonly LanguageServiceLogEntry[]>([])
+  const [log, setLog] = createSignal<readonly LanguageServiceLogEntry[]>([])
   let nextLogId = 0
   let connectedAt: number | null = null
   /** Generation gate so stale async connects are discarded. */
@@ -235,8 +235,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   let opening: AbortController | null = null
 
   function setPhase(next: LanguageConnectionPhase, event: string) {
-    const phase = transitionConnection(status[0](), next, event)
-    status[1](() => phase)
+    const phase = transitionConnection(status(), next, event)
+    setStatus(() => phase)
   }
 
   function appendLog(level: LanguageServiceLogLevel, message: string) {
@@ -245,12 +245,12 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       logSnapshot.length >= LOG_LIMIT ? logSnapshot.slice(1 - LOG_LIMIT) : logSnapshot.slice()
     next.push(entry)
     logSnapshot = next
-    log[1](next)
+    setLog(next)
   }
 
   function clearLog() {
     logSnapshot = []
-    log[1]([])
+    setLog([])
   }
 
   function flushProblems() {
@@ -259,7 +259,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     for (const [path, diagnostics] of pendingProblems)
       problemTable.set('language', path, diagnostics)
     pendingProblems.clear()
-    problemRevision[1](problemTable.revision)
+    setProblemRevision(problemTable.revision)
   }
 
   function recordProblems(path: string, diagnostics: readonly LspDiagnostic[]) {
@@ -268,26 +268,26 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   function resetServerState() {
-    busy[1](false)
+    setBusy(false)
     if (problemsTimer !== null) clearTimeout(problemsTimer)
     problemsTimer = null
     pendingProblems.clear()
     problemTable.clear('language')
-    problemRevision[1](problemTable.revision)
+    setProblemRevision(problemTable.revision)
     indexingSnapshot = null
-    indexing[1](() => null)
-    diagnosticsSettled[1](() => false)
+    setIndexing(() => null)
+    setDiagnosticsSettled(() => false)
     setIndex({ phase: 'pending', failure: null })
   }
 
   /** An extension's guest compiling on first use, shown like indexing. */
   function recordCompile(value: LspWorkDoneProgress) {
     if (value.kind === 'end') {
-      indexing[1](indexingSnapshot)
+      setIndexing(indexingSnapshot)
       return
     }
     if (value.kind === 'begin' && value.title) appendLog('info', `${value.title}…`)
-    indexing[1]({
+    setIndexing({
       percentage: null,
       message: value.message ?? null,
       label: value.title ? `${value.title}…` : 'Compiling extension…'
@@ -297,7 +297,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   function recordProgress(value: LspWorkDoneProgress) {
     if (value.kind === 'end') {
       indexingSnapshot = null
-      indexing[1](null)
+      setIndexing(null)
       appendLog('info', value.message ?? 'Indexing stopped.')
       return
     }
@@ -309,7 +309,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           : (indexingSnapshot?.percentage ?? null),
       message: value.message ?? indexingSnapshot?.message ?? null
     }
-    indexing[1](indexingSnapshot)
+    setIndexing(indexingSnapshot)
   }
 
   function clearRecovery(resetAttempts = true) {
@@ -330,8 +330,8 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     ownedConnection = null
     currentReady = null
     resetServerState()
-    client[1](() => null)
-    connection[1](() => null)
+    setClient(() => null)
+    setConnection(() => null)
     if (previousClient || previousConnection) {
       const release = (async () => {
         const failures: unknown[] = []
@@ -383,10 +383,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const recoveryGeneration = connectGate.bump()
     if (recoveryAttempt >= LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS) {
       setPhase('error', 'recovery-exhausted')
-      error[1](
+      setError(
         () => `Language server stopped after ${recoveryAttempt} reconnect attempts (${detail}).`
       )
-      appendLog('error', `${error[0]()} Restart it from the status bar.`)
+      appendLog('error', `${error()} Restart it from the status bar.`)
       void disposeCurrent().catch(cause => {
         appendLog(
           'error',
@@ -396,7 +396,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       return
     }
     setPhase('recovering', 'begin-recover')
-    error[1](() => `Language server stopped responding (${detail}). Reconnecting…`)
+    setError(() => `Language server stopped responding (${detail}). Reconnecting…`)
     // Detach the failed client immediately. Leaving it attached during the
     // reconnect backoff lets viewport features keep issuing requests to an
     // already-evicted native session and produces a cascade of failures.
@@ -405,7 +405,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       clearRecovery(false)
       connectGate.bump()
       setPhase('error', 'recovery-dispose-failed')
-      error[1](() => (cause instanceof Error ? cause.message : String(cause)))
+      setError(() => (cause instanceof Error ? cause.message : String(cause)))
     })
     const delay = Math.min(250 * 2 ** recoveryAttempt, 4_000)
     recoveryAttempt += 1
@@ -423,18 +423,18 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   async function disconnect() {
     pendingReady?.reject(new Error('Language service is disconnected.'))
     pendingReady = null
-    indexDisconnected[1](() => true)
+    setIndexDisconnected(() => true)
     clearRecovery()
     connectedAt = null
     const generation = connectGate.bump()
     setPhase('idle', 'disconnect')
-    error[1](() => null)
+    setError(() => null)
     try {
       await disposeCurrent()
     } catch (cause) {
       if (connectGate.isCurrent(generation)) {
         setPhase('error', 'disconnect-failed')
-        error[1](() => (cause instanceof Error ? cause.message : String(cause)))
+        setError(() => (cause instanceof Error ? cause.message : String(cause)))
       }
       throw cause
     }
@@ -462,11 +462,11 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         onOutsideChanges: changes => {
           if (!connectGate.isCurrent(generation)) return
           ownedClient?.storedOutside(changes)
-          indexRevision[1](++indexVersion)
+          setIndexRevision(++indexVersion)
           options.onOutsideChanges?.(changes)
         },
         onBusy: isBusy => {
-          if (connectGate.isCurrent(generation)) busy[1](isBusy)
+          if (connectGate.isCurrent(generation)) setBusy(isBusy)
         }
       })
       try {
@@ -511,11 +511,11 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const readyGate = Promise.withResolvers<ReadyConnection>()
     void readyGate.promise.catch(() => undefined)
     pendingReady = readyGate
-    indexDisconnected[1](() => false)
+    setIndexDisconnected(() => false)
     if (!recovering) clearRecovery()
     const generation = connectGate.bump()
     setPhase(recovering ? 'recovering' : 'connecting', recovering ? 'recover-connect' : 'connect')
-    error[1](() => null)
+    setError(() => null)
     connectedAt = null
     const started = Date.now()
     appendLog(
@@ -624,7 +624,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           else if (token === EXTENSION_PROGRESS_TOKEN) recordCompile(value)
         },
         onBuilt: () => {
-          if (connectGate.isCurrent(generation)) builtRevision[1](previous => previous + 1)
+          if (connectGate.isCurrent(generation)) setBuiltRevision(previous => previous + 1)
         }
       })
       ownedClient = created
@@ -636,18 +636,18 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
 
       currentReady = { connection: lsp, client: created }
       readyGate.resolve(currentReady)
-      connection[1](() => lsp)
-      client[1](() => created)
+      setConnection(() => lsp)
+      setClient(() => created)
       setPhase('ready', 'handshake-complete')
       markStartup(STARTUP_MARKS.lspReady)
-      error[1](() => null)
+      setError(() => null)
       connectedAt = Date.now()
       appendLog('info', `Connected in ${connectedAt - started} ms.`)
       void lsp.ready.then(
         () => {
           if (!connectGate.isCurrent(generation)) return
           setIndex({ phase: 'ready', failure: null })
-          indexRevision[1](++indexVersion)
+          setIndexRevision(++indexVersion)
           appendLog('info', `Project indexed in ${Date.now() - started} ms.`)
           void lsp
             .waitForDiagnostics()
@@ -658,7 +658,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
                 problemsTimer = null
               }
               flushProblems()
-              diagnosticsSettled[1](() => true)
+              setDiagnosticsSettled(() => true)
               markStartup(STARTUP_MARKS.diagnosticsSettled)
             })
             .catch(() => undefined)
@@ -692,7 +692,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         scheduleRecovery(project, generation, failure)
       } else {
         const message = failure instanceof Error ? failure.message : String(failure)
-        error[1](message)
+        setError(message)
         setPhase('error', 'connect-failed')
         appendLog('error', `Connection failed: ${message}`)
       }
@@ -744,10 +744,10 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     const lines = [
       'Salp language service report',
       `Generated: ${new Date().toISOString()}`,
-      `Status: ${status[0]()}`,
-      `Error: ${error[0]() ?? 'none'}`,
+      `Status: ${status()}`,
+      `Error: ${error() ?? 'none'}`,
       `Project: ${project ? `${project.origin} (${project.id})` : 'none'}`,
-      `Session: ${connection[0]()?.sessionId ?? 'none'}`,
+      `Session: ${connection()?.sessionId ?? 'none'}`,
       `Reconnect attempts: ${recoveryAttempt}/${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS}`,
       `Connected for: ${connectedAt === null ? 'n/a' : `${Math.round((Date.now() - connectedAt) / 1000)} s`}`,
       `User agent: ${typeof navigator === 'undefined' ? 'n/a' : navigator.userAgent}`,
@@ -761,7 +761,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
   }
 
   function toFileUri(path: string): string | null {
-    return connection[0]()?.toFileUri(path) ?? null
+    return connection()?.toFileUri(path) ?? null
   }
 
   /**
@@ -828,7 +828,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
       } catch (error) {
         if (isCurrent() && currentReady === target) throw error
       }
-      if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
+      if (isCurrent() && currentReady === target) setIndexRevision(++indexVersion)
     }
     return Object.assign(notify, {
       async batch(changes: readonly (FileChange & { source: string | null })[]) {
@@ -845,7 +845,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           } catch (error) {
             if (isCurrent() && currentReady === target) throw error
           }
-          if (isCurrent() && currentReady === target) indexRevision[1](++indexVersion)
+          if (isCurrent() && currentReady === target) setIndexRevision(++indexVersion)
         }
       }
     })
@@ -873,7 +873,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     captureIndex,
     status,
     error,
-    busy: busy[0],
+    busy,
     connection,
     client,
     indexRevision,
@@ -883,7 +883,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     indexError,
     indexing,
     problemTable,
-    problemRevision: problemRevision[0],
+    problemRevision,
     log,
     clearLog,
     restart,
@@ -893,7 +893,6 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     waitForIndex,
     updateFileReferences,
     bindProject,
-    reconnect,
     disconnect
   }
 }

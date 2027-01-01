@@ -13,55 +13,16 @@ impl BuildHost {
     ) -> Result<RebuildResult, BuildError> {
         let schedule_started = Instant::now();
         let restricted_program = salp_bundler::RestrictedScriptProgram::default();
-        let prev_ownership_rev = self.capture.script_ownership_revision();
-        let prev_ownership = self.capture.script_ownership_snapshot();
-        let affected_entries = self.capture.script_affected_entries(changed);
+        let prev_ownership_rev = self.record.inputs().script_ownership_revision();
+        let prev_ownership = self.record.inputs().script_ownership_snapshot();
+        let affected_entries = self.record.inputs().script_affected_entries(changed);
         let mut expanded = affected_entries.clone();
-        // Track the real source-changed paths (excluding synthetic `affected_entries`
-        // and `dependents` expansions) so incremental script graphs only inspect
-        // paths that actually changed.
+        // Excludes `affected_entries` and `dependents`, so that script graphs
+        // only inspect files with changed contents.
         let mut script_changed: Vec<Utf8PathBuf> = Vec::with_capacity(changed.len());
-        // Track paths whose on-disk/overlay source actually changed so synthetic
-        // `affected_entries`/`dependents` (e.g. `main.ts` when only a leaf script
-        // was edited) do not get re-read and re-hashed from disk.
-        let mut source_dirty: BTreeSet<PathKey> = BTreeSet::new();
         for path in changed {
-            let affects_script = self.capture.path_affects_script(path);
-            let is_directory = if self.capture.has_overlay(path) {
-                false
-            } else {
-                self.source_fs.is_dir(path).await?
-            };
-            let had_children = self
-                .capture
-                .any_source_below(&salp_fs::canonical_path_str(path.as_str()));
-            let in_pack = self.is_pack_path(path);
-            let pack_scope =
-                in_pack || self.exclusions.ignore().pack_sources().has_root_under(path);
-            if pack_scope && (is_directory || had_children) {
-                let dir_changes = self.directory_changes(path).await?;
-                script_changed.extend(dir_changes.iter().cloned());
-                if affects_script {
-                    // `dir_changes` only lists pack files; scripts may also
-                    // import files elsewhere below this directory.
-                    script_changed.push(path.clone());
-                }
-                for dir_path in dir_changes {
-                    let key = PathKey::from(dir_path);
-                    source_dirty.insert(key.clone());
-                    expanded.insert(key);
-                }
-            } else if affects_script && (is_directory || had_children) {
-                script_changed.push(path.clone());
-                for source in self.capture.effective_paths_under(path) {
-                    let key = PathKey::from(source);
-                    source_dirty.insert(key.clone());
-                    expanded.insert(key);
-                }
-                // Refresh captured files; newly resolved candidates are read
-                // by the effect phase without scanning an entire npm tree.
-            } else if in_pack
-                || affects_script
+            if self.is_pack_path(path)
+                || self.record.inputs().path_affects_script(path)
                 || self
                     .graph
                     .get(path)
@@ -70,20 +31,17 @@ impl BuildHost {
                 || self.graph.imported_by(path).next().is_some()
             {
                 script_changed.push(path.clone());
-                let key = PathKey::from(path.clone());
-                source_dirty.insert(key.clone());
-                expanded.insert(key);
+                expanded.insert(path.into());
             }
         }
         // A direct notification bypasses the walker. A link can also have
         // switched from a source to output since the previous inventory.
+        let (exclusions, fs) = (&self.exclusions, self.source_fs.as_ref());
         let aliases: BTreeSet<_> =
-            stream::iter(source_dirty.iter().filter(|path| self.is_pack_path(path)))
-                .map(|path| async {
-                    self.exclusions
-                        .contains_overlay(self.source_fs.as_ref(), path)
-                        .await
-                        .then(|| path.clone())
+            stream::iter(script_changed.iter().filter(|path| self.is_pack_path(path)))
+                .map(|path| async move {
+                    let output = exclusions.contains_overlay(fs, path).await;
+                    output.then(|| PathKey::from(path))
                 })
                 .buffer_unordered(SCAN_CONCURRENCY)
                 .filter_map(std::future::ready)
@@ -99,7 +57,6 @@ impl BuildHost {
             }
             for path in &aliases {
                 expanded.remove(path);
-                source_dirty.remove(path);
             }
             script_changed.retain(|path| !aliases.contains_path(path));
         }
@@ -145,7 +102,7 @@ impl BuildHost {
             return Ok(RebuildResult {
                 stats: BuildStats {
                     files_discovered: self.graph.len(),
-                    input_revision: self.capture.revision(),
+                    input_revision: self.record.inputs().revision(),
                     ..Default::default()
                 },
                 delta: RebuildGraphDelta {
@@ -174,7 +131,7 @@ impl BuildHost {
         }
         // A manifest can redirect every artifact in its pack, including
         // unchanged files that an incremental emit would leave behind.
-        if source_dirty
+        if script_changed
             .iter()
             .any(|path| self.targets.reads_manifest(&self.config, path))
             || self.requires_full_rebuild(&changed, pipeline)
@@ -186,27 +143,11 @@ impl BuildHost {
             });
         }
         self.expand_virtual_cowriters(&mut changed);
-        // Hydrate only paths whose source actually changed (or that are not yet
-        // captured), avoiding disk `metadata` + `read` + re-hash on untouched
-        // synthetic `affected_entries` (like `main.ts` during a leaf edit).
-        // After a rolled-back failure, re-hydrate all of `changed` so rolled-back
-        // on-disk edits (e.g. an entry waiting for a missing import) recover.
-        if self.rolled_back_sources {
-            self.hydrate_rebuild_sources(&changed, txn).await?;
-        } else {
-            let mut hydrate_targets = source_dirty;
-            for path in &changed {
-                if !self.capture.has_effective_source(path) {
-                    hydrate_targets.insert(path.clone());
-                }
-            }
-            self.hydrate_rebuild_sources(&hydrate_targets, txn).await?;
-        }
         let reads = pipeline.registry().prepare_reads(self.pack_files());
         self.reload_reading_users(&mut changed, &reads, pipeline);
-        // Only snapshot the changed paths: ScriptSession serves host sources
-        // directly from `SourceCapture` without copying the whole project.
-        let snapshot = self.capture.snapshot_paths(&changed);
+        // Scripts can add inputs during the rebuild, which continues with the
+        // sources as they are now.
+        let snapshot = self.record.inputs().snapshot();
 
         let mut dirty = BTreeSet::new();
         let mut virtual_queue = VecDeque::new();
@@ -258,7 +199,7 @@ impl BuildHost {
         // load, so they check the manifest again instead of staying omitted.
         for path in changed.iter() {
             if snapshot.content(path).is_none() {
-                self.capture.remove_script_entry(path);
+                self.record.change_inputs().remove_script_entry(path);
             }
         }
         for (path, id) in changed.iter().zip(&mut changed_ids) {
@@ -297,11 +238,10 @@ impl BuildHost {
             {
                 if !real_source_exists {
                     self.remove_module(*id, &mut dependency_only_candidates);
-                } else if let Some(bytes) = snapshot.bytes(path) {
+                } else if let Some(source) = snapshot.content(path) {
                     if let Some(node) = id.and_then(|id| self.graph.node_at_mut(id)) {
-                        node.replace_source_content(ModuleContent::javascript(
-                            String::from_utf8_lossy(bytes),
-                        ));
+                        let content = ModuleContent::shared_javascript(source.clone());
+                        node.replace_source_content(content);
                     }
                 }
                 continue;
@@ -361,7 +301,7 @@ impl BuildHost {
                         && node.omitted
                         && node.transformers.is_empty()
                 })
-                && self.capture.is_script_bundled_source(path)
+                && self.record.inputs().is_script_bundled_source(path)
             {
                 if let Some(nid) = *id {
                     if self.graph.importers_of(nid).next().is_none()
@@ -376,10 +316,11 @@ impl BuildHost {
             }
             // A queried load already applied the manifest rules.
             let queried = super::super::load::query_load(
-                &mut self.capture,
+                self.record.change_inputs(),
                 pipeline.registry(),
-                Some(&loader),
+                &loader,
                 path,
+                source.revision(),
                 self.options.mode,
                 &reads,
             )?;
@@ -389,7 +330,7 @@ impl BuildHost {
             } else {
                 let bytes = source.bytes();
                 let script_session = crate::queries::ScriptSession::with_incremental(
-                    &mut self.capture,
+                    self.record.change_inputs(),
                     &restricted_program,
                     &script_changed,
                 );
@@ -457,7 +398,7 @@ impl BuildHost {
                         &imports,
                         &absent,
                         self.source_fs.as_ref(),
-                        &mut self.capture,
+                        self.record.change_inputs(),
                         Some(txn),
                     )
                     .await?;
@@ -483,7 +424,7 @@ impl BuildHost {
         drop(restricted_program);
         process_virtual_inputs(
             &mut virtual_queue,
-            &mut self.capture,
+            self.record.change_inputs(),
             self.source_fs.as_ref(),
             &self.config,
             &self.loaders,
@@ -509,9 +450,10 @@ impl BuildHost {
             }
         }
 
-        let ownership_changed = self.capture.script_ownership_revision() != prev_ownership_rev;
+        let ownership_changed =
+            self.record.inputs().script_ownership_revision() != prev_ownership_rev;
         let bundled_sources = if ownership_changed || !left_out.is_empty() {
-            self.capture.script_bundled_sources()
+            self.record.inputs().script_bundled_sources()
         } else {
             BTreeSet::new()
         };
@@ -574,7 +516,7 @@ impl BuildHost {
                     self.config.packs.values().any(|root| {
                         PathKey::from(Utf8Path::new(root).join("manifest.json")) == *path
                     });
-                if is_pack_manifest || !self.capture.is_script_bundled_source(path) {
+                if is_pack_manifest || !self.record.inputs().is_script_bundled_source(path) {
                     continue;
                 }
                 if self
@@ -683,19 +625,17 @@ impl BuildHost {
             left_out,
             &bundled_sources,
         ));
-        let input_revision = self.capture.revision();
         let mut stats = self
             .prepare_dirty(
                 OutputChanges {
                     dirty: &dirty,
                     changed_resolved: &evaluation.changed_resolved,
+                    verified: false,
                     warnings,
                 },
-                input_revision,
                 pipeline,
             )
             .await?;
-        stats.input_revision = input_revision;
         if self.options.profile {
             let mut profile = stats.profile.take().unwrap_or_default();
             profile.dirty_count = dirty_count;
@@ -724,7 +664,7 @@ impl BuildHost {
     /// full build would discover. That visits the whole project, so call it
     /// only for hooks that read it.
     fn pack_files<'a>(&self) -> impl FnOnce() -> Cow<'a, [Utf8PathBuf]> + Send {
-        let sources = self.capture.shared_file_states();
+        let sources = self.record.inputs().shared_file_states();
         let ignore = self.exclusions.ignore().clone();
         move || {
             let paths = sources.as_map().keys().map(|path| path.as_path());
@@ -745,7 +685,9 @@ impl BuildHost {
         // Editing a file changes nobody's arguments.
         let listed = changed
             .iter()
-            .filter(|path| self.graph.contains(path) != self.capture.has_effective_source(path))
+            .filter(|path| {
+                self.graph.contains(path) != self.record.inputs().view.content(path).is_some()
+            })
             .collect::<Vec<_>>();
         let mut users = Vec::new();
         for binding in pipeline.registry().reading_bindings() {

@@ -104,13 +104,14 @@ it('keeps the selection on a rounded drag destination for the next transform', a
   const seek = vi.fn()
   const marker = vi.fn()
   const commands = createAnimationMarkerCommands({
-    animationDocument: [() => doc],
-    selectedAnimation: [() => 'idle'],
+    animationDocument: () => doc,
+    selectedAnimation: () => 'idle',
     isElementLocked: () => false,
     applyAnimationDocument: apply,
-    selectedKeyframeTime: [null, select],
-    animateTime: [null, seek],
-    selectedAnimationMarker: [() => ({ time: 0, channel: 'position', bones: ['root'] }), marker],
+    setSelectedKeyframeTime: select,
+    setAnimateTime: seek,
+    selectedAnimationMarker: () => ({ time: 0, channel: 'position', bones: ['root'] }),
+    setSelectedAnimationMarker: marker,
     emitState: vi.fn()
   } as unknown as Parameters<typeof createAnimationMarkerCommands>[0])
   commands.onAnimateMoveKeyframe({ from: 0, to: 0.132 })

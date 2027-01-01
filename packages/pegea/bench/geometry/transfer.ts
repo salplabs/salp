@@ -30,11 +30,11 @@ export async function checkTransfer(errors: string[]) {
       instances += count
       draw.call(this, n, count, first, base)
     }
-    view.dom.style.setProperty('--salp-code-punctuation', '#f00')
+    view.dom.style.setProperty('--pegea-punctuation', '#f00')
     drawWithGpu(view)
     view.flush()
     if (red !== 1) errors.push('GPU palette')
-    view.dom.style.setProperty('--salp-code-punctuation', '#00f')
+    view.dom.style.setProperty('--pegea-punctuation', '#00f')
     view.measure()
     if (Number(red) !== 0) errors.push('GPU theme refresh')
     const atlas = [...atlases.values()].find(a => a.users)!

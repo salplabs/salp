@@ -35,17 +35,17 @@ export interface DiffViewOptions extends EditorViewOptions {
 const found = new MarkBuffer()
 
 const CSS_TEXT = `
-.salp-code-minus .salp-code-removed-line::before{
-  content:'−';position:absolute;left:calc(4px - var(--gutter));color:var(--salp-code-deleted);user-select:none;-webkit-user-select:none
+.pegea-minus .pegea-removed-line::before{
+  content:'−';position:absolute;left:calc(4px - var(--gutter));color:var(--pegea-deleted);user-select:none;-webkit-user-select:none
 }
-.salp-code-divider{
-  display:block;width:100%;padding:4px 24px;border:0;border-block:1px solid var(--salp-code-guide);background:var(--salp-code-active-line);
-  color:var(--salp-code-gutter);font:11px/16px system-ui,sans-serif;text-align:left;cursor:pointer
+.pegea-divider{
+  display:block;width:100%;padding:4px 24px;border:0;border-block:1px solid var(--pegea-guide);background:var(--pegea-active-line);
+  color:var(--pegea-gutter);font:11px/16px system-ui,sans-serif;text-align:left;cursor:pointer
 }
-.salp-code-divider:hover{color:var(--salp-code-name)}
-.salp-code-comment{
+.pegea-divider:hover{color:var(--pegea-name)}
+.pegea-comment{
   display:block;box-sizing:border-box;width:100%;padding:0 10px 8px;border:0;background:none;
-  color:var(--salp-code-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
+  color:var(--pegea-name);font:12px/18px system-ui,sans-serif;outline:none;resize:vertical
 }
 `
 
@@ -236,7 +236,7 @@ export class DiffView {
             let to = from
             while (own[to]! < length) to += 2
             if (to > from) removed.mark(own.slice(from, to))
-            removed.element.classList.add('salp-code-minus')
+            removed.element.classList.add('pegea-minus')
             removed.element.style.setProperty('--gutter', `${view.gutterWidth}px`)
             return removed.element
           }
@@ -263,7 +263,7 @@ export class DiffView {
       render: () => {
         const button = document.createElement('button')
         button.type = 'button'
-        button.className = 'salp-code-divider'
+        button.className = 'pegea-divider'
         button.textContent = `⋯ ${hidden} unchanged ${hidden === 1 ? 'line' : 'lines'}`
         button.addEventListener('click', () => {
           const at = view.model.text.lineStart(line + 1)
@@ -283,7 +283,7 @@ export class DiffView {
     const { element, card, header } = new InlinePanel()
     header.textContent = `Comment on line ${line + 1}`
     const field = document.createElement('textarea')
-    field.className = 'salp-code-comment'
+    field.className = 'pegea-comment'
     field.rows = 2
     field.placeholder = 'Enter adds it to the thread'
     field.setAttribute('aria-label', header.textContent)

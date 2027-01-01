@@ -83,7 +83,7 @@ function setup(total = 0) {
     fs: {},
     git
   } as unknown as OpenedProject)
-  const gitStatus = createSignal<GitStatus>({ ...status })
+  const [gitStatus, setGitStatus] = createSignal<GitStatus>({ ...status })
   const { controller, documents } = createEmptyDocuments()
   const applyMutation = vi.fn(
     async (_payload: { kind: 'rename' | 'delete'; path: string; to?: string }) => {}
@@ -94,14 +94,14 @@ function setup(total = 0) {
     return true
   })
   const openDiff = vi.fn()
-  const refreshGitStatus = vi.fn(async () => gitStatus[0]())
+  const refreshGitStatus = vi.fn(async () => gitStatus())
   const host = {
     subscribeProjectChange: project.subscribeProjectChange,
     get git() {
       return project.currentProject().git
     },
     get gitStatus() {
-      return gitStatus[0]()
+      return gitStatus()
     },
     get projectKey() {
       return project.currentProject().id
@@ -122,14 +122,14 @@ function setup(total = 0) {
     project.select(
       () => ({ ...project.currentProject(), fs: {}, git: nextGit }) as unknown as OpenedProject
     )
-    gitStatus[1](() => ({ ...status, head: 'next-project' }))
+    setGitStatus(() => ({ ...status, head: 'next-project' }))
     return nextGit
   }
   return {
     scm,
     git,
     history: git.history,
-    gitStatus,
+    setGitStatus,
     project,
     controller,
     scope,
@@ -392,7 +392,7 @@ describe('useSourceControl history paging', () => {
     try {
       await settle()
       await f.scm.loadMoreHistory()
-      f.gitStatus[1]({ ...status, supported: false })
+      f.setGitStatus({ ...status, supported: false })
       await settle()
       await f.scm.refresh()
       expect(f.scm.history()).toEqual([])
@@ -446,7 +446,12 @@ describe('useSourceControl project ownership', () => {
       entry('one.json', { untracked: true }),
       entry('two.json', { untracked: true })
     ])
-    expect(f.applyMutation).toHaveBeenCalledWith({ kind: 'delete', path: 'one.json' })
+    // Discarding was confirmed, which includes unsaved changes.
+    expect(f.applyMutation).toHaveBeenCalledWith({
+      kind: 'delete',
+      path: 'one.json',
+      discard: true
+    })
     f.replaceProject()
     removed.resolve(undefined)
     expect(await pending).toBe(false)
@@ -477,7 +482,7 @@ describe('useSourceControl project ownership', () => {
   it('stops commit/push after staging and retains the replacement project message', async () => {
     const f = setup()
     await settle()
-    f.gitStatus[1](() => ({ ...status, entries: [entry('old.json')] }))
+    f.setGitStatus(() => ({ ...status, entries: [entry('old.json')] }))
     await whenSettled()
     f.scm.setMessage('Original message')
     const staged = Promise.withResolvers<GitOperationResult>()
@@ -611,7 +616,7 @@ describe('useSourceControl project ownership', () => {
 describe('useSourceControl conflict workflow', () => {
   it('saves unsaved edits before marking a conflict resolved and disables commit until resolved', async () => {
     const f = setup()
-    f.gitStatus[1](() => ({
+    f.setGitStatus(() => ({
       ...status,
       entries: [entry('file.txt', { conflict: true, indexStatus: 'U', worktreeStatus: 'U' })]
     }))
@@ -626,7 +631,7 @@ describe('useSourceControl conflict workflow', () => {
 
   it('refreshes newly introduced conflicts when rebase continue fails', async () => {
     const f = setup()
-    f.gitStatus[1](() => ({ ...status, rebaseInProgress: true }))
+    f.setGitStatus(() => ({ ...status, rebaseInProgress: true }))
     f.git.rebase.mockRejectedValueOnce(new Error('Resolve the next conflict'))
     await settle()
     const initial = f.refreshGitStatus.mock.calls.length
@@ -640,7 +645,7 @@ describe('useSourceControl conflict workflow', () => {
 
   it('stops conflict resolution after staging loses its project owner', async () => {
     const f = setup()
-    f.gitStatus[1](() => ({
+    f.setGitStatus(() => ({
       ...status,
       entries: [entry('regular.txt'), entry('conflict.txt', { conflict: true })]
     }))
@@ -660,7 +665,7 @@ describe('useSourceControl conflict workflow', () => {
 
   it('does not redirect continue after a pending dirty guard changes project', async () => {
     const f = setup()
-    f.gitStatus[1](() => ({ ...status, rebaseInProgress: true }))
+    f.setGitStatus(() => ({ ...status, rebaseInProgress: true }))
     await settle()
     const guard = Promise.withResolvers<undefined>()
     f.withDirtyGuard.mockImplementationOnce(async action => {
@@ -680,7 +685,7 @@ describe('useSourceControl conflict workflow', () => {
 
   it('does not refresh a replacement worktree after failed continue loses ownership during refresh', async () => {
     const f = setup()
-    f.gitStatus[1](() => ({ ...status, rebaseInProgress: true }))
+    f.setGitStatus(() => ({ ...status, rebaseInProgress: true }))
     await settle()
     f.git.rebase.mockRejectedValueOnce(new Error('Next conflict'))
     const refreshed = Promise.withResolvers<GitStatus>()
@@ -739,7 +744,7 @@ it('waits for an admitted commit to finish after retirement without dispatching 
   const disk = Promise.withResolvers<GitOperationResult>()
   try {
     await settle()
-    f.gitStatus[1]({ ...status, entries: [entry('a.json', { staged: true, unstaged: false })] })
+    f.setGitStatus({ ...status, entries: [entry('a.json', { staged: true, unstaged: false })] })
     f.scm.setMessage('Accepted commit')
     await settle()
     f.git.commit.mockReturnValueOnce(disk.promise)

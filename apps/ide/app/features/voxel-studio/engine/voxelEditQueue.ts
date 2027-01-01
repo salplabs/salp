@@ -1,4 +1,5 @@
-import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
+import type { StoreSetter } from '@solidjs/signals'
+import type { StudioReadCell } from '../../studio/runtime/types'
 import { PartialVoxelEditError, type VoxelStudioSource } from './studioSource'
 import type { StudioPersistedState } from './studioState'
 import { CellMap } from './cellMap'
@@ -16,13 +17,13 @@ export function createVoxelEditQueue(options: {
   source: VoxelStudioSource
   persisted: StudioPersistedState
   snapshotState(): StudioPersistedState
-  updatePersisted: import('@solidjs/signals').StoreSetter<StudioPersistedState>
+  updatePersisted: StoreSetter<StudioPersistedState>
   editable: StudioReadCell<boolean>
-  busy: StudioCell<boolean>
+  setBusy(busy: boolean): void
   notify(message: string, tone?: 'info' | 'error'): void
   updateHover(): void
 }) {
-  const { source, persisted, updatePersisted, editable, busy, notify, updateHover } = options
+  const { source, persisted, updatePersisted, editable, setBusy, notify, updateHover } = options
   const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
   let commitTail: Promise<unknown> = Promise.resolve()
   function recordHistory(label: string, count: number) {
@@ -77,7 +78,7 @@ export function createVoxelEditQueue(options: {
         return edit.block ? !sameBlock(current, edit.block) : !isAirBlock(current)
       })
       if (!changed.length) return 0
-      busy[1](true)
+      setBusy(true)
       const historyGeneration = source.historyEpoch?.() ?? 0
       try {
         const count = await (operation ? source.apply(changed, operation) : source.apply(changed))
@@ -99,7 +100,7 @@ export function createVoxelEditQueue(options: {
         }
         return 0
       } finally {
-        busy[1](false)
+        setBusy(false)
         updateHover()
       }
     }
@@ -125,7 +126,7 @@ export function createVoxelEditQueue(options: {
     return enqueueMutation(async () => {
       if (!source.canUndo()) return
       const epoch = source.historyEpoch?.() ?? 0
-      busy[1](true)
+      setBusy(true)
       try {
         if (await source.undo()) {
           updatePersisted(draft => {
@@ -138,7 +139,7 @@ export function createVoxelEditQueue(options: {
       } catch (cause) {
         replayFailed(cause, 'undo', epoch)
       } finally {
-        busy[1](false)
+        setBusy(false)
         updateHover()
       }
     })
@@ -148,7 +149,7 @@ export function createVoxelEditQueue(options: {
     return enqueueMutation(async () => {
       if (!source.canRedo()) return
       const epoch = source.historyEpoch?.() ?? 0
-      busy[1](true)
+      setBusy(true)
       try {
         if (await source.redo()) {
           const entry =
@@ -161,7 +162,7 @@ export function createVoxelEditQueue(options: {
       } catch (cause) {
         replayFailed(cause, 'redo', epoch)
       } finally {
-        busy[1](false)
+        setBusy(false)
         updateHover()
       }
     })

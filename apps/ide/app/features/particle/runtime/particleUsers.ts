@@ -8,7 +8,7 @@ export function createParticleUsers(options: {
   context(): ParticlePreviewContext | null
   identifier(): string | null
 }) {
-  const users = createSignal<readonly ParticleUser[] | null>(null)
+  const [users, setUsers] = createSignal<readonly ParticleUser[] | null>(null)
   const revision = createQuietRevision(options.context)
   // An effect runs again for every new effect, even with the same name.
   const identifier = createMemo(options.identifier)
@@ -19,14 +19,14 @@ export function createParticleUsers(options: {
       const token = ++generation
       const entities = context?.entities
       if (!context || !entities || !identifier) {
-        users[1]([])
+        setUsers([])
         return
       }
       untrack(() => {
         void findParticleUsers({ ...context, ...entities }, identifier)
           .catch(() => [])
           .then(found => {
-            if (token === generation) users[1](found)
+            if (token === generation) setUsers(found)
           })
       })
     }
@@ -34,5 +34,5 @@ export function createParticleUsers(options: {
   onCleanup(() => {
     generation++
   })
-  return users[0]
+  return users
 }

@@ -925,6 +925,20 @@ impl<'d> JsonKey<'d> {
         self.node.doc.text_of(self.node.doc.raw(self.node.id))
     }
 
+    /// Pass the key to `visit`. An edited revision isn't joined for this, even
+    /// if an edit split the key.
+    #[inline]
+    pub fn read<T>(self, visit: impl FnOnce(&str) -> T) -> T {
+        let doc = self.node.doc;
+        let key = doc.raw(self.node.id);
+        if key.has(ESCAPED) || doc.revision().contiguous().is_some() {
+            return visit(self.as_str());
+        }
+        doc.revision()
+            .read(super::string_range(key), visit)
+            .expect("key in its document")
+    }
+
     /// Span of the quoted key, including quotes.
     #[inline]
     pub fn span(self) -> Span {

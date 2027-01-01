@@ -1,9 +1,9 @@
-//! What the engines of one workspace root tell each other.
+//! Data that the engines of one workspace root share.
 //!
-//! The build and language engines of one root run on separate database
-//! instances. The in-process store carries development build outputs into
-//! analysis. Start tickets order competing producers. The editor checks the
-//! captured configuration and its overlay lane before adopting a result.
+//! The build and language engines of one root read their own snapshots. This
+//! store passes the outputs of development builds to the analysis. Start
+//! tickets order builds that overlap. Before an editor uses outputs, it
+//! compares the configuration and the overlays they were built with to its own.
 //!
 //! Source changes take numbers from the same sequence. A build that took its
 //! ticket after a change has read it, so outputs miss the changes newer than
@@ -94,12 +94,12 @@ impl From<Vec<EffectiveOutput>> for OutputList {
     }
 }
 
-/// The configuration and editor lane that produced an output set.
+/// The configuration and, for speculative builds, the editor that an output set was built from.
 #[derive(Debug)]
 pub enum OutputProvenance {
     Development {
         config: Arc<str>,
-        /// Speculation uses this editor's overlays. Saved builds use no lane.
+        /// The editor whose overlays were used. `None` for a build of saved files.
         editor: Option<String>,
     },
     /// The speculative host observed that this configuration was replaced.

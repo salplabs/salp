@@ -112,7 +112,6 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   const host: FileOpenerHost = {
     documents,
     project: fileOwner,
-    languageReady: () => Boolean(options.languageService.connection[0]()),
     waitForLanguageIndex: () =>
       workspace.currentProject()
         ? options.languageService.waitForIndex().then(() => undefined)

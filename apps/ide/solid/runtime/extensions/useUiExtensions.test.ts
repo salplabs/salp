@@ -34,9 +34,8 @@ it('adapts live extension commands into canonical search/keybindings and release
   const scope = createLifetime()
   const page = {
     shell: {
-      settingsOpen: false,
-      settingsSection: null as string | null,
-      hasProject: true,
+      dialogs: { showSettings: vi.fn() },
+      hasProject: () => true,
       ideActions: { registry },
       panels: { hideSidebar: vi.fn() }
     },

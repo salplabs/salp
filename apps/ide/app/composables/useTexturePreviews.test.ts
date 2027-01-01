@@ -39,9 +39,9 @@ describe('useTexturePreviews', () => {
       'resources/textures/items/gem.png': [2],
       'resources/textures/items/gem.tga': [3]
     })
-    const current = createSignal<any>(opened)
+    const [current, setCurrent] = createSignal<any>(opened)
     const resolve = useTexturePreviews({
-      project: current[0],
+      project: current,
       packRoots: createSignal({ resourcePack: 'resources' })[0]
     })
     const stone = resolve('textures/blocks/stone')
@@ -52,7 +52,7 @@ describe('useTexturePreviews', () => {
     expect(opened.fs.readBytes).toHaveBeenCalledTimes(2)
 
     // Switching projects releases the previous previews.
-    current[1](() => project('b', {}))
+    setCurrent(() => project('b', {}))
     await whenSettled()
     await Promise.resolve()
     expect(revoke).toHaveBeenCalledWith('blob:resources/textures/blocks/stone.tga')
@@ -91,7 +91,7 @@ describe('useTexturePreviews', () => {
 
   it('returns nothing without a project', async () => {
     const resolve = useTexturePreviews({
-      project: createSignal(null)[0],
+      project: () => null,
       packRoots: createSignal({})[0]
     })
     expect(await resolve('textures/a')).toBeNull()

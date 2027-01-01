@@ -1,4 +1,4 @@
-import { createMemo as computed, createSignal as ref, untrack, type Signal } from '@solidjs/signals'
+import { createMemo, createSignal, untrack, type Signal } from '@solidjs/signals'
 import type {
   GeometryDocument,
   KeyframeClipboard,
@@ -25,11 +25,13 @@ type Context = {
 }
 export function createModelControllerState(bindings: Context) {
   // Share copied elements and keyframes across model tabs.
-  const modelClipboard = sharedModelClipboard<ModelClipboardPayload>('elements')
-  const keyframeClipboard = sharedModelClipboard<KeyframeClipboard>('keyframes')
+  const [modelClipboard, setModelClipboard] =
+    sharedModelClipboard<ModelClipboardPayload>('elements')
+  const [keyframeClipboard, setKeyframeClipboard] =
+    sharedModelClipboard<KeyframeClipboard>('keyframes')
   const sessionViewState = bindings.runtime.viewState
   const modelResource = bindings.runtime.resource
-  const modelIssueError = computed(
+  const modelIssueError = createMemo(
     () =>
       modelResource()?.error.value ??
       Object.values(modelResource()?.sourceDocuments.value ?? {})
@@ -37,7 +39,7 @@ export function createModelControllerState(bindings: Context) {
         .find(Boolean) ??
       null
   )
-  const modelSourceConflict = computed(
+  const modelSourceConflict = createMemo(
     () =>
       modelResource()?.conflict.value ||
       Object.values(modelResource()?.sourceDocuments.value ?? {}).some(
@@ -57,24 +59,32 @@ export function createModelControllerState(bindings: Context) {
     bindings.emitState()
   }
   const storedModelView = storedRecord(sessionViewState()?.modelView)
-  const document = ref<GeometryDocument | null>(null, { equals: false })
-  const loading = ref(true)
-  const lockedElements = ref<Record<string, boolean>>({})
-  const texturePath = ref<string | null>(
+  const [document, setDocument] = createSignal<GeometryDocument | null>(null, { equals: false })
+  const [loading, setLoading] = createSignal(true)
+  const [lockedElements, setLockedElements] = createSignal<Record<string, boolean>>({})
+  const [texturePath, setTexturePath] = createSignal<string | null>(
     typeof storedModelView.texturePath === 'string' ? storedModelView.texturePath : null
   )
-  const texturePaths = ref<string[]>([])
-  const previewRef = ref<ReturnType<typeof useModelPreviewPanel>['exposed'] | null>(null)
-  const modelTexturePanelRef = ref<{ viewportRef: HTMLElement | null } | null>(null)
-  const outlinerTreeRef = ref<{ focusFilter(): void } | null>(null)
-  const uvPxPerTexel = ref(DEFAULT_UV_PX_PER_TEXEL)
+  const [texturePaths, setTexturePaths] = createSignal<string[]>([])
+  const [previewRef, setPreviewRef] = createSignal<
+    ReturnType<typeof useModelPreviewPanel>['exposed'] | null
+  >(null)
+  const [modelTexturePanelRef, setModelTexturePanelRef] = createSignal<{
+    viewportRef: HTMLElement | null
+  } | null>(null)
+  const [outlinerTreeRef, setOutlinerTreeRef] = createSignal<{ focusFilter(): void } | null>(null)
+  const [uvPxPerTexel, setUvPxPerTexel] = createSignal(DEFAULT_UV_PX_PER_TEXEL)
   /** Viewport HUD state mirrored from the viewer. */
-  const cameraQuaternion = ref<[number, number, number, number]>([0, 0, 0, 1])
-  const hoveredElement = ref<{ bone: string; cube: number | null; locator?: string | null } | null>(
-    null
-  )
+  const [cameraQuaternion, setCameraQuaternion] = createSignal<[number, number, number, number]>([
+    0, 0, 0, 1
+  ])
+  const [hoveredElement, setHoveredElement] = createSignal<{
+    bone: string
+    cube: number | null
+    locator?: string | null
+  } | null>(null)
   /** Timeline presentation: dope sheet (keys per bone/channel) or curves. */
-  const timelineView = ref<'dope' | 'graph'>(
+  const [timelineView, writeTimelineView] = createSignal<'dope' | 'graph'>(
     storedModelView.timelineView === 'graph' ? 'graph' : 'dope'
   )
 
@@ -83,41 +93,51 @@ export function createModelControllerState(bindings: Context) {
   const selection = useModelSelectionState({
     storedModelView,
     document,
-    sidePanel: () => sidePanel[0](),
+    sidePanel: () => sidePanel(),
     isElementLocked: (bone, cube = null, locator = null) =>
       bindings.isElementLocked(bone, cube, locator),
     emitState: () => bindings.emitState(),
-    getPreview: () => previewRef[0](),
+    getPreview: () => previewRef(),
     getViewPersistExtras: () => ({
-      texturePath: texturePath[0](),
-      uvPxPerTexel: uvPxPerTexel[0](),
+      texturePath: texturePath(),
+      uvPxPerTexel: uvPxPerTexel(),
       selectedAnimation: bindings.animation.clips.selectedAnimation,
-      animateTime: bindings.animation.animateTime[0]()
+      animateTime: bindings.animation.animateTime()
     }),
     writeSessionModelView: next => {
       if (!sessionViewState()) return
       bindings.runtime.updateViewState(draft => {
-        draft.modelView = { ...next, timelineView: timelineView[0]() }
+        draft.modelView = { ...next, timelineView: timelineView() }
       })
     }
   })
   const {
     restoredSidePanel,
     selectedGeometryIndex,
+    setSelectedGeometryIndex,
     selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
+    setSelectedBoneGroup,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubes,
     selectionCount,
     selectedLocatorName,
+    setSelectedLocatorName,
     tool,
+    writeTool,
     cameraView,
     viewport,
+    writeViewport,
     updateViewport,
     snap,
     selectedFace,
+    setSelectedFace,
     expandedBones,
+    setExpandedBones,
     hiddenBones,
+    setHiddenBones,
     activeGeometry,
     bones,
     boneByName,
@@ -175,10 +195,10 @@ export function createModelControllerState(bindings: Context) {
     onChange: () => bindings.emitState()
   })
   /** What Parts has the artist working on; the inspector and the dock follow it. */
-  const [readFocus, writeFocus] = ref<StudioFocus>(
+  const [readFocus, writeFocus] = createSignal<StudioFocus>(
     restoredSidePanel === 'animate' ? 'motion' : restoredSidePanel === 'texture' ? 'look' : 'model'
   )
-  const studioFocus: Signal<StudioFocus> = [
+  const [studioFocus, setStudioFocus]: Signal<StudioFocus> = [
     readFocus,
     ((value: StudioFocus | ((previous: StudioFocus) => StudioFocus)) => {
       const previous = untrack(readFocus)
@@ -187,7 +207,7 @@ export function createModelControllerState(bindings: Context) {
       writeFocus(() => next)
       // Time lives in the dock: a clip's keys, or a controller's states.
       modelPanelLayout.setOpen('dock', next === 'motion' || next === 'behaviour')
-      if (next === 'motion') tool[1]('select')
+      if (next === 'motion') writeTool('select')
       if (previous === 'motion') bindings.stopSelectedAnimation()
       bindings.persistModelEditLayout()
       bindings.emitState()
@@ -195,23 +215,23 @@ export function createModelControllerState(bindings: Context) {
     }) as Signal<StudioFocus>[1]
   ]
   /** The editing context older code reads: animating (motion), texturing (look) or neither. */
-  const readSidePanel = computed<'none' | 'texture' | 'animate'>(() =>
+  const readSidePanel = createMemo<'none' | 'texture' | 'animate'>(() =>
     readFocus() === 'motion' ? 'animate' : readFocus() === 'look' ? 'texture' : 'none'
   )
-  const sidePanel: Signal<'none' | 'texture' | 'animate'> = [
+  const [sidePanel, setSidePanel]: Signal<'none' | 'texture' | 'animate'> = [
     readSidePanel,
     value => {
       const previous = untrack(readSidePanel)
       const requested = typeof value === 'function' ? value(previous) : value
       assertPhase(requested, ['none', 'texture', 'animate'] as const, 'setSidePanel:target')
-      studioFocus[1](
+      setStudioFocus(
         requested === 'animate' ? 'motion' : requested === 'texture' ? 'look' : 'model'
       )
       return requested
     }
   ]
-  const outlinerCollapsed: Signal<boolean> = [
-    computed(() => modelPanelLayout.state.collapsed.parts ?? false),
+  const [outlinerCollapsed]: Signal<boolean> = [
+    createMemo(() => modelPanelLayout.state.collapsed.parts ?? false),
     value => {
       const next =
         typeof value === 'function'
@@ -224,40 +244,64 @@ export function createModelControllerState(bindings: Context) {
 
   return {
     modelClipboard,
+    setModelClipboard,
     keyframeClipboard,
+    setKeyframeClipboard,
     modelResource,
     modelIssueError,
     modelSourceConflict,
     resolveModelSourceConflict,
     storedModelView,
     document,
+    setDocument,
     loading,
+    setLoading,
     lockedElements,
+    setLockedElements,
     texturePath,
+    setTexturePath,
     texturePaths,
+    setTexturePaths,
     previewRef,
+    setPreviewRef,
     modelTexturePanelRef,
+    setModelTexturePanelRef,
     outlinerTreeRef,
+    setOutlinerTreeRef,
     uvPxPerTexel,
+    setUvPxPerTexel,
     cameraQuaternion,
+    setCameraQuaternion,
     hoveredElement,
+    setHoveredElement,
     timelineView,
+    writeTimelineView,
     modelPanelLayout,
     selectedGeometryIndex,
+    setSelectedGeometryIndex,
     selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
+    setSelectedBoneGroup,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubes,
     selectionCount,
     selectedLocatorName,
+    setSelectedLocatorName,
     tool,
+    writeTool,
     cameraView,
     viewport,
+    writeViewport,
     updateViewport,
     snap,
     selectedFace,
+    setSelectedFace,
     expandedBones,
+    setExpandedBones,
     hiddenBones,
+    setHiddenBones,
     activeGeometry,
     bones,
     boneByName,
@@ -297,7 +341,9 @@ export function createModelControllerState(bindings: Context) {
     seedSelectionFromGeometry,
     clearOutlinerVisibility,
     sidePanel,
+    setSidePanel,
     studioFocus,
+    setStudioFocus,
     outlinerCollapsed
   }
 }

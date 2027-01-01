@@ -2,7 +2,7 @@
 
 use crate::loaders::LoaderError;
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{normalize_pack_path, ProjectFs};
+use salp_fs::{normalize_pack_path, ProjectFs, SharedSource};
 use salp_pipeline::{LoadOutput, ModuleContent, PipelineError, PrepareContext, PreparedLoad};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,8 +69,8 @@ async fn read_text(
 ) -> Result<std::sync::Arc<str>, PipelineError> {
     if let Some(source) = ctx.compiler.and_then(|c| c.source(path)) {
         return match source {
-            salp_fs::SharedSource::Text(text) => Ok(text.to_arc()),
-            salp_fs::SharedSource::Binary(bytes) => std::str::from_utf8(&bytes)
+            SharedSource::Text(text) => Ok(text.to_arc()),
+            SharedSource::Binary(bytes) => std::str::from_utf8(&bytes)
                 .map(std::sync::Arc::from)
                 .map_err(|e| PipelineError::other(e.to_string())),
         };
@@ -92,7 +92,7 @@ pub(crate) async fn prepare(
     bytes: &[u8],
     ctx: &PrepareContext<'_>,
 ) -> Result<PreparedLoad, PipelineError> {
-    let mut imports = BTreeSet::new();
+    let mut imports = BTreeMap::new();
     let explicit_entry = ctx
         .options
         .and_then(|o| o.get("entry"))
@@ -125,7 +125,7 @@ pub(crate) async fn prepare(
                 continue;
             }
             found_manifest = true;
-            imports.insert(manifest_path.clone());
+            imports.insert(manifest_path.clone(), None);
             let document = salp_json::JsonDocument::parse_strict(
                 read_text(fs, &manifest_path, ctx).await?,
                 None,
@@ -255,7 +255,7 @@ pub(crate) async fn prepare(
         salp_bundler::bundle_with_compiler(fs, path, bytes, &options, ctx.sources, ctx.compiler)
             .await
             .map_err(|error| PipelineError::other(error.to_string()))?;
-    imports.extend(bundle.dependencies);
+    imports.extend(bundle.dependencies.into_iter().map(|path| (path, None)));
     let mut prepared = payload(
         Payload {
             code: bundle.code,
@@ -283,7 +283,7 @@ pub(crate) async fn prepare(
 /// A script that is only in the build where an entry imports it.
 fn omitted(
     output: &Utf8Path,
-    imports: BTreeSet<Utf8PathBuf>,
+    imports: BTreeMap<Utf8PathBuf, Option<SharedSource>>,
     ctx: &PrepareContext<'_>,
 ) -> Result<PreparedLoad, PipelineError> {
     payload(
@@ -301,7 +301,7 @@ fn omitted(
 
 fn payload(
     payload: Payload,
-    imports: BTreeSet<Utf8PathBuf>,
+    imports: BTreeMap<Utf8PathBuf, Option<SharedSource>>,
     typed: bool,
 ) -> Result<PreparedLoad, PipelineError> {
     if typed {

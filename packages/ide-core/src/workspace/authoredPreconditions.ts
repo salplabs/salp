@@ -9,10 +9,10 @@ export type AuthoredFilePrecondition = {
 /** Text computed from a read must still see that source when its queued write starts. */
 export type AuthoredTextPrecondition = { source: string | null }
 
-export class AuthoredPlanConflict extends Error {
+export class FileChangedError extends Error {
   constructor(readonly path: string) {
     super(`${path} changed since it was read. Preview or read it again before writing.`)
-    this.name = 'AuthoredPlanConflict'
+    this.name = 'FileChangedError'
   }
 }
 

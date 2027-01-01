@@ -18,12 +18,7 @@ export type PanelLayoutOptions = {
   restore?(saved: Partial<EditorPanelLayoutState>): Partial<EditorPanelLayoutState>
   onResizeEnd?(): void
   onChange?(state: EditorPanelLayoutState): void
-  onTransition?(transition: {
-    id: string
-    wasVisible: boolean
-    visible: boolean
-    state: EditorPanelLayoutState
-  }): void
+  onTransition?(transition: { id: string; visible: boolean; state: EditorPanelLayoutState }): void
 }
 /** Canonical panel commands own a draft; native store publication serves presentation. */
 export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
@@ -81,8 +76,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     for (const id of new Set([...Object.keys(before.open), ...Object.keys(next.open)])) {
       const wasVisible = before.open[id] === true && before.collapsed[id] !== true
       const isVisible = visible(next, id)
-      if (wasVisible !== isVisible)
-        options.onTransition?.({ id, wasVisible, visible: isVisible, state: next })
+      if (wasVisible !== isVisible) options.onTransition?.({ id, visible: isVisible, state: next })
     }
     options.onChange?.(next)
   }
@@ -155,7 +149,6 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     setOpen,
     activate,
     toggle,
-    setActiveMobileTab: activate,
     open: (id: string) => setOpen(id, true),
     notifyResizeEnd: () => {
       if (active) options.onResizeEnd?.()

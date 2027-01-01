@@ -43,7 +43,7 @@ export function templateItems(editor: JigsawEditor) {
   }))
 }
 export function selectedPool(editor: JigsawEditor) {
-  const selection = editor.selection[0]()
+  const selection = editor.selection()
   const identifier =
     selection?.kind === 'pool'
       ? selection.identifier
@@ -53,23 +53,23 @@ export function selectedPool(editor: JigsawEditor) {
   return identifier ? editor.model()?.pools.get(identifier) : undefined
 }
 export function selectedElement(editor: JigsawEditor) {
-  const selection = editor.selection[0]()
+  const selection = editor.selection()
   return selection?.kind === 'element'
     ? selectedPool(editor)?.elements.find(element => element.index === selection.index)
     : undefined
 }
 export function selectedTemplate(editor: JigsawEditor) {
-  const path = editor.selectionTemplate(editor.selection[0]())
+  const path = editor.selectionTemplate(editor.selection())
   return path ? editor.model()?.templates.get(path) : undefined
 }
 export function selectedConnector(editor: JigsawEditor) {
-  const selection = editor.selection[0]()
+  const selection = editor.selection()
   return selection?.kind === 'connector'
     ? editor.findConnector(selection.template, selection.position)
     : undefined
 }
 export function selectedSet(editor: JigsawEditor) {
-  const selection = editor.selection[0]()
+  const selection = editor.selection()
   return selection?.kind === 'set'
     ? editor.model()?.graph.structureSets.find(set => set.path === selection.path)
     : undefined
@@ -101,7 +101,7 @@ export function keepSelection(editor: JigsawEditor) {
   createEffect(
     () => {
       if (!editor.model() || editor.undefinedKind()) return null
-      const selection = editor.selection[0](),
+      const selection = editor.selection(),
         structure = editor.structure(),
         set = editor.structureSet()
       const root: JigsawSelection | undefined = set
@@ -127,7 +127,7 @@ type InspectorIdentity = {
   source: string | null
 }
 export function inspectorIdentity(editor: JigsawEditor): InspectorIdentity | null {
-  const selection = editor.selection[0]()
+  const selection = editor.selection()
   if (!selection || !selectionExists(editor, selection)) return null
   switch (selection.kind) {
     case 'structure':

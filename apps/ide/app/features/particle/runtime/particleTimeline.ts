@@ -57,15 +57,15 @@ export function createParticleTimeline(options: {
   reveal(section: ParticleSectionId, lane: string): void
 }) {
   const { document, transport, traces } = options
-  const effectZoom = createSignal(1)
-  const particleZoom = createSignal(1)
-  const pick = createSignal<ParticleTimelinePick | null>(null)
+  const [effectZoom, setEffectZoom] = createSignal(1)
+  const [particleZoom, setParticleZoom] = createSignal(1)
+  const [pick, setPick] = createSignal<ParticleTimelinePick | null>(null)
 
   function events(owner: ParticleTimelineOwner): Record<string, unknown> {
     return { ...object(document.value(timelinePointer(owner))) }
   }
   const markers = (owner: ParticleTimelineOwner) => {
-    const picked = pick[0]()
+    const picked = pick()
     return Object.entries(events(owner))
       .map(([key, names]) => ({
         id: `${owner}:${key}`,
@@ -142,7 +142,7 @@ export function createParticleTimeline(options: {
   const particleTracks = createMemo<TimelineSurfaceTrack[]>(() => {
     const life = traces.life()
     if (!life) return []
-    const picked = pick[0]()
+    const picked = pick()
     const { points, lifetime } = life
     const lane = (id: string, label: string, icon: string, values: number[]) => ({
       id,
@@ -242,7 +242,7 @@ export function createParticleTimeline(options: {
   function selectMarker(payload: { markerId: string }) {
     const [kind, ...rest] = payload.markerId.split(':')
     const key = rest.join(':')
-    pick[1](
+    setPick(
       kind === 'stop'
         ? { kind, time: key }
         : { kind: 'event', owner: kind as ParticleTimelineOwner, key }
@@ -276,7 +276,7 @@ export function createParticleTimeline(options: {
     }
     edits.push({ kind: 'set', pointer: childPointer(timelinePointer(trackId), key), value: name })
     if (await document.edit({ kind: 'batch', edits }))
-      pick[1]({ kind: 'event', owner: trackId, key })
+      setPick({ kind: 'event', owner: trackId, key })
   }
 
   async function addStop(time: number) {
@@ -287,7 +287,7 @@ export function createParticleTimeline(options: {
     if (current.list.some(stop => sameTime(stop.time, key))) return
     const next = [...current.list, { time: key, position, color: colorAt(time) }]
     if (await writeStops(next.sort((left, right) => left.position - right.position)))
-      pick[1]({ kind: 'stop', time: key })
+      setPick({ kind: 'stop', time: key })
   }
 
   /** The color the particle has at an age, as the file writes colors. */
@@ -310,7 +310,7 @@ export function createParticleTimeline(options: {
       const next = current.list
         .map(stop => (stop.time === from ? { ...stop, time: key, position } : stop))
         .sort((left, right) => left.position - right.position)
-      if (await writeStops(next)) pick[1]({ kind: 'stop', time: key })
+      if (await writeStops(next)) setPick({ kind: 'stop', time: key })
       return
     }
     const owner = kind as ParticleTimelineOwner
@@ -326,13 +326,13 @@ export function createParticleTimeline(options: {
     Reflect.deleteProperty(value, from)
     value[to] = names
     if (await document.write(timelinePointer(owner), value))
-      pick[1]({ kind: 'event', owner, key: to })
+      setPick({ kind: 'event', owner, key: to })
   }
 
   async function removeMarker(payload: { markerId: string }) {
     const [kind, ...rest] = payload.markerId.split(':')
     const key = rest.join(':')
-    pick[1](null)
+    setPick(null)
     if (kind === 'stop') {
       const list = stops()?.list ?? []
       // A gradient needs two ends to change between.
@@ -344,7 +344,7 @@ export function createParticleTimeline(options: {
 
   /** The value behind the pick, for the popover's fields. */
   const picked = createMemo(() => {
-    const current = pick[0]()
+    const current = pick()
     if (!current) return null
     if (current.kind === 'event') {
       const pointer = childPointer(timelinePointer(current.owner), current.key)
@@ -386,10 +386,12 @@ export function createParticleTimeline(options: {
 
   return {
     effectZoom,
+    setEffectZoom,
     particleZoom,
+    setParticleZoom,
     effectTracks,
     particleTracks,
-    pick,
+    setPick,
     picked,
     navigate,
     selectTrack,

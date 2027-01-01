@@ -28,6 +28,32 @@ const TEXTS: [&str; 4] = [
 
 type Sources = BTreeMap<&'static str, &'static str>;
 
+#[test]
+fn config_changes_publish_all_settings_and_keep_membership_until_roots_change() {
+    let mut analysis = Editor::new(false).analysis;
+    let project = analysis.project.as_mut().unwrap();
+    let db = analysis.db.write();
+    let input = project.input;
+    let before = input.membership_generation(db);
+    let mut config = super::ProjectConfig::parse(CONFIG, &Default::default()).unwrap();
+    config.settings.namespace = Some("new".into());
+    config
+        .settings
+        .experimental_gameplay
+        .insert("feature".into(), true);
+    config.keep.push("RP/textures/kept.png".into());
+    project.set_config(db, &config);
+    assert_eq!(input.settings(db), &config.settings);
+    assert_eq!(input.keep(db), &config.keep);
+    assert_eq!(input.membership_generation(db), before);
+
+    config.pack_roots.behavior_pack = Some("other".into());
+    config.pack_roots.resource_pack = Some("textures".into());
+    project.set_config(db, &config);
+    assert_eq!(input.pack_roots(db), &config.pack_roots);
+    assert_ne!(input.membership_generation(db), before);
+}
+
 /// What a build makes of `path`, in the way real ones do: a copy, a file that
 /// takes in another one, or a file from a generator.
 fn output(sources: &Sources, path: &str, upper_case: bool) -> Option<EffectiveOutput> {

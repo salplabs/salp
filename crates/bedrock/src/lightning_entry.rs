@@ -15,6 +15,14 @@ use salp_bedrock_catalog::{SchemaIndexValue, PARENT_KEY};
 use salp_syntax::Span;
 use serde_json::Value;
 
+/// The hash of a path that an import tested. A collision only causes an
+/// unaffected script to be read again.
+pub(crate) fn import_probe(path: &str) -> u32 {
+    use std::hash::{BuildHasher, BuildHasherDefault};
+    let hash = BuildHasherDefault::<salp_syntax::FastHasher>::default().hash_one(path);
+    (hash ^ (hash >> 32)) as u32
+}
+
 /// A span's start with this bit set is into the entry's `source`.
 const IN_SOURCE: u32 = 1 << 31;
 
@@ -37,7 +45,8 @@ pub struct LightningFileEntry {
     /// sorted distinct values, then each row's range unless none has one.
     spans: Box<[Span]>,
     /// Each row's key, which key-filtered scans read alone, then the end of
-    /// each key's run of distinct values.
+    /// each key's run of distinct values, then the [`import_probe`] hashes of a
+    /// script.
     numbers: Box<[u32]>,
     rows: u32,
     keys: u32,
@@ -206,9 +215,9 @@ fn sort_by_text(order: &mut [u32], spans: &[Span], text: &str, source: Option<&s
     order.sort_unstable_by(|&a, &b| value(a).cmp(value(b)).then(a.cmp(&b)));
 }
 
-/// Entries are equal when they hold the same rows, data and schemas: an
-/// edit that leaves every row's text alone compares equal although the
-/// source a value points into changed.
+/// Import probes are compared too, because scripts with unresolved imports can
+/// have equal rows but depend on different files. Of `source`, only the values
+/// that rows refer to are compared.
 impl PartialEq for LightningFileEntry {
     fn eq(&self, other: &Self) -> bool {
         let texts = |entry: &Self| entry.spans.len() - entry.row_ranges().len();
@@ -301,7 +310,14 @@ impl LightningFileEntry {
 
     /// Where each key's distinct values end, among all keys' values.
     fn data_ends(&self) -> &[u32] {
-        &self.numbers[self.rows as usize..]
+        &self.numbers[self.rows as usize..][..self.keys as usize]
+    }
+
+    /// The sorted [`import_probe`] hashes of the paths that this script's
+    /// imports tested. They include missing files that would take precedence
+    /// over the imported one.
+    pub(crate) fn import_probes(&self) -> &[u32] {
+        &self.numbers[self.rows as usize + self.keys as usize..]
     }
 
     /// Where the keys' distinct values start in `spans`.
@@ -669,6 +685,7 @@ impl LightningFileEntry {
             }
             numbers.push(ends);
         }
+        numbers.extend_from_slice(self.import_probes());
         let ranges = |entry: &Self| match entry.row_ranges() {
             [] => vec![NO_RANGE; entry.row_count()],
             ranges => ranges.to_vec(),
@@ -718,6 +735,7 @@ pub(crate) struct EntryBuilder {
     data: Vec<(u32, Span)>,
     /// Builder key per caller key number, for [`Self::push_keyed`].
     numbered: Vec<u32>,
+    import_probes: Vec<u32>,
 }
 
 thread_local! {
@@ -740,11 +758,16 @@ impl Default for EntryBuilder {
             keys: Vec::new(),
             data: Vec::new(),
             numbered: Vec::new(),
+            import_probes: Vec::new(),
         })
     }
 }
 
 impl EntryBuilder {
+    pub(crate) fn probe_import(&mut self, path: &str) {
+        self.import_probes.push(import_probe(path));
+    }
+
     fn write(&mut self, text: &str) -> Span {
         let start = self.text.len() as u32;
         self.text.push_str(text);
@@ -901,13 +924,16 @@ impl EntryBuilder {
         pairs.dedup_by(|b, a| a.0 == b.0 && slice(a.1) == slice(b.1));
         let rows = self.row_keys.len();
         let ranged = self.row_ranges.iter().any(Option::is_some);
-        let mut numbers = Vec::with_capacity(rows + order.len());
+        self.import_probes.sort_unstable();
+        self.import_probes.dedup();
+        let mut numbers = Vec::with_capacity(rows + order.len() + self.import_probes.len());
         numbers.extend_from_slice(&self.row_keys);
         let mut end = 0;
         for key in 0..order.len() as u32 {
             end += pairs[end..].iter().take_while(|pair| pair.0 == key).count();
             numbers.push(end as u32);
         }
+        numbers.append(&mut self.import_probes);
         let ranges = if ranged { rows } else { 0 };
         let mut spans = Vec::with_capacity(2 * rows + order.len() + pairs.len() + ranges);
         spans.extend_from_slice(&self.row_paths);

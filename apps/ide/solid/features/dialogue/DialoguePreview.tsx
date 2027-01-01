@@ -31,11 +31,11 @@ export function DialoguePreview(props: { api: DialogueController }) {
     if (previous === undefined) return
     setTrail(trail().slice(0, -1))
     const index = sceneIndex(previous)
-    if (index >= 0) api.selectedSceneIndex[1](index)
+    if (index >= 0) api.setSelectedSceneIndex(index)
   }
   const restart = () => {
     setTrail([])
-    api.selectedSceneIndex[1](0)
+    api.setSelectedSceneIndex(0)
   }
   const outcome = (button: DialogueButton, index: number) => {
     const transition = api.buttonTransition(index)
@@ -111,8 +111,8 @@ export function DialoguePreview(props: { api: DialogueController }) {
             placeholder="Player"
             size="xs"
             class="w-28"
-            value={api.previewInitiator[0]()}
-            onValueChange={value => api.previewInitiator[1](value)}
+            value={api.previewInitiator()}
+            onValueChange={value => api.setPreviewInitiator(value)}
           />
           <Badge
             size="xs"

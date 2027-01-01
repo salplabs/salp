@@ -2,9 +2,8 @@ import { createEffect, createMemo, createSignal, mapArray, untrack } from '@soli
 import { whileShown } from '@salplabs/ui'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
-import type { TabHost } from '~/workbench/editor/tabHost'
-import type { NativePane } from '../../editor/nativePane'
-import type { EditorPaneBinding } from './group'
+import type { EditorPane } from '~/workbench/editor/editorPane'
+import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 import { createWorkbenchPane, type WorkbenchPaneInput } from './pane'
 
 /** Editors that take longer to build than a frame. */
@@ -22,7 +21,7 @@ const KEPT_STUDIOS = 2
 
 export type GroupStudio = {
   id: string
-  pane(): NativePane | null
+  pane(): EditorPane | null
   isShown(): boolean
 }
 /** What the panes of a group borrow from it. */
@@ -34,7 +33,7 @@ type GroupPanesInput = Omit<WorkbenchPaneInput, 'binding'> & {
   tabIds(): readonly string[]
   currentTabs(): readonly IdeTab[]
   /** Whether a tab is open in this group, whether or not it shows. */
-  isOpenTab(tab: IdeTab, host: TabHost): boolean
+  isOpenTab(tab: IdeTab): boolean
   binding: GroupBinding
 }
 
@@ -58,9 +57,7 @@ export function createGroupPanes(input: GroupPanesInput) {
     get actions() {
       return input.actions
     },
-    get tabHost() {
-      return input.tabHost
-    },
+    tabHost: input.tabHost,
     currentTabs: input.currentTabs,
     isCurrentTab: input.isCurrentTab,
     binding: input.binding
@@ -72,7 +69,7 @@ export function createGroupPanes(input: GroupPanesInput) {
         id !== shown &&
         // Follows a tab that closes or leaves the group while another one shows.
         input.tabIds().includes(id) &&
-        input.currentTabs().some(tab => tab.id === id && input.isOpenTab(tab, input.tabHost))
+        input.currentTabs().some(tab => tab.id === id && input.isOpenTab(tab))
     )
     return (shown ? [shown, ...open] : open).slice(0, KEPT_STUDIOS)
   })
@@ -81,7 +78,7 @@ export function createGroupPanes(input: GroupPanesInput) {
     const tab = whileShown(() => input.tab, isShown)
     const services = whileShown(() => input.services, isShown)
     const actions = whileShown(() => input.actions, isShown)
-    const [pane, showPane] = createSignal<NativePane | null>(null, { ownedWrite: true })
+    const [pane, showPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
     const handle = createWorkbenchPane({
       get tab() {
         return tab()
@@ -95,9 +92,7 @@ export function createGroupPanes(input: GroupPanesInput) {
       get actions() {
         return actions()
       },
-      get tabHost() {
-        return input.tabHost
-      },
+      tabHost: input.tabHost,
       currentTabs: input.currentTabs,
       isCurrentTab: input.isOpenTab,
       isShown,

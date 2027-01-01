@@ -22,35 +22,35 @@ function graph(name: string): FeatureGroup[] {
 const newLifetime = trackLifetimes()
 function setup() {
   const scope = newLifetime()
-  const owner = createSignal<object | null>({})
-  const revision = createSignal('1')
-  const ready = createSignal(true)
-  const indexError = createSignal<string | null>(null)
-  let accepted = { owner: owner[0](), revision: '1', ready: true, error: null as string | null }
+  const [owner, writeOwner] = createSignal<object | null>({})
+  const [revision, writeRevision] = createSignal('1')
+  const [ready, writeReady] = createSignal(true)
+  const [indexError, writeIndexError] = createSignal<string | null>(null)
+  let accepted = { owner: owner(), revision: '1', ready: true, error: null as string | null }
   const setOwner = (value: object | null) => {
     accepted = { ...accepted, owner: value }
-    owner[1](value)
+    writeOwner(value)
   }
   const setRevision = (value: string) => {
     accepted = { ...accepted, revision: value }
-    revision[1](value)
+    writeRevision(value)
   }
   const setReady = (value: boolean) => {
     accepted = { ...accepted, ready: value }
-    ready[1](value)
+    writeReady(value)
   }
   const setIndexError = (value: string | null) => {
     accepted = { ...accepted, error: value }
-    indexError[1](value)
+    writeIndexError(value)
   }
   const listGroups = vi.fn<() => Promise<FeatureGroup[]>>(async () => graph('cow'))
   const loadFeatureView = vi.fn(async () => testFeatureView)
   const project = scope.run(() =>
     useFeatureTabProject({
-      owner: () => owner[0](),
-      revision: () => revision[0](),
-      ready: () => ready[0](),
-      indexError: () => indexError[0](),
+      owner: () => owner(),
+      revision: () => revision(),
+      ready: () => ready(),
+      indexError: () => indexError(),
       captureRequest: () => {
         const value = accepted
         return value.owner && value.ready && !value.error
@@ -97,15 +97,15 @@ describe('feature tab project catalog', () => {
     expect(first).toBe(second)
     expect(project.snapshot().loading).toBe(true)
     await vi.waitFor(() => expect(listGroups).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(project.loading[0]()).toBe(true))
+    await vi.waitFor(() => expect(project.loading()).toBe(true))
     gate.resolve(graph('cow'))
     await first
-    expect(project.groups[0]()[0]).toMatchObject({
+    expect(project.groups()[0]).toMatchObject({
       label: 'demo:cow',
       category: 'Entities',
       paths: ['cow.json', 'shared.ts']
     })
-    expect(project.loading[0]()).toBe(false)
+    expect(project.loading()).toBe(false)
     await project.refresh()
     expect(listGroups).toHaveBeenCalledOnce()
     await project.refresh(true)
@@ -114,14 +114,14 @@ describe('feature tab project catalog', () => {
 
   it('keeps a request current when reactive dependencies change without changing its ownership values', async () => {
     const scope = newLifetime()
-    const dependency = createSignal({ groupId: 'left' })
+    const [dependency, setDependency] = createSignal({ groupId: 'left' })
     const owner = {}
     const gate = Promise.withResolvers<FeatureGroup[]>()
     const listGroups = vi.fn(() => gate.promise)
     const project = scope.run(() =>
       useFeatureTabProject({
         owner: () => {
-          void dependency[0]()
+          void dependency()
           return owner
         },
         revision: () => '1',
@@ -136,12 +136,12 @@ describe('feature tab project catalog', () => {
     )!
     const pending = project.refresh()
     await vi.waitFor(() => expect(listGroups).toHaveBeenCalledOnce())
-    dependency[1](() => ({ groupId: 'left' }))
+    setDependency(() => ({ groupId: 'left' }))
     expect(project.refresh()).toBe(pending)
     expect(project.snapshot().loading).toBe(true)
     gate.resolve(graph('cow'))
     await pending
-    expect(project.groups[0]()[0]?.label).toBe('demo:cow')
+    expect(project.groups()[0]?.label).toBe('demo:cow')
     expect(listGroups).toHaveBeenCalledOnce()
   })
 
@@ -157,12 +157,12 @@ describe('feature tab project catalog', () => {
     await vi.waitFor(() => expect(listGroups).toHaveBeenCalledTimes(2))
     old.resolve(graph('old'))
     await first
-    expect(project.groups[0]()).toEqual([])
+    expect(project.groups()).toEqual([])
     expect(project.snapshot().loading).toBe(true)
     current.resolve(graph('current'))
     await second
-    expect(project.groups[0]().map(group => group.label)).toEqual(['demo:current'])
-    expect(project.loading[0]()).toBe(false)
+    expect(project.groups().map(group => group.label)).toEqual(['demo:current'])
+    expect(project.loading()).toBe(false)
   })
 
   it.each(['revision', 'owner', 'ready', 'error'] as const)(
@@ -181,8 +181,8 @@ describe('feature tab project catalog', () => {
       expect(project.snapshot().groups).toEqual([])
       expect(project.snapshot().loading).toBe(false)
       await whenSettled()
-      expect(project.groups[0]()).toEqual([])
-      expect(project.loading[0]()).toBe(false)
+      expect(project.groups()).toEqual([])
+      expect(project.loading()).toBe(false)
       gate.reject(new Error('Obsolete failure'))
       await pending
       expect(project.error()).toBe(change === 'error' ? 'Index failed' : null)
@@ -206,10 +206,10 @@ describe('feature tab project catalog', () => {
     })
     await project.refresh()
     expect(project.error()).toBe('Query failed')
-    expect(project.loading[0]()).toBe(false)
+    expect(project.loading()).toBe(false)
     await project.refresh()
     expect(listGroups).toHaveBeenCalledTimes(2)
-    expect(project.groups[0]()[0]?.label).toBe('demo:cow')
+    expect(project.groups()[0]?.label).toBe('demo:cow')
     expect(project.error()).toBeNull()
   })
 
@@ -226,8 +226,8 @@ describe('feature tab project catalog', () => {
     await second
     old.resolve(graph('obsolete'))
     await first
-    expect(project.groups[0]().map(group => group.label)).toEqual(['demo:latest'])
-    expect(project.loading[0]()).toBe(false)
+    expect(project.groups().map(group => group.label)).toEqual(['demo:latest'])
+    expect(project.loading()).toBe(false)
     expect(project.error()).toBeNull()
   })
 
@@ -244,8 +244,8 @@ describe('feature tab project catalog', () => {
     expect(project.snapshot().groups).toEqual([])
     expect(project.snapshot().loading).toBe(false)
     await whenSettled()
-    expect(project.groups[0]()).toEqual([])
-    expect(project.loading[0]()).toBe(false)
+    expect(project.groups()).toEqual([])
+    expect(project.loading()).toBe(false)
     expect(project.error()).toBeNull()
     expect(listGroups).toHaveBeenCalledOnce()
   })
@@ -312,7 +312,7 @@ it('reaches nobody with a new revision while no one asked for features', async (
 it('indexes the features once for each list, whoever asks and however often', async () => {
   const f = setup()
   await f.project.refresh()
-  const [cow] = f.project.groups[0]()
+  const [cow] = f.project.groups()
   const { members } = cow!
   let reads = 0
   Object.defineProperty(cow, 'members', { get: () => (reads++, members) })

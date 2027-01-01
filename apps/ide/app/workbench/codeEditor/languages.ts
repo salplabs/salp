@@ -65,7 +65,7 @@ export function namedLanguage(name: string): Language {
 /** A piece of code in the colors of the editor. The language goes by its name in Markdown. */
 export function coloredCode(code: string, language: string): HTMLElement {
   const element = document.createElement('span')
-  element.className = 'salp-code-colors'
+  element.className = 'pegea-colors'
   element.append(renderCode(code, namedLanguage(language)))
   return element
 }

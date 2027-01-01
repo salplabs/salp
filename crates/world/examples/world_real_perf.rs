@@ -137,8 +137,6 @@ struct Totals {
     vertices: usize,
     rects: usize,
     crosses: usize,
-    positions: usize,
-    faces: usize,
     palette_entries: usize,
     wire_bytes: usize,
     sections: usize,
@@ -204,8 +202,6 @@ fn main() {
             totals.vertices += faces.len();
             totals.rects += mesh.rects.len();
             totals.crosses += mesh.crosses.len();
-            totals.positions += mesh.positions.len() * 2;
-            totals.faces += mesh.faces.len();
             totals.palette_entries += mesh.palette.len();
             totals.picks += mesh
                 .pick_columns
@@ -438,8 +434,6 @@ fn main() {
             "rects": totals.rects,
             "crosses": totals.crosses,
             "bytes": {
-                "positions": totals.positions,
-                "faces": totals.faces,
                 "wire": totals.wire_bytes,
             },
             "palette_entries_sent": totals.palette_entries,

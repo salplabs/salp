@@ -5,22 +5,22 @@ import type { Text } from '../../text/text'
 import { installStyle } from '../../view/style'
 
 const CSS_TEXT = `
-:where(.salp-code){
-  --salp-code-added:light-dark(#16a34a,#4ade80);
-  --salp-code-modified:light-dark(#2563eb,#60a5fa);
-  --salp-code-deleted:light-dark(#dc2626,#f87171);
-  --salp-code-inserted:light-dark(#16a34a1a,#4ade801a);
-  --salp-code-inserted-text:light-dark(#16a34a42,#4ade8042);
-  --salp-code-removed:light-dark(#dc26261a,#f871711a);
-  --salp-code-removed-text:light-dark(#dc262642,#f8717142);
+:where(.pegea){
+  --pegea-added:light-dark(#16a34a,#4ade80);
+  --pegea-modified:light-dark(#2563eb,#60a5fa);
+  --pegea-deleted:light-dark(#dc2626,#f87171);
+  --pegea-inserted:light-dark(#16a34a1a,#4ade801a);
+  --pegea-inserted-text:light-dark(#16a34a42,#4ade8042);
+  --pegea-removed:light-dark(#dc26261a,#f871711a);
+  --pegea-removed-text:light-dark(#dc262642,#f8717142);
 }
-.salp-code-removed-line{
-  position:relative;min-height:1lh;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--salp-code-removed)
+.pegea-removed-line{
+  position:relative;min-height:1lh;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--pegea-removed)
 }
-.salp-code-removed-marks{position:absolute;inset:0;z-index:-1;color:transparent;user-select:none;-webkit-user-select:none}
-.salp-code-removed-marks mark{color:inherit;border-radius:2px;background:var(--salp-code-removed-text)}
-.salp-code-removed-more{padding:4px 0;font-family:system-ui,sans-serif;color:var(--salp-code-gutter)}
-.salp-code-change-kind{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:500;background:color-mix(in srgb,currentColor 12%,transparent)}
+.pegea-removed-marks{position:absolute;inset:0;z-index:-1;color:transparent;user-select:none;-webkit-user-select:none}
+.pegea-removed-marks mark{color:inherit;border-radius:2px;background:var(--pegea-removed-text)}
+.pegea-removed-more{padding:4px 0;font-family:system-ui,sans-serif;color:var(--pegea-gutter)}
+.pegea-change-kind{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:500;background:color-mix(in srgb,currentColor 12%,transparent)}
 `
 
 export const installDiffStyle = (): void => installStyle(CSS_TEXT)
@@ -53,7 +53,7 @@ export class RemovedLines {
 
   /** Points out parts of the lines, as pairs of positions that count from the first of them. */
   mark(parts: readonly number[]): void {
-    for (const marks of this.element.querySelectorAll('.salp-code-removed-marks')) marks.remove()
+    for (const marks of this.element.querySelectorAll('.pegea-removed-marks')) marks.remove()
     const { base, from } = this
     const rows = this.#rows
     const start = base.lineStart(from)

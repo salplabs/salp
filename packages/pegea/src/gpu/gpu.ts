@@ -94,7 +94,7 @@ let latest: TextGpu['atlases'] | undefined
 function prepareGlyphs(gpu: Gpu, atlases: TextGpu['atlases']): void {
   installStyle()
   const editor = document.createElement('div')
-  editor.className = 'salp-code'
+  editor.className = 'pegea'
   editor.hidden = true
   document.body.append(editor)
   const style = getComputedStyle(editor)

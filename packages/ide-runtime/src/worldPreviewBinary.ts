@@ -12,7 +12,7 @@ import type {
 type BinaryIpcPayload = ArrayBuffer | Uint8Array | number[]
 
 const MAGIC = [0x53, 0x57, 0x50, 0x31] // SWP1
-const REGION_MAGIC = [0x53, 0x57, 0x52, 0x39] // SWR9: sections, coarse levels and section visibility
+const REGION_MAGIC = [0x53, 0x57, 0x52, 0x41] // SWRA
 const MAX_COLLECTION_ITEMS = 16 * 1024 * 1024
 const MAX_REGION_PICK_ITEMS = 4 * 1024 * 1024
 const MAX_STRING_BYTES = 4 * 1024 * 1024

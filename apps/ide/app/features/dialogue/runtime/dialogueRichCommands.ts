@@ -1,5 +1,6 @@
+import type { Accessor, Setter } from '@solidjs/signals'
 import type { RowChange } from './dialogueRows'
-import type { StudioCell, StudioReadCell } from '../../studio/runtime/types'
+import type { StudioReadCell } from '../../studio/runtime/types'
 import {
   isDialogueText,
   type DialogueButton,
@@ -22,7 +23,8 @@ type Context = {
     mutator: (button: DialogueButton) => void,
     change?: RowChange
   ) => void
-  plainTextRequest: StudioCell<PlainTextRequest | null>
+  plainTextRequest: Accessor<PlainTextRequest | null>
+  setPlainTextRequest: Setter<PlainTextRequest | null>
   asPlainText: (value: DialogueText | undefined) => string
   selectedScene: StudioReadCell<DialogueScene | null>
 }
@@ -85,11 +87,11 @@ export function createDialogueRichCommands(bindings: Context) {
   }
 
   function requestPlainText(request: PlainTextRequest) {
-    bindings.plainTextRequest[1](request)
+    bindings.setPlainTextRequest(request)
   }
 
   function confirmPlainText() {
-    const request = bindings.plainTextRequest[0]()
+    const request = bindings.plainTextRequest()
     if (!request) return
     if (request.scope === 'scene')
       setSceneField(request.field, bindings.asPlainText(bindings.selectedScene()?.[request.field]))
@@ -101,7 +103,7 @@ export function createDialogueRichCommands(bindings: Context) {
           bindings.selectedScene()?.buttons?.[request.buttonIndex]?.[request.field]
         )
       )
-    bindings.plainTextRequest[1](null)
+    bindings.setPlainTextRequest(null)
   }
 
   return {

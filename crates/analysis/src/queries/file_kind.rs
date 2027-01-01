@@ -3,7 +3,7 @@
 use salp_source::SourceFile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnalysisFileKind {
+pub(crate) enum AnalysisFileKind {
     Json,
     Molang,
     Mcfunction,

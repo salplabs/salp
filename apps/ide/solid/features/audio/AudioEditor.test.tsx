@@ -2,22 +2,22 @@ import { Blob as NodeBlob } from 'node:buffer'
 import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { makeFsb } from '../../../app/workbench/audio/fsbTestFixtures'
 import { parseFsb, decodeFsbSample } from '../../../app/workbench/audio/fsb'
-import { createMemo as createDerived, createSignal as createShallowCell } from 'solid-js'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createReadonlyResource } from '../../../app/workbench/resources/editorResources'
-import { useCanonicalFeaturePane } from '../../runtime/editor/remainders/useCanonicalFeaturePane'
-import type { NativePaneAdapterInput } from '../../runtime/editor/nativePaneInput'
+import { useDocumentStudioPane } from '../../runtime/editor/remainders/useDocumentStudioPane'
+import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
+import type { EditorPaneRenderContext } from '~/workbench/editor/editorRegistry'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { flush, OBSERVE } from 'solid-js'
+import { createMemo, createSignal, flush, OBSERVE, type ComponentProps } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AudioEditor } from './AudioEditor'
-import type { CanonicalFeatureModel } from '../studio/canonicalFeature'
-import type { ComponentProps } from 'solid-js'
+import type { DocumentStudioModel } from '../studio/documentStudio'
 
 type Props =
-  ComponentProps<typeof AudioEditor>['model'] extends CanonicalFeatureModel<infer P> ? P : never
+  ComponentProps<typeof AudioEditor>['model'] extends DocumentStudioModel<infer P> ? P : never
 const parse = vi.mocked(parseFsb),
   decode = vi.mocked(decodeFsbSample)
 vi.mock('../../../app/workbench/audio/fsb', async importOriginal => {
@@ -35,22 +35,18 @@ afterEach(() => {
   decode.mockClear()
 })
 function fixture(props: Props) {
-  let snapshot = { kind: 'audio', props, locale: 'en_US' }
-  const listeners = new Set<() => void>(),
-    saved: Record<string, unknown> = { currentTime: 7 }
-  const model: CanonicalFeatureModel<Props> = {
-    getSnapshot: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
+  const [read, publish] = createSignal(props)
+  const saved: Record<string, unknown> = { currentTime: 7 }
+  const model: DocumentStudioModel<Props> = {
+    kind: 'audio',
+    props: read,
+    callbacks: read,
+    locale: () => 'en_US',
     commands: {
       isCurrent: () => true,
       document: () => undefined,
       viewState: () => saved,
       updateViewState: edit => edit(saved),
-      emit() {},
-      setLocale() {},
       codeOptions: () => ({}),
       connect: () => () => {}
     }
@@ -59,8 +55,7 @@ function fixture(props: Props) {
     model,
     saved,
     publish(next: Props) {
-      snapshot = { ...snapshot, props: next }
-      for (const listener of listeners) listener()
+      publish(next)
       flush()
     }
   }
@@ -130,7 +125,7 @@ it('admits readonly resource changes without reloading itself and clears stale p
   const loader = vi.fn(async () => makeFsb())
   const resource = createReadonlyResource({ identity: 'audio:bank.fsb', loader })
   await waitFor(() => expect(resource.loading.value).toBe(false))
-  const objectUrl = createShallowCell('blob:canonical-bank')
+  const [objectUrl, setObjectUrl] = createSignal('blob:canonical-bank')
   const viewState: Record<string, unknown> = {}
   const retainedSession = {
     tab: { id: 'audio-view', kind: 'audio' },
@@ -138,29 +133,29 @@ it('admits readonly resource changes without reloading itself and clears stale p
     viewState,
     snapshotViewState: () => viewState,
     updateViewState: (edit: (draft: Record<string, unknown>) => void) => edit(viewState)
-  }
-  const session = createShallowCell(retainedSession)
+  } as unknown as EditorSession
+  const context = { session: retainedSession, tab: retainedSession.tab } as EditorPaneRenderContext
   const scope = createOwnerScope()
   const adapter = scope.run(() =>
-    useCanonicalFeaturePane(
+    useDocumentStudioPane(
       {
-        key: createDerived(() => 'audio-view'),
-        session: session[0],
+        key: () => 'audio-view',
+        session: () => retainedSession,
         isCurrent: (value, key) =>
           scope.active && value === retainedSession && key === 'audio-view',
-        context: createDerived(() => ({ session: session[0](), tab: session[0]().tab })),
-        props: createDerived(() => ({ path: 'bank.fsb', objectUrl: objectUrl[0](), resource })),
+        context: () => context,
+        props: createMemo(() => ({ path: 'bank.fsb', objectUrl: objectUrl(), resource })),
         loading: () => false,
         error: () => null,
         retry() {},
-        binding: {}
-      } as unknown as NativePaneAdapterInput,
+        binding: {} as PaneAdapterInput['binding']
+      },
       ['audio'],
       'audio'
     )
   )!
   await settledTick()
-  const model = adapter.pane()!.model as CanonicalFeatureModel<Props>
+  const model = adapter.pane()!.model as DocumentStudioModel<Props>
   const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <AudioEditor model={model} />)
   try {
@@ -171,7 +166,7 @@ it('admits readonly resource changes without reloading itself and clears stale p
     flush()
     expect(loader).toHaveBeenCalledTimes(2)
     const audio = view.container.querySelector('audio')
-    objectUrl[1]('blob:canonical-reloaded')
+    setObjectUrl('blob:canonical-reloaded')
     await settledTick()
     flush()
     await waitFor(() => expect(loader).toHaveBeenCalledTimes(3))

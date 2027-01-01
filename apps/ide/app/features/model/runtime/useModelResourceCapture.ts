@@ -1,5 +1,5 @@
-import type { Accessor, Signal } from '@solidjs/signals'
-import { createMemo as computed } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 import { type AnimationDocument, type GeometryDocument } from '@salplabs/editor-model'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import {
@@ -11,13 +11,13 @@ import {
 
 type ModelResourceCaptureOptions = {
   modelResource: Accessor<ModelResource | null | undefined>
-  document: Signal<GeometryDocument | null>
-  lockedElements: Signal<Record<string, boolean>>
+  document: Accessor<GeometryDocument | null>
+  setLockedElements: Setter<Record<string, boolean>>
   captureSelection: () => ModelSelectionSnapshot
   /** Resolved `.geo.json` path — written by the edit session during loads. */
-  activeGeometryPath: Signal<string | null>
-  animationDocument: Signal<AnimationDocument | null>
-  activeAnimationPath: Signal<string | null>
+  activeGeometryPath: Accessor<string | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  activeAnimationPath: Accessor<string | null>
 }
 
 /**
@@ -27,7 +27,7 @@ type ModelResourceCaptureOptions = {
  * observe the same snapshot rules.
  */
 export function useModelResourceCapture(options: ModelResourceCaptureOptions) {
-  const animationDirty = computed(
+  const animationDirty = createMemo(
     () => options.modelResource()?.value.value?.animationDirty ?? false
   )
 
@@ -42,17 +42,17 @@ export function useModelResourceCapture(options: ModelResourceCaptureOptions) {
       geometryPath?: string | null
     } = {}
   ): ModelResourceState | null {
-    const documentValue1 = captureOptions.geometryDocument ?? options.document[0]()
+    const documentValue1 = captureOptions.geometryDocument ?? options.document()
     if (!documentValue1) return null
     const currentResourceState = options.modelResource()?.snapshot().value
     const activeAnimationPathValue3 =
       captureOptions.animationPath !== undefined
         ? captureOptions.animationPath
-        : options.activeAnimationPath[0]()
+        : options.activeAnimationPath()
     const animationDocumentValue2 =
       captureOptions.animationDocument !== undefined
         ? captureOptions.animationDocument
-        : options.animationDocument[0]()
+        : options.animationDocument()
     return {
       geometry: documentValue1,
       get geometrySourceSnapshot() {
@@ -65,7 +65,7 @@ export function useModelResourceCapture(options: ModelResourceCaptureOptions) {
       geometryPath:
         captureOptions.geometryPath !== undefined
           ? captureOptions.geometryPath
-          : options.activeGeometryPath[0](),
+          : options.activeGeometryPath(),
       animation: animationDocumentValue2,
       get animationSourceSnapshot() {
         return (
@@ -79,7 +79,7 @@ export function useModelResourceCapture(options: ModelResourceCaptureOptions) {
       animationDirty: captureOptions.animationDirty ?? animationDirty(),
       // A signal getter sees the previous flush. The identity updater returns
       // the pending locks, including a toggle made just before this capture.
-      locks: options.lockedElements[1](current => current),
+      locks: options.setLockedElements(current => current),
       selection: options.captureSelection()
     }
   }

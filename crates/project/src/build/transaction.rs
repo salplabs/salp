@@ -7,7 +7,7 @@ use crate::queries::SourceCapture;
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ProjectFileState;
 use salp_fs::{PathKey, PathMapExt};
-use salp_workspace::{ProjectChange, SourceContent};
+use salp_workspace::SourceContent;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 /// Only mutated paths are cloned. Graph mutations journal themselves; these
@@ -80,51 +80,17 @@ impl RebuildTransaction {
         *key = next;
     }
 
-    pub(crate) fn apply_sources(
-        &mut self,
-        sources: &mut SourceCapture,
-        changes: impl IntoIterator<Item = ProjectChange>,
-    ) {
-        let changes = changes.into_iter().collect::<Vec<_>>();
-        for change in &changes {
-            assert!(
-                matches!(
-                    change,
-                    ProjectChange::Upsert { .. } | ProjectChange::Remove(_)
-                ),
-                "build observations must preserve editor overlays"
-            );
-            let path = salp_fs::normalize_path_separators(change.path().to_owned());
-            self.prior_disk
-                .entry(PathKey::from(path.clone()))
-                .or_insert_with(|| sources.disk_source(&path));
-            self.record_inventory(sources, &path);
-        }
-        sources.apply_source_changes(changes);
-    }
-
-    fn record_inventory(&mut self, sources: &SourceCapture, path: &Utf8Path) {
+    pub(crate) fn record_source(&mut self, sources: &SourceCapture, path: &Utf8Path) {
+        self.prior_disk
+            .entry(PathKey::from(path))
+            .or_insert_with(|| sources.view.saved(path).cloned());
         self.inventory
-            .entry(PathKey::from(path.to_owned()))
+            .entry(PathKey::from(path))
             .or_insert_with(|| sources.file_states().get(path).cloned());
     }
 
-    pub(crate) fn set_file_state(
-        &mut self,
-        sources: &mut SourceCapture,
-        path: Utf8PathBuf,
-        value: Option<ProjectFileState>,
-    ) {
-        let path = salp_fs::normalize_path_separators(path);
-        self.record_inventory(sources, &path);
-        match value {
-            Some(value) => sources.set_file_state(path, value),
-            None => sources.remove_file_state(&path),
-        }
-    }
-
     pub(super) fn rollback(&self, session: &mut BuildHost) {
-        let sources = &mut session.capture;
+        let sources = session.record.change_inputs();
         // Graph restoration uses insert/remove to maintain its reverse indexes.
         session.graph.finish_rebuild(true);
         for (path, snapshot) in &self.inventory {
@@ -146,7 +112,7 @@ impl RebuildTransaction {
             OutputRegistry::from_graph(&session.graph, &session.config, &session.targets);
         // Keep the source owner's monotonic revision while restoring observations.
         for (path, prior) in &self.prior_disk {
-            session.capture.restore_disk_source(path, prior.clone());
+            sources.view.set_saved(path, prior.clone());
         }
     }
 }

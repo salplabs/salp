@@ -37,7 +37,7 @@ export function ParticleViewport(props: {
     const alive = `${api.exposed.getParticlePlaybackState().particleCount} alive`
     return props.peak == null ? alive : `${alive} · peak ${props.peak}`
   }
-  const missing = () => [...api.missing[0](), ...(props.missing ?? [])]
+  const missing = () => [...api.missing(), ...(props.missing ?? [])]
   const chooseTexture = () =>
     props.onTexture && (
       <Button label="Choose texture" size="xs" variant="soft" onClick={props.onTexture} />
@@ -55,14 +55,14 @@ export function ParticleViewport(props: {
     >
       <div
         ref={element => {
-          api.canvasHostRef[1](element)
+          api.setCanvasHostRef(element)
         }}
         class="absolute inset-0 outline-none [&>canvas]:outline-none"
       />
       <ViewportToolbar
-        view={api.cameraView[0]()}
-        projection={api.projection[0]()}
-        quaternion={api.cameraQuaternion[0]()}
+        view={api.cameraView()}
+        projection={api.projection()}
+        quaternion={api.cameraQuaternion()}
         grid={api.previewSettings().showGrid}
         axes={api.previewSettings().showAxes}
         mirrorX={false}
@@ -95,34 +95,34 @@ export function ParticleViewport(props: {
       >
         {props.toolbar}
       </ViewportToolbar>
-      <Show when={api.loading[0]()}>
+      <Show when={api.loading()}>
         <div class="pointer-events-none absolute inset-0 grid place-items-center">
-          <LoadingState label={api.status[0]() ?? 'Loading particle…'} />
+          <LoadingState label={api.status() ?? 'Loading particle…'} />
         </div>
       </Show>
-      <Show when={api.error[0]()}>
+      <Show when={api.error()}>
         <Alert
           class="absolute inset-x-3 top-20"
           tone="danger"
           title="Preview needs attention"
-          description={api.error[0]() ?? ''}
+          description={api.error() ?? ''}
           actions={
             <Button label="Retry preview" size="xs" onClick={() => void api.exposed.reload()} />
           }
         />
       </Show>
-      <Show when={!api.loading[0]() && !api.error[0]()}>
+      <Show when={!api.loading() && !api.error()}>
         <div
           class="pointer-events-none absolute left-2 right-36 z-30 flex flex-col items-start gap-1.5"
           style={{ bottom: noticeBottom() }}
         >
           <MissingAssetsNotice
             missing={missing()}
-            actions={api.missing[0]().length ? chooseTexture() : undefined}
+            actions={api.missing().length ? chooseTexture() : undefined}
           />
-          <Show when={api.status[0]()}>
+          <Show when={api.status()}>
             <ViewportNotice icon="image-off" tone="warning" role="status" actions={chooseTexture()}>
-              {api.status[0]()}
+              {api.status()}
             </ViewportNotice>
           </Show>
         </div>

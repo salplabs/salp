@@ -28,7 +28,7 @@ export function isOpenedFilePath(path: string): boolean {
 
 /** Files opened outside a project retain their original host and save destination. */
 export function createOpenedFileStore() {
-  const count = createSignal(0)
+  const [count, setCount] = createSignal(0)
   const entries = new Map<string, OpenedFile>()
   const paths = new Map<string, string>()
   const vanillaPaths = new Set<string>()
@@ -62,7 +62,7 @@ export function createOpenedFileStore() {
     const path = `__opened__/${/\.mcstructure$/i.test(name) ? 'structures/' : ''}${crypto.randomUUID()}/${name}`
     entries.set(path, file)
     paths.set(file.id, path)
-    count[1](() => entries.size)
+    setCount(() => entries.size)
     return path
   }
   function release(path: string) {
@@ -72,7 +72,7 @@ export function createOpenedFileStore() {
     entries.delete(path)
     paths.delete(file.id)
     shown.delete(path)
-    count[1](() => entries.size)
+    setCount(() => entries.size)
   }
   /** Loose files shown by open tabs, including a composite editor's extra sources. */
   function shownBy(tabs: readonly IdeTab[]) {
@@ -137,7 +137,7 @@ export function createOpenedFileStore() {
       shown.clear()
       vanillaPaths.clear()
       vanillaReleases.clear()
-      count[1](() => 0)
+      setCount(() => 0)
     }
   }
 }

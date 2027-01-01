@@ -17,8 +17,8 @@ const STUDIO_VIEWS: readonly CameraView[] = ['perspective', 'front', 'right', 't
 export function StudioNavigation(props: { runtime: SpatialRuntime; context?: JSX.Element }) {
   const s = props.runtime.studio
   const quaternion = createMemo<readonly [number, number, number, number]>(() => {
-    const y = s.orientation[0]().yaw / 2,
-      p = s.orientation[0]().pitch / 2
+    const y = s.orientation().yaw / 2,
+      p = s.orientation().pitch / 2
     return [
       Math.sin(p) * Math.cos(y),
       Math.cos(p) * Math.sin(y),
@@ -28,8 +28,8 @@ export function StudioNavigation(props: { runtime: SpatialRuntime; context?: JSX
   })
   return (
     <ViewportToolbar
-      view={s.view[0]()}
-      projection={s.view[0]() === 'perspective' ? 'perspective' : 'orthographic'}
+      view={s.view()}
+      projection={s.view() === 'perspective' ? 'perspective' : 'orthographic'}
       quaternion={quaternion()}
       mirrorX={false}
       views={STUDIO_VIEWS}
@@ -38,7 +38,7 @@ export function StudioNavigation(props: { runtime: SpatialRuntime; context?: JSX
         if (view === 'top' || view === 'front' || view === 'perspective') s.setView(view)
         else if (view === 'right' || view === 'side') s.setView('side')
       }}
-      onProjection={() => s.setView(s.view[0]() === 'perspective' ? 'front' : 'perspective')}
+      onProjection={() => s.setView(s.view() === 'perspective' ? 'front' : 'perspective')}
       onFrame={() => s.frameAll()}
       onFocusSelection={() => s.frameSelection()}
       onGrid={value => {
@@ -78,7 +78,7 @@ function NavigationSettings(props: { runtime: SpatialRuntime }) {
           label="Fly speed"
           description="Blocks per second with WASD. The mouse wheel adjusts it while flying."
           size="sm"
-          value={Math.round(s.speed[0]())}
+          value={Math.round(s.speed())}
           min={1}
           max={256}
           onValueChange={value => s.setSpeed(value)}

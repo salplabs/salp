@@ -207,14 +207,14 @@ export function ModelOutliner(props: { api: ModelController }) {
     })
   }
   onSettled(() => {
-    props.api.outlinerTreeRef[1]({
+    props.api.setOutlinerTreeRef({
       focusFilter: () => {
         input?.focus()
         input?.select()
       }
     })
     return () => {
-      props.api.outlinerTreeRef[1](null)
+      props.api.setOutlinerTreeRef(null)
     }
   })
   return (

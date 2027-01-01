@@ -44,8 +44,9 @@ pub(crate) fn indexes_json(path: &str, source: &salp_revision::Revision) -> bool
         && !is_script_path(path)
 }
 
-// Inventory need is a property of the compiled rule set, already a
-// constant-time field read, so nothing is retained for each file.
+// Which paths affect the facts of files of `kind` when they are added or
+// removed. For scripts, callers also compare the paths that the imports of each
+// file tested.
 pub(crate) fn inventory_need(kind: Option<&str>) -> InventoryNeed {
     kind.and_then(|kind| crate::project_index::compiled_lightning(indexing_catalog()?, kind))
         .map_or(InventoryNeed::None, |instructions| {

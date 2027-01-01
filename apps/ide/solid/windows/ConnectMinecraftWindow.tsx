@@ -6,17 +6,17 @@ import { RELOAD_SETTING } from './settingsIndex'
 
 /** Connects Minecraft on this computer, so builds reload its world. What they reload is a setting. */
 export function ConnectMinecraftWindow(props: {
-  page: Pick<DeviceDependencies, 'liveReload'> & {
-    shell: DeviceDependencies['shell'] &
-      Pick<SettingsDependencies['shell'], 'settingsOpen' | 'settingsSection'>
+  session: Pick<DeviceDependencies, 'liveReload'> & {
+    shell: DeviceDependencies['shell'] & {
+      dialogs: Pick<SettingsDependencies['shell']['dialogs'], 'showSettings'>
+    }
   }
 }) {
-  const reloading = () => props.page.liveReload
+  const reloading = () => props.session.liveReload
   const status = () => reloading().status()
   const openSettings = () => {
     reloading().close()
-    props.page.shell.settingsSection = `build#${RELOAD_SETTING}`
-    props.page.shell.settingsOpen = true
+    props.session.shell.dialogs.showSettings(`build#${RELOAD_SETTING}`)
   }
   let done: HTMLButtonElement | undefined
   return (
@@ -86,7 +86,7 @@ export function ConnectMinecraftWindow(props: {
                 minecraft={{
                   link: link(),
                   setup: reloading().setup(),
-                  games: props.page.shell.minecraftSync.games()
+                  games: props.session.shell.minecraftSync.games()
                 }}
                 onSetUp={() => void reloading().setUp()}
                 onUnlock={passcode => reloading().unlock(passcode)}

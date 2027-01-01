@@ -1,7 +1,5 @@
 //! Shared encode helpers used by `salp_std` and `salp_project::queries` encoders.
 
-use std::sync::Arc;
-
 use salp_fs::SharedSource;
 use salp_project_config::BuildMode;
 
@@ -11,8 +9,7 @@ use crate::content::ModuleContent;
 /// where they are the same.
 pub fn encode_content_shared(content: &ModuleContent, mode: BuildMode) -> SharedSource {
     match content {
-        ModuleContent::JavaScript(bytes) => SharedSource::Binary(Arc::clone(bytes)),
-        ModuleContent::Bytes(bytes) => bytes.clone(),
+        ModuleContent::JavaScript(bytes) | ModuleContent::Bytes(bytes) => bytes.clone(),
         ModuleContent::Source {
             passthrough: true, ..
         }
@@ -130,6 +127,15 @@ fn encode_lang_release(source: &str) -> Vec<u8> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn encoded_javascript_shares_its_generated_bytes() {
+        let code = ModuleContent::javascript("export default 1");
+        let output = encode_content_shared(&code, BuildMode::Production);
+        assert!(matches!(&output, SharedSource::Binary(_)));
+        assert_eq!(output.bytes(), b"export default 1");
+        assert!(std::ptr::eq(code.raw_bytes().as_ref(), output.bytes()));
+    }
 
     #[test]
     fn production_strips_only_boundary_blank_lines() {

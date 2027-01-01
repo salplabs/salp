@@ -13,9 +13,9 @@ import { EMPTY_STRUCTURE_VOXEL_CHANGES } from './contracts'
 import { SceneBinaryReader, readVoxelGpuMesh } from './sceneBinary'
 import { toBinaryIpcPayload } from './worldPreviewBinary'
 
-// Version 5 carries GPU-ready region meshes plus shared block-model instances.
-const SNAPSHOT_MAGIC = [0x56, 0x53, 0x53, 0x37] // VSS7
-const PATCH_MAGIC = [0x56, 0x53, 0x50, 0x38] // VSP8: metadata-only publication
+// Both formats contain region meshes that can be uploaded to the GPU without conversion.
+const SNAPSHOT_MAGIC = [0x56, 0x53, 0x53, 0x38] // VSS8
+const PATCH_MAGIC = [0x56, 0x53, 0x50, 0x39] // VSP9
 const MAX_ITEMS = 16 * 1024 * 1024
 const MAX_BYTES = 512 * 1024 * 1024
 const TEXT_DECODER = new TextDecoder('utf-8', { fatal: true })

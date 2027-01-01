@@ -33,15 +33,12 @@ export function isBinaryProjectAsset(path: string): boolean {
 }
 
 /** Binary assets the language index lists, so references to them resolve. */
-export function isPathIndexedBinaryAsset(
-  path: string,
-  isWorld: (path: string) => boolean
-): boolean {
+function isPathIndexedBinaryAsset(path: string, isWorld: (path: string) => boolean): boolean {
   return isBinaryProjectAsset(path) && !isWorld(path)
 }
 
 /** Binary assets whose bytes the language index reads (`indexes_binary_contents`). */
-export function isIndexedBinaryAsset(path: string, isWorld: (path: string) => boolean): boolean {
+function isIndexedBinaryAsset(path: string, isWorld: (path: string) => boolean): boolean {
   return /\.mcstructure$/i.test(path) && !isWorld(path)
 }
 

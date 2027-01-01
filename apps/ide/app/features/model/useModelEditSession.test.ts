@@ -42,14 +42,21 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
       }
     ]
   })
-  const document = createShallowCell<GeometryDocument | null>(null)
-  const loading = createCell(true)
-  const texturePath = createCell<string | null>(null)
-  const texturePaths = createCell<string[]>([])
+  const [document, setDocument] = createShallowCell<GeometryDocument | null>(null)
+  const [loading, setLoading] = createCell(true)
+  const [texturePath, setTexturePath] = createCell<string | null>(null)
+  const [texturePaths, setTexturePaths] = createCell<string[]>([])
   const syncPreviewGeometry = vi.fn()
   const preloadAnimationData = vi.fn(async () => {})
-  const lockedElements = createCell<Record<string, boolean>>({})
+  const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
   const scope = createOwnerScope()
+  const [activeGeometryPath, setActiveGeometryPath] = createCell(null)
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell([])
+  const [selectedAnimation, setSelectedAnimation] = createCell(null)
+  const [animationDocument, setAnimationDocument] = createCell(null)
+  const [activeAnimationPath, setActiveAnimationPath] = createCell(null)
+  const [, setAnimationIds] = createCell([])
+  const [, setAnimateStatus] = createCell(null)
   const session = scope.run(() =>
     useModelEditSession({
       props: {
@@ -61,18 +68,28 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
         }
       },
       document,
+      setDocument,
       loading,
+      setLoading,
       modelResource: () => undefined,
-      activeGeometryPath: createCell(null),
-      connectedAnimationPaths: createCell([]),
-      selectedAnimation: createCell(null),
-      animationDocument: createCell(null),
-      activeAnimationPath: createCell(null),
-      animationIds: createCell([]),
-      animateStatus: createCell(null),
+      activeGeometryPath,
+      setActiveGeometryPath,
+      connectedAnimationPaths,
+      setConnectedAnimationPaths,
+      selectedAnimation,
+      setSelectedAnimation,
+      animationDocument,
+      setAnimationDocument,
+      activeAnimationPath,
+      setActiveAnimationPath,
+      setAnimationIds,
+      setAnimateStatus,
       texturePath,
+      setTexturePath,
       texturePaths,
+      setTexturePaths,
       lockedElements,
+      setLockedElements,
       sidePanel: () => 'none',
       captureSelection: () => ({
         geometry: 0,
@@ -102,10 +119,13 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
   return {
     session,
     lockedElements,
+    setLockedElements,
     document,
     loading,
     texturePath,
+    setTexturePath,
     texturePaths,
+    setTexturePaths,
     syncPreviewGeometry,
     preloadAnimationData,
     scope
@@ -126,8 +146,8 @@ it('makes local geometry editable before linked assets finish resolving', async 
   })
   await vi.waitFor(() => expect(resolvePreviewAssetsFromCache).toHaveBeenCalled())
   expect(completed).toBe(false)
-  expect(document[0]()?.geometries).toHaveLength(1)
-  expect(loading[0]()).toBe(false)
+  expect(document()?.geometries).toHaveLength(1)
+  expect(loading()).toBe(false)
   expect(syncPreviewGeometry).toHaveBeenCalled()
   finish(null)
   await load
@@ -144,37 +164,37 @@ it('does not restart animation preloading after disposal while initial asset dis
   const { session, document, preloadAnimationData, scope } = setup()
   const initialization = session.initDocument()
   await vi.waitFor(() => expect(resolvePreviewAssetsFromCache).toHaveBeenCalled())
-  expect(document[0]()?.geometries).toHaveLength(1)
+  expect(document()?.geometries).toHaveLength(1)
   session.dispose()
   finish({ animationPaths: ['old.animation.json'] } as never)
   await initialization
   expect(preloadAnimationData).not.toHaveBeenCalled()
-  expect(session.connectedAnimationPaths[0]()).toEqual([])
+  expect(session.connectedAnimationPaths()).toEqual([])
   scope.dispose()
 })
 
 it.each(['RP/entity/test.json', 'RP/attachables/test.json', 'BP/blocks/test.json'])(
   'keeps %s loading during indexing, then offers to set up its missing geometry',
   async path => {
-    const indexReady = createCell(false)
-    const { session, document, loading, scope } = setup(path, { indexReady: indexReady[0] })
+    const [indexReady, setIndexReady] = createCell(false)
+    const { session, document, loading, scope } = setup(path, { indexReady })
     await session.loadDocument()
-    expect(loading[0]()).toBe(true)
-    expect(session.status[0]()).toBe('Waiting for project indexing…')
-    expect(session.error[0]()).toBeNull()
+    expect(loading()).toBe(true)
+    expect(session.status()).toBe('Waiting for project indexing…')
+    expect(session.error()).toBeNull()
     expect(resolveGroupedPreviewAssets).not.toHaveBeenCalled()
     vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null)
-    indexReady[1](true)
+    setIndexReady(true)
     // An entity that draws nothing is a model to set up, not a failure.
-    await vi.waitFor(() => expect(session.missingGeometry[0]()).toBe(true))
-    expect(session.error[0]()).toBeNull()
-    expect(loading[0]()).toBe(false)
-    expect(document[0]()).toBeNull()
+    await vi.waitFor(() => expect(session.missingGeometry()).toBe(true))
+    expect(session.error()).toBeNull()
+    expect(loading()).toBe(false)
+    expect(document()).toBeNull()
     // The geometry the studio just made loads before the index lists it.
     await session.useGeometry('RP/models/entity/test.geo.json', 'geometry.test')
-    expect(session.missingGeometry[0]()).toBe(false)
-    expect(session.activeGeometryPath[0]()).toBe('RP/models/entity/test.geo.json')
-    expect(document[0]()?.geometries[0]?.description.identifier).toBe('geometry.test')
+    expect(session.missingGeometry()).toBe(false)
+    expect(session.activeGeometryPath()).toBe('RP/models/entity/test.geo.json')
+    expect(document()?.geometries[0]?.description.identifier).toBe('geometry.test')
     scope.dispose()
   }
 )
@@ -186,14 +206,12 @@ it('tells a geometry that is missing from an entity that names none', async () =
   } as never)
   const { session, scope } = setup('RP/entity/jungle_skeleton.entity.json')
   await session.loadDocument()
-  expect(session.missingGeometry[0]()).toBe(true)
-  expect(session.missingAssets[0]()).toEqual([
-    { kind: 'geometry', name: 'geometry.skeleton.stray' }
-  ])
+  expect(session.missingGeometry()).toBe(true)
+  expect(session.missingAssets()).toEqual([{ kind: 'geometry', name: 'geometry.skeleton.stray' }])
 
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(null)
   await session.loadDocument()
-  expect(session.missingAssets[0]()).toEqual([])
+  expect(session.missingAssets()).toEqual([])
   scope.dispose()
 })
 
@@ -211,8 +229,8 @@ it('honors the warm feature-group geometry preference without gating the tab ope
   })
   await session.loadDocument()
   expect(requestFeatureGroup).toHaveBeenCalledWith('RP/entity/test.json')
-  expect(session.selectedSeedGeometryId[0]()).toBe('geometry.second')
-  expect(session.activeGeometryPath[0]()).toBe('RP/models/second.geo.json')
+  expect(session.selectedSeedGeometryId()).toBe('geometry.second')
+  expect(session.activeGeometryPath()).toBe('RP/models/second.geo.json')
   scope.dispose()
 })
 
@@ -220,23 +238,23 @@ it('shows a retryable linked-asset failure while retaining editable geometry', a
   vi.mocked(resolvePreviewAssetsFromCache).mockRejectedValueOnce(new Error('transport failed'))
   const { session, document, loading, scope } = setup()
   await session.loadDocument()
-  expect(session.assetError[0]()).toContain('transport failed')
-  expect(session.error[0]()).toBeNull()
-  expect(loading[0]()).toBe(false)
-  const geometry = document[0]()
+  expect(session.assetError()).toContain('transport failed')
+  expect(session.error()).toBeNull()
+  expect(loading()).toBe(false)
+  const geometry = document()
   vi.mocked(resolvePreviewAssetsFromCache).mockResolvedValue({
     texturePaths: ['RP/textures/test.png']
   } as never)
   await session.resolveTexturesForActiveGeometry()
-  expect(session.assetError[0]()).toBeNull()
-  expect(document[0]()).toBe(geometry)
+  expect(session.assetError()).toBeNull()
+  expect(document()).toBe(geometry)
   scope.dispose()
 })
 
 it('automatically resolves a valid entity seed after the index finishes', async () => {
-  const indexReady = createCell(false)
+  const [indexReady, setIndexReady] = createCell(false)
   const { session, document, loading, scope } = setup('RP/entity/test.json', {
-    indexReady: indexReady[0]
+    indexReady
   })
   await session.loadDocument()
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
@@ -244,10 +262,10 @@ it('automatically resolves a valid entity seed after the index finishes', async 
       { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
     ]
   } as never)
-  indexReady[1](true)
-  await vi.waitFor(() => expect(document[0]()?.geometries).toHaveLength(1))
-  expect(loading[0]()).toBe(false)
-  expect(session.error[0]()).toBeNull()
+  setIndexReady(true)
+  await vi.waitFor(() => expect(document()?.geometries).toHaveLength(1))
+  expect(loading()).toBe(false)
+  expect(session.error()).toBeNull()
   scope.dispose()
 })
 
@@ -256,27 +274,27 @@ it.each([
   'Language service is disconnected.',
   'Connection failed. Reconnecting…'
 ])('stops the loading screen for %s and resumes after recovery', async failure => {
-  const indexReady = createCell(false)
-  const indexError = createCell<string | null>(null)
+  const [indexReady, setIndexReady] = createCell(false)
+  const [indexError, setIndexError] = createCell<string | null>(null)
   const { session, document, loading, scope } = setup('RP/entity/test.json', {
-    indexReady: indexReady[0],
-    indexError: indexError[0]
+    indexReady,
+    indexError
   })
   await session.loadDocument()
-  expect(loading[0]()).toBe(true)
-  indexError[1](failure)
-  await vi.waitFor(() => expect(session.error[0]()).toBe(failure))
-  expect(loading[0]()).toBe(false)
+  expect(loading()).toBe(true)
+  setIndexError(failure)
+  await vi.waitFor(() => expect(session.error()).toBe(failure))
+  expect(loading()).toBe(false)
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
     geometries: [
       { geometryId: 'geometry.test', geometryPath: 'RP/models/test.geo.json', texturePaths: [] }
     ]
   } as never)
-  indexError[1](null)
-  indexReady[1](true)
-  await vi.waitFor(() => expect(document[0]()?.geometries).toHaveLength(1))
-  expect(session.error[0]()).toBeNull()
-  expect(loading[0]()).toBe(false)
+  setIndexError(null)
+  setIndexReady(true)
+  await vi.waitFor(() => expect(document()?.geometries).toHaveLength(1))
+  expect(session.error()).toBeNull()
+  expect(loading()).toBe(false)
   scope.dispose()
 })
 
@@ -288,8 +306,8 @@ it.each(['RP/attachables/test.json', 'BP/blocks/test.json'])(
       indexError: () => 'Project indexing failed: scan failed'
     })
     await session.loadDocument()
-    expect(loading[0]()).toBe(false)
-    expect(session.error[0]()).toContain('scan failed')
+    expect(loading()).toBe(false)
+    expect(session.error()).toContain('scan failed')
     scope.dispose()
   }
 )
@@ -312,8 +330,8 @@ it.each(['RP/entity/test.json', 'RP/models/test.geo.json'])(
     try {
       await f.session.loadDocument()
       await whenSettled()
-      expect(f.texturePaths[0]()).toEqual([texture])
-      expect(f.texturePath[0]()).toBe(texture)
+      expect(f.texturePaths()).toEqual([texture])
+      expect(f.texturePath()).toBe(texture)
     } finally {
       f.scope.dispose()
     }
@@ -331,7 +349,7 @@ it('selects newly discovered texture candidates and preserves a selection change
     } as never)
     await f.session.resolveTexturesForActiveGeometry()
     await whenSettled()
-    expect(f.texturePath[0]()).toBe(a)
+    expect(f.texturePath()).toBe(a)
     let finish!: (assets: never) => void
     vi.mocked(resolvePreviewAssetsFromCache).mockReturnValueOnce(
       new Promise(resolve => {
@@ -339,13 +357,13 @@ it('selects newly discovered texture candidates and preserves a selection change
       })
     )
     const retry = f.session.resolveTexturesForActiveGeometry()
-    f.texturePath[1](b)
+    f.setTexturePath(b)
     await whenSettled()
     finish({ texturePaths: [a, b] } as never)
     await retry
     await whenSettled()
-    expect(f.texturePaths[0]()).toEqual([a, b])
-    expect(f.texturePath[0]()).toBe(b)
+    expect(f.texturePaths()).toEqual([a, b])
+    expect(f.texturePath()).toBe(b)
   } finally {
     f.scope.dispose()
   }
@@ -364,12 +382,13 @@ it("opens an entity or block on the geometry it draws, not the file's first", ()
 })
 
 it('keeps a bone locked after the metadata edit settles', async () => {
-  const { session, lockedElements, scope } = setup()
+  const { session, lockedElements, setLockedElements, scope } = setup()
   try {
     await session.loadDocument()
     const locks = createModelLocks({
       bones: () => [],
       lockedElements,
+      setLockedElements,
       mutateMetadata: session.mutateMetadata,
       persistModelViewState: vi.fn(),
       emitState: vi.fn()

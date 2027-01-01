@@ -57,7 +57,7 @@ describe('layered preview reads', () => {
       'app/composables/useIdePreviewServices.ts',
       'app/features/voxel-studio/engine/blockTextures.ts',
       'app/features/shared/worldBlocks.ts',
-      'app/pages/useIdeIndexPage.ts'
+      'app/session/features.ts'
     ])
       expect(files.find(file => file.path === path)?.text, path).toMatch(
         /~\/shared\/preview\/layeredFiles/

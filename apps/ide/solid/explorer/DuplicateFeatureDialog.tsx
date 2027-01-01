@@ -1,21 +1,20 @@
 import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import { readableName } from '@salplabs/json-source'
 import { Alert, Button, Checkbox, Dialog, Field, Input, Spinner } from '@salplabs/ui'
-import type { SidebarFeatureDuplicate } from '~/shared/sidebarHost'
+import type { FeatureDuplicateRequest, SidebarFeatureDuplicate } from '~/shared/sidebarHost'
 
 /** Copies one feature (an entity, item, block, particle, ...) and its linked files under an identifier the user picks. */
 export function DuplicateFeatureDialog(props: {
   duplicate: SidebarFeatureDuplicate
+  request: FeatureDuplicateRequest
   returnFocus: () => HTMLElement | undefined
 }) {
   const formId = `duplicate-feature-${createUniqueId()}`
-  const state = createMemo(() => props.duplicate.snapshot())
-  const kindLabel = () => state().label ?? 'Feature'
-  // Each suggestion starts the form over.
-  const suggested = createMemo(() => state().suggested)
+  const original = createMemo(() => props.duplicate.original())
+  const suggested = () => original().suggested
   const [identifier, setIdentifier] = createSignal(() => suggested()?.identifier ?? '')
   /** Null while it follows the identifier. */
-  const [ownName, setOwnName] = createSignal<string | null>(() => (suggested(), null))
+  const [ownName, setOwnName] = createSignal<string | null>(null)
   const name = () => {
     const first = suggested()
     return (
@@ -23,41 +22,39 @@ export function DuplicateFeatureDialog(props: {
     )
   }
   // Like Create Feature and the agent, a copy shares the original's linked files unless asked.
-  const [copyLinkedFiles, setCopyLinkedFiles] = createSignal(() => (suggested(), false))
+  const [copyLinkedFiles, setCopyLinkedFiles] = createSignal(false)
   let identifierInput: HTMLInputElement | undefined
-  const busy = () => state().loading || state().pending
+  const loading = () => !original().base && !props.duplicate.error()
+  const busy = () => props.duplicate.busy()
+  const disabled = () => busy() || !original().base
   const submit = (event?: Event) => {
     event?.preventDefault()
-    if (busy() || !state().baseIdentifier || !identifier().trim()) return
+    if (disabled() || !identifier().trim()) return
     // Kinds the game does not name (particles) take no name.
-    void props.duplicate.confirm({
+    void props.duplicate.create({
       identifier: identifier().trim(),
-      ...(state().named ? { name: name() } : {}),
+      ...(original().named ? { name: name() } : {}),
       copyLinkedFiles: copyLinkedFiles()
     })
   }
   return (
     <Dialog
-      open={!!state().path}
+      open={props.duplicate.isOpen()}
       onOpenChange={open => {
-        if (!open && !state().pending) props.duplicate.close()
+        if (!open && !busy()) props.duplicate.close()
       }}
-      title={`Duplicate ${kindLabel()}`}
+      title={`Duplicate ${props.request.label}`}
       description={
-        state().baseIdentifier
-          ? `Copy ${state().baseIdentifier} under a new identifier. The original stays unchanged.`
-          : (state().path ?? '')
+        original().base
+          ? `Copy ${original().base!.identifier} under a new identifier. The original stays unchanged.`
+          : props.request.path
       }
       size="sm"
       initialFocus={() => identifierInput}
       returnFocus={props.returnFocus}
       footer={
         <div class="flex w-full justify-end gap-2">
-          <Button
-            variant="ghost"
-            disabled={state().pending}
-            onClick={() => props.duplicate.close()}
-          >
+          <Button variant="ghost" disabled={busy()} onClick={() => props.duplicate.close()}>
             Cancel
           </Button>
           <Button
@@ -66,8 +63,8 @@ export function DuplicateFeatureDialog(props: {
             variant="solid"
             tone="primary"
             icon="copy-plus"
-            loading={state().pending}
-            disabled={busy() || !state().baseIdentifier || !identifier().trim()}
+            loading={busy()}
+            disabled={disabled() || !identifier().trim()}
           >
             Duplicate
           </Button>
@@ -75,7 +72,7 @@ export function DuplicateFeatureDialog(props: {
       }
     >
       <Show
-        when={!state().loading}
+        when={!loading()}
         fallback={
           <div class="flex justify-center py-6">
             <Spinner />
@@ -87,7 +84,7 @@ export function DuplicateFeatureDialog(props: {
             <Input
               value={identifier()}
               onValueChange={setIdentifier}
-              disabled={busy() || !state().baseIdentifier}
+              disabled={disabled()}
               inputRef={element => {
                 identifierInput = element
                 // The field mounts after the base identifier loads, past the dialog's initial focus.
@@ -96,12 +93,12 @@ export function DuplicateFeatureDialog(props: {
               inputProps={{ autocomplete: 'off', spellcheck: false }}
             />
           </Field>
-          <Show when={state().named}>
+          <Show when={original().named}>
             <Field label="Name" description="Shown in game, added to en_US.lang.">
               <Input
                 value={name()}
                 onValueChange={setOwnName}
-                disabled={busy() || !state().baseIdentifier}
+                disabled={disabled()}
                 inputProps={{ autocomplete: 'off' }}
               />
             </Field>
@@ -113,7 +110,9 @@ export function DuplicateFeatureDialog(props: {
             disabled={busy()}
             onCheckedChange={setCopyLinkedFiles}
           />
-          <Show when={state().error}>{error => <Alert tone="danger" description={error()} />}</Show>
+          <Show when={props.duplicate.error()}>
+            {error => <Alert tone="danger" description={error()} />}
+          </Show>
         </form>
       </Show>
     </Dialog>

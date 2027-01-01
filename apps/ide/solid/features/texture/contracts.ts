@@ -7,7 +7,7 @@ import type {
   TextureSetAnimationState
 } from '../../../app/features/texture/textureEditorResource'
 import type {
-  ImageEditPanelEmits,
+  ImageEditPanelCallbacks,
   ImageEditPanelProps
 } from '../../../app/features/texture/texturePane'
 
@@ -25,20 +25,17 @@ export type TextureMaterialSnapshot = {
   /** The texture-set JSON document and its authored source, for schema-backed editing. */
   documentPath: string | null
   documentSource: string
-  documentValue: unknown
 }
 
 /** Canonical IO and resources; all texture interaction state is owned by the studio. */
 export type TexturePaneModel = {
-  getSnapshot(): { props: ImageEditPanelProps }
-  subscribe(listener: () => void): () => void
+  props(): ImageEditPanelProps
+  callbacks(): ImageEditPanelCallbacks | undefined
   commands: {
     panelMemory?: EditorPanelMemory
     resource(): TextureResource | TextureSetResource | undefined
     viewState(): Readonly<Record<string, unknown>> | null | undefined
     updateViewState(edit: (draft: Record<string, unknown>) => void): void
-    isCurrent(): boolean
-    emit<K extends keyof ImageEditPanelEmits>(event: K, ...args: ImageEditPanelEmits[K]): void
     connect(handle: EditorPaneHandle, panels: EditorPanelLayoutModel): () => void
   }
 }

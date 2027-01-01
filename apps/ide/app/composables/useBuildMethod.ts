@@ -71,7 +71,7 @@ export function useBuildMethod(options: {
   server: { running: () => boolean; start: () => Promise<unknown> }
   device: { running: () => boolean; show: () => Promise<void> }
 }) {
-  const choosing = createSignal(false)
+  const [choosing, setChoosing] = createSignal(false)
   let downloading: { project: string; full: boolean } | undefined
   /** Whether the build the chooser asked for starts over. */
   let chosenFull = false
@@ -127,7 +127,7 @@ export function useBuildMethod(options: {
   }
 
   return {
-    choosing: choosing[0],
+    choosing,
     /** Whether Build downloads an export, which leaves watch builds nothing to update. */
     exports: () => !options.native(),
     /**
@@ -141,7 +141,7 @@ export function useBuildMethod(options: {
       if (untrack(options.asking)) {
         chosenFull = full
         options.minecraft.check()
-        choosing[1](true)
+        setChoosing(true)
         return
       }
       await run(untrack(options.profile), full)
@@ -151,11 +151,11 @@ export function useBuildMethod(options: {
       await options.chooseProfile(method)
       // Only a profile that took counts as an answer; otherwise Build asks again.
       updatePreference('askBuildProfile', false)
-      if (!untrack(choosing[0])) return
-      choosing[1](false)
+      if (!untrack(choosing)) return
+      setChoosing(false)
       if (connectMinecraft && method === 'dev') options.minecraft.connect()
       await run(method, chosenFull)
     },
-    cancel: () => choosing[1](false)
+    cancel: () => setChoosing(false)
   }
 }

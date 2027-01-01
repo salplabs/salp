@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { nativeCopyTarget, nativePasteTarget } from './keyboard'
+import { browserCopyTarget, browserPasteTarget } from './keyboard'
 
 afterEach(() => {
   document.getSelection()?.removeAllRanges()
@@ -9,9 +9,9 @@ afterEach(() => {
 
 function editorWithHover() {
   const editor = document.createElement('div')
-  editor.className = 'salp-code'
+  editor.className = 'pegea'
   const content = document.createElement('div')
-  content.className = 'salp-code-content'
+  content.className = 'pegea-content'
   content.tabIndex = 0
   content.textContent = 'editor text'
   const hover = document.createElement('div')
@@ -30,8 +30,8 @@ describe('native clipboard ownership', () => {
     range.selectNodeContents(hover)
     document.getSelection()!.removeAllRanges()
     document.getSelection()!.addRange(range)
-    expect(nativeCopyTarget()).toBe(document)
-    expect(nativePasteTarget()).toBe(true)
+    expect(browserCopyTarget()).toBe(document)
+    expect(browserPasteTarget()).toBe(true)
   })
 
   it('keeps selected code editor document text with the editor clipboard', () => {
@@ -41,8 +41,8 @@ describe('native clipboard ownership', () => {
     range.selectNodeContents(content)
     document.getSelection()!.removeAllRanges()
     document.getSelection()!.addRange(range)
-    expect(nativeCopyTarget()).toBeNull()
-    expect(nativePasteTarget()).toBe(true)
+    expect(browserCopyTarget()).toBeNull()
+    expect(browserPasteTarget()).toBe(true)
   })
 
   it('keeps the editor paste command when a hover link has focus', () => {
@@ -52,7 +52,7 @@ describe('native clipboard ownership', () => {
     hover.append(link)
     link.focus()
     expect(document.activeElement).toBe(link)
-    expect(nativePasteTarget()).toBe(false)
+    expect(browserPasteTarget()).toBe(false)
   })
 
   it('does not claim paste for a visual editor surface', () => {
@@ -60,6 +60,6 @@ describe('native clipboard ownership', () => {
     studio.tabIndex = 0
     document.body.append(studio)
     studio.focus()
-    expect(nativePasteTarget()).toBe(false)
+    expect(browserPasteTarget()).toBe(false)
   })
 })

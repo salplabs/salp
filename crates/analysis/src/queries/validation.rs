@@ -36,7 +36,7 @@ pub(crate) fn active_schema(
 /// Bedrock validation context for one document, against the project index
 /// when it belongs to one. An open document keeps its own; see
 /// [`crate::documents::DocumentLineage`].
-pub fn validation_context(
+pub(crate) fn validation_context(
     db: &SalpDatabase,
     workspace: Option<ProjectWorkspaceInput>,
     active: SourceFile,

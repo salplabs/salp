@@ -1,6 +1,6 @@
 import { createEffect, createMemo, Show, untrack } from 'solid-js'
 import { Surface } from '@salplabs/ui'
-import type { EditorCode } from '../runtime/editor/group'
+import type { EditorCode } from '~/workbench/editor/paneInput'
 import { CodeSearch } from './CodeSearch'
 import { CodeDialogs } from './CodeDialogs'
 

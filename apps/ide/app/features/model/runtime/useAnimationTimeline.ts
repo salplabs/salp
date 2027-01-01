@@ -1,5 +1,4 @@
-import { untrack } from '@solidjs/signals'
-import { createMemo as computed, createSignal as ref, createEffect } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 
 import {
   timelinePopoverKey,
@@ -76,23 +75,21 @@ type AnimationTimelineEmits = {
   'move-event': [payload: { track: string; from: number; to: number }]
   'add-event': [payload: { track: string; time: number }]
   'remove-event': [payload: { track: string; time: number }]
-  'update:zoom': [zoom: number]
   'toggle-pose': []
   'toggle-events': []
   'scrub-start': []
-  'scrub-end': []
 }
 export function useAnimationTimeline(
   props: AnimationTimelineProps,
   emit: import('./runtime').Emit<AnimationTimelineEmits>
 ) {
-  const surfaceRef = ref<{
+  const [surfaceRef, setSurfaceRef] = createSignal<{
     scrollTimeIntoView(time: number, options?: unknown): void
   } | null>(null)
-  const bonesExpanded = ref(true)
+  const [bonesExpanded, setBonesExpanded] = createSignal(true)
 
   /** Animated bones in authored order, each with its keyed stamps. */
-  const boneRows = computed<TimelineBoneRow[]>(() => {
+  const boneRows = createMemo<TimelineBoneRow[]>(() => {
     const rows = new Map<string, TimelineBoneRow>()
     for (const detail of props.poseDetails ?? []) {
       const row = rows.get(detail.bone) ?? { bone: detail.bone, locked: false, keys: [] }
@@ -245,7 +242,7 @@ export function useAnimationTimeline(
     time =>
       untrack(() => {
         if (time != null && (props.zoom ?? 1) > 1.01)
-          void surfaceRef[0]()?.scrollTimeIntoView(time, 'smooth')
+          void surfaceRef()?.scrollTimeIntoView(time, 'smooth')
       }),
     { defer: true }
   )
@@ -256,7 +253,7 @@ export function useAnimationTimeline(
     | { kind: 'bone'; bone: string; time: number }
     | { kind: 'event'; track: string; time: number }
 
-  const rows = computed(() => {
+  const rows = createMemo(() => {
     const targets = new Map<string, MarkerTarget>()
     const marker = (
       id: string,
@@ -371,7 +368,7 @@ export function useAnimationTimeline(
     )
     const groups: TimelineSurfaceGroup[] = [
       { id: 'channels', label: 'Transform channels', expanded: props.poseExpanded !== false },
-      { id: 'bones', label: 'Bones', expanded: bonesExpanded[0]() },
+      { id: 'bones', label: 'Bones', expanded: bonesExpanded() },
       {
         id: 'events',
         label: 'Event tracks',
@@ -411,7 +408,7 @@ export function useAnimationTimeline(
     if (trackId.startsWith('bone:')) emit('select-bone', trackId.slice(5))
   }
   function onToggleGroup(groupId: string) {
-    if (groupId === 'bones') bonesExpanded[1](!bonesExpanded[0]())
+    if (groupId === 'bones') setBonesExpanded(!bonesExpanded())
     else if (groupId === 'channels') emit('toggle-pose')
     else emit('toggle-events')
   }
@@ -421,7 +418,7 @@ export function useAnimationTimeline(
   }
 
   return {
-    surfaceRef,
+    setSurfaceRef,
     rows,
     poseDetailsAt,
     onRootKeydown,

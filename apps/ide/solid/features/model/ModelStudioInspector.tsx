@@ -91,7 +91,8 @@ export function createInspectorHeading(props: {
   const textures = () =>
     isObject(description()?.textures) ? (description()!.textures as Json) : {}
   const textureFile = (reference: string) =>
-    props.api.texturePaths[0]()
+    props.api
+      .texturePaths()
       .concat(exposed().entityTextureFiles())
       .find(path => path.replace(/\.(?:png|tga|jpe?g)$/i, '').endsWith(reference)) ?? null
   const openController = async (
@@ -105,7 +106,7 @@ export function createInspectorHeading(props: {
   const pickClip = createClipPicker({
     clips: () => props.api.animationClips,
     findFile: id => exposed().controllerFile(id, 'clientAnimation'),
-    showMotion: () => props.api.studioFocus[1]('motion'),
+    showMotion: () => props.api.setStudioFocus('motion'),
     notice: message => props.selection.tell(message)
   })
   const openClip = async (id: string) => {
@@ -124,7 +125,7 @@ export function createInspectorHeading(props: {
     return Object.entries(animations).find(([, value]) => value === id)?.[0] ?? id
   }
   const info = (): InspectorHeadingInfo | null => {
-    const focus = props.api.studioFocus[0]()
+    const focus = props.api.studioFocus()
     const look = props.selection.look()
     if (focus === 'model') return selectionHeading(props.api)
     if (focus === 'effects') {
@@ -287,7 +288,7 @@ const FOCUS_IDENTITY = {
 
 /** The inspector panel's header: what it is on, or the field that renames it. */
 export function InspectorHeadingTitle(props: { heading: InspectorHeading; api: ModelController }) {
-  const idle = () => FOCUS_IDENTITY[props.api.studioFocus[0]()]
+  const idle = () => FOCUS_IDENTITY[props.api.studioFocus()]
   return (
     <Show
       when={props.heading.info()}
@@ -452,7 +453,7 @@ export function ModelStudioInspector(props: {
   selection: PartsSelection
   heading: InspectorHeading
 }) {
-  const focus = () => props.api.studioFocus[0]()
+  const focus = () => props.api.studioFocus()
   const look = () => props.selection.look()
   /** The material instances a block's faces can name, across all its visuals; null for an entity. */
   const blockMaterials = () => {
@@ -473,7 +474,7 @@ export function ModelStudioInspector(props: {
       return typeof reference === 'string' ? props.heading.textureFile(reference) : null
     },
     path => {
-      if (path && path !== props.api.texturePath[0]()) props.api.texturePath[1](path)
+      if (path && path !== props.api.texturePath()) props.api.setTexturePath(path)
     }
   )
 
@@ -485,7 +486,7 @@ export function ModelStudioInspector(props: {
       const cube = props.api.currentCube()
       const bone = props.api.currentBone()
       if (!document || !cube || !bone || focus() !== 'look') return null
-      const face = props.api.selectedFace[0]()
+      const face = props.api.selectedFace()
       const materials = blockMaterialsNow(document, exposed.blockVisual(), condition =>
         exposed.evaluateBlock(condition)
       )
@@ -497,11 +498,11 @@ export function ModelStudioInspector(props: {
       return name ? exposed.terrainTextureFile(name) : null
     },
     path => {
-      if (!path || path === props.api.texturePath[0]()) return
+      if (!path || path === props.api.texturePath()) return
       // A material can name a texture the block did not use when it was opened.
-      const known = props.api.texturePaths[0]()
-      if (!known.includes(path)) props.api.texturePaths[1]([...known, path])
-      props.api.texturePath[1](path)
+      const known = props.api.texturePaths()
+      if (!known.includes(path)) props.api.setTexturePaths([...known, path])
+      props.api.setTexturePath(path)
     }
   )
 
@@ -623,7 +624,7 @@ export function ModelStudioInspector(props: {
                     pickClip={props.heading.pickClip}
                     pickController={id => {
                       props.selection.setController(id)
-                      props.api.studioFocus[1]('behaviour')
+                      props.api.setStudioFocus('behaviour')
                     }}
                     openFile={path => props.api.openPath(path)}
                     openParticle={(path, testEntity) =>

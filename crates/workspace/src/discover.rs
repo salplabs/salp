@@ -235,13 +235,6 @@ impl ProjectGitignore {
     }
 }
 
-/// Whether an authored path belongs to a pack and passes the config-level
-/// discovery exclusions. Hosts holding a loaded [`ProjectIgnore`] also apply
-/// its `.gitignore` rules.
-pub fn is_pack_source_path(path: &Utf8Path, config: &ProjectConfig) -> bool {
-    PackSources::new(config).contains(path)
-}
-
 /// Discover pack-relative file paths for a project.
 ///
 /// Paths are canonical (forward slashes, no empty or `.` segments) and in
@@ -864,15 +857,31 @@ impl SourceExclusions {
             return true;
         }
         let physical = fs.resolve_target(path).await.ok();
-        if physical
-            .as_deref()
-            .is_some_and(|path| self.contains_physical(path))
-        {
+        self.contains_target(fs, path, physical.as_deref()).await
+    }
+
+    /// Whether an existing file reported by the watcher is excluded. Its path
+    /// is already canonical, so it is only resolved if writes can go to a
+    /// different file.
+    pub async fn contains_watched(&self, fs: &(impl ProjectFs + ?Sized), path: &Utf8Path) -> bool {
+        if fs.has_separate_targets() {
+            return self.contains_overlay(fs, path).await;
+        }
+        self.contains_target(fs, path, Some(path)).await
+    }
+
+    async fn contains_target(
+        &self,
+        fs: &(impl ProjectFs + ?Sized),
+        path: &Utf8Path,
+        physical: Option<&Utf8Path>,
+    ) -> bool {
+        if physical.is_some_and(|path| self.contains_physical(path)) {
             return true;
         }
         // A missing suffix has no on-disk spelling. Only probe the volume
         // when a case difference could change the result.
-        self.output_alias(path, physical.as_deref(), fs.uses_native_names())
+        self.output_alias(path, physical, fs.uses_native_names())
             && fs.case_insensitive().await.unwrap_or(false)
     }
 
@@ -1668,10 +1677,7 @@ mod tests {
         .unwrap();
         let files = discover_source_files(&fs, &config).await.unwrap();
         assert_eq!(discover_pack_files(&fs, &config).await.unwrap(), files);
-        assert!(!is_pack_source_path(
-            Utf8Path::new("BP/generated/source.json"),
-            &config
-        ));
+        assert!(!PackSources::new(&config).contains(Utf8Path::new("BP/generated/source.json")));
         assert_eq!(
             files,
             vec![
@@ -2190,7 +2196,7 @@ mod tests {
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
         let ignore = ProjectIgnore::from_config(Some(&config));
         let path = Utf8Path::new(r"BP\entities\foo.json");
-        assert!(is_pack_source_path(path, &config));
+        assert!(PackSources::new(&config).contains(path));
         assert!(ignore.is_pack_source_path(path));
     }
 
@@ -2208,7 +2214,7 @@ mod tests {
             ("salp/.local/cache/foo.json", false),
         ] {
             let path = Utf8Path::new(path);
-            assert_eq!(is_pack_source_path(path, &config), expected, "{path}");
+            assert_eq!(PackSources::new(&config).contains(path), expected, "{path}");
             assert_eq!(ignore.is_pack_source_path(path), expected, "{path}");
         }
     }

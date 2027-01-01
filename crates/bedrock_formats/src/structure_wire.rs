@@ -7,8 +7,8 @@ use crate::{
     StructureRegionKey, StructureRegionScene, StructureScenePatch, StructureSceneSnapshot,
 };
 
-const SNAPSHOT_MAGIC: &[u8; 4] = b"VSS7";
-const PATCH_MAGIC: &[u8; 4] = b"VSP8";
+const SNAPSHOT_MAGIC: &[u8; 4] = b"VSS8";
+const PATCH_MAGIC: &[u8; 4] = b"VSP9";
 
 #[derive(Debug, Error)]
 pub enum StructureWireError {

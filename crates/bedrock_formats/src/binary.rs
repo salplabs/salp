@@ -62,8 +62,6 @@ pub fn wire_count(value: usize) -> Option<u32> {
 pub struct VoxelMeshBuffers<'a> {
     pub rects: &'a [crate::QuadRect],
     pub crosses: &'a [[i16; 3]],
-    pub positions: &'a [i16],
-    pub faces: &'a [u8],
     pub groups: &'a [crate::VoxelMeshGroup],
     pub model_instances: &'a [crate::VoxelModelInstance],
 }
@@ -73,20 +71,17 @@ impl<'a> From<&'a crate::VoxelMesh> for VoxelMeshBuffers<'a> {
         Self {
             rects: &mesh.rects,
             crosses: &mesh.crosses,
-            positions: &mesh.positions,
-            faces: &mesh.faces,
             groups: &mesh.groups,
             model_instances: &mesh.model_instances,
         }
     }
 }
 
-/// Shared GPU-mesh layout used by world regions (`SWR9`) and structure
-/// regions (`VSS7`/`VSP8`): material groups with their quad counts and
+/// Shared GPU-mesh layout used by world regions (`SWRA`) and structure
+/// regions (`VSS8`/`VSP9`): material groups with their quad counts and
 /// [`crate::QuadStorage`], the rectangles (`i16` origins, `u16` spans, `u8`
-/// lights), the crossed plants' `i16` corners, then the other groups'
-/// vertices (`i16` positions in block sixteenths and one packed face byte
-/// each). Groups tile the rendered vertex stream in order. See
+/// lights), the crossed plants' `i16` corners and the model instances.
+/// Groups tile the rendered vertex stream in order. See
 /// [`crate::VoxelMesh`].
 pub fn write_voxel_mesh(
     writer: &mut BinaryWriter,
@@ -130,7 +125,7 @@ pub fn write_voxel_mesh_with_layout(
         writer.u32(wire_count(len).ok_or(what)?);
         Ok::<(), &'static str>(())
     };
-    let (mut rendered, mut rects, mut crosses, mut vertices) = (0u32, 0usize, 0usize, 0usize);
+    let (mut rendered, mut rects, mut crosses) = (0u32, 0usize, 0usize);
     for group in mesh.groups {
         if group.first_vertex != rendered || !group.vertex_count.is_multiple_of(4) {
             return Err("mesh groups do not tile the vertex stream");
@@ -141,14 +136,9 @@ pub fn write_voxel_mesh_with_layout(
             crate::QuadStorage::Rects => rects += count / 4,
             crate::QuadStorage::Crosses if count.is_multiple_of(16) => crosses += count / 16,
             crate::QuadStorage::Crosses => return Err("mesh cross groups hold whole crosses"),
-            crate::QuadStorage::Vertices => vertices += count,
         }
     }
-    if rects != mesh.rects.len()
-        || crosses != mesh.crosses.len()
-        || vertices != mesh.faces.len()
-        || vertices * 3 != mesh.positions.len()
-    {
+    if rects != mesh.rects.len() || crosses != mesh.crosses.len() {
         return Err("mesh groups do not match their storage");
     }
     count(writer, mesh.groups.len(), "mesh group count")?;
@@ -165,7 +155,7 @@ pub fn write_voxel_mesh_with_layout(
     writer.align(2);
     writer
         .bytes
-        .reserve(mesh.rects.len() * 11 + mesh.positions.len() * 2 + mesh.faces.len() + 8);
+        .reserve(mesh.rects.len() * 11 + mesh.crosses.len() * 6 + 8);
     for rect in mesh.rects {
         for value in rect.origin {
             writer.bytes.extend_from_slice(&value.to_le_bytes());
@@ -182,12 +172,6 @@ pub fn write_voxel_mesh_with_layout(
     for value in mesh.crosses.iter().flatten() {
         writer.bytes.extend_from_slice(&value.to_le_bytes());
     }
-    count(writer, mesh.faces.len(), "mesh vertex count")?;
-    writer.align(2);
-    for value in mesh.positions {
-        writer.bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    writer.bytes.extend_from_slice(mesh.faces);
     let runs = write_model_instances(writer, mesh.model_instances)?;
     Ok(VoxelMeshLayout { rects, runs })
 }
@@ -324,8 +308,8 @@ mod tests {
         let mut writer = BinaryWriter::default();
         check_relocation(&mesh);
         write_voxel_mesh(&mut writer, (&mesh).into()).unwrap();
-        // Four empty group/quad arrays, two runs, then aligned cells.
-        let mut expected = vec![0; 16];
+        // Empty groups, rectangles and crosses, two runs, then aligned cells.
+        let mut expected = vec![0; 12];
         for value in [2u32, 4, 1, 9, 2, 3] {
             expected.extend_from_slice(&value.to_le_bytes());
         }
@@ -389,7 +373,7 @@ mod tests {
         10001000000000000000100020000000100000001000100010000000100010001000100010000000\
         10001000200000000000100010000000000000001000200000001000000010001000100000001000\
         100010001000100000001000100020000000000010001000fffffabefffffffabefffffffabeff01\
-        0000000010001000000000000000010000000000010000000100000001000000010001000000";
+        00000000100010000000010000000000010000000100000001000000010001000000";
     #[rustfmt::skip]
     const RECT_FIXTURE_POSITIONS: [i16; 228] = [
         0, 0, 0, 0, 0, 32, 0, 16, 32, 0, 16, 0, 0, 16, 0, 0, 16, 16, 0, 32, 16, 0, 32,

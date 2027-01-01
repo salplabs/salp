@@ -7,12 +7,12 @@ import { useExportStatus } from './useExportStatus'
 const newLifetime = trackLifetimes()
 
 function setup() {
-  const scope = createSignal<string | null>('dev')
+  const [scope, setScope] = createSignal<string | null>('dev')
   const file = { revision: { value: 1 }, dirty: { value: false } }
   const owner = newLifetime()
   const status = owner.run(() =>
     useExportStatus({
-      scope: scope[0],
+      scope,
       resources: { list: () => [file], forPath: path => (path === 'a.json' ? [file] : []) }
     })
   )
@@ -21,7 +21,7 @@ function setup() {
     run.delivered()
     run.end()
   }
-  return { status, scope, file, deliver, outdated: () => status.status()?.outdated }
+  return { status, setScope, file, deliver, outdated: () => status.status()?.outdated }
 }
 
 it('is outdated once a save changes the project, until another export', async () => {
@@ -74,16 +74,16 @@ it('counts a save that lands while the export is made', async () => {
 })
 
 it('belongs to the profile it was made with, and keeps the last one when an export fails', async () => {
-  const { status, scope, deliver, outdated } = setup()
+  const { status, setScope, deliver, outdated } = setup()
   deliver()
   status.changed('b.json')
   status.start(true).end()
   await whenSettled()
   expect(outdated()).toBe(true)
-  scope[1]('release')
+  setScope('release')
   await whenSettled()
   expect(status.status()).toBeNull()
-  scope[1]('dev')
+  setScope('dev')
   await whenSettled()
   expect(outdated()).toBe(true)
   status.forget()

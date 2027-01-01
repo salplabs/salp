@@ -56,7 +56,7 @@ export function problemElement(
   icon.setAttribute('viewBox', '0 0 16 16')
   icon.setAttribute('aria-label', SEVERITIES[severity - 1]!)
   icon.innerHTML = `<path d="${ICONS[severity - 1]!}"/>`
-  icon.style.color = `var(--salp-code-${SEVERITIES[severity - 1]!})`
+  icon.style.color = `var(--pegea-${SEVERITIES[severity - 1]!})`
   element.append(icon)
   addWithCode(
     add('p', ''),

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createIdeComposition } from './composeIdeContributions'
+import { createIdeComposition } from '../../solid/features/ideFeatures'
 import {
   configureIdeFeatureEditors,
   ideContributions,
@@ -7,7 +7,6 @@ import {
 } from '~/workbench/editor/ideComposition'
 import { TabHost } from '~/workbench/editor/tabHost'
 
-// The spatial feature owns both the structure and world editor kinds, so they load together.
 it('loads only the features needed by saved tabs and orphaned recovery drafts', async () => {
   installIdeComposition(createIdeComposition)
   const host = new TabHost()

@@ -14,28 +14,10 @@ pub struct JsonIndexView {
     pub token_count: u32,
 }
 
-/// The parsed document already owns these diagnostics. Borrow them
-/// directly so a malformed revision has one copy and one invalidation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsonAnalysisView<'db> {
-    pub syntax_ok: bool,
-    pub diagnostics: &'db [JsonDiagnosticEntry],
-}
-
-/// One parse → index summary + syntax diagnostics for a JSON/JSONC file.
-pub(crate) fn json_analysis(db: &SalpDatabase, file: SourceFile) -> JsonAnalysisView<'_> {
-    let parsed = parsed_document(db, file);
-    JsonAnalysisView {
-        syntax_ok: parsed.strict().is_some(),
-        diagnostics: &parsed.diagnostics,
-    }
-}
-
 /// Strict JSONC parse for Bedrock-aligned syntax checking.
 pub fn json_parse(db: &SalpDatabase, file: SourceFile) -> JsonParseView {
-    let analysis = json_analysis(db, file);
     JsonParseView {
-        syntax_ok: analysis.syntax_ok,
+        syntax_ok: parsed_document(db, file).strict().is_some(),
     }
 }
 
@@ -55,7 +37,7 @@ pub fn json_index(db: &SalpDatabase, file: SourceFile) -> JsonIndexView {
 
 /// Syntax diagnostics for one JSON/JSONC file (schema validation is separate).
 pub fn json_diagnostics(db: &SalpDatabase, file: SourceFile) -> &[JsonDiagnosticEntry] {
-    json_analysis(db, file).diagnostics
+    &parsed_document(db, file).diagnostics
 }
 
 #[cfg(test)]

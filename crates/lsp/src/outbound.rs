@@ -75,8 +75,18 @@ impl Outbound {
         }
     }
 
+    /// A copy of the message as JSON for the startup snapshot.
+    pub(crate) fn snapshot_json(&self) -> Box<[u8]> {
+        match &self.0 {
+            Message::Json(json) => json.as_bytes().into(),
+            Message::Value(value) => value.to_string().into_bytes().into(),
+            Message::Colors(_) => self.clone().into_json().into_bytes().into(),
+        }
+    }
+
     /// The encoded body, or the value for a transport that normalizes
     /// values before writing them.
+    #[cfg(any(test, all(feature = "native", not(target_arch = "wasm32"))))]
     pub(crate) fn into_encoded(self) -> Result<String, Value> {
         match self.0 {
             Message::Value(value) => Err(value),

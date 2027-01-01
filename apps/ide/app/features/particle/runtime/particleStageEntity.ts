@@ -57,8 +57,8 @@ export function createParticleStageEntity(options: {
   settings: ParticlePreviewSettings
 }) {
   const { settings } = options
-  const loaded = createSignal<Loaded | null>(null)
-  const problem = createSignal<string | null>(null)
+  const [loaded, setLoaded] = createSignal<Loaded | null>(null)
+  const [problem, setProblem] = createSignal<string | null>(null)
   const missing = createMissingAssets()
   let generation = 0
   const release = (entity: Loaded | null) => {
@@ -69,15 +69,15 @@ export function createParticleStageEntity(options: {
 
   async function load(path: string | null) {
     const token = ++generation
-    release(untrack(loaded[0]))
-    loaded[1](null)
-    problem[1](null)
+    release(untrack(loaded))
+    setLoaded(null)
+    setProblem(null)
     missing.clear()
     const context = options.context()
     if (!path) return
     const entities = context?.entities
     if (!context || !entities) {
-      problem[1]('Entities cannot be shown here.')
+      setProblem('Entities cannot be shown here.')
       return
     }
     try {
@@ -104,15 +104,15 @@ export function createParticleStageEntity(options: {
       if (!shown || !moving) {
         shown?.dispose()
         moving?.dispose()
-        if (token === generation) problem[1]('This entity has no model that can be shown.')
+        if (token === generation) setProblem('This entity has no model that can be shown.')
         return
       }
       const next = { path, shown, moving }
       if (token !== generation) return release(next)
-      loaded[1](next)
+      setLoaded(next)
     } catch (error) {
       if (token === generation)
-        problem[1](error instanceof Error ? error.message : 'The entity could not be loaded.')
+        setProblem(error instanceof Error ? error.message : 'The entity could not be loaded.')
     }
   }
   // Another locator on the same entity needs no new model.
@@ -132,7 +132,7 @@ export function createParticleStageEntity(options: {
   )
   onCleanup(() => {
     generation++
-    release(untrack(loaded[0]))
+    release(untrack(loaded))
   })
 
   /** Every setting the entity's movement follows. */
@@ -140,7 +140,7 @@ export function createParticleStageEntity(options: {
     JSON.stringify([settings.movement, { ...settings.queries }, { ...settings.tracks }])
   )
   const locator = createMemo<LocatorTrack | null>(() => {
-    const entity = loaded[0]()
+    const entity = loaded()
     const name = settings.entity?.locator
     situation()
     if (!entity || !name || settings.parentMode !== 'locator') return null
@@ -151,7 +151,7 @@ export function createParticleStageEntity(options: {
   let clock = 0
   /** Bring the shown entity to the effect's time and place it in `scene`. */
   function follow(scene: Object3D, seconds: number) {
-    const entity = untrack(loaded[0])?.shown
+    const entity = untrack(loaded)?.shown
     if (!entity) return
     if (entity.object.parent !== scene) scene.add(entity.object)
     const current = untrack(situation)
@@ -175,17 +175,17 @@ export function createParticleStageEntity(options: {
   return {
     locator,
     follow,
-    problem: problem[0],
+    problem,
     /** What the entity names and no file has. */
     missing: missing.list,
-    loading: () => !!settings.entity && !loaded[0]() && !problem[0](),
-    locators: () => loaded[0]()?.shown.locators ?? [],
-    queries: () => loaded[0]()?.shown.queries ?? [],
+    loading: () => !!settings.entity && !loaded() && !problem(),
+    locators: () => loaded()?.shown.locators ?? [],
+    queries: () => loaded()?.shown.queries ?? [],
     /** Changes when another entity stands on the stage. */
-    shown: () => loaded[0]()?.path ?? null,
+    shown: () => loaded()?.path ?? null,
     /** The room the shown entity takes, in model units. */
     bounds() {
-      const entity = untrack(loaded[0])?.shown
+      const entity = untrack(loaded)?.shown
       return entity ? new Box3().setFromObject(entity.object) : null
     }
   }

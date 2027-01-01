@@ -154,7 +154,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           label="Start pool"
           description="The first piece is drawn from this pool."
           value={structure().startPool}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onPick={value => {
             if (value) update(['start_pool'], value, 'start pool')
           }}
@@ -169,7 +169,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
             label: value,
             value
           }))}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value =>
             update(['start_jigsaw_name'], value || undefined, 'start connector')
           }
@@ -180,7 +180,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           min={1}
           max={20}
           description="How many pieces away from the start piece generation may go."
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null) update(['max_depth'], value, 'max depth')
           }}
@@ -191,7 +191,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           min={1}
           max={128}
           description="Blocks from the start to each side, up to 128."
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => {
             if (value !== null) setDistance({ horizontal: value })
           }}
@@ -200,7 +200,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           label="Up and down"
           value={distance().vertical}
           placeholder="No limit"
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onCommit={value => setDistance({ vertical: value })}
         />
       </JigsawSection>
@@ -222,7 +222,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
             })),
             ...(location() ? [] : [{ value: 'custom', label: 'Custom' }])
           ]}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={id => {
             const preset = LOCATION_PRESETS.find(entry => entry.id === id)
             if (preset)
@@ -242,7 +242,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
               { value: 'fixed', label: 'Fixed' },
               { value: 'random', label: 'Random' }
             ]}
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             onValueChange={value => {
               const [first, last] = height()
               if (value === 'fixed' && last) setHeight([first!])
@@ -262,7 +262,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
                   ariaLabel={`${label()} measured`}
                   value={end().kind}
                   options={ANCHORS}
-                  disabled={e.busy[0]()}
+                  disabled={e.busy()}
                   onValueChange={value => {
                     if (value) setHeightEnd(index, { kind: value })
                   }}
@@ -272,7 +272,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
                   label={label()}
                   value={end().value}
                   class="w-16 shrink-0"
-                  disabled={e.busy[0]()}
+                  disabled={e.busy()}
                   onCommit={value => {
                     if (value !== null) setHeightEnd(index, { value })
                   }}
@@ -290,7 +290,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
             { label: 'World surface', value: 'world_surface' },
             { label: 'Ocean floor', value: 'ocean_floor' }
           ]}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value =>
             update(
               ['heightmap_projection'],
@@ -303,7 +303,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           label="Terrain"
           value={String(field('terrain_adaptation') ?? 'none')}
           options={TERRAINS}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value =>
             update(
               ['terrain_adaptation'],
@@ -316,7 +316,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
           label="Step"
           value={String(field('step') ?? 'surface_structures')}
           options={STEPS}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value => update(['step'], value, 'generation step')}
         />
         <JigsawNote>
@@ -331,7 +331,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
         actions={
           <Menu
             ariaLabel="Add a biome condition"
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             groups={biomeMenu(biomes(), setBiomes)}
             renderTrigger={attributes => (
               <ToolbarButton
@@ -348,7 +348,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
         <Show when={!biomes().children.length}>
           <JigsawNote>Generates in every biome. Add one to limit it.</JigsawNote>
         </Show>
-        <BiomeFilterEditor value={biomes()} disabled={e.busy[0]()} onChange={setBiomes} />
+        <BiomeFilterEditor value={biomes()} disabled={e.busy()} onChange={setBiomes} />
       </JigsawSection>
       <JigsawSection
         scope={scope}
@@ -364,7 +364,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
         actions={
           <Menu
             ariaLabel="Add a pool alias"
-            disabled={e.busy[0]()}
+            disabled={e.busy()}
             groups={[
               [
                 {
@@ -407,7 +407,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
         <PoolAliasEditor
           scope={scope}
           value={aliases()}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           adding={addingAlias() || !aliases().length}
           onAdded={() => setAddingAlias(false)}
           onChange={setAliases}
@@ -426,7 +426,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
               label={side === 'top' ? 'Off the top' : 'Off the bottom'}
               value={padding()[side]}
               min={0}
-              disabled={e.busy[0]()}
+              disabled={e.busy()}
               onCommit={value => {
                 const next = { ...padding(), [side]: Math.max(0, value ?? 0) }
                 update(
@@ -453,7 +453,7 @@ export function StructureInspector(props: { scope: InspectorScope }) {
               description: 'Pieces replace the water they are placed in.'
             }
           ]}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onValueChange={value => update(['liquid_settings'], value, 'waterlogging')}
         />
       </JigsawSection>

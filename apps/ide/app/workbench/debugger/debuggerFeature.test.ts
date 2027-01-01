@@ -26,9 +26,9 @@ function openScript(debug: ReturnType<typeof createScriptDebugger>, path: string
   const { view, document: edited } = host.editor!
   const boxes = () => {
     view.flush()
-    return [...parent.querySelectorAll<HTMLElement>('.salp-code-box')].map(box => ({
+    return [...parent.querySelectorAll<HTMLElement>('.pegea-box')].map(box => ({
       text: box.textContent,
-      color: box.style.getPropertyValue('--salp-code-paint')
+      color: box.style.getPropertyValue('--pegea-paint')
     }))
   }
   return {

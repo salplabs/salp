@@ -1,4 +1,4 @@
-import { createEffect, createSignal as createCell } from '@solidjs/signals'
+import { createEffect, createSignal as createCell, type Accessor } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import {
 } from './runtime/useModelSelectionState'
 import type { GeometryDocument } from '@salplabs/editor-model'
 
-function selectionState(document: Parameters<typeof useModelSelectionState>[0]['document']) {
+function selectionState(document: Accessor<GeometryDocument | null>) {
   return useModelSelectionState({
     document,
     storedModelView: {},
@@ -36,7 +36,7 @@ describe('useModelSelectionState helpers', () => {
   })
 
   it('opens and switches geometry without selecting an outliner element', async () => {
-    const document = createCell<GeometryDocument | null>({
+    const [document] = createCell<GeometryDocument | null>({
       formatVersion: '1.21.0',
       extras: {},
       legacy: false,
@@ -55,8 +55,8 @@ describe('useModelSelectionState helpers', () => {
       locator: null
     })
 
-    state.selectCube(document[0]()!.geometries[0]!.bones[0]!, 0)
-    state.selectedCubeGroup[1](['root\u00000'])
+    state.selectCube(document()!.geometries[0]!.bones[0]!, 0)
+    state.setSelectedCubeGroup(['root\u00000'])
     state.seedSelectionFromGeometry(1)
     await whenSettled()
     expect(state.captureSelection()).toMatchObject({
@@ -65,13 +65,13 @@ describe('useModelSelectionState helpers', () => {
       cube: null,
       locator: null
     })
-    expect(state.selectedBoneGroup[0]()).toEqual([])
-    expect(state.selectedCubeGroup[0]()).toEqual([])
+    expect(state.selectedBoneGroup()).toEqual([])
+    expect(state.selectedCubeGroup()).toEqual([])
     expect(state.selectionCount()).toBe(0)
   })
 
   it('guards an atomic restored selection through native observer settlement', async () => {
-    const document = createCell<GeometryDocument | null>({
+    const [document] = createCell<GeometryDocument | null>({
       formatVersion: '1.21.0',
       geometries: [],
       extras: {},
@@ -86,9 +86,9 @@ describe('useModelSelectionState helpers', () => {
       createEffect(
         () =>
           [
-            state.restoringSelection[0](),
-            state.selectedBoneName[0](),
-            state.selectedCubeIndex[0]()
+            state.restoringSelection(),
+            state.selectedBoneName(),
+            state.selectedCubeIndex()
           ] as const,
         value => {
           observations.push(value)
@@ -100,9 +100,9 @@ describe('useModelSelectionState helpers', () => {
       await whenSettled()
       expect(observations).toContainEqual([true, 'hull', 5])
       await whenSettled()
-      expect(state.restoringSelection[0]()).toBe(false)
-      expect(state.selectedBoneName[0]()).toBe('hull')
-      expect(state.selectedCubeIndex[0]()).toBe(5)
+      expect(state.restoringSelection()).toBe(false)
+      expect(state.selectedBoneName()).toBe('hull')
+      expect(state.selectedCubeIndex()).toBe(5)
     } finally {
       lifetime.dispose()
     }

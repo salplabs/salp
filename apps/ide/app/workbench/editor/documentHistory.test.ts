@@ -1,20 +1,19 @@
 import { createEffect } from '@solidjs/signals'
-import { EditorModel, mainRange, singleSelection } from '@salplabs/pegea'
+import { EditorModel, mainRange, singleSelection, Text } from '@salplabs/pegea'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
+import { readTextDocument, SourceText } from './sourceText'
 import { whenSettled } from '~/runtime/settled'
 import { trackLifetimes } from '../../../test/lifetimes'
 
 const newLifetime = trackLifetimes()
-
-const parse = async (source: string) => JSON.parse(source) as unknown
 
 async function open(source: string, options = {}) {
   const overlays: { source: string; dirty: boolean }[] = []
   const resource = createDocumentResource({
     identity: 'a.json',
     initialSource: source,
-    parse,
+    readValue: doc => JSON.parse(doc.text.toString()) as unknown,
     onOverlay: overlay => void overlays.push({ ...overlay, source: overlay.source.toString() }),
     ...options
   })
@@ -32,6 +31,45 @@ async function open(source: string, options = {}) {
 afterEach(() => vi.useRealTimers())
 
 describe('editing the text of a document directly', () => {
+  it('batches keys without joining a text file, even after the typing pause', async () => {
+    vi.useFakeTimers()
+    const resource = createDocumentResource({
+      identity: 'notes.txt',
+      initialSource: 'a\r\n',
+      readValue: readTextDocument
+    })
+    resource.useParsed!(false)
+    await resource.flush()
+    const model = new EditorModel(resource.document)
+    const before = resource.read()
+    const join = vi.spyOn(SourceText.prototype, 'toString')
+    const whole = vi.spyOn(Text.prototype, 'toString')
+    try {
+      for (const at of [1, 2]) {
+        model.edit({
+          changes: [{ from: at, to: at, insert: model.text.create('x') }],
+          selection: singleSelection(at + 1),
+          group: 'type'
+        })
+        await whenSettled()
+        expect(resource.read()).toBe(before)
+        expect(resource.snapshot().revision).toBe(before.revision + at)
+        expect(whole.mock.contexts).not.toContain(model.text)
+      }
+      await vi.advanceTimersByTimeAsync(16)
+      expect(resource.read().revision).toBe(before.revision + 2)
+      await resource.flushEdits()
+      expect(whole.mock.contexts).not.toContain(model.text)
+      expect(join).not.toHaveBeenCalled()
+      expect(resource.snapshot().source).toBe('axx\r\n')
+      expect(join).toHaveBeenCalledOnce()
+    } finally {
+      whole.mockRestore()
+      join.mockRestore()
+      resource.dispose()
+    }
+  })
+
   it('changes the draft in the same call and publishes it once typing pauses', async () => {
     const { resource, model, overlays, type } = await open('[1]')
     const { revision } = resource.snapshot()
@@ -41,8 +79,9 @@ describe('editing the text of a document directly', () => {
       source: '[123]',
       dirty: true,
       revision: revision + 2,
-      parsed: [1]
+      parsed: null
     })
+    expect(resource.read().parsed).toEqual([1])
     expect(resource.hasUnsavedChanges!()).toBe(true)
     expect(overlays).toEqual([])
     await resource.flushEdits()
@@ -78,16 +117,11 @@ describe('editing the text of a document directly', () => {
   })
 
   it('refuses a commit that was made for an older text', async () => {
-    let finish = () => {}
-    const { resource, type } = await open('[1]', {
-      parse: (source: string) =>
-        source === '[9]' ? new Promise(resolve => (finish = () => resolve([9]))) : parse(source)
-    })
-    const commit = resource.commit('[9]')
-    await vi.waitFor(() => expect(finish).not.toThrow())
-    await Promise.resolve()
+    const { resource, type } = await open('[1]')
+    const ready = Promise.withResolvers<string>()
+    const commit = resource.edit(() => ready.promise)
     type(2, '2')
-    finish()
+    ready.resolve('[9]')
     expect(await commit).toBe(false)
     expect(resource.snapshot().source).toBe('[12]')
     resource.dispose()
@@ -130,15 +164,13 @@ describe('editing the text of a document directly', () => {
   })
 
   it('turns a new version on disk into a conflict when someone typed meanwhile', async () => {
-    let finish = () => {}
-    const { resource, type } = await open('[1]', {
-      parse: (source: string) =>
-        source === '[7]' ? new Promise(resolve => (finish = () => resolve([7]))) : parse(source)
-    })
+    const { resource, type } = await open('[1]')
+    const gate = Promise.withResolvers<string>()
+    const waiting = resource.edit(() => gate.promise)
     const applied = resource.applyExternal('[7]')
-    await new Promise(resolve => setTimeout(resolve))
     type(2, '2')
-    finish()
+    gate.resolve('[1]')
+    expect(await waiting).toBe(false)
     expect(await applied).toBe('conflict')
     expect(resource.snapshot()).toMatchObject({ source: '[12]', externalSourceText: '[7]' })
     resource.dispose()
@@ -160,7 +192,7 @@ describe('editing the text of a document directly', () => {
   it('keeps the caret between the places that another program changed', async () => {
     const { resource, model, type } = await open('[\n1,\n2,\n3\n]')
     type(3, '0')
-    await resource.commitSource(resource.snapshot().source)
+    await resource.commit(resource.snapshot().source, { allowInvalid: true })
     resource.markClean()
     // In front of the 2.
     model.select(singleSelection(6))

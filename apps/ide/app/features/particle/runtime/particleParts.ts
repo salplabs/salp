@@ -75,13 +75,13 @@ export function createParticleParts(options: {
   /** The open file's own run, with the starts of the effects it leads to. */
   trace: Accessor<ParticleEffectTrace | null>
 }) {
-  const parts = createSignal<readonly ParticlePart[]>([])
-  const runs = createSignal<Readonly<Record<string, ParticlePartRun>>>({})
-  const covered = createSignal<ParticleBounds | null>(null)
+  const [parts, setParts] = createSignal<readonly ParticlePart[]>([])
+  const [runs, setRuns] = createSignal<Readonly<Record<string, ParticlePartRun>>>({})
+  const [covered, setCovered] = createSignal<ParticleBounds | null>(null)
   /** When the last linked effect is over; looping ones do not count. */
-  const lastEnd = createSignal(0)
+  const [lastEnd, setLastEnd] = createSignal(0)
   /** Whether the bounds cover all linked effects that could be found. */
-  const settled = createSignal(false)
+  const [settled, setSettled] = createSignal(false)
   const revision = createQuietRevision(options.context)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -250,16 +250,16 @@ export function createParticleParts(options: {
           : { found: [root], links: [] }
       if (!current()) return
       const next = found.map(({ source: _, ...part }) => part)
-      if (JSON.stringify(next) !== JSON.stringify(untrack(parts[0]))) parts[1](next)
+      if (JSON.stringify(next) !== JSON.stringify(untrack(parts))) setParts(next)
       const trace = options.trace()
       const timed = found.length > 1 && trace ? await time(found, links, trace, current) : null
       if (!current()) return
-      runs[1](timed?.runs ?? {})
-      covered[1](timed?.bounds ?? null)
-      lastEnd[1](timed?.end ?? 0)
-      settled[1](!!source && (found.length === 1 || !!trace))
+      setRuns(timed?.runs ?? {})
+      setCovered(timed?.bounds ?? null)
+      setLastEnd(timed?.end ?? 0)
+      setSettled(!!source && (found.length === 1 || !!trace))
     } catch {
-      if (current()) settled[1](true)
+      if (current()) setSettled(true)
       // The stage reports what is wrong with the effect; keep the last list.
     }
   }
@@ -280,7 +280,7 @@ export function createParticleParts(options: {
     },
     () => {
       if (timer) clearTimeout(timer)
-      settled[1](false)
+      setSettled(false)
       timer = setTimeout(() => {
         timer = null
         void untrack(update)
@@ -294,12 +294,12 @@ export function createParticleParts(options: {
 
   return {
     /** The open file first, then what it starts; empty until it was read. */
-    list: parts[0],
+    list: parts,
     /** Whether the effect consists of more than its own file. */
-    linked: () => parts[0]().length > 1,
-    run: (id: string): ParticlePartRun | null => runs[0]()[id] ?? null,
-    bounds: covered[0],
-    settled: settled[0],
-    lastEnd: lastEnd[0]
+    linked: () => parts().length > 1,
+    run: (id: string): ParticlePartRun | null => runs()[id] ?? null,
+    bounds: covered,
+    settled,
+    lastEnd
   }
 }

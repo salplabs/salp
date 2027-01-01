@@ -26,17 +26,19 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
  * work or makes a new object, so moving the caret reaches the caret position and nothing else.
  */
 export function createSessionState(context: SessionContext): WorkbenchState {
-  const { page, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
+  const { session, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
     context
-  const { shell, library, sidebar, editor, status, output } = page
+  const { shell, library, layout, sidebarLayout, editor, status, output } = session
   const project = createMemo(() => library.workspace.project())
   const projectInfo = createMemo(() => {
     const current = project()
-    return current ? { id: current.id, name: current.name, icon: library.icons[current.id] } : null
+    return current
+      ? { id: current.id, name: current.name, icon: library.icons()[current.id] }
+      : null
   })
   // The initial workspace restore is the only restore the shell renders in place;
   // later project switches keep their own loading states.
-  const restorePhase = createMemo(() => shell.restorePhase ?? 'idle')
+  const restorePhase = createMemo(() => shell.restorePhase())
   const restoringPlan = createMemo(() => {
     if (restorePhase() === 'idle' || !savedPlan) return null
     const opened = project()
@@ -58,7 +60,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   })
   /** Sidebars keep their place while their project opens, so that the editor stays where it is. */
   const restoringPane = (region: ShellRegionId) =>
-    restoringPlan() && !project() && !shell.mobileViewport
+    restoringPlan() && !project() && !layout.mobileViewport()
       ? shell.panels.regionPanes()[region]
       : null
   const placeholder = createMemo(() => {
@@ -76,7 +78,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       .filter(item => item.id !== project()?.id && item.valid !== false)
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
       .slice(0, 6)
-      .map(({ id, name }) => ({ id, name, icon: library.icons[id] }))
+      .map(({ id, name }) => ({ id, name, icon: library.icons()[id] }))
   )
   const { registry } = shell.ideActions
   const menuLabels = createMemo(() => registry.menuLabels(), {
@@ -108,27 +110,27 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       return shell.panels.activePanel()
     },
     get primary() {
-      return sidebar.primaryItems
+      return session.navigation.sidebarPrimaryItems()
     },
     get footer() {
-      return sidebar.footerItems
+      return session.navigation.sidebarFooterItems()
     },
     get mobile() {
-      return sidebar.mobileItems
+      return session.navigation.mobileTabItems()
     },
     regions: {
       get left() {
-        return sidebar.desktopPane ?? restoringPane('left')
+        return sidebarLayout.desktopSidebarPaneId() ?? restoringPane('left')
       },
       get right() {
-        return sidebar.secondaryPane ?? restoringPane('right')
+        return sidebarLayout.desktopSecondaryPaneId() ?? restoringPane('right')
       }
     },
     get mobilePane() {
-      return sidebar.mobilePane
+      return sidebarLayout.mobileSidebarPaneId()
     },
     get mobileViewport() {
-      return shell.mobileViewport
+      return layout.mobileViewport()
     }
   }
   const shortcuts = createMemo(() => {
@@ -143,14 +145,14 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   })
   const windowStyle = createMemo(() => {
     const style: Record<string, string | number> = {}
-    for (const [name, value] of Object.entries(shell.windowChromeStyle))
+    for (const [name, value] of Object.entries(layout.windowChromeStyle()))
       if (value !== undefined) style[name] = value
     return style
   })
   const { language } = editor
-  const buildState = output.build.state[0]
+  const buildState = output.build.state
   const pendingChord = createMemo(() => {
-    const stroke = shell.pendingChord
+    const stroke = session.shortcuts.pending()
     return stroke ? displayKeybindParts(stroke, isMacPlatform()) : null
   })
   const state: WorkbenchState = {
@@ -159,10 +161,10 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       return restore()
     },
     get hasEditor() {
-      return shell.hasEditor
+      return shell.hasEditor()
     },
     get hasProject() {
-      return shell.hasProject
+      return shell.hasProject()
     },
     get project() {
       return projectInfo()
@@ -172,14 +174,14 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     agent: {
       get running() {
-        return shell.agent()?.running() ?? false
+        return session.agent()?.running() ?? false
       }
     },
     get shortcuts() {
       return shortcuts()
     },
     get dirtyCount() {
-      return shell.dirtyCount
+      return shell.dirtyCount()
     },
     get runtimeKind() {
       return library.workspace.runtimeKind()
@@ -193,7 +195,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     navigation,
     commandBar,
-    sidebar: page.sidebar.host,
+    sidebar: session.sidebar.host,
     get workflows() {
       return workflows.requests()
     },
@@ -208,7 +210,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
     },
     library: {
       get visible() {
-        return library.visible
+        return library.visible()
       },
       get loading() {
         return library.workspace.loading()
@@ -225,13 +227,13 @@ export function createSessionState(context: SessionContext): WorkbenchState {
         return output.panel.activeTab()
       },
       get tabs() {
-        return output.tabs
+        return output.tabs()
       },
       get size() {
         return output.panel.size()
       },
       get maximized() {
-        return output.maximized
+        return output.maximized()
       }
     },
     status: {
@@ -239,28 +241,28 @@ export function createSessionState(context: SessionContext): WorkbenchState {
         return status.cursor
       },
       get problems() {
-        return status.problems
+        return session.projectDiagnostics.counts()
       },
       get languageStatus() {
-        return language.status[0]()
+        return language.status()
       },
       get languageBusy() {
         return language.busy()
       },
       get languageError() {
-        return language.error[0]()
+        return language.error()
       },
       get indexing() {
-        return language.indexing[0]()
+        return language.indexing()
       },
       get branch() {
-        return status.git?.branch ?? null
+        return session.git.gitStatus()?.branch ?? null
       },
       get gitChanges() {
-        return status.git?.entries.length ?? 0
+        return session.git.gitStatus()?.entries.length ?? 0
       },
       get hints() {
-        return status.hints
+        return status.hints()
       }
     },
     build: {
@@ -280,7 +282,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
         return output.build.tested()?.title ?? null
       },
       get watching() {
-        return output.build.watchEnabled[0]()
+        return output.build.watchEnabled()
       },
       get exports() {
         return output.build.exports()
@@ -296,10 +298,10 @@ export function createSessionState(context: SessionContext): WorkbenchState {
       }
     },
     get connectMinecraft() {
-      return page.liveReload.attention()
+      return session.liveReload.attention()
     },
     get canLeaveWorld() {
-      return page.liveReload.canLeaveWorld()
+      return session.liveReload.canLeaveWorld()
     },
     get pendingChord() {
       return pendingChord()
@@ -310,7 +312,7 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   }
   /** The project whose layout the user sees. A switch shows the new one before its own tabs restore. */
   const settledProject = createMemo(() => {
-    const isSettled = !library.workspace.loading() && (library.recovery?.ready[0]() ?? true)
+    const isSettled = !library.workspace.loading() && (library.recovery?.ready() ?? true)
     return restorePhase() === 'idle' && isSettled ? projectInfo() : null
   })
   const whileSettled =

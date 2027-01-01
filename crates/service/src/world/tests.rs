@@ -616,7 +616,7 @@ mod partitioned_world_preview_tests {
         let bytes = preview::load_world_regions(&state, request(vec![[0, 0], [1, 0]], Vec::new()))
             .await
             .unwrap();
-        assert_eq!(&bytes[..4], b"SWR9");
+        assert_eq!(&bytes[..4], b"SWRA");
         assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 3);
         let read_mesh = |x, z, y| {
             let admitted = world_preview_session(&state, &session_id).unwrap();
@@ -720,7 +720,9 @@ mod partitioned_world_preview_tests {
             .unwrap()
             .mesh_part(salp_world::WorldRegionPart::Section(0))
             .unwrap();
-        assert!(decoded.positions.is_empty());
+        assert!(decoded.rects.is_empty());
+        assert!(decoded.crosses.is_empty());
+        assert!(decoded.groups.is_empty());
         assert!(decoded.model_instances.is_empty());
         assert!(decoded
             .pick_columns

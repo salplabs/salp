@@ -139,7 +139,7 @@ describe('renaming', () => {
 describe('definitions and references', () => {
   const preview = () => document.querySelector<HTMLElement>('[data-peek]')
   const button = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>('.salp-code-panel button')].find(
+    [...document.querySelectorAll<HTMLButtonElement>('.pegea-panel button')].find(
       element => (element.ariaLabel ?? (element.title || element.textContent)) === name
     )
   const openTab = () => button('Open in tab')!.click()

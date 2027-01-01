@@ -5,11 +5,11 @@ import { createGeometryCommands } from './geometryCommands'
 
 it('selects the authored bone before the native outliner lookup publishes its new membership', () => {
   const geometry: EditableGeometry = { description: { identifier: 'qa:geometry' }, bones: [] }
-  const document = createSignal<GeometryDocument>(
+  const [document, setDocument] = createSignal<GeometryDocument>(
     { formatVersion: '1.12.0', geometries: [geometry], extras: {}, legacy: false },
     { equals: false }
   )
-  const activeGeometry = createMemo(() => document[0]().geometries[0]!)
+  const activeGeometry = createMemo(() => document().geometries[0]!)
   const bones = createMemo(() => activeGeometry().bones, { equals: false })
   const boneByName = createMemo(() => new Map(bones().map(bone => [bone.name, bone])))
   const selectBone = vi.fn<(bone: EditableBone) => void>()
@@ -20,7 +20,7 @@ it('selects the authored bone before the native outliner lookup publishes its ne
     isElementLocked: () => false,
     mutate: (edit: () => void) => {
       edit()
-      document[1](value => value)
+      setDocument(value => value)
     },
     selectBone,
     setBoneExpanded: vi.fn()
@@ -52,7 +52,7 @@ it('lets the panel map a new cube before it is added', () => {
 it('refuses to paste a loose locator when there is no target bone', () => {
   const mutate = vi.fn((action: () => void) => action())
   const commands = createGeometryCommands({
-    modelClipboard: [() => ({ bones: [], cubes: [], locators: [['hand', [0, 0, 0]]] })],
+    modelClipboard: () => ({ bones: [], cubes: [], locators: [['hand', [0, 0, 0]]] }),
     activeGeometry: () => ({ description: { identifier: 'geometry.empty' }, bones: [] }),
     currentBone: () => null,
     mutate

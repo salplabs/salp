@@ -12,15 +12,15 @@ vi.mock('~/utils/keyboard', () => ({ isMacPlatform: () => true }))
 it('keeps equal menu publications off native IPC and sends only real availability changes', async () => {
   const scope = createLifetime()
   const state = scope.run(() => {
-    const revision = createSignal(0),
-      dirty = createSignal(false)
+    const [revision, setRevision] = createSignal(0),
+      [dirty, setDirty] = createSignal(false)
     const groups: IdeMenuGroup[] = [
       {
         id: 'File',
         entries: [
           {
             type: 'action',
-            action: { id: 'file.save', title: 'Save', disabled: () => !dirty[0]() }
+            action: { id: 'file.save', title: 'Save', disabled: () => !dirty() }
           }
         ]
       }
@@ -29,8 +29,8 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
       shell: {
         actionContext: () => ({
           hasProject: true,
-          dirtyCount: dirty[0]() ? 1 : 0,
-          actionRevision: revision[0]()
+          dirtyCount: dirty() ? 1 : 0,
+          actionRevision: revision()
         }),
         ideActions: {
           registry: {
@@ -40,16 +40,16 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
       },
       library: { workspace: { runtimeKind: () => 'tauri' } }
     })
-    return { revision, dirty }
+    return { revision, setRevision, setDirty }
   })
   try {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     for (let tick = 1; tick <= 8; tick++) {
-      state.revision[1](tick)
+      state.setRevision(tick)
       await whenSettled()
     }
     expect(send).toHaveBeenCalledTimes(1)
-    state.dirty[1](true)
+    state.setDirty(true)
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     expect(send.mock.calls.at(-1)).toEqual([
       [
@@ -70,14 +70,14 @@ it('keeps equal menu publications off native IPC and sends only real availabilit
       ]
     ])
     for (let tick = 9; tick <= 16; tick++) {
-      state.revision[1](tick)
+      state.setRevision(tick)
       await whenSettled()
     }
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     scope.dispose()
   }
-  state.dirty[1](false)
+  state.setDirty(false)
   await whenSettled()
   expect(send).toHaveBeenCalledTimes(2)
 })
@@ -100,7 +100,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
   const groups = vi.fn((..._: unknown[]) => [])
   const mount = () => {
     const scope = createLifetime()
-    const dirty = scope.run(() => {
+    const [, setDirty] = scope.run(() => {
       const count = createSignal(0)
       useNativeMenu({
         shell: {
@@ -111,7 +111,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
       })
       return count
     })
-    return { scope, dirty }
+    return { scope, setDirty }
   }
   const first = mount()
   const second = mount()
@@ -121,7 +121,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
     tick()
     first.scope.dispose()
     expect(frames.size).toBe(1)
-    second.dirty[1](2)
+    second.setDirty(2)
     await whenSettled()
     expect(groups).not.toHaveBeenCalled()
     tick()
@@ -135,7 +135,7 @@ it('resolves the latest menu only after paint and cancels pending frames on disp
 
 it.each(['finishes', 'hangs'])('holds the menu back until the restore %s', async outcome => {
   vi.useFakeTimers()
-  const phase = createSignal<'opening' | 'idle'>('opening')
+  const [phase, setPhase] = createSignal<'opening' | 'idle'>('opening')
   const groups = vi.fn(() => [])
   const scope = createLifetime()
   scope.run(() =>
@@ -143,9 +143,7 @@ it.each(['finishes', 'hangs'])('holds the menu back until the restore %s', async
       shell: {
         actionContext: () => ({ hasProject: true, dirtyCount: 0 }),
         ideActions: { registry: { menuGroups: groups } },
-        get restorePhase() {
-          return phase[0]()
-        }
+        restorePhase: phase
       },
       library: { workspace: { runtimeKind: () => 'tauri' } }
     })
@@ -153,7 +151,7 @@ it.each(['finishes', 'hangs'])('holds the menu back until the restore %s', async
   try {
     await vi.advanceTimersByTimeAsync(1500)
     expect(groups).not.toHaveBeenCalled()
-    if (outcome === 'finishes') phase[1]('idle')
+    if (outcome === 'finishes') setPhase('idle')
     await vi.advanceTimersByTimeAsync(outcome === 'finishes' ? 300 : 1000)
     expect(groups).toHaveBeenCalled()
   } finally {

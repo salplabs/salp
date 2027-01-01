@@ -603,7 +603,9 @@ impl IndexWorkspace {
         workspace.data = Arc::new(data);
     }
 
-    fn write(self, db: &mut IndexInputs, change: impl FnOnce(&mut IndexWorkspaceInputs)) {
+    /// Change several inputs at once. The inputs are cloned and compared only
+    /// once.
+    pub fn update(self, db: &mut IndexInputs, change: impl FnOnce(&mut IndexWorkspaceInputs)) {
         let mut inputs = self.data(db).inputs.clone();
         change(&mut inputs);
         self.replace(db, inputs);
@@ -636,7 +638,7 @@ macro_rules! inputs {
                 /// Equal values change nothing.
                 pub fn $set(self, db: &mut IndexInputs, value: $type) {
                     if *self.$name(db) != value {
-                        self.write(db, |inputs| inputs.$name = value);
+                        self.update(db, |inputs| inputs.$name = value);
                     }
                 }
             )*

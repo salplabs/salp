@@ -1,7 +1,6 @@
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import {
   createEffect,
-  createMemo,
   createSignal,
   Errored,
   Loading,
@@ -73,8 +72,7 @@ export function ModelEditor(props: { model: ModelPaneModel }) {
   )
 }
 function ModelEditorContent(props: { model: ModelPaneModel }) {
-  const model = createMemo(() => props.model)
-  const studio = untrack(() => useModelRuntime(model()))
+  const studio = useModelRuntime(untrack(() => props.model))
   return (
     <Loading fallback={<LoadingState label="Loading Model Studio" variant="fill" />}>
       <ModelStudioView studio={studio} />
@@ -83,8 +81,8 @@ function ModelEditorContent(props: { model: ModelPaneModel }) {
 }
 /** Parts lists the bones of the model and the parts of the entity that shows it. */
 function isReady({ api, preview }: ReturnType<typeof useModelRuntime>) {
-  if (!api || preview.error[0]()) return true
-  if (api.loading[0]() || preview.loading[0]()) return false
+  if (!api || preview.error()) return true
+  if (api.loading() || preview.loading()) return false
   return preview.exposed.entityResolved() || !preview.exposed.projectIndexReady()
 }
 export function ModelStudioView(props: { studio: ReturnType<typeof useModelRuntime> }) {
@@ -132,7 +130,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
       if (message) showMessage('model', message, 'warning')
     }
   }
-  const focus = () => api.studioFocus[0]()
+  const focus = () => api.studioFocus()
   const openFile = (path: string, openerId: string, options?: ContributedFileOpenOptions) =>
     api.openFile(path, openerId, options)
   const heading = createInspectorHeading({ api, preview: studio.preview, selection, openFile })
@@ -157,7 +155,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
         layout.setOpen('inspector', true)
         if (part.kind === 'clip') return void heading.pickClip(part.id)
         selection.setController(part.id)
-        api.studioFocus[1]('behaviour')
+        api.setStudioFocus('behaviour')
       })
   )
   // An undo or redo the studio refused (a file changed elsewhere) says why.
@@ -209,10 +207,10 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
             }
           />
         </Show>
-        <Show when={api.assetError[0]()}>
+        <Show when={api.assetError()}>
           <Alert
             tone="warning"
-            title={api.assetError[0]() ?? ''}
+            title={api.assetError() ?? ''}
             actions={
               <Button
                 label="Retry linked assets"
@@ -222,8 +220,8 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
             }
           />
         </Show>
-        <Show when={api.error[0]()}>
-          <Alert tone="danger" title={api.error[0]() ?? ''} />
+        <Show when={api.error()}>
+          <Alert tone="danger" title={api.error() ?? ''} />
         </Show>
         <EditorPanelHost
           layout={{
@@ -326,7 +324,7 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
                   label="Graph editor"
                   icon="chart-spline"
                   size="xs"
-                  pressed={api.timelineView[0]() === 'graph'}
+                  pressed={api.timelineView() === 'graph'}
                   onPressedChange={value => api.setTimelineView(value ? 'graph' : 'dope')}
                 />
                 <ToolbarButton
@@ -357,11 +355,11 @@ function ModelEditableView(props: { studio: ReturnType<typeof useModelRuntime> }
               case 'preview':
                 return (
                   <Show
-                    when={!api.missingGeometry[0]()}
+                    when={!api.missingGeometry()}
                     fallback={
                       <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
                         <div class="flex w-full max-w-sm flex-col gap-2">
-                          <MissingAssetsNotice missing={api.missingAssets[0]()} />
+                          <MissingAssetsNotice missing={api.missingAssets()} />
                           <ModelGeometrySetupCard api={api} preview={studio.preview} />
                         </div>
                       </div>

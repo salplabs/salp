@@ -20,7 +20,18 @@ pub(super) fn encode(
     let open = content.open_json()?;
     let root = open.view();
     let path = salp_bedrock_catalog::PackRoots::project_path(path, packs);
-    let rules = BedrockCatalog::formatting_languages(&path, Some(root), None)?;
+    let Some(rules) = BedrockCatalog::formatting_languages(&path, Some(root), None) else {
+        // Encode the document here, because the caller would parse the original
+        // source again.
+        return matches!(
+            content,
+            ModuleContent::Document {
+                passthrough: false,
+                ..
+            }
+        )
+        .then(|| salp_pipeline::encode_content(content, mode));
+    };
     let paths = rules.automaton();
     let scratch = RefCell::new(String::new());
     let writer = Cursor {
@@ -178,6 +189,22 @@ fn supported_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_source_without_rules_finishes_with_the_open_document() {
+        let content = ModuleContent::Source {
+            text: r#"{ "$schema": "example", "value": 1 }"#.into(),
+            passthrough: false,
+        };
+        let bytes = encode(
+            &Default::default(),
+            "BP/a.json",
+            &content,
+            BuildMode::Production,
+        );
+        assert_eq!(bytes.unwrap(), br#"{"value":1}"#);
+    }
+
     #[test]
     fn embedded_edited_values_are_compacted_during_encoding() {
         let value = ModuleContent::json(serde_json::json!({

@@ -72,6 +72,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
     await action()
     return true
   })
+  const packRoots = vi.fn(() => ({ behaviorPack: 'packs/behavior', resourcePack: 'RP' }))
   let intake!: ReturnType<typeof useIdeFileIntake>
   const wrapper = mountOwner(() => {
     intake = useIdeFileIntake({
@@ -79,9 +80,9 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
       documents,
       files,
       initialWorkspaceReady,
-      packRoots: () => ({ behaviorPack: 'packs/behavior', resourcePack: 'RP' }),
+      packRoots,
       open,
-      changed,
+      captureFileChangeNotifications: () => changed,
       refresh,
       withDirtyGuard,
       toast: { add }
@@ -93,6 +94,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
   })
   return {
     intake,
+    packRoots,
     workspace,
     documents,
     files,
@@ -173,7 +175,7 @@ it.each(['before restore', 'during restore'])(
     const delivering = Promise.resolve(onLaunch([input]))
     await flushPromises()
     expect(f.open).not.toHaveBeenCalled()
-    expect(f.files.count[0]()).toBe(0)
+    expect(f.files.count()).toBe(0)
     f.documents.controller.reset()
     f.documents.controller.bindAuthoredProject(restored)
     f.workspace.select(() => restored)
@@ -181,7 +183,7 @@ it.each(['before restore', 'during restore'])(
     await delivering
     expect(f.workspace.currentProject()).toBe(restored)
     expect(f.open.mock.calls[0]![0]).toMatch(/\/launched\.json$/)
-    expect(f.files.count[0]()).toBe(1)
+    expect(f.files.count()).toBe(1)
   }
 )
 
@@ -202,19 +204,21 @@ it('opens an OS launch standalone while a project is active instead of asking', 
   await vi.mocked(listenFileLaunch).mock.calls[0]![0]([input])
   expect(f.open.mock.calls[0]![0]).toMatch(/^__opened__\/[^/]+\/launched\.json$/)
   expect(f.fs.writeBytes).not.toHaveBeenCalled()
-  expect(f.files.count[0]()).toBe(1)
+  expect(f.files.count()).toBe(1)
 })
 
 it('imports files into the definition scope and configured pack, avoids collisions and opens each result', async () => {
   const f = setup()
   f.storage.set('packs/behavior/entities/custom.json', new Uint8Array())
-  await f.intake.accept([file('custom.json')], undefined, 'import')
+  const importing = f.intake.accept([file('custom.json')], undefined, 'import')
+  f.packRoots.mockReturnValue({ behaviorPack: 'other', resourcePack: 'RP' })
+  await importing
   expect(f.add.mock.calls).toEqual([])
   expect(classifyBedrockFile).toHaveBeenCalledWith('custom.json', '{"minecraft:entity": {}}')
   const path = f.fs.writeBytes.mock.calls[0]![0]
   expect(path).toMatch(/^packs\/behavior\/entities\/custom.+\.json$/)
   expect(f.fs.createDirectory).toHaveBeenCalledWith('packs/behavior/entities')
-  expect(f.changed).toHaveBeenCalledWith(path, '{"minecraft:entity": {}}', 1)
+  expect(f.changed).toHaveBeenCalledWith(path, '{"minecraft:entity": {}}', { revision: 1 })
   expect(f.open).toHaveBeenCalledWith(path)
   expect(f.storage.get('packs/behavior/entities/custom.json')).toEqual(new Uint8Array())
 })
@@ -222,6 +226,8 @@ it('imports files into the definition scope and configured pack, avoids collisio
 it('honors an explicit explorer folder instead of guessing', async () => {
   const f = setup()
   await f.intake.accept([file('custom.json')], 'packs/behavior/entities/bosses')
+  expect(classifyBedrockFile).not.toHaveBeenCalled()
+  expect(f.packRoots).not.toHaveBeenCalled()
   expect(f.open).toHaveBeenCalledWith('packs/behavior/entities/bosses/custom.json')
 })
 
@@ -592,7 +598,7 @@ it('opens a file dropped onto the code editor before its input handler can inser
   const f = setup(false)
   const input = file('dropped.json')
   vi.mocked(filesFromDrop).mockResolvedValue([input])
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   const insertFileText = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', insertFileText)
   const event = dropEvent()
@@ -602,7 +608,7 @@ it('opens a file dropped onto the code editor before its input handler can inser
   expect(insertFileText).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(f.open).toHaveBeenCalledOnce())
   expect(f.open.mock.calls[0]![0]).toMatch(/\/dropped\.json$/)
-  expect(f.files.count[0]()).toBe(1)
+  expect(f.files.count()).toBe(1)
 })
 
 it('claims external files over visual editor groups before their native drop handlers consume them', async () => {
@@ -622,7 +628,7 @@ it('keeps delayed drop handles tied to the project that received the drop', asyn
   const f = setup()
   const handles = Promise.withResolvers<OpenedFile[]>()
   vi.mocked(filesFromDrop).mockReturnValueOnce(handles.promise)
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   surface.dispatchEvent(dropEvent())
   const next = { ...f.opened, id: 'other' }
   f.workspace.select(() => next)
@@ -656,7 +662,7 @@ it('keeps Explorer drop handlers in control of their selected import directory',
 
 it('leaves internal text drags inside the code editor with its input handler', () => {
   const f = setup(false)
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   const moveSelection = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', moveSelection)
   surface.dispatchEvent(dropEvent(['text/plain']))
@@ -667,7 +673,7 @@ it('leaves internal text drags inside the code editor with its input handler', (
 
 it('removes the editor drop interception when its intake component unmounts', () => {
   const f = setup(false)
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   const editorDrop = vi.fn()
   surface.addEventListener('drop', editorDrop)
   f.wrapper.unmount()
@@ -679,7 +685,7 @@ it('removes the editor drop interception when its intake component unmounts', ()
 
 it('leaves in-page drags that WebKit reports as Files with their own drop targets', async () => {
   setup(false)
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   surface.parentElement!.setAttribute('data-salp-editor-group', 'text')
   const dropTab = vi.fn((event: Event) => event.preventDefault())
   surface.addEventListener('drop', dropTab)
@@ -782,7 +788,7 @@ it('imports an archive dropped on a modal dialog that makes the library inert', 
 it('opens editor drops without asking whether to import them', async () => {
   const f = setup()
   vi.mocked(filesFromDrop).mockResolvedValue([file('loose.json')])
-  dropSurface('salp-code').dispatchEvent(dropEvent())
+  dropSurface('pegea').dispatchEvent(dropEvent())
   await vi.waitFor(() => expect(f.open).toHaveBeenCalled())
   expect(f.fs.writeBytes).not.toHaveBeenCalled()
 })
@@ -792,20 +798,20 @@ it('opens a dropped file where the split monitor last hovered, then tabs the res
   const dnd = await import('~/workbench/editor/dnd')
   vi.mocked(filesFromDrop).mockResolvedValue([file('first.json'), file('second.json')])
   const monitor = dnd.installFileDropMonitor({})
-  dnd.salpDropHover[1](() => ({ groupId: 'g1', mode: 'after' }))
+  dnd.setSalpDropHover(() => ({ groupId: 'g1', mode: 'after' }))
   flush()
-  dropSurface('salp-code').dispatchEvent(dropEvent())
+  dropSurface('pegea').dispatchEvent(dropEvent())
   await vi.waitFor(() => expect(f.open).toHaveBeenCalledTimes(2))
   expect((f.open.mock.calls as unknown[][])[0]![1]).toEqual({ groupId: 'g1', mode: 'after' })
   expect((f.open.mock.calls as unknown[][])[1]![1]).toEqual({ groupId: 'g1', mode: 'open' })
   flush()
-  expect(dnd.salpDropHover[0]()).toBeNull()
+  expect(dnd.salpDropHover()).toBeNull()
   monitor()
 })
 
 it('leaves composer drops inside editor groups to the composer', async () => {
   const f = setup()
-  const surface = dropSurface('salp-code')
+  const surface = dropSurface('pegea')
   surface.parentElement!.setAttribute('data-salp-editor-group', 'agent')
   surface.setAttribute('data-salp-drop-zone', 'composer')
   const consume = vi.fn((event: Event) => {

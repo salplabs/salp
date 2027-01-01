@@ -22,7 +22,7 @@ export function TextureEditor(props: { model: TexturePaneModel }) {
 /** Every texture opens in Texture Studio; without an edit context it is shown read-only. */
 function TextureEditorContent(props: { model: TexturePaneModel }) {
   const model = untrack(() => props.model)
-  const { path, context, objectUrl } = model.getSnapshot().props
+  const { path, context, objectUrl } = untrack(model.props)
   return (
     <Show
       when={context && model.commands.resource()}

@@ -9,11 +9,11 @@ export function StudioStatus(props: { runtime: SpatialRuntime }) {
     typeof window !== 'undefined' && /[?&](worldPerf|studioPerf)\b/.test(window.location.search)
   // With nothing under the pointer the chip teaches navigation instead.
   const navigation = () =>
-    s.touchInput[0]()
+    s.touchInput()
       ? 'Scroll orbit · Shift+scroll pan · Pinch zoom · ? shortcuts'
       : 'Right-drag look · WASD fly · Middle-drag orbit · ? shortcuts'
   const hover = () => {
-    const value = s.hover[0]()
+    const value = s.hover()
     if (!value) return navigation()
     const cell = `${value.cell.x}, ${value.cell.y}, ${value.cell.z}`
     return value.block
@@ -27,8 +27,8 @@ export function StudioStatus(props: { runtime: SpatialRuntime }) {
     return size ? `${size.x} × ${size.y} × ${size.z}` : null
   }
   const stats = () => {
-    const parts = [s.busy[0]() ? 'Applying…' : null, `Fly speed ${Math.round(s.speed[0]())}`]
-    const value = perf ? s.stats[0]() : null
+    const parts = [s.busy() ? 'Applying…' : null, `Fly speed ${Math.round(s.speed())}`]
+    const value = perf ? s.stats() : null
     if (value)
       parts.push(
         `${value.fps} fps · ${value.drawCalls} draws · ${(value.triangles / 1000).toFixed(0)}k tris · ${value.regions} regions`

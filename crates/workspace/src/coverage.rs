@@ -163,9 +163,9 @@ impl WorkspaceSources {
         }
     }
 
-    /// Forget missing files. Only a watcher that saw all changes since
-    /// `start` can vouch for the next search. Pass no exclusions when
-    /// changes behind links can go unseen.
+    /// Forget missing files. The next search can only be skipped if a watcher
+    /// saw all changes since `start`. Pass no exclusions when changes behind
+    /// links can go unseen.
     pub fn finish_walk<'a>(
         &self,
         start: WalkStart,

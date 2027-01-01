@@ -140,8 +140,6 @@ impl WorldRegionSource<'_> {
             palette: self.palette.clone(),
             rects: Vec::new(),
             crosses: Vec::new(),
-            positions: Vec::new(),
-            faces: Vec::new(),
             groups: Vec::new(),
             model_instances: Vec::new(),
             pick_columns: Vec::new(),

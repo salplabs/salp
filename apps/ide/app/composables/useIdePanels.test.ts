@@ -141,14 +141,14 @@ describe('useIdePanels', () => {
   })
 
   it('mirrors the current islands live and preserves that layout across reloads', async () => {
-    const side = createSignal<'left' | 'right'>('left')
+    const [side, setSide] = createSignal<'left' | 'right'>('left')
     const storage = panelStorage()
     const scope = createLifetime()
-    const panels = scope.run(() => useIdePanels({ storage, primarySide: () => side[0]() }))!
+    const panels = scope.run(() => useIdePanels({ storage, primarySide: () => side() }))!
     panels.onProjectOpened()
     panels.showSidebar('agent')
     panels.movePane('search', 'right')
-    side[1](() => 'right')
+    setSide(() => 'right')
     await whenSettled()
     await whenSettled()
     expect(panels.regionPanes()).toEqual({ left: 'agent', right: 'explorer' })
@@ -157,15 +157,6 @@ describe('useIdePanels', () => {
     await whenSettled()
     expect(restored.layout()).toEqual(panels.layout())
     scope.dispose()
-  })
-
-  it('closes mobile nav when showing a panel', async () => {
-    const panels = useIdePanels()
-    panels.setMobileNavOpen(true)
-    panels.showPanel('build')
-    await whenSettled()
-    expect(panels.mobileNavOpen()).toBe(false)
-    expect(panels.activePanel()).toBe('build')
   })
 })
 

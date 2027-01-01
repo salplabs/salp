@@ -6,6 +6,7 @@ import { createSignal, createRoot, flush } from '@solidjs/signals'
 import { beforeEach, expect, it, vi } from 'vite-plus/test'
 import { createEmptyDocuments } from '../../../../../test/emptyDocuments'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { writeEntries } from '~/utils/projectFiles'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import { createExplorerClipboardStore } from '~/utils/explorerClipboard'
 import type { FileTreeEntry } from '~/utils/fileTree'
@@ -79,18 +80,27 @@ function fixture(seedMembers?: NonNullable<SidebarHost['featureGroups']>['seedMe
     },
     captureProjectOperation: () =>
       captureProjectOperation(() => project.currentProject(), documents),
-    applyMutation: applied,
-    notifyMutation: notify,
+    applyMutation(change: Parameters<SidebarHost['applyMutation']>[0]) {
+      if (change.kind === 'rename' || change.kind === 'delete') return applied(change)
+      const operation = captureProjectOperation(project.currentProject, documents)!
+      return writeEntries(operation, documents, change, notify)
+    },
     openFile,
     openEditors: [],
     withDirtyGuard
   } as unknown as SidebarHost
   const refreshDirectories = vi.fn(async () => {})
   const expand = vi.fn(async () => {})
+  const [pendingCreate, setPendingCreate] = createSignal(null)
+  const [renamingPath, setRenamingPath] = createSignal(null)
+  const [filterInput, setFilterInput] = createSignal('')
   const tree = {
-    pendingCreate: createSignal(null),
-    renamingPath: createSignal(null),
-    filterInput: createSignal(''),
+    pendingCreate,
+    setPendingCreate,
+    renamingPath,
+    setRenamingPath,
+    filterInput,
+    setFilterInput,
     siblingNames: () => [],
     findEntry: (path: string) => file(path),
     refreshDirectories,
@@ -153,7 +163,7 @@ it.each([
   const createTexture = vi.fn()
   Object.assign(f.host, { packRoots: {}, createTexture })
   await f.commands.startCreate('file', parent)
-  f.commands.inputValue[1](() => name)
+  f.commands.setInputValue(() => name)
   await whenSettled()
   await f.commands.commitCreate()
   expect(createTexture).toHaveBeenCalledExactlyOnceWith(draft)
@@ -175,7 +185,7 @@ it.each([
     f.fs.exists.mockImplementation(async path => path === 'BP')
     Object.assign(f.host, { packRoots: {}, createStructure })
     await f.commands.startCreate('file', parent)
-    f.commands.inputValue[1](() => name)
+    f.commands.setInputValue(() => name)
     await whenSettled()
     await f.commands.commitCreate()
     expect(createStructure).toHaveBeenCalledExactlyOnceWith(directory, 'house')
@@ -192,7 +202,7 @@ it.each([
   Object.assign(f.host, { packRoots: {}, createStructure })
   f.fs.exists.mockImplementation(async path => existing.includes(path))
   await f.commands.startCreate('file', 'RP')
-  f.commands.inputValue[1](() => 'house.mcstructure')
+  f.commands.setInputValue(() => 'house.mcstructure')
   await whenSettled()
   await f.commands.commitCreate()
   expect(createStructure).not.toHaveBeenCalled()
@@ -210,7 +220,7 @@ it('still creates other files and image-named folders directly', async () => {
     ['directory', 'icons.png']
   ] as const) {
     await f.commands.startCreate(kind, 'RP')
-    f.commands.inputValue[1](() => name)
+    f.commands.setInputValue(() => name)
     await whenSettled()
     await f.commands.commitCreate()
   }
@@ -346,6 +356,7 @@ it('revokes the captured dirty-delete callback immediately on Close, before sign
   expect(f.applied).toHaveBeenCalledWith({
     kind: 'delete',
     path: 'b.json',
+    discard: false,
     isCurrent: expect.any(Function)
   })
 })
@@ -466,12 +477,7 @@ it('publishes successful restores before runtime releases the recovery copy', as
   trashMocks.restore.mockImplementationOnce(async (_fs, _id, options) => {
     expect(f.notify).not.toHaveBeenCalled()
     await options.publish('nested/a.json')
-    expect(f.notify).toHaveBeenCalledWith({
-      kind: 'copy',
-      path: 'a.json',
-      to: 'nested/a.json',
-      requirePublication: true
-    })
+    expect(f.notify).toHaveBeenCalledWith([{ kind: 'rescan', path: 'nested/a.json' }])
     expect(f.refreshDirectories).toHaveBeenCalledWith(['nested'])
     return 'nested/a.json'
   })
@@ -529,7 +535,7 @@ it('stops a multi-delete when the first admitted deletion completes after projec
   first.resolve(undefined)
   await pending
   expect(f.applied.mock.calls).toEqual([
-    [{ kind: 'delete', path: 'a.json', isCurrent: expect.any(Function) }]
+    [{ kind: 'delete', path: 'a.json', discard: false, isCurrent: expect.any(Function) }]
   ])
   expect(f.refreshDirectories).not.toHaveBeenCalled()
   expect(f.add).not.toHaveBeenCalled()
@@ -546,6 +552,7 @@ it('retains the project owner that displayed a delete confirmation', async () =>
   expect(f.applied).toHaveBeenCalledWith({
     kind: 'delete',
     path: 'new.json',
+    discard: false,
     isCurrent: expect.any(Function)
   })
 })
@@ -580,7 +587,7 @@ it.each(['project', 'controller'] as const)(
     expect(f.notify).not.toHaveBeenCalled()
     expect(f.refreshDirectories).not.toHaveBeenCalled()
     expect(f.reveal).not.toHaveBeenCalled()
-    expect(f.tree.renamingPath[0]()).toBeNull()
+    expect(f.tree.renamingPath()).toBeNull()
     expect(f.add).not.toHaveBeenCalled()
   }
 )
@@ -594,6 +601,7 @@ it('continues confirmed multi-delete after an ordinary per-file failure in the c
   expect(f.applied).toHaveBeenLastCalledWith({
     kind: 'delete',
     path: 'b.json',
+    discard: false,
     isCurrent: expect.any(Function)
   })
   expect(f.add).toHaveBeenCalledTimes(2)
@@ -646,7 +654,7 @@ it('awaits an admitted deletion and reports its actual failure after retirement 
 it('renames to the name typed when it repeats the extension the field kept', async () => {
   const f = fixture()
   f.commands.startRename(file('RP/textures/old.png'))
-  f.commands.inputValue[1]('new.png.png')
+  f.commands.setInputValue('new.png.png')
   await whenSettled()
   await f.commands.commitRename()
   expect(f.applied).toHaveBeenCalledWith({
@@ -661,7 +669,7 @@ it('does not rename onto a file in another folder, but changes the case of a nam
   f.fs.exists.mockResolvedValue(true)
   const rename = async (name: string) => {
     f.commands.startRename(file('a.json'))
-    f.commands.inputValue[1](name)
+    f.commands.setInputValue(name)
     await whenSettled()
     await f.commands.commitRename()
   }
@@ -691,7 +699,7 @@ it.each(['rename', 'move', 'paste'] as const)(
     f.applied.mockReturnValueOnce(disk.promise)
     if (action === 'rename') {
       f.commands.startRename(folder)
-      f.commands.inputValue[1]('new')
+      f.commands.setInputValue('new')
       await whenSettled()
     } else if (action === 'paste') {
       f.commands.setClipboard([folder], 'cut')
@@ -749,12 +757,9 @@ it('reports completed import batches and retains partial-write failures for insp
   taskProgress.dismiss(failed.id)
   expect(writeFiles).toHaveBeenCalledTimes(2)
   expect(f.notify).toHaveBeenCalledWith(
-    expect.objectContaining({
-      kind: 'createMany',
-      files: expect.arrayContaining([{ path: '0.txt', content: 'x' }])
-    })
+    expect.arrayContaining([{ kind: 'add', path: '0.txt', content: 'x' }])
   )
-  expect(f.notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'copy', to: '' }))
+  expect(f.notify).toHaveBeenLastCalledWith([{ kind: 'rescan', path: '' }])
 })
 
 it('imports folder selections in binary batches, preserves paths and reserves collisions from one listing', async () => {
@@ -853,11 +858,7 @@ it.each(['move', 'copy'] as const)(
       await whenSettled()
       await f.commands.paste({ path: 'target', name: 'target', kind: 'directory' })
       expect(f.fs.copy).toHaveBeenCalledExactlyOnceWith('BP', 'target/BP')
-      expect(f.notify).toHaveBeenCalledExactlyOnceWith({
-        kind: 'copy',
-        path: 'BP',
-        to: 'target/BP'
-      })
+      expect(f.notify).toHaveBeenCalledExactlyOnceWith([{ kind: 'rescan', path: 'target/BP' }])
     }
     expect(f.fs.list).not.toHaveBeenCalled()
     expect(f.fs.writeBytes).not.toHaveBeenCalled()
@@ -866,14 +867,14 @@ it.each(['move', 'copy'] as const)(
 
 it('offers Duplicate for the kind of feature a file defines', () => {
   const f = fixture()
-  const open = vi.fn(async (_path: string) => {})
+  const show = vi.fn(async (_path: string) => {})
   Object.assign(f.host, {
     packRoots: { behaviorPack: 'BP' },
     worldRoots: [],
     duplicateFeature: {
       labelOf: (path: string) =>
         path.startsWith('BP/entities/') ? 'Entity' : path.startsWith('BP/blocks/') ? 'Block' : null,
-      open
+      show
     }
   })
   const labels = (path: string) =>
@@ -888,7 +889,7 @@ it('offers Duplicate for the kind of feature a file defines', () => {
     .flat()
     .find(entry => entry.label === 'Duplicate Entity…')
   item?.onSelect?.()
-  expect(open).toHaveBeenCalledWith('BP/entities/pig.json')
+  expect(show).toHaveBeenCalledWith('BP/entities/pig.json')
 })
 
 it('builds one fixed menu per target kind and only offers creators that apply', () => {

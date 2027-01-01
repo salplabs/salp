@@ -282,6 +282,17 @@ impl ProjectFs for CompiledFs {
         self.inner.write(path, bytes)
     }
 
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.inner.save(path, bytes)
+    }
+
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), salp_fs::FsError>>> {
+        self.inner.save_batch(files)
+    }
+
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.inner.append(path, bytes)
     }

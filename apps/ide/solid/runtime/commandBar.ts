@@ -56,12 +56,12 @@ export function createCommandBar(
       onError(cause)
     }
   }
-  const scope = createMemo(() => commandBarScope(page.command.mode, query()))
+  const scope = createMemo(() => commandBarScope(page.command.mode(), query()))
   const searchText = createMemo(() => commandBarSearchText(scope(), query()))
   // Prepared when someone searches, and once for each list: a lazy memo would forget it on close.
   let projectSearch: FileSearch | undefined
   const projectFiles = () => {
-    const paths = page.command.commandFiles
+    const paths = page.command.commandFiles()
     if (projectSearch?.paths !== paths) projectSearch = createFileSearch(paths)
     return projectSearch
   }
@@ -71,7 +71,7 @@ export function createCommandBar(
   const featureTypes = createMemo(
     () => {
       // The last feature of a kind stands for it.
-      const kinds = new Map(page.command.featureGroups.map(feature => [feature.kind, feature]))
+      const kinds = new Map(page.command.featureGroups().map(feature => [feature.kind, feature]))
       return Array.from(kinds, ([kind, feature]) => ({
         kind,
         label: feature.category,
@@ -92,11 +92,11 @@ export function createCommandBar(
   // The rows leave out how files look: an icon that arrives must not reset the highlight.
   const results = createMemo((): CommandBarResults => {
     // A closed palette must not follow the files, the caret or anything else.
-    if (!page.command.open) return NO_RESULTS
+    if (!page.command.open()) return NO_RESULTS
     // Some actions ask the editor itself whether they are available.
     void page.shell.actionContext().actionRevision
     if (scope() === 'files') {
-      if (!page.shell.hasProject) return NO_RESULTS
+      if (!page.shell.hasProject()) return NO_RESULTS
       return joinResults(
         fileSource() === 'vanilla' ? NO_RESULTS : commandBarFiles(projectFiles(), searchText()),
         fileSource() === 'project'
@@ -117,18 +117,18 @@ export function createCommandBar(
     }
     return commandBarResults({
       items: resolveCommandBarItems({
-        mode: page.command.mode,
+        mode: page.command.mode(),
         query: query(),
         registry: page.shell.ideActions.registry,
-        hasProject: page.shell.hasProject,
-        dirtyCount: page.shell.dirtyCount,
+        hasProject: page.shell.hasProject(),
+        dirtyCount: page.shell.dirtyCount(),
         get features() {
           const kinds = selectedTypes()
-          const features = page.command.featureGroups
+          const features = page.command.featureGroups()
           return kinds.length ? features.filter(({ kind }) => kinds.includes(kind)) : features
         },
-        symbols: page.command.commandSymbols,
-        workspaceSymbols: page.command.workspaceSymbols
+        symbols: page.command.commandSymbols(),
+        workspaceSymbols: page.command.workspaceSymbols()
       }),
       resolveAction: action => ({
         title: resolveActionValue(action.title, ''),
@@ -140,22 +140,22 @@ export function createCommandBar(
   })
   const loading = createMemo(() =>
     scope() === 'files'
-      ? (fileSource() !== 'vanilla' && page.command.commandFilesLoading) ||
+      ? (fileSource() !== 'vanilla' && page.command.commandFilesLoading()) ||
         (fileSource() !== 'project' && vanillaLoading())
       : scope() === 'features'
-        ? page.shell.hasProject &&
-          !page.command.featureGroupsError &&
-          (!page.command.featureGroupsReady ||
+        ? page.shell.hasProject() &&
+          !page.command.featureGroupsError() &&
+          (!page.command.featureGroupsReady() ||
             featureRefreshing() ||
-            page.command.featureGroupsLoading)
+            page.command.featureGroupsLoading())
         : scope() === 'symbols'
-          ? page.command.commandSymbolsLoading
+          ? page.command.commandSymbolsLoading()
           : scope() === 'workspaceSymbols'
-            ? page.command.workspaceSymbolsLoading
+            ? page.command.workspaceSymbolsLoading()
             : false
   )
   createEffect(
-    () => page.command.open && page.command.mode === 'quickOpen' && fileSource() !== 'project',
+    () => page.command.open() && page.command.mode() === 'quickOpen' && fileSource() !== 'project',
     wanted => {
       let current = true
       if (wanted) {
@@ -188,7 +188,7 @@ export function createCommandBar(
     setChosenTypes([])
   }
   createEffect(
-    () => page.command.open,
+    () => page.command.open(),
     open => {
       if (open) resetSession()
     }
@@ -196,7 +196,7 @@ export function createCommandBar(
   {
     let initialized = false
     createEffect(
-      () => (scope() === 'workspaceSymbols' && page.command.open ? searchText() : null),
+      () => (scope() === 'workspaceSymbols' && page.command.open() ? searchText() : null),
       value => {
         if (!initialized) {
           initialized = true
@@ -211,9 +211,9 @@ export function createCommandBar(
 
   createEffect(
     () => ({
-      active: scope() === 'features' && page.command.open && page.shell.hasProject,
-      ready: page.command.featureGroupsReady,
-      revision: page.command.featureGroupsRevision
+      active: scope() === 'features' && page.command.open() && page.shell.hasProject(),
+      ready: page.command.featureGroupsReady(),
+      revision: page.command.featureGroupsRevision()
     }),
     ({ active, ready }) => {
       const request = ++featureRequest
@@ -236,47 +236,47 @@ export function createCommandBar(
   )
 
   const featureFilters = createMemo(() =>
-    scope() === 'features' && page.shell.hasProject
+    scope() === 'features' && page.shell.hasProject()
       ? featureTypes().map(type => ({ ...type, selected: selectedTypes().includes(type.kind) }))
       : []
   )
 
   return {
-    open: () => page.command.open,
-    mode: () => page.command.mode,
+    open: page.command.open,
+    mode: page.command.mode,
     query,
     scope,
     loading,
-    error: () => (scope() === 'features' ? page.command.featureGroupsError : null),
-    hasProject: () => page.shell.hasProject,
+    error: () => (scope() === 'features' ? page.command.featureGroupsError() : null),
+    hasProject: page.shell.hasProject,
     items: results,
     fileSource,
     featureTypes: featureFilters,
     /** How a project file looks. Reactive, so only the rows that read it follow a change. */
     fileIcon: (path: string) => page.command.resolveProjectFileIcon(path),
     show(mode: 'commands' | 'quickOpen') {
-      page.command.mode = mode
+      page.command.setMode(mode)
       if (disposed) return
       choice = null
-      page.command.open = true
+      page.command.setOpen(true)
     },
     /** Also called right after `select`, whose choice still has to run. */
     close() {
       if (disposed) return
       // A close and reopen in one turn never shows the effect a closed palette, so closing ends
       // the session itself.
-      if (page.command.open) resetSession()
-      page.command.open = false
+      if (page.command.open()) resetSession()
+      page.command.setOpen(false)
     },
     setQuery(value: string) {
       if (!disposed) setQuery(value)
     },
     setFileSource(source: 'all' | 'project' | 'vanilla') {
-      if (!disposed && page.command.open && scope() === 'files') setFileSource(source)
+      if (!disposed && page.command.open() && scope() === 'files') setFileSource(source)
     },
     /** Shows the features of one more type or no longer; `null` shows all of them. */
     setFeatureType(kind: string | null, selected: boolean) {
-      if (disposed || !page.command.open || scope() !== 'features') return
+      if (disposed || !page.command.open() || scope() !== 'features') return
       if (kind === null) setChosenTypes([])
       else if (featureTypes().some(type => type.kind === kind))
         setChosenTypes(previous =>
@@ -284,7 +284,7 @@ export function createCommandBar(
         )
     },
     select(id: string) {
-      if (disposed || !page.command.open) return
+      if (disposed || !page.command.open()) return
       const entry = results().entry(id)
       if (!entry) return
       if (entry.kind === 'action' && resolveActionValue(entry.action.disabled, false)) return
@@ -296,7 +296,7 @@ export function createCommandBar(
         const { key, seedPath } = entry.feature
         choice = () => page.command.openFeatureGroup(key, seedPath)
       }
-      page.command.open = false
+      page.command.setOpen(false)
     },
     /**
      * The palette gave the focus back. Only now can an opening tell where the user is, and it may
@@ -306,7 +306,7 @@ export function createCommandBar(
       void whenSettled().then(() => {
         const run = choice
         choice = null
-        if (run && !page.command.open) safely(run)
+        if (run && !disposed && !page.command.open()) safely(run)
       })
     }
   }

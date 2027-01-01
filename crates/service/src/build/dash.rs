@@ -8,11 +8,13 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_dash::{DashStage, Synced};
 use salp_fs::{PathKey, ProjectFs};
-use salp_project::{BuildChange, BuildError, BuildOptions, ProjectBuildHost};
+use salp_project::{
+    BuildChange, BuildError, BuildOptions, DiskChange, FileChange, ProjectBuildHost,
+};
 use salp_project_config::ProjectConfig;
 use salp_protocol::HostError;
 use salp_source::{EffectiveOutput, OutputList};
-use salp_workspace::{SourceContent, WorkspaceSources};
+use salp_workspace::SourceContent;
 
 use crate::error;
 
@@ -88,65 +90,51 @@ impl DashBuild {
         self.strict = options.strict;
     }
 
-    /// Note `changes`. Returns those the session has to know of, and the
-    /// changed pack files: Dash decides what those change.
+    pub(super) fn stages(&self, path: &Utf8Path) -> bool {
+        self.stage.is_pack_source_path(path)
+    }
+
+    /// Apply the changes to the pack sources, which the Dash compiler reads,
+    /// and remove them from `files`. The session gets the compiled files
+    /// instead. Folders from `changes` are added to `files`, because a plugin
+    /// can read folders without any file of the session. Returns the removed
+    /// paths.
     pub(super) fn apply(
         &mut self,
-        changes: Vec<BuildChange>,
-        sources: &WorkspaceSources,
-    ) -> (Vec<BuildChange>, Vec<Utf8PathBuf>) {
-        let mut edited = Vec::new();
-        let mut rest = Vec::new();
-        let mut outcome_unknown = false;
+        changes: &[BuildChange],
+        files: &mut BTreeMap<PathKey, FileChange>,
+    ) -> Vec<Utf8PathBuf> {
         for change in changes {
-            let path = change.path().to_owned();
-            if !self.stage.is_pack_source_path(&path) {
-                rest.push(change);
+            if let BuildChange::Directory(path) = change {
+                let folder = files.entry(path.into());
+                folder.or_insert(DiskChange::Directory.into());
+            }
+        }
+        let mut edited = Vec::new();
+        for (path, file) in files.iter_mut() {
+            if !self.stages(path) {
+                // A plugin can read files outside the packs.
+                self.stage.mark_changed();
                 continue;
             }
-            outcome_unknown |= !matches!(change, BuildChange::Upsert(_));
-            self.stage.saved(&path);
-            match change {
-                // What is saved now replaces unsaved text, as in the session.
-                BuildChange::Upsert(_) => {
-                    self.overlays.remove(&PathKey::from(&path));
-                    sources.invalidate(&path);
-                }
-                BuildChange::Directory(_) => {
-                    self.folder_changed = true;
-                    sources.invalidate(&path);
-                }
-                BuildChange::Remove(_) => {
-                    self.overlays.remove(&PathKey::from(&path));
-                    sources.forget(&path);
-                }
-                BuildChange::EditorOverlay { source, .. } => {
-                    // Text another consumer of the project holds is shared.
-                    let source = sources
-                        .equal_text(&path, &source)
-                        .unwrap_or_else(|| source.into());
-                    self.overlays
-                        .insert(PathKey::from(&path), SourceContent::Text(source));
-                }
-                BuildChange::SharedOverlay { source, .. } => {
-                    self.overlays
-                        .insert(PathKey::from(&path), SourceContent::Text(source));
-                }
-                BuildChange::BinaryOverlay { bytes, .. } => {
-                    self.overlays
-                        .insert(PathKey::from(&path), SourceContent::from(bytes));
-                }
-                BuildChange::EditorOverlayRemoval(_) => {
-                    self.overlays.remove(&PathKey::from(&path));
-                }
+            self.stage.saved(path);
+            let save = matches!(file.disk, Some(DiskChange::Save | DiskChange::Observed(..)));
+            if file.overlay.is_some() || !save {
+                self.stage.mark_changed();
             }
-            edited.push(path);
+            if matches!(file.disk, Some(DiskChange::Directory)) {
+                self.folder_changed = true;
+            } else if let Some(source) = file.overlay.take() {
+                self.overlays.insert(path.clone(), source);
+            } else {
+                self.overlays.remove(path);
+            }
+            edited.push(path.to_path_buf());
         }
-        // Plugins may read any file, so an edit outside the packs counts too.
-        if outcome_unknown || !rest.is_empty() {
-            self.stage.mark_changed();
+        for path in &edited {
+            files.remove(salp_fs::PathStr::new(path.as_str()));
         }
-        (rest, edited)
+        edited
     }
 
     /// Compile the packs if anything changed and tell `session` about it.
@@ -454,6 +442,45 @@ mod tests {
         assert_eq!(build().await.files_written, 1);
         assert_eq!(project.health().await, health(8));
         assert_eq!(build().await.files_written, 0);
+    }
+
+    #[tokio::test]
+    async fn a_removed_file_outside_the_packs_runs_the_plugins_that_read_it() {
+        let config = CONFIG.replace("[\"generatorScripts\"", "[\"probe\",\"generatorScripts\"");
+        let options = Options {
+            saved_only: Some(true),
+            ..Options::default()
+        };
+        let project = Project::open(&config, options).await;
+        let fs = project.host.admit_project("/project").unwrap().source_fs;
+        for (path, text) in [
+            (
+                ".bridge/extensions/Probe/manifest.json",
+                r#"{"compiler":{"plugins":{"probe":"probe.js"}}}"#,
+            ),
+            (
+                ".bridge/extensions/Probe/probe.js",
+                "export default ({ fileSystem, outputFileSystem }) => ({ async buildEnd() {
+                    const read = fileSystem.readFile('extra.txt')
+                    const text = await read.then(file => file.text(), () => 'missing')
+                    await outputFileSystem.writeFile('BP/made.txt', text)
+                } })",
+            ),
+            ("extra.txt", "extra"),
+        ] {
+            fs.write_string(Utf8Path::new(path), text).await.unwrap();
+        }
+        project.build().await.unwrap();
+        assert_eq!(project.output("BP/made.txt").await.unwrap(), "extra");
+
+        // Watchers can report a removed file as a folder to scan.
+        fs.remove_file(Utf8Path::new("extra.txt")).await.unwrap();
+        project.change("extra.txt", ChangeKind::Rescan, None).await;
+        let (host, sessions) = (&project.host, &project.sessions);
+        let refreshed = sessions.refresh_saved_session(host, &project.id, true, false);
+        refreshed.await.unwrap();
+        sessions.build_session(&project.id).await.unwrap();
+        assert_eq!(project.output("BP/made.txt").await.unwrap(), "missing");
     }
 
     #[tokio::test]

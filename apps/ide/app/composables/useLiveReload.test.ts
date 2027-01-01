@@ -25,9 +25,9 @@ let minecraft: number
 let needsReload: boolean
 let link: LiveReloadStatus['link']
 const toast = vi.fn()
-const debugging = createSignal(false)
-const local = createSignal(true)
-const debug = { connected: debugging[0], peerTrusted: local[0], reloadWorld: vi.fn() }
+const [debugging, setDebugging] = createSignal(false)
+const [local, setLocal] = createSignal(true)
+const debug = { connected: debugging, peerTrusted: local, reloadWorld: vi.fn() }
 let notify: () => void
 const owners: ReturnType<typeof createLifetime>[] = []
 
@@ -79,19 +79,21 @@ afterEach(() => {
 })
 
 function setup(initial: { path?: string | null; reaches?: boolean } = {}) {
-  const path = createSignal<string | null>(initial.path === undefined ? '/a' : initial.path)
-  const reaches = createSignal(initial.reaches ?? true)
+  const [path, setPath] = createSignal<string | null>(
+    initial.path === undefined ? '/a' : initial.path
+  )
+  const [reaches, setReaches] = createSignal(initial.reaches ?? true)
   const owner = createLifetime()
   owners.push(owner)
   const live = owner.run(() =>
     useLiveReload({
-      projectPath: path[0],
-      reaches: reaches[0],
+      projectPath: path,
+      reaches,
       debugger: debug,
       notify: toast
     })
   )
-  return { live, path, reaches }
+  return { live, setPath, setReaches }
 }
 
 it('waits for Minecraft on its own and follows its connection', async () => {
@@ -149,17 +151,17 @@ it('names what keeps builds from reloading Minecraft', async () => {
 })
 
 it('waits only for profiles that build into Minecraft, and frees the port after', async () => {
-  const { live, path, reaches } = setup({ reaches: false })
+  const { live, setPath, setReaches } = setup({ reaches: false })
   await settle()
   expect(native.startLiveReload).not.toHaveBeenCalled()
   expect(live.attention()).toBeNull()
-  reaches[1](true)
+  setReaches(true)
   await settle()
   expect(live.attention()?.label).toBe('Connect Minecraft')
-  path[1]('/b')
+  setPath('/b')
   await settle()
   expect(native.stopLiveReload).not.toHaveBeenCalled()
-  reaches[1](false)
+  setReaches(false)
   await settle()
   expect(native.stopLiveReload).toHaveBeenCalledOnce()
   expect(live.status()?.link).toBeUndefined()
@@ -177,7 +179,7 @@ it('does nothing without a project on this computer', async () => {
 })
 
 it('keeps a policy per project', async () => {
-  const { live, path } = setup()
+  const { live, setPath } = setup()
   await settle()
   live.setPolicy('manual')
   await settle()
@@ -191,10 +193,10 @@ it('keeps a policy per project', async () => {
   })
   // Reloading on demand needs Minecraft too.
   expect(live.attention()?.label).toBe('Connect Minecraft')
-  path[1]('/b')
+  setPath('/b')
   await settle()
   expect(live.status()?.policy).toBe('ask')
-  path[1]('/a')
+  setPath('/a')
   await settle()
   expect(live.status()?.policy).toBe('manual')
 })
@@ -212,7 +214,7 @@ it('says why it could not start, and tries again when shown', async () => {
 })
 
 it('saves a choice even if another project opens before its turn', async () => {
-  const { live, path } = setup()
+  const { live, setPath } = setup()
   await settle()
   let release = () => {}
   native.startLiveReload.mockImplementationOnce(async (project: string) => {
@@ -222,7 +224,7 @@ it('saves a choice even if another project opens before its turn', async () => {
   live.show()
   await settle()
   live.setPolicy('manual')
-  path[1]('/b')
+  setPath('/b')
   await settle()
   release()
   await settle()
@@ -305,10 +307,10 @@ it('finishes the setup once Minecraft quits, and says so', async () => {
 })
 
 it('reloads a debugged game that builds don’t reach', async () => {
-  const { live, reaches } = setup({ reaches: false })
+  const { live, setReaches } = setup({ reaches: false })
   await settle()
   expect(live.attention()).toBeNull()
-  debugging[1](true)
+  setDebugging(true)
   await settle()
   expect(live.attention()).toEqual({ label: 'Reload World', action: 'work.reloadMinecraft' })
   await live.reload()
@@ -316,19 +318,19 @@ it('reloads a debugged game that builds don’t reach', async () => {
   expect(native.reloadMinecraft).not.toHaveBeenCalled()
   // Live reload knows better what a game needs that it reaches.
   minecraft = 1
-  reaches[1](true)
+  setReaches(true)
   await settle()
   expect(live.attention()).toBeNull()
   native.reloadMinecraft.mockResolvedValueOnce({ reload: 'scripts', held: false })
   await live.reload()
   expect(native.reloadMinecraft).toHaveBeenCalledOnce()
   // Unless another device is debugged beside it.
-  local[1](false)
+  setLocal(false)
   await settle()
   expect(live.attention()?.label).toBe('Reload World')
   await live.reload()
   expect(debug.reloadWorld).toHaveBeenCalledTimes(2)
   expect(native.reloadMinecraft).toHaveBeenCalledOnce()
-  local[1](true)
-  debugging[1](false)
+  setLocal(true)
+  setDebugging(false)
 })

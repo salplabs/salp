@@ -53,16 +53,13 @@ pub struct VoxelMeshGroup {
 }
 
 /// The [`VoxelMesh`] array holding a group's quads, in group order.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QuadStorage {
-    /// Four vertices per quad in `positions` and `faces`.
-    #[default]
-    Vertices,
     /// One [`QuadRect`] per quad in `rects`.
-    Rects,
+    Rects = 1,
     /// One crossed plant (four quads) per cell in `crosses`.
-    Crosses,
+    Crosses = 2,
 }
 
 /// A block whose model can replace its palette's fallback geometry.
@@ -76,9 +73,9 @@ pub struct VoxelModelInstance {
     pub palette_index: u32,
 }
 
-/// Directly uploadable quads: four vertices each, triangulated `0-1-2, 0-2-3`
-/// so every mesh shares one index pattern. Normals, UVs and fallback colors
-/// are derived; [`expand_voxel_mesh`] is the reference decoder.
+/// Rectangles and crossed plants expand to quads with four vertices each,
+/// triangulated `0-1-2, 0-2-3`. [`expand_voxel_mesh`] derives the normals,
+/// UVs and fallback colors from those vertices.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoxelMesh {
@@ -87,11 +84,6 @@ pub struct VoxelMesh {
     /// Minimum corners (block sixteenths) of the crossed plants of
     /// [`QuadStorage::Crosses`] groups, in group order.
     pub crosses: Vec<[i16; 3]>,
-    /// Vertices of the other groups, in group order: XYZ in block sixteenths
-    /// relative to the mesh origin.
-    pub positions: Vec<i16>,
-    /// One [`pack_vertex_face`] byte per vertex of `positions`.
-    pub faces: Vec<u8>,
     pub groups: Vec<VoxelMeshGroup>,
     pub model_instances: Vec<VoxelModelInstance>,
 }
@@ -99,21 +91,16 @@ pub struct VoxelMesh {
 impl VoxelMesh {
     /// Indices drawn with the shared `0-1-2, 0-2-3` quad pattern.
     pub fn index_count(&self) -> usize {
-        (self.rects.len() * 4 + self.crosses.len() * 16 + self.faces.len()) / 4 * 6
+        (self.rects.len() + self.crosses.len() * 4) * 6
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rects.is_empty()
-            && self.crosses.is_empty()
-            && self.positions.is_empty()
-            && self.model_instances.is_empty()
+        self.rects.is_empty() && self.crosses.is_empty() && self.model_instances.is_empty()
     }
 
     pub fn estimated_bytes(&self) -> usize {
         self.rects.capacity() * std::mem::size_of::<QuadRect>()
             + self.crosses.capacity() * 6
-            + self.positions.capacity() * 2
-            + self.faces.capacity()
             + self.groups.capacity() * std::mem::size_of::<VoxelMeshGroup>()
             + self.model_instances.capacity() * std::mem::size_of::<VoxelModelInstance>()
     }
@@ -219,14 +206,14 @@ fn push_cross_vertices(base: [i16; 3], positions: &mut Vec<i16>, faces: &mut Vec
 pub fn voxel_mesh_vertices(
     mesh: VoxelMeshBuffers<'_>,
 ) -> Result<(Vec<i16>, Vec<u8>), VoxelMeshError> {
-    let vertices = mesh.rects.len() * 4 + mesh.crosses.len() * 16 + mesh.faces.len();
+    let vertices = mesh.rects.len() * 4 + mesh.crosses.len() * 16;
     let (mut positions, mut faces) = (
         Vec::with_capacity(vertices * 3),
         Vec::with_capacity(vertices),
     );
     let overflow = VoxelMeshError::Overflow { what: "position" };
     let storage = VoxelMeshError::Storage;
-    let (mut rect, mut cross, mut vertex) = (0, 0, 0);
+    let (mut rect, mut cross) = (0, 0);
     for group in mesh.groups {
         let count = group.vertex_count as usize;
         if !count.is_multiple_of(4) {
@@ -254,19 +241,9 @@ pub fn voxel_mesh_vertices(
                 }
                 cross += count / 16;
             }
-            QuadStorage::Vertices => {
-                let stored = mesh.positions.get(vertex * 3..(vertex + count) * 3);
-                let stored_faces = mesh.faces.get(vertex..vertex + count);
-                let (Some(stored), Some(stored_faces)) = (stored, stored_faces) else {
-                    return Err(storage);
-                };
-                positions.extend_from_slice(stored);
-                faces.extend_from_slice(stored_faces);
-                vertex += count;
-            }
         }
     }
-    if rect != mesh.rects.len() || cross != mesh.crosses.len() || vertex != mesh.faces.len() {
+    if rect != mesh.rects.len() || cross != mesh.crosses.len() {
         return Err(storage);
     }
     Ok((positions, faces))
@@ -2176,8 +2153,6 @@ impl<'a> VoxelMesher<'a> {
         let mut mesh = VoxelMesh {
             rects,
             crosses,
-            positions: Vec::new(),
-            faces: Vec::new(),
             groups: Vec::new(),
             model_instances: self.model_instances,
         };

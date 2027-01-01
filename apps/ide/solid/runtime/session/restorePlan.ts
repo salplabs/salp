@@ -279,7 +279,7 @@ export function editorHasTabs(editor: EditorWorkspace | null): boolean {
 const [no] = createSignal(false)
 const [none] = createSignal(null)
 const [empty] = createSignal<never[]>([])
-const nothing = () => {}
+const nothing = () => undefined
 /** Saved tabs do nothing until the restored editor takes their place. */
 const RESTORING: Omit<
   EditorGroup,

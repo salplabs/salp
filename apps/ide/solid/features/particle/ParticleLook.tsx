@@ -52,14 +52,14 @@ export function ParticleLook() {
   }
   const mode = () => readParticleUvMode(document.parsed())
   const options = () => {
-    const list = studio.assets.candidates[0]()
+    const list = studio.assets.candidates()
     const current = texture()
     return current && !list.some(entry => entry.value === current)
       ? [{ value: current, label: current }, ...list]
       : list
   }
   const materials = () =>
-    particleMaterialOptions(studio.assets.materials[0](), document.value(MATERIAL_POINTER))
+    particleMaterialOptions(studio.assets.materials(), document.value(MATERIAL_POINTER))
   const facing = () => {
     const raw = document.value(BILLBOARD('facing_camera_mode'))
     return typeof raw === 'string' ? raw : 'rotate_xyz'
@@ -81,7 +81,7 @@ export function ParticleLook() {
           disabled={context.readOnly()}
           onValueChange={value => value && void studio.assets.chooseTexture(value)}
         />
-        <Show when={studio.transport.texturePath[0]()}>
+        <Show when={studio.transport.texturePath()}>
           <IconButton
             label="Edit texture"
             icon="paintbrush"
@@ -194,7 +194,7 @@ function SpriteGrid() {
                   role="listitem"
                   class="flex min-w-0 flex-col items-center gap-1 rounded-md border border-[var(--salp-border)] p-1.5 text-3xs hover:bg-[var(--salp-state-hover)] disabled:opacity-50"
                   aria-label={`Use the ${sprite.label} sprite`}
-                  disabled={context.readOnly() || studio.assets.applying[0]()}
+                  disabled={context.readOnly() || studio.assets.applying()}
                 >
                   <span
                     class="size-6 rounded-sm bg-no-repeat [image-rendering:pixelated]"

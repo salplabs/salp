@@ -30,7 +30,7 @@ The language server resolves schemas and validates. To show more information in 
 - **Build settings** shows the transformers in the comment at the top of the file, the form the remaining notes.
 - Scrolling, typing and dragging must not run Solid code. Toolbars read a `Cell` that changes only with their content.
 - The form must not copy or parse the whole file.
-- Hidden forms do no work and update when they are shown again.
+- Hidden forms do no work and update when they are shown again. A group keeps its two most recent studios mounted. Of the forms that other studios replaced, `keptPane.ts` keeps up to four without their Solid view.
 
 ```sh
 pnpm --dir packages/editor-json-form test

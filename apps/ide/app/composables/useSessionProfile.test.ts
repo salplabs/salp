@@ -11,10 +11,10 @@ const newLifetime = trackLifetimes()
 const ship: ProfileSummary = { ...BUILT_IN_PROFILES[1]!, name: 'ship', configured: true }
 
 function setup(stored: Record<string, string> = {}) {
-  const project = createSignal<{ id: string; session: object } | null>(null)
-  const profiles = createSignal<readonly ProfileSummary[]>(BUILT_IN_PROFILES)
-  const loaded = createSignal<'loading' | 'loaded' | 'invalid'>('loading')
-  const server = createSignal(false)
+  const [project, setProject] = createSignal<{ id: string; session: object } | null>(null)
+  const [profiles, setProfiles] = createSignal<readonly ProfileSummary[]>(BUILT_IN_PROFILES)
+  const [loaded, setLoaded] = createSignal<'loading' | 'loaded' | 'invalid'>('loading')
+  const [server, setServer] = createSignal(false)
   // What the session was switched to, as the workspace records it.
   let current: { buildProfile?: string; buildMode?: SalpBuildMode } = {}
   const setProfile = vi.fn(async (profile: string, mode: SalpBuildMode) => {
@@ -27,11 +27,11 @@ function setup(stored: Record<string, string> = {}) {
   const scope = newLifetime()
   const sessionProfile = scope.run(() =>
     useSessionProfile({
-      project: project[0],
-      current: () => (project[0]() ? current : null),
-      profiles: profiles[0],
-      profilesState: loaded[0],
-      serverInUse: server[0],
+      project,
+      current: () => (project() ? current : null),
+      profiles,
+      profilesState: loaded,
+      serverInUse: server,
       defaultProfile: () => 'dev',
       stored: { read: id => saved[id] ?? null, write: (id, name) => (saved[id] = name) },
       setProfile,
@@ -44,14 +44,14 @@ function setup(stored: Record<string, string> = {}) {
     sessionProfile,
     open(id: string) {
       current = {}
-      project[1]({ id, session: {} })
+      setProject({ id, session: {} })
     },
     loadProfiles(list: readonly ProfileSummary[]) {
-      profiles[1](() => list)
-      loaded[1]('loaded')
+      setProfiles(() => list)
+      setLoaded('loaded')
     },
-    invalidConfig: () => loaded[1]('invalid'),
-    server: server[1],
+    invalidConfig: () => setLoaded('invalid'),
+    server: setServer,
     saved,
     setProfile,
     configure,

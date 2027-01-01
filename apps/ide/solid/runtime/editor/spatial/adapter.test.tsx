@@ -10,10 +10,11 @@ import type {
   EditorPaneHandle,
   EditorPaneRenderContext
 } from '../../../../app/workbench/editor/editorRegistry'
-import type { NativePaneAdapterInput } from '../nativePaneInput'
+import type { PaneAdapterInput } from '~/workbench/editor/paneInput'
 import type { SpatialPaneModel } from '../../../features/spatial/contracts'
-import { registerNativeEditorAdapter, useNativeEditorAdapters } from '../nativeAdapterRegistry'
-import { useNativeSpatialPane } from './useNativeSpatialPane'
+import { ideContributions } from '../../../../app/workbench/editor/ideCompositionStore'
+import { usePaneAdapters } from '../paneAdapters'
+import { useSpatialPane } from './useSpatialPane'
 
 vi.mock('../../../../app/composables/useIdePrefs', () => ({
   useIdePrefs: () => ({ worldRenderDistance: () => 12, worldFarDistance: () => 36 })
@@ -65,6 +66,7 @@ async function fixture(ready = true) {
   let selected = first
   let admitted = ready
   const mounted = setup(() => {
+    const [readonly, setReadonly] = createSignal(false)
     const [active, setActive] = createSignal(first)
     const [context, writeContext] = createSignal<EditorPaneRenderContext | null>(
       ready ? ({ tab: first.session.tab } as EditorPaneRenderContext) : null
@@ -74,7 +76,7 @@ async function fixture(ready = true) {
         ? {
             path: active().session.tab.path,
             mode: 'edit',
-            readonly: false,
+            readonly: readonly(),
             context: { projectId: active().session.tab.id },
             resource: active().resource,
             viewState: active().viewState,
@@ -94,12 +96,13 @@ async function fixture(ready = true) {
       isCurrent: (session, key) =>
         admitted && selected.session === session && selected.session.tab.id === key,
       binding: { showPane: vi.fn() }
-    } satisfies NativePaneAdapterInput
+    } satisfies PaneAdapterInput
     return {
-      adapter: useNativeSpatialPane(input, () => {
+      adapter: useSpatialPane(input, () => {
         throw new Error('The adapter only passes this on.')
       }),
       input,
+      setReadonly,
       select(next: typeof first) {
         selected = next
         setActive(next)
@@ -137,7 +140,7 @@ describe('native spatial adapter lifetime', () => {
     f.setContext({ tab: f.first.session.tab } as EditorPaneRenderContext)
     await whenSettled()
     expect(f.result.pane()?.renderer).toBe('spatial')
-    const snapshot = f.model().getSnapshot()
+    const snapshot = f.model().props()
     expect(snapshot.resource).toBe(f.first.resource)
     expect(snapshot.viewState).toBe(f.first.viewState)
     expect(snapshot.viewState).toMatchObject({
@@ -146,6 +149,19 @@ describe('native spatial adapter lifetime', () => {
     })
     expect(snapshot.worldRenderDistance).toBe(12)
     expect(snapshot.worldFarDistance).toBe(36)
+  })
+
+  it('updates read-only access on the connected studio', async () => {
+    const f = await fixture()
+    const model = f.model()
+    const handle = { undo: vi.fn() }
+    cleanups.push(model.commands.connect(handle, panels()))
+    expect(model.props().readonly).toBe(false)
+    f.setReadonly(true)
+    await whenSettled()
+    expect(f.model()).toBe(model)
+    expect(model.props().readonly).toBe(true)
+    expect(f.result.handle()).toBe(handle)
   })
 
   it('keeps the connection and materialized services when canonical context objects refresh', async () => {
@@ -212,7 +228,7 @@ describe('native spatial adapter lifetime', () => {
     await whenSettled()
     const restored = f.model()
     expect(restored).not.toBe(first)
-    expect(restored.getSnapshot().viewState.inspectorTab).toBe('history')
+    expect(restored.props().viewState.inspectorTab).toBe('history')
     const disposeCapture = vi.fn(() => restored.commands.persist({ inspectorTab: 'details' }))
     cleanups.push(restored.commands.connect({ persistTransientState: disposeCapture }, panels()))
     f.dispose()
@@ -228,10 +244,10 @@ describe('native spatial adapter lifetime', () => {
 it('allocates one spatial adapter factory for both world and structure renderer aliases', async () => {
   const f = await fixture()
   const factory = vi.fn(() => ({ pane: () => null, handle: (): EditorPaneHandle | null => null }))
-  const removeWorld = registerNativeEditorAdapter('world', factory),
-    removeStructure = registerNativeEditorAdapter('structure', factory)
+  const removeWorld = ideContributions().paneRegistrations.registerAdapter('world', factory),
+    removeStructure = ideContributions().paneRegistrations.registerAdapter('structure', factory)
   cleanups.push(removeWorld, removeStructure)
-  setup(() => useNativeEditorAdapters(f.input))
+  setup(() => usePaneAdapters(f.input))
   await whenSettled()
   expect(factory).toHaveBeenCalledOnce()
   const world = owner('world', 'world')

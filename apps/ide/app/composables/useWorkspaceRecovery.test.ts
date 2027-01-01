@@ -125,7 +125,9 @@ describe('workspace recovery', () => {
         content: 'export const b = 2',
         preview: false
       }).tab
-      await first.documents.getResource(a.path)!.commitSource('unsaved native restart draft')
+      await first.documents
+        .getResource(a.path)!
+        .commit('unsaved native restart draft', { allowInvalid: true })
       await vi.waitFor(() => {
         expect(first.snapshot()?.drafts).toContainEqual({
           kind: 'text',
@@ -258,13 +260,15 @@ describe('workspace recovery', () => {
       first.disk.set('notes.ts', 'notes')
       const notes = first.documents.open({ path: 'notes.ts', content: 'notes', preview: false }).tab
       first.documents.focusGroup(group.paneId)
-      await first.documents.getResource(a.path)!.commitSource('recovered unsaved source')
+      await first.documents
+        .getResource(a.path)!
+        .commit('recovered unsaved source', { allowInvalid: true })
       await first.recovery.checkpoint()
       const stored = structuredClone(first.snapshot()!)
       restarted = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
       restarted.disk.set('notes.ts', 'notes')
       await restarted.recovery.open(restarted.project.currentProject()!)
-      expect(restarted.recovery.ready[0]()).toBe(true)
+      expect(restarted.recovery.ready()).toBe(true)
       expect(restarted.documents.tabGroups.snapshot()).toEqual(stored.tabGroups)
       expect(restarted.documents.tabGroups.get(group.id)).toMatchObject({
         label: 'Working Set',
@@ -361,7 +365,7 @@ describe('workspace recovery', () => {
     try {
       await test.recovery.open(test.project.currentProject()!)
       test.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-      await test.documents.getResource('a.ts')!.commitSource('old edit')
+      await test.documents.getResource('a.ts')!.commit('old edit', { allowInvalid: true })
       await test.recovery.checkpoint()
       blocked = true
       const pending = test.recovery.discard()
@@ -375,7 +379,7 @@ describe('workspace recovery', () => {
       await test.documents.disposeActivation()
       await test.recovery.open(test.project.currentProject()!)
       test.documents.open({ path: 'b.ts', content: 'export const b = 2', preview: false })
-      await test.documents.getResource('b.ts')!.commitSource('replacement edit')
+      await test.documents.getResource('b.ts')!.commit('replacement edit', { allowInvalid: true })
       finish()
       await pending
       await test.recovery.checkpoint()
@@ -404,7 +408,7 @@ describe('workspace recovery', () => {
       await test.documents.disposeActivation()
       finish(initial.snapshot()!)
       await pending
-      expect(test.recovery.ready[0]()).toBe(false)
+      expect(test.recovery.ready()).toBe(false)
       expect(test.documents.tabs()).toEqual([])
       expect(test.documents.resources.list()).toEqual([])
     } finally {
@@ -435,7 +439,7 @@ describe('workspace recovery', () => {
     const acquire = vi.spyOn(test.documents.tabHost, 'acquire')
     try {
       await test.recovery.open(test.project.currentProject()!)
-      expect(test.recovery.ready[0]()).toBe(true)
+      expect(test.recovery.ready()).toBe(true)
       expect(test.documents.tabs()[0]).toMatchObject({ kind: 'structure', id: 'hidden' })
       expect(acquire).not.toHaveBeenCalled()
       expect(test.documents.resources.forPath('BP/a.mcstructure')).toEqual([])
@@ -479,7 +483,7 @@ describe('workspace recovery', () => {
       await test.recovery.open(test.project.currentProject()!)
       expect(openPaths()).toEqual(['a.ts', 'a.ogg'])
       await test.recovery.checkpoint()
-      expect(test.recovery.error[0]()).toBeNull()
+      expect(test.recovery.error()).toBeNull()
       expect(test.snapshot() ?? initial.snapshot()).toMatchObject({
         tabs: [{ path: 'a.ts' }, { path: 'a.ogg' }],
         drafts: []
@@ -488,12 +492,7 @@ describe('workspace recovery', () => {
       expect(text.snapshot()).toMatchObject({ error: 'The disk is asleep.', dirty: false })
       const sound = test.documents.groupStore.getTab(test.documents.tabs()[1]!.id)!
       expect(() => test.documents.tabHost.acquire(sound)).toThrow('has not been read yet')
-      const pane = test.scope.run(() =>
-        useTabSession(
-          () => sound,
-          () => test.documents.tabHost
-        )
-      )!
+      const pane = test.scope.run(() => useTabSession(() => sound, test.documents.tabHost))!
       await vi.waitFor(() => expect(untrack(pane.error)).toBe('The disk is asleep.'))
       expect(untrack(pane.session)).toBeNull()
 
@@ -583,7 +582,7 @@ describe('workspace recovery', () => {
       test.documents.open({ path: 'b.ts', content: 'export const b = 2' })
       release()
       await restoring
-      expect(test.recovery.ready[0]()).toBe(true)
+      expect(test.recovery.ready()).toBe(true)
       expect(test.documents.tabs().map(tab => tab.path)).toEqual(['a.ts', 'b.ts'])
       expect(test.documents.activeTab()?.path).toBe('b.ts')
       expect(releaseRecoveryTab).not.toHaveBeenCalled()
@@ -733,10 +732,10 @@ describe('workspace recovery', () => {
     )
     try {
       await test.recovery.open(test.project.currentProject()!)
-      expect(test.recovery.ready[0]()).toBe(false)
+      expect(test.recovery.ready()).toBe(false)
       expect(test.documents.activeTab()).toMatchObject({ objectUrl: 'blob:first-restore' })
       await test.recovery.retry()
-      expect(test.recovery.ready[0]()).toBe(true)
+      expect(test.recovery.ready()).toBe(true)
       expect(test.documents.activeTab()).toMatchObject({ objectUrl: 'blob:retry' })
       expect(revokeUrl).toHaveBeenCalledExactlyOnceWith('blob:first-restore')
     } finally {
@@ -767,7 +766,7 @@ describe('workspace recovery', () => {
     const acquire = vi.spyOn(test.documents.tabHost, 'acquire')
     await test.recovery.open(test.project.currentProject()!)
     expect(acquire).not.toHaveBeenCalled()
-    expect(test.recovery.ready[0]()).toBe(false)
+    expect(test.recovery.ready()).toBe(false)
     await first.close()
     await test.close()
   })
@@ -775,7 +774,7 @@ describe('workspace recovery', () => {
     const initial = fixture()
     await initial.recovery.open(initial.project.currentProject()!)
     initial.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-    await initial.documents.getResource('a.ts')!.commitSource('recovered edit')
+    await initial.documents.getResource('a.ts')!.commit('recovered edit', { allowInvalid: true })
     await initial.recovery.checkpoint()
     const snapshot = initial.snapshot()!
     const test = fixture({ load: async () => structuredClone(snapshot), save: vi.fn() })
@@ -809,8 +808,8 @@ describe('workspace recovery', () => {
     })
     await test.recovery.open(test.project.currentProject()!)
     expect(test.documents.getResource('a.ts')!.source.value).toBe('newer draft')
-    expect(test.recovery.retainedPaths[0]()).toEqual(['a.ts'])
-    await test.documents.getResource('a.ts')!.commitSource('latest edit')
+    expect(test.recovery.retainedPaths()).toEqual(['a.ts'])
+    await test.documents.getResource('a.ts')!.commit('latest edit', { allowInvalid: true })
     await test.recovery.checkpoint()
     expect((written as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([
       { kind: 'text', path: 'a.ts', source: 'older draft', baseline: 'const a = 1' },
@@ -839,13 +838,13 @@ describe('workspace recovery', () => {
       }
     })
     await test.recovery.open(test.project.currentProject()!)
-    expect(test.recovery.retainedPaths[0]()).toEqual(['a.ts'])
+    expect(test.recovery.retainedPaths()).toEqual(['a.ts'])
     // File > Revert and leaving the project both discard what is open.
     await test.recovery.discard()
-    expect(test.recovery.retainedPaths[0]()).toEqual(['a.ts'])
+    expect(test.recovery.retainedPaths()).toEqual(['a.ts'])
     expect((written as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([older])
     await test.recovery.discardRetained()
-    expect(test.recovery.retainedPaths[0]()).toEqual([])
+    expect(test.recovery.retainedPaths()).toEqual([])
     expect((written as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([])
     await initial.close()
     await test.close()
@@ -854,7 +853,7 @@ describe('workspace recovery', () => {
     const first = fixture()
     await first.recovery.open(first.project.currentProject()!)
     first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-    await first.documents.getResource('a.ts')!.commitSource('const a = 5')
+    await first.documents.getResource('a.ts')!.commit('const a = 5', { allowInvalid: true })
     await first.recovery.checkpoint()
     const stored = first.snapshot()!
     const second = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
@@ -886,11 +885,11 @@ describe('workspace recovery', () => {
     const resource = Object.assign(base, { restoreSessionDraft })
     const handle = test.documents.resources.acquire(resource.identity, () => resource)
     await test.recovery.open(test.project.currentProject()!)
-    expect(test.recovery.retainedPaths[0]()).toEqual(['worlds/test'])
+    expect(test.recovery.retainedPaths()).toEqual(['worlds/test'])
     expect(restoreSessionDraft).toHaveBeenCalledWith(value)
     restoreSessionDraft.mockResolvedValue(true)
     await test.recovery.retry()
-    expect(test.recovery.retainedPaths[0]()).toEqual([])
+    expect(test.recovery.retainedPaths()).toEqual([])
     expect(test.writeText).not.toHaveBeenCalled()
     handle.release()
     await initial.close()
@@ -936,7 +935,7 @@ describe('workspace recovery', () => {
     const first = fixture()
     await first.recovery.open(first.project.currentProject()!)
     const a = first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-    await first.documents.getResource('a.ts')!.commitSource('const a: string = 1')
+    await first.documents.getResource('a.ts')!.commit('const a: string = 1', { allowInvalid: true })
     const group = first.documents.createGroupBeside(first.documents.focusedGroupId(), 'after')!
     const b = first.documents.open({ path: 'b.ts', content: 'export const b = 2', preview: false })
     first.documents.tabState.getOrCreate(a.tab.id, {
@@ -973,7 +972,7 @@ describe('workspace recovery', () => {
       const first = fixture()
       await first.recovery.open(first.project.currentProject()!)
       first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-      await first.documents.getResource('a.ts')!.commitSource('const a = 3')
+      await first.documents.getResource('a.ts')!.commit('const a = 3', { allowInvalid: true })
       await first.recovery.checkpoint()
       const stored = first.snapshot()!
       const second = fixture({ load: async () => structuredClone(stored), save: vi.fn() })
@@ -1040,7 +1039,7 @@ describe('workspace recovery', () => {
     const first = fixture()
     await first.recovery.open(first.project.currentProject()!)
     first.documents.open({ path: 'a.ts', content: 'const a = 1', preview: false })
-    await first.documents.getResource('a.ts')!.commitSource('const a = 9')
+    await first.documents.getResource('a.ts')!.commit('const a = 9', { allowInvalid: true })
     await first.recovery.checkpoint()
     const stored = first.snapshot()!
     stored.drafts.push({
@@ -1081,7 +1080,7 @@ describe('workspace recovery', () => {
     })
     await unreadable.recovery.open(unreadable.project.currentProject()!)
     await unreadable.recovery.checkpoint()
-    expect(unreadable.recovery.ready[0]()).toBe(false)
+    expect(unreadable.recovery.ready()).toBe(false)
     expect(save).toHaveBeenCalledTimes(count)
     await unreadable.close()
   })
@@ -1109,7 +1108,7 @@ describe('workspace recovery', () => {
     await opening
     await test.recovery.checkpoint()
     expect(save).not.toHaveBeenCalled()
-    expect(test.recovery.ready[0]()).toBe(false)
+    expect(test.recovery.ready()).toBe(false)
     await test.close()
   })
 
@@ -1216,10 +1215,10 @@ it('keeps loose external documents, overlays, conflicts and layout out of projec
       content: 'const a = 1',
       preview: false
     }).tab
-    await test.documents.getResource('a.ts')!.commitSource('project edit')
+    await test.documents.getResource('a.ts')!.commit('project edit', { allowInvalid: true })
     const looseTab = test.documents.open({ path: external, content: '{}', preview: false }).tab
     const looseResource = test.documents.getResource(external)!
-    await looseResource.commitSource('{"external":true}')
+    await looseResource.commit('{"external":true}', { allowInvalid: true })
     await looseResource.applyExternal('{"diskChanged":true}')
     test.documents.controller.sources.set(image, new Uint8Array([1, 2]))
     test.documents.tabGroups.merge(projectTab.id, looseTab.id)
@@ -1252,7 +1251,7 @@ it('ignores older project journals containing loose external file drafts and tab
       content: 'const a = 1',
       preview: false
     }).tab
-    await initial.documents.getResource('a.ts')!.commitSource('project edit')
+    await initial.documents.getResource('a.ts')!.commit('project edit', { allowInvalid: true })
     await initial.recovery.checkpoint()
     const snapshot = structuredClone(initial.snapshot()!)
     snapshot.documents.push({ id: 'loose-document', path: external })
@@ -1279,7 +1278,7 @@ it('ignores older project journals containing loose external file drafts and tab
     expect(restored.documents.tabs().map(tab => tab.id)).toEqual([projectTab.id])
     expect(restored.documents.getResource('a.ts')!.source.value).toBe('project edit')
     expect(restored.documents.getResource(external)).toBeUndefined()
-    expect(restored.recovery.retainedPaths[0]()).toEqual([])
+    expect(restored.recovery.retainedPaths()).toEqual([])
     expect(readText.mock.calls.some(([path]) => path.startsWith('__opened__/'))).toBe(false)
     expect(readBytes.mock.calls.some(([path]) => path.startsWith('__opened__/'))).toBe(false)
     expect(JSON.stringify(save.mock.calls.at(-1)![0])).not.toContain('__opened__')

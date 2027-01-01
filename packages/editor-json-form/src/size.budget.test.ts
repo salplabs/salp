@@ -4,9 +4,9 @@ import { build } from 'vite-plus'
 import { expect, it } from 'vite-plus/test'
 
 /**
- * The model of a form, its view, and what both need to read and edit JSON. Documents belong to the
- * text editor and the reader of typed numbers to the number fields, which are there already. A
- * feature that does not fit has to become smaller. The limit only goes down.
+ * The model and view of a form, and the code that reads and edits JSON. The text editor and the UI
+ * components are excluded, because the app loads them anyway. If a change exceeds the limit, make
+ * the code smaller. Don't raise the limit.
  */
 const LARGEST_FORM_KB = 19.8
 

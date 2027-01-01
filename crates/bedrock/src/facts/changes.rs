@@ -11,7 +11,10 @@ use crate::index_facts::{
     custom_components, indexing_catalog, inventory_need, is_lang_path, is_language_catalog_path,
 };
 use crate::index_queries::SourceFile;
-use crate::lightning_cache::{path_has_file_extension, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX};
+use crate::lightning_cache::{
+    path_has_file_extension, InventoryNeed, IMAGE_SUFFIXES, TEXTURE_SET_SUFFIX,
+};
+use crate::lightning_entry::import_probe;
 use crate::pack_spider::{is_resolution_catalog_type, SharedLightningEntry};
 use crate::project_index::ends_with_ignore_ascii_case;
 use crate::reads::Effects;
@@ -195,22 +198,38 @@ impl Facts {
         found: &mut Found<'_>,
     ) {
         let changed: BTreeSet<&str> = changes.iter().map(|c| c.path.as_str()).collect();
-        let kinds = self.store.kinds().filter(|kind| {
+        let probes = OnceCell::new();
+        for kind in self.store.kinds() {
             let need = inventory_need(Some(kind));
-            relisted.iter().any(|path| need.reads(path))
-        });
-        for (path, old) in kinds.flat_map(|kind| self.store.entries_of_type(kind)) {
-            if changed.contains(path) {
+            if !relisted.iter().any(|path| need.reads(path)) {
                 continue;
             }
-            let read = |file| file_facts::extract(pack.db, file, pack.roots, &self.paths);
-            let Some(mut entry) = pack.file(path).and_then(read) else {
-                continue;
-            };
-            self.resolve(&mut entry, pack.roots);
-            if entry.value() != old {
-                found.compare(Some(old), Some(&entry));
-                found.rows.push((Cow::Owned(path.to_owned()), Some(entry)));
+            let imports = (need == InventoryNeed::Imports).then(|| {
+                probes.get_or_init(|| {
+                    let mut paths: Vec<_> =
+                        relisted.iter().map(|path| import_probe(path)).collect();
+                    paths.sort_unstable();
+                    paths
+                })
+            });
+            for (path, old) in self.store.entries_of_type(kind) {
+                let affected = imports.is_none_or(|paths| {
+                    old.import_probes()
+                        .iter()
+                        .any(|p| paths.binary_search(p).is_ok())
+                });
+                if !affected || changed.contains(path) {
+                    continue;
+                }
+                let read = |file| file_facts::extract(pack.db, file, pack.roots, &self.paths);
+                let Some(mut entry) = pack.file(path).and_then(read) else {
+                    continue;
+                };
+                self.resolve(&mut entry, pack.roots);
+                if entry.value() != old {
+                    found.compare(Some(old), Some(&entry));
+                    found.rows.push((Cow::Owned(path.to_owned()), Some(entry)));
+                }
             }
         }
     }

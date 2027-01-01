@@ -3,7 +3,7 @@ import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
 import { BUILT_IN_PROFILES } from '~/shared/buildProfiles'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createMemo, createSignal, flush } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { openDocumentationUrl } from '@salplabs/ide-runtime/browser/shell'
@@ -16,6 +16,7 @@ import {
   type IdeActionGroup
 } from '~/utils/actions'
 import { configurableEditorCommandMetadata } from '~/workbench/codeEditor/editorKeymapMetadata'
+import type { EditorTabCommand } from '~/workbench/editor/tabCommands'
 import { createLifetime } from '~/runtime/owner'
 import { menuSectionsFromEntries } from '~/utils/contextMenu'
 import { launchMinecraft, openMinecraftWorld } from '@salplabs/ide-runtime/browser/shell'
@@ -23,8 +24,7 @@ import { nativeMenuGroups } from '../../solid/nativeMenu'
 import {
   browserTabReservesTabKeys,
   useIdeAppActions,
-  type IdeAppActionsOptions,
-  type IdeEditorActionsHandle
+  type IdeAppActionsOptions
 } from './useIdeAppActions'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({
@@ -101,7 +101,7 @@ function setup(
   const openRecentProject = vi.fn()
   const showLibrary = vi.fn()
   const project = createTestProjectWorkspace<{ id: string } | null>({ id: 'project' })
-  const editor = createSignal<IdeEditorActionsHandle | null>(null)
+  const [editor, setEditor] = createSignal<ReturnType<IdeAppActionsOptions['editor']>>(null)
   const build = { runBuild: vi.fn(async () => {}), rebuild: vi.fn(async () => {}) }
   const owner = createLifetime()
   inputOwners.push(owner)
@@ -114,15 +114,15 @@ function setup(
         openFolder: vi.fn(async () => {}),
         runtimeKind: () => runtimeKind
       } as unknown as IdeAppActionsOptions['workspace'],
-      editor: editor[0],
-      dirtyCount: createMemo(() => 0),
-      editorRevision: createSignal(0)[0],
-      discoveredWorlds: createSignal([])[0],
+      editor,
+      dirtyCount: () => 0,
+      editorRevision: () => 0,
+      discoveredWorlds: () => [],
       toast: { add: vi.fn() },
       withDirtyGuard: vi.fn(async () => true),
       openProjectCreation: vi.fn(),
       toggleSidebarPane: vi.fn(),
-      sidebarContent: createSignal(null)[0],
+      sidebarContent: () => null,
       openRecentProject,
       toggleConsole: vi.fn(),
       showLibrary,
@@ -134,15 +134,15 @@ function setup(
       exportTemplateAction: vi.fn(async () => {}),
       exportWorldAction: vi.fn(async () => {}),
       importPackAction: vi.fn(async () => {}),
-      templateWorlds: createSignal([])[0],
+      templateWorlds: () => [],
       refreshProjectContext: vi.fn(async () => {}),
       openFeatureStudio: () => {},
-      settingsOpen: createSignal(false),
+      openSettings: vi.fn(),
       ...exports
     })
   )
   flush()
-  return { ...result, project, editor, build, setCatalog, openRecentProject, showLibrary }
+  return { ...result, project, setEditor, build, setCatalog, openRecentProject, showLibrary }
 }
 
 /** The actions read the focus and the selection once for all events of a task. */
@@ -197,7 +197,7 @@ describe('without a project', () => {
       cutSelection: vi.fn(async () => true),
       pasteClipboard: vi.fn(async () => true)
     }
-    f.editor[1](() => editor)
+    f.setEditor(editor)
     f.project.select(() => null)
     await whenSettled()
     for (const id of ['work.copy', 'work.cut', 'work.paste'])
@@ -244,12 +244,12 @@ describe('tab menu application action', () => {
     const f = setup()
     const saveActive = vi.fn()
     const saveActiveWithoutFormatting = vi.fn()
-    f.editor[1](() => ({
+    f.setEditor({
       saveActive,
       saveActiveWithoutFormatting,
       saveAll: vi.fn(),
       closeFile: vi.fn()
-    }))
+    })
     await whenSettled()
     const action = f.ideActions.registry.get('file.saveWithoutFormatting')!
     expect(action.defaultKeybind).toEqual({ key: 'k', primary: true, second: { key: 's' } })
@@ -261,18 +261,18 @@ describe('tab menu application action', () => {
   it('finds the active tab menu by connected-file keywords and guards unavailable editors', async () => {
     const f = setup()
     expect(await f.ideActions.run('work.tabMenu')).toBe(false)
-    const available = createSignal(false)
+    const [available, setAvailable] = createSignal(false)
     const openTabMenu = vi.fn(() => true)
-    f.editor[1](() => ({
+    f.setEditor({
       saveActive: vi.fn(),
       saveAll: vi.fn(),
       closeFile: vi.fn(),
       openTabMenu,
-      canOpenTabMenu: () => available[0]()
-    }))
+      canOpenTabMenu: available
+    })
     expect(await f.ideActions.run('work.tabMenu')).toBe(false)
     expect(openTabMenu).not.toHaveBeenCalled()
-    available[1](() => true)
+    setAvailable(true)
     await whenSettled()
     expect(
       f.ideActions.registry
@@ -288,15 +288,15 @@ describe('tab menu application action', () => {
 
   it('runs tab commands on the focused group and publishes their menu shortcuts', async () => {
     const f = setup({}, {}, 'tauri')
-    const runnable = createSignal(new Set(['close', 'closeAll', 'next']))
+    const runnable = new Set(['close', 'closeAll', 'next'])
     const runTabCommand = vi.fn(() => true)
-    f.editor[1](() => ({
+    f.setEditor({
       saveActive: vi.fn(),
       saveAll: vi.fn(),
       closeFile: vi.fn(),
       runTabCommand,
-      canRunTabCommand: command => runnable[0]().has(command)
-    }))
+      canRunTabCommand: (command: EditorTabCommand) => runnable.has(command)
+    })
     await whenSettled()
     expect(await f.ideActions.run('work.closeTab')).toBe(true)
     expect(await f.ideActions.run('work.closeAllTabs')).toBe(true)
@@ -376,10 +376,10 @@ describe('shortcuts shared with the code editor', () => {
 describe('dedicated server actions', () => {
   it('offers server commands only for hosts that can run one and guards stop/restart while stopped', async () => {
     expect(setup().ideActions.registry.get('work.dedicatedServer.options')).toBeUndefined()
-    const running = createSignal(false)
+    const [running, setRunning] = createSignal(false)
     const dedicatedServer = {
       available: () => true,
-      running: running[0],
+      running,
       launch: vi.fn(),
       stop: vi.fn(),
       restart: vi.fn(),
@@ -392,7 +392,7 @@ describe('dedicated server actions', () => {
     ).toBe(true)
     expect(await f.ideActions.run('work.dedicatedServer.options')).toBe(true)
     expect(dedicatedServer.showOptions).toHaveBeenCalledOnce()
-    running[1](() => true)
+    setRunning(true)
     await whenSettled()
     expect(
       resolveAction(f.ideActions.registry.get('work.dedicatedServer.restart')!, f.actionContext())
@@ -414,7 +414,7 @@ describe('Copy ownership for selected UI text', () => {
   function selectedOutput() {
     const f = setup()
     const copySelection = vi.fn()
-    f.editor[1]({
+    f.setEditor({
       saveActive: vi.fn(),
       saveAll: vi.fn(),
       closeFile: vi.fn(),
@@ -462,8 +462,8 @@ describe('Copy ownership for selected UI text', () => {
     f.project.select(null)
     await selectionRead()
     expect(f.actionContext()).toMatchObject({
-      nativeInputFocused: false,
-      nativeCopyAvailable: true
+      inputFocused: false,
+      browserCopyAvailable: true
     })
     const menu = nativeMenuGroups(
       f.ideActions.registry.menuGroups(f.actionContext()),
@@ -488,16 +488,16 @@ describe('Copy ownership for selected UI text', () => {
     document.getSelection()!.removeAllRanges()
     document.dispatchEvent(new Event('selectionchange'))
     await selectionRead()
-    expect(f.actionContext().nativeCopyAvailable).toBe(false)
+    expect(f.actionContext().browserCopyAvailable).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(false)
   })
 
   it('keeps selected code editor text with the editor clipboard', async () => {
     const f = selectedOutput()
     const editor = document.createElement('div')
-    editor.className = 'salp-code'
+    editor.className = 'pegea'
     const content = document.createElement('div')
-    content.className = 'salp-code-content'
+    content.className = 'pegea-content'
     f.output.replaceWith(editor)
     editor.append(content)
     content.append(f.output)
@@ -507,7 +507,7 @@ describe('Copy ownership for selected UI text', () => {
     document.getSelection()!.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
     await selectionRead()
-    expect(f.actionContext().nativeCopyAvailable).toBe(false)
+    expect(f.actionContext().browserCopyAvailable).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(true)
     expect(f.copySelection).toHaveBeenCalledOnce()
     expect(document.execCommand).not.toHaveBeenCalled()
@@ -519,9 +519,9 @@ describe('Copy ownership for selected UI text', () => {
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
       const f = selectedOutput()
       const editor = document.createElement('div')
-      editor.className = 'salp-code'
+      editor.className = 'pegea'
       const content = document.createElement('div')
-      content.className = 'salp-code-content'
+      content.className = 'pegea-content'
       content.tabIndex = 0
       const hover = document.createElement('div')
       hover.className = 'salp-popup'
@@ -535,7 +535,7 @@ describe('Copy ownership for selected UI text', () => {
       document.getSelection()!.addRange(range)
       document.dispatchEvent(new Event('selectionchange'))
       await selectionRead()
-      expect(f.actionContext().nativeCopyAvailable).toBe(true)
+      expect(f.actionContext().browserCopyAvailable).toBe(true)
       const event = new KeyboardEvent('keydown', {
         key: 'c',
         metaKey: platform === 'MacIntel',
@@ -568,7 +568,7 @@ describe('standard Edit commands in form inputs', () => {
     const copySelection = vi.fn()
     const cutSelection = vi.fn()
     const pasteClipboard = vi.fn()
-    f.editor[1]({
+    f.setEditor({
       saveActive: vi.fn(),
       saveAll: vi.fn(),
       closeFile: vi.fn(),
@@ -608,7 +608,7 @@ describe('standard Edit commands in form inputs', () => {
     document.dispatchEvent(new Event('selectionchange'))
     await selectionRead()
     const context = f.actionContext()
-    expect(context.nativeInputFocused).toBe(true)
+    expect(context.inputFocused).toBe(true)
     const menu = nativeMenuGroups(f.ideActions.registry.menuGroups(context), context, true)
     const edit = menu.find(group => group.label === 'Edit')!.entries
     expect(edit.filter(entry => entry.type === 'action').map(entry => entry.id)).toContain(
@@ -616,7 +616,7 @@ describe('standard Edit commands in form inputs', () => {
     )
     f.input.blur()
     await selectionRead()
-    expect(f.actionContext().nativeInputFocused).toBe(false)
+    expect(f.actionContext().inputFocused).toBe(false)
     expect(await f.ideActions.run('work.paste')).toBe(true)
     expect(f.pasteClipboard).toHaveBeenCalledOnce()
   })
@@ -624,7 +624,7 @@ describe('standard Edit commands in form inputs', () => {
   it('keeps code editor clipboard ownership with the canonical editor handle', async () => {
     const f = inputFixture('textarea')
     const mirror = document.createElement('div')
-    mirror.className = 'salp-code'
+    mirror.className = 'pegea'
     document.body.append(mirror)
     mirror.append(f.input)
     await selectionRead()
@@ -632,7 +632,7 @@ describe('standard Edit commands in form inputs', () => {
     f.input.select()
     document.dispatchEvent(new Event('selectionchange'))
     await selectionRead()
-    expect(f.actionContext().nativeInputFocused).toBe(false)
+    expect(f.actionContext().inputFocused).toBe(false)
     expect(await f.ideActions.run('work.copy')).toBe(true)
     expect(f.copySelection).toHaveBeenCalledOnce()
     expect(document.execCommand).not.toHaveBeenCalled()
@@ -644,16 +644,16 @@ describe('standard Edit commands in form inputs', () => {
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
       const f = inputFixture()
       const editor = document.createElement('div')
-      editor.className = 'salp-code'
+      editor.className = 'pegea'
       const content = document.createElement('div')
-      content.className = 'salp-code-content'
+      content.className = 'pegea-content'
       content.tabIndex = 0
       editor.append(content)
       document.body.append(editor)
       content.focus()
       document.dispatchEvent(new Event('focusin'))
       await selectionRead()
-      expect(f.actionContext().nativePasteAvailable).toBe(true)
+      expect(f.actionContext().browserPasteAvailable).toBe(true)
       const event = new KeyboardEvent('keydown', {
         key: 'v',
         metaKey: platform === 'MacIntel',
@@ -671,7 +671,7 @@ describe('standard Edit commands in form inputs', () => {
     const f = inputFixture()
     f.input.blur()
     await selectionRead()
-    expect(f.actionContext().nativePasteAvailable).toBeFalsy()
+    expect(f.actionContext().browserPasteAvailable).toBeFalsy()
     expect(await f.ideActions.run('work.paste')).toBe(true)
     expect(f.pasteClipboard).toHaveBeenCalledOnce()
   })
@@ -891,7 +891,7 @@ it('leads Open World with project worlds and keeps other commands reachable', as
 })
 
 it('opens the Minecraft and the worlds that the profile builds for', async () => {
-  const targets = createSignal<string[]>(['minecraftPreview'])
+  const [targets, setTargets] = createSignal<string[]>(['minecraftPreview'])
   const world = (name: string, displayName: string, edition: 'stable' | 'preview') => ({
     name,
     path: `/${name}`,
@@ -899,7 +899,7 @@ it('opens the Minecraft and the worlds that the profile builds for', async () =>
     edition
   })
   const f = setup(
-    { buildProfiles: () => [{ ...BUILT_IN_PROFILES[0]!, targets: targets[0]() }] },
+    { buildProfiles: () => [{ ...BUILT_IN_PROFILES[0]!, targets: targets() }] },
     { discoveredWorlds: () => [world('a=', 'Old', 'stable'), world('b=', 'Beta', 'preview')] }
   )
   const titles = () =>
@@ -912,7 +912,7 @@ it('opens the Minecraft and the worlds that the profile builds for', async () =>
   expect(launchMinecraft).toHaveBeenLastCalledWith('preview')
   expect(await f.ideActions.run('work.launchWorld:/b=')).toBe(true)
   expect(openMinecraftWorld).toHaveBeenLastCalledWith('b=', 'preview')
-  targets[1](['minecraft', 'minecraftPreview'])
+  setTargets(['minecraft', 'minecraftPreview'])
   await whenSettled()
   expect(titles()).toEqual(['Beta (Preview)', 'Minecraft', 'Minecraft Preview', 'Old'])
   expect(await f.ideActions.run('work.launchMinecraft')).toBe(true)
@@ -926,16 +926,16 @@ describe('Build and Run menus follow the profile', () => {
     { ...BUILT_IN_PROFILES[3]! }
   ]
   function withProfile(name: string) {
-    const current = createSignal(name)
+    const [current, setCurrent] = createSignal(name)
     const exportProfileAction = vi.fn(async () => {})
     const openExportDialog = vi.fn()
     const sendToDeviceAction = vi.fn()
     const connectMinecraftAction = vi.fn()
     const reloadMinecraftAction = vi.fn()
     const leaveMinecraftWorldAction = vi.fn()
-    const choose = vi.fn((next: string) => void current[1](next))
+    const choose = vi.fn((next: string) => void setCurrent(next))
     const f = setup({
-      profile: { current: current[0], choose, edit: vi.fn() },
+      profile: { current, choose, edit: vi.fn() },
       buildProfiles: () => profiles,
       exportProfileAction,
       openExportDialog,
@@ -954,7 +954,7 @@ describe('Build and Run menus follow the profile', () => {
     })
     return {
       f,
-      current,
+      setCurrent,
       choose,
       exportProfileAction,
       sendToDeviceAction,
@@ -986,7 +986,7 @@ describe('Build and Run menus follow the profile', () => {
   it('offers in Run only what the profile’s targets need', async () => {
     const {
       f,
-      current,
+      setCurrent,
       sendToDeviceAction,
       connectMinecraftAction,
       reloadMinecraftAction,
@@ -998,13 +998,13 @@ describe('Build and Run menus follow the profile', () => {
       'Dedicated Server Options…'
     ]
     expect(menuLabels(f, 'Run')).toEqual(server)
-    current[1]('device')
+    setCurrent('device')
     await whenSettled()
     expect(menuLabels(f, 'Run')).toEqual(['Show QR Code'])
     expect(await f.ideActions.run('work.showQrCode')).toBe(true)
     expect(sendToDeviceAction).toHaveBeenCalledOnce()
     // Reloading only helps where builds go into Minecraft on this computer.
-    current[1]('dev')
+    setCurrent('dev')
     await whenSettled()
     expect(menuLabels(f, 'Run')).toContain('Set Up Minecraft Connection…')
     expect(await f.ideActions.run('work.connectMinecraft')).toBe(true)
@@ -1117,17 +1117,17 @@ it('hides Guided Tours from hosts without the tour overlay', () => {
 describe('World archive exports', () => {
   it('dispatches discovered worlds as commands, and none once they are gone', async () => {
     const project = { name: 'Project World', path: 'worlds/demo', location: 'project' as const }
-    const worlds = createSignal([project])
+    const [worlds, setWorlds] = createSignal([project])
     const exportTemplateAction = vi.fn(async () => {})
     const exportWorldAction = vi.fn(async () => {})
-    const f = setup({}, { templateWorlds: worlds[0], exportTemplateAction, exportWorldAction })
+    const f = setup({}, { templateWorlds: worlds, exportTemplateAction, exportWorldAction })
     expect(await f.ideActions.run('pack.export.mcworld:project:worlds/demo')).toBe(true)
     expect(exportWorldAction).toHaveBeenLastCalledWith(project)
     expect(await f.ideActions.run('pack.export.mctemplate:project:worlds/demo')).toBe(true)
     expect(exportTemplateAction).toHaveBeenLastCalledWith(project)
     // The menus offer Export As… for worlds instead of a submenu per format.
     expect(menuLabels(f, 'Build')).not.toContain('Build & Export Pack…')
-    worlds[1]([])
+    setWorlds([])
     await whenSettled()
     expect(await f.ideActions.run('pack.export.mcworld:project:worlds/demo')).toBe(false)
   })
@@ -1135,16 +1135,22 @@ describe('World archive exports', () => {
 
 it('routes Edit clipboard commands to the focused sidebar view, then back to the editor', async () => {
   const calls = { copy: vi.fn(), cut: vi.fn(), paste: vi.fn() }
-  const target = createSignal<{ canCopy: boolean; canPaste: boolean } | null>(null)
+  const [target, setTarget] = createSignal<{ canCopy: boolean; canPaste: boolean } | null>(null)
   const f = setup({
     clipboardTarget: () => {
-      const value = target[0]()
+      const value = target()
       return value && { ...value, ...calls }
     }
   })
   const copySelection = vi.fn()
-  f.editor[1](() => ({ canCopySelection: () => true, copySelection }) as never)
-  target[1]({ canCopy: true, canPaste: false })
+  f.setEditor({
+    saveActive: vi.fn(),
+    saveAll: vi.fn(),
+    closeFile: vi.fn(),
+    canCopySelection: () => true,
+    copySelection
+  })
+  setTarget({ canCopy: true, canPaste: false })
   await whenSettled()
   expect(await f.ideActions.run('work.copy')).toBe(true)
   expect(await f.ideActions.run('work.cut')).toBe(true)
@@ -1152,12 +1158,12 @@ it('routes Edit clipboard commands to the focused sidebar view, then back to the
   expect(calls.copy).toHaveBeenCalledOnce()
   expect(calls.cut).toHaveBeenCalledOnce()
   expect(copySelection).not.toHaveBeenCalled()
-  target[1]({ canCopy: false, canPaste: true })
+  setTarget({ canCopy: false, canPaste: true })
   await whenSettled()
   expect(await f.ideActions.run('work.copy')).toBe(false)
   expect(await f.ideActions.run('work.paste')).toBe(true)
   expect(calls.paste).toHaveBeenCalledOnce()
-  target[1](null)
+  setTarget(null)
   await whenSettled()
   expect(await f.ideActions.run('work.copy')).toBe(true)
   expect(copySelection).toHaveBeenCalledOnce()

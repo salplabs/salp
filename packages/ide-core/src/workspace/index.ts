@@ -17,7 +17,6 @@ export {
 export type { WorkspaceAssetDocument } from './workspaceSources'
 
 export * from './authoredPreconditions'
-export * from './authoredPlanExecutor'
 
 export {
   ResourceTransactions,

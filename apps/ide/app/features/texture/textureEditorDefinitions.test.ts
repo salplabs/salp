@@ -30,7 +30,6 @@ it('keeps Texture Studio commands and readonly props on the same resource defini
     objectUrl: 'blob:updated'
   })
   ;(props.onTextureSetup as (payload: TextureSetupPayload) => void)({
-    kind: 'texture-set',
     width: 16,
     height: 32
   })
@@ -40,7 +39,6 @@ it('keeps Texture Studio commands and readonly props on the same resource defini
   })
   expect(requestSetup).toHaveBeenCalledExactlyOnceWith({
     path: tab.path,
-    kind: 'texture-set',
     width: 16,
     height: 32
   })

@@ -6,21 +6,20 @@ import ts from 'typescript'
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ideRoot = join(appRoot, '..')
-const compositionRoot = relative(appRoot, join(appRoot, 'features/composeIdeContributions.ts'))
 const EDITOR_PACKAGE = /@salplabs\/editor-[a-z0-9-]+/
 const FEATURES_IMPORT = /(?:from|import)\s*(?:\(\s*)?['"]~\/features\//
 
-/** Shell may only reach the composition factory; never concrete feature modules. */
-const COMPOSITION_ENTRY_IMPORT = /['"]~\/features\/composeIdeContributions['"]/
-/** Texture creation owns `@salplabs/editor-texture`; the index page is the sole shell admission. */
-const TEXTURE_CREATION_HOST_IMPORT = /['"]~\/features\/texture\/useIdeTextureCreation['"]/
-/** Create Feature's planner, tab and Explorer Duplicate; shell code uses `~/shared/featurePlanning`. */
+/** Shell code may import this module, but no studio directly. */
+const COMPOSITION_ENTRY_IMPORT = /['"]~\/features\/featureComposition['"]/
+/** Only the session may import this, because it loads `@salplabs/editor-texture`. */
+const TEXTURE_CREATION_HOST_IMPORT = /['"]~\/features\/texture\/createTextures['"]/
+/** Only the session may import this. Other shell code uses `~/shared/featurePlanning`. */
 const FEATURE_STUDIO_HOST_IMPORT = /['"]~\/features\/featureStudio\/featureStudioWiring['"]/
 const COMPOSITION_WIRE_FILES = new Set([
   // App context wiring uses the same composition entry point as feature registration.
-  'pages/useIdeIndexPage.ts',
-  // Test harness installs the same native composition entry point.
-  '../test/installIdeComposition.ts'
+  'session/editor.ts',
+  'session/features.ts',
+  'session/creation.ts'
 ])
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -42,12 +41,10 @@ function isUnderFeatures(relFromApp: string): boolean {
 }
 
 describe('IDE composition boundary', () => {
-  it('imports @salplabs/editor-* only from the composition root or feature packages', () => {
+  it('imports @salplabs/editor-* only from feature packages', () => {
     const offenders: string[] = []
     for (const file of walk(appRoot)) {
       const rel = relative(appRoot, file)
-      if (rel === compositionRoot) continue
-      // Feature modules may import their editor packages while migrating ownership.
       if (isUnderFeatures(rel)) continue
       const source = readFileSync(file, 'utf8')
       if (EDITOR_PACKAGE.test(source)) offenders.push(rel)
@@ -66,11 +63,10 @@ describe('IDE composition boundary', () => {
         const lines = source.split('\n').filter(line => FEATURES_IMPORT.test(line))
         const bad = lines.filter(
           line =>
-            !(
-              COMPOSITION_ENTRY_IMPORT.test(line) ||
-              TEXTURE_CREATION_HOST_IMPORT.test(line) ||
-              FEATURE_STUDIO_HOST_IMPORT.test(line)
-            )
+            !(relFromApp === 'session/creation.ts'
+              ? TEXTURE_CREATION_HOST_IMPORT.test(line)
+              : COMPOSITION_ENTRY_IMPORT.test(line) ||
+                (relFromApp === 'session/features.ts' && FEATURE_STUDIO_HOST_IMPORT.test(line)))
         )
         if (bad.length > 0) offenders.push(relFromApp)
         continue
@@ -120,6 +116,9 @@ describe('IDE composition boundary', () => {
         'tabHost.ts',
         'editorRegistry.ts',
         'localActionSources.ts',
+        'tabDrag.ts',
+        'tabLabels.ts',
+        'tabMenu.ts',
         'useIdeWorkspace.ts',
         'useSalpEditorGroup.ts'
       ].map(name => join(appRoot, 'workbench/editor', name)),
@@ -162,7 +161,10 @@ function* runtimeImports(source: ts.SourceFile) {
 }
 it('keeps lazy contribution bodies off the cold composition import graph', () => {
   const visited = new Set<string>()
-  const pending = [join(appRoot, 'features/composeIdeContributions.ts')]
+  const pending = [
+    join(appRoot, 'features/featureComposition.ts'),
+    join(ideRoot, 'solid/features/ideFeatures.ts')
+  ]
   const bodies: string[] = []
   while (pending.length) {
     const file = pending.pop()!
@@ -245,6 +247,6 @@ it('keeps studio controllers and presentations outside every native startup impo
     }
   }
   expect(visited.has(join(ideRoot, 'solid/runtime/editor/pane.ts'))).toBe(true)
-  expect(visited.has(join(ideRoot, 'solid/editor/NativeFeatureEditor.tsx'))).toBe(true)
+  expect(visited.has(join(ideRoot, 'solid/editor/FeatureEditorPane.tsx'))).toBe(true)
   expect(forbidden).toEqual([])
 })

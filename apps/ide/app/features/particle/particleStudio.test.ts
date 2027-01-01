@@ -45,7 +45,7 @@ async function mountStudio(
   const document = createDocumentResource({
     identity: 'test',
     initialSource: source,
-    parse: async text => JSON.parse(text)
+    readValue: doc => JSON.parse(doc.text.toString())
   })
   await document.flush()
   const preview = createPreviewResource('test-preview', () => {})
@@ -54,16 +54,15 @@ async function mountStudio(
   let studio!: ReturnType<typeof createParticleStudio>
   let initialPlaying = true
   const wrapper = mountOwner(() => {
+    const props = { path, context, previewResource: preview as never, actionState }
     studio = createParticleStudio(
-      { path, context, previewResource: preview as never, actionState },
-      (_name, value) => {
-        states.push(value as Record<string, unknown>)
-      },
+      props,
+      () => ({ ...props, onStateChange: state => void states.push(state) }),
       featureStateRuntime(document, viewState)
     )
-    initialPlaying = studio.transport.playing[0]()
+    initialPlaying = studio.transport.playing()
     onSettled(() => {
-      studio.transport.preview[1]({ restoreParticlePlayback: restore } as never)
+      studio.transport.setPreview({ restoreParticlePlayback: restore } as never)
     })
   })
   await flushPromises()
@@ -96,7 +95,7 @@ describe('Particle Studio runtime', () => {
     } as Context)
     await flushPromises()
     const names = (current: string) =>
-      particleMaterialOptions(studio.assets.materials[0](), current).map(option => option.value)
+      particleMaterialOptions(studio.assets.materials(), current).map(option => option.value)
     expect(names('particles_alpha').slice(-2)).toEqual(['particles_opaque', 'spark'])
     // A name nothing defines still shows.
     expect(names('sparkk').slice(-2)).toEqual(['spark', 'sparkk'])
@@ -127,7 +126,7 @@ describe('Particle Studio runtime', () => {
     first.wrapper.unmount()
     const { studio, wrapper, states } = await mountStudio(viewState, context, '')
     // The preview reports itself, and a panel is resized, while the file is read.
-    studio.transport.preview[1]({
+    studio.transport.setPreview({
       getParticlePlaybackState: () => ({ ready: false, playing: false, time: 0 })
     } as never)
     await flushPromises()
@@ -138,7 +137,7 @@ describe('Particle Studio runtime', () => {
       JSON.stringify({ format_version: '1.10.0', particle_effect: { description: {} } })
     )
     await flushPromises()
-    await vi.waitFor(() => expect(studio.loading[0]()).toBe(false))
+    await vi.waitFor(() => expect(studio.loading()).toBe(false))
     expect(studio.view()).toBe('start')
     wrapper.unmount()
   })
@@ -197,7 +196,7 @@ describe('Particle Studio runtime', () => {
     )
     await vi.waitFor(() => expect(studio.parts.list().map(part => part.path)).toContain(spark))
     await flushPromises()
-    studio.solo[1](spark)
+    studio.setSolo(spark)
     await flushPromises()
     expect(studio.isShown(root)).toBe(false)
     await studio.document.edit({ kind: 'unset', pointer: '/particle_effect/events' })
@@ -243,7 +242,7 @@ describe('Particle Studio runtime', () => {
   it('seeks the preview to the same clamped time the playhead shows', async () => {
     const { studio, wrapper } = await mountStudio()
     const seekParticle = vi.fn().mockResolvedValue(undefined)
-    studio.transport.preview[1]({ seekParticle } as never)
+    studio.transport.setPreview({ seekParticle } as never)
     await flushPromises()
     await studio.transport.seek(99)
     expect(seekParticle).toHaveBeenCalledWith(studio.transport.duration())
@@ -496,7 +495,7 @@ describe('Particle Studio runtime', () => {
     studio.reveal('events', 'event')
     await flushPromises()
     expect(studio.openSections.events).toBe(true)
-    expect(studio.openEvent[0]()).toBe('event')
+    expect(studio.openEvent()).toBe('event')
     wrapper.unmount()
   })
 
@@ -632,7 +631,7 @@ describe('Particle Studio runtime', () => {
     try {
       await studio.assets.refreshCandidates()
       await flushPromises()
-      expect(studio.assets.candidates[0]()).toEqual([
+      expect(studio.assets.candidates()).toEqual([
         { label: 'textures/cloud.png', value: 'textures/cloud' }
       ])
     } finally {
@@ -669,7 +668,7 @@ describe('Particle Studio runtime', () => {
       await studio.assets.refreshCandidates()
       await flushPromises()
       expect
-        .soft(studio.assets.candidates[0]().map(candidate => candidate.value))
+        .soft(studio.assets.candidates().map(candidate => candidate.value))
         .toEqual(['textures/particle/cloud'])
       expect(json().particle_effect.description.basic_render_parameters.texture).toBe(
         'textures/particle/smoke_' + selected.value
@@ -779,7 +778,7 @@ describe('Particle Studio runtime', () => {
     const { studio, wrapper, states } = await mountStudio()
     const [ready, setReady] = createSignal(false)
     const [time, setTime] = createSignal(0)
-    studio.transport.preview[1]({
+    studio.transport.setPreview({
       frameAll: () => {},
       getParticlePlaybackState: () => ({
         ready: ready(),
@@ -801,7 +800,7 @@ describe('Particle Studio runtime', () => {
     const settled = states.length
     setTime(0.5)
     await flushPromises()
-    expect(studio.transport.time[0]()).toBe(0.5)
+    expect(studio.transport.time()).toBe(0.5)
     expect(states).toHaveLength(settled)
     wrapper.unmount()
   })

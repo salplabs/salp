@@ -9,6 +9,7 @@ import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
+import type { SourceText } from '../editor/sourceText'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
 import type {
@@ -40,7 +41,7 @@ export type ProjectResourceServices = {
   saveText?: (path: string, source: string) => undefined | boolean | Promise<unknown>
   saveBytes?: (path: string, bytes: Uint8Array) => undefined | boolean | Promise<unknown>
   /**
-   * Create a new project text file as one authored plan: refuses a path that
+   * Create a new project text file as one plan: refuses a path that
    * exists on disk or is open in an editor, and writes all or nothing.
    */
   createText?: (path: string, source: string) => Promise<void>
@@ -119,6 +120,8 @@ export type EditableEditorResource = EditorResourceBase<unknown> & {
 }
 
 export type DocumentCommitOptions = {
+  /** Accept a replacement that can't be parsed, such as an unfinished draft. */
+  allowInvalid?: boolean
   transaction?: ResourceTransaction
   addHistory?: boolean
   /** Coalesce adjacent commits from one editor input burst. */
@@ -139,10 +142,7 @@ type DocumentHistoryRestore = {
   readonly byEditor?: boolean
 }
 
-export type DocumentTransformOptions = DocumentCommitOptions & {
-  /** Preserve invalid source for editors whose source edits intentionally allow it. */
-  allowInvalid?: boolean
-}
+type DocumentEdit = Changes | string | null
 
 /** Immutable publication consumed by Solid; commands read snapshot() before graph settlement. */
 export type DocumentSnapshot<T> = {
@@ -164,11 +164,14 @@ export type DocumentResource<T> = Omit<
   'value' | 'revision' | 'loading' | 'error' | 'dirty'
 > &
   TransactionResource & {
-    /** Solid-native settled publication. */
+    /** For views. `parsed` can be the last valid value while the user is typing. */
     read(): DocumentSnapshot<T>
-    /** Authoritative command draft, including changes staged in the current transaction. */
+    /**
+     * For commands. Includes staged changes, and `parsed` is null unless it belongs to this
+     * revision.
+     */
     snapshot(): DocumentSnapshot<T>
-    /** Semantic command admission; fires before parsing, without waiting for graph settlement. */
+    /** The current text and what changed since the last call. Doesn't wait for parsing. */
     previewSnapshot?(): {
       readonly revision: number
       readonly source: string
@@ -216,16 +219,16 @@ export type DocumentResource<T> = Omit<
     ): Promise<'applied' | 'conflict' | 'ignored'>
     resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean>
     commit(source: string, options?: DocumentCommitOptions): Promise<boolean>
-    commitSource(source: string, options?: DocumentCommitOptions): Promise<boolean>
-    /** Evaluate against the latest source inside this document's mutation queue. Null refuses an edit. */
-    transform(
-      update: (source: string, parsed: T | null) => string | null | Promise<string | null>,
-      options?: DocumentTransformOptions
-    ): Promise<boolean>
-    /** Apply small text changes evaluated against the live document inside its mutation queue. Null refuses an edit. */
+    /**
+     * Runs `collect` in the document queue and applies its changes or new text. Null cancels the
+     * edit.
+     */
     edit(
-      collect: (document: EditorDocument) => Changes | null | Promise<Changes | null>,
-      options?: DocumentTransformOptions
+      collect: (
+        document: EditorDocument,
+        value: () => T | null
+      ) => DocumentEdit | Promise<DocumentEdit>,
+      options?: DocumentCommitOptions
     ): Promise<boolean>
     canStageSource(expectedRevision: number): boolean
     stageSource(
@@ -349,15 +352,15 @@ export type DocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   sourcePath?: string | (() => string)
-  parse?: (source: string, signal?: AbortSignal) => Promise<T>
   /** Read the parsed value incrementally from the document's shared structure. */
-  readValue?: (document: EditorDocument) => T
+  readValue: (document: EditorDocument, source: SourceText) => T
   historyLimit?: number
   onOverlay?: (
     overlay: { source: DraftSource; dirty: boolean },
     isCurrent?: () => boolean
   ) => void | Promise<void>
   initialSource?: string
+  initialDisk?: string | null
   /** Optional initial project read, owned and cancelled with the document graph. */
   initialRead?: (signal: AbortSignal) => Promise<string | undefined>
   /** Start with an edit transition when the source came from an unsaved overlay. */
@@ -377,9 +380,9 @@ export type ProjectDocumentResourceOptions<T> = {
   readonly?: () => boolean
   identity: string
   path: () => string
-  parse?: (source: string, signal?: AbortSignal) => Promise<T>
-  readValue?: (document: EditorDocument) => T
+  readValue: DocumentResourceOptions<T>['readValue']
   initialSource?: string
+  initialDisk?: string | null
   initialDirty?: boolean
   /** Load the canonical project source once when this resource is created. */
   load?: (signal?: AbortSignal) => Promise<string | undefined>

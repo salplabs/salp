@@ -20,11 +20,13 @@ function fixture(initial: Record<string, Listing>, files: Record<string, string>
       return listing
     }
   } as unknown as ProjectFileSystem
+  const [filterInput, setFilterInput] = createSignal('')
   const tree = createRoot(() =>
     useExplorerTree({
       fs: () => fs,
       projectKey: () => undefined,
-      filterInput: createSignal(''),
+      filterInput,
+      setFilterInput,
       listProjectFiles: () => [],
       onError: () => {}
     })

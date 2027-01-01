@@ -56,7 +56,7 @@ export function createEditor(
 /** The line numbers from top to bottom. */
 export function lineNumbers(view: EditorView): string[] {
   return [
-    ...view.canvas.querySelectorAll('.salp-code-line-numbers > :not(.salp-code-line-number-active)')
+    ...view.canvas.querySelectorAll('.pegea-line-numbers > :not(.pegea-line-number-active)')
   ].flatMap(({ textContent }) => textContent!.split(/\n+/))
 }
 
@@ -66,11 +66,11 @@ export function rowTokens({ element }: Row): [role: string, text: string][] {
   const image = element.style.backgroundImage
   if (!image)
     return [...element.childNodes].map(node => [
-      (node instanceof HTMLElement ? node : element).className.split('salp-code-').at(-1)!,
+      (node instanceof HTMLElement ? node : element).className.split('pegea-').at(-1)!,
       node.textContent!
     ])
   let from = 0
-  return [...image.matchAll(/--salp-code-([\w-]+)\) 0(?: (\d+)ch)?/g)].map(([, role, end]) => {
+  return [...image.matchAll(/--pegea-([\w-]+)\) 0(?: (\d+)ch)?/g)].map(([, role, end]) => {
     const part = text.slice(from, end ? +end : undefined)
     from += part.length
     return [role!, part]

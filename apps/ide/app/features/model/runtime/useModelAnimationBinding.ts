@@ -1,5 +1,5 @@
 import { untrack } from '@solidjs/signals'
-import { whenSettled as nextTick } from '~/runtime/settled'
+import { whenSettled } from '~/runtime/settled'
 import { createEffect } from '@solidjs/signals'
 import {
   AnimationEditingSession,
@@ -46,14 +46,18 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     modelResource,
     loading,
     sidePanel,
+    setSidePanel,
     tool,
+    writeTool,
     bones,
     selectedBoneName,
-    selectedBoneGroup,
-    selectedCubeIndex,
-    selectedLocatorName,
+    setSelectedBoneName,
+    setSelectedBoneGroup,
+    setSelectedCubeIndex,
+    setSelectedLocatorName,
     activeGeometry,
     connectedAnimationPaths,
+    setConnectedAnimationPaths,
     persistModelEditLayout,
     emitState,
     isElementLocked,
@@ -66,10 +70,15 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   // Hoisted shared editing state — declared once in the panel so the edit
   // session and this binding observe the same ref instances.
   const animationDocument = options.animationDocument
+  const setAnimationDocument = options.setAnimationDocument
   const activeAnimationPath = options.activeAnimationPath
+  const setActiveAnimationPath = options.setActiveAnimationPath
   const animationIds = options.animationIds
+  const setAnimationIds = options.setAnimationIds
   const selectedAnimation = options.selectedAnimation
+  const setSelectedAnimation = options.setSelectedAnimation
   const animateStatus = options.animateStatus
+  const setAnimateStatus = options.setAnimateStatus
   const bindAnimationSource = options.bindAnimationSource
   const readAnimationSource = options.readAnimationSource
 
@@ -78,13 +87,13 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     const path = props.path
     const resource = modelResource()
     const preferredGeometryId = activeGeometry()?.description.identifier ?? props.seedIdentifier
-    const animationPath = activeAnimationPath[0]()
+    const animationPath = activeAnimationPath()
     return {
       context,
       path,
       preferredGeometryId,
       extraPaths: [props.animationPath, animationPath],
-      existingPaths: [...connectedAnimationPaths[0]()],
+      existingPaths: [...connectedAnimationPaths()],
       isCurrent: () =>
         context === props.context &&
         path === props.path &&
@@ -101,7 +110,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     const request = animateLoadRequest
     const paths = await resolveConnectedAnimationPathsSource(source, resolveOptions)
     if (source.isCurrent() && request === animateLoadRequest && isCurrent())
-      connectedAnimationPaths[1](paths)
+      setConnectedAnimationPaths(paths)
     return paths
   }
 
@@ -112,7 +121,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     const request = animateLoadRequest
     const paths = await resolveConnectedAnimationPathsWithRetrySource(source)
     if (source.isCurrent() && request === animateLoadRequest && isCurrent())
-      connectedAnimationPaths[1](paths)
+      setConnectedAnimationPaths(paths)
     return paths
   }
 
@@ -120,28 +129,51 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
 
   const {
     timelineZoom,
+    setTimelineZoom,
     timelinePoseExpanded,
+    setTimelinePoseExpanded,
     timelineEventsExpanded,
+    setTimelineEventsExpanded,
     animationImportPath,
+    writeAnimationImportPath,
     playingAnimationIds,
+    setPlayingAnimationIds,
     pausedAnimationIds,
+    setPausedAnimationIds,
     animateTime,
+    setAnimateTime,
     animateLength,
+    setAnimateLength,
     animatePlaybackSpeed,
+    writeAnimatePlaybackSpeed,
     selectedKeyframeTime,
+    setSelectedKeyframeTime,
     selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
     selectedKeyframeSide,
+    setSelectedKeyframeSide,
     selectedKeyframeFormat,
+    setSelectedKeyframeFormat,
     selectedAnimationMarker,
+    setSelectedAnimationMarker,
     keyframeFormatWarning,
+    setKeyframeFormatWarning,
     keyframeFormatConfirmOpen,
+    setKeyframeFormatConfirmOpen,
     pendingKeyframeFormatConversion,
+    setPendingKeyframeFormatConversion,
     eventDraftTrack,
+    writeEventDraftTrack,
     eventDraftTime,
+    writeEventDraftTime,
     eventDraftValue,
+    writeEventDraftValue,
     selectedAnimateEvent,
+    setSelectedAnimateEvent,
     clipOptionsOpen,
-    clipOptionsTarget
+    writeClipOptionsOpen,
+    clipOptionsTarget,
+    setClipOptionsTarget
   } = createAnimationBindingState(storedModelView.animateTime)
 
   type EditTarget = {
@@ -151,9 +183,9 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   }
   // Command selection is accepted before its native presentation is published.
   let editTarget: EditTarget = {
-    bone: selectedBoneName[0](),
-    time: selectedKeyframeTime[0](),
-    channel: selectedKeyframeChannel[0]()
+    bone: selectedBoneName(),
+    time: selectedKeyframeTime(),
+    channel: selectedKeyframeChannel()
   }
   const snapshotEditTarget = () => ({ ...editTarget })
   const setEditTarget = (target: EditTarget) => {
@@ -161,32 +193,32 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   }
   createEffect(
     () => ({
-      bone: selectedBoneName[0](),
-      time: selectedKeyframeTime[0](),
-      channel: selectedKeyframeChannel[0]()
+      bone: selectedBoneName(),
+      time: selectedKeyframeTime(),
+      channel: selectedKeyframeChannel()
     }),
     setEditTarget
   )
 
   const animationEdits = new AnimationEditingSession({
     capture: () => {
-      const document = animationDocument[0]()
+      const document = animationDocument()
       if (!document) return null
-      const path = activeAnimationPath[0]()
+      const path = activeAnimationPath()
       const seed = props.path
       const context = props.context
       const resource = modelResource()
-      const animationId = selectedAnimation[0]()
+      const animationId = selectedAnimation()
       return {
         document,
         animationId,
         isCurrent: () =>
-          animationDocument[0]() === document &&
-          activeAnimationPath[0]() === path &&
+          animationDocument() === document &&
+          activeAnimationPath() === path &&
           props.path === seed &&
           props.context === context &&
           modelResource() === resource &&
-          selectedAnimation[0]() === animationId
+          selectedAnimation() === animationId
       }
     },
     apply: applyAnimationDocument,
@@ -202,8 +234,9 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   let scrubSeekPending: number | null = null
   const {
     animationDirty,
-    animatePoseTool,
+    setAnimatePoseTool,
     posedBoneNames,
+    setPosedBoneNames,
     activeAnimateClip,
     clipOptionsClip,
     clipOptionsMinimumLength,
@@ -224,9 +257,13 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     resolvedAnimateDuration,
     selectedKeyframeDelta,
     onionEnabled,
+    writeOnionEnabled,
     onionMode,
+    writeOnionMode,
     onionOpacity,
+    writeOnionOpacity,
     onionKeyedBonesOnly,
+    writeOnionKeyedBonesOnly,
     animationOverlays,
     refreshAnimateOverlays,
     animatePlaying,
@@ -248,76 +285,48 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     selectedKeyframeSideEval
   } = createAnimationViewState({
     playingAnimationIds,
+    setPlayingAnimationIds,
     pausedAnimationIds,
+    setPausedAnimationIds,
     get modelResource() {
       return modelResource
     },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get animationDocument() {
-      return animationDocument
-    },
-    get clipOptionsTarget() {
-      return clipOptionsTarget
-    },
+    selectedAnimation,
+    animationDocument,
+    clipOptionsTarget,
     get bones() {
       return bones
     },
     get isElementLocked() {
       return isElementLocked
     },
-    get selectedBoneName() {
-      return selectedBoneName
-    },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
-    get selectedKeyframeChannel() {
-      return selectedKeyframeChannel
-    },
-    get eventDraftValue() {
-      return eventDraftValue
-    },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
-    get selectedAnimateEvent() {
-      return selectedAnimateEvent
-    },
-    get eventDraftTrack() {
-      return eventDraftTrack
-    },
-    get eventDraftTime() {
-      return eventDraftTime
-    },
+    selectedBoneName,
+    selectedKeyframeTime,
+    setSelectedKeyframeTime,
+    selectedKeyframeChannel,
+    eventDraftValue,
+    writeEventDraftValue,
+    setSelectedAnimationMarker,
+    setSelectedAnimateEvent,
+    writeEventDraftTrack,
+    writeEventDraftTime,
     get onAnimateSeek() {
       return onAnimateSeek
     },
-    get animateLength() {
-      return animateLength
-    },
-    get sidePanel() {
-      return sidePanel
-    },
+    animateLength,
+    setAnimateLength,
+    sidePanel,
     get previewRef() {
       return previewRef
     },
-    get animateTime() {
-      return animateTime
-    },
+    animateTime,
+    setAnimateTime,
     get emitState() {
       return emitState
     },
-    get selectedKeyframeSide() {
-      return selectedKeyframeSide
-    },
-    get selectedKeyframeFormat() {
-      return selectedKeyframeFormat
-    },
-    get keyframeFormatWarning() {
-      return keyframeFormatWarning
-    }
+    selectedKeyframeSide,
+    setSelectedKeyframeFormat,
+    setKeyframeFormatWarning
   })
 
   let modelReadyReloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -340,54 +349,41 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       return previewRef
     },
 
-    get animationDocument() {
-      return animationDocument
-    },
+    animationDocument,
+    setAnimationDocument,
     get props() {
       return props
     },
-    get animateStatus() {
-      return animateStatus
-    },
+    setAnimateStatus,
     get stopViewerAnimation() {
       return stopViewerAnimation
     },
-    get animatePlaybackSpeed() {
-      return animatePlaybackSpeed
-    },
+    animatePlaybackSpeed,
     get activeGeometry() {
       return activeGeometry
     },
-    get sidePanel() {
-      return sidePanel
-    },
+    sidePanel,
     get animatePlaying() {
       return animatePlaying
     },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get playingAnimationIds() {
-      return playingAnimationIds
-    },
+    selectedAnimation,
+    setSelectedAnimation,
+    playingAnimationIds,
+    setPlayingAnimationIds,
     get stopAnimateTransport() {
       return stopAnimateTransport
     },
     get emitState() {
       return emitState
     },
-    get animateLength() {
-      return animateLength
-    },
+    setAnimateLength,
     get clampAnimateTime() {
       return clampAnimateTime
     },
-    get animateTime() {
-      return animateTime
-    },
-    get pausedAnimationIds() {
-      return pausedAnimationIds
-    },
+    animateTime,
+    setAnimateTime,
+    pausedAnimationIds,
+    setPausedAnimationIds,
     get startAnimateTransport() {
       return startAnimateTransport
     },
@@ -403,43 +399,32 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get captureAnimationSource() {
       return captureAnimationSource
     },
-    get activeAnimationPath() {
-      return activeAnimationPath
-    },
-    get connectedAnimationPaths() {
-      return connectedAnimationPaths
-    },
+    activeAnimationPath,
+    connectedAnimationPaths,
     get resolveConnectedAnimationPathsWithRetry() {
       return resolveConnectedAnimationPathsWithRetry
     },
     get resolveConnectedAnimationPaths() {
       return resolveConnectedAnimationPaths
     },
-    get animationIds() {
-      return animationIds
-    },
+    animationIds,
+    setAnimationIds,
     get readAnimationSource() {
       return readAnimationSource
     },
     get modelResource() {
       return modelResource
     },
-    get posedBoneNames() {
-      return posedBoneNames
-    },
+    setPosedBoneNames,
     get bindAnimationSource() {
       return bindAnimationSource
     },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
-    get document() {
-      return document
-    }
+    setSelectedKeyframeTime,
+    document
   })
 
   function applyAnimationDocument(next: AnimationDocument) {
-    const previous = animationDocument[0]()
+    const previous = animationDocument()
     const viewer = previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null
     const soundNamesChanged =
       !!previous &&
@@ -454,8 +439,8 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       for (const [id, clip] of Object.entries(next.animations)) {
         if (previous.animations[id] !== clip) viewer.upsertAnimation?.(id, nextClips[id])
       }
-      viewer.setAnimationPlaybackSpeed?.(animatePlaybackSpeed[0]())
-      viewer.selectAnimation?.(selectedAnimation[0]())
+      viewer.setAnimationPlaybackSpeed?.(animatePlaybackSpeed())
+      viewer.selectAnimation?.(selectedAnimation())
     }
     options.applyAnimationEdit(next)
     if (!canPatch) void reloadViewerAnimations({ play: animatePlaying(), document: next })
@@ -463,35 +448,35 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   }
 
   async function selectAnimationFile(path: string) {
-    const activeAnimationPathValue1 = activeAnimationPath[0]()
+    const activeAnimationPathValue1 = activeAnimationPath()
     if (!path || sameDocumentPath(path, activeAnimationPathValue1)) return
     const request = ++animateLoadRequest
     const source = captureAnimationSource()
     const isCurrent = () => request === animateLoadRequest && source.isCurrent()
     await readAnimationSource(path, isCurrent)
     if (!isCurrent()) return
-    animationDocument[1](null)
-    selectedAnimation[1](null)
-    playingAnimationIds[1]([])
-    pausedAnimationIds[1]([])
+    setAnimationDocument(null)
+    setSelectedAnimation(null)
+    setPlayingAnimationIds([])
+    setPausedAnimationIds([])
     stopAnimateTransport()
     emitState()
-    await nextTick()
+    await whenSettled()
     await loadAnimateClips({ force: true, play: false })
   }
 
   /** Import all clips from another linked Bedrock animation file into the active file. */
   async function importAnimationFile() {
     const ctx = props.context
-    const activePath = activeAnimationPath[0]()
+    const activePath = activeAnimationPath()
     if (!ctx || !activePath) return
     const result = await animationEdits.importClips(async () => {
       const paths = await resolveConnectedAnimationPaths({ force: true })
       const candidates = paths.filter(path => !sameDocumentPath(path, activePath))
-      const animationImportPathValue2 = animationImportPath[0]()
+      const animationImportPathValue2 = animationImportPath()
       const path =
         animationImportPathValue2 &&
-        candidates.some(entry => sameDocumentPath(entry, animationImportPath[0]()!))
+        candidates.some(entry => sameDocumentPath(entry, animationImportPath()!))
           ? animationImportPathValue2
           : (candidates[0] ?? null)
       if (!path) return null
@@ -502,16 +487,16 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     })
     if (result.status === 'stale') return
     if (result.status === 'changed') {
-      animationIds[1](Object.keys(result.document.animations))
-      selectedAnimation[1](result.selectedAnimation)
-      animationImportPath[1](result.path)
+      setAnimationIds(Object.keys(result.document.animations))
+      setSelectedAnimation(result.selectedAnimation)
+      writeAnimationImportPath(result.path)
     }
-    animateStatus[1](result.message)
+    setAnimateStatus(result.message)
     emitState()
   }
 
   function maybeApplyInitialAnimateMode() {
-    if (initialAnimateApplied || loading[0]()) return
+    if (initialAnimateApplied || loading()) return
     if (props.initialTool !== 'animate') return
     initialAnimateApplied = true
     openAnimatePanel()
@@ -519,20 +504,20 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
 
   /** Open the animate side panel (does not toggle closed if already open). */
   function openAnimatePanel() {
-    if (props.animationPath) activeAnimationPath[1](props.animationPath)
+    if (props.animationPath) setActiveAnimationPath(props.animationPath)
     // Camera orbit must work immediately; pose tools are opted into with W/E/R.
-    tool[1]('select')
-    const selectedAnimationValue3 = selectedAnimation[0]()
+    writeTool('select')
+    const selectedAnimationValue3 = selectedAnimation()
     const resumeSelected =
-      selectedAnimationValue3 != null && playingAnimationIds[0]().includes(selectedAnimationValue3)
-    if (sidePanel[0]() === 'animate') {
+      selectedAnimationValue3 != null && playingAnimationIds().includes(selectedAnimationValue3)
+    if (sidePanel() === 'animate') {
       void loadAnimateClips({ force: true, play: resumeSelected }).then(() =>
         refreshAnimateOverlays()
       )
       emitState()
       return
     }
-    sidePanel[1]('animate')
+    setSidePanel('animate')
     persistModelEditLayout()
     emitState()
   }
@@ -553,13 +538,12 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     // Supersede background discovery before it can replace a panel-triggered
     // load with a stale request.
     invalidateDiscovery('preload')
-    tool[1]('select')
-    const selectedAnimationValue4 = selectedAnimation[0]()
+    writeTool('select')
+    const selectedAnimationValue4 = selectedAnimation()
     void loadAnimateClips({
       force: true,
       play:
-        selectedAnimationValue4 != null &&
-        playingAnimationIds[0]().includes(selectedAnimationValue4)
+        selectedAnimationValue4 != null && playingAnimationIds().includes(selectedAnimationValue4)
     }).then(() => refreshAnimateOverlays())
   }
 
@@ -567,7 +551,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
   // converges on layout state. Data is preloaded separately; this watcher only
   // attaches or detaches the preview presentation when that state changes.
   createEffect(
-    () => [sidePanel[0](), loading[0]()] as const,
+    () => [sidePanel(), loading()] as const,
     ([next, isLoading], previousValue) =>
       untrack(() => {
         const [previous, wasLoading] = previousValue ?? [undefined, undefined]
@@ -587,42 +571,25 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get isElementLocked() {
       return isElementLocked
     },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
-    get selectedKeyframeChannel() {
-      return selectedKeyframeChannel
-    },
-    get tool() {
-      return tool
-    },
-    get animationDocument() {
-      return animationDocument
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get posedBoneNames() {
-      return posedBoneNames
-    },
-    get selectedBoneName() {
-      return selectedBoneName
-    },
-    get animateStatus() {
-      return animateStatus
-    },
+    selectedKeyframeTime,
+    setSelectedKeyframeTime,
+    selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
+    tool,
+    animationDocument,
+    selectedAnimation,
+    posedBoneNames,
+    setPosedBoneNames,
+    selectedBoneName,
+    setAnimateStatus,
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
-    get animateTime() {
-      return animateTime
-    },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
-    get animateLength() {
-      return animateLength
-    },
+    animateTime,
+    setAnimateTime,
+    setSelectedAnimationMarker,
+    animateLength,
+    setAnimateLength,
     get bones() {
       return bones
     }
@@ -633,24 +600,17 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       get animationEdits() {
         return animationEdits
       },
-      get eventDraftTrack() {
-        return eventDraftTrack
-      },
-      get eventDraftTime() {
-        return eventDraftTime
-      },
-      get eventDraftValue() {
-        return eventDraftValue
-      },
-      get selectedAnimateEvent() {
-        return selectedAnimateEvent
-      },
-      get animateStatus() {
-        return animateStatus
-      },
-      get animateLength() {
-        return animateLength
-      },
+      eventDraftTrack,
+      writeEventDraftTrack,
+      eventDraftTime,
+      writeEventDraftTime,
+      eventDraftValue,
+      writeEventDraftValue,
+      selectedAnimateEvent,
+      setSelectedAnimateEvent,
+      setAnimateStatus,
+      animateLength,
+      setAnimateLength,
       get onAnimateSeek() {
         return onAnimateSeek
       }
@@ -694,78 +654,56 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get previewRef() {
       return previewRef
     },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
+    selectedAnimation,
     get refreshAnimateOverlays() {
       return refreshAnimateOverlays
     },
     get clampAnimateTime() {
       return clampAnimateTime
     },
-    get animateTime() {
-      return animateTime
-    },
-    get posedBoneNames() {
-      return posedBoneNames
-    },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
+    animateTime,
+    setAnimateTime,
+    setPosedBoneNames,
+    selectedKeyframeTime,
+    setSelectedKeyframeTime,
     get emitState() {
       return emitState
     },
     get clearSelectedAnimateEvent() {
       return clearSelectedAnimateEvent
     },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
-    get selectedKeyframeChannel() {
-      return selectedKeyframeChannel
-    },
+    selectedAnimationMarker,
+    setSelectedAnimationMarker,
+    selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
     get animateChannelLanes() {
       return animateChannelLanes
     },
-    get animationDocument() {
-      return animationDocument
-    },
+    animationDocument,
     get bones() {
       return bones
     },
     get isElementLocked() {
       return isElementLocked
     },
-    get animateStatus() {
-      return animateStatus
-    },
+    setAnimateStatus,
     get captureAnimationPoses() {
       return captureAnimationPoses
     },
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
-    get selectedBoneName() {
-      return selectedBoneName
-    },
-    get animateLength() {
-      return animateLength
-    },
-    get selectedKeyframeSide() {
-      return selectedKeyframeSide
-    },
+    selectedBoneName,
+    setSelectedBoneName,
+    animateLength,
+    setAnimateLength,
+    setSelectedKeyframeSide,
     get selectBone() {
       return selectBone
     },
-    get selectedBoneGroup() {
-      return selectedBoneGroup
-    },
-    get selectedCubeIndex() {
-      return selectedCubeIndex
-    },
-    get selectedLocatorName() {
-      return selectedLocatorName
-    },
+    setSelectedBoneGroup,
+    setSelectedCubeIndex,
+    setSelectedLocatorName,
     get animateKeyframeTimes() {
       return animateKeyframeTimes
     },
@@ -795,30 +733,19 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     updateTimelineZoom,
     onAnimateRemoveMarker
   } = createAnimationMarkerCommands({
-    get animationDocument() {
-      return animationDocument
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
+    animationDocument,
+    selectedAnimation,
     get isElementLocked() {
       return isElementLocked
     },
-    get animateStatus() {
-      return animateStatus
-    },
+    setAnimateStatus,
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
-    get animateTime() {
-      return animateTime
-    },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
+    setSelectedKeyframeTime,
+    setAnimateTime,
+    selectedAnimationMarker,
+    setSelectedAnimationMarker,
     get emitState() {
       return emitState
     },
@@ -828,18 +755,10 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get selectAnimateEvent() {
       return selectAnimateEvent
     },
-    get selectedAnimateEvent() {
-      return selectedAnimateEvent
-    },
-    get eventDraftValue() {
-      return eventDraftValue
-    },
-    get eventDraftTrack() {
-      return eventDraftTrack
-    },
-    get eventDraftTime() {
-      return eventDraftTime
-    },
+    setSelectedAnimateEvent,
+    writeEventDraftValue,
+    writeEventDraftTrack,
+    writeEventDraftTime,
     get commitAnimationEvent() {
       return commitAnimationEvent
     },
@@ -852,18 +771,14 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get removeSelectedAnimationEvent() {
       return removeSelectedAnimationEvent
     },
-    get timelinePoseExpanded() {
-      return timelinePoseExpanded
-    },
+    timelinePoseExpanded,
+    setTimelinePoseExpanded,
     get persistModelEditLayout() {
       return persistModelEditLayout
     },
-    get timelineEventsExpanded() {
-      return timelineEventsExpanded
-    },
-    get timelineZoom() {
-      return timelineZoom
-    }
+    timelineEventsExpanded,
+    setTimelineEventsExpanded,
+    setTimelineZoom
   })
 
   const {
@@ -882,72 +797,43 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     updateSelectedBoneRelativeTo
   } = createAnimationKeyframeValues({
     snapshotEditTarget,
-    get animationDocument() {
-      return animationDocument
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get selectedBoneName() {
-      return selectedBoneName
-    },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
+    animationDocument,
+    selectedAnimation,
+    setSelectedAnimation,
+    selectedBoneName,
+    setSelectedKeyframeTime,
     get isElementLocked() {
       return isElementLocked
     },
-    get selectedKeyframeChannel() {
-      return selectedKeyframeChannel
-    },
-    get animateStatus() {
-      return animateStatus
-    },
+    selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
+    setAnimateStatus,
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
+    setSelectedAnimationMarker,
     get emitState() {
       return emitState
     },
-    get keyframeFormatWarning() {
-      return keyframeFormatWarning
-    },
-    get selectedKeyframeFormat() {
-      return selectedKeyframeFormat
-    },
+    setKeyframeFormatWarning,
+    setSelectedKeyframeFormat,
     get onAnimateSeek() {
       return onAnimateSeek
     },
-    get pendingKeyframeFormatConversion() {
-      return pendingKeyframeFormatConversion
-    },
-    get keyframeFormatConfirmOpen() {
-      return keyframeFormatConfirmOpen
-    },
+    pendingKeyframeFormatConversion,
+    setPendingKeyframeFormatConversion,
+    setKeyframeFormatConfirmOpen,
     get selectedKeyframeChannelDetail() {
       return selectedKeyframeChannelDetail
     },
     get selectedKeyframeSideDetail() {
       return selectedKeyframeSideDetail
     },
-    get selectedKeyframeSide() {
-      return selectedKeyframeSide
-    },
-    get selectedAnimateEvent() {
-      return selectedAnimateEvent
-    },
-    get eventDraftValue() {
-      return eventDraftValue
-    },
-    get posedBoneNames() {
-      return posedBoneNames
-    },
-    get animateLength() {
-      return animateLength
-    },
+    setSelectedKeyframeSide,
+    setSelectedAnimateEvent,
+    writeEventDraftValue,
+    setPosedBoneNames,
+    setAnimateLength,
     get previewRef() {
       return previewRef
     },
@@ -955,9 +841,8 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get resolvedAnimateDuration() {
       return resolvedAnimateDuration
     },
-    get animateTime() {
-      return animateTime
-    },
+    animateTime,
+    setAnimateTime,
     get animatePlaying() {
       return animatePlaying
     },
@@ -979,21 +864,14 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     setAnimatePlaybackSpeed,
     toggleClipPlaying
   } = createAnimationClipCommands({
-    get animationDocument() {
-      return animationDocument
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
+    animationDocument,
+    selectedAnimation,
+    setSelectedAnimation,
     get onAnimateClipChange() {
       return onAnimateClipChange
     },
-    get clipOptionsTarget() {
-      return clipOptionsTarget
-    },
-    get clipOptionsOpen() {
-      return clipOptionsOpen
-    },
+    setClipOptionsTarget,
+    writeClipOptionsOpen,
     get copyRawAnimationValue() {
       return copyRawAnimationValue
     },
@@ -1004,33 +882,23 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
-    get animationIds() {
-      return animationIds
-    },
-    get animateLength() {
-      return animateLength
-    },
+    setAnimationIds,
+    setAnimateLength,
     get emitState() {
       return emitState
     },
     get uniqueAnimationId() {
       return uniqueAnimationId
     },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
-    get playingAnimationIds() {
-      return playingAnimationIds
-    },
+    setSelectedKeyframeTime,
+    playingAnimationIds,
+    setPlayingAnimationIds,
     get stopViewerAnimation() {
       return stopViewerAnimation
     },
-    get pausedAnimationIds() {
-      return pausedAnimationIds
-    },
-    get animatePlaybackSpeed() {
-      return animatePlaybackSpeed
-    },
+    pausedAnimationIds,
+    setPausedAnimationIds,
+    writeAnimatePlaybackSpeed,
     get isClipPaused() {
       return isClipPaused
     },
@@ -1043,9 +911,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get pauseSelectedAnimation() {
       return pauseSelectedAnimation
     },
-    get posedBoneNames() {
-      return posedBoneNames
-    },
+    setPosedBoneNames,
     get waitForPreviewViewer() {
       return waitForPreviewViewer
     },
@@ -1055,12 +921,9 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     get resolvedAnimateDuration() {
       return resolvedAnimateDuration
     },
-    get animateTime() {
-      return animateTime
-    },
-    get animateStatus() {
-      return animateStatus
-    },
+    animateTime,
+    setAnimateTime,
+    setAnimateStatus,
     get startAnimateTransport() {
       return startAnimateTransport
     },
@@ -1074,14 +937,14 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     () =>
       untrack(() => {
         initialAnimateApplied = false
-        if (!loading[0]()) maybeApplyInitialAnimateMode()
+        if (!loading()) maybeApplyInitialAnimateMode()
       }),
     { defer: true }
   )
 
   async function toggleAnimatePlayback() {
-    const id = selectedAnimation[0]()
-    if (!id || !animationDocument[0]()) return
+    const id = selectedAnimation()
+    if (!id || !animationDocument()) return
     if (animatePlaying()) {
       pauseSelectedAnimation()
     } else if (isClipPaused(id)) {
@@ -1121,40 +984,40 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         return animateEventRows()
       },
       get selectedMarker() {
-        return selectedAnimationMarker[0]()
+        return selectedAnimationMarker()
       },
       get selectedPose() {
         return animateSelectedPose()
       },
       get selectedEvent() {
-        return selectedAnimateEvent[0]()
+        return selectedAnimateEvent()
       },
       get zoom() {
-        return timelineZoom[0]()
+        return timelineZoom()
       },
       get poseExpanded() {
-        return timelinePoseExpanded[0]()
+        return timelinePoseExpanded()
       },
       get eventsExpanded() {
-        return timelineEventsExpanded[0]()
+        return timelineEventsExpanded()
       },
       get selectedTime() {
-        return selectedKeyframeTime[0]()
+        return selectedKeyframeTime()
       },
       get selectedKeyframeDetail() {
         return selectedKeyframeDetail()
       },
       get selectedKeyframeChannel() {
-        return selectedKeyframeChannel[0]()
+        return selectedKeyframeChannel()
       },
       get selectedKeyframeFormat() {
-        return selectedKeyframeFormat[0]()
+        return selectedKeyframeFormat()
       },
       get keyframeFormatWarning() {
-        return keyframeFormatWarning[0]()
+        return keyframeFormatWarning()
       },
       get selectedKeyframeSide() {
-        return selectedKeyframeSide[0]()
+        return selectedKeyframeSide()
       },
       get selectedKeyframeChannelDetail() {
         return selectedKeyframeChannelDetail()
@@ -1166,7 +1029,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         return selectedKeyframeSideEval()
       },
       get selectedBoneName() {
-        return selectedBoneName[0]()
+        return selectedBoneName()
       },
       get selectedKeyframeDelta() {
         return selectedKeyframeDelta()
@@ -1178,31 +1041,31 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         return selectedBoneRelativeTo()
       },
       get eventDraftTrack() {
-        return eventDraftTrack[0]()
+        return eventDraftTrack()
       },
       get eventDraftTime() {
-        return eventDraftTime[0]()
+        return eventDraftTime()
       },
       setEventDraftTime: (value: string) => {
-        eventDraftTime[1](value)
+        writeEventDraftTime(value)
       },
       get eventDraftValue() {
-        return eventDraftValue[0]()
+        return eventDraftValue()
       },
       eventDraftField,
       eventDraftBoolean,
       setEventDraftTrack: (value: import('@salplabs/editor-model').AnimationEventTrackName) => {
-        eventDraftTrack[1](value)
+        writeEventDraftTrack(value)
       },
       setEventDraftValue: (value: string) => {
-        eventDraftValue[1](value)
+        writeEventDraftValue(value)
       },
       formatDelta,
       get filePath() {
-        return activeAnimationPath[0]() || props.path
+        return activeAnimationPath() || props.path
       },
       get keyframeFormatConfirmOpen() {
-        return keyframeFormatConfirmOpen[0]()
+        return keyframeFormatConfirmOpen()
       },
       onAnimateSeek,
       addAnimateKeyframeAtTime,
@@ -1247,31 +1110,31 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     },
     clips: {
       get animateStatus() {
-        return animateStatus[0]()
+        return animateStatus()
       },
       get diagnostics() {
-        return animationDocument[0]()?.diagnostics ?? []
+        return animationDocument()?.diagnostics ?? []
       },
       get connectedAnimationPaths() {
-        return connectedAnimationPaths[0]()
+        return connectedAnimationPaths()
       },
       get activeAnimationPath() {
-        return activeAnimationPath[0]()
+        return activeAnimationPath()
       },
       get animationDocument() {
-        return animationDocument[0]()
+        return animationDocument()
       },
       get animationImportPath() {
-        return animationImportPath[0]()
+        return animationImportPath()
       },
       setAnimationImportPath: (value: string | null) => {
-        animationImportPath[1](value)
+        writeAnimationImportPath(value)
       },
       get animationIds() {
-        return animationIds[0]()
+        return animationIds()
       },
       get selectedAnimation() {
-        return selectedAnimation[0]()
+        return selectedAnimation()
       },
       get activeAnimateClip() {
         return activeAnimateClip()
@@ -1280,13 +1143,13 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         return animationDirty()
       },
       get clipOptionsOpen() {
-        return clipOptionsOpen[0]()
+        return clipOptionsOpen()
       },
       setClipOptionsOpen: (value: boolean) => {
-        clipOptionsOpen[1](value)
+        writeClipOptionsOpen(value)
       },
       get clipOptionsTarget() {
-        return clipOptionsTarget[0]()
+        return clipOptionsTarget()
       },
       get clipOptionsClip() {
         return clipOptionsClip()
@@ -1307,10 +1170,10 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     playback: {
       /** The clips the timeline plays, paused ones included. */
       get playingAnimationIds() {
-        return playingAnimationIds[0]()
+        return playingAnimationIds()
       },
       get animatePlaybackSpeed() {
-        return animatePlaybackSpeed[0]()
+        return animatePlaybackSpeed()
       },
       get animatePlaying() {
         return animatePlaying()
@@ -1319,28 +1182,28 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
         return timelinePlayhead()
       },
       get onionEnabled() {
-        return onionEnabled[0]()
+        return onionEnabled()
       },
       get onionMode() {
-        return onionMode[0]()
+        return onionMode()
       },
       get onionOpacity() {
-        return onionOpacity[0]()
+        return onionOpacity()
       },
       get onionKeyedBonesOnly() {
-        return onionKeyedBonesOnly[0]()
+        return onionKeyedBonesOnly()
       },
       setOnionEnabled: (value: boolean) => {
-        onionEnabled[1](value)
+        writeOnionEnabled(value)
       },
       setOnionMode: (value: OnionMode) => {
-        onionMode[1](value)
+        writeOnionMode(value)
       },
       setOnionOpacity: (value: number) => {
-        onionOpacity[1](value)
+        writeOnionOpacity(value)
       },
       setOnionKeyedBonesOnly: (value: boolean) => {
-        onionKeyedBonesOnly[1](value)
+        writeOnionKeyedBonesOnly(value)
       },
       isClipMarkedPlaying,
       isClipPaused,
@@ -1349,13 +1212,19 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
       setAnimatePlaybackSpeed
     },
     playingAnimationIds,
+    setPlayingAnimationIds,
     animateTime,
+    setAnimateTime,
     animateLength,
-    animatePoseTool,
+    setAnimatePoseTool,
     posedBoneNames,
+    setPosedBoneNames,
     selectedKeyframeTime,
+    setSelectedKeyframeTime,
     selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
     selectedAnimationMarker,
+    setSelectedAnimationMarker,
     resolvedAnimateDuration,
     activeAnimateClip,
     animatePlaying,

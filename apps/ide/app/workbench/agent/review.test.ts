@@ -468,7 +468,7 @@ describe('feature tools', () => {
     })
     await workspace.test.documents
       .getResource('RP/texts/en_US.lang')!
-      .commitSource('unsaved=edit\n')
+      .commit('unsaved=edit\n', { allowInvalid: true })
     return { files, workspace }
   }
 

@@ -44,9 +44,9 @@ describe('shared biome tint preview state', () => {
     expect(otherProject.selectedBiomeTintId[0]()).toBeNull()
     expect(otherProject.layerSelection[0]()).toEqual({ normal: false, colorable: true })
 
-    const path = createCell('RP/textures/blocks/grass.png')
-    const switched = owner.run(() => useBiomeTintPreviewState(() => context, path[0]))
-    path[1]('RP/textures/blocks/leaves.png')
+    const [path, setPath] = createCell('RP/textures/blocks/grass.png')
+    const switched = owner.run(() => useBiomeTintPreviewState(() => context, path))
+    setPath('RP/textures/blocks/leaves.png')
     await settledTick()
     expect(switched.selectedBiomeTintId[0]()).toBeNull()
     expect(switched.layerSelection[0]()).toEqual({ normal: false, colorable: true })

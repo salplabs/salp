@@ -6,9 +6,9 @@ import { usePreviewResourceBinding } from './usePreviewResourceBinding'
 it('finishes on its last resource when the host moves to a tab without one', () => {
   const first = createPreviewResource<string>('first', () => {})
   const second = createPreviewResource<string>('second', () => {})
-  const host = createSignal<typeof first | undefined>(first)
+  const [host, setHost] = createSignal<typeof first | undefined>(first)
   const { binding, dispose } = createRoot(dispose => ({
-    binding: usePreviewResourceBinding(host[0]),
+    binding: usePreviewResourceBinding(host),
     dispose
   }))
   const generation = binding.begin()
@@ -17,7 +17,7 @@ it('finishes on its last resource when the host moves to a tab without one', () 
   expect(binding.snapshot()).toBe('runtime')
 
   // A text tab: the closing pane still saves its state and stops its loops.
-  host[1](undefined)
+  setHost(undefined)
   flush()
   expect(binding.snapshot()).toBe('runtime')
   expect(binding.isCurrent(generation)).toBe(true)
@@ -25,7 +25,7 @@ it('finishes on its last resource when the host moves to a tab without one', () 
   expect(binding.isCurrent(generation)).toBe(false)
 
   // A replaced resource is still followed.
-  host[1](() => second)
+  setHost(() => second)
   flush()
   expect(binding.resource()).toBe(second)
   dispose()

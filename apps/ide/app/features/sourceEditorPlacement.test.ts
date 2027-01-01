@@ -1,11 +1,11 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo } from '@solidjs/signals'
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
 import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from './composeIdeContributions'
+import { createIdeComposition } from '../../solid/features/ideFeatures'
 import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
 
 vi.mock('~/utils/bedrockFileTypes', () => ({
@@ -31,11 +31,11 @@ function routingFixture() {
     workspace: project as never,
     documents,
     panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: createSignal(null) } as never,
+    languageService: { connection: () => null } as never,
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: createSignal(null)[0]
+    editor: () => null
   })
   return { documents, openers, readText }
 }
@@ -79,7 +79,7 @@ it.each(['target', 'independent'] as const)(
       const home = f.documents.focusedGroupId()
       groupWithContext(f.documents, original.id)
       const source = f.documents.getResource(path)!
-      await source.commitSource('{"draft":true}')
+      await source.commit('{"draft":true}', { allowInvalid: true })
       const target = f.documents.createGroupBeside(home, 'after')!
       if (placement === 'target') f.documents.focusGroup(home)
       await f.openers.openExplorerFile(path, {

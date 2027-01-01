@@ -43,18 +43,9 @@ import { storedTgaView } from '../../../../app/features/texture/studio/studioTga
  */
 export function TextureStudio(props: { model: TexturePaneModel }) {
   const model = untrack(() => props.model)
-  const props_ = () => model.getSnapshot().props
-  const [publication, setPublication] = createSignal(0)
-  onCleanup(model.subscribe(() => setPublication(value => value + 1)))
-  const snapshot = createMemo(() => {
-    publication()
-    return props_()
-  })
-  const tabPath = createMemo(() => snapshot().path)
-  const outer = createMemo(() => {
-    publication()
-    return model.commands.resource()
-  })
+  const paneProps = model.props
+  const tabPath = createMemo(() => paneProps().path)
+  const outer = model.commands.resource
   const set = createMemo(() => {
     const value = outer()
     return value && 'isTextureSet' in value ? (value as TextureSetResource) : null
@@ -68,15 +59,15 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   const mapName = createMemo(() => set()?.activeLayer.value ?? null)
   const studio = createTextureStudio({
     path,
-    context: () => untrack(props_).context,
+    context: () => untrack(paneProps).context,
     resource: texture,
     textureSet: set,
-    tgaView: storedTgaView(untrack(props_).viewState),
+    tgaView: storedTgaView(untrack(paneProps).viewState),
     isShown: useContext(ViewShown),
     previewUpdated: objectUrl => {
       // The tab shows the texture it opened, not another map of its set.
       if (untrack(path) === untrack(tabPath))
-        model.commands.emit('texture-updated', { path: untrack(tabPath), objectUrl })
+        model.callbacks()?.onTextureUpdated?.({ path: untrack(tabPath), objectUrl })
     }
   })
   const material = createMemo<TextureMaterialSnapshot | null>(() => {
@@ -107,8 +98,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       sourceRevision: document?.revision.value ?? 0,
       documentPath:
         document?.sourcePaths?.[0] ?? document?.identity.replace(/^document:json:/, '') ?? null,
-      documentSource: document?.read().source ?? '',
-      documentValue: textureSetJson(document?.read().parsed, value.textureSetDocument.value)
+      documentSource: document?.read().source ?? ''
     }
   })
   onCleanup(() => studio.dispose())
@@ -151,13 +141,13 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     () =>
       !!studio.error() ||
       (!studio.loading() &&
-        ((isTintKnown() && areModelsKnown()) || snapshot().context?.indexReady?.() === false))
+        ((isTintKnown() && areModelsKnown()) || paneProps().context?.indexReady?.() === false))
   )
   // Which tints apply comes from the project index; the panel searches palettes when opened.
   createEffect(path, file => {
     void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
   })
-  const context = createMemo(() => snapshot().context)
+  const context = createMemo(() => paneProps().context)
   const isIndexReady = createMemo(() => context()?.indexReady?.())
   // Which models draw it comes from the index too; a saved definition can change that.
   createEffect(
@@ -183,7 +173,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     if (untrack(studio.canAnimate)) layout.setOpen('frames', !open)
   }
   let root!: HTMLDivElement
-  const openPath = (target: string) => model.commands.emit('open-path', target)
+  const openPath = (target: string) => model.callbacks()?.onOpenPath?.(target)
 
   // Keep the IDE's tool commands and toolbar state in step with the studio.
   createEffect(
@@ -195,7 +185,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       options: panelOptions()
     }),
     state =>
-      model.commands.emit('state-change', {
+      model.callbacks()?.onStateChange?.({
         tool: state.tool,
         hasSelection: state.selection,
         clipboardReady: studio.commands.canPaste(),
@@ -210,7 +200,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
 
   // Status bar hints follow the active tool; the provider reads the latest state when asked.
   createEffect(
-    () => snapshot().footerHints,
+    () => paneProps().footerHints,
     hints =>
       hints?.register(() =>
         studioFooterHints({
@@ -222,7 +212,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
   )
   createEffect(
     () => [studio.tool(), !!studio.selection(), studio.canAnimate()],
-    () => untrack(snapshot).footerHints?.invalidate(),
+    () => untrack(paneProps).footerHints?.invalidate(),
     { defer: true }
   )
 
@@ -399,7 +389,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
                   material={material()}
                   fields={{
                     languageService: () => {
-                      const { lspConnection, lspClient } = untrack(props_)
+                      const { lspConnection, lspClient } = untrack(paneProps)
                       return lspConnection && lspClient
                         ? { connection: lspConnection, client: lspClient }
                         : null
@@ -411,8 +401,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
                     // Maps match the whole file, so a flipbook strip gets strip-sized maps.
                     const image = untrack(texture)?.value.value?.imageData
                     if (image)
-                      model.commands.emit('texture-setup', {
-                        kind: 'texture-set',
+                      model.callbacks()?.onTextureSetup?.({
                         width: image.width,
                         height: image.height
                       })
@@ -457,22 +446,4 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       />
     </div>
   )
-}
-
-/**
- * The texture set as authored JSON. The project parser may hand back its
- * normalized projection (`layers`) instead; the form edits the JSON shape.
- */
-function textureSetJson(
-  parsed: unknown,
-  document: TextureSetResource['textureSetDocument']['value']
-): unknown {
-  if (parsed && typeof parsed === 'object' && 'minecraft:texture_set' in parsed) return parsed
-  if (!document) return parsed ?? null
-  return {
-    format_version: document.formatVersion ?? undefined,
-    'minecraft:texture_set': Object.fromEntries(
-      Object.entries(document.layers).map(([name, layer]) => [name, layer.value])
-    )
-  }
 }

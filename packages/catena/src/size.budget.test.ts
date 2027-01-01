@@ -4,8 +4,8 @@ import { build } from 'vite-plus'
 import { expect, it } from 'vite-plus/test'
 
 /**
- * With both renderers and the shared GPU connection. A feature that does not fit has to become
- * smaller. The limit only goes down.
+ * Includes both renderers and the shared GPU connection. If a change exceeds the limit, make the
+ * code smaller. Don't raise the limit.
  */
 const LARGEST_ENGINE_KB = 25
 

@@ -76,12 +76,12 @@ impl DerefMut for ModuleNode {
 }
 
 impl ModuleNode {
-    pub(crate) fn script_dependency(path: Utf8PathBuf, bytes: &[u8]) -> Self {
+    pub(crate) fn script_dependency(path: Utf8PathBuf, source: salp_fs::SharedSource) -> Self {
         let mut node = Self::new(
             path.clone(),
             path,
             "scriptDependency".into(),
-            ModuleContent::javascript(String::from_utf8_lossy(bytes)),
+            ModuleContent::shared_javascript(source),
             vec![],
             true,
         );
@@ -1248,6 +1248,22 @@ mod tests {
         graph.insert(a);
         graph.insert(b);
         assert!(matches!(graph.levels(), Err(CycleError(message)) if message.contains("a.json")));
+    }
+
+    #[test]
+    fn script_dependencies_share_text_and_still_replace_invalid_utf8() {
+        let source = salp_fs::SharedSource::from("export default 1");
+        let node = ModuleNode::script_dependency("lib.ts".into(), source.clone());
+        assert!(node.dependency_only && node.omitted);
+        assert!(std::ptr::eq(
+            node.source_content.as_javascript_str().unwrap(),
+            source.text().unwrap()
+        ));
+        assert!(node.content.shares_content_with(&node.source_content));
+
+        let invalid = salp_fs::SharedSource::from(vec![b'a', 255]);
+        let node = ModuleNode::script_dependency("bad.ts".into(), invalid);
+        assert_eq!(node.content.as_javascript_str(), Some("a\u{fffd}"));
     }
 
     #[test]

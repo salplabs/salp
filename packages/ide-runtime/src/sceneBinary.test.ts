@@ -21,7 +21,7 @@ const FIXTURE =
   '100010000000100010002000000000001000100000000000000010002000000010000000100010001000000010001000' +
   '100010001000000010001000200000000000100010000000000000001000200000001000000010001000100000001000' +
   '100010001000100000001000100020000000000010001000fffffabefffffffabefffffffabeff010000000010001000' +
-  '000000000000010000000000010000000100000001000000010001000000'
+  '0000010000000000010000000100000001000000010001000000'
 const POSITIONS = [
   0, 0, 0, 0, 0, 32, 0, 16, 32, 0, 16, 0, 0, 16, 0, 0, 16, 16, 0, 32, 16, 0, 32, 0, 16, 0, 16, 16,
   16, 16, 16, 16, 32, 16, 0, 32, 16, 16, 0, 16, 32, 0, 16, 32, 16, 16, 16, 16, 32, 0, 0, 32, 16, 0,
@@ -75,11 +75,9 @@ describe('voxel mesh transport', () => {
     expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('lengths')
   })
 
-  it('rejects vertex groups', () => {
-    const data = new Uint8Array(68)
-    data[0] = 1 // one group
-    data[15] = 1 // one quad
-    data[28] = 4 // four vertices
+  it('rejects an unknown storage tag', () => {
+    const data = bytes(FIXTURE)
+    data[4 + 6] = 0 // first group, after its palette, direction and class
     expect(() => readVoxelGpuMesh(new FixtureReader(data), LABELS)).toThrow('group')
   })
 })

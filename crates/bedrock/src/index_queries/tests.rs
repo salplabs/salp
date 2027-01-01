@@ -2081,6 +2081,73 @@ fn strict_diagnostics_and_tolerant_facts_share_one_parse() {
 }
 
 #[test]
+fn script_imports_follow_missing_exact_and_shadowed_paths() {
+    use crate::lightning_cache::SCRIPTS_READ;
+    use crate::lightning_entry::import_probe;
+
+    let mut db = IndexDatabase::default();
+    let path = "BP/scripts/main.ts";
+    let main = SourceFile::new(
+        db.write(),
+        path.into(),
+        "import './lib'; import '../assets/a.json';".into(),
+        false,
+    );
+    let workspace = workspace(db.write(), vec![main]);
+    let check = |db: &IndexDatabase, expected: &[&str], probes: &[&str], skipped: &[&str]| {
+        let entries = rows(db, workspace);
+        let entry = &entries[path];
+        let imports = entry
+            .data("scriptImportPath")
+            .map(|v| v.to_vec())
+            .unwrap_or_default();
+        assert_eq!(imports, expected);
+        for candidate in probes {
+            assert!(
+                entry.import_probes().contains(&import_probe(candidate)),
+                "{candidate}"
+            );
+        }
+        for other in skipped {
+            assert!(
+                !entry.import_probes().contains(&import_probe(other)),
+                "{other}"
+            );
+        }
+        assert_matches_fresh(db, workspace);
+    };
+    let folder = "BP/scripts/lib/index.js";
+    let asset = "BP/assets/a.json";
+    let module = "BP/scripts/lib.ts";
+    let exact = "BP/scripts/lib";
+    let other = "BP/unrelated.json";
+    check(&db, &[], &[folder, asset, module, exact], &[other]);
+    let unrelated = SourceFile::new(db.write(), other.into(), "{}".into(), false);
+    SCRIPTS_READ.set(0);
+    workspace.set_files(db.write(), vec![main, unrelated]);
+    assert!(rows(&db, workspace).contains_key(path));
+    assert_eq!(SCRIPTS_READ.get(), 0);
+
+    let index = SourceFile::new(db.write(), folder.into(), "".into(), false);
+    let json = SourceFile::new(db.write(), asset.into(), "{}".into(), false);
+    workspace.set_files(db.write(), vec![main, index, json]);
+    check(
+        &db,
+        &[asset, folder],
+        &[module, exact],
+        &["BP/scripts/lib/index.cjs"],
+    );
+    let ts = SourceFile::new(db.write(), module.into(), "".into(), false);
+    workspace.set_files(db.write(), vec![main, index, json, ts]);
+    check(&db, &[asset, module], &[exact, module], &[folder]);
+    let bare = SourceFile::new(db.write(), exact.into(), "".into(), false);
+    workspace.set_files(db.write(), vec![main, index, json, ts, bare]);
+    check(&db, &[asset, exact], &[exact], &[module, folder]);
+    workspace.set_files(db.write(), vec![main, index]);
+    check(&db, &[folder], &[asset, exact, module], &[]);
+}
+
+#[test]
 fn a_new_image_changes_only_the_files_that_name_it() {
     let mut db = IndexDatabase::default();
     let entity_file = SourceFile::new(

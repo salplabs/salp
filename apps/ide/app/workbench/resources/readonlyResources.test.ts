@@ -11,16 +11,16 @@ it('refuses text edits, transformations, transaction staging and saves until ado
   const resource = createProjectDocumentResource({
     identity: path,
     path: () => path,
-    parse: async source => JSON.parse(source),
+    readValue: doc => JSON.parse(doc.text.toString()),
     initialSource: '{}',
     services: { saveText }
   })
   try {
     await resource.flush()
     expect(await resource.commit('{"changed":true}')).toBe(false)
-    expect(await resource.commitSource('invalid')).toBe(false)
+    expect(await resource.commit('invalid', { allowInvalid: true })).toBe(false)
     const update = vi.fn(() => '{"changed":true}')
-    expect(await resource.transform(update)).toBe(false)
+    expect(await resource.edit(update)).toBe(false)
     expect(update).not.toHaveBeenCalled()
     expect(resource.canStageSource(resource.snapshot().revision)).toBe(false)
     expect(await resource.save()).toBe(false)
@@ -42,7 +42,7 @@ it('reads a read-only file again that could not be read', async () => {
   const resource = createProjectDocumentResource({
     identity: path,
     path: () => path,
-    parse: async source => JSON.parse(source),
+    readValue: doc => JSON.parse(doc.text.toString()),
     load: () => Promise.reject(new Error('Offline')),
     services: { readExternalText: async () => '{"bee":true}', publishOverlay }
   })

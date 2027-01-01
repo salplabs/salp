@@ -18,7 +18,7 @@ const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a
 it('keeps installed vanilla catalogs out of the loose-file count and navigation', () => {
   const files = createOpenedFileStore()
   files.registerVanillaCatalog({ version, files: [{ path: 'resource_pack/blocks.json' }] })
-  expect(files.count[0]()).toBe(0)
+  expect(files.count()).toBe(0)
   expect(files.list()).toEqual([])
   expect(files.listResourceFiles()).toEqual([
     vanillaResourcePath(version, 'resource_pack/blocks.json')

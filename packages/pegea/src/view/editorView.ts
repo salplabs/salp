@@ -235,7 +235,7 @@ export class EditorView {
     this.indentUnit = options.indentUnit ?? '  '
     this.layout = new LineLayout(this.lineHeight, model.text.lines)
     installStyle()
-    this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
+    this.dom.className = `pegea${this.nativeSelection ? ' pegea-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
     this.#gutter.setAttribute('aria-hidden', 'true')
     this.#blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
@@ -352,7 +352,7 @@ export class EditorView {
     if (!surface && !this.#surface) return
     this.#surface?.dispose()
     this.#surface = surface
-    this.dom.classList.toggle('salp-code-drawn', !!surface)
+    this.dom.classList.toggle('pegea-drawn', !!surface)
     if (surface) this.canvas.prepend(surface.element)
     this.#createBoxes()
     this.rows.setPainter(surface?.createPainter(this.#domPainter) ?? this.#domPainter)
@@ -520,8 +520,8 @@ export class EditorView {
     // Before the probe goes, because the page would work out its layout once more for the size.
     this.#readSize()
     probe.remove()
-    if (styled) this.dom.style.setProperty('--salp-code-cell', this.charWidth + 'px')
-    else this.dom.style.removeProperty('--salp-code-cell')
+    if (styled) this.dom.style.setProperty('--pegea-cell', this.charWidth + 'px')
+    else this.dom.style.removeProperty('--pegea-cell')
     if (this.lineHeight !== this.layout.lineHeight) {
       const part = this.#anchorTop / this.layout.lineHeight
       this.layout.reset(this.lineHeight)

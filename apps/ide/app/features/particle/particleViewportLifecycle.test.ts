@@ -128,7 +128,7 @@ function mountPanel(
       featureStateRuntime(undefined, viewState)
     )
     onSettled(() => {
-      api.canvasHostRef[1](document.createElement('div'))
+      api.setCanvasHostRef(document.createElement('div'))
     })
   })
 
@@ -154,7 +154,7 @@ describe('particle viewport lifecycle', () => {
       source
     )
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
-    const canvas = api.canvasHostRef[0]()!.querySelector('canvas')
+    const canvas = api.canvasHostRef()!.querySelector('canvas')
     api.setCameraView('front')
     expect.soft(playback.direction).toEqual([0, 0, -1])
     await api.exposed.pauseParticlePlayback()
@@ -164,7 +164,7 @@ describe('particle viewport lifecycle', () => {
     })
     await flushPromises()
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
-    expect(api.canvasHostRef[0]()!.querySelector('canvas')).toBe(canvas)
+    expect(api.canvasHostRef()!.querySelector('canvas')).toBe(canvas)
     expect(counts.renderer).toBe(1)
     expect(counts.controls).toBe(1)
     expect(api.exposed.getParticlePlaybackState()).toMatchObject({
@@ -273,8 +273,8 @@ describe('particle viewport lifecycle', () => {
     })
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
     expect(api.exposed.getParticlePlaybackState().texturePath).toBe(playback.texturePath)
-    expect(api.status[0]()).toBeNull()
-    expect(api.missing[0]()).toEqual([])
+    expect(api.status()).toBeNull()
+    expect(api.missing()).toEqual([])
     wrapper.unmount()
     resource.dispose()
   })
@@ -285,8 +285,8 @@ describe('particle viewport lifecycle', () => {
   ])('names a texture it cannot draw (missing: %s)', async (missing, asset) => {
     playback.textureStatus = { state: 'fallback', reference: 'textures/smoke', missing }
     const { api, wrapper } = mountPanel('missing-texture', { path: 'RP/particles/probe.json' })
-    await vi.waitFor(() => expect(api.missing[0]()).toEqual([asset]))
-    expect(api.status[0]()).toBeNull()
+    await vi.waitFor(() => expect(api.missing()).toEqual([asset]))
+    expect(api.status()).toBeNull()
     wrapper.unmount()
   })
 
@@ -296,9 +296,9 @@ describe('particle viewport lifecycle', () => {
       path: 'test.json',
       initialPlaying: false
     })
-    expect(api.playing[0]()).toBe(false)
+    expect(api.playing()).toBe(false)
     await vi.waitFor(() => expect(api.exposed.getParticlePlaybackState().ready).toBe(true))
-    expect(api.playing[0]()).toBe(false)
+    expect(api.playing()).toBe(false)
     expect(playback.emits).toBe(0)
     wrapper.unmount()
   })
@@ -324,7 +324,7 @@ describe('particle viewport lifecycle', () => {
       // The runtime's own test spawner feeds manual effects; the panel never emits.
       expect(playback.emits).toBe(0)
       expect(api.exposed.getParticlePlaybackState()).toMatchObject({ time: 0, playing: false })
-      expect(api.error[0]()).toBeNull()
+      expect(api.error()).toBeNull()
       wrapper.unmount()
     }
   )

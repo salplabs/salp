@@ -5,7 +5,7 @@ it('updates the native text snapshot immediately after commit and undo', async (
   const resource = createDocumentResource({
     identity: 'native-only',
     initialSource: '0',
-    parse: async source => Number(source)
+    readValue: doc => Number(doc.text.toString())
   })
   try {
     await resource.flush()

@@ -58,7 +58,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
                 label={`Weight piece ${entry().index + 1}`}
                 value={entry().weight}
                 share={share(entry().weight, pool().elements)}
-                disabled={e.busy[0]()}
+                disabled={e.busy()}
                 onCommit={value =>
                   scope.write(() =>
                     e.updateElement(
@@ -76,7 +76,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
                 icon="trash-2"
                 label={`Remove piece ${entry().index + 1}`}
                 tooltip="Remove"
-                disabled={e.busy[0]()}
+                disabled={e.busy()}
                 onClick={() => scope.write(() => e.removeElement(pool().identifier, entry().index))}
               />
             </div>
@@ -89,7 +89,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
           placeholder="Add a structure file…"
           value={null}
           options={templateItems(e)}
-          disabled={e.busy[0]() || !templateItems(e).length}
+          disabled={e.busy() || !templateItems(e).length}
           onValueChange={value => {
             if (value) scope.write(() => e.addTemplateToPool(pool().identifier, value))
           }}
@@ -102,7 +102,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
                 size="xs"
                 variant="soft"
                 icon="plus"
-                disabled={e.busy[0]()}
+                disabled={e.busy()}
                 onClick={() => setCreating(true)}
               >
                 New piece
@@ -112,7 +112,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
                   size="xs"
                   variant="ghost"
                   icon="circle-slash"
-                  disabled={e.busy[0]()}
+                  disabled={e.busy()}
                   onClick={() => scope.write(() => e.addEmptyToPool(pool().identifier))}
                 >
                   Nothing
@@ -139,7 +139,7 @@ export function PoolInspector(props: { scope: InspectorScope }) {
           clearable
           value={pool().fallback ?? ''}
           exclude={pool().identifier}
-          disabled={e.busy[0]()}
+          disabled={e.busy()}
           onPick={value => scope.write(() => e.setFallback(pool().identifier, value || null))}
         />
       </JigsawSection>

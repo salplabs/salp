@@ -271,9 +271,9 @@ export function useProjectLint(options: {
   ) => Promise<number>
 }) {
   const currentProject = options.currentProject ?? options.project
-  const report = createSignal<LintReport | null>(null)
-  const running = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [report, setReport] = createSignal<LintReport | null>(null)
+  const [running, setRunning] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   let generation = 0
   let active = true
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -293,7 +293,7 @@ export function useProjectLint(options: {
     const { opened, isCurrent } = captureOwner()
     if (!opened || !isCurrent()) return null
     const current = ++generation
-    running[1](() => true)
+    setRunning(() => true)
     const task = taskProgress.start({
       label: 'Salp check',
       icon: 'check',
@@ -309,17 +309,17 @@ export function useProjectLint(options: {
       if (!isCurrent()) return null
       // A newer run publishes its own report; callers still get this one.
       if (current === generation) {
-        report[1](() => result)
-        error[1](() => null)
+        setReport(() => result)
+        setError(() => null)
       }
       return result
     } catch (cause) {
       if (current === generation && isCurrent())
-        error[1](() => (cause instanceof Error ? cause.message : String(cause)))
+        setError(() => (cause instanceof Error ? cause.message : String(cause)))
       return null
     } finally {
       task.finish()
-      if (current === generation) running[1](() => false)
+      if (current === generation) setRunning(() => false)
     }
   }
 
@@ -457,9 +457,9 @@ export function useProjectLint(options: {
     boundRevision = revision
     generation++
     latest = null
-    report[1](null)
-    error[1](null)
-    running[1](false)
+    setReport(null)
+    setError(null)
+    setRunning(false)
     if (timer) clearTimeout(timer)
     timer = undefined
     if (opened) schedule(0)
@@ -482,7 +482,7 @@ export function useProjectLint(options: {
     if (timer) clearTimeout(timer)
   })
 
-  const problems = createMemo(() => lintProblems(report[0]()))
-  const fixable = createMemo(() => safeFixes(report[0]()?.diagnostics ?? []).length)
+  const problems = createMemo(() => lintProblems(report()))
+  const fixable = createMemo(() => safeFixes(report()?.diagnostics ?? []).length)
   return { report, problems, fixable, running, error, run, settle, schedule, fixAll, applyFix }
 }

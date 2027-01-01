@@ -72,8 +72,7 @@ export function SpatialEditor(props: { model: SpatialPaneModel }) {
   )
 }
 function SpatialEditorContent(props: { model: SpatialPaneModel }) {
-  const model = createMemo(() => props.model)
-  const runtime = useSpatialRuntime(untrack(model))
+  const runtime = useSpatialRuntime(untrack(() => props.model))
   const blocks = createMemo(() => Object.keys(runtime.library()?.blocks ?? {}).sort())
   return (
     <StudioOpening label="Loading studio" ready={runtime.isReady()}>
@@ -291,11 +290,11 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
         }}
         class={classes(
           'absolute inset-0 block size-full touch-none select-none',
-          s.gesture[0]() === 'look'
+          s.gesture() === 'look'
             ? 'cursor-none'
-            : s.gesture[0]()
+            : s.gesture()
               ? 'cursor-grabbing'
-              : s.placement[0]()
+              : s.placement()
                 ? 'cursor-copy'
                 : s.persisted.tool === 'pick'
                   ? 'cursor-crosshair'
@@ -343,15 +342,15 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
             )}
           </Show>
         </div>
-        <Show when={s.hint[0]()}>
+        <Show when={s.hint()}>
           <ViewportNotice icon="info" class="max-w-[min(42rem,100%)] rounded-full">
-            {s.hint[0]()}
+            {s.hint()}
           </ViewportNotice>
         </Show>
         <Show
           when={r.jigsaw}
           fallback={
-            <Show when={s.placement[0]()} fallback={<StudioHotbar runtime={r} />}>
+            <Show when={s.placement()} fallback={<StudioHotbar runtime={r} />}>
               <StudioPlacementBar runtime={r} />
             </Show>
           }
@@ -385,11 +384,7 @@ function StudioViewport(props: { runtime: SpatialRuntime }) {
       </Show>
       <Show
         when={
-          r.kind === 'structure' &&
-          !r.isJigsaw &&
-          s.editable() &&
-          s.ready[0]() &&
-          !r.source.loading()
+          r.kind === 'structure' && !r.isJigsaw && s.editable() && s.ready() && !r.source.loading()
         }
       >
         <StudioWelcome />

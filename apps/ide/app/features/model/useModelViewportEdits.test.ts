@@ -9,7 +9,6 @@ import {
 import {
   parseGeometryDocument,
   serializeGeometryDocument,
-  type AnimationDocument,
   type EditableBone
 } from '@salplabs/editor-model'
 import type { ModelSidePanel } from './runtime/useModelSelectionState'
@@ -19,23 +18,25 @@ function createHarness(
   boneList: EditableBone[] = [makeBone('body', { pivot: [0, 0, 0], cubes: [] })],
   animate?: UseModelViewportEditsOptions['animate']
 ) {
-  const bones = createCell(boneList)
-  const selectedBoneName = createCell<string | null>(null)
-  const selectedBoneGroup = createCell<string[]>([])
-  const selectedCubeIndex = createCell<number | null>(null)
-  const selectedLocatorName = createCell<string | null>(null)
-  const selectedFace = createCell<'north' | 'south' | 'east' | 'west' | 'up' | 'down'>('north')
-  const sidePanel = createCell<ModelSidePanel>(animate ? 'animate' : 'none')
-  const tool = createCell<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>('move')
-  const snap = createCell(false)
-  const snapStep = createCell(1)
+  const [bones] = createCell(boneList)
+  const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
+  const [selectedBoneGroup, setSelectedBoneGroup] = createCell<string[]>([])
+  const [selectedCubeIndex, setSelectedCubeIndex] = createCell<number | null>(null)
+  const [, setSelectedLocatorName] = createCell<string | null>(null)
+  const [selectedFace, setSelectedFace] = createCell<
+    'north' | 'south' | 'east' | 'west' | 'up' | 'down'
+  >('north')
+  const [sidePanel, setSidePanel] = createCell<ModelSidePanel>(animate ? 'animate' : 'none')
+  const [tool, writeTool] = createCell<'select' | 'move' | 'rotate' | 'scale' | 'pivot'>('move')
+  const [snap, writeSnap] = createCell(false)
+  const [snapStep, setSnapStep] = createCell(1)
   /** Extra selected cube indexes inside the selected bone. */
-  const extraCubes = createCell<number[]>([])
+  const [extraCubes, setExtraCubes] = createCell<number[]>([])
   const selectedCubes = createDerived(() => {
-    const bone = bones[0]().find(entry => entry.name === selectedBoneName[0]())
-    const index = selectedCubeIndex[0]()
+    const bone = bones().find(entry => entry.name === selectedBoneName())
+    const index = selectedCubeIndex()
     if (!bone || index === null) return []
-    return [index, ...extraCubes[0]()].flatMap(index =>
+    return [index, ...extraCubes()].flatMap(index =>
       bone.cubes[index] ? [{ bone, index, cube: bone.cubes[index]! }] : []
     )
   })
@@ -52,26 +53,27 @@ function createHarness(
   const beginGesture = vi.fn()
   const endGesture = vi.fn()
   const clearSelection = () => {
-    selectedBoneName[1](null)
-    selectedCubeIndex[1](null)
-    selectedLocatorName[1](null)
-    selectedBoneGroup[1]([])
+    setSelectedBoneName(null)
+    setSelectedCubeIndex(null)
+    setSelectedLocatorName(null)
+    setSelectedBoneGroup([])
     emitState()
   }
 
   const edits = useModelViewportEdits({
-    sidePanel: sidePanel[0],
+    sidePanel,
     animate,
     tool,
+    writeTool,
     snap,
-    snapStep: snapStep[0],
-    bones: bones[0],
-    selectedBoneName,
+    snapStep,
+    bones,
+    setSelectedBoneName,
     selectedBoneGroup,
-    selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubes,
-    selectedLocatorName,
-    selectedFace,
+    setSelectedLocatorName,
+    setSelectedFace,
     isElementLocked: () => false,
     selectBone,
     selectCube,
@@ -93,15 +95,22 @@ function createHarness(
     endGesture,
     bones,
     sidePanel,
+    setSidePanel,
     tool,
+    writeTool,
     snap,
-    snapStep,
-    extraCubes,
+    writeSnap,
+    setSnapStep,
+    setExtraCubes,
     toggleSelection,
     selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
+    setSelectedBoneGroup,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedFace,
+    setSelectedFace,
     mutations,
     selectBone,
     selectCube,
@@ -117,21 +126,34 @@ describe('useModelViewportEdits', () => {
     'stops animation transport only when a pose command removes the final playing clip: $ids',
     async ({ ids, stops }) => {
       const viewer = {}
+      const [playingAnimationIds, setPlayingAnimationIds] = createCell([...ids])
+      const [animateTime, setAnimateTime] = createCell(0)
+      const [selectedKeyframeTime, setSelectedKeyframeTime] = createCell<number | null>(null)
+      const [, setSelectedKeyframeChannel] = createCell<'position' | 'rotation' | 'scale'>(
+        'position'
+      )
+      const [, setSelectedAnimationMarker] = createCell<{
+        channel: 'position' | 'rotation' | 'scale'
+        time: number
+        bones: string[]
+      } | null>(null)
+      const [posedBoneNames, setPosedBoneNames] = createCell<string[]>([])
+      const [, setAnimateStatus] = createCell<string | null>(null)
       const animate: NonNullable<UseModelViewportEditsOptions['animate']> = {
         playing: () => true,
-        playingAnimationIds: createCell([...ids]),
-        selectedAnimation: createCell<string | null>('qa:clip'),
-        animationDocument: createCell<AnimationDocument | null>(null),
-        animateTime: createCell(0),
-        selectedKeyframeTime: createCell<number | null>(null),
-        selectedKeyframeChannel: createCell<'position' | 'rotation' | 'scale'>('position'),
-        selectedAnimationMarker: createCell<{
-          channel: 'position' | 'rotation' | 'scale'
-          time: number
-          bones: string[]
-        } | null>(null),
-        posedBoneNames: createCell<string[]>([]),
-        animateStatus: createCell<string | null>(null),
+        playingAnimationIds,
+        setPlayingAnimationIds,
+        selectedAnimation: () => 'qa:clip',
+        animationDocument: () => null,
+        animateTime,
+        setAnimateTime,
+        selectedKeyframeTime,
+        setSelectedKeyframeTime,
+        setSelectedKeyframeChannel,
+        setSelectedAnimationMarker,
+        posedBoneNames,
+        setPosedBoneNames,
+        setAnimateStatus,
         capturePoses: () => null,
         applyDocument: vi.fn(),
         stopViewerClip: vi.fn(),
@@ -151,32 +173,32 @@ describe('useModelViewportEdits', () => {
       expect(animate.stopViewerClip).toHaveBeenCalledWith(viewer, 'qa:clip')
       expect(animate.stopTransport).toHaveBeenCalledTimes(stops ? 1 : 0)
       await whenSettled()
-      expect(animate.playingAnimationIds[0]()).toEqual(ids.filter(id => id !== 'qa:clip'))
+      expect(animate.playingAnimationIds()).toEqual(ids.filter(id => id !== 'qa:clip'))
     }
   )
 
   it('clears selection and returns to the select tool when clicking empty space', async () => {
     const h = createHarness()
-    h.selectedBoneName[1]('body')
-    h.selectedCubeIndex[1](0)
+    h.setSelectedBoneName('body')
+    h.setSelectedCubeIndex(0)
 
     h.edits.onViewportSelect(null)
     await whenSettled()
 
-    expect(h.selectedBoneName[0]()).toBeNull()
-    expect(h.selectedCubeIndex[0]()).toBeNull()
-    expect(h.tool[0]()).toBe('select')
+    expect(h.selectedBoneName()).toBeNull()
+    expect(h.selectedCubeIndex()).toBeNull()
+    expect(h.tool()).toBe('select')
     expect(h.emitState).toHaveBeenCalled()
   })
 
   it('keeps the animate panel open and only picks the posed bone', () => {
     const h = createHarness()
-    h.sidePanel[1]('animate')
+    h.setSidePanel('animate')
 
     h.edits.onViewportSelect({ bone: 'body', cube: null })
 
     expect(h.selectBone).toHaveBeenCalledWith(expect.objectContaining({ name: 'body' }))
-    expect(h.tool[0]()).toBe('move')
+    expect(h.tool()).toBe('move')
   })
 
   it('selects a cube with its face and switches to the move tool', async () => {
@@ -191,8 +213,8 @@ describe('useModelViewportEdits', () => {
     await whenSettled()
 
     expect(h.selectCube).toHaveBeenCalledWith(expect.objectContaining({ name: 'body' }), 0)
-    expect(h.selectedFace[0]()).toBe('east')
-    expect(h.tool[0]()).toBe('move')
+    expect(h.selectedFace()).toBe('east')
+    expect(h.tool()).toBe('move')
   })
 
   it.each(['nose', ''])('moves only the selected locator named "%s"', name => {
@@ -230,7 +252,7 @@ describe('useModelViewportEdits', () => {
         ]
       })!
       const h = createHarness(document.geometries[0]!.bones)
-      h.tool[1](tool === 'resize' ? 'scale' : tool)
+      h.writeTool(tool === 'resize' ? 'scale' : tool)
       await whenSettled()
       h.edits.onViewportTransform({
         selection: { bone: 'body', cube: 0 },
@@ -358,11 +380,11 @@ describe('useModelViewportEdits', () => {
     h.edits.onViewportTransformLive(move(1))
     h.edits.onViewportTransformLive(move(3))
     // Each step applies the drag's total to where it began, not on top of the last.
-    expect(h.bones[0]()[0]!.cubes[0]!.origin).toEqual([0, 3, 0])
+    expect(h.bones()[0]!.cubes[0]!.origin).toEqual([0, 3, 0])
     expect(h.beginGesture).toHaveBeenCalledTimes(1)
     h.edits.onViewportTransform(move(4))
     expect(h.endGesture).toHaveBeenCalledTimes(1)
-    expect(h.bones[0]()[0]!.cubes[0]!.origin).toEqual([0, 4, 0])
+    expect(h.bones()[0]!.cubes[0]!.origin).toEqual([0, 4, 0])
   })
 
   it('restores per-face UV sizes, locators, and bone transforms accurately across live drag steps', () => {
@@ -456,7 +478,7 @@ describe('useModelViewportEdits', () => {
     const parentBone = makeBone('parent', { pivot: [0, 0, 0] })
     const childBone = makeBone('child', { parent: 'parent', pivot: [0, 0, 0] })
     const h = createHarness([parentBone, childBone])
-    h.selectedBoneGroup[1](['parent', 'child'])
+    h.setSelectedBoneGroup(['parent', 'child'])
 
     h.edits.onViewportTransform({
       selection: { bone: 'parent', cube: null },
@@ -473,7 +495,7 @@ describe('useModelViewportEdits', () => {
 
   it('routes pivot-tool moves to the bone pivot instead of the subtree', () => {
     const h = createHarness([makeBone('body', { pivot: [1, 2, 3] })])
-    h.tool[1]('pivot')
+    h.writeTool('pivot')
 
     h.edits.onViewportTransform({
       selection: { bone: 'body', cube: null },
@@ -483,7 +505,7 @@ describe('useModelViewportEdits', () => {
       scale: [1, 1, 1]
     })
 
-    expect(h.bones[0]()[0]!.pivot).toEqual([2, 2, 2.5])
+    expect(h.bones()[0]!.pivot).toEqual([2, 2, 2.5])
   })
 
   it('toggles elements on Shift/Ctrl-click and keeps the selection on empty clicks', async () => {
@@ -493,14 +515,14 @@ describe('useModelViewportEdits', () => {
       uv: [0, 0] as [number, number]
     }
     const h = createHarness([makeBone('body', { cubes: [cube] })])
-    h.selectedBoneName[1]('body')
+    h.setSelectedBoneName('body')
     await whenSettled()
 
     h.edits.onViewportSelect({ bone: 'body', cube: 0 }, { additive: true })
     expect(h.toggleSelection).toHaveBeenCalledWith({ kind: 'cube', bone: 'body', index: 0 })
 
     h.edits.onViewportSelect(null, { additive: true })
-    expect(h.selectedBoneName[0]()).toBe('body')
+    expect(h.selectedBoneName()).toBe('body')
   })
 
   it('moves every selected cube by the gizmo delta', async () => {
@@ -515,9 +537,9 @@ describe('useModelViewportEdits', () => {
       uv: [0, 0] as [number, number]
     }
     const h = createHarness([makeBone('body', { cubes: [a, b] })])
-    h.selectedBoneName[1]('body')
-    h.selectedCubeIndex[1](0)
-    h.extraCubes[1]([1])
+    h.setSelectedBoneName('body')
+    h.setSelectedCubeIndex(0)
+    h.setExtraCubes([1])
     await whenSettled()
 
     h.edits.onViewportTransform({
@@ -540,8 +562,8 @@ describe('useModelViewportEdits', () => {
       uv: [0, 0] as [number, number]
     }
     const h = createHarness([makeBone('body', { cubes: [cube] })])
-    h.snap[1](true)
-    h.snapStep[1](0.25)
+    h.writeSnap(true)
+    h.setSnapStep(0.25)
     await whenSettled()
 
     h.edits.onViewportTransform({

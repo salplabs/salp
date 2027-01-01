@@ -21,7 +21,6 @@ function mount(update: (name: string, value: unknown) => Promise<boolean> = asyn
     sourcePath: 'RP/textures/blocks/stone.png',
     documentPath: 'RP/textures/blocks/stone.texture_set.json',
     documentSource: JSON.stringify({ format_version: '1.21.30', 'minecraft:texture_set': set }),
-    documentValue: { format_version: '1.21.30', 'minecraft:texture_set': set },
     document: {
       formatVersion: '1.21.30',
       diagnostics: [],

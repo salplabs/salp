@@ -31,10 +31,10 @@ export function ParticleStageBar(props: { bar: ReturnType<typeof createStageBar>
         <ViewportBar ariaLabel="Preview controls" role="group" nowrap class="gap-1.5 px-1.5 py-1">
           <Show when={props.bar.play()}>
             <Button
-              label={transport.playing[0]() ? 'Pause' : 'Play'}
-              icon={transport.playing[0]() ? 'pause' : 'play'}
+              label={transport.playing() ? 'Pause' : 'Play'}
+              icon={transport.playing() ? 'pause' : 'play'}
               size="xs"
-              variant={transport.playing[0]() ? 'soft' : 'solid'}
+              variant={transport.playing() ? 'soft' : 'solid'}
               tone="primary"
               disabled={!transport.ready()}
               onClick={() => void transport.toggle()}

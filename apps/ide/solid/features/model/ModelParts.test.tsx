@@ -91,7 +91,8 @@ function setup(
   }
   const layout = { setOpen: vi.fn() }
   const api = {
-    studioFocus: [focus, setFocus],
+    studioFocus: focus,
+    setStudioFocus: setFocus,
     modelPanelLayout: layout,
     animationClips: clips,
     animationPlayback: {
@@ -365,7 +366,8 @@ it('names a block in the Parts header by its identifier and file', () => {
   }
   const api = {
     activeGeometry: () => ({ description: { identifier: 'geometry.lantern' } }),
-    studioFocus: [() => 'model', vi.fn()],
+    studioFocus: () => 'model',
+    setStudioFocus: vi.fn(),
     exposed: { hasPendingEdits: () => false }
   }
   render(() => (
@@ -393,13 +395,16 @@ it('names the block that shows an opened geometry instead of offering a setup', 
     blockFile: () => null
   }
   const api = {
-    studioFocus: [() => 'model', vi.fn()],
+    studioFocus: () => 'model',
+    setStudioFocus: vi.fn(),
     animationClips: { animationIds: [], animationDocument: null },
     animationPlayback: IDLE_PLAYBACK,
     activeGeometry: () => ({ description: { identifier: 'geometry.crate' }, bones: [] }),
     resolveTextureFilePath: () => null,
-    texturePaths: [() => [], vi.fn()],
-    texturePath: [() => null, vi.fn()],
+    texturePaths: () => [],
+    setTexturePaths: vi.fn(),
+    texturePath: () => null,
+    setTexturePath: vi.fn(),
     exposed: { hasPendingEdits: () => false }
   } as unknown as ModelController
   const preview = { exposed } as unknown as ModelPreviewController
@@ -441,13 +446,16 @@ function renderGeometrySetup(overrides: Record<string, unknown>) {
     ...overrides
   }
   const api = {
-    studioFocus: [() => 'model', vi.fn()],
+    studioFocus: () => 'model',
+    setStudioFocus: vi.fn(),
     animationClips: { animationIds: [], animationDocument: null },
     animationPlayback: IDLE_PLAYBACK,
     activeGeometry: () => ({ description: { identifier: 'geometry.crate' }, bones: [] }),
     resolveTextureFilePath: () => null,
-    texturePaths: [() => [], vi.fn()],
-    texturePath: [() => null, vi.fn()],
+    texturePaths: () => [],
+    setTexturePaths: vi.fn(),
+    texturePath: () => null,
+    setTexturePath: vi.fn(),
     exposed: { hasPendingEdits: () => false }
   }
   const selection = {

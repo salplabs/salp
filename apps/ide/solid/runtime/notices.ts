@@ -8,7 +8,7 @@ export function createNotices(
 ) {
   const { recovery } = library
   const { conflicts } = files
-  const [retainedPaths] = recovery.retainedPaths
+  const retainedPaths = recovery.retainedPaths
   const paths = createMemo(() => [...new Set([...retainedPaths(), ...recovery.conflictPaths()])])
   const contents = createMemo(() =>
     JSON.stringify(
@@ -47,12 +47,12 @@ export function createNotices(
   return {
     revision,
     recovery: {
-      error: () => (shell.hasProject ? recovery.error[0]() : null),
+      error: () => (shell.hasProject() ? recovery.error() : null),
       /** Every file with a retained draft or a conflict. */
-      paths: () => (shell.hasProject ? paths() : []),
+      paths: () => (shell.hasProject() ? paths() : []),
       retainedPaths,
       conflicts: recovery.conflictChoices,
-      busy: () => recovery.busy[0]() || pending(),
+      busy: () => recovery.busy() || pending(),
       retry: () => run(recovery.retry),
       download: () => run(recovery.download),
       discard: () => run(recovery.discardRetained),
@@ -60,9 +60,9 @@ export function createNotices(
         run(() => recovery.resolveConflict(path, useDisk))
     },
     files: {
-      error: conflicts.error[0],
+      error: conflicts.error,
       choices: conflicts.choices,
-      busy: () => conflicts.busy[0]() || pending(),
+      busy: () => conflicts.busy() || pending(),
       resolve: (path: string, useDisk: boolean) => run(() => conflicts.resolve(path, useDisk))
     }
   }

@@ -12,7 +12,7 @@ it('mounts a real read-only comparison and retires it when its source or owner c
   const view = render(() => (
     <TextDiff path={path()} original={originalText()} modified={modified()} />
   ))
-  const editor = () => view.container.querySelector('.salp-code')
+  const editor = () => view.container.querySelector('.pegea')
   const lines = () => editor()?.textContent
   await waitFor(() => expect(lines()).toContain('new value'))
   const original = editor()!
@@ -30,7 +30,7 @@ it('mounts a real read-only comparison and retires it when its source or owner c
   flush()
   await waitFor(() => expect(original.isConnected).toBe(false))
   view.unmount()
-  expect(view.container.querySelector('.salp-code')).toBeNull()
+  expect(view.container.querySelector('.pegea')).toBeNull()
   expectNoReactiveWarnings(capture)
   capture.stop()
 })

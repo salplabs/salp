@@ -24,7 +24,7 @@ export function afterPaint(start: () => () => void) {
 /** Called before measuring the first frame, so the GPU surface only sizes once. */
 export function reserveOverview(parent: HTMLElement, mode: string) {
   parent.style.setProperty(
-    '--salp-code-width',
+    '--pegea-width',
     mode === 'map' ? 'calc(100% - 89px)' : mode === 'marks' ? 'calc(100% - 9px)' : ''
   )
 }

@@ -11,7 +11,7 @@ import {
 } from './restorePlan'
 
 const preloadPanel = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../../panels/NativePanels', () => ({ preloadPanel }))
+vi.mock('../../panels/SidebarPanel', () => ({ preloadPanel }))
 afterEach(() => localStorage.clear())
 
 function load(projectId: string | null, editor: string, panes: (string | null)[]) {
@@ -35,7 +35,7 @@ function load(projectId: string | null, editor: string, panes: (string | null)[]
     threads,
     contributions: {
       ensure,
-      nativeEditors: { renderer: () => Object.assign(() => null, { preload }) } as never
+      paneRegistrations: { renderer: () => Object.assign(() => null, { preload }) } as never
     }
   })
   return { agent, threads, ensure, preload }

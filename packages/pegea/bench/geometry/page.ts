@@ -143,7 +143,7 @@ async function check(gpu: boolean) {
       if (text.startsWith('abc אב')) {
         model.select(singleSelection(1, pos))
         view.flush()
-        if (!gpu && view.dom.querySelectorAll('.salp-code-box[style*="selection"]').length < 2)
+        if (!gpu && view.dom.querySelectorAll('.pegea-box[style*="selection"]').length < 2)
           errors.push('disjoint selection')
       }
     } finally {
@@ -171,8 +171,8 @@ async function check(gpu: boolean) {
   const styledModel = new EditorModel(new EditorDocument('true false // comment', json))
   const styled = new EditorView(document.getElementById('editor')!, styledModel)
   try {
-    styled.dom.style.setProperty('--salp-code-keyword-weight', 'bold')
-    styled.dom.style.setProperty('--salp-code-keyword-style', 'italic')
+    styled.dom.style.setProperty('--pegea-keyword-weight', 'bold')
+    styled.dom.style.setProperty('--pegea-keyword-style', 'italic')
     styled.measure()
     if (gpu) drawWithGpu(styled)
     styled.flush()
@@ -181,7 +181,7 @@ async function check(gpu: boolean) {
     if (styled.faces[9] !== 3 || Math.abs(end.left - first.left - 10 * styled.charWidth) > 1)
       errors.push('styled columns')
     if (!gpu) {
-      const keyword = styled.content.querySelector('.salp-code-keyword')!
+      const keyword = styled.content.querySelector('.pegea-keyword')!
       const style = getComputedStyle(keyword)
       if (
         style.fontStyle !== 'italic' ||
@@ -190,8 +190,8 @@ async function check(gpu: boolean) {
       )
         errors.push('styled span')
     }
-    styled.dom.style.setProperty('--salp-code-keyword-weight', 'normal')
-    styled.dom.style.setProperty('--salp-code-keyword-style', 'normal')
+    styled.dom.style.setProperty('--pegea-keyword-weight', 'normal')
+    styled.dom.style.setProperty('--pegea-keyword-style', 'normal')
     styled.measure()
     styled.flush()
     if (styled.faces[9]) errors.push('stale face')
@@ -347,13 +347,13 @@ async function checkSuggestion(gpu?: boolean) {
       // A surface draws the numbers itself.
       if (!gpu) {
         const numbers = view.canvas.querySelector(
-          '.salp-code-line-numbers > :not(.salp-code-line-number-active)'
+          '.pegea-line-numbers > :not(.pegea-line-number-active)'
         )!
         const gap = numbers.getBoundingClientRect().top - first.element.getBoundingClientRect().top
         if (parseInt(numbers.textContent!) !== first.line + 1 || Math.abs(gap) > 1)
           errors.push('gutter at ' + top)
       }
-      const block = view.blockLayer.querySelector('.salp-code-block')
+      const block = view.blockLayer.querySelector('.pegea-block')
       if (top > 1000) {
         if (block) errors.push('offscreen suggestion at ' + top)
         continue
@@ -366,9 +366,9 @@ async function checkSuggestion(gpu?: boolean) {
       const rect = block.getBoundingClientRect()
       if (Math.abs(rect.x - anchor.left) > 1 || Math.abs(rect.y - anchor.bottom) > 1)
         errors.push('detached suggestion at ' + top)
-      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.salp-code-block'))
+      if (left && document.elementFromPoint(16, rect.y + 5)?.closest('.pegea-block'))
         errors.push('suggestion covers gutter')
-      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.salp-code-block'))
+      if (!document.elementFromPoint(370, rect.y + 10)?.closest('.pegea-block'))
         errors.push('suggestion is cut off')
     }
   } finally {
@@ -408,13 +408,13 @@ const peekedLine = (y: number) => {
   return {
     outer: outer.scrollTop,
     inside: !!text,
-    top: preview.element.querySelector('.salp-code')!.scrollTop
+    top: preview.element.querySelector('.pegea')!.scrollTop
   }
 }
 async function endPeek() {
   const { outer, preview } = peeked
   const errors: string[] = []
-  const scroller = preview.element.querySelector('.salp-code')!
+  const scroller = preview.element.querySelector('.pegea')!
   const top = scroller.scrollTop
   // It leaves the page while it is far away, and comes back as it was.
   outer.scrollToLine(900)

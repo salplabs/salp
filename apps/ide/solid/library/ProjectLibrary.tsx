@@ -41,8 +41,8 @@ import { ProjectCard } from './ProjectCard'
 import { NewProjectWindow } from './NewProjectWindow'
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
-export function ProjectLibrary(props: { page: LibraryDependencies }) {
-  const library = () => props.page.library
+export function ProjectLibrary(props: { session: LibraryDependencies }) {
+  const library = () => props.session.library
   const workspace = () => library().workspace
   const [query, setQuery] = createSignal('')
   const [createOpen, setCreateOpen] = createSignal(false)
@@ -69,9 +69,9 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
   })
   const openFolder = (handle?: FileSystemDirectoryHandle) => {
     const { openFolder } = workspace()
-    void props.page.shell.withDirtyGuard(() => openFolder(handle))
+    void props.session.shell.withDirtyGuard(() => openFolder(handle))
   }
-  const openFiles = () => void props.page.files.intake.pick()
+  const openFiles = () => void props.session.files.intake.pick()
   const linkLibrary = () => void workspace().linkLibrary()
   /** Folder drops are handled here; the file intake leaves them alone and claims archives. */
   function dropFolder(event: DragEvent) {
@@ -118,7 +118,7 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
         !next ||
         disposed ||
         next.serial !== serial ||
-        (next.request && untrack(() => library().createRequest) !== next.request)
+        (next.request && untrack(() => library().createRequest()) !== next.request)
       )
         return
       setCreateOpen(true)
@@ -128,15 +128,18 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
     error: () => {}
   })
   createEffect(
-    createMemo(() => [library().createRequest, workspace().loading(), library().visible] as const, {
-      equals: (before, next) => before.every((value, index) => value === next[index])
-    }),
+    createMemo(
+      () => [library().createRequest(), workspace().loading(), library().visible()] as const,
+      {
+        equals: (before, next) => before.every((value, index) => value === next[index])
+      }
+    ),
     ([request, loading, visible]) => {
       if (request && !loading && visible) openCreate(request)
     }
   )
   createEffect(
-    createMemo(() => library().visible),
+    createMemo(() => library().visible()),
     visible => {
       if (!visible) {
         serial++
@@ -323,7 +326,7 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
                     <ProjectCard
                       {...cardActions}
                       project={project()}
-                      icon={library().icons[project().id]}
+                      icon={library().icons()[project().id]}
                       current={project().id === workspace().project()?.id}
                       loading={workspace().loading()}
                       variant="hero"
@@ -338,7 +341,7 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
                           <ProjectCard
                             {...cardActions}
                             project={project()}
-                            icon={library().icons[project().id]}
+                            icon={library().icons()[project().id]}
                             current={project().id === workspace().project()?.id}
                             loading={workspace().loading()}
                             variant="tile"
@@ -356,7 +359,7 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
                           <ProjectCard
                             {...cardActions}
                             project={project()}
-                            icon={library().icons[project().id]}
+                            icon={library().icons()[project().id]}
                             current={project().id === workspace().project()?.id}
                             loading={workspace().loading()}
                           />
@@ -389,7 +392,7 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
                       <ProjectCard
                         {...cardActions}
                         project={project()}
-                        icon={library().icons[project().id]}
+                        icon={library().icons()[project().id]}
                         current={project().id === workspace().project()?.id}
                         loading={workspace().loading()}
                       />

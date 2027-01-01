@@ -94,11 +94,11 @@ export async function openWorkerProjectSession(
           request.onProgress?.(message.progress.phase)
           return
         case 'prepared': {
-          revision = message.permit.revision
+          revision = message.revision
           const granted =
             ownershipAcceptsWork(ownership) &&
             generations.isCurrent(request.epoch) &&
-            message.permit.session === sessionId
+            message.session === sessionId
           // Set before sending: disposal can no longer terminate the worker,
           // even if the worker's progress event has not reached us yet.
           if (granted) workerPhase = 'committing'
@@ -106,7 +106,7 @@ export async function openWorkerProjectSession(
             current.postMessage({
               type: 'authorize',
               requestId: message.requestId,
-              session: message.permit.session,
+              session: message.session,
               revision,
               granted
             } satisfies WorkerRequest)

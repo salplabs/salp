@@ -72,8 +72,8 @@ export class TabGroups {
     groups: [],
     contexts: []
   }
-  private readonly nativeState = createSignal(this.published)
-  readonly read = this.nativeState[0]
+  private readonly publishedState = createSignal(this.published)
+  readonly read = this.publishedState[0]
   private publish(): void {
     const before = this.published
     const groups = this.snapshot()
@@ -91,7 +91,7 @@ export class TabGroups {
     }
     if (!sameContents(before, next)) {
       this.published = next
-      runWithOwner(null, () => this.nativeState[1](next))
+      runWithOwner(null, () => this.publishedState[1](next))
     }
     this.store.changed?.()
   }
@@ -265,7 +265,7 @@ export class TabGroups {
       if (record) {
         record.featureKey = featureKey
         record.label = label || (featureKey ? record.label : 'Tab Group')
-        this.didActivate(tabId)
+        this.recordActivation(tabId)
         return
       }
       const tab = this.store.getTab(tabId)
@@ -322,18 +322,19 @@ export class TabGroups {
     }
   }
 
-  didActivate(tabId: string): void {
+  /**
+   * Marks the tab as the last used one in its tab group and publishes the change. Returns false
+   * without publishing if the tab isn't in a group.
+   */
+  recordActivation(tabId: string): boolean {
     const record = this.groupForTab(tabId)
-    if (!record) return
-    try {
-      record.recentTabIds = [
-        tabId,
-        ...record.recentTabIds.filter(id => id !== tabId && record.tabIds.includes(id))
-      ].slice(0, 2)
-      this.project(record)
-    } finally {
-      this.publish()
-    }
+    if (!record) return false
+    record.recentTabIds = [
+      tabId,
+      ...record.recentTabIds.filter(id => id !== tabId && record.tabIds.includes(id))
+    ].slice(0, 2)
+    this.project(record)
+    return true
   }
 
   private representative(record: TabGroupRecord): IdeTab | undefined {

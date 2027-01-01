@@ -15,7 +15,7 @@ import { LoadingState, ResizeHandle, Surface, ToastApiProvider, ToolbarButton } 
 import type { ShellRegionId } from '@salplabs/ide-core/layout'
 import type { WorkbenchHost, WorkbenchOutlets } from '../runtime/host'
 import { SolidSidebarProvider } from '../sidebar/SidebarContext'
-import { NativeSidebarPanels } from '../sidebar/NativeSidebarPanels'
+import { SidebarPanels } from '../sidebar/SidebarPanels'
 import { SummonShortcut } from '../agent/summonShortcut'
 import { ActivityBar, NavigationButton } from './ActivityBar'
 import { ShellTitlebar } from './ShellTitlebar'
@@ -25,12 +25,10 @@ import { useSidebarWidths } from './useSidebarWidths'
 import { shellStyles as s } from './shell.styles'
 import '../shell.css'
 
-const NativeNotifications = lazy(() =>
-  import('../notifications/NativeNotifications').then(m => ({ default: m.NativeNotifications }))
+const NotificationToasts = lazy(() =>
+  import('../notifications/NotificationToasts').then(m => ({ default: m.NotificationToasts }))
 )
-const NativeAgent = lazy(() =>
-  import('../agent/NativeAgent').then(m => ({ default: m.NativeAgent }))
-)
+const AgentDock = lazy(() => import('../agent/AgentDock').then(m => ({ default: m.AgentDock })))
 const loadProjectLibrary = () =>
   import('../library/ProjectLibrary').then(m => ({ default: m.ProjectLibrary }))
 const ProjectLibrary = lazy(loadProjectLibrary)
@@ -41,11 +39,9 @@ try {
 } catch {
   // Restricted storage: the library loads when it is first shown.
 }
-const NativeWindows = lazy(() =>
-  import('../windows/NativeWindows').then(m => ({ default: m.NativeWindows }))
-)
-const NativeOutput = lazy(() =>
-  import('../output/NativeOutput').then(m => ({ default: m.NativeOutput }))
+const Windows = lazy(() => import('../windows/Windows').then(m => ({ default: m.Windows })))
+const OutputPanels = lazy(() =>
+  import('../output/OutputPanels').then(m => ({ default: m.OutputPanels }))
 )
 const WorkflowDialogs = lazy(() =>
   import('../workflows/WorkflowDialogs').then(m => ({ default: m.WorkflowDialogs }))
@@ -306,7 +302,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           <Show when={outputMounted()}>
             <Portal mount={props.outlets.output}>
               <Loading>
-                <NativeOutput
+                <OutputPanels
                   output={snapshot().ready ? snapshot().outputContent : null}
                   activeTab={snapshot().output.activeTab}
                   visible={outputVisible()}
@@ -319,7 +315,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
             {windows => (
               <Portal mount={props.outlets.library}>
                 <Loading>
-                  <ProjectLibrary page={windows().page} />
+                  <ProjectLibrary session={windows().session} />
                 </Loading>
               </Portal>
             )}
@@ -330,12 +326,12 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
             </Show>
           </Portal>
           <Show when={sidebarMounted()}>
-            <NativeSidebarPanels state={state} host={props.host} outlets={props.outlets} />
+            <SidebarPanels state={state} host={props.host} outlets={props.outlets} />
           </Show>
           <Show when={deferredChrome() && snapshot().ready && props.host.getWindows?.()} keyed>
             {windows => (
               <Loading>
-                <NativeWindows windows={windows} />
+                <Windows windows={windows} />
               </Loading>
             )}
           </Show>
@@ -343,7 +339,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
             <Show when={props.host.getAgent?.()} fallback={summonShortcut()}>
               {model => (
                 <Loading fallback={summonShortcut()}>
-                  <NativeAgent model={model()} dock={agentDock()} />
+                  <AgentDock model={model()} dock={agentDock()} />
                 </Loading>
               )}
             </Show>
@@ -351,7 +347,7 @@ export function SolidShell(props: { host: WorkbenchHost; outlets: WorkbenchOutle
           <Show when={deferredChrome() && snapshot().ready && props.host.getNotifications?.()}>
             {notifications => (
               <Loading>
-                <NativeNotifications notifications={notifications()} />
+                <NotificationToasts notifications={notifications()} />
               </Loading>
             )}
           </Show>

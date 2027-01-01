@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, flush, onSettled, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -16,7 +17,7 @@ describe('EditorResourceRegistry', () => {
         identity,
         sourcePath: identity,
         initialSource: '',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
     const disposers = resources.map((resource, index) => {
@@ -48,10 +49,10 @@ describe('EditorResourceRegistry', () => {
           identity: 'document:text:a.json',
           sourcePath: 'a.json',
           initialSource: 'old',
-          parse: async source => source
+          readValue: readTextDocument
         })
       const child = store.acquire('document:text:a.json', create)
-      await child.resource.commitSource('saved')
+      await child.resource.commit('saved', { allowInvalid: true })
       let finish!: () => void
       const save = vi.fn(
         () =>
@@ -62,7 +63,7 @@ describe('EditorResourceRegistry', () => {
       const independent = createDocumentResource({
         identity: 'independent',
         sourcePath: 'a.json',
-        parse: async value => value,
+        readValue: readTextDocument,
         save
       })
       await independent.load('old', true)
@@ -70,12 +71,12 @@ describe('EditorResourceRegistry', () => {
       const saving = store.save([independent])
       await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
       let current = child.resource
-      if (change === 'edited') await current.commitSource('newer')
+      if (change === 'edited') await current.commit('newer', { allowInvalid: true })
       if (change === 'conflict') await current.applyExternal('external')
       if (change === 'replaced') {
         child.release()
         current = store.acquire('document:text:a.json', create).resource
-        await current.commitSource('replacement')
+        await current.commit('replacement', { allowInvalid: true })
       }
       finish()
       await saving
@@ -124,7 +125,7 @@ describe('EditorResourceRegistry', () => {
         return createDocumentResource({
           identity: 'shared',
           initialSource: 'first',
-          parse: async source => source
+          readValue: readTextDocument
         })
       })
     )!
@@ -146,7 +147,7 @@ describe('EditorResourceRegistry', () => {
     flush()
     firstPane.dispose()
     expect(released).not.toHaveBeenCalled()
-    await resource.commitSource('edited by surviving view')
+    await resource.commit('edited by surviving view', { allowInvalid: true })
     flush()
     expect(seen).toEqual([false, true])
     expect(sibling.resource).toBe(resource)
@@ -189,7 +190,7 @@ describe('EditorResourceRegistry', () => {
         createDocumentResource({
           identity: `document:leak:${index}`,
           initialSource: 'x',
-          parse: async source => source
+          readValue: readTextDocument
         })
       )
       await handle.resource.close!()
@@ -208,21 +209,21 @@ describe('EditorResourceRegistry path migration', () => {
       identity: 'document:text:old/a.ts',
       sourcePath: () => path,
       initialSource: 'original',
-      parse: async source => source,
+      readValue: readTextDocument,
       save: async () => {
         persisted.push(moved.source.value)
       }
     })
     const dispose = vi.spyOn(moved, 'dispose')
     const retained = store.acquire(moved.identity, () => moved)
-    await moved.commitSource('edited')
+    await moved.commit('edited', { allowInvalid: true })
     path = 'new/a.ts'
     const replacement = store.acquire('document:text:old/a.ts', () =>
       createDocumentResource({
         identity: 'document:text:old/a.ts',
         sourcePath: 'old/a.ts',
         initialSource: 'replacement',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
     expect(store.list()).toEqual([moved, replacement.resource])
@@ -242,14 +243,14 @@ describe('EditorResourceRegistry path migration', () => {
       identity: 'document:text:old/a.ts',
       sourcePath: () => 'new/a.ts',
       initialSource: 'source',
-      parse: async source => source
+      readValue: readTextDocument
     })
     const first = store.acquire('document:text:old/a.ts', () => document)
     const second = store.acquire('document:text:new/a.ts', () =>
       createDocumentResource({
         identity: 'document:text:new/a.ts',
         sourcePath: 'new/a.ts',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
 
@@ -266,7 +267,7 @@ describe('EditorResourceRegistry path migration', () => {
       identity: 'document:text:old/a.ts',
       sourcePath: () => currentPath,
       initialSource: 'moved',
-      parse: async source => source
+      readValue: readTextDocument
     })
     const original = store.acquire('document:text:old/a.ts', () => movedDocument)
 
@@ -280,7 +281,7 @@ describe('EditorResourceRegistry path migration', () => {
         identity: 'document:text:old/a.ts',
         sourcePath: 'old/a.ts',
         initialSource: 'replacement',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
 
@@ -350,7 +351,7 @@ it('refuses to save a file that changed on disk, until the user has chosen', asy
       identity: path,
       sourcePath: path,
       initialSource: '{}',
-      parse: async source => source,
+      readValue: readTextDocument,
       save
     })
   )

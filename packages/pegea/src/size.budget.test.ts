@@ -4,8 +4,8 @@ import { build } from 'vite-plus'
 import { expect, it } from 'vite-plus/test'
 
 /**
- * A feature that does not fit has to become smaller, or load on demand from outside the core.
- * The limit only goes down.
+ * If a change exceeds the limit, make the code smaller or load it on demand from outside the core.
+ * Don't raise the limit.
  */
 const LARGEST_CORE_KB = 39.7
 

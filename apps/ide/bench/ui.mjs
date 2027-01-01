@@ -257,7 +257,7 @@ async function measure(browser, url, progress) {
   for (const name of ['thing_0100', 'thing_1502', 'thing_0104', 'thing_0108', 'thing_0102'])
     await openFile(name)
   await pause(2000)
-  if (!(await evaluate('!!document.querySelector(".salp-code-drawn")')))
+  if (!(await evaluate('!!document.querySelector(".pegea-drawn")')))
     throw new Error('The editor draws without WebGPU here, unlike in the app.')
   const tabs = await evaluate(centers('[data-tab-id]'))
   const sidebarButton = await centerOf('[aria-label="Toggle Primary Sidebar"]')
@@ -271,7 +271,7 @@ async function measure(browser, url, progress) {
       .sort((left, right) => left[1] - right[1])`
   )
   const row = rows[rows.length >> 1]
-  const code = await centerOf('.salp-code')
+  const code = await centerOf('.pegea')
 
   await run('switch tab', 20, 350, index => click(tabs[index % 2]))
   await run('switch tab in one folder', 20, 350, index => click(tabs[2 + (index % 2)]))

@@ -3,7 +3,9 @@
 //! A [`JsonPath`] holds node ids, so finding a place copies no name and
 //! whoever needs the object there does not search for it by name again.
 
-use super::{JsonDocument, JsonKind, JsonNode, JsonObject, Node, NodeId, DUPLICATES, INCOMPLETE};
+use super::{
+    JsonDocument, JsonKey, JsonKind, JsonNode, JsonObject, Node, NodeId, DUPLICATES, INCOMPLETE,
+};
 use crate::JsonPathSegment;
 
 /// One step of a [`JsonPath`], its name borrowed from the document.
@@ -39,7 +41,7 @@ pub struct JsonPath<'d> {
 }
 
 impl<'d> JsonPath<'d> {
-    pub fn parts(&self) -> impl ExactSizeIterator<Item = JsonPathPart<'d>> + '_ {
+    fn parts(&self) -> impl ExactSizeIterator<Item = JsonPathPart<'d>> + '_ {
         let doc = self.doc;
         self.steps.iter().map(move |step| match *step {
             Step::Key(key) => JsonPathPart::Property(doc.text_of(doc.raw(key))),
@@ -48,7 +50,7 @@ impl<'d> JsonPath<'d> {
     }
 
     /// An owned copy, for places that outlive the document.
-    pub(crate) fn to_segments(&self) -> Vec<JsonPathSegment> {
+    fn to_segments(&self) -> Vec<JsonPathSegment> {
         self.parts().map(Into::into).collect()
     }
 
@@ -67,12 +69,13 @@ impl<'d> JsonPath<'d> {
     }
 
     /// The innermost object around the place.
-    pub fn object(&self) -> Option<JsonObject<'d>> {
+    #[cfg(test)]
+    fn object(&self) -> Option<JsonObject<'d>> {
         self.node(self.object)?.as_object()
     }
 
     /// The scalar at the place, when it was found by [`JsonDocument::locate_value`].
-    pub fn value(&self) -> Option<JsonNode<'d>> {
+    fn value(&self) -> Option<JsonNode<'d>> {
         self.node(self.value)
     }
 
@@ -128,7 +131,7 @@ fn completion_names<'d>(
     winning: Option<NodeId>,
     offset: usize,
     partial: bool,
-) -> impl Iterator<Item = &'d str> + 'd {
+) -> impl Iterator<Item = JsonKey<'d>> + 'd {
     objects.into_iter().flat_map(move |object| {
         let is_winning = winning == Some(object.node().id());
         object
@@ -139,7 +142,7 @@ fn completion_names<'d>(
                         && member.is_visible()
                         && !(partial && member.value.is_string() && member.value.is_incomplete()))
             })
-            .map(|member| member.key.as_str())
+            .map(|member| member.key)
     })
 }
 
@@ -167,7 +170,7 @@ impl JsonDocument {
     /// finds it from tokens: the scalar the offset touches (`None` for an
     /// object member's name), or, between an array's items, that array and
     /// the index the next item takes. `None` elsewhere in an object.
-    pub(crate) fn locate_value(&self, offset: usize) -> Option<JsonPath<'_>> {
+    fn locate_value(&self, offset: usize) -> Option<JsonPath<'_>> {
         self.locate(offset, true, None)
     }
 
@@ -338,12 +341,12 @@ impl JsonDocument {
 
     /// Iterate names in source order, including duplicates. Completion already
     /// knows the enclosing path and only needs membership, not a sorted list.
-    pub(crate) fn written_keys_before<'a>(
+    fn written_keys_before<'a>(
         &'a self,
         path: &[JsonPathSegment],
         offset: usize,
     ) -> impl Iterator<Item = &'a str> + 'a {
-        completion_names(self.objects_at_path(path), None, offset, false)
+        completion_names(self.objects_at_path(path), None, offset, false).map(JsonKey::as_str)
     }
 
     /// Iterate the sibling keys of the object at `path` for completion in one
@@ -357,7 +360,7 @@ impl JsonDocument {
         path: &[JsonPathSegment],
         offset: usize,
         partial: bool,
-    ) -> impl Iterator<Item = &'a str> + 'a {
+    ) -> impl Iterator<Item = JsonKey<'a>> + 'a {
         let (objects, winning) = self.completion_objects(path);
         completion_names(objects, winning, offset, partial)
     }
@@ -568,9 +571,11 @@ mod tests {
                         offset,
                         partial,
                     )
+                    .map(JsonKey::as_str)
                     .collect();
                     let by_path = document.completion_object_keys(&path, offset, partial);
-                    assert_eq!(by_path.collect::<Vec<_>>(), expected, "{}", at());
+                    let names = by_path.map(JsonKey::as_str).collect::<Vec<_>>();
+                    assert_eq!(names, expected, "{}", at());
                 }
             }
         }

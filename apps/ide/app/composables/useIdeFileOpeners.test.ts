@@ -59,11 +59,11 @@ function fileOpeners<T>(
     workspace: project as never,
     documents,
     panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: createSignal(null) } as never,
+    languageService: { connection: () => null } as never,
     modelPreviewContext: createMemo(() => null),
     textureContext: createMemo(() => null),
     requestFeatureGroup: async () => ({}),
-    editor: options.editor ?? createSignal(null)[0],
+    editor: options.editor ?? (() => null),
     ...options
   })
 }
@@ -506,16 +506,16 @@ it.each(['text', 'contributed'] as const)(
     const groupId = documents.focusedGroupId()
     const selected: Array<string | null | undefined> = []
     const stop = createRoot(dispose => {
-      let _nativeInitialized = false
+      let _initialized = false
       createEffect(
         () => (() => documents.groupStore.getGroup(groupId)?.activeTabId)(),
-        (_nativeNext, _nativePrevious) => {
-          if (!_nativeInitialized) {
-            _nativeInitialized = true
+        (_next, _previous) => {
+          if (!_initialized) {
+            _initialized = true
             return
           }
           ;(() => {
-            const id = _nativeNext
+            const id = _next
             selected.push(id)
           })()
         }
@@ -1157,6 +1157,25 @@ it('records tab selection and the retained position of an existing file', async 
     expect(await f.openers.navigation.go(-1)).toBe(true)
     expect(await f.openers.navigation.go(1)).toBe(true)
     expect(f.revealPath).toHaveBeenLastCalledWith('b.txt', 2, 3, b.id, expect.any(Function))
+  } finally {
+    await f.documents.dispose()
+  }
+})
+
+it('goes back to the focused tab after selecting another tab in a different group', async () => {
+  const f = routingFixture()
+  try {
+    const { documents } = f
+    const open = (path: string) => documents.open({ path, content: '', preview: false }).tab
+    const a = open('a.txt')
+    open('b.txt')
+    const left = documents.focusedGroupId()
+    documents.createGroupBeside(left, 'after')
+    const c = open('c.txt')
+    f.openers.selectTab(() => documents.setActiveTab(left, a.id))
+    expect(documents.groupStore.getActiveTab()).toBe(a)
+    expect(await f.openers.navigation.go(-1)).toBe(true)
+    expect(documents.groupStore.getActiveTab()).toBe(c)
   } finally {
     await f.documents.dispose()
   }

@@ -18,11 +18,15 @@
 //! stamped too. A one-shot build doesn't look there before it builds, so it
 //! neither writes nor matches such a stamp.
 
+use std::collections::BTreeMap;
+
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
-use salp_fs::{canonical_path_str, is_within, ProjectFs};
 #[cfg(not(target_arch = "wasm32"))]
-use salp_fs::{FileVersion, FsMetadata};
+use salp_fs::FileVersion;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+use salp_fs::FsMetadata;
+use salp_fs::{canonical_path_str, is_within, ProjectFs};
 use salp_project_config::{OutputTargets, ProjectConfig};
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +123,7 @@ pub struct TrustedSources {
 }
 
 /// Inputs that were read and had equal contents, by index, with the version that
-/// vouches for them from now on.
+/// proves them unchanged from now on.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Renewed = Vec<(usize, FileVersion)>;
 
@@ -184,12 +188,15 @@ pub(crate) fn proven(found: &FsMetadata, length: u64, version: FileVersion) -> b
 
 /// The pack sources `host` read, when every one of them can be trusted by metadata.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<Vec<TrustedInput>> {
-    if !host.capture.overlays().is_empty() {
+fn trusted_inputs(host: &BuildHost) -> Option<Vec<TrustedInput>> {
+    host.record.permit()?;
+    let read_started_ns = host.record.inputs().read_started_ns?;
+    if host.record.inputs().view.has_overlays() {
         return None;
     }
     Some(
-        host.capture
+        host.record
+            .inputs()
             .file_states()
             .as_map()
             .iter()
@@ -205,29 +212,30 @@ pub(crate) fn trusted_inputs(host: &BuildHost, read_started_ns: u128) -> Option<
     )
 }
 
-/// [`trusted_inputs`] as [`TrustedSources`].
+/// The sources that the last build of `host` read, with the metadata to
+/// recognize unchanged files. `None` if that isn't possible for this build.
+/// `discovered` returns whether the project has a file, even if a partial build
+/// didn't read it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn trusted_sources(
     host: &BuildHost,
     pipeline: &dyn BuildPipeline,
-    read_started_ns: u128,
+    discovered: &(dyn Fn(&Utf8Path) -> bool + Sync),
 ) -> Option<TrustedSources> {
     // Generators and hooks may import files the script bundles never saw.
-    if !host.graph_is_recorded(pipeline) {
+    if host.pipeline_key != pipeline.registry().cache_key() || !host.graph_is_recorded(pipeline) {
         return None;
     }
-    let files = host.capture.file_states();
-    let discovered = |path: &Utf8Path| files.get(path).is_some();
     Some(TrustedSources {
         rules: host.exclusions.ignore().rules_key().to_owned(),
-        files: trusted_inputs(host, read_started_ns)?,
-        outside: outside::observed(host, &discovered, read_started_ns).await?,
+        files: trusted_inputs(host)?,
+        outside: outside::observed(host, discovered).await?,
     })
 }
 
 /// None unless the project's pack files are exactly those in `sources` and its
 /// script bundles would find the same outside the packs. Only files
-/// whose metadata can't vouch for them are read, to compare their content: ones
+/// whose metadata can't prove that are read, to compare their content: ones
 /// written just before the recorded build, or since without a change. Their
 /// metadata is returned for [`TrustedSources::renew`].
 #[cfg(not(target_arch = "wasm32"))]
@@ -250,8 +258,8 @@ pub async fn inputs_unchanged(
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Compared {
-    /// When any bytes differ, all inputs whose metadata could not vouch for
-    /// them, as partial builds rebuild those.
+    /// When any bytes differ, all inputs whose metadata could not prove them
+    /// unchanged, as partial builds rebuild those.
     changed: Vec<String>,
     /// What the files that only looked changed are recognized by from now on.
     renewals: Renewals,
@@ -486,7 +494,7 @@ pub(crate) async fn resolve_targets(
     config: &ProjectConfig,
     options: &BuildOptions,
 ) -> Result<OutputTargets, BuildError> {
-    let mut manifests = std::collections::BTreeMap::new();
+    let mut manifests = BTreeMap::new();
     for path in manifest_paths(config) {
         if let Ok(bytes) = source_fs.read(&path).await {
             manifests.insert(path, bytes);
@@ -714,20 +722,22 @@ pub(crate) async fn record(
 }
 
 /// Stamp a session's full build and save its inputs for [`reuse_unread`].
-/// `read_started_ns` is when the build began reading sources.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn record_session(
     host: &BuildHost,
     pipeline: &dyn BuildPipeline,
     stats: &BuildStats,
-    read_started_ns: u128,
 ) {
-    if !applies(&host.options, pipeline) || !host.capture.overlays().is_empty() {
+    if host.record.inputs().read_started_ns.is_none() || !applies(&host.options, pipeline) {
+        return;
+    }
+    if host.record.inputs().view.has_overlays() {
         super::partial::record_full(host, pipeline, None).await;
         return;
     }
     let sources = if stats.warnings.is_empty() {
-        trusted_sources(host, pipeline, read_started_ns).await
+        let files = host.record.inputs().file_states();
+        trusted_sources(host, pipeline, &|path| files.get(path).is_some()).await
     } else {
         None
     };

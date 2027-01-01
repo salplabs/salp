@@ -1,4 +1,4 @@
-import { Accessor, Signal, getOwner, onCleanup, onSettled } from '@solidjs/signals'
+import { Accessor, getOwner, onCleanup, onSettled, type Setter } from '@solidjs/signals'
 
 type DirtyGuardAction = 'save' | 'discard' | 'cancel'
 
@@ -15,7 +15,7 @@ export type DirtyGuardRequest = {
  */
 export function useDirtyWorkspaceGuard(options: {
   dirtyCount: Accessor<number>
-  request: Signal<DirtyGuardRequest | null>
+  writeRequest: Setter<DirtyGuardRequest | null>
   hasPendingEdits?: () => boolean
   /** Canonical admission reads authoritative document state before UI settlement. */
   hasUnsavedChanges?: () => boolean
@@ -50,12 +50,12 @@ export function useDirtyWorkspaceGuard(options: {
         resolve: action => {
           if (currentRequest !== request) return
           currentRequest = null
-          options.request[1](null)
+          options.writeRequest(null)
           resolve(action)
         }
       }
       currentRequest = request
-      options.request[1](request)
+      options.writeRequest(request)
     })
   }
 

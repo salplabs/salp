@@ -378,7 +378,9 @@ describe('feature planner', () => {
       content: pig('demo:pig', 10),
       preview: false
     })
-    await test.documents.getResource('BP/entities/pig.json')!.commitSource(pig('demo:pig', 42))
+    await test.documents
+      .getResource('BP/entities/pig.json')!
+      .commit(pig('demo:pig', 42), { allowInvalid: true })
     const base = request({
       source: 'project',
       path: 'BP/entities/pig.json',
@@ -406,7 +408,7 @@ describe('feature planner', () => {
     })
     await test.documents
       .getResource('RP/entity/pig.entity.json')!
-      .commitSource(pigClient('minecraft:pig').replace('pig/pig', 'pig/red'))
+      .commit(pigClient('minecraft:pig').replace('pig/pig', 'pig/red'), { allowInvalid: true })
     const plan = planned(await test.planner.plan(request()))
     // The addressed vanilla file is vanilla's, not the project's at its pack path.
     expect(output(plan, 'BP/entities/mud_pig.json')).toContain('"value": 10')
@@ -492,23 +494,7 @@ describe('feature planner', () => {
 
   it('plans generated kinds through the same validation and commit', async () => {
     const generator: FeatureGenerator = {
-      kind: {
-        id: 'demoTemplate',
-        label: 'Template',
-        icon: 'i-lucide-box',
-        packType: 'behaviorPack'
-      },
-      list: async () => [
-        {
-          kind: 'demoTemplate',
-          source: 'template',
-          path: 'templates/box',
-          identifier: 'demo:box',
-          displayName: 'Box',
-          folder: '',
-          variants: [{ path: 'templates/box', identifier: 'demo:box' }]
-        }
-      ],
+      ...boxTemplate(),
       generate: async (input, context) => ({
         primaryPath: `${context.packRoots.behaviorPack}/boxes/${input.identifier.split(':')[1]}.json`,
         operations: [
@@ -523,20 +509,33 @@ describe('feature planner', () => {
         names: [[`box.${input.identifier}.name`, input.name ?? '']]
       })
     }
-    const test = harness({}, { generators: [generator] })
-    expect(test.planner.kinds().at(-1)?.id).toBe('demoTemplate')
-    expect(await test.planner.list('demoTemplate', 'template')).toHaveLength(1)
-    const base = { kind: 'demoTemplate', source: 'template' as const, path: 'templates/box' }
+    const packs = { behaviorPack: 'BP', resourcePack: 'RP' }
+    const test = harness({}, { generators: [generator], packRoots: packs })
+    expect(test.planner.kinds().at(-1)?.id).toBe('box')
+    expect(await test.planner.list('box', 'template')).toHaveLength(1)
+    const base = { kind: 'box', source: 'template' as const, path: 'templates/box' }
     expect(await test.planner.plan({ ...base, identifier: 'nope' })).toMatchObject({ ok: false })
-    const plan = planned(
-      await test.planner.plan({ ...base, identifier: 'demo:crate', name: 'Crate' })
-    )
-    await plan.commit()
+    const pending = test.planner.plan({ ...base, identifier: 'demo:crate', name: 'Crate' })
+    packs.behaviorPack = 'other'
+    packs.resourcePack = 'elsewhere'
+    await planned(await pending).commit()
     expect(decode(test.files.get('BP/boxes/crate.json'))).toBe(
       '{\n\t"identifier": "demo:crate"\n}\n'
     )
     expect(decode(test.files.get('RP/texts/en_US.lang'))).toBe('box.demo:crate.name=Crate\n')
   })
+  it('rejects a project switch while loading the template list', async () => {
+    const generator: FeatureGenerator = { ...boxTemplate(), generate: vi.fn() }
+    const test = harness({}, { generators: [generator] })
+    generator.list = async () => {
+      test.documents.controller.reset()
+      return boxTemplate().list()
+    }
+    const input = request({ kind: 'box', source: 'template', path: 'templates/box' })
+    await expect(test.planner.plan(input)).rejects.toThrow(/stale/)
+    expect(generator.generate).not.toHaveBeenCalled()
+  })
+
   it('never lets a project copy land on its base’s own files', async () => {
     const test = harness(
       {

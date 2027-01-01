@@ -38,15 +38,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 function setup() {
-  const project = createSignal({ id: 'a', locationKey: '/project' } as OpenedProject)
+  const [project, setProject] = createSignal({ id: 'a', locationKey: '/project' } as OpenedProject)
   const log = scope.run(() =>
     useContentLogDiagnostics({
-      project: project[0],
-      native: createSignal(true)[0],
+      project,
+      native: () => true,
       files: () => ['BP/entities/a.json']
     })
   )!
-  return { log, project }
+  return { log, project, setProject }
 }
 it('clears to a byte watermark, receives only new entries, pauses and disposes polling', async () => {
   const first = '[Json][error]-é old\n'
@@ -60,7 +60,7 @@ it('clears to a byte watermark, receives only new entries, pauses and disposes p
   request.mockResolvedValue(snapshot(first + '[Json][warning]-new\n'))
   await vi.advanceTimersByTimeAsync(2000)
   expect(log.problems().get('')).toMatchObject([{ message: 'new', severity: 2 }])
-  log.following[1](() => false)
+  log.setFollowing(() => false)
   await whenSettled()
   const calls = request.mock.calls.length
   await vi.advanceTimersByTimeAsync(6000)
@@ -84,9 +84,9 @@ it('discards reads from the previous project and resets findings on switch', asy
         })
     )
     .mockResolvedValue(snapshot('[Json][error]-new project\n'))
-  const { log, project } = setup()
+  const { log, setProject } = setup()
   await flush()
-  project[1](() => ({ id: 'b', locationKey: '/other' }) as OpenedProject)
+  setProject(() => ({ id: 'b', locationKey: '/other' }) as OpenedProject)
   await flush()
   resolve(snapshot('[Json][error]-old project\n'))
   await flush()
@@ -102,7 +102,7 @@ it('imports a final line and stops native following', async () => {
     slice: () => ({ text: async () => '[Json][error]-bad' })
   } as unknown as File)
   await whenSettled()
-  expect(log.following[0]()).toBe(false)
+  expect(log.following()).toBe(false)
   expect(log.problems().get('')).toMatchObject([{ message: 'bad' }])
 })
 it('starts content-log read and project files listing before either resolves', async () => {
@@ -115,16 +115,14 @@ it('starts content-log read and project files listing before either resolves', a
       readResolve = done
     })
   })
-  const project = createSignal({ id: 'a', locationKey: '/project' } as OpenedProject)
+  const [project] = createSignal({ id: 'a', locationKey: '/project' } as OpenedProject)
   const files = vi.fn(() => {
     started += 1
     return new Promise<string[]>(done => {
       filesResolve = done
     })
   })
-  const log = scope.run(() =>
-    useContentLogDiagnostics({ project: project[0], native: createSignal(true)[0], files })
-  )!
+  const log = scope.run(() => useContentLogDiagnostics({ project, native: () => true, files }))!
   await flush()
   expect(started).toBe(2)
   filesResolve(['BP/entities/a.json'])
@@ -198,7 +196,7 @@ it('keeps verified foreign packs out of counts and remembers the filter per proj
       ? Promise.resolve({ sources: { [folder]: null } })
       : Promise.resolve({ ...snapshot(old), modifiedMs: Date.now() - 10000 })
   )
-  const { log, project } = setup()
+  const { log, project, setProject } = setup()
   await flush()
   expect(log.problems().get('')).toMatchObject([{ message: 'unknown', stale: true }])
   expect(log.problems().has('BP/entities/a.json')).toBe(false)
@@ -216,11 +214,11 @@ it('keeps verified foreign packs out of counts and remembers the filter per proj
       ?.map(item => !!item.stale)
   ).toEqual([true, false])
   expect(request.mock.calls.filter(([call]) => call.request.type === 'identify')).toHaveLength(1)
-  const before = project[0]()
-  project[1](() => ({ ...before, id: 'different' }))
+  const before = project()
+  setProject(() => ({ ...before, id: 'different' }))
   await flush()
   expect(log.showOther()).toBe(false)
-  project[1](() => before)
+  setProject(() => before)
   await flush()
   expect(log.showOther()).toBe(true)
   log.toggleOther()

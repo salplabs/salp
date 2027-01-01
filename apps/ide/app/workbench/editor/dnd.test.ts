@@ -5,7 +5,7 @@ import { salpDrag } from '../drag'
 import { bindEditorDropTarget, installFileDropMonitor, salpDropHover } from './dnd'
 import { dragOnto } from './dndTesting'
 
-const tab = { kind: 'tab', tabId: 'tab-1', fromGroupId: 'g2', path: 'BP/a.json' } as const
+const tab = { kind: 'tab', tabId: 'tab-1', path: 'BP/a.json' } as const
 const file = {
   kind: 'explorer',
   path: 'BP/b.json',
@@ -42,7 +42,7 @@ describe('workbench drag session', () => {
     try {
       await dragOnto(tab, w.content, { x: 90, release: false })
       expect(salpDrag.active()).toEqual(tab)
-      expect(salpDropHover[0]()).toEqual({ groupId: 'g1', mode: 'after' })
+      expect(salpDropHover()).toEqual({ groupId: 'g1', mode: 'after' })
       document.dispatchEvent(
         new PointerEvent('pointerup', { clientX: 90, clientY: 10, pointerId: 1 })
       )
@@ -56,7 +56,7 @@ describe('workbench drag session', () => {
     expect(w.handlers.moveTabInGroup).toHaveBeenCalledWith('tab-1', 'g1')
     expect(w.handlers.openExplorerBeside).toHaveBeenCalledWith('BP/b.json', 'g1', 'before')
     expect(w.handlers.openExplorerInGroup).toHaveBeenCalledWith('BP/b.json', 'g1')
-    expect(salpDropHover[0]()).toBeNull()
+    expect(salpDropHover()).toBeNull()
     expect(salpDrag.active()).toBeNull()
   })
 
@@ -84,7 +84,7 @@ describe('workbench drag session', () => {
       w.content.dispatchEvent(event)
       expect(event.defaultPrevented).toBe(true)
       flush()
-      expect(salpDropHover[0]()).toEqual({ groupId: 'g1', mode: 'before' })
+      expect(salpDropHover()).toEqual({ groupId: 'g1', mode: 'before' })
     } finally {
       stop()
       w.unbind()

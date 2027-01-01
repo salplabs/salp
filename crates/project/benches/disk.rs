@@ -29,7 +29,7 @@ impl Project {
 const MANIFEST: &str = r#"{"format_version":2,"header":{"name":"B","uuid":"11111111-1111-4111-8111-111111111111","version":[1,0,0]},"modules":[{"type":"data","uuid":"22222222-2222-4222-8222-222222222222","version":[1,0,0]}]}"#;
 const RP_MANIFEST: &str = r#"{"format_version":2,"header":{"name":"R","uuid":"33333333-3333-4333-8333-333333333333","version":[1,0,0]},"modules":[{"type":"resources","uuid":"44444444-4444-4444-8444-444444444444","version":[1,0,0]}]}"#;
 
-/// Old enough that the trusted source inventory may vouch for it.
+/// Old enough that its metadata proves that it is unchanged.
 fn age(path: &Path) {
     std::fs::File::options()
         .write(true)

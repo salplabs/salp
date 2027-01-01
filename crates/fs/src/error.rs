@@ -59,26 +59,41 @@ pub enum FsError {
 }
 
 impl FsError {
-    /// A mutation needs no before-image for a child of a file it
-    /// removes first. Native reads report ENOTDIR for that child.
+    /// Whether a mutation needs no before-image for `path`, because it has no
+    /// file there. The path can also be below a file that is removed first, or
+    /// be a folder whose files are removed first.
     pub fn absent_before_write<'a>(
         &self,
         fs: &dyn crate::ProjectFs,
         path: &Utf8Path,
         mut removals: impl Iterator<Item = &'a Utf8Path>,
     ) -> bool {
-        match self {
-            Self::NotFound { .. } => true,
+        use std::io::ErrorKind;
+        let is_folder = match self {
+            Self::NotFound { .. } => return true,
             Self::Io {
-                kind: std::io::ErrorKind::NotADirectory,
+                kind: ErrorKind::NotADirectory,
                 ..
-            } => {
-                let key = crate::file_mutation::mutation_key(fs);
-                let child = key(path);
-                removals.any(|parent| crate::is_below(&child, &key(parent)))
+            } => false,
+            // Windows denies access to a folder that is read as a file.
+            Self::Io {
+                kind: ErrorKind::IsADirectory,
+                ..
             }
-            _ => false,
-        }
+            | Self::PermissionDenied { .. }
+            | Self::TypeMismatch { .. } => true,
+            _ => return false,
+        };
+        let key = crate::file_mutation::mutation_key(fs);
+        let path = key(path);
+        removals.any(|removed| {
+            let removed = key(removed);
+            if is_folder {
+                crate::is_below(&removed, &path)
+            } else {
+                crate::is_below(&path, &removed)
+            }
+        })
     }
 
     /// Keep native I/O identity before formatting detail, retaining the

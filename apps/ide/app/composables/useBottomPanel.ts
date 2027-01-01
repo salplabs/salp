@@ -11,37 +11,29 @@ import {
   resolveBottomPanelTab,
   type BottomPanelDescriptor
 } from '../utils/bottomPanels'
-import { useVerticalPanelSize } from './useVerticalPanelSize'
 
-export function useBottomPanel(options: {
-  descriptors: Accessor<readonly BottomPanelDescriptor[]> | readonly BottomPanelDescriptor[]
-  activeStorageKey: string
-  storageKey: string
-  openStorageKey: string
-  defaultSize: number
-  minSize: number
-  maxSize: number
-  collapseThreshold?: number
-  defaultOpen?: boolean
-}) {
-  const descriptors = createMemo(() =>
-    typeof options.descriptors === 'function' ? options.descriptors() : options.descriptors
-  )
+const TAB_KEY = 'salp-ide-bottom-tab'
+const SIZE_KEY = 'salp-ide-build-height'
+const clampSize = (size: number) => Math.min(480, Math.max(120, size))
+
+/** The panel below the editor. Its tab and height are stored, and it always starts closed. */
+export function useBottomPanel(descriptors: Accessor<readonly BottomPanelDescriptor[]>) {
   const storage = browserStorage()
-  const panel = useVerticalPanelSize({
-    storageKey: options.storageKey,
-    openStorageKey: options.openStorageKey,
-    defaultSize: options.defaultSize,
-    minSize: options.minSize,
-    maxSize: options.maxSize,
-    collapseThreshold: options.collapseThreshold,
-    defaultOpen: options.defaultOpen
-  })
-  let selected = resolveBottomPanelTab(descriptors(), readStored(storage, options.activeStorageKey))
+  const savedSize = Number(readStored(storage, SIZE_KEY) || NaN)
+  const current = { size: Number.isFinite(savedSize) ? clampSize(savedSize) : 208, open: false }
+  const [read, publishPanel] = createSignal({ ...current })
+  const size = createMemo(() => read().size)
+  const open = createMemo(() => read().open)
+  function change(next: Partial<typeof current>) {
+    Object.assign(current, next)
+    runWithOwner(null, () => publishPanel({ ...current }))
+  }
+
+  let selected = resolveBottomPanelTab(descriptors(), readStored(storage, TAB_KEY))
   const [activeTab, publish] = createSignal<string | null>(selected)
   function select(value: string | null) {
     selected = value
-    if (value) writeStored(storage, options.activeStorageKey, value)
+    if (value) writeStored(storage, TAB_KEY, value)
     runWithOwner(null, () => publish(value))
   }
 
@@ -55,18 +47,23 @@ export function useBottomPanel(options: {
   )
 
   const available = createMemo(() => availableBottomPanels(descriptors()))
-
-  function selectTab(id: string) {
-    if (!available().some(descriptor => descriptor.id === id)) return
-    select(id)
-    panel.expand()
-  }
+  const expand = () => change({ open: true })
 
   return {
-    ...panel,
-    descriptors,
+    size,
+    open,
+    setSize(value: number) {
+      change({ size: clampSize(value) })
+      writeStored(storage, SIZE_KEY, String(current.size))
+    },
+    collapse: () => change({ open: false }),
+    expand,
     available,
     activeTab,
-    selectTab
+    selectTab(id: string) {
+      if (!available().some(descriptor => descriptor.id === id)) return
+      select(id)
+      expand()
+    }
   }
 }

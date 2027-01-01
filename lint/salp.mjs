@@ -159,9 +159,30 @@ const noSolidInApp = defineRule({
   }
 })
 
+const directEditorCommands = defineRule({
+  meta: {
+    messages: {
+      direct: 'Call a typed action on the group or workspace instead of dispatching by name.'
+    }
+  },
+  create(context) {
+    return {
+      Identifier(node) {
+        if (node.name === '__exposed') context.report({ node, messageId: 'direct' })
+      },
+      CallExpression(node) {
+        const name = node.callee.property?.name ?? node.callee.name
+        if (name === 'emit' && typeof node.arguments[0]?.value === 'string')
+          context.report({ node, messageId: 'direct' })
+      }
+    }
+  }
+})
+
 export default definePlugin({
   meta: { name: 'salp' },
   rules: {
+    'direct-editor-commands': directEditorCommands,
     'no-class-list': noClassList,
     'no-eager-desktop-import': noEagerDesktopImport,
     'no-row-spread': noRowSpread,

@@ -1,32 +1,28 @@
 import type { CodeEditorInput } from '../../../app/workbench/codeEditor/types'
-import type { NativeFeatureModel } from '../../editor/nativePane'
 import type { ModelPreviewSelection } from '../../../app/features/model/types'
 import type {
   ModelEditPanelProps,
-  ModelEditPanelEmits
+  ModelEditPanelCallbacks
 } from '../../../app/features/model/runtime/useModelEditPanel'
 import type { ModelResource } from '../../../app/features/model/modelEditorResource'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import type { EditorPanelLayoutModel } from '../../../app/workbench/panels/createEditorPanelLayout'
 import type { EditorPanelMemory } from '../../../app/workbench/panels/editorPanelLayoutCache'
 
-type ModelPaneEvents = ModelEditPanelEmits & {
-  'selection-change': [ModelPreviewSelection | null]
+export type ModelPaneCallbacks = ModelEditPanelCallbacks & {
+  onSelectionChange?(selection: ModelPreviewSelection | null): void
 }
-export type ModelPaneSnapshot = {
+export type ModelPaneModel = {
   kind: 'model-edit' | 'model-preview'
-  props: ModelEditPanelProps
-}
-export type ModelPaneModel = NativeFeatureModel<
-  ModelPaneSnapshot,
-  {
+  props(): ModelEditPanelProps
+  callbacks(): ModelPaneCallbacks | undefined
+  commands: {
     codeOptions?(): Partial<CodeEditorInput>
     isCurrent(): boolean
     resource(): ModelResource | undefined
     viewState(): Record<string, unknown> | null
     updateViewState(edit: (draft: Record<string, unknown>) => void): void
-    emit<K extends keyof ModelPaneEvents>(event: K, ...args: ModelPaneEvents[K]): void
     panelMemory?: EditorPanelMemory
     connect(handle: EditorPaneHandle, panels: EditorPanelLayoutModel | undefined): () => void
   }
->
+}

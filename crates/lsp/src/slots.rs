@@ -326,6 +326,15 @@ impl<S: Slot> Slots<S> {
             .filter(|id| self.flags[id.index()] & RELEASED == 0)
     }
 
+    /// Visit live states in key order without copying the ids.
+    pub(crate) fn for_each_mut(&mut self, mut visit: impl FnMut(&str, &mut S)) {
+        for &id in &self.order {
+            if self.flags[id.index()] & RELEASED == 0 {
+                visit(&self.keys[id.index()], &mut self.states[id.index()]);
+            }
+        }
+    }
+
     /// How many keys are queued, and whether `key` is, without settling.
     #[cfg(test)]
     pub(crate) fn queued(&self, key: &str) -> (usize, bool) {

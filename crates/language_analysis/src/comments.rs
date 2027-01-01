@@ -90,22 +90,63 @@ pub fn insert_ignore(
     (start >= at && silenced).then_some((at, text))
 }
 
-/// The word around `offset` if it is the start of a `salp-ignore` or
-/// `salp-ignore-file`, or all of it, where a comment can have one.
-pub fn ignore_keyword_at(path: &str, source: &str, offset: usize) -> Option<Range<usize>> {
+/// The word around `offset` if it is `salp-ignore` or `salp-ignore-file`, or
+/// the start of one, and a comment can contain it there.
+///
+/// Only the whole file shows whether that place is in a comment or a string, so
+/// this is checked last.
+pub fn ignore_keyword_at(
+    path: &str,
+    source: &salp_revision::Revision,
+    offset: usize,
+) -> Option<Range<usize>> {
     let in_word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
-    let (before, after) = source.split_at_checked(offset)?;
-    let typed = &before[before.trim_end_matches(in_word).len()..];
-    // The dashes can be a comment's marker.
-    let start = offset - typed.trim_start_matches('-').len();
-    let range = start..source.len() - after.trim_start_matches(in_word).len();
-    let word = &source[range.clone()];
-    let marked = || {
-        before[..start]
-            .trim_end()
-            .ends_with(['/', '*', '#', '-', ';'])
+    let longest = IGNORE_KEYWORDS.iter().map(|key| key.len()).max()?;
+    let keyword = |word: Range<usize>| {
+        IGNORE_KEYWORDS.iter().any(|key| {
+            key.get(..word.len())
+                .is_some_and(|prefix| source.matches_at(word.start, prefix))
+        })
     };
-    if start == offset || !IGNORE_KEYWORDS.iter().any(|key| key.starts_with(word)) || !marked() {
+    let start = source.with_chunks_in(0..offset, |chunks| {
+        let mut before = chunks
+            .rev()
+            .flat_map(|chunk| chunk.chars().rev())
+            .peekable();
+        let mut at = offset;
+        let mut start = offset;
+        while let Some(c) = before.next_if(|&c| in_word(c)) {
+            at -= c.len_utf8();
+            // Leading dashes can belong to the comment marker.
+            if c != '-' {
+                if offset - at > longest {
+                    return None;
+                }
+                start = at;
+            }
+        }
+        if start == offset || !keyword(start..offset) {
+            return None;
+        }
+        if start == at
+            && !matches!(
+                before.find(|c| !c.is_whitespace()),
+                Some('/' | '*' | '#' | '-' | ';')
+            )
+        {
+            return None;
+        }
+        Some(start)
+    })??;
+    let end = source.with_chunks_in(offset..source.len(), |chunks| {
+        let rest = chunks
+            .flat_map(str::chars)
+            .take_while(|&c| in_word(c))
+            .take(longest);
+        offset + rest.map(char::len_utf8).sum::<usize>()
+    })?;
+    let range = start..end;
+    if end > offset && !keyword(range.clone()) {
         return None;
     }
     // Whether it is in a comment shows once the keyword is there.
@@ -411,7 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn a_keyword_and_its_marker_can_span_edits() {
+        let before = format!("{}// ", " ".repeat(8192));
+        let start = before.len();
+        let at = start + 2;
+        let source = salp_revision::Revision::from(format!("{before}sap-ignore\n"))
+            .replace(at..at, "l")
+            .unwrap();
+        let expected = start..start + "salp-ignore".len();
+        assert_eq!(ignore_keyword_at("x.json", &source, at + 1), Some(expected));
+    }
+
+    #[test]
     fn a_keyword_can_start_a_comment_in_every_language() {
+        let keyword =
+            |path: &str, text: &str, offset| ignore_keyword_at(path, &text.into(), offset);
         for (path, source) in [
             ("x.json", "{\n// s|\n\"a\": 1 }"),
             ("x.json", "{ \"a\": 1, /* salp-ig| */ \"b\": 2 }"),
@@ -425,7 +480,7 @@ mod tests {
         ] {
             let offset = source.find('|').unwrap();
             let text = source.replace('|', "");
-            let range = ignore_keyword_at(path, &text, offset).expect(source);
+            let range = keyword(path, &text, offset).expect(source);
             assert!("salp-ignore-file".starts_with(&text[range]), "{source}");
         }
         for (path, source) in [
@@ -440,7 +495,7 @@ mod tests {
         ] {
             let offset = source.rfind('|').unwrap();
             let text = [&source[..offset], &source[offset + 1..]].concat();
-            assert_eq!(ignore_keyword_at(path, &text, offset), None, "{source}");
+            assert_eq!(keyword(path, &text, offset), None, "{source}");
         }
     }
 

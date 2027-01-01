@@ -1,79 +1,79 @@
 /* The colors of the code editor. Themes set the `--salp-editor-*` variables, and the values here
    apply before a theme does or where it leaves out a role. */
-.salp-code,
-.salp-code-colors {
-  --salp-code-comment: var(
+.pegea,
+.pegea-colors {
+  --pegea-comment: var(
     --salp-editor-comment,
     light-dark(var(--salp-color-neutral-500), var(--salp-color-neutral-400))
   );
-  --salp-code-name: var(
+  --pegea-name: var(
     --salp-editor-name,
     light-dark(var(--salp-color-neutral-800), var(--salp-color-neutral-200))
   );
-  --salp-code-type: var(--salp-editor-type, light-dark(#a16207, #fcd34d));
-  --salp-code-property: var(--salp-editor-property, light-dark(#c2410c, #fdba74));
-  --salp-code-function: var(--salp-editor-function, light-dark(#7c3aed, #c4b5fd));
-  --salp-code-string: var(--salp-editor-string, light-dark(#007f45, #75edae));
-  --salp-code-number: var(--salp-editor-number, light-dark(#0e7490, #67e8f9));
-  --salp-code-constant: var(--salp-editor-meta, light-dark(#7c3aed, #c4b5fd));
-  --salp-code-keyword: var(--salp-editor-keyword, light-dark(#be123c, #fda4af));
-  --salp-code-operator: var(
+  --pegea-type: var(--salp-editor-type, light-dark(#a16207, #fcd34d));
+  --pegea-property: var(--salp-editor-property, light-dark(#c2410c, #fdba74));
+  --pegea-function: var(--salp-editor-function, light-dark(#7c3aed, #c4b5fd));
+  --pegea-string: var(--salp-editor-string, light-dark(#007f45, #75edae));
+  --pegea-number: var(--salp-editor-number, light-dark(#0e7490, #67e8f9));
+  --pegea-constant: var(--salp-editor-meta, light-dark(#7c3aed, #c4b5fd));
+  --pegea-keyword: var(--salp-editor-keyword, light-dark(#be123c, #fda4af));
+  --pegea-operator: var(
     --salp-editor-operator,
     light-dark(var(--salp-color-neutral-600), var(--salp-color-neutral-300))
   );
-  --salp-code-punctuation: var(
+  --pegea-punctuation: var(
     --salp-editor-punctuation,
     light-dark(var(--salp-color-neutral-500), var(--salp-color-neutral-400))
   );
-  --salp-code-meta: var(--salp-editor-meta, light-dark(#7c3aed, #c4b5fd));
-  --salp-code-invalid: var(--salp-editor-invalid, light-dark(#b91c1c, #f87171));
-  --salp-code-background: var(--salp-editor-background, var(--salp-surface));
-  --salp-code-gutter: var(
+  --pegea-meta: var(--salp-editor-meta, light-dark(#7c3aed, #c4b5fd));
+  --pegea-invalid: var(--salp-editor-invalid, light-dark(#b91c1c, #f87171));
+  --pegea-background: var(--salp-editor-background, var(--salp-surface));
+  --pegea-gutter: var(
     --salp-editor-gutter,
     light-dark(var(--salp-color-neutral-400), var(--salp-color-neutral-500))
   );
-  --salp-code-caret: var(
+  --pegea-caret: var(
     --salp-editor-cursor,
     light-dark(var(--salp-color-primary-600), var(--salp-color-primary-400))
   );
-  --salp-code-selection: var(
+  --pegea-selection: var(
     --salp-editor-selection,
     light-dark(rgb(249 115 22 / 0.2), rgb(251 146 60 / 0.3))
   );
-  --salp-code-active-line: color-mix(
+  --pegea-active-line: color-mix(
     in oklab,
     var(--salp-editor-active-line, var(--salp-surface-elevated)) 45%,
     transparent
   );
-  --salp-code-bracket-0: var(--salp-editor-bracket-1, light-dark(#b45309, #fbbf24));
-  --salp-code-bracket-1: var(--salp-editor-bracket-2, light-dark(#a21caf, #e879f9));
-  --salp-code-bracket-2: var(--salp-editor-bracket-3, light-dark(#0369a1, #38bdf8));
-  --salp-code-bracket-unmatched: var(--salp-editor-bracket-unmatched, var(--salp-danger));
-  --salp-code-faded: var(--salp-text-dimmed);
-  --salp-code-label: var(--salp-text-muted);
-  --salp-code-guide: color-mix(in oklab, var(--salp-text-muted) 24%, transparent);
-  --salp-code-guide-active: color-mix(in oklab, var(--salp-text-muted) 70%, transparent);
-  --salp-code-bracket-pair: color-mix(in oklab, var(--salp-accent) 50%, transparent);
-  --salp-code-same-text: color-mix(in oklab, var(--salp-accent) 16%, transparent);
-  --salp-code-match: color-mix(in oklab, var(--salp-accent) 34%, transparent);
-  --salp-code-match-selected: var(--salp-accent);
-  --salp-code-error: var(--salp-danger);
-  --salp-code-warning: var(--salp-warning);
-  --salp-code-info: var(--salp-info);
-  --salp-code-hint: var(--salp-text-dimmed);
-  --salp-code-link: var(--salp-editor-link, var(--salp-info));
-  --salp-code-field: color-mix(in oklab, var(--salp-text-muted) 12%, transparent);
-  --salp-code-field-active: color-mix(in oklab, var(--salp-accent) 24%, transparent);
-  --salp-code-added: var(--salp-success);
-  --salp-code-modified: var(--salp-info);
-  --salp-code-deleted: var(--salp-danger);
-  --salp-code-inserted: color-mix(in oklab, var(--salp-success) 9%, transparent);
-  --salp-code-inserted-text: color-mix(in oklab, var(--salp-success) 24%, transparent);
-  --salp-code-removed: color-mix(in oklab, var(--salp-danger) 10%, transparent);
-  --salp-code-removed-text: color-mix(in oklab, var(--salp-danger) 26%, transparent);
+  --pegea-bracket-0: var(--salp-editor-bracket-1, light-dark(#b45309, #fbbf24));
+  --pegea-bracket-1: var(--salp-editor-bracket-2, light-dark(#a21caf, #e879f9));
+  --pegea-bracket-2: var(--salp-editor-bracket-3, light-dark(#0369a1, #38bdf8));
+  --pegea-bracket-unmatched: var(--salp-editor-bracket-unmatched, var(--salp-danger));
+  --pegea-faded: var(--salp-text-dimmed);
+  --pegea-label: var(--salp-text-muted);
+  --pegea-guide: color-mix(in oklab, var(--salp-text-muted) 24%, transparent);
+  --pegea-guide-active: color-mix(in oklab, var(--salp-text-muted) 70%, transparent);
+  --pegea-bracket-pair: color-mix(in oklab, var(--salp-accent) 50%, transparent);
+  --pegea-same-text: color-mix(in oklab, var(--salp-accent) 16%, transparent);
+  --pegea-match: color-mix(in oklab, var(--salp-accent) 34%, transparent);
+  --pegea-match-selected: var(--salp-accent);
+  --pegea-error: var(--salp-danger);
+  --pegea-warning: var(--salp-warning);
+  --pegea-info: var(--salp-info);
+  --pegea-hint: var(--salp-text-dimmed);
+  --pegea-link: var(--salp-editor-link, var(--salp-info));
+  --pegea-field: color-mix(in oklab, var(--salp-text-muted) 12%, transparent);
+  --pegea-field-active: color-mix(in oklab, var(--salp-accent) 24%, transparent);
+  --pegea-added: var(--salp-success);
+  --pegea-modified: var(--salp-info);
+  --pegea-deleted: var(--salp-danger);
+  --pegea-inserted: color-mix(in oklab, var(--salp-success) 9%, transparent);
+  --pegea-inserted-text: color-mix(in oklab, var(--salp-success) 24%, transparent);
+  --pegea-removed: color-mix(in oklab, var(--salp-danger) 10%, transparent);
+  --pegea-removed-text: color-mix(in oklab, var(--salp-danger) 26%, transparent);
 }
 
-.salp-code {
+.pegea {
   /* The editor counts in whole pixels, so lines never sit between two of them. */
   font: var(--salp-editor-font-size, 13px) / round(var(--salp-editor-line-height, 1.5) * 1em, 1px)
     var(--salp-editor-font-family, var(--font-mono, ui-monospace, monospace));
@@ -89,8 +89,8 @@
   --salp-popup-match: var(--salp-accent);
   --salp-popup-link: var(--salp-editor-link, var(--salp-info));
   /* It shows the severities of problems in the colors of the editor. */
-  --salp-code-error: var(--salp-danger);
-  --salp-code-warning: var(--salp-warning);
-  --salp-code-info: var(--salp-info);
-  --salp-code-hint: var(--salp-text-dimmed);
+  --pegea-error: var(--salp-danger);
+  --pegea-warning: var(--salp-warning);
+  --pegea-info: var(--salp-info);
+  --pegea-hint: var(--salp-text-dimmed);
 }

@@ -132,7 +132,7 @@ describe('source-bound semantic plan tickets', () => {
     const f = fixture(plan, false),
       ticket = await f.host.rename('BP/entities/cow.json', 1, 1, 'demo:pig')
     expect(ticket.applyAvailable).toBe(false)
-    await expect(f.host.apply(ticket.id)).rejects.toThrow('not connected')
+    await expect(f.host.apply(ticket.id)).rejects.toThrow('can only be previewed')
     expect(f.effects).toEqual([])
   })
   it('keeps stable action IDs and prevents arbitrary model-authored plan IDs', async () => {

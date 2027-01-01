@@ -52,7 +52,7 @@ export function renderLine(
     if (runRole(run) === PLAIN) parent.append(part)
     else {
       const span = document.createElement('span')
-      span.className = `salp-code-${TOKEN_ROLES[runRole(run)]!}`
+      span.className = `pegea-${TOKEN_ROLES[runRole(run)]!}`
       span.textContent = part
       parent.append(span)
     }

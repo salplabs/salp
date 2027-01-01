@@ -74,7 +74,7 @@ export type AgentThreads = ReturnType<typeof createAgentThreads>
 export function createAgentThreads(options: PanelDependencies & { agent: AgentController }) {
   const { host, agent } = options
   const owner = usePanelOwner(options)
-  const revision = owner.revision[0]
+  const revision = owner.revision
   const { state } = agent
   const [draft, update] = createPanelDraft(host, 'agent', { filter: '' })
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())

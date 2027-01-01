@@ -883,7 +883,7 @@ const BLANK_SIZE = 16
 const LAYER_WRITE_DEBOUNCE_MS = 300
 
 type Sidecar = {
-  commitSource(source: string): Promise<boolean>
+  commit(source: string, options: { allowInvalid: boolean }): Promise<boolean>
   snapshot(): { source: string; recovered: boolean }
   observedDisk(): string | null
   markClean(): void
@@ -891,7 +891,7 @@ type Sidecar = {
 
 /** Write a side file (layers, flipbook JSON). */
 export async function commitSidecar(target: Sidecar, text: string): Promise<void> {
-  await target.commitSource(text)
+  await target.commit(text, { allowInvalid: true })
   cleanIfSaved(target)
 }
 

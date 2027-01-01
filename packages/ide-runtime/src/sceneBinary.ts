@@ -185,9 +185,7 @@ export function readVoxelGpuMesh(
   const rects = reader.i16Array(reader.count(`${labels.countPrefix} rectangle count`) * 5)
   const lights = reader.u8Array(rects.length / 5)
   const crosses = reader.i16Array(reader.count(`${labels.countPrefix} cross count`) * 3)
-  const vertices = reader.count(`${labels.countPrefix} vertex count`)
-  if (vertices !== 0 || lights.length + (crosses.length / 3) * 4 !== quadCount)
-    throw new Error(labels.lengths)
+  if (lights.length + (crosses.length / 3) * 4 !== quadCount) throw new Error(labels.lengths)
   // One record per quad, in group order: the renderer uploads this directly.
   const quads = new Uint32Array(quadCount * VOXEL_QUAD_WORDS)
   let rect = 0

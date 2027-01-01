@@ -12,8 +12,9 @@ import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
 import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { restoreLayoutOf, restoreSelectionOf } from './restorePlan'
 import { createWorkbenchWorkspace } from './workspace'
-import { NativeTextEditor } from '../../editor/NativeTextEditor'
+import { TextEditorPane } from '../../editor/TextEditorPane'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
+import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { followChanges } from '../../testState'
@@ -73,16 +74,16 @@ async function setup() {
     const close = vi.fn(),
       closeMany = vi.fn(),
       saveText = vi.fn(async () => true)
-    const editor = createSignal<ReturnType<EditorWorkspaceDependencies['editorRef'][0]>>(null)
+    const [editor, setEditor] = createSignal<EditorCommands | null>(null)
     const owner = {}
-    const revision = createSignal(1)
+    const [revision, setRevision] = createSignal(1)
     installFeatureTabProject(
       documents,
       () => owner,
-      () => String(revision[0]())
+      () => String(revision())
     )
-    const page = {
-      editorRef: editor,
+    const session = {
+      setEditor,
       shell: {},
       editor: {
         documents,
@@ -94,15 +95,15 @@ async function setup() {
           indentSpaces: () => null
         },
         idePrefs: {
-          formatOnSaveJson: createSignal(false)[0],
-          formatOnSaveJsonc: createSignal(false)[0],
-          formatOnSaveMcfunction: createSignal(false)[0],
-          formatOnSaveScript: createSignal(false)[0]
+          formatOnSaveJson: () => false,
+          formatOnSaveJsonc: () => false,
+          formatOnSaveMcfunction: () => false,
+          formatOnSaveScript: () => false
         },
         language: {
-          client: createSignal(null),
-          connection: createSignal(null),
-          workspace: createSignal(null)
+          client: () => null,
+          connection: () => null,
+          workspace: () => null
         },
         toFileUri: null,
         contexts: {},
@@ -116,6 +117,10 @@ async function setup() {
         requestClose: close,
         requestCloseMany: closeMany,
         openPath: vi.fn(),
+        selectTab: (select: () => void) => {
+          back.push(documents.groupStore.getActiveTab()?.id)
+          select()
+        },
         openSource: vi.fn(),
         openWith: vi.fn(),
         revealPath: vi.fn()
@@ -124,16 +129,18 @@ async function setup() {
       status: { cursor: null, setHints: vi.fn() },
       runtime: {}
     } as unknown as EditorWorkspaceDependencies
-    const workspace = createWorkbenchWorkspace(page)
+    const back: (string | undefined)[] = []
+    const workspace = createWorkbenchWorkspace(session)
     const group = (id = documents.focusedGroupId()) =>
       workspace.groups().find(group => group.id === id)!
     return {
       documents,
-      revision,
+      setRevision,
       first,
       second,
       workspace,
       group,
+      back,
       close,
       closeMany,
       saveText,
@@ -161,7 +168,7 @@ function openersFor(
     }) as never,
     documents: documents as never,
     panels: { showPanel: vi.fn() } as never,
-    languageService: { connection: createSignal(null) } as never,
+    languageService: { connection: () => null } as never,
     modelPreviewContext: () => null,
     textureContext: () => null,
     requestFeatureGroup: async () => ({}),
@@ -170,6 +177,29 @@ function openersFor(
 }
 
 describe('the editor workspace', () => {
+  it.each([false, true])(
+    'publishes once when clicking into a different group (grouped: %s)',
+    async grouped => {
+      const { documents, group, first, second, back } = await setup()
+      const store = documents.groupStore
+      const left = store.getFocusedGroupId()
+      if (grouped) documents.tabGroups.merge(second.id, first.id)
+      documents.createGroupBeside(left, 'after')
+      const right = documents.open({ path: 'right.txt', content: '', preview: false }).tab
+      await whenSettled()
+      const publish = vi.spyOn(store, 'snapshot')
+      group(left).onTabClick(first.id, new MouseEvent('click'))
+      expect(back).toEqual([right.id])
+      expect(publish).toHaveBeenCalledOnce()
+      expect(store.getFocusedGroupId()).toBe(left)
+      expect(store.getActiveTab()).toBe(first)
+      await whenSettled()
+      expect(store.read().activeDocumentId).toBe(documents.getByPath(first.path)!.id)
+      if (grouped) expect(store.read().tabGroups[0]!.recentTabIds).toEqual([first.id, second.id])
+      expect(publish).toHaveBeenCalledOnce()
+    }
+  )
+
   it('builds the pane and the toolbar once for a file that was never open', async () => {
     const { documents, group } = await setup()
     // Text of a model has a button for the studio.
@@ -252,7 +282,7 @@ describe('the editor workspace', () => {
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation(callback => frames.push(callback))
     const view = render(() =>
-      createComponent(NativeTextEditor, {
+      createComponent(TextEditorPane, {
         get pane() {
           return beside.pane()
         },
@@ -261,16 +291,16 @@ describe('the editor workspace', () => {
       })
     )
     cleanups.push(view.unmount)
-    await openersFor(documents, editor[0]).openExplorerFile('three.txt')
-    await editor[0]()!.revealPath('three.txt', 1, 6)
+    await openersFor(documents, editor).openExplorerFile('three.txt')
+    await editor()!.revealPath('three.txt', 1, 6)
     await flushPromises()
     expect(beside.pane()).toMatchObject({ type: 'text' })
-    expect(target.querySelector('.salp-code')).toBeNull()
+    expect(target.querySelector('.pegea')).toBeNull()
 
     held.mockRestore()
     for (const frame of frames) frame(performance.now())
     await vi.waitFor(() => expect(target.contains(document.activeElement)).toBe(true))
-    expect(target.querySelectorAll('.salp-code')).toHaveLength(1)
+    expect(target.querySelectorAll('.pegea')).toHaveLength(1)
     await vi.waitFor(() => expect(target.textContent).toContain('text of three.txt'))
     expect(beside.code()?.detail()).toBe('Ln 1, Col 6')
   })
@@ -362,9 +392,9 @@ describe('the editor workspace', () => {
     }
     expect(await reach(() => documents.setActiveTab(pane, tabs[7]!.id))).toEqual(['3.txt', '7.txt'])
     expect(await reach(() => open('new.txt'))).toEqual(['7.txt', 'new.txt'])
-    expect(await reach(() => documents.getResource(tabs[5]!.path)!.commitSource('2'))).toEqual([
-      '5.txt'
-    ])
+    expect(
+      await reach(() => documents.getResource(tabs[5]!.path)!.commit('2', { allowInvalid: true }))
+    ).toEqual(['5.txt'])
   })
 
   it('looks up as many paths for a new file with 20 open files as with two', async () => {
@@ -407,7 +437,7 @@ describe('the editor workspace', () => {
   })
 
   it('reaches only the unsaved mark of a tab that someone types in, once', async () => {
-    const { documents, revision, first, workspace, group } = await setup()
+    const { documents, setRevision, first, workspace, group } = await setup()
     const [tab, other] = group()
       .sections()
       .flatMap(section => section.tabs())
@@ -435,9 +465,9 @@ describe('the editor workspace', () => {
       selection: () => restoreSelectionOf(project, workspace)
     })
     const type = (text: string) => async () => {
-      await documents.getResource(first.path)!.commitSource(text)
+      await documents.getResource(first.path)!.commit(text, { allowInvalid: true })
       // The language server reads every version.
-      revision[1](count => count + 1)
+      setRevision(count => count + 1)
     }
     expect(await changed(type('{"on":1}'))).toEqual(['typed.dirty'])
     expect(await changed(type('{"o":1}'))).toEqual([])
@@ -518,11 +548,9 @@ describe('the editor workspace', () => {
     const groupId = documents.focusedGroupId()
     const service = fixture.group(groupId)
     const strip = await bindStrip(service, [first.id, second.id])
-    await dragOnto(
-      { kind: 'tab', tabId: first.id, path: first.path, fromGroupId: groupId },
-      strip.tab(second.id),
-      { x: 50 }
-    )
+    await dragOnto({ kind: 'tab', tabId: first.id, path: first.path }, strip.tab(second.id), {
+      x: 50
+    })
     strip.unbind()
     await whenSettled()
     expect(documents.tabGroups.groupForTab(first.id)?.id).toBe(
@@ -566,11 +594,10 @@ describe('the editor workspace', () => {
     await whenSettled()
     const strip = await bindStrip(service, [first.id, second.id])
     // The middle of a grouped tab, a little past its centre: beside it, not a new group with it.
-    await dragOnto(
-      { kind: 'tab', tabId: incoming.id, path: incoming.path, fromGroupId: source },
-      strip.tab(first.id),
-      { x: 60, release: false }
-    )
+    await dragOnto({ kind: 'tab', tabId: incoming.id, path: incoming.path }, strip.tab(first.id), {
+      x: 60,
+      release: false
+    })
     expect(strip.tab(first.id).classList.contains('salp-editor-tab--group-drop')).toBe(false)
     const under = vi.spyOn(document, 'elementFromPoint').mockReturnValue(strip.tab(first.id))
     document.dispatchEvent(
@@ -607,11 +634,9 @@ describe('the editor workspace', () => {
     await whenSettled()
     expect(documents.tabGroups.groupForTab(first.id)!.expanded).toBe(false)
     const strip = await bindStrip(service, [first.id, second.id])
-    await dragOnto(
-      { kind: 'tab', tabId: incoming.id, path: incoming.path, fromGroupId: source },
-      strip.tab(second.id),
-      { x: 50 }
-    )
+    await dragOnto({ kind: 'tab', tabId: incoming.id, path: incoming.path }, strip.tab(second.id), {
+      x: 50
+    })
     strip.unbind()
     await flushPromises()
     expect(fixture.workspace.groups()).toEqual([service])
@@ -639,7 +664,7 @@ describe('the editor workspace', () => {
     await whenSettled()
     expect(group.expanded).toBe(false)
     expect(service.sections()[0]!.tabs()).toHaveLength(1)
-    await documents.getResource(first.path)!.commitSource('{"changed":true}')
+    await documents.getResource(first.path)!.commit('{"changed":true}', { allowInvalid: true })
     service.close(first.id)
     expect(fixture.closeMany).toHaveBeenCalledOnce()
     expect(fixture.closeMany.mock.calls[0]![0]).toEqual(
@@ -701,13 +726,13 @@ describe('the editor workspace', () => {
       scope.dispose()
     })
     await flushPromises()
-    await vi.waitFor(() => expect(pane.querySelector('.salp-code')).toBeTruthy())
+    await vi.waitFor(() => expect(pane.querySelector('.pegea')).toBeTruthy())
     const text = () => host!.editor!.document.text.toString()
     expect(text()).toBe('{"two":2}')
     const { model } = host!.editor!
     model.edit({ changes: [{ from: 1, to: 1, insert: Text.of(' ') }] })
     model.select(singleSelection(3))
-    await fixture.editor[0]()!.flushTab(second.id)
+    await fixture.editor()!.flushTab(second.id)
     expect(documents.getResource(second.path)!.source.value).toBe('{ "two":2}')
     expect(documents.getResource(second.path)!.history.canUndo).toBe(true)
     service.select(first.id)
@@ -717,14 +742,14 @@ describe('the editor workspace', () => {
     await flushPromises()
     expect(text()).toBe('{ "two":2}')
     expect(host!.editor!.model.selection.ranges[0]!.head).toBe(3)
-    fixture.editor[0]()!.getHistoryController()!.undo()
+    fixture.editor()!.getHistoryController()!.undo()
     await vi.waitFor(() => expect(text()).toBe('{"two":2}'))
     await vi.waitFor(() =>
       expect(documents.getResource(second.path)!.source.value).toBe('{"two":2}')
     )
-    fixture.editor[0]()!.getHistoryController()!.redo()
+    fixture.editor()!.getHistoryController()!.redo()
     await vi.waitFor(() => expect(text()).toBe('{ "two":2}'))
-    await fixture.editor[0]()!.saveTab(second.id)
+    await fixture.editor()!.saveTab(second.id)
     expect(fixture.saveText).toHaveBeenCalledWith(second.path, '{ "two":2}')
     expect(documents.getResource(second.path)!.dirty.value).toBe(false)
   })

@@ -266,7 +266,7 @@ fn indexed_paths_and_object_keys_match_source_scans() {
     assert!(index.object_keys_initialized());
     let partial_key = source.find("\"tail\"").unwrap() + 3;
     assert_eq!(
-        index.property_range_at_offset(source, partial_key),
+        index.property_range_at_offset(source.len(), partial_key),
         Some(source.find("\"tail\"").unwrap()..partial_key)
     );
     let key_start = source.find("\"tail\"").unwrap();
@@ -636,7 +636,7 @@ fn token_only_consumers_skip_path_metadata_and_clones_share_it_on_demand() {
     assert!(!clone.path_metadata_initialized());
     assert!(!index.tokens().is_empty());
     assert!(index.token_at_offset(source, 0).is_some());
-    assert!(!index.in_comment_at_offset(source, 0));
+    assert!(!index.in_comment_at_offset(source.len(), 0));
     assert!(!index.path_metadata_initialized());
     let offset = source.find('2').unwrap();
     assert_eq!(
@@ -728,7 +728,7 @@ fn enclosing_container_matches_recovery_without_scanning_cold_paths() {
     let source = r#"{"a":[1,{"b":2},3],"c":"x"}"#;
     let index = JsonSourceIndex::scan(source);
     assert_eq!(
-        index.container_at_offset(source, source.find('3').unwrap()),
+        index.container_at_offset(source.len(), source.find('3').unwrap()),
         Some(b'[')
     );
     assert!(!index.has_path_index());
@@ -741,7 +741,7 @@ fn enclosing_container_matches_recovery_without_scanning_cold_paths() {
         let index = JsonSourceIndex::scan(&text);
         for at in 0..=text.len() {
             assert_eq!(
-                index.container_at_offset(&text, at),
+                index.container_at_offset(text.len(), at),
                 index.container_stack_at_offset(&text, at).last().copied(),
                 "{text} at {at}"
             );
@@ -754,6 +754,7 @@ fn split_lexer_matches_every_boundary_and_token_limit() {
     for input in [
         "\u{feff} { \"key雪\": [-1.23e+45,0.3F,7.2dema,2L,3e-4,9.,true,null,false] }",
         "/* test\r\n * / */ [//hi😀\r\n\"foo\\\"雪\\\\bar\",\"\\\r\nunterminated\n]",
+        "\"closed\\\\\"\n\"escaped\\\"\n\"",
         "0.1.2 -1.-2 /*/ \u{feff}3@word \n\tinvalid_1 //tail",
         r#"[true-11.,1e+3,1e-2,1.3e+.,1d2,1e-9F,foo2"tail\\"#,
         "true\u{feff}null\n/* last 😀",
@@ -771,6 +772,14 @@ fn split_lexer_matches_every_boundary_and_token_limit() {
                 expected,
                 "split at {at} in {input:?}"
             );
+            for token in &expected {
+                if token.kind == JsonSourceTokenKind::String {
+                    assert_eq!(
+                        token.is_closed_string(&next),
+                        token.string_contents(&text).1
+                    );
+                }
+            }
             for limit in [at, at + 1, input.len()] {
                 assert_eq!(
                     crate::document::lex_revision(&next, 0, limit).unwrap(),

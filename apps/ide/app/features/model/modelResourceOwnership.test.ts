@@ -121,12 +121,7 @@ describe('Model live resource ownership', () => {
     const scope = createOwnerScope()
     try {
       const tab = f.workspace.tabs().find(tab => tab.id === f.tab.id)!
-      const binding = scope.run(() =>
-        useTabSession(
-          () => tab,
-          () => f.host
-        )
-      )!
+      const binding = scope.run(() => useTabSession(() => tab, f.host))!
       await settledTick()
       expect(binding.session()).toBe(f.session)
       f.session.updateViewState?.(draft => {
@@ -149,9 +144,9 @@ describe('Model live resource ownership', () => {
     const geometry = f.model.snapshotSources().geometry!
     const animation = f.model.snapshotSources().animation!
     const dirtyAnimation = animationSource.replace('[0,0,0]', '[7,8,9]')
-    await animation.commitSource(dirtyAnimation)
+    await animation.commit(dirtyAnimation, { allowInvalid: true })
     const dirtyText = geometrySource.replace('[0,0,0]', '[7,8,9]')
-    await geometry.commitSource(dirtyText)
+    await geometry.commit(dirtyText, { allowInvalid: true })
     await vi.waitFor(() => expect(f.model.snapshot().value?.geometrySourceSnapshot).toBe(dirtyText))
     await f.model.load(
       { ...f.model.snapshot().value!, geometrySourceSnapshot: dirtyText },
@@ -177,7 +172,7 @@ describe('Model live resource ownership', () => {
     const geometry = f.model.snapshotSources().geometry!
     const dirtySource = `${geometrySource}\n`
     f.disk.set(geometryPath, '')
-    await geometry.commitSource(dirtySource)
+    await geometry.commit(dirtySource, { allowInvalid: true })
     await vi.waitFor(() =>
       expect(f.model.snapshot().value?.geometrySourceSnapshot).toBe(dirtySource)
     )
@@ -454,7 +449,7 @@ describe('Model live resource ownership', () => {
     f.disk.set(movedCurvePath, savedSource)
     f.workspace.remapPath(animationPath, movedAnimation)
     expect(curves.sourcePaths).toEqual([movedCurvePath])
-    await curves.commitSource('')
+    await curves.commit('', { allowInvalid: true })
 
     expect(await curves.revert()).toBe(true)
     expect(curves.source.value).toBe(savedSource)
@@ -510,7 +505,7 @@ describe('Model live resource ownership', () => {
       const f = await fixture()
       const child = f.model.snapshotSources()[kind]!
       const path = kind === 'geometry' ? geometryPath : animationPath
-      await child.commitSource('')
+      await child.commit('', { allowInvalid: true })
       expect(child.dirty.value).toBe(true)
       await f.workspace.saveAll()
       expect(f.disk.get(path)).toBe('')
@@ -544,7 +539,7 @@ describe('Model live resource ownership', () => {
     const saving = f.model.save()
     await writeStarted
     const latest = savedSource.replace('[1,2,3]', '[7,8,9]')
-    await geometry.commitSource(latest)
+    await geometry.commit(latest, { allowInvalid: true })
     await settledTick()
     finish()
     await saving

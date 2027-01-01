@@ -8,6 +8,8 @@ import type { DialogueController } from './DialogueChoices'
 it('moves a scene in a filtered list to where the scene it landed on was', async () => {
   const reorderScenes = vi.fn()
   const scene = (tag: string) => ({ scene_tag: tag, buttons: [] })
+  const [sceneQuery, setSceneQuery] = createSignal('')
+  const [selectedSceneIndex, setSelectedSceneIndex] = createSignal(0)
   const api = {
     diagnostics: () => [],
     scenes: () => [scene('a'), scene('b'), scene('c'), scene('d')],
@@ -16,8 +18,10 @@ it('moves a scene in a filtered list to where the scene it landed on was', async
       { index: 2, scene: scene('c') },
       { index: 3, scene: scene('d') }
     ],
-    sceneQuery: createSignal(''),
-    selectedSceneIndex: createSignal(0),
+    sceneQuery,
+    setSceneQuery,
+    selectedSceneIndex,
+    setSelectedSceneIndex,
     reorderScenes
   } as unknown as DialogueController
   const view = render(() => <DialogueScenes api={api} />)
@@ -41,10 +45,13 @@ it('keeps only a viewport of options and follows End, Home and readonly Space', 
     scene: { scene_tag: 'tag' + index },
     issues: []
   }))
-  const selectedSceneIndex = createSignal(0)
+  const [selectedSceneIndex, setSelectedSceneIndex] = createSignal(0)
+  const [sceneQuery, setSceneQuery] = createSignal('')
   const api = {
-    sceneQuery: createSignal(''),
+    sceneQuery,
+    setSceneQuery,
     selectedSceneIndex,
+    setSelectedSceneIndex,
     filteredScenes: () => entries,
     reorderScenes: vi.fn()
   } as unknown as DialogueController
@@ -57,11 +64,11 @@ it('keeps only a viewport of options and follows End, Home and readonly Space', 
     fireEvent.keyDown(first, { key: 'End' })
     const last = await screen.findByRole('option', { name: /tag1999,/ })
     expect(last.getAttribute('aria-posinset')).toBe('2000')
-    expect(selectedSceneIndex[0]()).toBe(1999)
+    expect(selectedSceneIndex()).toBe(1999)
     fireEvent.keyDown(last, { key: ' ' })
     fireEvent.keyDown(last, { key: 'Home' })
     await Promise.resolve()
-    expect(selectedSceneIndex[0]()).toBe(0)
+    expect(selectedSceneIndex()).toBe(0)
     expect(api.reorderScenes).not.toHaveBeenCalled()
   } finally {
     view.unmount()

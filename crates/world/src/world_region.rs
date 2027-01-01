@@ -104,8 +104,6 @@ pub struct WorldRegionMesh {
     /// Quad storage; see [`salp_bedrock_formats::VoxelMesh`].
     pub rects: Vec<QuadRect>,
     pub crosses: Vec<[i16; 3]>,
-    pub positions: Vec<i16>,
-    pub faces: Vec<u8>,
     pub groups: Vec<WorldRegionGroup>,
     pub model_instances: Vec<VoxelModelInstance>,
     pub pick_columns: Vec<WorldRegionPickColumn>,
@@ -132,8 +130,6 @@ impl WorldRegionMesh {
         VoxelMeshBuffers {
             rects: &self.rects,
             crosses: &self.crosses,
-            positions: &self.positions,
-            faces: &self.faces,
             groups: &self.groups,
             model_instances: &self.model_instances,
         }
@@ -158,8 +154,6 @@ impl WorldRegionMesh {
             + palette_bytes
             + self.rects.capacity() * std::mem::size_of::<QuadRect>()
             + self.crosses.capacity() * 6
-            + self.positions.capacity() * std::mem::size_of::<i16>()
-            + self.faces.capacity()
             + self.groups.capacity() * std::mem::size_of::<WorldRegionGroup>()
             + self.model_instances.capacity() * std::mem::size_of::<VoxelModelInstance>()
             + self.pick_columns.capacity() * std::mem::size_of::<WorldRegionPickColumn>()
@@ -539,8 +533,6 @@ pub fn build_world_region_mesh(
         palette,
         rects: mesh.rects,
         crosses: mesh.crosses,
-        positions: mesh.positions,
-        faces: mesh.faces,
         groups: mesh.groups,
         model_instances: mesh.model_instances,
         pick_columns,
@@ -1199,8 +1191,6 @@ impl<'a> WorldRegionSource<'a> {
             palette: palette.clone(),
             rects: mesh.rects,
             crosses: mesh.crosses,
-            positions: mesh.positions,
-            faces: mesh.faces,
             groups: mesh.groups,
             model_instances: mesh.model_instances,
             pick_columns,
@@ -1413,7 +1403,8 @@ mod tests {
         let doubled = build_world_region_mesh(0, 0, &[&owned, &renamed, &owned]).unwrap();
         assert_eq!(doubled.palette, single.palette);
         assert_eq!(doubled.rects, single.rects);
-        assert_eq!(doubled.faces, single.faces);
+        assert_eq!(doubled.crosses, single.crosses);
+        assert_eq!(doubled.groups, single.groups);
         assert_eq!(doubled.pick_columns.len(), 1);
     }
 
@@ -1499,8 +1490,6 @@ mod direct_tests {
     fn assert_mesh(left: &WorldRegionMesh, right: &salp_bedrock_formats::VoxelMesh) {
         assert_eq!(left.rects, right.rects);
         assert_eq!(left.crosses, right.crosses);
-        assert_eq!(left.positions, right.positions);
-        assert_eq!(left.faces, right.faces);
         assert_eq!(left.groups, right.groups);
         let mut left_models: Vec<_> = left
             .model_instances
@@ -1638,8 +1627,7 @@ mod direct_tests {
         let actual = build_world_region_mesh_from_columns(0, 0, &[&decoded]).unwrap();
         assert_eq!(actual.rects, old.rects);
         assert_eq!(actual.crosses, old.crosses);
-        assert_eq!(actual.positions, old.positions);
-        assert_eq!(actual.faces, old.faces);
+        assert_eq!(actual.groups, old.groups);
         let far = decode_chunk_column(
             i32::MAX,
             i32::MAX,
@@ -1651,7 +1639,7 @@ mod direct_tests {
         assert_eq!(actual.palette, batched.palette);
         assert_eq!(actual.rects, batched.rects);
         assert_eq!(actual.crosses, batched.crosses);
-        assert_eq!(actual.positions, batched.positions);
+        assert_eq!(actual.groups, batched.groups);
         assert_eq!(actual.model_instances, batched.model_instances);
     }
 

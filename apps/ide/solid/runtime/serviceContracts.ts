@@ -2,13 +2,13 @@ import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
 import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import type { FileIconAppearance, ThemeDocument } from '@salplabs/ide-runtime/protocol'
 import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ExtensionHost } from '~/composables/useIdeExtensions'
-import type { IdeEditorActionsHandle, IdeAppActionsOptions } from '~/composables/useIdeAppActions'
+import type { IdeAppActionsOptions } from '~/composables/useIdeAppActions'
 import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
 import type { useWorkspaceRecovery } from '~/composables/useWorkspaceRecovery'
 import type { useOpenedFileServices } from '~/composables/useOpenedFileServices'
@@ -21,26 +21,22 @@ import type { SidebarHost } from '~/shared/sidebarHost'
 import type { ActionRegistry } from '~/utils/actions'
 import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryTypes'
 import type { FooterHint } from '~/workbench/panels/footerHints'
+import type { EditorGroupActions } from '~/workbench/editor/useSalpEditorGroup'
 import type {
-  SalpEditorWorkspaceEmits,
+  EditorCommands,
+  EditorWorkspaceActions,
   SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
 import type { ProjectPackIcon } from '~/composables/useProjectPackIcons'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
-import type {
-  ExistingTextureSetMapSelection,
-  TextureCreateInput
-} from '~/shared/assets/textureCreation'
+import type { createLayoutDialogs } from '~/session/layout'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
 
-// These facets name canonical owners and their consumed capabilities. They do
-// not depend on the page composition's inferred return shape or allocate owners.
+// These types list only what their consumers use, so that they don't depend on the inferred type of
+// the whole session.
+type Dialogs = ReturnType<typeof createLayoutDialogs>
 type ProjectWorkspace = ReturnType<typeof useProjectWorkspace>
 type ActionRegistryOwner = { readonly registry: ActionRegistry }
-type EventHandler<K extends keyof SalpEditorWorkspaceEmits> = (
-  ...args: SalpEditorWorkspaceEmits[K]
-) => void
 
 export type ApplicationDependencies = {
   editor: {
@@ -59,9 +55,8 @@ export type UiExtensionDependencies = {
     readonly projectFiles?: import('@salplabs/ide-extension-api').ProjectFileHost
   }
   shell: {
-    settingsOpen: boolean
-    settingsSection: string | null
-    readonly hasProject: boolean
+    dialogs: Pick<Dialogs, 'showSettings'>
+    readonly hasProject: Accessor<boolean>
     readonly ideActions: ActionRegistryOwner
     readonly panels: Pick<ReturnType<typeof useIdePanels>, 'hideSidebar'>
   }
@@ -88,9 +83,9 @@ export type LibraryDependencies = {
       | 'unlinkLibrary'
       | 'ensureScaffoldCatalog'
     >
-    readonly visible: boolean
-    readonly icons: Record<string, ProjectPackIcon>
-    readonly createRequest: number
+    readonly visible: Accessor<boolean>
+    readonly icons: Accessor<Record<string, ProjectPackIcon>>
+    readonly createRequest: Accessor<number>
     consumeCreateRequest(request: number): void
     openRecent(id: string): unknown
     remove(id: string, deleteFiles: boolean): unknown
@@ -101,9 +96,8 @@ export type LibraryDependencies = {
 }
 export type SettingsDependencies = {
   shell: {
-    settingsOpen: boolean
-    settingsSection: string | null
-    readonly hasProject: boolean
+    dialogs: Pick<Dialogs, 'settingsOpen' | 'settingsSection' | 'closeSettings' | 'showSettings'>
+    readonly hasProject: Accessor<boolean>
     readonly ideActions: ActionRegistryOwner
     readonly extensions: Pick<
       ExtensionHost,
@@ -136,56 +130,6 @@ export type SettingsDependencies = {
   }
   editor: { readonly documents: Pick<IdeDocuments, 'tabState'> }
 }
-export type CreationDependencies = {
-  command: { readonly projectNamespace: string | null }
-  library: { readonly workspace: Pick<ProjectWorkspace, 'project'> }
-  texture: {
-    open: boolean
-    readonly target: TextureCreateDraft
-    readonly creating: boolean
-    readonly error: string | null
-    setupOpen: boolean
-    readonly setupKind: 'animation' | 'texture-set'
-    readonly setupPath: string
-    readonly setupWidth: number
-    readonly setupHeight: number
-    create(input: TextureCreateInput): unknown
-    createSet(input: ExistingTextureSetMapSelection): unknown
-    createAnimation(input: { frameCount: number; ticksPerFrame: number }): unknown
-  }
-  structure: {
-    open: boolean
-    readonly directory: string
-    readonly name: string
-    readonly creating: boolean
-    readonly error: string | null
-    create(input: {
-      directory: string
-      name: string
-      size: { x: number; y: number; z: number }
-      initialBlock: string
-    }): unknown
-  }
-  jigsaw: {
-    open: boolean
-    readonly directory: string
-    readonly creating: boolean
-    readonly error: string | null
-    create(input: { directory: string; name: string }): unknown
-  }
-  world: {
-    open: boolean
-    readonly directory: string
-    readonly target: 'project' | 'server'
-    readonly creating: boolean
-    readonly error: string | null
-    create(input: {
-      directory: string
-      name: string
-      generator: 'void' | 'superflat' | 'normal'
-    }): unknown
-  }
-}
 export type ExportInput = {
   format: ExportFormat
   /** Selected pack ids for `.mcaddon` and `.mcpack`. Omit to use the profile selection. */
@@ -214,7 +158,10 @@ export type ExportDependencies = {
   }
 }
 export type AboutDependencies = {
-  shell: { aboutOpen: boolean; openLicenses(version?: string): Promise<void> }
+  shell: {
+    dialogs: Pick<Dialogs, 'aboutOpen' | 'closeAbout'>
+    openLicenses(version?: string): Promise<void>
+  }
   library: { readonly workspace: Pick<ProjectWorkspace, 'runtimeKind'> }
 }
 export type DeviceDependencies = {
@@ -293,31 +240,33 @@ export type NoticeDependencies = {
       readonly resources: Pick<IdeDocuments['resources'], 'forPath'>
     }
   }
-  shell: { readonly hasProject: boolean }
+  shell: { readonly hasProject: Accessor<boolean> }
 }
 export type CommandBarDependencies = {
   shell: {
-    readonly hasProject: boolean
-    readonly dirtyCount: number
+    readonly hasProject: Accessor<boolean>
+    readonly dirtyCount: Accessor<number>
     readonly ideActions: ActionRegistryOwner & { run(id: string): unknown }
     actionContext(): { readonly actionRevision?: number }
   }
   command: {
-    open: boolean
-    mode: CommandBarMode
-    readonly featureGroups: readonly import('~/shared/featureGroups').FeatureGroupView[]
-    readonly featureGroupsReady: boolean
-    readonly featureGroupsRevision: string
-    readonly featureGroupsLoading: boolean
-    readonly featureGroupsError: string | null
+    open: Accessor<boolean>
+    mode: Accessor<CommandBarMode>
+    setOpen(value: boolean): void
+    setMode(value: CommandBarMode): void
+    readonly featureGroups: Accessor<readonly import('~/shared/featureGroups').FeatureGroupView[]>
+    readonly featureGroupsReady: Accessor<boolean>
+    readonly featureGroupsRevision: Accessor<string>
+    readonly featureGroupsLoading: Accessor<boolean>
+    readonly featureGroupsError: Accessor<string | null>
     refreshFeatureGroups(): unknown
     openFeatureGroup(key: string, path: string): unknown
-    readonly commandFiles: readonly string[]
-    readonly commandFilesLoading: boolean
-    readonly commandSymbols: CommandBarSymbol[]
-    readonly commandSymbolsLoading: boolean
-    readonly workspaceSymbols: CommandBarSymbol[]
-    readonly workspaceSymbolsLoading: boolean
+    readonly commandFiles: Accessor<readonly string[]>
+    readonly commandFilesLoading: Accessor<boolean>
+    readonly commandSymbols: Accessor<CommandBarSymbol[]>
+    readonly commandSymbolsLoading: Accessor<boolean>
+    readonly workspaceSymbols: Accessor<CommandBarSymbol[]>
+    readonly workspaceSymbolsLoading: Accessor<boolean>
     resolveProjectFileIcon(path: string): FileIconAppearance
     searchWorkspaceSymbols(query: string): unknown
     openFile(path: string): unknown
@@ -325,7 +274,7 @@ export type CommandBarDependencies = {
   }
 }
 export type EditorWorkspaceDependencies = {
-  readonly editorRef: Signal<IdeEditorActionsHandle | null>
+  readonly setEditor: Setter<EditorCommands | null>
   editor: {
     readonly documents: IdeDocuments
     readonly prefs: Pick<ReturnType<typeof useEditorPrefs>, 'fontSize' | 'tabSize'> & {
@@ -356,20 +305,20 @@ export type EditorWorkspaceDependencies = {
       bytes: Uint8Array
       dirty: boolean
     }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishBinaryOverlay']>>
-    readonly requestClose: EventHandler<'request-close'>
-    readonly requestCloseMany: EventHandler<'request-close-many'>
-    readonly openPath: EventHandler<'open-path'>
+    readonly requestClose: EditorWorkspaceActions['requestClose']
+    readonly requestCloseMany: EditorWorkspaceActions['requestCloseMany']
+    readonly openPath: EditorWorkspaceActions['openPath']
     readonly selectTab?: (select: () => void, reason?: 'select' | 'focus') => void
     readonly preservesFocus?: () => boolean
     openSource(path: string, options?: { preview?: boolean; position?: SourcePosition }): unknown
-    readonly openWith: EventHandler<'open-with'>
-    readonly revealPath: EventHandler<'reveal-path'>
+    readonly openWith: EditorGroupActions['openWith']
+    readonly revealPath: EditorGroupActions['revealPath']
   }
   command: {
     readonly resolveProjectFileIcon: NonNullable<SalpEditorWorkspaceInput['resolveFileIcon']>
   }
   status: {
-    cursor: SalpEditorWorkspaceEmits['update:cursor'][0] | null
+    cursor: Parameters<EditorWorkspaceActions['updateCursor']>[0] | null
     setHints(hints: FooterHint[]): void
   }
   runtime: Pick<

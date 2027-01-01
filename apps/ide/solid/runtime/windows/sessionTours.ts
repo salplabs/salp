@@ -1,5 +1,5 @@
 import { createMemo } from '@solidjs/signals'
-import type { useIdeIndexPage } from '~/pages/useIdeIndexPage'
+import type { WindowsModel } from '../../windows/contracts'
 import type { TourEnvironment } from '~/shared/guidedTourSteps'
 import { compactKeybind, resolveKeybind } from '~/utils/actions'
 import { editorDefaultsStore } from '~/utils/editorDefaults'
@@ -9,26 +9,26 @@ import { tourOs, createGuidedTours } from './tours'
 
 /** Connects the guided tours to the open session: what it knows about this machine and its commands. */
 export function createSessionTours(options: {
-  page: ReturnType<typeof useIdeIndexPage>
+  session: Pick<WindowsModel['session'], 'shell' | 'layout' | 'library' | 'output'>
   commands: WorkbenchCommands
 }) {
-  const { page, commands } = options
+  const { session, commands } = options
   const os = tourOs()
   const editorDefaults = editorDefaultsStore()
   // Narrow reads, so a running build's output ticks never rebuild the open step.
-  const { server } = page.output.host
+  const { server } = session.output.host
   const serverRuntime = createMemo(() => server.status?.runtime ?? 'unknown')
   const serverNote = createMemo(() => server.status?.runtimeNote ?? null)
   const buildShortcut = createMemo(() => {
-    const build = page.shell.ideActions.registry.get('work.build')
+    const build = session.shell.ideActions.registry.get('work.build')
     const keybind = build && resolveKeybind(build)
     return keybind ? compactKeybind(keybind) : null
   })
   const minecraft = createMemo(
     (): TourEnvironment['minecraft'] => {
-      const target = page.shell.minecraftSync.target()
+      const target = session.shell.minecraftSync.target()
       return {
-        edition: page.shell.minecraftSync.edition(),
+        edition: session.shell.minecraftSync.edition(),
         state: target.kind,
         comMojang: target.kind === 'ready' ? target.comMojang : null
       }
@@ -39,35 +39,33 @@ export function createSessionTours(options: {
     }
   )
   const environment = createMemo<TourEnvironment>(() => ({
-    desktop: page.library.workspace.runtimeKind() === 'tauri',
+    desktop: session.library.workspace.runtimeKind() === 'tauri',
     os,
-    hasProject: page.shell.hasProject,
+    hasProject: session.shell.hasProject(),
     minecraft: minecraft(),
     server: serverRuntime(),
     serverNote: serverNote(),
     buildShortcut: buildShortcut()
   }))
   return createGuidedTours({
-    active: () => page.shell.guidedTour,
-    setActive: value => {
-      page.shell.guidedTour = value
-    },
+    active: session.shell.dialogs.guidedTour,
+    setActive: session.shell.dialogs.setGuidedTour,
     environment,
     offer: () => ({
       onboarded: editorDefaults.onboarded(),
-      restoring: (page.shell.restorePhase ?? 'idle') !== 'idle',
-      mobile: page.shell.mobileViewport,
-      hasProject: page.shell.hasProject,
-      libraryVisible: page.library.visible,
-      catalogLoading: page.library.workspace.catalog() === 'loading',
-      projectCount: page.library.workspace.catalogProjects().length
+      restoring: session.shell.restorePhase() !== 'idle',
+      mobile: session.layout.mobileViewport(),
+      hasProject: session.shell.hasProject(),
+      libraryVisible: session.library.visible(),
+      catalogLoading: session.library.workspace.catalog() === 'loading',
+      projectCount: session.library.workspace.catalogProjects().length
     }),
     storage: browserStorage(),
     run: command => {
       if (command.kind === 'action') commands.runAction(command.id)
       else if (command.kind === 'build') commands.runBuild()
       else if (command.kind === 'quickOpen') commands.openCommandPalette('quickOpen')
-      else if (command.kind === 'pane') page.shell.panels.showSidebar(command.id)
+      else if (command.kind === 'pane') session.shell.panels.showSidebar(command.id)
       else commands.showLibrary()
     }
   })

@@ -81,7 +81,7 @@ export function createFeatureMenu(
   const shown = createMemo(() => {
     const target = navigation.tab()
     if (!target) return null
-    const header = !!api.headerMenuGroupId[0]()
+    const header = !!api.headerMenuGroupId()
     const record = api.tabGroup(target)
     const icon = api.tabIcon(target)
     const mode: 'connected' | 'features' | 'add-files' = !header
@@ -111,7 +111,7 @@ export function createFeatureMenu(
       fileItems: api.addFileItems(),
       /** Open members of a regular tab group, whatever the query is. */
       members: membersOf(target),
-      query: api.fileQuery[0](),
+      query: api.fileQuery(),
       filesLoading: api.addFilesLoading(),
       filesError: api.addFilesError()
     }
@@ -140,7 +140,7 @@ export function createFeatureMenu(
       const target = navigation.tab()
       if (target) api.retryHeaderMenu(target)
     },
-    setQuery: (query: string) => void api.fileQuery[1](() => query),
+    setQuery: (query: string) => void api.setFileQuery(() => query),
     icon: api.fileIcon,
     editors: (file: FeatureTabMenuMember) => navigation.editors(file.path),
     chooseGroup: navigation.changeGroup,

@@ -49,8 +49,8 @@ pub struct OutputCommitPermit<'a> {
     consumed: AtomicBool,
 }
 
-/// Prepared output mutation held between prepare and commit (see
-/// [`crate::ProjectBuildHost::publish`] / permit protocol).
+/// Prepared output changes, which [`crate::ProjectBuildHost::commit_build`]
+/// writes.
 #[derive(Debug, Clone)]
 pub struct PendingOutputCommit {
     pub stats: crate::build::types::BuildStats,
@@ -68,8 +68,6 @@ pub struct PendingOutputCommit {
     pub current_outputs: BTreeSet<PathKey>,
     pub removals: BTreeSet<PathKey>,
     pub(crate) records: Vec<(Utf8PathBuf, CachedOutput)>,
-    pub input_revision: u64,
-    pub session: String,
 }
 
 /// A source an output copies byte for byte, as it was read.

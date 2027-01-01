@@ -21,16 +21,16 @@ const LINES_AHEAD = 64
 const SAYS_NOTHING = /^[\s{}[\](),:;]*$/
 
 const CSS_TEXT = `
-.salp-code-sticky{
-  position:sticky;left:0;top:0;z-index:3;overflow:hidden;background:var(--salp-code-background);cursor:pointer;user-select:none;-webkit-user-select:none
+.pegea-sticky{
+  position:sticky;left:0;top:0;z-index:3;overflow:hidden;background:var(--pegea-background);cursor:pointer;user-select:none;-webkit-user-select:none
 }
-.salp-code-sticky[style*="height: 0px"]{visibility:hidden}
-.salp-code-sticky::after{content:'';position:absolute;inset:auto 0 0;z-index:99;border-bottom:1px solid var(--salp-code-guide)}
-.salp-code-sticky-row{position:absolute;left:0;right:0;top:0;height:1lh;background:inherit;overflow:hidden}
-.salp-code-sticky-row:hover{background-image:linear-gradient(var(--salp-code-active-line) 0 0)}
-.salp-code-sticky-code{position:absolute;white-space:pre}
-.salp-code-sticky-number{
-  position:absolute;left:0;top:0;box-sizing:border-box;padding-right:16px;text-align:right;color:var(--salp-code-gutter);background:var(--salp-code-background)
+.pegea-sticky[style*="height: 0px"]{visibility:hidden}
+.pegea-sticky::after{content:'';position:absolute;inset:auto 0 0;z-index:99;border-bottom:1px solid var(--pegea-guide)}
+.pegea-sticky-row{position:absolute;left:0;right:0;top:0;height:1lh;background:inherit;overflow:hidden}
+.pegea-sticky-row:hover{background-image:linear-gradient(var(--pegea-active-line) 0 0)}
+.pegea-sticky-code{position:absolute;white-space:pre}
+.pegea-sticky-number{
+  position:absolute;left:0;top:0;box-sizing:border-box;padding-right:16px;text-align:right;color:var(--pegea-gutter);background:var(--pegea-background)
 }
 `
 

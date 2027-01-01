@@ -1,0 +1,30 @@
+import { expect, it, vi } from 'vitest'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createCreation } from './creation'
+
+const createStructure = vi.hoisted(() => vi.fn(async (..._input: unknown[]) => 'house.mcstructure'))
+vi.mock('~/utils/voxelCreation', () => ({ createStructure }))
+
+it('creates a structure in the pack that was open when the user submitted', async () => {
+  let behaviorPack = 'submitted'
+  const project = { id: 'test', name: 'Test', fs: {} } as OpenedProject
+  const openWith = vi.fn()
+  const { structure } = createCreation({
+    project: {
+      workspace: { currentProject: () => project, project: () => project },
+      documents: createIdeDocuments()
+    },
+    projectCommands: { packRoots: () => ({ behaviorPack }), projectNamespace: () => null },
+    fileOpeners: { openWith },
+    toast: { add: vi.fn() },
+    refreshExplorer: vi.fn()
+  } as never)
+  structure.show('structures', 'house')
+  const input = { name: 'house' }
+  const pending = structure.create(input as never)
+  behaviorPack = 'other'
+  await pending
+  expect(createStructure.mock.calls[0]!.slice(1)).toEqual([input, 'submitted'])
+  expect(openWith).toHaveBeenCalledWith('structure-edit', 'house.mcstructure', { preview: false })
+})

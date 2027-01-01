@@ -1,8 +1,6 @@
-import type { Accessor, Signal } from '@solidjs/signals'
-import { untrack } from '@solidjs/signals'
-import { whenSettled as nextTick } from '~/runtime/settled'
-import { createSignal as shallowRef, createEffect } from '@solidjs/signals'
-import { createMemo as computed } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { whenSettled } from '~/runtime/settled'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import {
   type AnimationClip,
   type AnimationTransformChannel,
@@ -19,21 +17,22 @@ import type { ModelAnimationBinding } from './useModelAnimationBinding'
 import type { useModelPreviewPanel } from './useModelPreviewPanel'
 
 type Context = {
-  selectedBoneName: Signal<string | null>
+  selectedBoneName: Accessor<string | null>
   activeAnimateClip: Accessor<AnimationClip | null>
-  selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
-  selectedAnimation: Signal<string | null>
-  previewRef: Signal<ReturnType<typeof useModelPreviewPanel>['exposed'] | null>
-  timelineView: Signal<'dope' | 'graph'>
-  sidePanel: Signal<'none' | 'texture' | 'animate'>
+  selectedKeyframeChannel: Accessor<'position' | 'rotation' | 'scale'>
+  selectedAnimation: Accessor<string | null>
+  previewRef: Accessor<ReturnType<typeof useModelPreviewPanel>['exposed'] | null>
+  timelineView: Accessor<'dope' | 'graph'>
+  writeTimelineView: Setter<'dope' | 'graph'>
+  sidePanel: Accessor<'none' | 'texture' | 'animate'>
   resolvedAnimateDuration: Accessor<number>
-  animationDocument: Signal<AnimationDocument | null>
+  animationDocument: Accessor<AnimationDocument | null>
   persistModelViewState: () => void
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  animateStatus: Signal<string | null>
+  setAnimateStatus: Setter<string | null>
   applyAnimationDocument: (next: AnimationDocument) => void
   emitState: () => void
-  selectedAnimationMarker: Signal<{
+  setSelectedAnimationMarker: Setter<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
@@ -41,30 +40,30 @@ type Context = {
   animation: ModelAnimationBinding
 }
 export function createModelGraphEdits(bindings: Context) {
-  const graphSamples = shallowRef<{
+  const [graphSamples, setGraphSamples] = createSignal<{
     times: number[]
     values: Array<[number, number, number] | null>
   } | null>(null)
-  const graphKeys = computed(() => {
-    const bone = bindings.selectedBoneName[0]()
+  const graphKeys = createMemo(() => {
+    const bone = bindings.selectedBoneName()
     return bone
-      ? graphKeyframes(bindings.activeAnimateClip(), bone, bindings.selectedKeyframeChannel[0]())
+      ? graphKeyframes(bindings.activeAnimateClip(), bone, bindings.selectedKeyframeChannel())
       : []
   })
   const GRAPH_SAMPLES = 160
 
   function refreshGraphSamples() {
-    const bone = bindings.selectedBoneName[0]()
-    const id = bindings.selectedAnimation[0]()
-    const viewer = bindings.previewRef[0]()?.getViewer()
+    const bone = bindings.selectedBoneName()
+    const id = bindings.selectedAnimation()
+    const viewer = bindings.previewRef()?.getViewer()
     if (
-      bindings.timelineView[0]() !== 'graph' ||
-      bindings.sidePanel[0]() !== 'animate' ||
+      bindings.timelineView() !== 'graph' ||
+      bindings.sidePanel() !== 'animate' ||
       !bone ||
       !id ||
       !viewer?.sampleAnimationChannel
     ) {
-      graphSamples[1](null)
+      setGraphSamples(null)
       return
     }
     const span = Math.max(bindings.resolvedAnimateDuration(), 0.05)
@@ -75,37 +74,37 @@ export function createModelGraphEdits(bindings: Context) {
     const values = viewer.sampleAnimationChannel(
       id,
       bone,
-      bindings.selectedKeyframeChannel[0](),
+      bindings.selectedKeyframeChannel(),
       times
     )
-    graphSamples[1](values ? { times, values } : null)
+    setGraphSamples(values ? { times, values } : null)
   }
 
   // The viewer receives document edits on the next tick; sample after it. A scenario
   // or the entity's scripts change what the clip's Molang reads.
   createEffect(
     () => [
-      bindings.timelineView[0](),
-      bindings.sidePanel[0](),
-      bindings.selectedBoneName[0](),
-      bindings.selectedKeyframeChannel[0](),
-      bindings.selectedAnimation[0](),
-      bindings.animationDocument[0](),
+      bindings.timelineView(),
+      bindings.sidePanel(),
+      bindings.selectedBoneName(),
+      bindings.selectedKeyframeChannel(),
+      bindings.selectedAnimation(),
+      bindings.animationDocument(),
       bindings.resolvedAnimateDuration(),
-      bindings.previewRef[0]()?.entity(),
-      bindings.previewRef[0]()?.scenarioValues(),
-      bindings.previewRef[0]()?.scenarioTracks(),
-      bindings.previewRef[0]()?.scenarioVariables()
+      bindings.previewRef()?.entity(),
+      bindings.previewRef()?.scenarioValues(),
+      bindings.previewRef()?.scenarioTracks(),
+      bindings.previewRef()?.scenarioVariables()
     ],
     () =>
       untrack(() => {
-        void nextTick(() => requestAnimationFrame(refreshGraphSamples))
+        void whenSettled(() => requestAnimationFrame(refreshGraphSamples))
       }),
     { defer: false }
   )
 
   function setTimelineView(view: 'dope' | 'graph') {
-    bindings.timelineView[1](view)
+    bindings.writeTimelineView(view)
     bindings.persistModelViewState()
   }
 
@@ -113,13 +112,13 @@ export function createModelGraphEdits(bindings: Context) {
     edit: (clip: import('@salplabs/editor-model').AnimationClip, bone: string) => GraphEditResult,
     time: number
   ) {
-    const doc = bindings.animationDocument[0]()
-    const id = bindings.selectedAnimation[0]()
-    const bone = bindings.selectedBoneName[0]()
+    const doc = bindings.animationDocument()
+    const id = bindings.selectedAnimation()
+    const bone = bindings.selectedBoneName()
     const clip = id ? doc?.animations[id] : undefined
     if (!doc || !id || !clip || !bone || bindings.isElementLocked(bone)) return
     const result = edit(clip, bone)
-    bindings.animateStatus[1](result.error)
+    bindings.setAnimateStatus(result.error)
     if (result.clip === clip || result.error) return
     const hasCurves = Object.values(result.clip.bones[bone]?.editorBezier ?? {}).some(
       keys => Object.keys(keys).length > 0
@@ -134,10 +133,10 @@ export function createModelGraphEdits(bindings: Context) {
   }
 
   function selectGraphKey(time: number) {
-    const bone = bindings.selectedBoneName[0]()
+    const bone = bindings.selectedBoneName()
     if (!bone) return
-    const selectedKeyframeChannelValue1 = bindings.selectedKeyframeChannel[0]()
-    bindings.selectedAnimationMarker[1]({
+    const selectedKeyframeChannelValue1 = bindings.selectedKeyframeChannel()
+    bindings.setSelectedAnimationMarker({
       channel: selectedKeyframeChannelValue1,
       time,
       bones: [bone]
@@ -151,7 +150,7 @@ export function createModelGraphEdits(bindings: Context) {
 
   function commitGraphKey(edit: GraphKeyframeEdit) {
     applyGraphEdit(
-      (clip, bone) => editGraphKeyframe(clip, bone, bindings.selectedKeyframeChannel[0](), edit),
+      (clip, bone) => editGraphKeyframe(clip, bone, bindings.selectedKeyframeChannel(), edit),
       edit.to
     )
   }
@@ -159,7 +158,7 @@ export function createModelGraphEdits(bindings: Context) {
   function commitGraphInterpolation(time: number, mode: 'linear' | 'catmullrom' | 'bezier') {
     applyGraphEdit(
       (clip, bone) =>
-        setGraphInterpolation(clip, bone, bindings.selectedKeyframeChannel[0](), time, mode),
+        setGraphInterpolation(clip, bone, bindings.selectedKeyframeChannel(), time, mode),
       time
     )
   }
@@ -175,7 +174,7 @@ export function createModelGraphEdits(bindings: Context) {
         clip: setGraphBezierHandle(
           clip,
           bone,
-          bindings.selectedKeyframeChannel[0](),
+          bindings.selectedKeyframeChannel(),
           time,
           axis,
           side,
@@ -190,7 +189,7 @@ export function createModelGraphEdits(bindings: Context) {
   function commitGraphLinked(time: number, linked: boolean) {
     applyGraphEdit(
       (clip, bone) => ({
-        clip: setGraphBezierLinked(clip, bone, bindings.selectedKeyframeChannel[0](), time, linked),
+        clip: setGraphBezierLinked(clip, bone, bindings.selectedKeyframeChannel(), time, linked),
         error: null
       }),
       time

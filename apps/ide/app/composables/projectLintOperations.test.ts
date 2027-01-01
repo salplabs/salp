@@ -3,6 +3,8 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createIdeDocuments } from './useIdeDocuments'
+import { captureProjectOperation } from '~/utils/projectOperation'
+import { writeEntries } from '~/utils/projectFiles'
 import { createProjectLintPlanApplier } from './projectLintOperations'
 
 function setup() {
@@ -20,14 +22,24 @@ function setup() {
     readText: vi.fn(async (path: string) => files.get(path) ?? '')
   }
   documents.configureDocuments({ readExternalText: fs.readText })
-  const project = createSignal({ id: 'first', fs } as unknown as OpenedProject)
+  const [project, setProject] = createSignal({ id: 'first', fs } as unknown as OpenedProject)
   const created = vi.fn(async (_path: string) => {})
-  const apply = createProjectLintPlanApplier({ project: project[0], documents, created })
-  return { project, documents, files, fs, created, apply }
+  const apply = createProjectLintPlanApplier({
+    project,
+    documents,
+    create: path =>
+      writeEntries(
+        captureProjectOperation(project, documents)!,
+        documents,
+        { kind: 'create', path, content: '', mode: 'ensure' },
+        () => created(path)
+      )
+  })
+  return { project, setProject, documents, files, fs, created, apply }
 }
 
 it('does not create missing fix targets after a project switch during preflight', async () => {
-  const { project, fs, created, apply, documents } = setup()
+  const { project, setProject, fs, created, apply, documents } = setup()
   let finish!: (exists: boolean) => void
   fs.exists.mockImplementationOnce(
     () =>
@@ -38,7 +50,7 @@ it('does not create missing fix targets after a project switch during preflight'
   const plan = vi.fn(() => [])
   const applying = apply(['.gitignore'], plan)
   await vi.waitFor(() => expect(fs.exists).toHaveBeenCalledOnce())
-  project[1](() => ({ ...project[0](), id: 'next' }))
+  setProject(() => ({ ...project(), id: 'next' }))
   finish(false)
   await expect(applying).rejects.toThrow('Project operation is stale')
   expect(fs.createFile).not.toHaveBeenCalled()
@@ -49,7 +61,7 @@ it('does not create missing fix targets after a project switch during preflight'
 })
 
 it('does not publish or apply a fix after an accepted target write completes in an old project', async () => {
-  const { project, fs, created, apply, documents } = setup()
+  const { project, setProject, fs, created, apply, documents } = setup()
   let finish!: () => void
   fs.createFile.mockImplementationOnce(
     () =>
@@ -60,7 +72,7 @@ it('does not publish or apply a fix after an accepted target write completes in 
   const plan = vi.fn(() => [])
   const applying = apply(['.gitignore'], plan)
   await vi.waitFor(() => expect(fs.createFile).toHaveBeenCalledOnce())
-  project[1](() => ({ ...project[0](), id: 'next' }))
+  setProject(() => ({ ...project(), id: 'next' }))
   finish()
   await expect(applying).rejects.toThrow('Project operation is stale')
   expect(created).not.toHaveBeenCalled()

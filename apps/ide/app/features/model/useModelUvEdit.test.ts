@@ -24,7 +24,9 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     description: { identifier: 'test:geo' },
     bones: [{ name: 'body', cubes: [cube, ...others] }]
   }
-  const document = createCell<import('@salplabs/editor-model').GeometryDocument | null>(
+  const [document, setDocument] = createCell<
+    import('@salplabs/editor-model').GeometryDocument | null
+  >(
     {
       formatVersion: '1.12.0',
       geometries: [geometry],
@@ -33,17 +35,19 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
     },
     { equals: false }
   )
-  const activeGeometry = createDerived(() => document[0]()?.geometries[0] ?? null, {
+  const activeGeometry = createDerived(() => document()?.geometries[0] ?? null, {
     equals: false
   })
   const currentBone = createDerived(() => activeGeometry()?.bones[0] ?? null, { equals: false })
   const currentCube = createDerived(() => activeGeometry()?.bones[0]?.cubes[0] ?? null, {
     equals: false
   })
-  const selectedFace = createCell<'north' | 'south' | 'east' | 'west' | 'up' | 'down'>('north')
+  const [selectedFace, setSelectedFace] = createCell<
+    'north' | 'south' | 'east' | 'west' | 'up' | 'down'
+  >('north')
   const textureWidth = createDerived(() => 16)
   const textureHeight = createDerived(() => 16)
-  const uvPxPerTexel = createCell(4)
+  const [uvPxPerTexel, setUvPxPerTexel] = createCell(4)
   const viewportEl: Record<string, unknown> = {
     scrollWidth: 400,
     clientWidth: 100,
@@ -74,23 +78,25 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
   const edits = useModelUvEdit({
     document,
     activeGeometry,
-    selectedGeometryIndex: createCell<number>(0),
+    selectedGeometryIndex: createCell<number>(0)[0],
     currentBone,
     currentCube,
-    currentElementLocked: createCell(false)[0],
+    currentElementLocked: () => false,
     selectedCubes: () => {
       const bone = currentBone()
       return bone ? bone.cubes.map((entry, index) => ({ bone, index, cube: entry })) : []
     },
     selectedFace,
+    setSelectedFace,
     textureWidth,
     textureHeight,
     uvPxPerTexel,
+    setUvPxPerTexel,
     getViewport: () => viewportEl as unknown as HTMLElement,
     emitState: vi.fn(),
     mutate: (action, _label, patch) => {
       action()
-      document[1](value => value)
+      setDocument(value => value)
       patch?.()
     },
     beginGesture: vi.fn(),
@@ -103,12 +109,14 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
 
   return {
     edits,
-    publishGeometry: () => document[1](value => value),
+    publishGeometry: () => setDocument(value => value),
     document,
+    setDocument,
     cube,
     currentBone,
     currentCube,
     selectedFace,
+    setSelectedFace,
     uvPxPerTexel,
     viewportEl,
     historyLabels
@@ -118,9 +126,9 @@ function createHarness(cube: EditableCube = makeCube(), others: EditableCube[] =
 describe('useModelUvEdit', () => {
   it('leaves geometry and paint alone when a template cannot move every UV', () => {
     const h = createHarness(makeCube({ uv: [24, 24], rawFields: { uv: [24, 24, 7] } }))
-    const before = h.document[0]()!.geometries[0]
+    const before = h.document()!.geometries[0]
     expect(h.edits.generateUvTemplate()).toBeNull()
-    expect(h.document[0]()!.geometries[0]).toBe(before)
+    expect(h.document()!.geometries[0]).toBe(before)
   })
 
   it.each([
@@ -142,7 +150,7 @@ describe('useModelUvEdit', () => {
       down: { left: '25%', top: '12.5%', width: '12.5%', height: '6.25%' }
     }
     for (const face of Object.keys(expected) as Array<keyof typeof expected>) {
-      h.selectedFace[1](face)
+      h.setSelectedFace(face)
       await whenSettled()
       expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style, face).toEqual(expected[face])
     }
@@ -150,7 +158,7 @@ describe('useModelUvEdit', () => {
 
   it('reacts to cube and bone mirror toggles without changing the UV origin', async () => {
     const h = createHarness(makeCube({ size: [2, 3, 1], uv: [1, 2] }))
-    h.selectedFace[1]('east')
+    h.setSelectedFace('east')
     await whenSettled()
     expect(h.edits.uvFaceBoxes().find(box => box.primary)?.style?.left).toBe('6.25%')
     h.currentBone()!.mirror = true
@@ -196,17 +204,17 @@ describe('useModelUvEdit', () => {
       expect(h.cube.uv.north).toEqual({ uv: [0, 0], uv_size: [4, 4] })
     }
 
-    h.selectedFace[1]('south')
+    h.setSelectedFace('south')
     await whenSettled()
     h.edits.showFaces()
     if (isFaceUv(h.cube.uv)) {
       expect(Object.keys(h.cube.uv)).toEqual(['north', 'south'])
     }
 
-    h.selectedFace[1]('north')
+    h.setSelectedFace('north')
     await whenSettled()
     h.edits.hideFaces()
-    h.selectedFace[1]('south')
+    h.setSelectedFace('south')
     await whenSettled()
     h.edits.hideFaces()
     // Without faces the cube stays per-face and draws nothing.
@@ -215,7 +223,7 @@ describe('useModelUvEdit', () => {
 
   it('switches a cube between box UV and per-face without moving a texel', async () => {
     const h = createHarness(makeCube({ size: [2, 3, 1], uv: [1, 2] }))
-    h.selectedFace[1]('east')
+    h.setSelectedFace('east')
     await whenSettled()
     const before = h.edits.uvFaceBoxes().find(box => box.primary)?.style
     h.edits.setUvMode('face')
@@ -251,15 +259,15 @@ describe('useModelUvEdit', () => {
 
     h.edits.zoomUv(999)
     await whenSettled()
-    expect(h.uvPxPerTexel[0]()).toBe(32)
+    expect(h.uvPxPerTexel()).toBe(32)
 
     h.edits.zoomUv(-999)
     await whenSettled()
-    expect(h.uvPxPerTexel[0]()).toBe(1)
+    expect(h.uvPxPerTexel()).toBe(1)
 
     h.edits.resetUvZoom()
     await whenSettled()
-    expect(h.uvPxPerTexel[0]()).toBe(4)
+    expect(h.uvPxPerTexel()).toBe(4)
   })
 
   it('scrolls the selected UV rect into view with margins clamped to the viewport', () => {
@@ -291,7 +299,7 @@ describe('useModelUvEdit', () => {
     edits.onUvWheel(event)
     await whenSettled()
 
-    expect(uvPxPerTexel[0]()).toBe(5)
+    expect(uvPxPerTexel()).toBe(5)
     expect(event.preventDefault).toHaveBeenCalled()
     // Anchor x = 60-10+40 = 90 → newScroll = 90 * (5/4) - 50 = 62.5.
     expect(viewportEl.scrollLeft).toBeCloseTo(62.5)
@@ -304,7 +312,7 @@ describe('useModelUvEdit', () => {
     const pinch = async (deltaY: number) => {
       edits.onUvWheel({ ctrlKey: true, deltaY, preventDefault: vi.fn() } as unknown as WheelEvent)
       await whenSettled()
-      return uvPxPerTexel[0]()
+      return uvPxPerTexel()
     }
 
     expect(await pinch(-8)).toBe(4)
@@ -328,7 +336,7 @@ describe('useModelUvEdit', () => {
 
     edits.onUvWheel(event)
 
-    expect(uvPxPerTexel[0]()).toBe(4)
+    expect(uvPxPerTexel()).toBe(4)
     expect(event.preventDefault).not.toHaveBeenCalled()
   })
 
@@ -424,14 +432,14 @@ describe('useModelUvEdit', () => {
     expect(second!.uv.east).toEqual({ uv: [8, 10], uv_size: [2, 2] })
     expect(h.historyLabels).toEqual([])
     // Picking a face elsewhere starts the selection over.
-    h.selectedFace[1]('up')
+    h.setSelectedFace('up')
     await whenSettled()
     expect(h.edits.selectedFaces()).toEqual(['up'])
   })
 
   it('draws the faces of the selected cubes, the primary face on top', async () => {
     const h = createHarness(makeCube({ size: [2, 3, 1], uv: [1, 2] }))
-    h.selectedFace[1]('east')
+    h.setSelectedFace('east')
     await whenSettled()
     const boxes = h.edits.uvFaceBoxes()
     expect(boxes).toHaveLength(6)
@@ -448,7 +456,7 @@ describe('useModelUvEdit', () => {
     const h = createHarness(makeCube({ size: [1, 1, 1], uv: [0, 0] }))
     h.currentBone()!.cubes.push(makeCube({ size: [1, 1, 1], uv: [4, 4] }))
     h.publishGeometry()
-    h.edits.showAllUvs[1](true)
+    h.edits.setShowAllUvs(true)
     await whenSettled()
     expect(h.edits.uvFaceBoxes()).toHaveLength(12)
     expect(h.edits.uvFaceBoxes().every(box => !box.dim)).toBe(true)
@@ -518,7 +526,7 @@ describe('useModelUvEdit', () => {
     h.edits.pasteFaces()
     if (!isFaceUv(h.cube.uv)) throw new Error('expected per-face UV')
     expect(h.cube.uv.south).toEqual({ uv: [1, 1], uv_size: [2, 2], uv_rotation: 90 })
-    expect(h.document[0]()!.formatVersion).toBe('1.21.0')
+    expect(h.document()!.formatVersion).toBe('1.21.0')
   })
 
   it.each(['move paint', 'click corner', 'click fractional corner'])(
@@ -546,7 +554,7 @@ describe('useModelUvEdit', () => {
       const h = createHarness(parsed.geometries[0]!.bones[0]!.cubes[0]!)
       const moved = vi.fn()
       h.edits.setFacesMovedListener(moved)
-      h.edits.moveTextureWithUv[1](true)
+      h.edits.setMoveTextureWithUv(true)
       await whenSettled()
       const target = {
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 256, height: 256 }),
@@ -575,9 +583,7 @@ describe('useModelUvEdit', () => {
         )
         h.edits.onUvPointerDown(corner)
         h.edits.onUvPointerUp(corner)
-        const saved = JSON.parse(serializeGeometryDocument(h.document[0]()!))[
-          'minecraft:geometry'
-        ][0]
+        const saved = JSON.parse(serializeGeometryDocument(h.document()!))['minecraft:geometry'][0]
         expect(saved.bones[0].cubes[0].uv.north).toEqual(north)
       }
     }
@@ -592,7 +598,7 @@ describe('useModelUvEdit', () => {
     await whenSettled()
     const moved = vi.fn()
     h.edits.setFacesMovedListener(moved)
-    h.edits.moveTextureWithUv[1](true)
+    h.edits.setMoveTextureWithUv(true)
     await whenSettled()
     const target = {
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 64, height: 64 }),

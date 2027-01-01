@@ -15,8 +15,8 @@ import { paneViewState } from '~/workbench/editor/paneViewState'
 import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext'
 import { ideContributions } from '~/workbench/editor/ideCompositionStore'
 import type { IdeFeatureCatalog } from '~/workbench/editor/ideFeatureCatalog'
-import { useNativeEditorAdapters } from './nativeAdapterRegistry'
-import type { EditorPaneBinding } from './group'
+import { usePaneAdapters } from './paneAdapters'
+import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 
 export type WorkbenchPaneInput = {
   tab: IdeTab | null
@@ -26,7 +26,7 @@ export type WorkbenchPaneInput = {
   tabHost: TabHost
   currentTabs?: () => readonly IdeTab[]
   /** Canonical membership/selection query; a tab command revokes admission immediately. */
-  isCurrentTab(tab: IdeTab, host: TabHost): boolean
+  isCurrentTab(tab: IdeTab): boolean
   /** Whether the user sees the pane. A hidden one saves its state, but opens nothing. */
   isShown?(): boolean
   binding: EditorPaneBinding
@@ -40,34 +40,30 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       if (path && readonly) return retainReadonlyResourcePath(path)
     }
   )
-  const { session, loading, error, retry, hostFor } = useTabSession(
+  const { tabHost } = input
+  const { session, loading, error, retry } = useTabSession(
     () => input.tab,
-    () => input.tabHost,
+    tabHost,
     tab =>
       input.currentTabs ? (input.currentTabs().find(current => current.id === tab.id) ?? null) : tab
   )
   let active = true
-  const isCurrent = (owner: EditorSession, paneKey: string) => {
-    const host = hostFor(owner)
-    return (
-      active &&
-      !!host &&
-      input.isCurrentTab(owner.tab, host) &&
-      host.get(owner.tab.id, owner.tab) === owner &&
-      `${owner.tab.id}:${host.identity(owner.tab)}` === paneKey
-    )
-  }
+  const isCurrent = (owner: EditorSession, paneKey: string) =>
+    active &&
+    input.isCurrentTab(owner.tab) &&
+    tabHost.get(owner.tab.id, owner.tab) === owner &&
+    `${owner.tab.id}:${tabHost.identity(owner.tab)}` === paneKey
   const currentSession = () => {
     const tab = input.tab
-    const current = tab && input.tabHost.get(tab.id, tab)
-    return current && input.isCurrentTab(current.tab, input.tabHost) ? current : null
+    const current = tab && tabHost.get(tab.id, tab)
+    return current && input.isCurrentTab(current.tab) ? current : null
   }
   const history = useEditorSessionBinding(session, currentSession)
   const actions = createMemo<EditorPaneActionBridge | null>(() => {
     const owner = session(),
       bridge = input.actions
     if (!owner || !bridge) return null
-    const paneKey = `${owner.tab.id}:${input.tabHost.identity(owner.tab)}`
+    const paneKey = `${owner.tab.id}:${tabHost.identity(owner.tab)}`
     return {
       ...bridge,
       emit: event => {
@@ -88,7 +84,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       !tab ||
       !bridge ||
       current.tab.id !== tab.id ||
-      input.tabHost.get(tab.id, tab) !== current
+      tabHost.get(tab.id, tab) !== current
     )
       return null
     return {
@@ -100,7 +96,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     }
   })
   const key = createMemo(() =>
-    input.tab ? `${input.tab.id}:${input.tabHost.identity(input.tab)}` : 'empty'
+    input.tab ? `${input.tab.id}:${tabHost.identity(input.tab)}` : 'empty'
   )
   const props = createMemo(() => {
     const current = context()
@@ -109,13 +105,13 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       : {}
   })
   const registrations = () => {
-    input.tabHost.definitionRevision()
+    tabHost.definitionRevision()
     return (
-      (input.tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.nativeEditors ??
-      ideContributions().nativeEditors
+      (tabHost.definitionRegistry as Partial<IdeFeatureCatalog> | null)?.paneRegistrations ??
+      ideContributions().paneRegistrations
     )
   }
-  const native = useNativeEditorAdapters(
+  const adapters = usePaneAdapters(
     {
       kind: createMemo(() => input.tab?.kind ?? null),
       key,
@@ -135,7 +131,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       kind: input.tab?.kind,
       pending: loading(),
       failure: error(),
-      registered: native.native(),
+      registered: adapters.hasAdapter(),
       key: key()
     }),
     ({ kind, pending, failure, registered, key }) => {
@@ -149,9 +145,9 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     }
   )
   let pendingFocus: { key: string; mayFocus: () => boolean } | null = null
+  let pendingReload: { key: string; owner: EditorSession | null } | null = null
   let pendingReveal: {
     key: string
-    host: TabHost
     line?: number
     column?: number
     isCurrent?: () => boolean
@@ -159,32 +155,39 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
   const handle = () =>
     untrack(() => {
       const owner = currentSession()
-      const paneKey = owner ? `${owner.tab.id}:${input.tabHost.identity(owner.tab)}` : ''
-      return owner && native.ownsSession(owner, paneKey) ? native.handle() : null
+      const paneKey = owner ? `${owner.tab.id}:${tabHost.identity(owner.tab)}` : ''
+      return owner && adapters.ownsSession(owner, paneKey) ? adapters.handle() : null
     })
   createEffect(
     () => ({
-      nativeHandle: native.handle(),
+      paneHandle: adapters.handle(),
       key: key(),
-      host: input.tabHost,
       focused: input.focused
     }),
-    ({ nativeHandle, key, host, focused }) => {
+    ({ paneHandle, key, focused }) => {
       // Leaving a tab before its editor loads drops the request, so previewing it later keeps focus.
       if (pendingFocus?.key !== key) pendingFocus = null
-      if (nativeHandle && pendingFocus) {
+      if (paneHandle && pendingFocus) {
         const { mayFocus } = pendingFocus
         pendingFocus = null
-        if (focused && mayFocus()) nativeHandle.focusEditor?.()
+        if (focused && mayFocus()) paneHandle.focusEditor?.()
+      }
+      const reload = pendingReload
+      if (reload) {
+        if (
+          reload.key !== key ||
+          (reload.owner && currentSession() !== reload.owner) ||
+          input.isShown?.() === false
+        ) {
+          pendingReload = null
+        } else if (paneHandle && handle() === paneHandle) {
+          pendingReload = null
+          void paneHandle.reload?.()
+        }
       }
       const reveal = pendingReveal
       if (reveal) {
-        if (
-          !focused ||
-          reveal.key !== key ||
-          reveal.host !== host ||
-          reveal.isCurrent?.() === false
-        ) {
+        if (!focused || reveal.key !== key || reveal.isCurrent?.() === false) {
           pendingReveal = null
         } else {
           const current = handle()
@@ -198,26 +201,27 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
   )
   // Saves before a replacement is published. It must not depend on the focus: saving copies the
   // state of the tab.
-  createEffect(native.handle, nativeHandle => () => {
-    void nativeHandle?.persistTransientState?.()
+  createEffect(adapters.handle, paneHandle => () => {
+    void paneHandle?.persistTransientState?.()
   })
   onCleanup(() => {
     active = false
+    pendingReload = null
     pendingReveal = null
   })
   return {
     get panels() {
-      return native.handle()?.panels
+      return adapters.handle()?.panels
     },
     get capabilities() {
-      return native.handle()?.capabilities
+      return adapters.handle()?.capabilities
     },
     beforeClose: () => handle()?.beforeClose?.(),
     get format() {
       return input.services?.readonly ? undefined : handle()?.format
     },
     get canFormat() {
-      return input.services?.readonly ? undefined : native.handle()?.canFormat
+      return input.services?.readonly ? undefined : adapters.handle()?.canFormat
     },
     focusEditor() {
       const current = handle()
@@ -229,9 +233,7 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       if (!active || isCurrent?.() === false) return
       const current = handle()
       // The tab can be active before its lazy renderer has attached a handle.
-      pendingReveal = current
-        ? null
-        : { key: untrack(key), host: input.tabHost, line, column, isCurrent }
+      pendingReveal = current ? null : { key: untrack(key), line, column, isCurrent }
       current?.revealPosition?.(line, column)
     },
     flush: () => handle()?.flush?.(),
@@ -250,9 +252,9 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       else void history.redo()
     },
     canUndo: () =>
-      !input.services?.readonly && Boolean(native.handle()?.canUndo?.() || history.canUndo()),
+      !input.services?.readonly && Boolean(adapters.handle()?.canUndo?.() || history.canUndo()),
     canRedo: () =>
-      !input.services?.readonly && Boolean(native.handle()?.canRedo?.() || history.canRedo()),
+      !input.services?.readonly && Boolean(adapters.handle()?.canRedo?.() || history.canRedo()),
     get copySelection() {
       return handle()?.copySelection
     },
@@ -263,13 +265,13 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
       return input.services?.readonly ? undefined : handle()?.pasteClipboard
     },
     get canCopySelection() {
-      return native.handle()?.canCopySelection
+      return adapters.handle()?.canCopySelection
     },
     get canCutSelection() {
-      return input.services?.readonly ? undefined : native.handle()?.canCutSelection
+      return input.services?.readonly ? undefined : adapters.handle()?.canCutSelection
     },
     get canPasteClipboard() {
-      return input.services?.readonly ? undefined : native.handle()?.canPasteClipboard
+      return input.services?.readonly ? undefined : adapters.handle()?.canPasteClipboard
     },
     get selectAll() {
       return handle()?.selectAll
@@ -277,8 +279,11 @@ export function createWorkbenchPane(input: WorkbenchPaneInput): EditorPaneHandle
     get revert() {
       return input.services?.readonly ? undefined : handle()?.revert
     },
-    get reload() {
-      return handle()?.reload
+    reload() {
+      if (!active || input.isShown?.() === false) return
+      const current = handle()
+      if (current) return current.reload?.()
+      pendingReload = { key: untrack(key), owner: currentSession() }
     }
   }
 }

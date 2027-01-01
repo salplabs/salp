@@ -12,7 +12,7 @@ import { flattenActionGroups } from '~/utils/actions'
 
 describe('IDE composition', () => {
   beforeEach(async () => {
-    const { createIdeComposition } = await import('~/features/composeIdeContributions')
+    const { createIdeComposition } = await import('../../../solid/features/ideFeatures')
     installIdeComposition(createIdeComposition)
     await Promise.all(
       ideContributions()
@@ -33,7 +33,7 @@ describe('IDE composition', () => {
         .list()
         .map(editor => editor.type)
     ).toEqual(expect.arrayContaining(['flow', 'world', 'structure']))
-    const { ideFeatureDescriptors } = await import('~/features/ideFeatures')
+    const { ideFeatureDescriptors } = await import('../../../solid/features/ideFeatures')
     expect(
       ideContributions()
         .listFeatures()
@@ -43,8 +43,8 @@ describe('IDE composition', () => {
 
   it('waits for project closure once and reuses shared native registrations in the next project', async () => {
     const catalog = ideContributions()
-    const adapter = catalog.nativeEditors.adapter('image')
-    const renderer = catalog.nativeEditors.renderer('texture')
+    const adapter = catalog.paneRegistrations.adapter('image')
+    const renderer = catalog.paneRegistrations.renderer('texture')
     expect(adapter).toBeDefined()
     expect(renderer).toBeDefined()
     const host = new TabHost()
@@ -66,18 +66,18 @@ describe('IDE composition', () => {
     await closing
     expect(host.resources.list()).toHaveLength(0)
     expect(ideContributions().get('flow').type).toBe('flow')
-    expect(catalog.nativeEditors.adapter('image')).toBe(adapter)
-    expect(catalog.nativeEditors.renderer('texture')).toBe(renderer)
+    expect(catalog.paneRegistrations.adapter('image')).toBe(adapter)
+    expect(catalog.paneRegistrations.renderer('texture')).toBe(renderer)
 
     const nextProject = new TabHost()
     const nextRegistration = configureIdeFeatureEditors(nextProject)
     expect(nextProject.definitionRegistry).toBe(catalog)
     await nextProject.definitionRegistry!.ensure?.('image')
-    expect(catalog.nativeEditors.adapter('image')).toBe(adapter)
-    expect(catalog.nativeEditors.renderer('texture')).toBe(renderer)
+    expect(catalog.paneRegistrations.adapter('image')).toBe(adapter)
+    expect(catalog.paneRegistrations.renderer('texture')).toBe(renderer)
     await nextRegistration.close()
-    expect(catalog.nativeEditors.adapter('image')).toBe(adapter)
-    expect(catalog.nativeEditors.renderer('texture')).toBe(renderer)
+    expect(catalog.paneRegistrations.adapter('image')).toBe(adapter)
+    expect(catalog.paneRegistrations.renderer('texture')).toBe(renderer)
   })
 
   it('reports failed host closure without retiring another host catalog', async () => {

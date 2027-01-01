@@ -1,11 +1,4 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  markRaw,
-  onCleanup,
-  untrack
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, markRaw, onCleanup } from '@solidjs/signals'
 import { projectFormatter } from '~/utils/projectFormatting'
 import { projectMetadataIo } from '~/utils/projectMetadata'
 import {
@@ -13,14 +6,13 @@ import {
   type CaptureFileChangeNotifications
 } from '~/utils/projectOperation'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
-import { applyAuthoredFeaturePlan, authoredPublishOptions } from '~/utils/authoredFeaturePlan'
-import { authoredCreateConflicts, createAuthoredPlanCapture } from '~/utils/authoredPlanCapture'
 import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
 import { previewReleaseRevision } from '~/shared/preview/previewReleaseRevision'
 
 import { AssetChangeBus, type AssetContent, type AssetKind } from '@salplabs/asset-source'
-import type { AuthoredPlanWrite, WorkspaceSources } from '@salplabs/ide-core/workspace'
+import type { FilePlanWrite } from '@salplabs/ide-core/file-plan'
+import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import {
   discoverProjectFiles,
   requestFeatureCatalog,
@@ -67,11 +59,6 @@ import {
   parseVanillaResourcePath,
   vanillaResourcePath
 } from '@salplabs/ide-runtime/vanilla-resource'
-import {
-  writeProjectAssetBytes,
-  writeProjectAssetText,
-  type WorkspaceFileChangeNotificationOptions
-} from '~/utils/projectAssetWriter'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useLanguageService } from './useLanguageService'
 import type { useProjectWorkspace } from './useProjectWorkspace'
@@ -135,7 +122,9 @@ type IdePreviewServicesOptions = {
  */
 export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const { workspace, documents, languageService } = options
-  const featureImportsState = createSignal<'not-built' | 'stale' | 'ready'>('not-built')
+  const [featureImportsState, setFeatureImportsState] = createSignal<
+    'not-built' | 'stale' | 'ready'
+  >('not-built')
   let featureGroupsRequest = 0
   let releasePreviewAssets: (() => void) | undefined
   const frames = createDocumentFrames(
@@ -159,22 +148,18 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const retireProject = () => {
     frames.clear()
     featureGroupsRequest++
-    featureImportsState[1](() => 'not-built')
+    setFeatureImportsState(() => 'not-built')
     releasePreviewAssets?.()
   }
   const stopProject = workspace.subscribeProjectChange?.(retireProject)
   const stopActivation = documents.subscribeActivation?.(retireProject)
   if (!stopProject || !stopActivation)
     createEffect(
-      () =>
-        (() =>
-          [
-            !stopProject && workspace.project(),
-            !stopActivation && documents.activationRevision()
-          ] as const)(),
-      (_nativeNext, _nativePrevious) => {
-        untrack(retireProject)
-      },
+      () => [
+        !stopProject && workspace.project(),
+        !stopActivation && documents.activationRevision()
+      ],
+      retireProject,
       { defer: true }
     )
   onCleanup(() => {
@@ -186,14 +171,12 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   createEffect(
     () =>
       [
-        languageService.connection[0](),
-        languageService.indexRevision[0](),
-        languageService.indexReady[0]()
+        languageService.connection(),
+        languageService.indexRevision(),
+        languageService.indexReady()
       ] as const,
-    (_nativeNext, _nativePrevious) => {
-      untrack(() => {
-        featureGroupsRequest++
-      })
+    () => {
+      featureGroupsRequest++
     },
     { defer: true }
   )
@@ -202,7 +185,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
    * under it. Both only grow, so their sum changes whenever either does, and
    * previews keyed on it reload after an edit or a stable/preview switch.
    */
-  const previewRevision = () => languageService.indexRevision[0]() + previewReleaseRevision()
+  const previewRevision = () => languageService.indexRevision() + previewReleaseRevision()
   const assetChanges = new AssetChangeBus()
   const assetKindForPath = createAssetKindResolver()
   let assetRevision = 0
@@ -268,88 +251,18 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     })
   }
 
-  async function writeBytes(
+  async function writeAsset(
     opened: OpenedProject,
     sources: WorkspaceSources,
     path: string,
-    bytes: Uint8Array,
-    kind: AssetKind = 'texture'
-  ): Promise<void> {
+    content: string | Uint8Array
+  ) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
-    const isCurrent = () =>
-      !!operation &&
-      operation.project === opened &&
-      operation.sources === sources &&
-      operation.isCurrent()
-    if (!operation || !isCurrent()) throw new Error('Workspace source write is stale')
-    const notify = captureFileChangeNotifications()
-    const isNew = !(await operation.fs.exists(path).catch(() => true))
-    let written = false
-    await writeProjectAssetBytes({
-      sources,
-      isCurrent,
-      fs: {
-        ...operation.fs,
-        writeBytes: async (path, bytes) => {
-          await operation.fs.writeBytes(path, bytes)
-          written = true
-        }
-      },
-      session: opened.session,
-      path,
-      bytes,
-      kind,
-      notifyWorkspaceFileChange: notify,
-      emitAssetChange,
-      markProjectIndexDirty
-    })
-    // A skipped write still retires; a completed storage effect keeps its result.
-    if (!written && !isCurrent()) operation.assertCurrent()
-    if (written && isNew) options.fileCreated?.()
-  }
-
-  /** Write a text file the language service and index read: it is published with its source. */
-  async function writeText(
-    opened: OpenedProject,
-    sources: WorkspaceSources,
-    path: string,
-    source: string
-  ): Promise<void> {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
-    const isCurrent = () =>
-      !!operation &&
-      operation.project === opened &&
-      operation.sources === sources &&
-      operation.isCurrent()
-    if (!operation || !isCurrent()) throw new Error('Workspace source write is stale')
-    const isNew = !(await operation.fs.exists(path).catch(() => true))
-    // A new file, or one of Salp's own; the text of the others is their author's.
-    if (isNew || path.startsWith('salp/'))
-      source = await projectFormatter(operation.fs)(path, source)
-    let written = false
-    await writeProjectAssetText({
-      sources,
-      isCurrent,
-      fs: {
-        ...operation.fs,
-        writeText: async (path, text) => {
-          await operation.fs.writeText(path, text)
-          written = true
-        }
-      },
-      session: opened.session,
-      path,
-      source,
-      notifyWorkspaceFileChange: captureFileChangeNotifications(),
-      emitAssetChange,
-      markProjectIndexDirty
-    })
-    if (!written && !isCurrent()) operation.assertCurrent()
-    // An open editor of the file shows the write (or a conflict when it has
-    // unsaved edits); otherwise the next read would return its stale buffer.
-    const resource = written && isCurrent() ? documents.getResource(path) : undefined
-    if (resource) await resource.applyExternal(source)
-    if (written && isNew) options.fileCreated?.()
+    if (!operation || operation.project !== opened || operation.sources !== sources)
+      throw new Error('Workspace source write is stale')
+    const { writeStudioFile } = await import('~/utils/filePlan')
+    if (await writeStudioFile(operation, documents, publisher, path, content))
+      options.fileCreated?.()
   }
 
   const previewAssets = createMemo(() => {
@@ -378,15 +291,14 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   })
   const previewAssetStore = previewAssets
 
-  const captureFileChangeNotifications: CaptureFileChangeNotifications = () => {
-    const operation = captureProjectOperation(workspace.currentProject, documents)
+  const captureFileChangeNotifications: CaptureFileChangeNotifications = operation => {
     const notifyLsp = languageService.captureWorkspaceFileChanges()
     const notify: ReturnType<CaptureFileChangeNotifications> = async (
       path,
       source,
       notificationOptions = {}
     ) => {
-      if (!operation?.isCurrent()) return
+      if (!operation.isCurrent()) return
       if (notificationOptions.emitAssetChange !== false) operation.sources.invalidate(path)
       const draft =
         notificationOptions.overlay &&
@@ -410,7 +322,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       })
     }
     notify.batch = async (changes, notificationOptions = {}) => {
-      if (!operation?.isCurrent()) return
+      if (!operation.isCurrent()) return
       if (notificationOptions.emitAssetChange !== false)
         for (const change of changes) operation.sources.invalidate(change.path)
       try {
@@ -433,14 +345,6 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     return notify
   }
 
-  async function notifyWorkspaceFileChange(
-    path: string,
-    source: string | null,
-    notificationOptions: WorkspaceFileChangeNotificationOptions = {}
-  ) {
-    await captureFileChangeNotifications()(path, source, notificationOptions)
-  }
-
   function emitAssetChange(change: { path: string; kind: AssetKind; content?: AssetContent }) {
     assetChanges.emit({ ...change, revision: ++assetRevision })
   }
@@ -450,8 +354,8 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   // indexRevision when that scan completes. Read the connection at call time
   // so attaching/recovering LSP does not replace a context and reload its pane.
   function indexedConnection(opened: OpenedProject) {
-    if (workspace.currentProject() !== opened || !languageService.indexReady[0]()) return null
-    return languageService.connection[0]()
+    if (workspace.currentProject() !== opened || !languageService.indexReady()) return null
+    return languageService.connection()
   }
 
   /**
@@ -510,27 +414,30 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   const featureGroup = async (opened: OpenedProject, path: string) =>
     requestFeatureGroup(layeredQueries(opened), path, parseVanillaResourcePath(path)?.version)
 
-  /** A new file as one authored plan; refuses a path on disk or open in an editor. */
-  async function createFile(opened: OpenedProject, write: AuthoredPlanWrite) {
+  const publisher = {
+    captureFileChangeNotifications,
+    emitAssetChange,
+    scheduleWatchBuild: (path?: string) => options.scheduleWatchBuild?.(path),
+    markProjectIndexDirty,
+    refreshGitStatus: options.refreshGitStatus
+  }
+
+  /** A new file as one plan; refuses a path on disk or open in an editor. */
+  async function createFile(
+    opened: OpenedProject,
+    sources: WorkspaceSources,
+    write: FilePlanWrite
+  ) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
-    if (!operation || operation.project !== opened) throw new Error('Project operation is stale.')
-    const publish = authoredPublishOptions({
-      captureFileChangeNotifications,
-      emitAssetChange,
-      scheduleWatchBuild: () => options.scheduleWatchBuild?.(),
-      markProjectIndexDirty,
-      refreshGitStatus: options.refreshGitStatus
-    })
-    const capture = createAuthoredPlanCapture(operation, documents)
-    if ((await authoredCreateConflicts(capture, documents, [write.path])).length)
-      throw new Error(`${write.path} already exists.`)
-    await applyAuthoredFeaturePlan({
-      operation,
-      documents,
-      capture,
-      writes: [write],
-      ...publish
-    })
+    if (!operation || operation.project !== opened || operation.sources !== sources)
+      throw new Error('Project operation is stale.')
+    const { createFilePlan } = await import('~/utils/filePlan')
+    const plan = createFilePlan(operation, documents, publisher)
+    await plan.create(
+      [write.path],
+      () => [write],
+      () => `${write.path} already exists.`
+    )
     options.fileCreated?.()
   }
 
@@ -573,8 +480,12 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
         }
       },
       createText: (path, source) =>
-        createFile(opened, { path, bytes: new TextEncoder().encode(source), text: source }),
-      createBytes: (path, bytes) => createFile(opened, { path, bytes }),
+        createFile(opened, readers.sources, {
+          path,
+          bytes: new TextEncoder().encode(source),
+          text: source
+        }),
+      createBytes: (path, bytes) => createFile(opened, readers.sources, { path, bytes }),
       ...(options.removeFile
         ? {
             deleteFile: async (path: string) => {
@@ -626,7 +537,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
           if (!connection) throw new Error('Project language analysis is not ready.')
           return requestMaterials(connection)
         }),
-      indexReady: languageService.indexReady[0],
+      indexReady: languageService.indexReady,
       indexError: languageService.indexError,
       requestFeatureGroup: path => currentResult(() => featureGroup(opened, path)),
       requestModelAssets: path => currentResult(() => modelAssets(opened, path)),
@@ -656,9 +567,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       listFiles: () => currentResult(() => listProjectFilesCached(opened)),
       parseJsonc,
       writeText: (path: string, text: string) =>
-        currentResult(() => writeText(opened, readers.sources, path, text)),
+        currentResult(() => writeAsset(opened, readers.sources, path, text)),
       writeBytes: (path: string, bytes: Uint8Array) =>
-        currentResult(() => writeBytes(opened, readers.sources, path, bytes)),
+        currentResult(() => writeAsset(opened, readers.sources, path, bytes)),
       ...(options.removeFile
         ? { removeFile: (path: string) => currentResult(() => options.removeFile!(path)) }
         : {}),
@@ -673,7 +584,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     const readers = previewReaders(opened)
     return {
       revision: previewRevision,
-      indexReady: languageService.indexReady[0],
+      indexReady: languageService.indexReady,
       indexError: languageService.indexError,
       ...readers,
       paletteStore: texturePaletteStoreFor(opened),
@@ -732,20 +643,20 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       ...(options.projectNamespace ? { projectNamespace: options.projectNamespace } : {}),
       ...(options.packRoots ? { packRoots: options.packRoots } : {}),
       writeBytes: (path: string, bytes: Uint8Array) =>
-        writeBytes(opened, readers.sources, path, bytes),
-      writeText: (path: string, text: string) => writeText(opened, readers.sources, path, text),
+        writeAsset(opened, readers.sources, path, bytes),
+      writeText: (path: string, text: string) => writeAsset(opened, readers.sources, path, text),
       parseJsonc
     }
   })
 
   let projectIndexVersion = 0
-  const projectIndexRevision = createSignal(0)
+  const [projectIndexRevision, setProjectIndexRevision] = createSignal(0)
   let projectFilesCacheProject: OpenedProject | null = null
   let projectFilesCacheRevision = -1
   let projectFilesCachePromise: Promise<string[]> | null = null
 
   function markProjectIndexDirty() {
-    projectIndexRevision[1](++projectIndexVersion)
+    setProjectIndexRevision(++projectIndexVersion)
     projectFilesCacheProject = null
     projectFilesCacheRevision = -1
     projectFilesCachePromise = null
@@ -774,7 +685,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     if (!opened) return []
     const connection = indexedConnection(opened)
     if (!connection) return []
-    const revision = languageService.indexRevision[0]()
+    const revision = languageService.indexRevision()
     const session = opened.session
     const storageRevision = documents.controller.storageRevision
     const operation = captureProjectOperation(
@@ -783,7 +694,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       () =>
         request === featureGroupsRequest &&
         indexedConnection(opened) === connection &&
-        languageService.indexRevision[0]() === revision &&
+        languageService.indexRevision() === revision &&
         opened.session === session &&
         documents.controller.storageRevision === storageRevision
     )
@@ -795,14 +706,14 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       ])
     )
     operation.assertCurrent()
-    featureImportsState[1](() => (!graph.built ? 'not-built' : graph.current ? 'ready' : 'stale'))
+    setFeatureImportsState(() => (!graph.built ? 'not-built' : graph.current ? 'ready' : 'stale'))
     return includeBuildDependencies(groups, graph)
   }
 
   /** A vanilla seed's members layer over the project; the release answers alone without a session. */
   async function requestFeatureGroupFor(path: string) {
     const vanilla = parseVanillaResourcePath(path)?.version
-    const connection = languageService.connection[0]() ?? (vanilla ? vanillaQueries : null)
+    const connection = languageService.connection() ?? (vanilla ? vanillaQueries : null)
     if (!connection) throw new Error('Language service is not ready.')
     return requestFeatureGroup(connection, path, vanilla)
   }
@@ -892,7 +803,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
 
   /** Bases of a duplicable kind in the language session's index (it follows open buffers). */
   async function requestFeatureCatalogFor(kind: string) {
-    const connection = languageService.connection[0]()
+    const connection = languageService.connection()
     if (!connection) throw new Error('Language service is not ready.')
     return requestFeatureCatalog(connection, kind)
   }
@@ -900,9 +811,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
   return {
     assetChanges,
     featureImportsState,
-    emitAssetChange,
-    notifyWorkspaceFileChange,
-    captureFileChangeNotifications,
+    publisher,
     previewAssetStore,
     projectResourceServices,
     modelPreviewContext,
@@ -910,7 +819,6 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
     particlePreviewContext,
     projectIndexRevision,
     currentIndexRevision: () => projectIndexVersion,
-    markProjectIndexDirty,
     listProjectFilesCached,
     requestFeatureGroups: requestFeatureGroupsFor,
     requestFeatureGroup: requestFeatureGroupFor,

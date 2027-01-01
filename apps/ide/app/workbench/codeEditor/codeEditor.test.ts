@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { setKeybindOverride } from '~/utils/actions'
@@ -56,7 +57,7 @@ describe('a text without a file', () => {
     shown.update({ modelValue: 'two', documentKey: 'two' })
     host.mount(parent)
     expect(shown.editor.view).toBe(editor.view)
-    expect(parent.querySelectorAll('.salp-code')).toHaveLength(1)
+    expect(parent.querySelectorAll('.pegea')).toHaveLength(1)
     lastHandle.selectAll()
     expect(shown.selection()).toEqual([0])
     host.handle.selectAll()
@@ -135,7 +136,7 @@ describe('the place of the user', () => {
     let load = (_: string) => {}
     const resource = createDocumentResource({
       identity: 'late.txt',
-      parse: async source => source,
+      readValue: readTextDocument,
       initialRead: () => new Promise<string>(resolve => (load = resolve))
     })
     const kept = { textSelection: { ranges: [{ anchor: 2, head: 4 }], main: 0 } }
@@ -168,7 +169,7 @@ describe('the place of the user', () => {
           identity: path,
           sourcePath: path,
           initialSource,
-          parse: async source => source
+          readValue: readTextDocument
         })
       ).resource
     const [a, b] = [create('a', 'one two'), create('b', 'x')]
@@ -261,7 +262,7 @@ it('follows the preferences of the user while it is open', () => {
   const { editor } = openEditor({ modelValue: 'a' })
   const numbers = () => {
     editor.view.flush()
-    return editor.view.dom.querySelectorAll('.salp-code-line-numbers').length
+    return editor.view.dom.querySelectorAll('.pegea-line-numbers').length
   }
   expect(numbers()).toBe(1)
   updatePreference('editorLineNumbers', false)

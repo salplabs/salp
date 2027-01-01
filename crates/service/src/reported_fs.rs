@@ -204,6 +204,10 @@ impl ProjectFs for ReportedFs {
     fn native_root(&self) -> Option<&Path> {
         self.inner.native_root()
     }
+    fn has_separate_targets(&self) -> bool {
+        self.inner.has_separate_targets()
+    }
+
     fn resolve_target<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Utf8PathBuf> {
         self.inner.resolve_target(path)
     }

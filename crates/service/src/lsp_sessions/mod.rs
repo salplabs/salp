@@ -22,6 +22,7 @@ pub(crate) const LSP_AWAIT_FALLBACK: Duration = Duration::from_millis(250);
 /// under client request watchdogs.
 pub(crate) const LSP_AWAIT_LIMIT_MILLIS: u64 = 5_000;
 
+mod open_documents;
 #[cfg(not(target_arch = "wasm32"))]
 mod outside;
 mod queries;

@@ -70,14 +70,14 @@ export function useExplorerCommands(options: {
     () => host.projectKey ?? host.projectName ?? 'salp-project',
     options.clipboardStore
   )
-  const inputValue = createSignal('')
-  const pending = createSignal(false)
+  const [inputValue, setInputValue] = createSignal('')
+  const [pending, setPending] = createSignal(false)
   let pendingRequest = 0
   function beginPending() {
     const request = ++pendingRequest
-    pending[1](() => true)
+    setPending(() => true)
     return () => {
-      if (request === pendingRequest) pending[1](() => false)
+      if (request === pendingRequest) setPending(() => false)
     }
   }
   let active = true
@@ -105,7 +105,7 @@ export function useExplorerCommands(options: {
       selectedConnectedPaths,
       loading,
       error,
-      pending: pending[0]()
+      pending: pending()
     }
   })
   const trash = useExplorerTrash({ ...options, beginPending })
@@ -148,13 +148,13 @@ export function useExplorerCommands(options: {
     if (!operation) return
     const request = ++inputRequest
     inputOwner = operation
-    tree.renamingPath[1](() => null)
-    tree.filterInput[1]('')
+    tree.setRenamingPath(() => null)
+    tree.setFilterInput('')
     try {
       if (parent) await operation.run(() => tree.expand(parent))
       if (request !== inputRequest || !operation.isCurrent()) return
-      inputValue[1](() => '')
-      tree.pendingCreate[1](() => ({ parent, kind }))
+      setInputValue(() => '')
+      tree.setPendingCreate(() => ({ parent, kind }))
     } catch (error) {
       if (operation.isCurrent()) reportError('Could not create file or folder', error)
     }
@@ -164,16 +164,14 @@ export function useExplorerCommands(options: {
     tree.findEntry(from)?.kind === 'file' ? renamedFileName(value, baseName(from)) : value
 
   const inputMessage = createMemo(() => {
-    const create = tree.pendingCreate[0]()
+    const create = tree.pendingCreate()
     if (create) {
-      return inputValue[0]()
-        ? validateEntryName(inputValue[0](), tree.siblingNames(create.parent))
-        : null
+      return inputValue() ? validateEntryName(inputValue(), tree.siblingNames(create.parent)) : null
     }
-    const renaming = tree.renamingPath[0]()
+    const renaming = tree.renamingPath()
     if (renaming) {
       return validateEntryName(
-        renameInput(renaming, inputValue[0]()),
+        renameInput(renaming, inputValue()),
         tree.siblingNames(parentPath(renaming)),
         baseName(renaming)
       )
@@ -184,22 +182,8 @@ export function useExplorerCommands(options: {
   function cancelInput() {
     inputRequest++
     inputOwner = null
-    tree.pendingCreate[1](() => null)
-    tree.renamingPath[1](() => null)
-  }
-
-  async function ensureDirectories(
-    operation: SidebarProjectOperation,
-    path: string
-  ): Promise<string[]> {
-    const created: string[] = []
-    for (const directory of ancestorPaths(path)) {
-      if (await operation.fs.exists(directory)) continue
-      await operation.fs.createDirectory(directory)
-      await operation.run(() => host.notifyMutation({ kind: 'mkdir', path: directory }))
-      created.push(directory)
-    }
-    return created
+    tree.setPendingCreate(() => null)
+    tree.setRenamingPath(() => null)
   }
 
   /** Where `directory` creates structures: itself or its pack's structures folder, else null. */
@@ -252,9 +236,9 @@ export function useExplorerCommands(options: {
   }
 
   async function commitCreate() {
-    const create = tree.pendingCreate[0]()
+    const create = tree.pendingCreate()
     const operation = inputOwner
-    const name = inputValue[0]().trim()
+    const name = inputValue().trim()
     cancelInput()
     if (
       !operation?.isCurrent() ||
@@ -269,15 +253,21 @@ export function useExplorerCommands(options: {
       if (await operation.fs.exists(path)) throw new Error(`“${path}” already exists.`)
       operation.assertCurrent()
       if (create.kind === 'file' && (await openCreateDialog(operation, create.parent, name))) return
-      const created = await ensureDirectories(operation, path)
-      if (create.kind === 'directory') {
-        await operation.fs.createDirectory(path)
-        await operation.run(() => host.notifyMutation({ kind: 'mkdir', path }))
-      } else {
-        const contents = initialFileContents(path)
-        await operation.fs.createFile(path, await projectFormatter(operation.fs)(path, contents))
-        await operation.run(() => host.notifyMutation({ kind: 'create', path }))
+      const created: string[] = []
+      for (const directory of ancestorPaths(path)) {
+        if (created.length || !(await operation.fs.exists(directory))) created.push(directory)
       }
+      const content =
+        create.kind === 'file'
+          ? await projectFormatter(operation.fs)(path, initialFileContents(path))
+          : undefined
+      await operation.runWrite(() =>
+        host.applyMutation(
+          content === undefined
+            ? { kind: 'mkdir', path, parents: created }
+            : { kind: 'create', path, parents: created, content }
+        )
+      )
       await operation.run(() =>
         tree.refreshDirectories([create.parent, ...created.map(parentPath), ...created])
       )
@@ -302,15 +292,15 @@ export function useExplorerCommands(options: {
     if (!operation) return
     inputRequest++
     inputOwner = operation
-    tree.pendingCreate[1](() => null)
-    inputValue[1](() => entry.name)
-    tree.renamingPath[1](() => entry.path)
+    tree.setPendingCreate(() => null)
+    setInputValue(() => entry.name)
+    tree.setRenamingPath(() => entry.path)
   }
 
   async function commitRename() {
-    const from = tree.renamingPath[0]()
+    const from = tree.renamingPath()
     const operation = inputOwner
-    const name = from ? renameInput(from, inputValue[0]()).trim() : ''
+    const name = from ? renameInput(from, inputValue()).trim() : ''
     cancelInput()
     if (!operation?.isCurrent() || !from || !name || name === baseName(from)) return
     const to = joinProjectPath(parentPath(from), name)
@@ -406,7 +396,7 @@ export function useExplorerCommands(options: {
     )
     if (hasDirtyTarget) {
       await host.withDirtyGuard(
-        () => confirmDeleteTargets(targets, operation, intent),
+        () => confirmDeleteTargets(targets, operation, intent, true),
         'Unsaved files before moving to Trash',
         'Save or discard edits in the selected files before retaining their saved contents?'
       )
@@ -416,7 +406,8 @@ export function useExplorerCommands(options: {
   async function confirmDeleteTargets(
     targets: FileTreeEntry[],
     operation: SidebarProjectOperation,
-    intent: number
+    intent: number,
+    discard = false
   ) {
     const isCurrent = () =>
       active && intent === deleteIntent && deleteOwner === operation && operation.isCurrent()
@@ -439,7 +430,12 @@ export function useExplorerCommands(options: {
         task.update({ detail: target.path })
         try {
           await operation.runWrite(() =>
-            host.applyMutation({ kind: 'delete', path: target.path, isCurrent })
+            host.applyMutation({
+              kind: 'delete',
+              path: target.path,
+              discard,
+              isCurrent
+            })
           )
           operation.assertCurrent()
           if (!isCurrent()) {
@@ -547,9 +543,8 @@ export function useExplorerCommands(options: {
           if (item.kind === 'directory') tree.remapExpanded(item.path, destination)
           touched.add(parentPath(item.path))
         } else {
-          await operation.fs.copy(item.path, destination)
-          await operation.run(() =>
-            host.notifyMutation({ kind: 'copy', path: item.path, to: destination })
+          await operation.runWrite(() =>
+            host.applyMutation({ kind: 'copy', path: item.path, to: destination })
           )
         }
         last = destination
@@ -578,9 +573,10 @@ export function useExplorerCommands(options: {
           operation.fs.exists(path)
         )
       )
-      await operation.fs.copy(entry.path, target)
+      await operation.runWrite(() =>
+        host.applyMutation({ kind: 'copy', path: entry.path, to: target })
+      )
       task.update({ detail: `Refreshing ${target}` })
-      await operation.run(() => host.notifyMutation({ kind: 'copy', path: entry.path, to: target }))
       await operation.run(() => tree.refreshDirectories([parentPath(entry.path)]))
       options.reveal(target, true)
       startRename({ ...entry, path: target, name: baseName(target) })
@@ -716,27 +712,8 @@ export function useExplorerCommands(options: {
           bytes: new Uint8Array(await operation.run(() => entry.file.arrayBuffer()))
         }))
         task.update({ detail: `Writing ${chunk.length} files` })
-        if (operation.fs.writeFiles) await operation.fs.writeFiles(contents)
-        else
-          await mapConcurrent(contents, 8, entry =>
-            operation.fs.writeBytes(entry.path, entry.bytes)
-          )
-        task.update({ detail: 'Publishing imported files' })
-        await operation.run(() =>
-          host.notifyMutation({
-            kind: 'createMany',
-            path: toDirectory,
-            requirePublication: true,
-            files: contents.map(entry => {
-              let content = ''
-              try {
-                content = new TextDecoder('utf-8', { fatal: true }).decode(entry.bytes)
-              } catch {
-                /* Binary path-only entry. */
-              }
-              return { path: entry.path, content }
-            })
-          })
+        await operation.runWrite(() =>
+          host.applyMutation({ kind: 'importMany', path: toDirectory, files: contents })
         )
         completed += contents.length
         task.update({ completed })
@@ -755,14 +732,7 @@ export function useExplorerCommands(options: {
       if (operation.isCurrent()) {
         task.fail(err)
         await operation
-          .run(() =>
-            host.notifyMutation({
-              kind: 'copy',
-              path: toDirectory,
-              to: toDirectory,
-              requirePublication: true
-            })
-          )
+          .run(() => host.applyMutation({ kind: 'rescan', path: toDirectory }))
           .catch(() => {})
         await operation.run(() => tree.refreshDirectories([toDirectory])).catch(() => {})
       }
@@ -969,7 +939,7 @@ export function useExplorerCommands(options: {
             {
               label: `Duplicate ${featureLabel}…`,
               icon: 'i-lucide-boxes',
-              onSelect: () => void featureDuplicate.open(target.path)
+              onSelect: () => void featureDuplicate.show(target.path)
             }
           ]
         : [])
@@ -1153,6 +1123,7 @@ export function useExplorerCommands(options: {
 
   return {
     inputValue,
+    setInputValue,
     inputMessage,
     pending,
     deleteDialog,

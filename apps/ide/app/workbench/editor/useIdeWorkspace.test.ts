@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -99,7 +100,7 @@ describe('useIdeWorkspace', () => {
         preview: false
       })
       expect(reused.tab.id).toBe(second.tab.id)
-      expect(second.replacedTabs.map(tab => tab.id)).toEqual([first.tab.id])
+      expect(workspace.groupStore.getTab(first.tab.id)).toBeUndefined()
       await settledTick()
       expect(workspace.snapshot().activeDocumentId).toBe(visible.active.id)
       expect((workspace.groupStore.getActiveTab() ?? null)?.id).toBe(visible.tab.id)
@@ -311,7 +312,7 @@ describe('useIdeWorkspace', () => {
     const write = workspace.controller.write('late.ts', async () => {
       await new Promise<void>(resolve => setImmediate(resolve))
       await resource
-        .transform(() => {
+        .edit(() => {
           throw failure
         })
         .catch(() => undefined)
@@ -382,10 +383,9 @@ describe('useIdeWorkspace', () => {
                 release = resolve
               }).then(() => resource.commit('new'))
             )
-      const next = workspace.open({ path: 'next.ts', content: 'next' })
+      workspace.open({ path: 'next.ts', content: 'next' })
       // No graph flush or promise settlement occurs between edit admission and open.
       expect(workspace.groupStore.getTab(original.id)?.preview).toBe(false)
-      expect(next.replacedTabs).toEqual([])
       expect(workspace.getResource(original.path)).toBe(resource)
       release()
       await editing
@@ -464,7 +464,7 @@ describe('useIdeWorkspace', () => {
     try {
       const hidden = workspace.openInBackground({ path: 'BP/hidden.json', content: '{}' })
       workspace.openInBackground({ path: hidden.path, content: '{}' })
-      expect(workspace.getActive()?.id).toBe(visible.active.id)
+      expect(workspace.groupStore.getActiveDocument()?.id).toBe(visible.active.id)
       expect(workspace.groupStore.getActiveTab(workspace.snapshot().focusedGroupId)?.id).toBe(
         visible.tab.id
       )
@@ -532,7 +532,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'texture:test',
         sourcePath: 'RP/textures/cow.png',
-        parse: async source => source
+        readValue: readTextDocument
       })
     )
     await handle.resource.load('0', true)
@@ -574,13 +574,13 @@ describe('useIdeWorkspace', () => {
       const clean = { files: [], count: 0, tabs: [] }
       const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
       expect(state()).toEqual(clean)
-      await resource.commitSource('{"a":1}')
+      await resource.commit('{"a":1}', { allowInvalid: true })
       await settledTick()
       expect(state()).toEqual(unsaved)
       await resource.undo()
       await settledTick()
       expect(state()).toEqual(clean)
-      await resource.commitSource('{"a":2}')
+      await resource.commit('{"a":2}', { allowInvalid: true })
       await resource.save()
       await settledTick()
       expect(state()).toEqual(clean)
@@ -588,7 +588,7 @@ describe('useIdeWorkspace', () => {
 
     it('goes along when an unsaved file gets another name', async () => {
       const { workspace, resource, state } = await twoViews()
-      await resource.commitSource('{"a":1}')
+      await resource.commit('{"a":1}', { allowInvalid: true })
       await settledTick()
       const { tabs } = state()
       workspace.remapPath('BP/a.json', 'BP/moved.json')
@@ -598,7 +598,7 @@ describe('useIdeWorkspace', () => {
 
     it('forgets an unsaved file with its last tab', async () => {
       const { workspace, resource, text, visual, state } = await twoViews()
-      await resource.commitSource('{"a":1}')
+      await resource.commit('{"a":1}', { allowInvalid: true })
       workspace.closeTab(text)
       await workspace.tabHost.close(text)
       await settledTick()
@@ -614,7 +614,7 @@ describe('useIdeWorkspace', () => {
         createDocumentResource({
           identity: 'texture:cow',
           sourcePath: './RP\\textures\\cow.png',
-          parse: async source => source
+          readValue: readTextDocument
         })
       )
       await handle.resource.load('0', true)
@@ -744,8 +744,8 @@ describe('useIdeWorkspace', () => {
       expect(wholeReads).not.toHaveBeenCalled()
 
       // A structured edit still gets the value of the current text.
-      await resource.transform((_, parsed) => {
-        expect(parsed).toEqual({ value: 2 })
+      await resource.edit((_, value) => {
+        expect(value()).toEqual({ value: 2 })
         return null
       })
       expect(wholeReads).toHaveBeenCalledTimes(1)
@@ -783,7 +783,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '',
-        parse: async source => JSON.parse(source),
+        readValue: doc => JSON.parse(doc.text.toString()),
         sourcePath: 'BP/demo.json'
       })
     )
@@ -809,7 +809,7 @@ describe('useIdeWorkspace', () => {
         identity: 'document:json:bp/live.json',
         path: () => 'BP/live.json',
         initialSource: '',
-        parse: async source => source,
+        readValue: readTextDocument,
         load: () =>
           new Promise<string>(resolve => {
             releaseRead = resolve
@@ -837,11 +837,11 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '{"live":true}',
-        parse: async source => JSON.parse(source),
+        readValue: doc => JSON.parse(doc.text.toString()),
         sourcePath: 'BP/demo.json'
       })
     )
-    await document.resource.commitSource('{"live":true}\n')
+    await document.resource.commit('{"live":true}\n', { allowInvalid: true })
 
     workspace.openInBackground({
       path: 'BP/demo.json',
@@ -980,15 +980,15 @@ describe('resource-owned Save All', () => {
     workspace.configureDocuments({ saveText })
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     await workspace.getResource('hidden.ts')!.commit('edited')
-    const request = createSignal<DirtyGuardRequest | null>(null)
+    const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: workspace.dirtyCount,
       hasUnsavedChanges: workspace.hasUnsavedChanges,
-      request
+      writeRequest
     })
     const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
     await settledTick()
-    request[0]()!.resolve('save')
+    request()!.resolve('save')
     await vi.waitFor(() => expect(saveText).toHaveBeenCalledOnce())
     let settled = false
     void leaving.then(() => {
@@ -1013,15 +1013,15 @@ describe('resource-owned Save All', () => {
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
-    const request = createSignal<DirtyGuardRequest | null>(null)
+    const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
     const guard = useDirtyWorkspaceGuard({
       dirtyCount: workspace.dirtyCount,
       hasUnsavedChanges: workspace.hasUnsavedChanges,
-      request
+      writeRequest
     })
     const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
     await settledTick()
-    request[0]()!.resolve('save')
+    request()!.resolve('save')
     await vi.waitFor(() => expect(saveText).toHaveBeenCalledOnce())
     const editing = resource.commit('newer')
     finish()

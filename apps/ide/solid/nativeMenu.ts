@@ -21,7 +21,7 @@ type NativeMenuServices = {
   shell: {
     actionContext(): ActionContext
     ideActions: { registry: Pick<ActionRegistry, 'menuGroups'> }
-    restorePhase?: 'idle' | 'opening' | 'tabs'
+    restorePhase?(): 'idle' | 'opening' | 'tabs'
   }
   library: { workspace: { runtimeKind(): string } }
 }
@@ -71,9 +71,9 @@ export function nativeMenuGroups(
         }
       const resolved = resolveAction(entry.action, context)
       const nativeEdit =
-        (context.nativeInputFocused ||
-          (context.nativeCopyAvailable && entry.action.id === 'work.copy') ||
-          (context.nativePasteAvailable && entry.action.id === 'work.paste')) &&
+        (context.inputFocused ||
+          (context.browserCopyAvailable && entry.action.id === 'work.copy') ||
+          (context.browserPasteAvailable && entry.action.id === 'work.paste')) &&
         mac &&
         !resolved.disabled &&
         [
@@ -108,7 +108,7 @@ const RESTORE_WAIT_MS = 2000
 const MENU_DELAY_MS = 30
 const MENU_INTERVAL_MS = 500
 
-export function useNativeMenu(page: NativeMenuServices) {
+export function useNativeMenu(services: NativeMenuServices) {
   const sync = createNativeMenuSync({
     async load() {
       return (await import('@salplabs/ide-runtime/desktop')).updateNativeMenu
@@ -118,29 +118,29 @@ export function useNativeMenu(page: NativeMenuServices) {
     }
   })
   // Every step of the initial restore changes what is available, so resolve actions once it settled.
-  const waited = createSignal(false)
-  const timer = setTimeout(() => waited[1](true), RESTORE_WAIT_MS)
+  const [waited, setWaited] = createSignal(false)
+  const timer = setTimeout(() => setWaited(true), RESTORE_WAIT_MS)
   const enabled = () =>
-    page.library.workspace.runtimeKind() === 'tauri' &&
+    services.library.workspace.runtimeKind() === 'tauri' &&
     isMacPlatform() &&
-    (waited[0]() || (page.shell.restorePhase ?? 'idle') === 'idle')
+    (waited() || (services.shell.restorePhase?.() ?? 'idle') === 'idle')
   const painted = afterFirstPaint(enabled)
   const active = createMemo(() => painted() && enabled())
   // Typing changes what Undo, Save and the like may do. The menu bar shows it a moment later, in a
   // task of its own: a rebuild asks every action, which a frame has no time for.
-  const due = createSignal(0)
+  const [due, setDue] = createSignal(0)
   let wanted = true
   let rebuild: ReturnType<typeof setTimeout> | undefined
   let builtAt = -Infinity
   const menus = createMemo<NativeMenuGroup[] | null>(previous => {
-    void due[0]()
+    void due()
     if (!active()) return null
     if (!wanted) {
       rebuild ??= setTimeout(
         () => {
           rebuild = undefined
           wanted = true
-          due[1](count => count + 1)
+          setDue(count => count + 1)
         },
         Math.max(MENU_DELAY_MS, builtAt + MENU_INTERVAL_MS - performance.now())
       )
@@ -149,9 +149,9 @@ export function useNativeMenu(page: NativeMenuServices) {
     wanted = false
     builtAt = performance.now()
     trackKeybinds()
-    const context = page.shell.actionContext()
+    const context = services.shell.actionContext()
     void context.actionRevision
-    return nativeMenuGroups(page.shell.ideActions.registry.menuGroups(context), context, true)
+    return nativeMenuGroups(services.shell.ideActions.registry.menuGroups(context), context, true)
   })
   createEffect(menus, groups => {
     if (groups) sync.request(groups)

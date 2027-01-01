@@ -54,7 +54,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
             <section
               class={classes(
                 'space-y-2 rounded-lg border bg-[var(--salp-surface-muted)]/25 p-2 transition-colors',
-                api.selectedDiagnosticButton[0]() === index
+                api.selectedDiagnosticButton() === index
                   ? 'border-[var(--salp-warning)]/60 ring-1 ring-[var(--salp-warning)]/40'
                   : 'border-[var(--salp-border)]'
               )}
@@ -238,7 +238,7 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
       >
         <SegmentedControl
           label="Scene commands"
-          value={api.commandTab[0]()}
+          value={api.commandTab()}
           options={[
             {
               value: 'open',
@@ -250,32 +250,32 @@ export function DialogueChoices(props: { api: DialogueController; readOnly?: boo
             }
           ]}
           onValueChange={value => {
-            api.commandTab[1](value)
+            api.setCommandTab(value)
           }}
         />
         <StringListEditor
           draftOwner={api.selectedRows()?.id}
-          rowIds={api.selectedRows()?.[api.commandTab[0]()]}
+          rowIds={api.selectedRows()?.[api.commandTab()]}
           onDiscardDraft={api.notifyDraftLoss}
           draftContext={api.selectedRows()?.tag}
           mergeDraft={mergeCommandDraft}
-          itemLabel={api.commandTab[0]() === 'open' ? 'On open command' : 'On close command'}
+          itemLabel={api.commandTab() === 'open' ? 'On open command' : 'On close command'}
           addLabel="Add command"
           trimEnd
           placeholder="/tag @initiator add met_guide"
           monospace
           emptyText={
-            api.commandTab[0]() === 'open'
+            api.commandTab() === 'open'
               ? 'Nothing runs when this scene opens.'
               : 'Nothing runs when this scene closes.'
           }
           value={
-            (api.commandTab[0]() === 'open'
+            (api.commandTab() === 'open'
               ? api.selectedScene()?.on_open_commands
               : api.selectedScene()?.on_close_commands) ?? []
           }
           readOnly={props.readOnly}
-          onValueChange={(value, change) => api.updateCommands(api.commandTab[0](), value, change)}
+          onValueChange={(value, change) => api.updateCommands(api.commandTab(), value, change)}
         />
       </InspectorSection>
     </>

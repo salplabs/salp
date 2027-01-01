@@ -15,9 +15,7 @@ use salp_analysis::SweepFingerprint;
 use salp_lsp::{capture, capture_config_only, CapturePolicy, Dispatcher};
 use salp_protocol::HostError;
 use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
-use salp_workspace::workspace_snapshot::{
-    SnapshotFileDiagnostics, SnapshotFileStamp, WorkspaceStartupSnapshot,
-};
+use salp_workspace::workspace_snapshot::{SnapshotFileStamp, WorkspaceStartupSnapshot};
 use salp_workspace::ExtensionManifests;
 use uuid::Uuid;
 
@@ -87,7 +85,7 @@ pub(super) struct SessionHandles {
 
 #[cfg(feature = "build")]
 pub(super) struct SpeculationSeed {
-    /// The session, which names its editor lane.
+    /// The id of the session, which the overlays and outputs of its editor are stored under.
     editor: String,
     path: String,
     source_id: String,
@@ -160,12 +158,11 @@ impl WorkerReservation {
         self,
         state: &mut LspSessionState,
     ) -> Option<(Self, u64, Arc<salp_typescript::Sources>)> {
-        if let Some((generation, sources)) = state.capture_type_sources() {
-            return Some((self, generation, sources));
-        }
-        state.finish_type_acquisition();
-        self.complete();
-        None
+        let Some((generation, sources)) = state.capture_reserved_type_sources() else {
+            self.complete();
+            return None;
+        };
+        Some((self, generation, sources))
     }
 }
 
@@ -457,7 +454,6 @@ impl LanguageSessions {
                             &config_source,
                             &manifests.fingerprint(),
                         );
-                        let mut cached_inputs = None;
                         if let Some(cached) = WorkspaceStartupSnapshot::load_from(
                             &WorkspaceStartupSnapshot::db_store(),
                             seed_fs.as_ref(),
@@ -470,29 +466,20 @@ impl LanguageSessions {
                                 .iter()
                                 .map(|entry| camino::Utf8PathBuf::from(&entry.path))
                                 .collect();
-                            let verified_fresh =
+                            let stamps_match =
                                 WorkspaceStartupSnapshot::collect_stamps(seed_fs.as_ref(), &paths)
                                     .await
                                     .is_some_and(|stamps| {
                                         stamps.len() == cached.files.len()
                                             && cached.diff_stamps(&stamps).is_fresh()
                                     });
-                            cached_inputs = Some(cached.inputs);
-                            let snapshot_paths: Vec<String> =
-                                cached.files.into_iter().map(|entry| entry.path).collect();
-                            let entries: Vec<(String, String, Vec<u8>)> = cached
-                                .diagnostics
-                                .into_iter()
-                                .map(|entry| (entry.path, entry.uri, entry.payload))
-                                .collect();
-                            if verified_fresh || !entries.is_empty() {
+                            if stamps_match || !cached.diagnostics.is_empty() {
                                 let _ = seed_actor
                                     .call(move |state| {
                                         Box::pin(async move {
                                             state.seed_cached_startup_diagnostics(
-                                                entries,
-                                                verified_fresh,
-                                                snapshot_paths,
+                                                cached,
+                                                stamps_match,
                                             );
                                         })
                                     })
@@ -534,17 +521,16 @@ impl LanguageSessions {
                         .await;
                         // A guest can be rebuilt without a new manifest.
                         let _ = write!(inputs, ":{:016x}", languages.fingerprint());
+                        let startup = WorkspaceStartupSnapshot::new(
+                            snapshot_key,
+                            inputs,
+                            pre_sweep_stamps.unwrap_or_default(),
+                            Vec::new(),
+                        );
                         seed_actor
                             .call(move |state| {
                                 Box::pin(async move {
-                                    if state.seed.is_collecting() {
-                                        state.set_seed_snapshot_meta(
-                                            snapshot_key,
-                                            inputs,
-                                            cached_inputs,
-                                            pre_sweep_stamps,
-                                        );
-                                    }
+                                    state.set_seed_snapshot_meta(&snapshot, startup);
                                     state.install_seed(snapshot, languages, manifests.files, 1)
                                 })
                             })
@@ -883,9 +869,8 @@ impl LanguageSessions {
         }
     }
 
-    /// Capture and fetch declarations for a reserved run on a worker,
-    /// re-capturing until the authored plan stops changing. Clears the
-    /// session's running flag.
+    /// Capture the sources for a reserved run and fetch their type declarations
+    /// on a worker. This starts over if the sources change in the meantime.
     fn spawn_type_acquisition<H: Host + ?Sized>(
         host: &H,
         actor: Actor<LspSessionState>,
@@ -1001,9 +986,27 @@ impl LanguageSessions {
             return;
         };
         let fs = Arc::clone(&handles.fs);
-        let Ok(Some(((key, inputs), pre_stamps, raw_diagnostics))) = handles
+        let Ok(Some((snapshot, previous, done))) = handles
             .actor
-            .call(|state| Box::pin(async move { state.take_snapshot_to_persist() }))
+            .call(|state| {
+                Box::pin(async move {
+                    let snapshot = state.take_snapshot_to_persist()?;
+                    let previous = state.partial_save.take();
+                    // Set the order of the writes here on the actor, so that
+                    // only the workers wait for I/O. Another snapshot can only
+                    // follow a partial one.
+                    let done = matches!(
+                        state.server.startup_diagnostics(),
+                        salp_lsp::StartupDiagnostics::Collecting { .. }
+                    )
+                    .then(|| {
+                        let (done, wait) = oneshot::channel();
+                        state.partial_save = Some(wait);
+                        done
+                    });
+                    Some((snapshot, previous, done))
+                })
+            })
             .await
         else {
             return;
@@ -1012,7 +1015,11 @@ impl LanguageSessions {
             "salp-lsp-snapshot-save",
             Box::new(move || {
                 Box::pin(async move {
-                    let paths: Vec<camino::Utf8PathBuf> = pre_stamps
+                    if let Some(previous) = previous {
+                        let _ = previous.await;
+                    }
+                    let paths: Vec<camino::Utf8PathBuf> = snapshot
+                        .files
                         .iter()
                         .map(|stamp| camino::Utf8PathBuf::from(&stamp.path))
                         .collect();
@@ -1023,18 +1030,13 @@ impl LanguageSessions {
                     };
                     // Abort persistence if any file changed on disk between seed
                     // capture and diagnostics settling.
-                    if post_stamps != pre_stamps {
+                    if post_stamps != snapshot.files {
                         return;
                     }
-                    let diagnostics = raw_diagnostics
-                        .into_iter()
-                        .map(|(path, uri, payload)| SnapshotFileDiagnostics { path, uri, payload })
-                        .collect();
-                    let snapshot =
-                        WorkspaceStartupSnapshot::new(key, inputs, pre_stamps, diagnostics);
                     let _ = snapshot
                         .save_to(&WorkspaceStartupSnapshot::db_store(), fs.as_ref())
                         .await;
+                    drop(done);
                 })
             }),
         );
@@ -1124,7 +1126,7 @@ impl LanguageSessions {
                 Turn::Ordered,
                 move |state| {
                     Box::pin(async move {
-                        if state.closed {
+                        if state.is_closed() {
                             return Err(closed_lsp_session());
                         }
                         state
@@ -1147,7 +1149,7 @@ impl LanguageSessions {
                 Turn::Ordered,
                 move |state| {
                     Box::pin(async move {
-                        if state.closed {
+                        if state.is_closed() {
                             return Err(closed_lsp_session());
                         }
                         if !job.is_current(state.server.analysis()) {
@@ -1509,7 +1511,7 @@ mod registry_lifetime_tests {
         drop(operation);
         repeated.await.unwrap();
         assert!(actor
-            .call(|state| Box::pin(async move { state.closed }))
+            .call(|state| Box::pin(async move { state.is_closed() }))
             .await
             .unwrap());
         assert!(!sessions.session_registered(&id));

@@ -32,9 +32,9 @@ describe('useFooterHintBinding', () => {
   it('rebinds when the api instance changes', async () => {
     const first = createFooterHintApi()
     const second = createFooterHintApi()
-    const current = createSignal(first)
+    const [current, setCurrent] = createSignal(first)
     const wrapper = mountOwner(() => {
-      useFooterHintBinding(current[0], () => [
+      useFooterHintBinding(current, () => [
         {
           id: 'test.hint',
           label: 'Test',
@@ -45,7 +45,7 @@ describe('useFooterHintBinding', () => {
     })
     await whenSettled()
     expect(first.get()).toHaveLength(1)
-    current[1](() => second)
+    setCurrent(() => second)
     await whenSettled()
     expect(first.get()).toEqual([])
     expect(second.get()).toHaveLength(1)

@@ -1,14 +1,13 @@
 import { plainGeometry } from './geometryDraft'
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
-import { untrack } from '@solidjs/signals'
-import { whenSettled as nextTick } from '~/runtime/settled'
+import { whenSettled } from '~/runtime/settled'
 import {
-  createMemo as computed,
-  onCleanup as onBeforeUnmount,
-  onSettled as onMounted,
-  createSignal as ref,
-  createSignal as shallowRef,
-  createEffect
+  createMemo,
+  onCleanup,
+  onSettled,
+  createSignal,
+  createEffect,
+  untrack
 } from '@solidjs/signals'
 import {
   copyKeyframes,
@@ -55,10 +54,10 @@ import { useModelViewportEdits } from './useModelViewportEdits'
 
 import { modelEditorFooterHints } from '../modelFooterHints'
 
-import type { ModelEditPanelEmits, ModelEditPanelProps } from './controllerTypes'
+import type { ModelEditPanelCallbacks, ModelEditPanelProps } from './controllerTypes'
 
 export type {
-  ModelEditPanelEmits,
+  ModelEditPanelCallbacks,
   ModelEditPanelInput,
   ModelEditPanelProps,
   ModelEditPanelState
@@ -66,45 +65,69 @@ export type {
 
 export function useModelEditPanel(
   props: ModelEditPanelProps,
-  emit: import('./runtime').Emit<ModelEditPanelEmits>,
+  callbacks: () => ModelEditPanelCallbacks | undefined,
   runtime: ModelRuntime
 ) {
   const {
     modelClipboard,
+    setModelClipboard,
     keyframeClipboard,
+    setKeyframeClipboard,
     modelResource,
     modelIssueError,
     modelSourceConflict,
     resolveModelSourceConflict,
     storedModelView,
     document,
+    setDocument,
     loading,
+    setLoading,
     lockedElements,
+    setLockedElements,
     texturePath,
+    setTexturePath,
     texturePaths,
+    setTexturePaths,
     previewRef,
+    setPreviewRef,
     modelTexturePanelRef,
+    setModelTexturePanelRef,
     outlinerTreeRef,
+    setOutlinerTreeRef,
     uvPxPerTexel,
+    setUvPxPerTexel,
     cameraQuaternion,
+    setCameraQuaternion,
     hoveredElement,
+    setHoveredElement,
     timelineView,
+    writeTimelineView,
     modelPanelLayout,
     selectedGeometryIndex,
+    setSelectedGeometryIndex,
     selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
+    setSelectedBoneGroup,
     selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubes,
     selectionCount,
     selectedLocatorName,
+    setSelectedLocatorName,
     tool,
+    writeTool,
     cameraView,
     viewport,
+    writeViewport,
     updateViewport,
     snap,
     selectedFace,
+    setSelectedFace,
     expandedBones,
+    setExpandedBones,
     hiddenBones,
+    setHiddenBones,
     activeGeometry,
     bones,
     boneByName,
@@ -144,7 +167,9 @@ export function useModelEditPanel(
     seedSelectionFromGeometry,
     clearOutlinerVisibility,
     sidePanel,
+    setSidePanel,
     studioFocus,
+    setStudioFocus,
     outlinerCollapsed
   } = createModelControllerState({
     get runtime() {
@@ -172,20 +197,20 @@ export function useModelEditPanel(
 
   // ── Animation ─────────────────────────────────────────────────────────
 
-  const connectedAnimationPaths = ref<string[]>([])
+  const [connectedAnimationPaths, setConnectedAnimationPaths] = createSignal<string[]>([])
   const modelResourceValue1 = modelResource()
-  const sharedActiveGeometryPath = ref<string | null>(
+  const [sharedActiveGeometryPath, setSharedActiveGeometryPath] = createSignal<string | null>(
     modelResourceValue1?.value.value?.geometryPath ?? null
   )
-  const animationDocument = shallowRef<AnimationDocument | null>(null)
-  const activeAnimationPath = ref<string | null>(
+  const [animationDocument, setAnimationDocument] = createSignal<AnimationDocument | null>(null)
+  const [activeAnimationPath, setActiveAnimationPath] = createSignal<string | null>(
     modelResourceValue1?.value.value?.animationPath ?? props.animationPath ?? null
   )
-  const animationIds = ref<string[]>([])
-  const selectedAnimation = ref<string | null>(
+  const [animationIds, setAnimationIds] = createSignal<string[]>([])
+  const [selectedAnimation, setSelectedAnimation] = createSignal<string | null>(
     typeof storedModelView.selectedAnimation === 'string' ? storedModelView.selectedAnimation : null
   )
-  const animateStatus = ref<string | null>(null)
+  const [animateStatus, setAnimateStatus] = createSignal<string | null>(null)
   const animation = useModelAnimationBinding({
     props,
     storedModelView,
@@ -193,24 +218,33 @@ export function useModelEditPanel(
     document,
     loading,
     sidePanel,
+    setSidePanel,
     tool,
+    writeTool,
     bones,
     selectedBoneName,
-    selectedBoneGroup,
-    selectedCubeIndex,
-    selectedLocatorName,
+    setSelectedBoneName,
+    setSelectedBoneGroup,
+    setSelectedCubeIndex,
+    setSelectedLocatorName,
     currentElementLocked,
     selectBoneByName,
     activeGeometry,
     connectedAnimationPaths,
+    setConnectedAnimationPaths,
     animationDocument,
+    setAnimationDocument,
     activeAnimationPath,
+    setActiveAnimationPath,
     animationIds,
+    setAnimationIds,
     selectedAnimation,
+    setSelectedAnimation,
     animateStatus,
+    setAnimateStatus,
     persistModelEditLayout: () => persistModelEditLayout(),
     emitState: () => emitState(),
-    getPreviewPanel: () => previewRef[0](),
+    getPreviewPanel: () => previewRef(),
     isElementLocked: (bone, cube = null, locator = null) => isElementLocked(bone, cube, locator),
     selectBone,
     applyAnimationEdit: next => session.applyAnimationEdit(next),
@@ -221,10 +255,13 @@ export function useModelEditPanel(
   })
   const {
     playingAnimationIds,
+    setPlayingAnimationIds,
     animateTime,
+    setAnimateTime,
     animateLength,
-    animatePoseTool,
+    setAnimatePoseTool,
     posedBoneNames,
+    setPosedBoneNames,
     stopViewerAnimation,
     startAnimateTransport,
     stopAnimateTransport,
@@ -244,8 +281,11 @@ export function useModelEditPanel(
   } = animation
   const {
     selectedKeyframeTime,
+    setSelectedKeyframeTime,
     selectedKeyframeChannel,
+    setSelectedKeyframeChannel,
     selectedAnimationMarker,
+    setSelectedAnimationMarker,
     resolvedAnimateDuration,
     activeAnimateClip,
     animatePlaying
@@ -260,7 +300,9 @@ export function useModelEditPanel(
 
   // ── Live geometry for the viewport ────────────────────────────────────
 
-  const previewGeometryOverride = ref<GeometryEntry | null>(null)
+  const [previewGeometryOverride, setPreviewGeometryOverride] = createSignal<GeometryEntry | null>(
+    null
+  )
 
   const editablePreview = createEditableGeometryPreview()
   function buildEditableGeometry(changes?: readonly GeometryChange[]): GeometryEntry | null {
@@ -277,7 +319,7 @@ export function useModelEditPanel(
   }
   function syncPreviewGeometry() {
     cancelPreviewFrame()
-    previewGeometryOverride[1](buildEditableGeometry())
+    setPreviewGeometryOverride(buildEditableGeometry())
   }
 
   // ── Document session ──────────────────────────────────────────────────
@@ -285,31 +327,41 @@ export function useModelEditPanel(
   const session = useModelEditSession({
     props,
     document,
+    setDocument,
     loading,
+    setLoading,
     connectedAnimationPaths,
+    setConnectedAnimationPaths,
     modelResource,
     activeGeometryPath: sharedActiveGeometryPath,
+    setActiveGeometryPath: setSharedActiveGeometryPath,
     selectedAnimation,
+    setSelectedAnimation,
     animationDocument,
+    setAnimationDocument,
     activeAnimationPath,
-    animationIds,
-    animateStatus,
+    setActiveAnimationPath,
+    setAnimationIds,
+    setAnimateStatus,
     texturePath,
+    setTexturePath,
     texturePaths,
-    sidePanel: sidePanel[0],
+    setTexturePaths,
+    sidePanel,
     captureSelection,
     restoreSelection,
     seedSelectionFromGeometry,
     clearOutlinerVisibility,
     lockedElements,
+    setLockedElements,
     stopAnimateTransport,
     syncPreviewGeometry: () => syncPreviewGeometry(),
     reloadPreview: () => {
-      void previewRef[0]()?.reload()
+      void previewRef()?.reload()
     },
     reloadViewerAnimations,
     emitState: () => emitState(),
-    emitError: message => emit('error', message),
+    emitError: message => callbacks()?.onError?.(message),
     maybeApplyInitialAnimateMode,
     preloadAnimationData,
     applyPreviewChange,
@@ -341,7 +393,7 @@ export function useModelEditPanel(
 
   async function retryLinkedAssets() {
     await resolveTexturesForActiveGeometry()
-    if (!assetError[0]()) await preloadAnimationData()
+    if (!assetError()) await preloadAnimationData()
   }
 
   function switchSeedGeometry(geometryId: string) {
@@ -353,12 +405,12 @@ export function useModelEditPanel(
 
   /** All bones, to look through and not to change. */
   const plainBones = () => plainGeometry(bones())
-  const unsupportedPolyMesh = computed(() =>
+  const unsupportedPolyMesh = createMemo(() =>
     plainBones().some(bone => Boolean(bone.extras?.poly_mesh || bone.extras?.texture_meshes))
   )
   /** The material instances faces name that the stage cannot draw, so they show another texture. */
-  const missingMaterialInstances = computed(() => {
-    const drawn = previewRef[0]()?.drawnMaterialInstances?.()
+  const missingMaterialInstances = createMemo(() => {
+    const drawn = previewRef()?.drawnMaterialInstances?.()
     if (!drawn) return []
     const named = plainBones().flatMap(bone =>
       bone.cubes.flatMap(cube =>
@@ -371,7 +423,7 @@ export function useModelEditPanel(
     const draws = (name: string) => drawn.includes(name === '*' ? 'default' : name)
     return [...new Set(named)].filter(name => !draws(name)).sort()
   })
-  const geometryDiagnostics = computed(() => document[0]()?.diagnostics ?? [])
+  const geometryDiagnostics = createMemo(() => document()?.diagnostics ?? [])
 
   function flushPreviewChanges() {
     previewFrame = null
@@ -379,8 +431,8 @@ export function useModelEditPanel(
     pendingPreviewChanges.clear()
     const next = buildEditableGeometry(changes)
     if (!next) return
-    previewGeometryOverride[1](next)
-    void previewRef[0]()?.updateGeometry(next, changes)
+    setPreviewGeometryOverride(next)
+    void previewRef()?.updateGeometry(next, changes)
   }
 
   function applyPreviewChange(change: GeometryChange | null) {
@@ -393,7 +445,7 @@ export function useModelEditPanel(
 
   function cubePatch(kind: 'cube-geometry' | 'cube-uv' = 'cube-geometry'): GeometryChange | null {
     const bone = currentBone()
-    const index = selectedCubeIndex[0]()
+    const index = selectedCubeIndex()
     if (!bone || index === null || !currentCube()) return null
     return { kind, bone: bone.name, cube: index }
   }
@@ -405,7 +457,7 @@ export function useModelEditPanel(
 
   function locatorPatch(): GeometryChange | null {
     const bone = currentBone()
-    const name = selectedLocatorName[0]()
+    const name = selectedLocatorName()
     return bone && name && currentLocator()
       ? { kind: 'locator', bone: bone.name, locator: name }
       : null
@@ -414,12 +466,12 @@ export function useModelEditPanel(
   // ── Textures ──────────────────────────────────────────────────────────
 
   function resolveTextureFilePath(): string | null {
-    const path = texturePath[0]()
+    const path = texturePath()
     if (!path || !/(^|[\\/])textures[\\/]/i.test(path)) return null
     if (/\.(?:png|jpe?g|tga)$/i.test(path)) return path
     const stripExtension = (value: string) =>
       normalizeAssetPath(value).replace(/\.(?:png|jpe?g|tga)$/i, '')
-    const concrete = texturePaths[0]().find(
+    const concrete = texturePaths().find(
       candidate => stripExtension(candidate) === stripExtension(path)
     )
     if (concrete && /\.(?:png|jpe?g|tga)$/i.test(concrete)) return concrete
@@ -428,20 +480,21 @@ export function useModelEditPanel(
 
   /** Open a project file beside the studio, with an opener (`text`, `image`, `model-edit`). */
   function openFile(path: string, openerId = 'text', options?: ContributedFileOpenOptions) {
-    emit('open-with', openerId, path, options)
+    callbacks()?.onOpenWith?.(openerId, path, options)
   }
 
   /** Open a project file in the editor the user picked for its kind. */
   function openPath(path: string) {
-    emit('open-path', path)
+    callbacks()?.onOpenPath?.(path)
   }
 
   const uvTexture = useModelUvTexture({
-    getTexturePath: () => texturePath[0](),
+    getTexturePath: () => texturePath(),
     texturePaths,
+    setTexturePaths,
     setTexturePathQuietly: path => {
       suppressUvTextureWatch = true
-      texturePath[1](path)
+      setTexturePath(path)
       suppressUvTextureWatch = false
     }
   })
@@ -462,51 +515,51 @@ export function useModelEditPanel(
   async function updateUvTextureWithContext(path: string | null) {
     await updateUvTexture(path, props.context)
     // New texture → default zoom keeps large maps readable.
-    uvPxPerTexel[1](DEFAULT_UV_PX_PER_TEXEL)
+    setUvPxPerTexel(DEFAULT_UV_PX_PER_TEXEL)
   }
 
   // ── State broadcast ───────────────────────────────────────────────────
 
   function persistModelEditLayout() {
-    if (document[0]()) persistModelViewState()
+    if (document()) persistModelViewState()
   }
 
   const footerHintBinding = runtime.footerHints(
     () => props.footerHints,
     () =>
       modelEditorFooterHints({
-        tool: tool[0](),
+        tool: tool(),
         hasSelection: selectionKind() !== null,
-        animateOpen: sidePanel[0]() === 'animate',
-        hasKeyframe: selectedKeyframeTime[0]() != null
+        animateOpen: sidePanel() === 'animate',
+        hasKeyframe: selectedKeyframeTime() != null
       })
   )
 
   function emitState() {
     const selectionKindValue3 = selectionKind()
-    const sidePanelValue2 = sidePanel[0]()
-    emit('state-change', {
-      tool: tool[0](),
+    const sidePanelValue2 = sidePanel()
+    callbacks()?.onStateChange?.({
+      tool: tool(),
       panel: sidePanelValue2,
-      outlinerCollapsed: outlinerCollapsed[0](),
-      snap: snap[0](),
+      outlinerCollapsed: outlinerCollapsed(),
+      snap: snap(),
       hasSelection: selectionKindValue3 !== null,
       canAddToBone: currentBone() !== null,
       selectionKind: selectionKindValue3,
       selectionCount: selectionCount(),
-      canPaste: modelClipboard[0]() !== null,
+      canPaste: modelClipboard() !== null,
       texturePath: resolveTextureFilePath(),
-      cameraView: cameraView[0](),
-      viewport: { ...viewport[0]() },
+      cameraView: cameraView(),
+      viewport: { ...viewport() },
       animate:
         sidePanelValue2 === 'animate'
           ? {
-              animationIds: animationIds[0](),
-              selectedAnimation: selectedAnimation[0](),
-              playingIds: [...playingAnimationIds[0]()],
+              animationIds: animationIds(),
+              selectedAnimation: selectedAnimation(),
+              playingIds: [...playingAnimationIds()],
               playing: animatePlaying(),
-              time: animateTime[0](),
-              length: animateLength[0]()
+              time: animateTime(),
+              length: animateLength()
             }
           : null
     })
@@ -517,14 +570,14 @@ export function useModelEditPanel(
     // Panel toggles are independent from transform tools.
     if (next === 'animate' || next === 'texture') {
       const focus = next === 'animate' ? 'motion' : 'look'
-      studioFocus[1](current => (current === focus ? 'model' : focus))
+      setStudioFocus(current => (current === focus ? 'model' : focus))
       return
     }
 
     endGesture()
-    tool[1](next)
+    writeTool(next)
     if (next === 'move' || next === 'rotate' || next === 'scale') {
-      animatePoseTool[1](next)
+      setAnimatePoseTool(next)
     }
     emitState()
   }
@@ -535,9 +588,8 @@ export function useModelEditPanel(
     get bones() {
       return bones
     },
-    get lockedElements() {
-      return lockedElements
-    },
+    lockedElements,
+    setLockedElements,
     get mutateMetadata() {
       return mutateMetadata
     },
@@ -552,33 +604,38 @@ export function useModelEditPanel(
   // ── Viewport edits & outliner drag-and-drop ───────────────────────────
 
   const viewportEdits = useModelViewportEdits({
-    sidePanel: sidePanel[0],
+    sidePanel,
     tool,
+    writeTool,
     snap,
-    snapStep: computed(() => viewport[0]().snapStep),
+    snapStep: createMemo(() => viewport().snapStep),
     bones,
-    selectedBoneName,
+    setSelectedBoneName,
     selectedBoneGroup,
-    selectedCubeIndex,
+    setSelectedCubeIndex,
     selectedCubes,
-    selectedLocatorName,
-    selectedFace,
+    setSelectedLocatorName,
+    setSelectedFace,
     animate: {
       playing: animatePlaying,
       playingAnimationIds,
+      setPlayingAnimationIds,
       selectedAnimation,
       animationDocument,
       animateTime,
+      setAnimateTime,
       selectedKeyframeTime,
-      selectedKeyframeChannel,
-      selectedAnimationMarker,
+      setSelectedKeyframeTime,
+      setSelectedKeyframeChannel,
+      setSelectedAnimationMarker,
       posedBoneNames,
-      animateStatus,
+      setPosedBoneNames,
+      setAnimateStatus,
       capturePoses: onlyBones => captureAnimationPoses(onlyBones),
       applyDocument: next => applyAnimationDocument(next),
       stopViewerClip: (viewer, id) => stopViewerAnimation(viewer as never, id),
       stopTransport: () => stopAnimateTransport(),
-      getViewer: () => previewRef[0]()?.getViewer() ?? null,
+      getViewer: () => previewRef()?.getViewer() ?? null,
       seek: time => onAnimateSeek(time)
     },
     isElementLocked: (bone, cube = null, locator = null) => isElementLocked(bone, cube, locator),
@@ -590,7 +647,7 @@ export function useModelEditPanel(
     boneSubtree,
     selectedBoneRoots,
     snapModelValue,
-    keepUvFitted: () => viewport[0]().keepUvFitted,
+    keepUvFitted: () => viewport().keepUvFitted,
     emitState: () => emitState(),
     mutate,
     beginGesture,
@@ -616,12 +673,14 @@ export function useModelEditPanel(
     currentBone,
     currentLocator,
     selectedCubes,
-    selectedBoneName,
+    setSelectedBoneName,
     selectedLocatorName,
-    keepUvFitted: () => viewport[0]().keepUvFitted,
+    setSelectedLocatorName,
+    keepUvFitted: () => viewport().keepUvFitted,
     lockedElements,
-    animationDocument: animationDocument[0],
-    animateStatus,
+    setLockedElements,
+    animationDocument,
+    setAnimateStatus,
     mutate,
     isElementLocked,
     emitState,
@@ -681,12 +740,8 @@ export function useModelEditPanel(
     get selectLocator() {
       return selectLocator
     },
-    get selectedLocatorName() {
-      return selectedLocatorName
-    },
-    get selectedCubeIndex() {
-      return selectedCubeIndex
-    },
+    selectedLocatorName,
+    selectedCubeIndex,
     get selectedCubes() {
       return selectedCubes
     },
@@ -699,45 +754,28 @@ export function useModelEditPanel(
     get setOutlinerSelection() {
       return setOutlinerSelection
     },
-    get modelClipboard() {
-      return modelClipboard
-    },
-    get animateStatus() {
-      return animateStatus
-    },
+    modelClipboard,
+    setModelClipboard,
+    setAnimateStatus,
     get emitState() {
       return emitState
     },
-    get hiddenBones() {
-      return hiddenBones
-    },
-    get expandedBones() {
-      return expandedBones
-    },
+    hiddenBones,
+    setHiddenBones,
+    expandedBones,
+    setExpandedBones,
     get clearSelection() {
       return clearSelection
     },
-    get sidePanel() {
-      return sidePanel
-    },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
+    sidePanel,
+    selectedAnimationMarker,
     get onAnimateRemoveMarker() {
       return onAnimateRemoveMarker
     },
-    get animationDocument() {
-      return animationDocument
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get selectedBoneName() {
-      return selectedBoneName
-    },
-    get selectedKeyframeTime() {
-      return selectedKeyframeTime
-    },
+    animationDocument,
+    selectedAnimation,
+    selectedBoneName,
+    selectedKeyframeTime,
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
@@ -749,10 +787,10 @@ export function useModelEditPanel(
   // ── Keyframe clipboard (Animate mode) ─────────────────────────────────
 
   function keyframeCopyTarget(): { bones: string[]; time: number } | null {
-    const marker = selectedAnimationMarker[0]()
-    const time = selectedKeyframeTime[0]() ?? marker?.time ?? null
+    const marker = selectedAnimationMarker()
+    const time = selectedKeyframeTime() ?? marker?.time ?? null
     if (time === null) return null
-    const selectedBoneNameValue4 = selectedBoneName[0]()
+    const selectedBoneNameValue4 = selectedBoneName()
     const bones = marker?.bones.length
       ? marker.bones
       : selectedBoneNameValue4
@@ -762,16 +800,16 @@ export function useModelEditPanel(
   }
 
   function copySelectedKeyframes(): boolean {
-    const selectedAnimationValue5 = selectedAnimation[0]()
+    const selectedAnimationValue5 = selectedAnimation()
     const clip = selectedAnimationValue5
-      ? animationDocument[0]()?.animations[selectedAnimationValue5]
+      ? animationDocument()?.animations[selectedAnimationValue5]
       : undefined
     const target = keyframeCopyTarget()
     if (!clip || !target) return false
     const copied = copyKeyframes(clip, target.bones, target.time)
     if (!copied) return false
-    keyframeClipboard[1](copied)
-    animateStatus[1](
+    setKeyframeClipboard(copied)
+    setAnimateStatus(
       `Copied ${Object.keys(copied).length === 1 ? Object.keys(copied)[0] : `${Object.keys(copied).length} bones`} at ${target.time.toFixed(2)}s`
     )
     return true
@@ -779,19 +817,19 @@ export function useModelEditPanel(
 
   /** Paste copied keyframes at the playhead; one copied bone lands on the selected bone. */
   function pasteKeyframesAtPlayhead(): boolean {
-    const doc = animationDocument[0]()
-    const id = selectedAnimation[0]()
+    const doc = animationDocument()
+    const id = selectedAnimation()
     const clip = id ? doc?.animations[id] : undefined
-    const copied = keyframeClipboard[0]()
+    const copied = keyframeClipboard()
     if (!doc || !id || !clip || !copied) return false
-    const time = Math.round(animateTime[0]() * 100) / 100
-    const selectedBoneNameValue6 = selectedBoneName[0]()
+    const time = Math.round(animateTime() * 100) / 100
+    const selectedBoneNameValue6 = selectedBoneName()
     const lockedBones = [...new Set([...Object.keys(copied), selectedBoneNameValue6 ?? ''])].filter(
       bone => bone && isElementLocked(bone)
     )
     const next = pasteKeyframes(clip, copied, time, { target: selectedBoneNameValue6, lockedBones })
     applyAnimationDocument({ ...doc, animations: { ...doc.animations, [id]: next } })
-    selectedKeyframeTime[1](time)
+    setSelectedKeyframeTime(time)
     onAnimateSeek(time)
     emitState()
     return true
@@ -809,51 +847,34 @@ export function useModelEditPanel(
     commitGraphHandle,
     commitGraphLinked
   } = createModelGraphEdits({
-    get selectedBoneName() {
-      return selectedBoneName
-    },
+    selectedBoneName,
     get activeAnimateClip() {
       return activeAnimateClip
     },
-    get selectedKeyframeChannel() {
-      return selectedKeyframeChannel
-    },
-    get selectedAnimation() {
-      return selectedAnimation
-    },
-    get previewRef() {
-      return previewRef
-    },
-    get timelineView() {
-      return timelineView
-    },
-    get sidePanel() {
-      return sidePanel
-    },
+    selectedKeyframeChannel,
+    selectedAnimation,
+    previewRef,
+    timelineView,
+    writeTimelineView,
+    sidePanel,
     get resolvedAnimateDuration() {
       return resolvedAnimateDuration
     },
-    get animationDocument() {
-      return animationDocument
-    },
+    animationDocument,
     get persistModelViewState() {
       return persistModelViewState
     },
     get isElementLocked() {
       return isElementLocked
     },
-    get animateStatus() {
-      return animateStatus
-    },
+    setAnimateStatus,
     get applyAnimationDocument() {
       return applyAnimationDocument
     },
     get emitState() {
       return emitState
     },
-    get selectedAnimationMarker() {
-      return selectedAnimationMarker
-    },
+    setSelectedAnimationMarker,
     get animation() {
       return animation
     }
@@ -876,10 +897,10 @@ export function useModelEditPanel(
   function nudgeSelection(direction: 'left' | 'right' | 'up' | 'down', large: boolean) {
     const selectionTarget = editSelection()
     if (!selectionTarget) return
-    const axes = screenAlignedAxes(cameraQuaternion[0]())
+    const axes = screenAlignedAxes(cameraQuaternion())
     const screen = direction === 'left' || direction === 'right' ? axes.right : axes.up
     const sign = (direction === 'left' || direction === 'down' ? -1 : 1) * screen.sign
-    const step = viewport[0]().snapStep * (large ? 10 : 1)
+    const step = viewport().snapStep * (large ? 10 : 1)
     const position: [number, number, number] = [0, 0, 0]
     position[screen.axis] = sign * step
     onViewportTransform({
@@ -894,15 +915,15 @@ export function useModelEditPanel(
   function hideSelection() {
     const currentBoneValue7 = currentBone()
     const names =
-      selectedCubeIndex[0]() !== null || selectedLocatorName[0]()
+      selectedCubeIndex() !== null || selectedLocatorName()
         ? currentBoneValue7
           ? [currentBoneValue7.name]
           : []
-        : selectedBoneGroup[0]()
+        : selectedBoneGroup()
     if (names.length === 0) return
     const hide = names.some(name => isBoneVisible(name))
-    hiddenBones[1]({
-      ...hiddenBones[0](),
+    setHiddenBones({
+      ...hiddenBones(),
       ...Object.fromEntries(names.map(name => [name, hide]))
     })
     persistModelViewState()
@@ -910,12 +931,12 @@ export function useModelEditPanel(
 
   function toggleProjection() {
     updateViewport({
-      projection: viewport[0]().projection === 'perspective' ? 'orthographic' : 'perspective'
+      projection: viewport().projection === 'perspective' ? 'orthographic' : 'perspective'
     })
   }
 
   function frameAll() {
-    previewRef[0]()?.getViewer()?.setCameraView(cameraView[0]())
+    previewRef()?.getViewer()?.setCameraView(cameraView())
   }
 
   function validateRename(target: OutlinerElementRef, name: string): string | null {
@@ -959,11 +980,11 @@ export function useModelEditPanel(
   // ── UV editing ────────────────────────────────────────────────────────
 
   let indexRetryTimer: ReturnType<typeof setTimeout> | null = null
-  const textureWidth = computed(
-    () => activeGeometry()?.description.texture_width ?? uvTextureSize[0]()?.width ?? 16
+  const textureWidth = createMemo(
+    () => activeGeometry()?.description.texture_width ?? uvTextureSize()?.width ?? 16
   )
-  const textureHeight = computed(
-    () => activeGeometry()?.description.texture_height ?? uvTextureSize[0]()?.height ?? 16
+  const textureHeight = createMemo(
+    () => activeGeometry()?.description.texture_height ?? uvTextureSize()?.height ?? 16
   )
 
   const uvEdits = useModelUvEdit({
@@ -976,10 +997,12 @@ export function useModelEditPanel(
     selectedCubes,
     isElementLocked: (bone, cube) => isElementLocked(bone, cube),
     selectedFace,
+    setSelectedFace,
     textureWidth,
     textureHeight,
     uvPxPerTexel,
-    getViewport: () => modelTexturePanelRef[0]()?.viewportRef ?? null,
+    setUvPxPerTexel,
+    getViewport: () => modelTexturePanelRef()?.viewportRef ?? null,
     emitState: () => emitState(),
     mutate,
     cubePatch: kind => cubePatch(kind),
@@ -991,25 +1014,25 @@ export function useModelEditPanel(
 
   // ── Outliner model ────────────────────────────────────────────────────
 
-  const outlinerModel = computed<ModelOutlinerTreeModel>(() => ({
-    document: document[0]()!,
-    seedGroupedGeometries: seedGroupedGeometries[0]().map(entry => ({
+  const outlinerModel = createMemo<ModelOutlinerTreeModel>(() => ({
+    document: document()!,
+    seedGroupedGeometries: seedGroupedGeometries().map(entry => ({
       geometryId: entry.geometryId
     })),
-    selectedSeedGeometryId: selectedSeedGeometryId[0](),
-    selectedGeometryIndex: selectedGeometryIndex[0](),
+    selectedSeedGeometryId: selectedSeedGeometryId(),
+    selectedGeometryIndex: selectedGeometryIndex(),
     bones: plainBones(),
-    expandedBones: expandedBones[0](),
-    selectedBoneName: selectedBoneName[0](),
-    selectedBoneGroup: selectedBoneGroup[0](),
+    expandedBones: expandedBones(),
+    selectedBoneName: selectedBoneName(),
+    selectedBoneGroup: selectedBoneGroup(),
     selectedCubes: selectedCubes().map(entry => ({ bone: entry.bone.name, index: entry.index })),
-    selectedLocatorName: selectedLocatorName[0](),
-    outlinerDropHint: outlinerDnd.outlinerDropHint[0](),
-    canPaste: modelClipboard[0]() !== null,
+    selectedLocatorName: selectedLocatorName(),
+    outlinerDropHint: outlinerDnd.outlinerDropHint(),
+    canPaste: modelClipboard() !== null,
     actions: {
       switchSeedGeometry,
       selectGeometry: value => {
-        selectedGeometryIndex[1](value)
+        setSelectedGeometryIndex(value)
       },
       setSelection: setOutlinerSelection,
       startOutlinerDrag: outlinerDnd.startOutlinerDrag,
@@ -1045,23 +1068,23 @@ export function useModelEditPanel(
       },
       deleteSelection,
       groupSelection,
-      focusSelection: () => previewRef[0]()?.focusSelection()
+      focusSelection: () => previewRef()?.focusSelection()
     }
   }))
 
   // ── Viewport HUD ──────────────────────────────────────────────────────
 
   /** Outlined but gizmo-less multi-selection members. */
-  const editExtraSelections = computed(() => {
-    if (sidePanel[0]() === 'animate') return []
-    if (selectedCubeIndex[0]() !== null) {
+  const editExtraSelections = createMemo(() => {
+    if (sidePanel() === 'animate') return []
+    if (selectedCubeIndex() !== null) {
       return selectedCubes()
         .slice(1)
         .map(entry => ({ bone: entry.bone.name, cube: entry.index }))
     }
-    if (!selectedLocatorName[0]()) {
-      return selectedBoneGroup[0]()
-        .filter(name => name !== selectedBoneName[0]())
+    if (!selectedLocatorName()) {
+      return selectedBoneGroup()
+        .filter(name => name !== selectedBoneName())
         .map(name => ({ bone: name, cube: null }))
     }
     return []
@@ -1072,16 +1095,16 @@ export function useModelEditPanel(
     return target.cube === null ? target.bone : `${target.bone} › cube ${target.cube + 1}`
   }
 
-  const hoverLabel = computed(() => {
-    const hovered = hoveredElement[0]()
+  const hoverLabel = createMemo(() => {
+    const hovered = hoveredElement()
     return hovered ? elementLabel(hovered) : null
   })
-  const selectionLabel = computed(() => {
+  const selectionLabel = createMemo(() => {
     const count = selectionCount()
     if (count <= 1) return null
-    return `${count} ${selectedCubeIndex[0]() !== null ? 'cubes' : 'bones'} selected`
+    return `${count} ${selectedCubeIndex() !== null ? 'cubes' : 'bones'} selected`
   })
-  const viewportStats = computed(() => {
+  const viewportStats = createMemo(() => {
     const bonesValue9 = plainBones()
     const cubes = bonesValue9.reduce((sum, bone) => sum + bone.cubes.length, 0)
     const description = activeGeometry()?.description
@@ -1093,14 +1116,14 @@ export function useModelEditPanel(
   })
 
   function onViewportHover(hit: ModelViewerHit | null) {
-    hoveredElement[1](hit ? { bone: hit.bone, cube: hit.cube, locator: hit.locator ?? null } : null)
+    setHoveredElement(hit ? { bone: hit.bone, cube: hit.cube, locator: hit.locator ?? null } : null)
   }
 
   function onCameraChange(state: ModelViewerCameraState) {
-    cameraQuaternion[1](state.quaternion)
-    const viewportValue10 = viewport[0]()
+    setCameraQuaternion(state.quaternion)
+    const viewportValue10 = viewport()
     if (state.projection !== viewportValue10.projection) {
-      viewport[1]({ ...viewportValue10, projection: state.projection })
+      writeViewport({ ...viewportValue10, projection: state.projection })
     }
   }
 
@@ -1110,16 +1133,16 @@ export function useModelEditPanel(
     () => props.context?.revision?.(),
     () =>
       untrack(() => {
-        const documentValue11 = document[0]()
-        if (documentValue11 && texturePaths[0]().length === 0) {
+        const documentValue11 = document()
+        if (documentValue11 && texturePaths().length === 0) {
           void resolveTexturesForActiveGeometry()
         }
-        if (documentValue11 && !animationDocument[0]()) {
+        if (documentValue11 && !animationDocument()) {
           void preloadAnimationData()
         }
         // Retry failed seed-to-geometry discovery after the Rust index changes,
         // without replacing a successfully loaded or dirty editing session.
-        if (documentValue11 || !(error[0]() || session.missingAssets[0]().length)) return
+        if (documentValue11 || !(error() || session.missingAssets().length)) return
         if (indexRetryTimer) clearTimeout(indexRetryTimer)
         indexRetryTimer = setTimeout(() => {
           indexRetryTimer = null
@@ -1133,7 +1156,7 @@ export function useModelEditPanel(
     (next, previous) =>
       untrack(() => {
         if (next === previous) return
-        if (previous && document[0]()) {
+        if (previous && document()) {
           // Persist UI/document state under the path we are leaving.
           persistModelViewState()
         }
@@ -1143,7 +1166,7 @@ export function useModelEditPanel(
     { defer: true }
   )
   createEffect(
-    () => texturePath[0](),
+    () => texturePath(),
     path =>
       untrack(() => {
         if (suppressUvTextureWatch) return
@@ -1152,30 +1175,24 @@ export function useModelEditPanel(
     { defer: true }
   )
   createEffect(
-    () =>
-      [
-        selectedBoneName[0](),
-        selectedCubeIndex[0](),
-        selectedLocatorName[0](),
-        selectedFace[0]()
-      ] as const,
+    () => [selectedBoneName(), selectedCubeIndex(), selectedLocatorName(), selectedFace()] as const,
     () =>
       untrack(() => {
-        if (!selectedBoneName[0]()) return
+        if (!selectedBoneName()) return
         // The outliner reveals its own rows; the UV workspace may settle after mount.
-        void nextTick(() =>
+        void whenSettled(() =>
           requestAnimationFrame(() =>
-            scrollUvSelectionIntoView(modelTexturePanelRef[0]()?.viewportRef ?? null)
+            scrollUvSelectionIntoView(modelTexturePanelRef()?.viewportRef ?? null)
           )
         )
       }),
     { defer: true }
   )
   createEffect(
-    () => selectedGeometryIndex[0](),
+    () => selectedGeometryIndex(),
     index =>
       untrack(() => {
-        if (restoringSelection[0]()) {
+        if (restoringSelection()) {
           void resolveTexturesForActiveGeometry()
           return
         }
@@ -1187,8 +1204,8 @@ export function useModelEditPanel(
   )
   createEffect(
     () => [
-      tool[0](),
-      sidePanel[0](),
+      tool(),
+      sidePanel(),
       modelResource()?.history.undoSize,
       modelResource()?.history.redoSize
     ],
@@ -1196,7 +1213,7 @@ export function useModelEditPanel(
     { defer: true }
   )
   createEffect(
-    () => modelClipboard[0](),
+    () => modelClipboard(),
     () => untrack(() => emitState()),
     { defer: true }
   )
@@ -1229,7 +1246,7 @@ export function useModelEditPanel(
             : event.key === 'ArrowDown'
               ? 'down'
               : null
-    const sidePanelValue12 = sidePanel[0]()
+    const sidePanelValue12 = sidePanel()
     if (arrow) {
       if (sidePanelValue12 === 'animate') {
         if (arrow !== 'left' && arrow !== 'right') return
@@ -1256,11 +1273,11 @@ export function useModelEditPanel(
         )
       )
         return
-      if (sidePanelValue12 === 'animate' && selectedKeyframeTime[0]() != null) {
+      if (sidePanelValue12 === 'animate' && selectedKeyframeTime() != null) {
         clearSelectedKeyframe()
         return
       }
-      if (selectionCount() > 1 || tool[0]() === 'select') {
+      if (selectionCount() > 1 || tool() === 'select') {
         clearSelection()
         return
       }
@@ -1270,7 +1287,7 @@ export function useModelEditPanel(
 
   // ── Lifecycle ─────────────────────────────────────────────────────────
 
-  onMounted(() =>
+  onSettled(() =>
     untrack(() => {
       window.addEventListener('keydown', onEditorKeydown)
       void initDocument()
@@ -1283,17 +1300,17 @@ export function useModelEditPanel(
     runtime.isShown,
     isShown => {
       if (!isShown) stopAnimateTransport()
-      else if (untrack(playingAnimationIds[0]).length) startAnimateTransport()
+      else if (untrack(playingAnimationIds).length) startAnimateTransport()
     },
     { defer: true }
   )
 
-  onBeforeUnmount(() => {
+  onCleanup(() => {
     cancelPreviewFrame()
     session.dispose()
     if (indexRetryTimer) clearTimeout(indexRetryTimer)
     stopAnimateTransport()
-    const viewer = previewRef[0]()?.getViewer() ?? null
+    const viewer = previewRef()?.getViewer() ?? null
     stopViewerAnimation(viewer)
     flushScrubSeekRaf()
     clearModelReadyReloadTimer()
@@ -1303,7 +1320,7 @@ export function useModelEditPanel(
   })
 
   createEffect(
-    () => texturePath[0](),
+    () => texturePath(),
     path =>
       untrack(() => {
         emitState()
@@ -1322,8 +1339,8 @@ export function useModelEditPanel(
 
   // Logic edits the entity's controller files and the brush its texture, so
   // undo there steps through those writes; elsewhere through the geometry's.
-  const editingFiles = () => studioFocus[0]() === 'behaviour' || !!previewRef[0]()?.brush()
-  const files = () => previewRef[0]()
+  const editingFiles = () => studioFocus() === 'behaviour' || !!previewRef()?.brush()
+  const files = () => previewRef()
   const canUndo = () =>
     editingFiles()
       ? (files()?.canUndoFileEdit() ?? false)
@@ -1333,16 +1350,16 @@ export function useModelEditPanel(
       ? (files()?.canRedoFileEdit() ?? false)
       : (modelResource()?.history.redoSize ?? 0) > 0
   function studioUndo() {
-    if (sidePanel[0]() === 'animate') return undoAnimation()
+    if (sidePanel() === 'animate') return undoAnimation()
     if (editingFiles()) return files()?.undoFileEdit()
     return undo()
   }
   function studioRedo() {
-    if (sidePanel[0]() === 'animate') return redoAnimation()
+    if (sidePanel() === 'animate') return redoAnimation()
     if (editingFiles()) return files()?.redoFileEdit()
     return redo()
   }
-  const animating = () => sidePanel[0]() === 'animate'
+  const animating = () => sidePanel() === 'animate'
   const canEditSelection = () =>
     animating() ? keyframeCopyTarget() !== null : selectionKind() !== null
 
@@ -1354,15 +1371,14 @@ export function useModelEditPanel(
       model: {
         setTool,
         setSnap,
-        focusSelection: () => previewRef[0]()?.focusSelection(),
+        focusSelection: () => previewRef()?.focusSelection(),
         frameAll,
         setCameraView,
         toggleProjection,
         updateViewport,
         toggleAnimatePlayback: () => toggleAnimatePlayback(),
         stopAnimatePlayback: stopSelectedAnimation,
-        addAnimateKeyframe: () =>
-          addAnimateKeyframeAtTime(selectedKeyframeTime[0]() ?? animateTime[0]()),
+        addAnimateKeyframe: () => addAnimateKeyframeAtTime(selectedKeyframeTime() ?? animateTime()),
         addBone: () => addBone(false),
         addChildBone: () => addBone(true),
         addCube,
@@ -1371,7 +1387,7 @@ export function useModelEditPanel(
         groupSelection,
         hideSelection,
         showAllBones: setAllBonesVisible,
-        focusOutlinerFilter: () => outlinerTreeRef[0]()?.focusFilter(),
+        focusOutlinerFilter: () => outlinerTreeRef()?.focusFilter(),
         deleteSelection
       }
     },
@@ -1394,7 +1410,7 @@ export function useModelEditPanel(
     canCopySelection: canEditSelection,
     canCutSelection: canEditSelection,
     canPasteClipboard: () =>
-      animating() ? keyframeClipboard[0]() !== null : modelClipboard[0]() !== null,
+      animating() ? keyframeClipboard() !== null : modelClipboard() !== null,
     selectAll: selectAllCubes
   }
 
@@ -1413,6 +1429,7 @@ export function useModelEditPanel(
     textureHeight,
     uvTextureSize,
     document,
+    setDocument,
     loading,
     error,
     status,
@@ -1425,10 +1442,12 @@ export function useModelEditPanel(
     useGeometry: (geometryPath: string, geometryId: string) =>
       session.useGeometry(geometryPath, geometryId),
     texturePath,
+    setTexturePath,
     texturePaths,
-    previewRef,
-    modelTexturePanelRef,
-    outlinerTreeRef,
+    setTexturePaths,
+    setPreviewRef,
+    setModelTexturePanelRef,
+    setOutlinerTreeRef,
     uvPxPerTexel,
     selectedCubeIndex,
     selectedLocatorName,
@@ -1462,6 +1481,7 @@ export function useModelEditPanel(
     hiddenBoneNames,
     modelPanelLayout,
     studioFocus,
+    setStudioFocus,
     sidePanel,
     previewGeometryOverride,
     attachableContext,
@@ -1494,33 +1514,33 @@ export function useModelEditPanel(
         return animation.playback.timelinePlayhead
       },
       get bone() {
-        return selectedBoneName[0]()
+        return selectedBoneName()
       },
       get clipId() {
-        return selectedAnimation[0]()
+        return selectedAnimation()
       },
       get status() {
-        return animateStatus[0]()
+        return animateStatus()
       },
       get channel() {
-        return selectedKeyframeChannel[0]()
+        return selectedKeyframeChannel()
       },
       get keys() {
         return graphKeys()
       },
       get samples() {
-        return graphSamples[0]()
+        return graphSamples()
       },
       get selectedTime() {
-        return selectedKeyframeTime[0]()
+        return selectedKeyframeTime()
       },
       get locked() {
         return currentElementLocked()
       },
       seek: onAnimateSeek,
       selectKey: selectGraphKey,
-      setChannel: (channel: ReturnType<(typeof selectedKeyframeChannel)[0]>) => {
-        selectedKeyframeChannel[1](channel)
+      setChannel: (channel: ReturnType<typeof selectedKeyframeChannel>) => {
+        setSelectedKeyframeChannel(channel)
       },
       commitKey: commitGraphKey,
       interpolate: commitGraphInterpolation,

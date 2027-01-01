@@ -1,14 +1,13 @@
 import { setEditorLanguages } from '../extensions/languages'
 import {
   Accessor,
-  Signal,
   createEffect,
   createMemo,
   createSignal,
   onCleanup,
   untrack
 } from '@solidjs/signals'
-import { createThemeScope, nativeThemeValue, themeRoleReferences } from '@salplabs/ui/theme'
+import { createThemeScope, themeRoleReferences } from '@salplabs/ui/theme'
 import { useColorMode } from '~/composables/useColorMode'
 
 import {
@@ -36,11 +35,11 @@ export type ExtensionHost = {
   records: Accessor<ExtensionRecord[]>
   themes: Accessor<ExtensionTheme[]>
   themeOptions: Accessor<ExtensionThemeOption[]>
-  loading: Signal<boolean>
-  error: Signal<string | null>
+  loading: Accessor<boolean>
+  error: Accessor<string | null>
   resolvedTheme: Accessor<ThemeDocument>
-  globalThemes: Signal<ThemeSelections>
-  workspaceThemes: Signal<ThemeSelections>
+  globalThemes: Accessor<ThemeSelections>
+  workspaceThemes: Accessor<ThemeSelections>
   refresh: () => Promise<void>
   setEnabled: (record: ExtensionRecord, enabled: boolean) => Promise<void>
   deleteExtension: (record: ExtensionRecord) => Promise<void>
@@ -261,27 +260,14 @@ function mergeTheme(base: ThemeDocument, selected: ThemeDocument): ThemeDocument
         ? { ...inherited, ...value }
         : value
   }
-  const editor = { ...base.editor, ...selected.editor }
-  const chrome = { ...base.chrome, ...selected.chrome }
   return {
     ...selected,
     ui,
-    chrome: Object.fromEntries(
-      Object.entries(chrome).map(([key, value]) => [key, nativeThemeValue(value)])
-    ),
+    chrome: { ...base.chrome, ...selected.chrome },
     editor: {
-      ...(Object.fromEntries(
-        Object.entries(editor)
-          .filter(([key]) => key !== 'syntax' && key !== 'brackets')
-          .map(([key, value]) => [key, nativeThemeValue(value as string)])
-      ) as Omit<ThemeDocument['editor'], 'syntax' | 'brackets'>),
-      // Without `brackets` the editor's per-mode defaults (editorTheme.ts) apply.
-      brackets: editor.brackets?.map(color => nativeThemeValue(color)),
-      syntax: Object.fromEntries(
-        Object.entries({ ...base.editor.syntax, ...selected.editor.syntax }).map(
-          ([role, value]) => [role, nativeThemeValue(value)]
-        )
-      )
+      ...base.editor,
+      ...selected.editor,
+      syntax: { ...base.editor.syntax, ...selected.editor.syntax }
     }
   }
 }
@@ -339,22 +325,27 @@ export function useIdeExtensions(options?: {
   if (singleton) return singleton
   const project = options?.project ?? (() => null)
   const currentProject = options?.currentProject ?? (() => untrack(project))
-  const snapshot = createSignal<ExtensionSnapshot>({ records: [], effective: [], themes: [] })
-  const loading = createSignal(false)
-  const error = createSignal<string | null>(null)
+  const [snapshot, setSnapshot] = createSignal<ExtensionSnapshot>({
+    records: [],
+    effective: [],
+    themes: []
+  })
+  const [loading, setLoading] = createSignal(false)
+  const [error, setError] = createSignal<string | null>(null)
   let globalStore: ExtensionFileStore | null = null
   let globalStorePending: Promise<ExtensionFileStore> | undefined
   let refreshRevision = 0
   let disposed = false
   let acceptedGlobalThemes = readThemeSelections(themeKey('global'))
   let acceptedWorkspaceThemes = emptyThemeSelections()
-  const globalThemes = createSignal<ThemeSelections>(acceptedGlobalThemes)
-  const workspaceThemes = createSignal<ThemeSelections>(acceptedWorkspaceThemes)
+  const [globalThemes, setGlobalThemes] = createSignal<ThemeSelections>(acceptedGlobalThemes)
+  const [workspaceThemes, setWorkspaceThemes] =
+    createSignal<ThemeSelections>(acceptedWorkspaceThemes)
   const colorMode = useColorMode()
   const themeDocument = typeof document === 'undefined' ? null : document
 
-  const records = createMemo(() => snapshot[0]().records)
-  const themes = createMemo(() => snapshot[0]().themes)
+  const records = createMemo(() => snapshot().records)
+  const themes = createMemo(() => snapshot().themes)
   const optionsList = createMemo<ExtensionThemeOption[]>(() => {
     return [
       {
@@ -389,7 +380,7 @@ export function useIdeExtensions(options?: {
   const resolvedTheme = createMemo(() => {
     const mode: ThemeMode = colorMode.value === 'dark' ? 'dark' : 'light'
     const selected =
-      currentTheme(workspaceThemes[0]()[mode], mode) ?? currentTheme(globalThemes[0]()[mode], mode)
+      currentTheme(workspaceThemes()[mode], mode) ?? currentTheme(globalThemes()[mode], mode)
     return selected ? mergeTheme(builtinTheme(mode), selected) : builtinTheme(mode)
   })
   function ensureGlobalStore(): Promise<ExtensionFileStore> {
@@ -416,8 +407,8 @@ export function useIdeExtensions(options?: {
     const current = currentProject()
     const isCurrent = () =>
       !disposed && revision === refreshRevision && current === currentProject()
-    loading[1](() => true)
-    error[1](() => null)
+    setLoading(() => true)
+    setError(() => null)
     try {
       let globalDiscovered = options?.reuseGlobal ? cachedGlobalSnapshot : null
       let workspaceDiscovered: ExtensionSnapshot | null = null
@@ -446,15 +437,15 @@ export function useIdeExtensions(options?: {
       }
       if (isCurrent()) {
         const discovered = mergeExtensionSnapshots(globalDiscovered, workspaceDiscovered)
-        snapshot[1](() => applyEnabled(discovered, current?.id))
+        setSnapshot(() => applyEnabled(discovered, current?.id))
       }
     } catch (cause) {
       if (isCurrent()) {
-        error[1](() => (cause instanceof Error ? cause.message : String(cause)))
-        snapshot[1](() => ({ records: [], effective: [], themes: [] }))
+        setError(() => (cause instanceof Error ? cause.message : String(cause)))
+        setSnapshot(() => ({ records: [], effective: [], themes: [] }))
       }
     } finally {
-      if (isCurrent()) loading[1](() => false)
+      if (isCurrent()) setLoading(() => false)
     }
   }
 
@@ -479,11 +470,11 @@ export function useIdeExtensions(options?: {
   function setTheme(scope: ExtensionScope, mode: ThemeMode, key: string | null) {
     if (scope === 'global') {
       acceptedGlobalThemes = { ...acceptedGlobalThemes, [mode]: key }
-      globalThemes[1](acceptedGlobalThemes)
+      setGlobalThemes(acceptedGlobalThemes)
       persistJson(themeKey('global'), acceptedGlobalThemes)
     } else {
       acceptedWorkspaceThemes = { ...acceptedWorkspaceThemes, [mode]: key }
-      workspaceThemes[1](acceptedWorkspaceThemes)
+      setWorkspaceThemes(acceptedWorkspaceThemes)
       if (currentProject()) {
         persistJson(themeKey('workspace', currentProject()!.id), acceptedWorkspaceThemes)
       }
@@ -517,7 +508,7 @@ export function useIdeExtensions(options?: {
     }
   })
   // Initial discovery scans global extensions; subsequent project transitions reuse cached global records.
-  createEffect(snapshot[0], value => {
+  createEffect(snapshot, value => {
     setEditorLanguages(
       value.effective.flatMap(record =>
         record.enabled
@@ -531,7 +522,7 @@ export function useIdeExtensions(options?: {
     acceptedWorkspaceThemes = current
       ? readThemeSelections(themeKey('workspace', current.id))
       : emptyThemeSelections()
-    workspaceThemes[1](acceptedWorkspaceThemes)
+    setWorkspaceThemes(acceptedWorkspaceThemes)
     void refresh({ reuseGlobal: cachedGlobalSnapshot !== null })
   })
   createEffect(resolvedTheme, applyIdeTheme)

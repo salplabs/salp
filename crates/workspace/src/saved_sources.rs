@@ -1,4 +1,4 @@
-//! Saved files and editor lanes share ordered pages. A snapshot holds one
+//! Saved files and overlays share ordered pages. A snapshot holds one
 //! directory handle. Replacing text copies at most the directory and the
 //! affected page's values, even when a build still sees the previous text.
 //! Neighboring pages that lost most of their files are joined.
@@ -218,15 +218,10 @@ impl SourcePages {
         self.get(PathStr::new(&canonical_path_str(path.as_str())))
     }
 
-    pub fn replace(lane: &mut Arc<Self>, key: &PathStr, value: SourceContent) -> Option<bool> {
-        let (i, j) = lane.find(key)?;
-        Some(Self::replace_at(lane, i, j, value))
-    }
-
-    fn replace_at(lane: &mut Arc<Self>, i: usize, j: usize, value: SourceContent) -> bool {
-        let changed = lane.pages[i].values[j] != value;
+    fn replace_at(pages: &mut Arc<Self>, i: usize, j: usize, value: SourceContent) -> bool {
+        let changed = pages.pages[i].values[j] != value;
         if changed {
-            Arc::make_mut(&mut Arc::make_mut(lane).pages[i]).values[j] = value;
+            Arc::make_mut(&mut Arc::make_mut(pages).pages[i]).values[j] = value;
         }
         changed
     }
@@ -323,22 +318,54 @@ impl SavedSources {
         value: SourceContent,
         stamp: Option<FsMetadata>,
     ) -> bool {
-        let stamp = Stamp::new(stamp);
-        let (mut i, place) = self.view.search(key.as_path_str());
+        SourcePages::insert(
+            &mut self.view,
+            key.as_path_str(),
+            value,
+            Some(&mut self.stamps),
+            Stamp::new(stamp),
+        )
+    }
+
+    pub fn remove(&mut self, key: &PathStr) -> bool {
+        SourcePages::remove(&mut self.view, key, Some(&mut self.stamps))
+    }
+}
+
+impl SourcePages {
+    /// Set or remove a file in a view without filesystem stamps. Only
+    /// [`SavedSources`] has stamps.
+    pub(crate) fn set(view: &mut Arc<Self>, key: &PathStr, value: Option<SourceContent>) -> bool {
+        match value {
+            Some(value) => Self::insert(view, key, value, None, Stamp::default()),
+            None => Self::remove(view, key, None),
+        }
+    }
+
+    fn insert(
+        view: &mut Arc<Self>,
+        key: &PathStr,
+        value: SourceContent,
+        mut stamps: Option<&mut Vec<Vec<Stamp>>>,
+        stamp: Stamp,
+    ) -> bool {
+        let (mut i, place) = view.search(key);
         let mut j = match place {
             Ok(j) => {
-                let stamps = &mut self.stamps[i];
-                if stamps.is_empty() && !stamp.is_empty() {
-                    stamps.resize(self.view.pages[i].keys.len(), Stamp::default());
+                if let Some(columns) = stamps {
+                    let column = &mut columns[i];
+                    if column.is_empty() && !stamp.is_empty() {
+                        column.resize(view.pages[i].keys.len(), Stamp::default());
+                    }
+                    if !column.is_empty() {
+                        column[j].renew(stamp);
+                    }
                 }
-                if !stamps.is_empty() {
-                    stamps[j].renew(stamp);
-                }
-                return SourcePages::replace_at(&mut self.view, i, j, value);
+                return Self::replace_at(view, i, j, value);
             }
             Err(j) => j,
         };
-        let view = Arc::make_mut(&mut self.view);
+        let view = Arc::make_mut(view);
         view.len += 1;
         let full = view.pages.get(i).is_none_or(|p| p.keys.len() == PAGE_SIZE);
         if full && i + 1 >= view.pages.len() && (view.pages.is_empty() || j == PAGE_SIZE) {
@@ -351,11 +378,13 @@ impl SavedSources {
                 values: vec![value],
             };
             view.insert_page(i, page);
-            self.stamps.push(if stamp.is_empty() {
-                Vec::new()
-            } else {
-                vec![stamp]
-            });
+            if let Some(columns) = stamps {
+                columns.push(if stamp.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![stamp]
+                });
+            }
             return true;
         }
         if full {
@@ -366,47 +395,59 @@ impl SavedSources {
                 values: page.values.split_off(mid),
             };
             view.insert_page(i + 1, right);
-            let stamps = &mut self.stamps[i];
-            let right = stamps.split_off(mid.min(stamps.len()));
-            self.stamps.insert(i + 1, right);
+            if let Some(columns) = &mut stamps {
+                let column = &mut columns[i];
+                let right = column.split_off(mid.min(column.len()));
+                columns.insert(i + 1, right);
+            }
             if j > mid {
                 i += 1;
                 j -= mid;
             }
         }
         let page = Arc::make_mut(&mut view.pages[i]);
-        let stamps = &mut self.stamps[i];
-        if !stamps.is_empty() || !stamp.is_empty() {
-            if stamps.is_empty() {
-                stamps.resize(page.keys.len(), Stamp::default());
+        if let Some(columns) = stamps {
+            let column = &mut columns[i];
+            if column.is_empty() && !stamp.is_empty() {
+                column.resize(page.keys.len(), Stamp::default());
             }
-            insert_row(stamps, j, stamp);
+            if !column.is_empty() {
+                insert_row(column, j, stamp);
+            }
         }
         Arc::make_mut(&mut page.keys).insert(j, key.as_str());
         insert_row(&mut page.values, j, value);
         true
     }
 
-    pub fn remove(&mut self, key: &PathStr) -> bool {
-        let Some((i, j)) = self.view.find(key) else {
+    fn remove(
+        view: &mut Arc<Self>,
+        key: &PathStr,
+        mut stamps: Option<&mut Vec<Vec<Stamp>>>,
+    ) -> bool {
+        let Some((i, j)) = view.find(key) else {
             return false;
         };
-        let view = Arc::make_mut(&mut self.view);
+        let view = Arc::make_mut(view);
         view.len -= 1;
         if view.pages[i].keys.len() == 1 {
             view.remove_page(i);
-            self.stamps.remove(i);
+            if let Some(columns) = stamps {
+                columns.remove(i);
+            }
             return true;
         }
         let page = Arc::make_mut(&mut view.pages[i]);
         Arc::make_mut(&mut page.keys).remove(j);
         page.values.remove(j);
-        if !self.stamps[i].is_empty() {
-            self.stamps[i].remove(j);
+        if let Some(columns) = &mut stamps {
+            if !columns[i].is_empty() {
+                columns[i].remove(j);
+            }
         }
-        self.compact(i);
+        view.compact(i, stamps.as_deref_mut());
         if i > 0 {
-            self.compact(i - 1);
+            view.compact(i - 1, stamps);
         }
         true
     }
@@ -414,8 +455,8 @@ impl SavedSources {
     /// Join the page after `i` into it when both fit half a page, and return
     /// spare capacity. Half a page of room keeps later inserts from splitting
     /// it right away.
-    fn compact(&mut self, i: usize) {
-        let pages = &self.view.pages;
+    fn compact(&mut self, i: usize, mut stamps: Option<&mut Vec<Vec<Stamp>>>) {
+        let pages = &self.pages;
         let len = pages[i].keys.len();
         let join = pages
             .get(i + 1)
@@ -423,17 +464,18 @@ impl SavedSources {
         if !join && len >= pages[i].values.capacity() / 4 {
             return;
         }
-        let view = Arc::make_mut(&mut self.view);
-        let next = join.then(|| view.remove_page(i + 1));
-        let page = Arc::make_mut(&mut view.pages[i]);
+        let next = join.then(|| self.remove_page(i + 1));
+        let page = Arc::make_mut(&mut self.pages[i]);
         let keys = Arc::make_mut(&mut page.keys);
         if let Some(next) = next {
-            let mut right = self.stamps.remove(i + 1);
-            let stamps = &mut self.stamps[i];
-            if !stamps.is_empty() || !right.is_empty() {
-                stamps.resize(keys.len(), Stamp::default());
-                right.resize(next.keys.len(), Stamp::default());
-                stamps.append(&mut right);
+            if let Some(columns) = &mut stamps {
+                let mut right = columns.remove(i + 1);
+                let column = &mut columns[i];
+                if !column.is_empty() || !right.is_empty() {
+                    column.resize(keys.len(), Stamp::default());
+                    right.resize(next.keys.len(), Stamp::default());
+                    column.append(&mut right);
+                }
             }
             let next = Arc::unwrap_or_clone(next);
             keys.append(&next.keys);
@@ -442,9 +484,13 @@ impl SavedSources {
         let room = keys.len() * 2;
         keys.shrink_to(room);
         page.values.shrink_to(room);
-        self.stamps[i].shrink_to(room);
+        if let Some(columns) = stamps {
+            columns[i].shrink_to(room);
+        }
     }
+}
 
+impl SavedSources {
     /// Walk only the pages that can intersect a relative project subtree.
     /// Volume and absolute paths use host component semantics, which may
     /// equate differently spelled prefixes (e.g. /server and //server).
@@ -609,7 +655,7 @@ impl SavedSources {
             page.keys = Arc::new(page.keys.select(&mask));
             apply(&mut page.values, &mask);
             apply(&mut self.stamps[i], &mask);
-            self.compact(i);
+            view.compact(i, Some(&mut self.stamps));
         }
         self.view.len != before
     }

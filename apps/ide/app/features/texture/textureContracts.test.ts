@@ -116,7 +116,7 @@ describe('Texture feature tab ownership', () => {
         { updatePreview, requestSetup },
         { project: () => project, controller: () => controller }
       )
-      const setup = { path: input.path, kind: 'texture-set' as const, width: 16, height: 16 }
+      const setup = { path: input.path, width: 16, height: 16 }
       context.actions!.requestSetup(setup)
       expect(requestSetup).toHaveBeenCalledExactlyOnceWith(setup)
       if (change === 'project switch') project = {}

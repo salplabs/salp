@@ -114,7 +114,7 @@ export function useFeatureTabNavigation(options: {
   const available = (item: IdeTab) => item.kind !== 'agent' && item.kind !== 'diff' && !!path(item)
   const canBrowse = (item: IdeTab) => available(item) || !!state?.().groupForTab(item.id)
   const workspaceTabs = () => project?.tabs?.() ?? options.tabs()
-  const features = createMemo(() => project?.groups[0]() ?? [])
+  const features = createMemo(() => project?.groups() ?? [])
   const featuresByKey = createMemo(() => new Map(features().map(feature => [feature.key, feature])))
   const featuresOf = (item: IdeTab): readonly FeatureGroupView[] => {
     const found = new Set<FeatureGroupView>()
@@ -324,7 +324,7 @@ export function useFeatureTabNavigation(options: {
       ((switchingTabId() === tab()!.id && !batchAdding()) ||
         (browsingFeatures() &&
           available(tab()!) &&
-          (!!project?.loading[0]() ||
+          (!!project?.loading() ||
             (!project?.owner() && !project?.error()) ||
             (!!project?.owner() && !project.ready() && !project.error()))))
   )

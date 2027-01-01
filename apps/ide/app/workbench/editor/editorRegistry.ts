@@ -2,7 +2,6 @@ import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { IdeTab } from './ideTabs'
 import type { EditorTabRecovery } from './editorTabRecovery'
-import type { EditorActionGroup } from './editorActions'
 import type { EditorPanelCommandTarget } from '../panels/editorPanels'
 import type { ControlGroup } from '../panels/controls'
 import type { FooterHintApi } from '../panels/footerHints'
@@ -112,7 +111,6 @@ export type EditorPaneEvent =
 
 export type EditorPaneActionBridge = {
   state: unknown
-  actionGroups: EditorActionGroup[]
   footerHints?: FooterHintApi | null
   emit: (event: EditorPaneEvent, sessionId?: string) => void
 }

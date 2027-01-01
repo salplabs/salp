@@ -64,7 +64,7 @@ async function setup(installs: MinecraftInstall[] = [release, preview]) {
   const toast = { add: vi.fn() }
   const configureSession = vi.fn(async () => {})
   const runBuild = vi.fn(async () => {})
-  const project = createSignal<OpenedProject | null>({
+  const [project, setProject] = createSignal<OpenedProject | null>({
     origin: 'native',
     locationKey: '/project'
   } as OpenedProject)
@@ -72,7 +72,7 @@ async function setup(installs: MinecraftInstall[] = [release, preview]) {
   owners.push(owner)
   const sync = owner.run(() =>
     useMinecraftSync({
-      project: project[0],
+      project,
       native: () => true,
       toast,
       profile: () => 'dev',
@@ -81,7 +81,7 @@ async function setup(installs: MinecraftInstall[] = [release, preview]) {
     })
   )
   await settle()
-  return { sync, toast, configureSession, runBuild, project }
+  return { sync, toast, configureSession, runBuild, project, setProject }
 }
 
 const titles = (toast: { add: ReturnType<typeof vi.fn> }) =>
@@ -281,11 +281,11 @@ describe('useMinecraftSync', () => {
   it.each(['folder', 'project'])(
     'ignores a superseded Replace prompt after changing %s',
     async change => {
-      const { sync, toast, configureSession, runBuild, project } = await setup()
+      const { sync, toast, configureSession, runBuild, setProject } = await setup()
       sync.afterUnmanagedPack('main@project:out')
       const first = toast.add.mock.calls.at(-1)![0]
       if (change === 'project') {
-        project[1]({ origin: 'native', locationKey: '/different' } as OpenedProject)
+        setProject({ origin: 'native', locationKey: '/different' } as OpenedProject)
         await settle()
       }
       const folder = change === 'project' ? 'out' : 'other'
@@ -437,20 +437,20 @@ it('persists Off while an earlier build is still running', async () => {
 })
 
 it('does not republish a queued destination change in a different project', async () => {
-  const { sync, runBuild, project } = await setup()
+  const { sync, runBuild, project, setProject } = await setup()
   const building = Promise.withResolvers<void>()
   const builds: (string | undefined)[] = []
   runBuild.mockImplementation(async () => {
-    builds.push(project[0]()?.locationKey)
+    builds.push(project()?.locationKey)
     if (builds.length === 1) await building.promise
   })
   const first = sync.choose('folder', '/custom')
   await settle()
   const second = sync.disable()
   await settle()
-  project[1](null)
+  setProject(null)
   await settle()
-  project[1]({ origin: 'native', locationKey: '/different' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/different' } as OpenedProject)
   await settle()
   building.resolve()
   await Promise.all([first, second])
@@ -458,13 +458,13 @@ it('does not republish a queued destination change in a different project', asyn
 })
 
 it('does not build in another project after configuration finishes', async () => {
-  const { sync, configureSession, runBuild, project } = await setup()
+  const { sync, configureSession, runBuild, setProject } = await setup()
   const configuring = Promise.withResolvers<void>()
   configureSession.mockReturnValueOnce(configuring.promise)
   const choosing = sync.disable()
   await settle()
   expect(configureSession).toHaveBeenCalledOnce()
-  project[1]({ origin: 'native', locationKey: '/different' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/different' } as OpenedProject)
   await settle()
   configuring.resolve()
   await choosing
@@ -507,13 +507,13 @@ it('does not ask for a missing Preview install after Off has saved', async () =>
 })
 
 it('saves the picked folder without starting a build in another project', async () => {
-  const { sync, project, runBuild, configureSession } = await setup()
+  const { sync, setProject, runBuild, configureSession } = await setup()
   const picking = Promise.withResolvers<string>()
   native.pickNativeMinecraftDirectory.mockReturnValueOnce(picking.promise)
   const first = sync.chooseFolder()
   await settle()
   expect(native.pickNativeMinecraftDirectory).toHaveBeenCalledOnce()
-  project[1]({ origin: 'native', locationKey: '/different' } as OpenedProject)
+  setProject({ origin: 'native', locationKey: '/different' } as OpenedProject)
   await settle()
   picking.resolve('/custom')
   await first

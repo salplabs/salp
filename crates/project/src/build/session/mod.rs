@@ -15,14 +15,16 @@ use crate::output_registry::OutputRegistry;
 use salp_project_config::builtins::{BuiltinLoader, BuiltinTransformer};
 use salp_project_config::{BuildMode, OutputTargets, ProjectConfig, TargetPlan};
 
+use crate::queries::BuildRecord;
+#[cfg(test)]
 use crate::queries::SourceCapture;
 
 use super::encode::{commit_outputs, OutputCommitPermit};
-use super::fingerprint::{metadata_unchanged, source_state_from_bytes};
+use super::fingerprint::{metadata_unchanged, source_state_from_bytes, source_state_from_source};
 use super::load::{
-    build_with_config_state, insert_loaded, insert_loaded_owned, is_builtin_loader,
-    is_builtin_transformer, match_loader, prepare_loaders, prepare_with_config_state,
-    process_virtual_inputs, PreparedLoader, VirtualWork,
+    insert_loaded, insert_loaded_owned, is_builtin_loader, is_builtin_transformer, match_loader,
+    prepare_loaders, prepare_with_config_state, process_virtual_inputs, PreparedLoader,
+    VirtualWork,
 };
 use super::transform::apply_transform_level;
 use super::types::{
@@ -39,8 +41,8 @@ pub(super) enum Publication {
 
 /// Incremental build graph, caches, and output ownership.
 ///
-/// [`SourceCapture`] is the build's source store and the database its
-/// queries read; hosts drive it through [`crate::ProjectBuildHost`].
+/// [`BuildRecord`] contains the workspace snapshot and the file states derived
+/// from it. Hosts use all of this through [`crate::ProjectBuildHost`].
 pub(crate) struct BuildHost {
     pub(crate) source_fs: Arc<dyn ProjectFs>,
     pub(crate) output_fs: Arc<dyn ProjectFs>,
@@ -70,14 +72,12 @@ pub(crate) struct BuildHost {
     pub(crate) output_session_id: String,
     /// Prepared publication transaction, shared by direct and explicit commit APIs.
     pub(crate) pending_output: Option<super::encode::PendingOutputCommit>,
-    /// The source store and the long-lived database of the build queries.
-    pub(crate) capture: SourceCapture,
-    /// Source exclusions loaded with `config`; incremental admission
-    /// must match full discovery.
+    /// The workspace snapshot, its file states and data to reuse in the next
+    /// build.
+    pub(crate) record: BuildRecord,
+    /// Source exclusions loaded with `config`. Incremental builds and full
+    /// discovery have to use the same ones.
     pub(crate) exclusions: salp_workspace::SourceExclusions,
-    /// True after a failed rebuild rolled back `capture`, so the next rebuild
-    /// re-hydrates synthetic `affected_entries` from disk.
-    pub(crate) rolled_back_sources: bool,
 }
 
 /// Stat/read calls a directory rescan or rebuild hydration keeps in flight.
@@ -133,14 +133,9 @@ impl BuildHost {
             warmed: false,
             output_session_id: "local".into(),
             pending_output: None,
-            capture: SourceCapture::new(),
+            record: BuildRecord::default(),
             exclusions,
-            rolled_back_sources: false,
         })
-    }
-
-    pub(crate) fn capture(&self) -> &SourceCapture {
-        &self.capture
     }
 
     /// Bind the host session id used by output commit permits.
@@ -162,38 +157,12 @@ impl BuildHost {
                     && registry.is_builtin_finalizer(&finalizer.name)
             })
         {
-            self.capture.skip_script_output();
+            self.record.change_inputs().skip_script_output();
         }
     }
 
     pub fn output_session_id(&self) -> &str {
         &self.output_session_id
-    }
-
-    /// Perform the initial full build and retain its graph for watch rebuilds.
-    ///
-    /// Discovered sources and their file states are written into the store.
-    pub async fn start(
-        source_fs: Arc<dyn ProjectFs>,
-        output_fs: Arc<dyn ProjectFs>,
-        config: &ProjectConfig,
-        options: BuildOptions,
-        pipeline: &dyn BuildPipeline,
-    ) -> Result<(BuildStats, Self), BuildError> {
-        let mut capture = SourceCapture::new();
-        let (stats, mut session) = build_with_config_state(
-            source_fs,
-            output_fs,
-            config,
-            options,
-            pipeline,
-            &mut capture,
-            "local".into(),
-        )
-        .await?;
-        session.warmed = true;
-        session.capture = capture;
-        Ok((stats, session))
     }
 
     pub(crate) fn is_warmed(&self) -> bool {
@@ -210,6 +179,7 @@ impl BuildHost {
     pub(crate) fn is_published(&self, pipeline: &dyn BuildPipeline) -> bool {
         self.warmed
             && !self.options.no_cache
+            && self.record.permit().is_some()
             && self.pending_output.is_none()
             && self.pipeline_key == pipeline.registry().cache_key()
     }
@@ -260,24 +230,21 @@ impl BuildHost {
 
     pub(crate) async fn prepare_verified_outputs(
         &mut self,
-        revision: u64,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
         pipeline.registry().check_cancelled()?;
+        self.record.change_inputs();
         let dirty = self.graph.live_ids().collect();
-        let mut stats = self
-            .prepare_dirty(
-                emit::OutputChanges {
-                    dirty: &dirty,
-                    changed_resolved: &BTreeSet::new(),
-                    warnings: Vec::new(),
-                },
-                revision,
-                pipeline,
-            )
-            .await?;
-        stats.input_revision = revision;
-        Ok(stats)
+        self.prepare_dirty(
+            emit::OutputChanges {
+                dirty: &dirty,
+                changed_resolved: &BTreeSet::new(),
+                verified: true,
+                warnings: Vec::new(),
+            },
+            pipeline,
+        )
+        .await
     }
 
     pub fn config(&self) -> &ProjectConfig {
@@ -291,15 +258,11 @@ impl BuildHost {
         self.full_rebuild(pipeline, Publication::Commit, None).await
     }
 
-    /// The latest bytes of every output by logical path, when the session has
-    /// built the whole project since it opened. `revision` is the session's input revision: files built from an older
-    /// one miss later edits.
-    pub(crate) fn built_files(
-        &self,
-        revision: u64,
-    ) -> Option<&BTreeMap<PathKey, salp_fs::SharedSource>> {
-        let current =
-            self.built.complete && self.built.revision == revision && self.pending_output.is_none();
+    /// The contents of every built file. `None` unless the last build was
+    /// complete and committed, and no source changed since.
+    pub(crate) fn built_files(&self) -> Option<&BTreeMap<PathKey, salp_fs::SharedSource>> {
+        self.record.permit()?;
+        let current = self.built.complete && self.pending_output.is_none();
         // Every output the project builds, also ones no destination took.
         (current && self.output_registry.all_outputs_in(&self.built.files))
             .then_some(&self.built.files)
@@ -380,9 +343,8 @@ impl BuildHost {
         self.warmed = false;
     }
 
-    /// Switch the compile mode in place. The source store and build database
-    /// stay; the graph and output cache belong to the mode, so the next build
-    /// takes the full path and loads the new mode's.
+    /// Switch to another mode and keep the captured sources. The next full
+    /// build loads the graph and output cache of that mode.
     pub async fn set_mode(&mut self, mode: BuildMode, output_fs: Arc<dyn ProjectFs>) {
         // The next full build loads the new mode's cache; keep the old one's edits.
         self.flush_cache().await;
@@ -418,10 +380,14 @@ impl BuildHost {
         }
     }
 
-    /// Rebuild a changed pack-file subgraph. Changes with dynamic graph
-    /// effects (custom loaders, generators, or dependency omission)
-    /// deliberately take the correctness-first full path.
-    pub async fn rebuild(
+    /// Rebuild what depends on the `changed` files. Changes that affect the
+    /// graph in other ways (custom loaders, generators or omitted dependencies)
+    /// cause a full build.
+    ///
+    /// The caller must have applied `changed` to the record, with folders
+    /// expanded to files. This doesn't read them again: a save without an event
+    /// would be built, and its event would then look like no change.
+    pub(crate) async fn rebuild(
         &mut self,
         changed: &[Utf8PathBuf],
         pipeline: &dyn BuildPipeline,
@@ -430,6 +396,7 @@ impl BuildHost {
             .await
     }
 
+    /// Like [`Self::rebuild`], but doesn't write the output.
     pub(crate) async fn prepare_rebuild(
         &mut self,
         changed: &[Utf8PathBuf],
@@ -463,7 +430,7 @@ impl BuildHost {
         }
         let mut txn = RebuildTransaction::default();
         self.graph.begin_rebuild();
-        let script_checkpoint = self.capture.script_checkpoint();
+        let script_checkpoint = self.record.change_inputs().script_checkpoint();
         let previous_pending = self.pending_output.clone();
         let previous_finalizers = self.finalizer_runs.clone();
         let result = async {
@@ -483,7 +450,6 @@ impl BuildHost {
         .await;
         match &result {
             Ok(_) => {
-                self.rolled_back_sources = false;
                 self.graph.finish_rebuild(false);
                 // Paths no module refers to any more, such as renamed files,
                 // free their ids for later ones.
@@ -491,11 +457,12 @@ impl BuildHost {
                 self.graph.reclaim(|id| registry.holds(id));
             }
             Err(_) => {
-                self.rolled_back_sources = true;
                 self.pending_output = previous_pending;
                 self.finalizer_runs = previous_finalizers;
                 txn.rollback(self);
-                self.capture.rollback_scripts(script_checkpoint);
+                self.record
+                    .change_inputs()
+                    .rollback_scripts(script_checkpoint);
             }
         }
         result
@@ -507,7 +474,7 @@ impl BuildHost {
         publication: Publication,
         scope: Option<&crate::build::partial::ColdScope>,
     ) -> Result<BuildStats, BuildError> {
-        let mut capture = std::mem::take(&mut self.capture);
+        let capture = self.record.change_inputs();
         let script_checkpoint = capture.script_checkpoint();
         capture.clear_script_ownership();
         let prepared = prepare_with_config_state(
@@ -516,7 +483,7 @@ impl BuildHost {
             &self.config,
             self.options.clone(),
             pipeline,
-            &mut capture,
+            capture,
             self.output_session_id.clone(),
             &self.cache,
             scope,
@@ -526,7 +493,6 @@ impl BuildHost {
             Ok(value) => value,
             Err(error) => {
                 capture.rollback_scripts(script_checkpoint);
-                self.capture = capture;
                 return Err(error);
             }
         };
@@ -536,14 +502,13 @@ impl BuildHost {
             match replacement.publish_prepared(pipeline).await {
                 Ok(committed) => stats = committed,
                 Err(error) => {
+                    *capture = std::mem::take(replacement.record.change_inputs());
                     capture.rollback_scripts(script_checkpoint);
-                    self.capture = capture;
                     return Err(error);
                 }
             }
             replacement.flush_profiled_cache(&mut stats).await;
         }
-        replacement.capture = capture;
         *self = replacement;
         Ok(stats)
     }
@@ -586,7 +551,7 @@ impl BuildHost {
             .collect::<Vec<_>>();
         let current_paths: BTreeSet<PathKey> = paths.iter().map(PathKey::from).collect();
         let mut changed = BTreeSet::new();
-        let state = &self.capture;
+        let state = self.record.inputs();
 
         for path in state.file_states().as_map().keys() {
             if path.starts_with(directory)
@@ -602,8 +567,8 @@ impl BuildHost {
             if !self.is_pack_path(&path) {
                 continue;
             }
-            if let Some(overlay) = state.overlay_source(&path) {
-                let new_state = super::fingerprint::source_state_from_source(&overlay, None);
+            if let Some(overlay) = state.view.overlay(&path) {
+                let new_state = source_state_from_source(overlay, None);
                 if state.file_states().get(&path) != Some(&new_state) {
                     changed.insert(PathKey::from(path));
                 }
@@ -620,8 +585,16 @@ impl BuildHost {
                 if trust_metadata && previous.is_some_and(|old| metadata_unchanged(old, &meta)) {
                     return Ok(None);
                 }
-                let bytes = self.source_fs.read(&path).await?;
-                let new_state = source_state_from_bytes(&bytes, Some(&meta));
+                // A shared revision is hashed in chunks, without joining them.
+                // Otherwise the bytes are hashed as they were read, without
+                // creating a revision.
+                let new_state = match self.source_fs.read_shared_source(&path).await? {
+                    Some((source, stamp)) => source_state_from_source(&source, Some(&stamp)),
+                    None => {
+                        let bytes = self.source_fs.read(&path).await?;
+                        source_state_from_bytes(&bytes, Some(&meta))
+                    }
+                };
                 Ok::<_, BuildError>((previous != Some(&new_state)).then_some(path))
             })
             .buffer_unordered(SCAN_CONCURRENCY);
@@ -642,7 +615,7 @@ impl BuildHost {
         &'a self,
         changed: impl Iterator<Item = &'a PathKey> + Clone,
     ) -> Result<BTreeSet<PathKey>, BuildError> {
-        let known = self.capture.file_states().as_map();
+        let known = self.record.inputs().file_states().as_map();
         let added = changed
             .clone()
             .filter(|path| !known.contains_key(*path))
@@ -689,97 +662,6 @@ impl BuildHost {
             directory.push(name);
         }
         Ok(true)
-    }
-
-    /// Observe changed pack paths into the source store before
-    /// an incremental rebuild captures its input snapshot. Prior disk contents
-    /// and inventory are recorded on `txn` so [`RebuildTransaction::rollback`]
-    /// can restore them if the rebuild fails after hydration.
-    async fn hydrate_rebuild_sources(
-        &mut self,
-        changed: &BTreeSet<PathKey>,
-        txn: &mut RebuildTransaction,
-    ) -> Result<(), BuildError> {
-        let mut changes = Vec::new();
-        let mut inventory_updates = BTreeMap::new();
-        let disk = changed
-            .iter()
-            .filter(|path| !self.capture.has_overlay(path))
-            .collect::<Vec<_>>();
-        let source_fs = &self.source_fs;
-        let mut reads = stream::iter(disk.iter().copied())
-            .map(|path| async move {
-                match source_fs.metadata(path).await {
-                    Ok(meta) => Ok((meta, source_fs.read(path).await)),
-                    Err(error) => Err(error),
-                }
-            })
-            .buffered(SCAN_CONCURRENCY)
-            .collect::<Vec<_>>()
-            .await;
-        let respelled = self
-            .respelled_sources(
-                disk.iter()
-                    .zip(&reads)
-                    .filter(|(_, read)| read.is_ok())
-                    .map(|(path, _)| *path),
-            )
-            .await?;
-        for (path, read) in disk.into_iter().zip(&mut reads) {
-            if respelled.contains(path) {
-                *read = Err(salp_fs::FsError::NotFound {
-                    path: path.clone().into_path_buf(),
-                });
-            }
-        }
-        let mut reads = reads.into_iter();
-        for path in changed {
-            if self.capture.has_overlay(path) {
-                inventory_updates.insert(path.clone(), Some(None));
-                continue;
-            }
-            match reads.next().expect("one read per disk path") {
-                Ok((meta, bytes)) => {
-                    let source = salp_workspace::SourceContent::from(bytes?);
-                    changes.push(salp_workspace::ProjectChange::Upsert {
-                        path: path.clone().into_path_buf(),
-                        source,
-                    });
-                    inventory_updates.insert(path.clone(), Some(Some(meta)));
-                }
-                Err(salp_fs::FsError::NotFound { .. }) => {
-                    if self.capture.disk_source(path).is_some() {
-                        changes.push(salp_workspace::ProjectChange::Remove(
-                            path.clone().into_path_buf(),
-                        ));
-                    }
-                    inventory_updates.insert(path.clone(), None);
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-        if !changes.is_empty() {
-            txn.apply_sources(&mut self.capture, changes);
-        }
-        for (path, metadata) in inventory_updates {
-            match metadata {
-                Some(metadata) => {
-                    // The source owner has already hashed the effective bytes.
-                    // Reusing an older hash based on size/mtime here can mask
-                    // changed contents on filesystems with coarse timestamps.
-                    let mut file_state = self
-                        .capture
-                        .file_states()
-                        .get(&path)
-                        .expect("hydrated sources must have inventory entries")
-                        .clone();
-                    file_state.set_times(metadata.as_ref());
-                    txn.set_file_state(&mut self.capture, path.into_path_buf(), Some(file_state));
-                }
-                None => txn.set_file_state(&mut self.capture, path.into_path_buf(), None),
-            }
-        }
-        Ok(())
     }
 
     fn generated_children(&self, generator: &Utf8Path) -> Vec<Utf8PathBuf> {
@@ -861,14 +743,13 @@ pub(crate) struct BuiltOutputs {
     pub(crate) files: BTreeMap<PathKey, salp_fs::SharedSource>,
     /// Set by a full build; partial and reused builds leave gaps.
     pub(crate) complete: bool,
-    /// The input revision the last committed build read.
-    pub(crate) revision: u64,
 }
 
 #[cfg(test)]
-mod pending_and_hydrate_tests {
+mod pending_tests {
     use super::emit::OutputChanges;
     use super::*;
+    use crate::ProjectBuildHost;
     use salp_fs::MemFs;
     use std::sync::Arc;
 
@@ -919,105 +800,55 @@ mod pending_and_hydrate_tests {
         check(&host);
     }
 
-    #[tokio::test]
-    async fn stale_permit_leaves_pending_output_retryable() {
-        let fs = Arc::new(MemFs::new());
-        let mut session = BuildHost {
-            source_fs: fs.clone(),
-            output_fs: fs.clone(),
-            config: salp_project_config::parse_project_config(
-                r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
-            )
-            .unwrap(),
-            options: BuildOptions {
+    async fn prepared_session() -> BuildHost {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json"]}}}"#,
+        )
+        .unwrap();
+        let mut session = BuildHost::open(
+            Arc::new(MemFs::with_files([("BP/a.json", "{}")])),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions {
+                targets: TargetPlan::folder("out"),
                 no_cache: true,
                 ..BuildOptions::default()
             },
-            targets: Arc::default(),
-            loaders: Vec::new(),
-            graph: ModuleGraph::default(),
-            pipeline_key: String::new(),
-            cache: BuildCache::empty(salp_project_config::BuildMode::Debug),
-            virtual_backups: BTreeMap::new(),
-            virtual_writers: BTreeMap::new(),
-            output_registry: OutputRegistry::default(),
-            finalizer_runs: BTreeMap::new(),
-            built: BuiltOutputs::default(),
-            warmed: true,
-            output_session_id: "s1".into(),
-            pending_output: Some(super::super::encode::PendingOutputCommit {
-                stats: BuildStats {
-                    input_revision: 2,
-                    ..BuildStats::default()
-                },
-                writes: vec![("out/a.json".into(), b"new".to_vec().into())],
-                rewrite: false,
-                clones: BTreeMap::new(),
-                built: BTreeMap::new(),
-                complete: false,
-                current_outputs: BTreeSet::from(["out/a.json".into()]),
-                removals: BTreeSet::new(),
-                records: Vec::new(),
-                input_revision: 2,
-                session: "s1".into(),
-            }),
-            capture: SourceCapture::new(),
-            exclusions: Default::default(),
-            rolled_back_sources: false,
-        };
-        let bad = OutputCommitPermit::for_revision("s1", 1, || Ok(()));
+        )
+        .await
+        .unwrap();
+        session
+            .prepare(&salp_std::BuiltinPipeline::new())
+            .await
+            .unwrap();
+        session
+    }
+
+    #[tokio::test]
+    async fn stale_permit_leaves_pending_output_retryable() {
+        let mut session = prepared_session().await;
+        let mut stale = session.record.permit().unwrap().clone();
+        let revision = stale.revision;
+        stale.revision += 1;
+        let bad = OutputCommitPermit::new(stale, || Ok(()));
         let err = session.commit_pending_output(&bad).await.unwrap_err();
-        assert!(matches!(err, BuildError::StaleRevision { revision: 1, .. }));
-        assert_eq!(session.pending_output.as_ref().unwrap().input_revision, 2);
+        assert!(matches!(err, BuildError::StaleRevision { revision: r, .. } if r == revision + 1));
+        assert_eq!(
+            session
+                .pending_output
+                .as_ref()
+                .unwrap()
+                .stats
+                .input_revision,
+            revision
+        );
     }
 
     #[tokio::test]
     async fn cancelled_permit_leaves_pending_output_retryable() {
-        let fs = Arc::new(MemFs::new());
-        let mut session = BuildHost {
-            source_fs: fs.clone(),
-            output_fs: fs.clone(),
-            config: salp_project_config::parse_project_config(
-                r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
-            )
-            .unwrap(),
-            options: BuildOptions {
-                no_cache: true,
-                ..BuildOptions::default()
-            },
-            targets: Arc::default(),
-            loaders: Vec::new(),
-            graph: ModuleGraph::default(),
-            pipeline_key: String::new(),
-            cache: BuildCache::empty(salp_project_config::BuildMode::Debug),
-            virtual_backups: BTreeMap::new(),
-            virtual_writers: BTreeMap::new(),
-            output_registry: OutputRegistry::default(),
-            finalizer_runs: BTreeMap::new(),
-            built: BuiltOutputs::default(),
-            warmed: true,
-            output_session_id: "s1".into(),
-            pending_output: Some(super::super::encode::PendingOutputCommit {
-                stats: BuildStats {
-                    input_revision: 2,
-                    ..BuildStats::default()
-                },
-                writes: vec![("out/a.json".into(), b"new".to_vec().into())],
-                rewrite: false,
-                clones: BTreeMap::new(),
-                built: BTreeMap::new(),
-                complete: false,
-                current_outputs: BTreeSet::from(["out/a.json".into()]),
-                removals: BTreeSet::new(),
-                records: Vec::new(),
-                input_revision: 2,
-                session: "s1".into(),
-            }),
-            capture: SourceCapture::new(),
-            exclusions: Default::default(),
-            rolled_back_sources: false,
-        };
-        let cancelled = OutputCommitPermit::for_revision("s1", 2, || Err(BuildError::Cancelled));
+        let mut session = prepared_session().await;
+        let identity = session.record.permit().unwrap().clone();
+        let cancelled = OutputCommitPermit::new(identity, || Err(BuildError::Cancelled));
         let err = session.commit_pending_output(&cancelled).await.unwrap_err();
         assert!(matches!(err, BuildError::Cancelled));
         assert!(session.pending_output.is_some());
@@ -1064,6 +895,9 @@ mod pending_and_hydrate_tests {
                 .write(Utf8Path::new("BP/a.json"), br#"{"value":2}"#)
                 .await
                 .unwrap();
+            host.record
+                .change_inputs()
+                .save("BP/a.json", r#"{"value":2}"#);
             let prepared = host
                 .prepare_rebuild(&["BP/a.json".into()], &pipeline)
                 .await
@@ -1076,7 +910,7 @@ mod pending_and_hydrate_tests {
             assert!(memory_state.needs_write(path, br#"{"value":2}"#));
             let committed = host.publish_prepared(&pipeline).await.unwrap();
             assert_eq!(committed.input_revision, prepared.stats.input_revision);
-            assert_eq!(committed.input_revision, host.capture.revision());
+            assert_eq!(committed.input_revision, host.record.inputs().revision());
             assert_eq!(output.read(path).await.unwrap(), br#"{"value":2}"#);
             assert!(host
                 .cache
@@ -1156,9 +990,9 @@ mod pending_and_hydrate_tests {
                         OutputChanges {
                             dirty: &BTreeSet::new(),
                             changed_resolved: &changed_resolved,
+                            verified: false,
                             warnings: Vec::new(),
                         },
-                        0,
                         &salp_std::BuiltinPipeline::new(),
                     )
                     .await
@@ -1195,75 +1029,6 @@ mod pending_and_hydrate_tests {
         }
     }
 
-    /// Simulates a filesystem whose timestamp granularity hides same-size edits.
-    struct CoarseTimestampFs(MemFs);
-
-    impl ProjectFs for CoarseTimestampFs {
-        salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
-
-        fn metadata<'a>(
-            &'a self,
-            path: &'a Utf8Path,
-        ) -> salp_fs::FsFuture<'a, salp_fs::FsMetadata> {
-            Box::pin(async move {
-                let mut metadata = self.0.metadata(path).await?;
-                metadata.modified_ns = Some(42);
-                Ok(metadata)
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn hydration_uses_new_bytes_even_when_metadata_matches_and_rolls_back() {
-        let path = Utf8PathBuf::from("BP/a.json");
-        let source = Arc::new(CoarseTimestampFs(MemFs::with_files([(
-            path.as_str(),
-            r#"{"value":1}"#,
-        )])));
-        let config = salp_project_config::parse_project_config(
-            r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
-        ).unwrap();
-        let (_, mut engine) = BuildHost::start(
-            source.clone(),
-            Arc::new(MemFs::new()),
-            &config,
-            BuildOptions {
-                no_cache: true,
-                ..Default::default()
-            },
-            &salp_std::BuiltinPipeline::new(),
-        )
-        .await
-        .unwrap();
-        let before = engine.capture.file_states().get(&path).unwrap().clone();
-        let revision = engine.capture.revision();
-        source.write(&path, br#"{"value":2}"#).await.unwrap();
-        let mut txn = RebuildTransaction::default();
-        engine
-            .hydrate_rebuild_sources(&BTreeSet::from([PathKey::from(&path)]), &mut txn)
-            .await
-            .unwrap();
-        let after = engine.capture.file_states().get(&path).unwrap();
-        assert_eq!(after.modified_ns, before.modified_ns);
-        assert_eq!(after.length, before.length);
-        assert_ne!(after.fingerprint, before.fingerprint);
-        assert_eq!(after.fingerprint, salp_cache::hash(br#"{"value":2}"#));
-        assert_eq!(
-            engine.capture.snapshot().source(&path),
-            Some(r#"{"value":2}"#)
-        );
-        assert!(engine.capture.revision() > revision);
-        txn.rollback(&mut engine);
-        assert_eq!(engine.capture.file_states().get(&path), Some(&before));
-        assert_eq!(engine.capture.source_text(&path), Some(r#"{"value":1}"#));
-        // The query input is the store, so it rolled back too.
-        let file = engine.capture.file(path.as_str()).unwrap();
-        assert_eq!(
-            file.revision(engine.capture.db()).as_ref(),
-            r#"{"value":1}"#
-        );
-    }
-
     #[tokio::test]
     async fn renames_in_a_long_session_reuse_released_path_ids() {
         let source = Arc::new(MemFs::with_files([
@@ -1274,7 +1039,7 @@ mod pending_and_hydrate_tests {
             r#"{"name":"t","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"json","include":["**/*.json"]}]}}}"#,
         ).unwrap();
         let pipeline = salp_std::BuiltinPipeline::new();
-        let (_, mut engine) = BuildHost::start(
+        let (_, mut engine) = ProjectBuildHost::start(
             source.clone(),
             Arc::new(MemFs::new()),
             &config,
@@ -1287,7 +1052,7 @@ mod pending_and_hydrate_tests {
         )
         .await
         .unwrap();
-        let interned = engine.graph.interned_paths();
+        let interned = engine.inner.graph.interned_paths();
         for index in 1..50 {
             let old = Utf8PathBuf::from(format!("BP/name-{}.json", index - 1));
             let new = Utf8PathBuf::from(format!("BP/name-{index}.json"));
@@ -1296,28 +1061,27 @@ mod pending_and_hydrate_tests {
             let result = engine.rebuild(&[old, new], &pipeline).await.unwrap();
             assert!(result.delta.incremental);
         }
-        assert!(engine.graph.contains(Utf8Path::new("BP/name-49.json")));
-        assert!(!engine.graph.contains(Utf8Path::new("BP/name-48.json")));
-        assert_eq!(engine.graph.interned_paths(), interned);
+        assert!(engine
+            .inner
+            .graph
+            .contains(Utf8Path::new("BP/name-49.json")));
+        assert!(!engine
+            .inner
+            .graph
+            .contains(Utf8Path::new("BP/name-48.json")));
+        assert_eq!(engine.inner.graph.interned_paths(), interned);
     }
 
     #[test]
     fn rollback_restores_prior_disk_sources() {
         let mut capture = SourceCapture::new();
         let path = Utf8PathBuf::from("BP/a.json");
-        capture.apply_source_changes([salp_workspace::ProjectChange::Upsert {
-            path: path.clone(),
-            source: "{\"old\":true}".into(),
-        }]);
+        capture.save(path.as_str(), "{\"old\":true}");
         let original_inventory = capture.file_states().get(&path).cloned();
+        let before = capture.snapshot();
         let mut txn = RebuildTransaction::default();
-        txn.apply_sources(
-            &mut capture,
-            [salp_workspace::ProjectChange::Upsert {
-                path: path.clone(),
-                source: "{\"hydrated\":true}".into(),
-            }],
-        );
+        txn.record_source(&capture, &path);
+        capture.save(path.as_str(), "{\"hydrated\":true}");
         assert_eq!(
             capture.source_text(Utf8Path::new("BP/a.json")),
             Some("{\"hydrated\":true}")
@@ -1343,21 +1107,14 @@ mod pending_and_hydrate_tests {
             warmed: true,
             output_session_id: "s1".into(),
             pending_output: None,
-            capture,
+            record: BuildRecord::new(capture),
             exclusions: Default::default(),
-            rolled_back_sources: false,
         };
         let added = Utf8PathBuf::from("BP/new.json");
-        txn.apply_sources(
-            &mut engine.capture,
-            [
-                salp_workspace::ProjectChange::Remove(path.clone()),
-                salp_workspace::ProjectChange::Upsert {
-                    path: added.clone(),
-                    source: "{}".into(),
-                },
-            ],
-        );
+        txn.record_source(engine.record.inputs(), &path);
+        txn.record_source(engine.record.inputs(), &added);
+        engine.record.change_inputs().remove(path.as_str());
+        engine.record.change_inputs().save(added.as_str(), "{}");
         let virtual_path = Utf8PathBuf::from("BP/virtual.json");
         let original_writers = BTreeSet::from([PathKey::from("BP/generator.js")]);
         engine.virtual_writers.insert(
@@ -1376,25 +1133,22 @@ mod pending_and_hydrate_tests {
             writers.entry(added.clone()).or_default();
         }
         txn.rollback(&mut engine);
-        let sources = &engine.capture;
+        let sources = engine.record.inputs();
         assert_eq!(
             sources.source_text(Utf8Path::new("BP/a.json")),
             Some("{\"old\":true}")
         );
-        assert_eq!(
-            sources
-                .file("BP/a.json")
-                .unwrap()
-                .revision(sources.db())
-                .as_ref(),
-            "{\"old\":true}"
-        );
+        let restored = sources.snapshot();
+        assert!(restored
+            .content(&path)
+            .unwrap()
+            .same(before.content(&path).unwrap()));
         assert_eq!(
             sources.file_states().get(&path),
             original_inventory.as_ref()
         );
-        assert!(sources.disk_source(&added).is_none());
-        assert!(sources.file(added.as_str()).is_none());
+        assert!(sources.view.saved(&added).is_none());
+        assert!(sources.snapshot().content(&added).is_none());
         assert!(sources.file_states().get(&added).is_none());
         assert_eq!(
             engine.virtual_writers.get_path(&virtual_path),
@@ -1422,7 +1176,7 @@ mod pending_and_hydrate_tests {
         )
         .unwrap();
         let pipeline = salp_std::BuiltinPipeline::new();
-        let (_, mut host) = BuildHost::start(
+        let (_, mut host) = ProjectBuildHost::start(
             fs.clone(),
             fs.clone(),
             &config,
@@ -1438,12 +1192,13 @@ mod pending_and_hydrate_tests {
         let alias = Utf8Path::new("BP/compiled/BP/a.json");
         assert!(fs.exists(alias).await.unwrap());
         assert!(host
+            .inner
             .directory_changes("BP".into())
             .await
             .unwrap()
             .is_empty());
         host.rebuild(&[alias.to_owned()], &pipeline).await.unwrap();
-        assert!(host.graph.get(alias).is_none());
+        assert!(host.inner.graph.get(alias).is_none());
         // Retarget an existing input. A directory event must retire its module
         // even though the same logical file still exists.
         let original = Utf8Path::new("BP/old.json");
@@ -1451,11 +1206,11 @@ mod pending_and_hydrate_tests {
         host.rebuild(&[original.to_owned()], &pipeline)
             .await
             .unwrap();
-        assert!(host.graph.get(original).is_some());
+        assert!(host.inner.graph.get(original).is_some());
         fs.remove_file(original).await.unwrap();
         std::os::unix::fs::symlink("../target/BP/a.json", project.path().join(original)).unwrap();
         host.rebuild(&["BP".into()], &pipeline).await.unwrap();
-        assert!(host.graph.get(original).is_none());
+        assert!(host.inner.graph.get(original).is_none());
         assert!(!fs
             .exists("target/BP/compiled/BP/a.json".into())
             .await
@@ -1489,11 +1244,12 @@ mod pending_and_hydrate_tests {
             assert!(fs.exists(generated).await.unwrap());
         }
         let (stats, mut host) =
-            BuildHost::start(fs.clone(), fs.clone(), &config, options, &pipeline)
+            ProjectBuildHost::start(fs.clone(), fs.clone(), &config, options, &pipeline)
                 .await
                 .unwrap();
         assert_eq!(stats.files_discovered, 1);
         assert!(host
+            .inner
             .directory_changes("BP".into())
             .await
             .unwrap()
@@ -1519,7 +1275,7 @@ mod pending_and_hydrate_tests {
             ("BP/target/BP/previous.json", "{}"),
         ]));
         let output = Arc::new(MemFs::new());
-        let (stats, mut host) = BuildHost::start(
+        let (stats, mut host) = ProjectBuildHost::start(
             source.clone(),
             output.clone(),
             &config,
@@ -1549,7 +1305,10 @@ mod pending_and_hydrate_tests {
         }
         for root in ["", "BP", "BP/loot_tables/salp"] {
             assert_eq!(
-                host.directory_changes(Utf8Path::new(root)).await.unwrap(),
+                host.inner
+                    .directory_changes(Utf8Path::new(root))
+                    .await
+                    .unwrap(),
                 [added]
             );
         }
@@ -1591,7 +1350,7 @@ mod pending_and_hydrate_tests {
             targets: salp_project_config::TargetPlan::folder("out"),
             ..Default::default()
         };
-        let (_, mut host) = BuildHost::start(
+        let (_, mut host) = ProjectBuildHost::start(
             source.clone(),
             output.clone(),
             &config,
@@ -1640,7 +1399,7 @@ mod pending_and_hydrate_tests {
         assert!(edited.delta.incremental);
         assert_eq!(edited.stats.files_rebuilt, 1);
         assert_eq!(edited.stats.files_written, 1);
-        assert_parity(&host, output.clone(), source.clone()).await;
+        assert_parity(&host.inner, output.clone(), source.clone()).await;
 
         // 2. Output path rename (file rename) removes old output and emits new one.
         source
@@ -1666,7 +1425,7 @@ mod pending_and_hydrate_tests {
             .unwrap();
         assert!(renamed.delta.incremental);
         assert_eq!(renamed.stats.files_pruned, 1);
-        assert_parity(&host, output.clone(), source.clone()).await;
+        assert_parity(&host.inner, output.clone(), source.clone()).await;
 
         // 3. Module deletion removes output from both disk and `built.files`.
         source
@@ -1680,10 +1439,11 @@ mod pending_and_hydrate_tests {
         assert!(deleted.delta.incremental);
         assert_eq!(deleted.stats.files_pruned, 1);
         assert!(!host
+            .inner
             .built
             .files
             .contains_key(&PathKey::from("BP/entities/c.json")));
-        assert_parity(&host, output.clone(), source.clone()).await;
+        assert_parity(&host.inner, output.clone(), source.clone()).await;
 
         // 4. New virtual output added, then removed by generator.
         source
@@ -1699,10 +1459,11 @@ mod pending_and_hydrate_tests {
             .unwrap();
         assert!(virt.delta.incremental);
         assert!(host
+            .inner
             .built
             .files
             .contains_key(&PathKey::from("BP/entities/v2.json")));
-        assert_parity(&host, output.clone(), source.clone()).await;
+        assert_parity(&host.inner, output.clone(), source.clone()).await;
 
         source
             .write(
@@ -1717,10 +1478,11 @@ mod pending_and_hydrate_tests {
             .unwrap();
         assert!(virt_removed.delta.incremental);
         assert!(!host
+            .inner
             .built
             .files
             .contains_key(&PathKey::from("BP/entities/v1.json")));
-        assert_parity(&host, output.clone(), source.clone()).await;
+        assert_parity(&host.inner, output.clone(), source.clone()).await;
 
         // 5. Output collision between dirty module and unchanged module fails cleanly.
         let mut colliding = ModuleNode::new(
@@ -1732,46 +1494,50 @@ mod pending_and_hydrate_tests {
             false,
         );
         colliding.omitted = false;
-        let collide_id = host.graph.insert(colliding.clone());
+        let collide_id = host.inner.graph.insert(colliding.clone());
         let mut changed_resolved = BTreeSet::new();
-        host.output_registry.upsert_node(
+        host.inner.output_registry.upsert_node(
             collide_id,
             &colliding,
-            &host.config,
-            &host.targets,
+            &host.inner.config,
+            &host.inner.targets,
             &mut changed_resolved,
         );
         let err = host
+            .inner
             .prepare_dirty(
                 OutputChanges {
                     dirty: &BTreeSet::from([collide_id]),
                     changed_resolved: &changed_resolved,
+                    verified: false,
                     warnings: Vec::new(),
                 },
-                host.capture.revision(),
                 &pipeline,
             )
             .await
             .unwrap_err();
         assert!(matches!(err, BuildError::OutputCollision { .. }), "{err:?}");
-        host.graph.remove_at(collide_id);
-        host.output_registry
+        host.inner.graph.remove_at(collide_id);
+        host.inner
+            .output_registry
             .remove_source(collide_id, &mut changed_resolved);
 
         // 6. Strict-mode warnings fail incremental emit without mutating outputs.
-        host.options.strict = true;
+        host.inner.options.strict = true;
         let a_id = host
+            .inner
             .graph
             .file_id(Utf8Path::new("BP/entities/a.json"))
             .unwrap();
         let err = host
+            .inner
             .prepare_dirty(
                 OutputChanges {
                     dirty: &BTreeSet::from([a_id]),
                     changed_resolved: &BTreeSet::new(),
+                    verified: false,
                     warnings: vec!["incremental load warning".into()],
                 },
-                host.capture.revision(),
                 &pipeline,
             )
             .await

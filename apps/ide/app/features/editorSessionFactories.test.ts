@@ -1,3 +1,4 @@
+import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
@@ -47,7 +48,7 @@ describe('editor session factories', () => {
             identity: `document:json:${file.path}`,
             sourcePath: file.path,
             initialSource: '{}',
-            parse: async source => JSON.parse(source),
+            readValue: doc => JSON.parse(doc.text.toString()),
             revert: async () => '{}'
           })
         )
@@ -58,7 +59,7 @@ describe('editor session factories', () => {
         await text.flush()
         await flow.flush()
         expect(flow.sourceDocuments.value.source).toBe(text)
-        await text.commitSource('{"edited":true}')
+        await text.commit('{"edited":true}', { allowInvalid: true })
         expect(flow.dirty.value).toBe(true)
 
         expect(host.hasExclusiveDirtyResources(file.id)).toBe(false)
@@ -154,7 +155,7 @@ describe('editor session factories', () => {
       createDocumentResource({
         identity: 'document:json:RP/models/cow.geo.json',
         initialSource: '{}',
-        parse: async source => JSON.parse(source),
+        readValue: doc => JSON.parse(doc.text.toString()),
         sourcePath: 'RP/models/cow.geo.json'
       })
     )
@@ -495,7 +496,7 @@ describe('editor session factories', () => {
           identity: 'document:json:RP/animations/cow.animation.json',
           initialSource: 'animation edited',
           initialDirty: true,
-          parse: async source => source,
+          readValue: readTextDocument,
           sourcePath: 'RP/animations/cow.animation.json',
           save: async () => {
             writes.push('RP/animations/cow.animation.json')

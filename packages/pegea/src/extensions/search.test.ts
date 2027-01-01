@@ -158,7 +158,7 @@ it('shows visible matches before it has gone through a large text', async () => 
   search.query = { text: 'me' }
   expect(search.isComplete).toBe(false)
   view.flush()
-  expect(view.dom.querySelectorAll('.salp-code-box').length).toBeGreaterThan(5)
+  expect(view.dom.querySelectorAll('.pegea-box').length).toBeGreaterThan(5)
   expect(search.go(1)).toBe(true)
   expect(mainRange(model.selection).head).toBe(7)
   await vi.waitFor(() => expect(search.isComplete).toBe(true))

@@ -9,6 +9,9 @@ use salp_project_config::target::BrandedPack;
 pub(crate) struct OutputChanges<'a> {
     pub(super) dirty: &'a BTreeSet<FileId>,
     pub(super) changed_resolved: &'a BTreeSet<PathKey>,
+    /// The sources and the encoder are the same as in the last published build,
+    /// so its outputs can be reused.
+    pub(super) verified: bool,
     /// What loading already warned about; strict mode counts it too.
     pub(super) warnings: Vec<String>,
 }
@@ -17,16 +20,17 @@ impl BuildHost {
     pub(super) async fn prepare_dirty(
         &mut self,
         changes: OutputChanges<'_>,
-        input_revision: u64,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
         let OutputChanges {
             dirty,
             changed_resolved,
+            verified,
             warnings,
         } = changes;
         let validate_started = Instant::now();
         let mut stats = BuildStats {
+            input_revision: self.record.inputs().revision(),
             files_discovered: self.graph.len(),
             profile: self.options.profile.then(BuildProfile::default),
             warnings,
@@ -70,7 +74,7 @@ impl BuildHost {
                 inputs,
                 output_removals,
                 Default::default(),
-                input_revision,
+                verified,
                 pipeline,
                 &mut stats,
             )
@@ -89,6 +93,7 @@ impl BuildHost {
         stats.files_written = pending.writes.len();
         pending.stats = stats.clone();
         self.pending_output = Some(pending);
+        self.record.issue_permit(&self.output_session_id);
         Ok(stats)
     }
 
@@ -367,10 +372,10 @@ impl BuildHost {
             return None;
         }
         // A clone copies the file on disk, never an unsaved edit of it.
-        if self.capture.has_overlay(&node.source_path) {
+        if self.record.inputs().has_overlay(&node.source_path) {
             return None;
         }
-        let state = self.capture.file_states().get(&node.source_path)?;
+        let state = self.record.inputs().file_states().get(&node.source_path)?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
@@ -411,25 +416,25 @@ impl BuildHost {
         }
     }
 
-    /// Shared encoding, collision checks, output validation and transaction assembly.
-    /// Cold plans supply persisted memo inputs and all stale-owned candidates;
-    /// retained plans supply only the affected output identities.
+    /// Encode the outputs, check them for collisions, validate them and prepare
+    /// the commit. `early` contains outputs that the loader already encoded. If
+    /// `verified`, outputs of the last published build are reused. Pack labels
+    /// and destinations are applied afterwards.
     pub(crate) async fn prepare_output_batch(
         &mut self,
         inputs: Vec<encode::EncodeInput>,
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut prunable: BTreeSet<PathKey>,
         mut early: encode::EarlyOutputs,
-        input_revision: u64,
+        verified: bool,
         pipeline: &dyn BuildPipeline,
         stats: &mut BuildStats,
     ) -> Result<encode::PendingOutputCommit, BuildError> {
-        // Builtin encoders copy or write their content in about the time it
-        // takes to hash it, so outputs are encoded rather than memoized.
         let encode_started = Instant::now();
         let encode_calls = inputs.len();
         let registry = pipeline.registry();
         let mode = self.options.mode;
         let graph = &self.graph;
+        let verified = (verified && self.built.complete).then_some(&self.built.files);
 
         enum Encoding {
             Done(SharedSource, Option<crate::cache::CachedOutput>),
@@ -468,7 +473,7 @@ impl BuildHost {
                         .builtin_loader(&node.loader)
                         .is_some_and(|builtin| builtin.capabilities().query_owned);
                 let record = authored
-                    .then(|| self.capture.file_states().get(&node.source_path))
+                    .then(|| self.record.inputs().file_states().get(&node.source_path))
                     .flatten()
                     .filter(|state| state.length == bytes.bytes().len() as u64)
                     .and_then(|state| {
@@ -478,6 +483,12 @@ impl BuildHost {
                         })
                     });
                 Encoding::Done(bytes, record)
+            } else if let Some(bytes) = verified
+                .filter(|_| builtin && matches!(node.content, ModuleContent::Source { .. }))
+                .and_then(|files| files.get_path(&node.output_path))
+            {
+                registry.check_cancelled()?;
+                Encoding::Done(bytes.clone(), None)
             } else if let Some(early) = early.remove(&input.source).filter(|early| {
                 node.finalized_by.is_none()
                     && node.transformers.is_empty()
@@ -718,8 +729,6 @@ impl BuildHost {
             removals: prunable.difference(&current_outputs).cloned().collect(),
             current_outputs,
             records,
-            input_revision,
-            session: self.output_session_id.clone(),
         })
     }
 
@@ -728,7 +737,7 @@ impl BuildHost {
         &mut self,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
-        let identity = self.take_pending_output_identity().ok_or_else(|| {
+        let identity = self.record.permit().cloned().ok_or_else(|| {
             BuildError::Other("No prepared build is waiting for publication".into())
         })?;
         let gate = OutputCommitPermit::new(identity, || {
@@ -753,9 +762,7 @@ impl BuildHost {
             let pending = self.pending_output.as_ref().ok_or_else(|| {
                 BuildError::Other("No prepared output commit is waiting for publication".into())
             })?;
-            if permit.identity().session != pending.session
-                || permit.identity().revision != pending.input_revision
-            {
+            if self.record.permit() != Some(permit.identity()) {
                 return Err(BuildError::StaleRevision {
                     session: permit.identity().session.clone(),
                     revision: permit.identity().revision,
@@ -856,7 +863,6 @@ impl BuildHost {
                             .retain(|path, _| self.output_registry.has_live_logical_output(path));
                     }
                 }
-                self.built.revision = pending.input_revision;
                 // Permission to replace foreign packs covers one publication; the
                 // cache owns what it replaced from now on.
                 self.options.overwrite.clear();
@@ -920,25 +926,23 @@ impl BuildHost {
         .await
     }
 
-    pub(crate) fn take_pending_output_identity(&self) -> Option<salp_protocol::CommitPermit> {
-        self.pending_output
-            .as_ref()
-            .map(|pending| salp_protocol::CommitPermit {
-                session: pending.session.clone(),
-                revision: pending.input_revision,
-            })
-    }
-
     pub(crate) fn discard_pending_output(&mut self) {
-        self.pending_output = None;
+        if self.pending_output.take().is_some() {
+            self.record.change_inputs();
+        }
     }
 
+    /// Make sure that there is a pending output and a permit to commit it, even
+    /// if a rebuild had nothing to encode. Outputs that aren't committed yet
+    /// are kept.
     pub(crate) fn ensure_pending_output(&mut self, stats: &mut BuildStats) {
+        if self.record.permit().is_none() {
+            self.record.issue_permit(&self.output_session_id);
+        }
+        stats.input_revision = self.record.inputs().revision();
         if let Some(pending) = self.pending_output.as_mut() {
-            // A no-op source change can advance the revision without emitting.
             stats.files_written = pending.writes.len();
             pending.stats = stats.clone();
-            pending.input_revision = stats.input_revision;
             return;
         }
         self.pending_output = Some(encode::PendingOutputCommit {
@@ -951,8 +955,6 @@ impl BuildHost {
             current_outputs: BTreeSet::new(),
             removals: BTreeSet::new(),
             records: Vec::new(),
-            input_revision: stats.input_revision,
-            session: self.output_session_id.clone(),
         });
     }
 }

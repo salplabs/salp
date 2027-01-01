@@ -8,6 +8,7 @@
 //! outdates instead, through their [`JobStop`]. A stopped job comes back
 //! without a result, and its scheduler starts it again.
 
+use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -23,6 +24,7 @@ use salp_analysis::{
     run_diagnostics, run_index, run_semantic_tokens, Analysis, DiagnosticJob, DiagnosticResult,
     IndexJob, IndexResult, JobStop, PublishDiagnostics, SemanticJob, SemanticResult,
 };
+use salp_workspace::workspace_snapshot::{SnapshotFileDiagnostics, WorkspaceStartupSnapshot};
 use serde_json::Value;
 use web_time::Instant;
 
@@ -480,8 +482,29 @@ const WORKSPACE_SWEEP_MAX_DELAY: Duration = Duration::from_secs(3);
 /// cancelling its build then get the fold on the actor, as before the worker.
 const WORKSPACE_INDEX_MAX_WAIT: Duration = Duration::from_secs(1);
 
+/// Whether saved diagnostics can replace the first sweep, or the results of
+/// that sweep are collected to save them for the next start. Encoded
+/// notifications are only kept for the latter.
+#[derive(Debug, Default)]
+pub enum StartupDiagnostics {
+    #[default]
+    Off,
+    /// The file stamps match the saved snapshot. The seed still has to compare
+    /// the inputs and paths.
+    AwaitingSeed { inputs: String, paths: Vec<String> },
+    /// The seed matches the saved snapshot. The first sweep is skipped once the
+    /// client enables workspace diagnostics.
+    Verified,
+    /// Results are collected until a snapshot with all files was returned.
+    Collecting {
+        snapshot: WorkspaceStartupSnapshot,
+        /// Whether a snapshot without the open files was already returned.
+        exported: bool,
+    },
+}
+
 /// What the client shows for a closed file.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default)]
 enum Published {
     /// Nothing, or an empty list.
     #[default]
@@ -489,8 +512,36 @@ enum Published {
     /// The diagnostics of an editor that just closed the file. The next
     /// result replaces them, even when empty.
     Editor,
-    /// Our diagnostics, by fingerprint.
-    Diagnostics(u64),
+    /// Diagnostics from a saved snapshot, without a fingerprint to compare.
+    /// Clearing them needs the URI that the client received.
+    Cached {
+        uri: String,
+        json: Option<Box<[u8]>>,
+    },
+    /// The result of a check. Its fingerprint is enough to skip equal results
+    /// later. Keeping the findings would also keep the source revisions they
+    /// refer to in memory.
+    Diagnostics {
+        fingerprint: u64,
+        snapshot: Option<(String, Box<[u8]>)>,
+    },
+}
+
+impl Published {
+    /// The URI to clear, which has to be the one the client received. In a
+    /// saved snapshot, it can be written differently than the project's URI for
+    /// this path.
+    fn into_uri(self, project_uri: impl FnOnce() -> Option<String>) -> Option<String> {
+        match self {
+            Self::Nothing => None,
+            Self::Cached { uri, .. }
+            | Self::Diagnostics {
+                snapshot: Some((uri, _)),
+                ..
+            } => Some(uri),
+            Self::Editor | Self::Diagnostics { .. } => project_uri(),
+        }
+    }
 }
 
 /// A closed project file's diagnostic state.
@@ -498,14 +549,11 @@ enum Published {
 struct ClosedFile {
     in_flight: Option<JobStop>,
     published: Published,
-    cached_wire: Option<(String, Vec<u8>)>,
 }
 
 impl Slot for ClosedFile {
     fn is_idle(&self) -> bool {
-        self.in_flight.is_none()
-            && self.published == Published::Nothing
-            && self.cached_wire.is_none()
+        self.in_flight.is_none() && matches!(self.published, Published::Nothing)
     }
 }
 
@@ -526,6 +574,7 @@ impl Slot for ClosedFile {
 /// project's path-ordered file list without building a URI per file.
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceDiagnosticScheduler {
+    pub(crate) startup: StartupDiagnostics,
     pub(crate) wake: BackgroundWake,
     worker: Option<WorkerPool<DiagnosticJob, DiagnosticResult>>,
     /// Closed files by path; the queued ones are left to analyze.
@@ -632,28 +681,26 @@ impl WorkspaceDiagnosticScheduler {
 
     /// Relative paths can be reused by the new project. Clear the old
     /// publications before queued work can replace their URIs or fingerprints.
-    pub(crate) fn retire_root(&mut self, root: &str, responses: &mut Vec<Value>) {
-        self.retire_jobs();
-        let files = std::mem::take(&mut self.files);
-        for id in files.ids() {
-            let file = files.get(id);
-            if file.published != Published::Nothing {
-                // A just-closed editor has no cached workspace notification.
-                let uri = file.cached_wire.as_ref().map_or_else(
-                    || salp_analysis::join_workspace_uri(root, files.key(id)),
-                    |(uri, _)| uri.clone(),
-                );
+    pub(crate) fn clear_root(&mut self, root: &str, responses: &mut Vec<Value>) {
+        self.cancel_jobs();
+        self.startup = StartupDiagnostics::Off;
+        let mut files = std::mem::take(&mut self.files);
+        files.for_each_mut(|path, file| {
+            let published = std::mem::take(&mut file.published);
+            if let Some(uri) =
+                published.into_uri(|| Some(salp_analysis::join_workspace_uri(root, path)))
+            {
                 responses.push(
                     Encoding::Value
                         .publish(&uri, None, &PublishDiagnostics::default())
                         .into_value(),
                 );
             }
-        }
+        });
     }
 
     /// Stop all jobs, and drop the results of those that finished.
-    fn retire_jobs(&mut self) {
+    fn cancel_jobs(&mut self) {
         for id in self.in_flight.drain(..) {
             cancel(&mut self.files.get_mut(id).in_flight);
             self.files.release(id);
@@ -664,7 +711,7 @@ impl WorkspaceDiagnosticScheduler {
     /// Every file may have changed (a replaced workspace snapshot): the next
     /// sweep analyzes all closed files whatever its inputs compare as.
     pub(crate) fn invalidate(&mut self) {
-        self.retire_jobs();
+        self.cancel_jobs();
         self.swept = None;
         self.sweep_started = false;
         self.request_sweep();
@@ -696,7 +743,6 @@ impl WorkspaceDiagnosticScheduler {
         std::mem::take(&mut self.submitted)
     }
 
-    #[cfg(test)]
     pub(crate) fn swept_inputs(&self) -> Option<&salp_analysis::SweepInputs> {
         self.swept.as_ref()
     }
@@ -756,7 +802,6 @@ impl WorkspaceDiagnosticScheduler {
         let file = self.files.get_mut(id);
         cancel(&mut file.in_flight);
         file.published = Published::Nothing;
-        file.cached_wire = None;
         self.files.release(id);
     }
 
@@ -781,12 +826,9 @@ impl WorkspaceDiagnosticScheduler {
     ) {
         let file = self.files.get_mut(id);
         let published = std::mem::take(&mut file.published);
-        file.cached_wire = None;
-        if published != Published::Nothing {
-            if let Some(uri) = analysis.project_file_uri(self.files.key(id)) {
-                if !analysis.is_open(&uri) {
-                    responses.push(encoding.publish(&uri, None, &PublishDiagnostics::default()));
-                }
+        if let Some(uri) = published.into_uri(|| analysis.project_file_uri(self.files.key(id))) {
+            if !analysis.is_open(&uri) {
+                responses.push(encoding.publish(&uri, None, &PublishDiagnostics::default()));
             }
         }
         self.files.release(id);
@@ -967,7 +1009,7 @@ impl WorkspaceDiagnosticScheduler {
                 let path = self.files.key(id);
                 while remaining.next_if(|closed| *closed < path).is_some() {}
                 remaining.peek().is_none_or(|closed| *closed != path)
-                    && self.files.get(id).published != Published::Nothing
+                    && !matches!(self.files.get(id).published, Published::Nothing)
             })
             .collect::<Vec<_>>();
         for id in stale {
@@ -1059,71 +1101,151 @@ impl WorkspaceDiagnosticScheduler {
                 self.clear(id, analysis, encoding, responses);
                 continue;
             }
-            // Fingerprint the wire form before writing it, so an unchanged
-            // file never reaches the writer.
             let diagnostics = result.publish_diagnostics().expect("findings");
-            let fingerprint = Published::Diagnostics(diagnostics.fingerprint());
+            let fingerprint = diagnostics.fingerprint();
             let file = self.files.get_mut(id);
-            if file.published != fingerprint {
-                file.published = fingerprint;
-                let outbound = encoding.publish(&result.uri, None, &diagnostics);
-                if let Ok(json) = outbound.clone().into_encoded() {
-                    file.cached_wire = Some((result.uri.clone(), json.into_bytes()));
-                } else {
-                    file.cached_wire = Some((
-                        result.uri.clone(),
-                        outbound.clone().into_json().into_bytes(),
-                    ));
+            let collecting = matches!(self.startup, StartupDiagnostics::Collecting { .. });
+            match &mut file.published {
+                Published::Diagnostics {
+                    fingerprint: last,
+                    snapshot,
+                } if *last == fingerprint => {
+                    // The client may have received this result before
+                    // collecting started. Add it to the snapshot without
+                    // sending it again.
+                    if collecting && snapshot.is_none() {
+                        let json = encoding
+                            .publish(&result.uri, None, &diagnostics)
+                            .into_json();
+                        drop(diagnostics);
+                        *snapshot = Some((result.uri, json.into_bytes().into()));
+                    }
                 }
-                responses.push(outbound);
+                published => {
+                    let outbound = encoding.publish(&result.uri, None, &diagnostics);
+                    drop(diagnostics);
+                    *published = Published::Diagnostics {
+                        fingerprint,
+                        snapshot: collecting.then(|| (result.uri, outbound.snapshot_json())),
+                    };
+                    responses.push(outbound);
+                }
             }
         }
     }
 
-    /// Pre-seed closed-file diagnostics from a persisted startup snapshot.
-    ///
-    /// Emits pre-encoded `publishDiagnostics` notifications immediately so UI
-    /// problem counts and markers appear without waiting for a full workspace
-    /// sweep. When `skip_sweep` is true (verified fresh via `metadata_batch`),
-    /// the pending initial sweep is suppressed until a real edit occurs.
+    /// Publish saved diagnostics right away, even if they aren't verified yet.
     pub(crate) fn seed_cached_diagnostics(
         &mut self,
-        entries: Vec<(String, String, Vec<u8>)>,
-        skip_sweep: bool,
+        entries: Vec<SnapshotFileDiagnostics>,
     ) -> Vec<Outbound> {
         let mut responses = Vec::with_capacity(entries.len());
-        for (path, uri, payload) in entries {
+        for SnapshotFileDiagnostics { path, uri, payload } in entries {
             let Ok(json) = String::from_utf8(payload) else {
                 continue;
             };
             let id = self.files.intern(&path);
             let file = self.files.get_mut(id);
-            file.published = Published::Editor;
-            file.cached_wire = Some((uri, json.as_bytes().to_vec()));
+            file.published = Published::Cached {
+                uri,
+                json: matches!(self.startup, StartupDiagnostics::Collecting { .. })
+                    .then(|| json.as_bytes().into()),
+            };
             responses.push(Outbound::json(json));
-        }
-        if skip_sweep {
-            self.sweep = None;
-            self.sweep_started = true;
-            self.files.clear_queue();
         }
         responses
     }
 
-    /// Export currently published closed-file diagnostics as `(path, uri, wire_json)`
-    /// tuples suitable for persisting in `salp_cache::WorkspaceStartupSnapshot`.
-    pub(crate) fn export_published_diagnostics(&self) -> Option<Vec<(String, String, Vec<u8>)>> {
-        self.swept.as_ref()?;
-        Some(
+    /// Cancel the first sweep if the saved diagnostics were verified. Call this
+    /// after both `initialize` and the seed, which can finish in either order.
+    /// It works only once, so later changes start sweeps as usual.
+    pub(crate) fn skip_verified_sweep(&mut self) {
+        if self.enabled() && matches!(self.startup, StartupDiagnostics::Verified) {
+            self.startup = StartupDiagnostics::Off;
+            self.sweep = None;
+            self.sweep_started = true;
+            self.files.clear_queue();
+        }
+    }
+
+    /// Set the startup state. If a snapshot was being collected, its encoded
+    /// notifications are dropped. This doesn't change what the client shows.
+    pub(crate) fn set_startup(&mut self, next: StartupDiagnostics) {
+        if matches!(self.startup, StartupDiagnostics::Collecting { .. }) {
             self.files
-                .ids()
-                .filter_map(|id| {
-                    let file = self.files.get(id);
-                    let (uri, payload) = file.cached_wire.as_ref()?;
-                    Some((self.files.key(id).to_owned(), uri.clone(), payload.clone()))
-                })
-                .collect(),
-        )
+                .for_each_mut(|_, file| match &mut file.published {
+                    Published::Cached { json, .. } => *json = None,
+                    Published::Diagnostics { snapshot, .. } => *snapshot = None,
+                    Published::Nothing | Published::Editor => {}
+                });
+        }
+        self.startup = next;
+    }
+
+    /// The startup snapshot to save, or `None` if no new one is ready. While
+    /// files are open, this returns one copy without them. Once no file is
+    /// open, it returns the complete snapshot and ends collecting. More partial
+    /// snapshots in between would cost as much as the first and save little.
+    pub(crate) fn take_startup_snapshot(
+        &mut self,
+        open: BTreeSet<String>,
+    ) -> Option<WorkspaceStartupSnapshot> {
+        let complete = open.is_empty();
+        let mut output = if complete {
+            let phase = std::mem::take(&mut self.startup);
+            let StartupDiagnostics::Collecting { snapshot, .. } = phase else {
+                self.startup = phase;
+                return None;
+            };
+            snapshot
+        } else {
+            let StartupDiagnostics::Collecting { snapshot, exported } = &mut self.startup else {
+                return None;
+            };
+            if *exported || open.len() == snapshot.files.len() {
+                return None;
+            }
+            let files = snapshot
+                .files
+                .iter()
+                .filter(|stamp| !open.contains(&stamp.path))
+                .cloned()
+                .collect();
+            *exported = true;
+            WorkspaceStartupSnapshot::new(
+                snapshot.key.clone(),
+                snapshot.inputs.clone(),
+                files,
+                Vec::new(),
+            )
+        };
+        self.files.for_each_mut(|path, file| {
+            if open.contains(path) {
+                return;
+            }
+            let entry = match &mut file.published {
+                Published::Cached { uri, json } => {
+                    let json = if complete { json.take() } else { json.clone() };
+                    json.map(|json| (uri.clone(), json))
+                }
+                Published::Diagnostics { snapshot, .. } => {
+                    if complete {
+                        snapshot.take()
+                    } else {
+                        snapshot.clone()
+                    }
+                }
+                Published::Nothing | Published::Editor => None,
+            };
+            if let Some((uri, json)) = entry {
+                output.diagnostics.push(SnapshotFileDiagnostics {
+                    path: path.to_owned(),
+                    uri,
+                    payload: json.into_vec(),
+                });
+            }
+        });
+        Some(output)
     }
 
     #[cfg(test)]
@@ -1513,6 +1635,171 @@ mod tests {
             .expect("worker must wake the host");
         assert!(cursor.poll(&waker).is_ready());
         assert_eq!(worker.completed().len(), 1);
+    }
+
+    fn collecting() -> StartupDiagnostics {
+        StartupDiagnostics::Collecting {
+            snapshot: WorkspaceStartupSnapshot::new("key", "inputs".into(), Vec::new(), Vec::new()),
+            exported: false,
+        }
+    }
+
+    #[test]
+    fn snapshots_keep_the_last_notification_until_the_file_opens() {
+        let analysis = entity_project();
+        let path = "BP/entities/a.json";
+        let uri = "file:///workspace/BP/entities/a.json";
+        for encoding in [Encoding::Json, Encoding::Value] {
+            let mut scheduler = WorkspaceDiagnosticScheduler {
+                startup: collecting(),
+                ..Default::default()
+            };
+            scheduler.enable_with_workers(1);
+            let publish = |scheduler: &mut WorkspaceDiagnosticScheduler| {
+                let stop = JobStop::default();
+                scheduler.track_in_flight(path, stop.clone());
+                scheduler.inject(DiagnosticResult {
+                    uri: uri.into(),
+                    version: 1,
+                    findings: Some(vec![salp_analysis::Finding {
+                        message: "Missing name".into(),
+                        ..Default::default()
+                    }]),
+                    source: "".into(),
+                    stop,
+                    lines: None,
+                });
+                let mut responses = Vec::new();
+                scheduler.collect(&analysis, &mut responses, encoding);
+                responses
+            };
+            let json = publish(&mut scheduler).pop().unwrap().into_json();
+            let entries = vec![SnapshotFileDiagnostics {
+                path: path.into(),
+                uri: uri.into(),
+                payload: json.as_bytes().to_vec(),
+            }];
+            assert!(publish(&mut scheduler).is_empty());
+            let snapshot = scheduler.take_startup_snapshot(BTreeSet::new()).unwrap();
+            assert_eq!(snapshot.diagnostics, entries);
+            assert!(scheduler.take_startup_snapshot(BTreeSet::new()).is_none());
+            assert!(publish(&mut scheduler).is_empty());
+            scheduler.document_opened(path);
+
+            scheduler.set_startup(collecting());
+            assert_eq!(publish(&mut scheduler).pop().unwrap().into_json(), json);
+            scheduler.document_opened(path);
+            assert!(scheduler
+                .take_startup_snapshot(BTreeSet::new())
+                .unwrap()
+                .diagnostics
+                .is_empty());
+
+            scheduler.set_startup(collecting());
+            let mut seeded = scheduler.seed_cached_diagnostics(snapshot.diagnostics);
+            assert_eq!(seeded.pop().unwrap().into_json(), json);
+            // Diagnostics from a snapshot have no fingerprint, so the first
+            // check publishes them again.
+            assert_eq!(publish(&mut scheduler).pop().unwrap().into_json(), json);
+            assert!(publish(&mut scheduler).is_empty());
+            assert_eq!(
+                scheduler
+                    .take_startup_snapshot(BTreeSet::new())
+                    .unwrap()
+                    .diagnostics,
+                entries
+            );
+            let id = scheduler.files.find(path).unwrap();
+            assert!(matches!(
+                scheduler.files.get(id).published,
+                Published::Diagnostics { snapshot: None, .. }
+            ));
+
+            // A check can finish before collecting starts. The result of the
+            // next check has to be in the snapshot even if the client already
+            // has it.
+            scheduler.set_startup(collecting());
+            assert!(publish(&mut scheduler).is_empty());
+            assert_eq!(
+                scheduler
+                    .take_startup_snapshot(BTreeSet::new())
+                    .unwrap()
+                    .diagnostics,
+                entries
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_pending_snapshot_keeps_wire_diagnostics() {
+        let path = "BP/entities/a.json";
+        let uri = "file:///workspace/BP/entities/%61.json";
+        let entry = || SnapshotFileDiagnostics {
+            path: path.into(),
+            uri: uri.into(),
+            payload: b"{}".to_vec(),
+        };
+        let mut scheduler = WorkspaceDiagnosticScheduler {
+            startup: collecting(),
+            ..Default::default()
+        };
+        scheduler.seed_cached_diagnostics(vec![entry()]);
+        scheduler.document_opened(path);
+        assert!(scheduler
+            .take_startup_snapshot(BTreeSet::new())
+            .unwrap()
+            .diagnostics
+            .is_empty());
+        scheduler.set_startup(collecting());
+        scheduler.seed_cached_diagnostics(vec![entry()]);
+        assert_eq!(
+            scheduler
+                .take_startup_snapshot(BTreeSet::new())
+                .unwrap()
+                .diagnostics,
+            [entry()]
+        );
+        assert_eq!(scheduler.seed_cached_diagnostics(vec![entry()]).len(), 1);
+        assert!(matches!(scheduler.startup, StartupDiagnostics::Off));
+
+        scheduler.set_startup(collecting());
+        scheduler.seed_cached_diagnostics(vec![entry()]);
+        scheduler.set_startup(StartupDiagnostics::Off);
+        let id = scheduler.files.find(path).unwrap();
+        assert!(matches!(
+            scheduler.files.get(id).published,
+            Published::Cached { json: None, .. }
+        ));
+        let mut clears = Vec::new();
+        scheduler.clear_root("file:///workspace", &mut clears);
+        assert_eq!(clears[0]["params"]["uri"], uri);
+
+        scheduler.set_startup(collecting());
+        scheduler.seed_cached_diagnostics(vec![entry()]);
+        let id = scheduler.files.find(path).unwrap();
+        let mut responses = Vec::new();
+        scheduler.clear(id, &entity_project(), Encoding::Json, &mut responses);
+        assert_eq!(responses.pop().unwrap().into_value()["params"]["uri"], uri);
+        assert!(scheduler
+            .take_startup_snapshot(BTreeSet::new())
+            .unwrap()
+            .diagnostics
+            .is_empty());
+    }
+
+    #[test]
+    fn only_a_verified_seed_can_cancel_the_first_sweep() {
+        let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.set_startup(StartupDiagnostics::Verified);
+        scheduler.skip_verified_sweep();
+        assert!(matches!(scheduler.startup, StartupDiagnostics::Verified));
+        scheduler.enable_with_workers(1);
+        scheduler.file_changed("BP/entities/a.json");
+        scheduler.skip_verified_sweep();
+        assert!(!scheduler.has_work());
+        scheduler.request_sweep();
+        scheduler.skip_verified_sweep();
+        assert!(scheduler.has_work());
     }
 
     #[test]
@@ -1986,6 +2273,7 @@ mod tests {
         analysis.apply_workspace_file_change("BP/entities/a.json", Some("{"), None);
         analysis.commit_project();
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.set_startup(collecting());
         scheduler.enable_with_workers(1);
         scheduler.worker = Some(WorkerPool::spawn(
             "failing",
@@ -1997,15 +2285,14 @@ mod tests {
         assert_eq!(scheduler.take_submitted().len(), 1);
         assert!(!scheduler.has_work());
         assert!(!scheduler.is_swept(analysis.sweep_inputs().as_ref()));
-        assert!(scheduler.export_published_diagnostics().is_none());
+        assert!(scheduler.swept_inputs().is_none());
 
         scheduler.release_jobs();
         drain(&mut scheduler, &analysis);
         assert_eq!(scheduler.take_submitted().len(), 1);
-        assert_eq!(
-            scheduler.export_published_diagnostics().unwrap()[0].0,
-            "BP/entities/a.json"
-        );
+        assert!(scheduler.swept_inputs().is_some());
+        let snapshot = scheduler.take_startup_snapshot(BTreeSet::new()).unwrap();
+        assert_eq!(snapshot.diagnostics[0].path, "BP/entities/a.json");
     }
 
     #[test]
@@ -2014,9 +2301,11 @@ mod tests {
         analysis.apply_workspace_file_change("BP/entities/a.json", Some("{"), None);
         analysis.commit_project();
         let mut scheduler = WorkspaceDiagnosticScheduler::default();
+        scheduler.set_startup(collecting());
         scheduler.enable_with_workers(1);
         drain(&mut scheduler, &analysis);
-        assert_eq!(scheduler.export_published_diagnostics().unwrap().len(), 1);
+        let snapshot = scheduler.take_startup_snapshot(BTreeSet::new()).unwrap();
+        assert_eq!(snapshot.diagnostics.len(), 1);
 
         scheduler.worker = Some(WorkerPool::spawn(
             "failing",

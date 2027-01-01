@@ -5,7 +5,7 @@ import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { captureProjectOperation } from '~/utils/projectOperation'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { installIdeComposition } from '~/workbench/editor/ideComposition'
-import { createIdeComposition } from '~/features/composeIdeContributions'
+import { createIdeComposition } from '../../../solid/features/ideFeatures'
 import { createIdeAgentWorkspace } from './ideAgentWorkspace'
 
 it('captures unsaved canonical binary bytes for visual inspection instead of reading saved pixels', async () => {

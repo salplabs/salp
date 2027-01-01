@@ -27,10 +27,10 @@ export function createParticleAssets(options: {
   document: ParticleDocument
   transport: ParticleTransport
 }) {
-  const candidates = createSignal<Array<{ label: string; value: string }>>([])
+  const [candidates, setCandidates] = createSignal<Array<{ label: string; value: string }>>([])
   /** Names of the materials the project's `.material` files define. */
-  const materials = createSignal<string[]>([])
-  const applying = createSignal(false)
+  const [materials, setMaterials] = createSignal<string[]>([])
+  const [applying, setApplying] = createSignal(false)
   // Signals publish at flush; a plain flag stops a double click starting two copies.
   let busy = false
 
@@ -38,18 +38,18 @@ export function createParticleAssets(options: {
     const context = options.context()
     if (!context) return
     try {
-      options.transport.texturePath[1](
+      options.transport.setTexturePath(
         (await resolveParticleAssets(context, options.path())).texturePath
       )
     } catch {
-      options.transport.texturePath[1](null)
+      options.transport.setTexturePath(null)
     }
   }
 
   async function refreshCandidates() {
     const context = options.context()
     try {
-      candidates[1](
+      setCandidates(
         context?.listFiles
           ? textureCandidatesFromProjectFiles(
               await context.listFiles(),
@@ -58,7 +58,7 @@ export function createParticleAssets(options: {
           : []
       )
     } catch {
-      candidates[1]([])
+      setCandidates([])
     }
   }
 
@@ -68,9 +68,9 @@ export function createParticleAssets(options: {
         fileType: 'material',
         cacheKey: 'identifier'
       })
-      materials[1](Array.isArray(names) ? names : [])
+      setMaterials(Array.isArray(names) ? names : [])
     } catch {
-      materials[1]([])
+      setMaterials([])
     }
   }
 
@@ -98,7 +98,7 @@ export function createParticleAssets(options: {
   ): Promise<boolean> {
     if (busy || !options.document.editable()) return false
     busy = true
-    applying[1](true)
+    setApplying(true)
     try {
       const pack = options.context()?.packRoots?.().resourcePack
       const path = spriteTexturePathForParticle(options.path(), sprite.value, pack)
@@ -106,14 +106,14 @@ export function createParticleAssets(options: {
       const committed = await options.document.edit(
         edit(textureReferenceForProjectPath(path, pack))
       )
-      if (committed) options.transport.texturePath[1](path)
+      if (committed) options.transport.setTexturePath(path)
       return committed
     } catch (error) {
       options.document.setEditError(error instanceof Error ? error.message : String(error))
       return false
     } finally {
       busy = false
-      applying[1](false)
+      setApplying(false)
     }
   }
 
@@ -158,7 +158,7 @@ export function createParticleAssets(options: {
 
   async function play() {
     await options.transport.reset()
-    if (!options.transport.playing[0]()) await options.transport.toggle()
+    if (!options.transport.playing()) await options.transport.toggle()
   }
 
   /** The release's own effects, by file name. */
@@ -181,7 +181,7 @@ export function createParticleAssets(options: {
     const context = options.context()
     if (!context || busy || !options.document.editable()) return false
     busy = true
-    applying[1](true)
+    setApplying(true)
     try {
       const copied = (await context.parseJsonc(await context.readText(path))) as {
         format_version?: unknown
@@ -212,7 +212,7 @@ export function createParticleAssets(options: {
       return false
     } finally {
       busy = false
-      applying[1](false)
+      setApplying(false)
     }
   }
 

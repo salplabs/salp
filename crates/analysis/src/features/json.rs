@@ -103,7 +103,7 @@ impl LanguageFeatures for Json {
         // all JSON strings or transformer comments in a large document.
         if snapshot
             .json_index()
-            .is_some_and(|index| index.property_range_at_offset(text, offset).is_some())
+            .is_some_and(|index| index.property_range_at_offset(text.len(), offset).is_some())
         {
             if let Some(hover) = json_hover(snapshot, position, analysis.bedrock.as_ref()) {
                 return Some(hover);
@@ -296,7 +296,7 @@ impl LanguageFeatures for Json {
             && document
                 .effective_snapshot()
                 .json_index()
-                .is_none_or(|index| !index.in_comment_at_offset(&document.text, offset))
+                .is_none_or(|index| !index.in_comment_at_offset(document.text.len(), offset))
     }
 
     fn document_links(&self, analysis: &Analysis, document: &Document) -> Vec<DocumentLink> {
@@ -359,7 +359,7 @@ fn json_completion(analysis: &Analysis, request: &CompletionRequest<'_>) -> Json
     let snapshot = document.effective_snapshot();
     let text = &document.text;
     let position = request.position;
-    let offset = snapshot.position_to_offset(text, position);
+    let offset = snapshot.line_index.offset(text.len(), position);
     // Embedded commands and Molang live in string values. Elsewhere (keys,
     // between tokens) completion never needs the document's commands found.
     if !snapshot.may_embed_at(offset) {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { workspaceDefaults } from '../../../test/editorWorkspace'
+import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
 import { createLifetime } from '~/runtime/owner'
 import { flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
@@ -17,12 +17,12 @@ it('does not republish a pending canonical document after activation clear', asy
     projectResourceServices: { readText: vi.fn(async () => '{}') }
   }
   const owner = createLifetime()
-  owner.run(() => useSalpEditorWorkspace(props, vi.fn()))
+  owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
   try {
     documents.open({ path: 'same.json', content: '{}', preview: false })
     const resource = documents.getResource('same.json')!
     await resource.flush()
-    const editing = resource.transform(
+    const editing = resource.edit(
       () =>
         new Promise<string>(resolve => {
           finish = resolve
@@ -39,7 +39,7 @@ it('does not republish a pending canonical document after activation clear', asy
     documents.open({ path: 'fresh.json', content: '{}', preview: false })
     const fresh = documents.getResource('fresh.json')!
     await fresh.flush()
-    await fresh.commitSource('{"current":true}')
+    await fresh.commit('{"current":true}', { allowInvalid: true })
     expect(
       publishOverlay.mock.calls.map(([path, source, dirty]) => [path, `${source}`, dirty])
     ).toEqual([['fresh.json', '{"current":true}', true]])
@@ -63,7 +63,7 @@ it('closes the old path on the language server when a file moves', async () => {
   const owner = createLifetime()
   try {
     documents.open({ path: 'BP/scripts/util/a.ts', content: '', preview: false })
-    owner.run(() => useSalpEditorWorkspace(props, vi.fn()))
+    owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
     flush()
     documents.remapPath('BP/scripts/util', 'BP/scripts/lib')
     flush()
@@ -98,15 +98,15 @@ it.each([
     }
     const owner = createLifetime()
     try {
-      const workspace = owner.run(() => useSalpEditorWorkspace(props, vi.fn()))
+      const workspace = owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
       documents.open({ path: 'a.json', content: '{}', preview: false })
       const resource = documents.getResource('a.json')!
       await resource.flush()
       const transaction = resource.createTransaction()
       if (rewritten) transaction.rewrites.add(resource)
-      await resource.commitSource('{"a":1}', { transaction })
+      await resource.commit('{"a":1}', { allowInvalid: true, transaction })
       flush()
-      await workspace.__exposed[command]()
+      await workspace.commands[command]()
       expect(saveText).toHaveBeenCalledExactlyOnceWith(
         'a.json',
         formatOnSaveJson || rewritten ? '{\n\t"a": 1\n}\n' : '{"a":1}'

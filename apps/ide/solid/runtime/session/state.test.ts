@@ -33,9 +33,9 @@ function fixture(
   const scope = createLifetime()
   disposers.push(() => scope.dispose())
   return scope.run(() => {
-    const tick = createSignal(1200),
-      dirty = createSignal(0),
-      cursor = createSignal({ line: 1, column: 1 })
+    const [tick, setTick] = createSignal(1200),
+      [dirty, setDirty] = createSignal(0),
+      [cursor, setCursor] = createSignal({ line: 1, column: 1 })
     const host = createWorkbenchHost()
     const menus = vi.fn((_label: string, context: { dirtyCount: number }) => [
       {
@@ -45,28 +45,26 @@ function fixture(
     ])
     const catalog = vi.fn(() => [{ id: 'other', name: 'Other', lastOpenedAt: 1 }])
     const editorSnapshot = vi.fn(options.editor ?? (() => null))
-    const page = {
+    const session = {
+      layout: { windowChromeStyle: () => ({}), mobileViewport: () => false },
+      agent: () => null,
+      shortcuts: { pending: () => null },
       shell: {
         panels: {
           primarySide: () => 'left',
           activePanel: () => 'editor',
           regionPanes: () => options.panes ?? { left: null, right: null }
         },
-        actionContext: () => ({ hasProject: true, dirtyCount: dirty[0]() }),
+        actionContext: () => ({ hasProject: true, dirtyCount: dirty() }),
         ideActions: {
           registry: { menuLabels: () => ['File'], menuEntries: menus, get: () => null },
           run: vi.fn()
         },
-        windowChromeStyle: {},
-        hasProject: true,
-        hasEditor: true,
-        dirtyCount: 0,
-        get restorePhase() {
-          return options.restorePhase?.() ?? 'idle'
-        },
-        initialProjectId: 'current',
-        agent: () => null,
-        mobileViewport: false
+        hasProject: () => true,
+        hasEditor: () => true,
+        dirtyCount: () => 0,
+        restorePhase: () => options.restorePhase?.() ?? 'idle',
+        initialProjectId: 'current'
       },
       library: {
         workspace: {
@@ -78,32 +76,34 @@ function fixture(
           buildMode: () => 'debug',
           buildProfile: () => 'dev'
         },
-        icons: {},
-        visible: false
+        icons: () => ({}),
+        visible: () => false
       },
-      sidebar: {
-        primaryItems: [],
-        footerItems: [],
-        mobileItems: [],
-        desktopPane: null,
-        secondaryPane: null,
-        mobilePane: null,
-        collapsed: {}
+      sidebar: {},
+      navigation: {
+        sidebarPrimaryItems: () => [],
+        sidebarFooterItems: () => [],
+        mobileTabItems: () => []
+      },
+      sidebarLayout: {
+        desktopSidebarPaneId: () => null,
+        desktopSecondaryPaneId: () => null,
+        mobileSidebarPaneId: () => null
       },
       editor: {
         colorMode: 'dark',
         language: {
-          indexing: createSignal(null),
-          status: createSignal('ready'),
+          indexing: () => null,
+          status: () => 'ready',
           busy: () => false,
-          error: createSignal(null)
+          error: () => null
         }
       },
-      files: { intake: { dragging: createSignal(false) } },
+      files: { intake: { dragging: () => false } },
       output: {
         panel: { open: () => true, activeTab: () => 'build', size: () => 208 },
-        tabs: [],
-        maximized: false,
+        tabs: () => [],
+        maximized: () => false,
         build: {
           state: createSignal({
             phase: 'building',
@@ -111,9 +111,9 @@ function fixture(
             finishedAt: null,
             progress: null,
             error: null
-          }),
-          elapsedMs: () => tick[0]() - 1000,
-          watchEnabled: createSignal(true),
+          })[0],
+          elapsedMs: () => tick() - 1000,
+          watchEnabled: () => true,
           exports: () => false,
           exported: () => null,
           tested: () => null
@@ -124,15 +124,15 @@ function fixture(
         path: 'file.json',
         language: 'json',
         get cursor() {
-          return cursor[0]()
+          return cursor()
         },
-        problems: { errors: 0, warnings: 0, infos: 0 },
-        git: null,
-        hints: []
-      }
+        hints: () => []
+      },
+      git: { gitStatus: () => null },
+      projectDiagnostics: { counts: () => ({ errors: 0, warnings: 0, infos: 0 }) }
     }
     const context = {
-      page,
+      session,
       host,
       safely: vi.fn(),
       commandBar: {},
@@ -142,10 +142,10 @@ function fixture(
       editorWorkspace: editorSnapshot,
       outputContent: null,
       notices: { state: null },
-      savedPlan: loadRestorePlan(page.shell.initialProjectId)
+      savedPlan: loadRestorePlan(session.shell.initialProjectId)
     } as unknown as SessionContext
     host.show(createSessionState(context))
-    return { host, tick, dirty, cursor, menus, catalog, editorSnapshot, context }
+    return { host, setTick, setDirty, setCursor, menus, catalog, editorSnapshot, context }
   })
 }
 
@@ -158,7 +158,7 @@ it('a build tick changes the elapsed time and nothing else', async () => {
     editor: f.editorSnapshot.mock.calls.length
   }
   for (const time of [1300, 1400, 1500]) {
-    expect(await changed(() => f.tick[1](time))).toEqual(['build.elapsedMs'])
+    expect(await changed(() => f.setTick(time))).toEqual(['build.elapsedMs'])
     expect(f.host.state.build.elapsedMs).toBe(time - 1000)
   }
   expect(f.menus).not.toHaveBeenCalled()
@@ -170,7 +170,7 @@ it('moving the caret changes the caret position and nothing else', async () => {
   const f = fixture()
   await whenSettled()
   const changed = await followChanges(f.host.state)
-  expect(await changed(() => f.cursor[1]({ line: 3, column: 4 }))).toEqual(['status.cursor'])
+  expect(await changed(() => f.setCursor({ line: 3, column: 4 }))).toEqual(['status.cursor'])
   expect(f.host.state.status.cursor).toEqual({ line: 3, column: 4 })
 })
 
@@ -178,7 +178,7 @@ it('makes a menu when it opens, with what its actions may do by then', async () 
   const f = fixture()
   await whenSettled()
   const { menus } = f.host.state
-  f.dirty[1](1)
+  f.setDirty(1)
   await whenSettled()
   expect(f.host.state.menus).toBe(menus)
   expect(f.menus).not.toHaveBeenCalled()
@@ -201,10 +201,10 @@ it('renders the saved project and tabs in place while the initial restore runs',
   saveRestoreLayout(
     restoreLayoutOf({ id: 'current', name: 'Current' }, liveEditor(['a.json', 'b.json']))
   )
-  const phase = createSignal<'idle' | 'opening' | 'tabs'>('opening')
-  const project = createSignal<{ id: string; name: string } | null>(null)
-  const editor = createSignal<EditorWorkspace | null>(liveEditor([]))
-  const f = fixture({ restorePhase: phase[0], project: project[0], editor: editor[0] })
+  const [phase, setPhase] = createSignal<'idle' | 'opening' | 'tabs'>('opening')
+  const [project, setProject] = createSignal<{ id: string; name: string } | null>(null)
+  const [editor, setEditor] = createSignal<EditorWorkspace | null>(liveEditor([]))
+  const f = fixture({ restorePhase: phase, project, editor })
   await whenSettled()
   const snapshot = f.host.state
   expect(snapshot.restore).toEqual({
@@ -218,16 +218,16 @@ it('renders the saved project and tabs in place while the initial restore runs',
       ?.sections()
       .flatMap(section => section.tabs().map(tab => tab.label()))
   ).toEqual(['a.json', 'b.json'])
-  project[1]({ id: 'current', name: 'Current' })
-  phase[1]('tabs')
+  setProject({ id: 'current', name: 'Current' })
+  setPhase('tabs')
   await whenSettled()
   expect(snapshot.restore.phase).toBe('tabs')
   expect(snapshot.editor?.groups()[0]?.kind()).toBe('restoring')
   // The restored (or a user-opened) layout replaces the placeholder as soon as it has tabs.
-  editor[1](liveEditor(['a.json']))
+  setEditor(liveEditor(['a.json']))
   await whenSettled()
   expect(f.host.state.editor?.groups()[0]?.kind()).toBe('file')
-  phase[1]('idle')
+  setPhase('idle')
   await whenSettled()
   expect(f.host.state.restore).toEqual({ phase: 'idle', project: null })
 })
@@ -254,14 +254,14 @@ it('ignores a saved plan for another project', async () => {
 
 it('saves the settled layout once the restore is done, never the placeholder', async () => {
   vi.useFakeTimers()
-  const phase = createSignal<'idle' | 'opening' | 'tabs'>('tabs')
-  const editor = createSignal<EditorWorkspace | null>(liveEditor([]))
-  fixture({ restorePhase: phase[0], editor: editor[0] })
+  const [phase, setPhase] = createSignal<'idle' | 'opening' | 'tabs'>('tabs')
+  const [editor, setEditor] = createSignal<EditorWorkspace | null>(liveEditor([]))
+  fixture({ restorePhase: phase, editor })
   await vi.runAllTimersAsync()
   expect(localStorage.getItem(RESTORE_PLAN_KEY)).toBeNull()
   expect(localStorage.getItem(RESTORE_SELECTION_KEY)).toBeNull()
-  editor[1](liveEditor(['a.json', 'c.json']))
-  phase[1]('idle')
+  setEditor(liveEditor(['a.json', 'c.json']))
+  setPhase('idle')
   await vi.runAllTimersAsync()
   const saved = JSON.parse(localStorage.getItem(RESTORE_PLAN_KEY)!)
   expect(saved.projectId).toBe('current')

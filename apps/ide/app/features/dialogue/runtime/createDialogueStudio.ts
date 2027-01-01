@@ -39,24 +39,31 @@ export type DialogueStudioProps = {
   onOpenSource?: (path: string) => void | Promise<void>
   onStateChange?: (state: DialogueEditorActionState) => void
 }
-export function createDialogueStudio(props: DialogueStudioProps, runtime: FeatureRuntime) {
+export function createDialogueStudio({
+  props,
+  runtime,
+  callbacks
+}: {
+  props: DialogueStudioProps
+  runtime: FeatureRuntime
+  callbacks(): DialogueStudioProps | undefined
+}) {
   const toast = { add: runtime.notify }
   const documentResource = runtime.document
   const actionState = createMemo(
     () => props.actionState as DialogueEditorActionState | null | undefined
   )
   const layout = runtime.panels(DIALOGUE_PANEL_DESCRIPTORS)
-  const sceneQuery = createSignal('')
-  const commandTab = createSignal<'open' | 'close'>('open')
-  const sourceError = createSignal<string | null>(null)
-  const selectedDiagnosticButton = createSignal<number | null>(null)
-  const previewInitiator = createSignal('Player')
-  const previewSettingsOpen = createSignal(false)
-  const referenceStatus = createSignal<string | null>(null)
+  const [sceneQuery, setSceneQuery] = createSignal('')
+  const [commandTab, setCommandTab] = createSignal<'open' | 'close'>('open')
+  const [sourceError, setSourceError] = createSignal<string | null>(null)
+  const [selectedDiagnosticButton, setSelectedDiagnosticButton] = createSignal<number | null>(null)
+  const [previewInitiator, setPreviewInitiator] = createSignal('Player')
+  const [referenceStatus, setReferenceStatus] = createSignal<string | null>(null)
   type PlainTextRequest =
     | { scope: 'scene'; field: 'npc_name' | 'text' }
     | { scope: 'button'; buttonIndex: number; field: 'name' | 'url' }
-  const plainTextRequest = createSignal<PlainTextRequest | null>(null)
+  const [plainTextRequest, setPlainTextRequest] = createSignal<PlainTextRequest | null>(null)
 
   const [revision, publish] = createSignal(0)
   const file = createMemo(() => {
@@ -100,19 +107,17 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     const editor = previous && previous.editor.owner === id ? previous.editor : makeTagEditor(id)
     return { request, index, owner: current[index]?.row, editor }
   })
-  const selectedSceneIndex = [
-    createMemo(() => selected().index),
-    (index: number) => select({ index })
-  ] as const
+  const selectedSceneIndex = createMemo(() => selected().index)
+  const setSelectedSceneIndex = (index: number) => select({ index })
   const selectedRows = () => selected().owner
   function notifyDraftLoss() {
     if (!disposed && untrack(snapshot).external)
-      referenceStatus[1]('An unsaved draft no longer matches a row in this file.')
+      setReferenceStatus('An unsaved draft no longer matches a row in this file.')
   }
-  const selectedScene = createMemo(() => scenes()[selectedSceneIndex[0]()] ?? null)
+  const selectedScene = createMemo(() => scenes()[selectedSceneIndex()] ?? null)
   const filteredScenes = createMemo(
     () => {
-      const query = sceneQuery[0]().trim().toLowerCase()
+      const query = sceneQuery().trim().toLowerCase()
       return snapshot().filter(query)
     },
     { equals: false }
@@ -124,7 +129,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     )
   })
   const selectedSceneDiagnostics = createMemo(
-    () => snapshot().items[selectedSceneIndex[0]()]?.issues ?? []
+    () => snapshot().items[selectedSceneIndex()]?.issues ?? []
   )
   const documentLangKeys = createMemo(() => {
     keyRevision()
@@ -141,7 +146,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     locale: () => previewLocale()
   })
   const previewContext = createMemo(() => ({
-    initiator: previewInitiator[0]() || 'Player',
+    initiator: previewInitiator() || 'Player',
     keybinds: { 'key.jump': 'Space' },
     translations: previewTranslations()
   }))
@@ -240,12 +245,12 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
 
   createEffect(
     () => ({
-      selectedSceneIndex: selectedSceneIndex[0](),
+      selectedSceneIndex: selectedSceneIndex(),
       sceneCount: scenes().length,
       hasSelectedScene: selectedScene() !== null
     }),
     state => {
-      props.onStateChange?.(state)
+      callbacks()?.onStateChange?.(state)
     }
   )
 
@@ -279,10 +284,10 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
         edits.finish(),
         patches.sort((a, b) => a.at - b.at)
       )
-      if (current()) sourceError[1](null)
+      if (current()) setSourceError(null)
     }
     function failed(error: unknown) {
-      if (current()) sourceError[1](error instanceof Error ? error.message : String(error))
+      if (current()) setSourceError(error instanceof Error ? error.message : String(error))
     }
     if (queued) {
       queued.push(update)
@@ -346,7 +351,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     selectedRows,
     select: (index, owner) => select({ index, owner }),
     captureView,
-    referenceStatus
+    setReferenceStatus
   })
 
   const {
@@ -360,11 +365,12 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     updateScene,
     updateButton,
     plainTextRequest,
+    setPlainTextRequest,
     asPlainText,
     selectedScene
   })
 
-  function preserveNativeClipboardShortcut(event: KeyboardEvent) {
+  function keepBrowserClipboardShortcut(event: KeyboardEvent) {
     if (typeof Element === 'undefined' || !(event.target instanceof Element)) return
     if (!event.target.closest('input, textarea')) return
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return
@@ -376,7 +382,7 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
 
   function goToScene(tag: string) {
     const index = file().first(tag)?.index ?? -1
-    if (index >= 0) selectedSceneIndex[1](index)
+    if (index >= 0) setSelectedSceneIndex(index)
   }
 
   function previewButton(buttonIndex: number) {
@@ -449,16 +455,6 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     })
   }
 
-  function addStructuredButtonCommand(buttonIndex: number) {
-    updateButton(buttonIndex, button => {
-      const target = scenes().find(scene => scene.scene_tag)?.scene_tag ?? 'scene_1'
-      button.commands = [
-        ...(button.commands ?? []),
-        formatStructuredCommand({ action: 'open', npc: '@s', player: '@initiator', target })
-      ]
-    })
-  }
-
   function updateButtonCommandField(
     buttonIndex: number,
     field: keyof DialogueStructuredCommand,
@@ -493,12 +489,12 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
       openSource()
       return
     }
-    selectedSceneIndex[1](diagnostic.sceneIndex)
-    selectedDiagnosticButton[1](diagnostic.buttonIndex ?? null)
+    setSelectedSceneIndex(diagnostic.sceneIndex)
+    setSelectedDiagnosticButton(diagnostic.buttonIndex ?? null)
   }
 
   function openSource() {
-    if (props.onOpenSource && props.filePath) void props.onOpenSource(props.filePath)
+    if (props.filePath) void callbacks()?.onOpenSource?.(props.filePath)
   }
 
   const currentTag = createMemo(() => selectedScene()?.scene_tag ?? '')
@@ -558,15 +554,19 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     DEFAULT_DIALOGUE_FORMAT_VERSION,
     layout,
     selectedSceneIndex,
+    setSelectedSceneIndex,
     sceneQuery,
+    setSceneQuery,
     commandTab,
+    setCommandTab,
     sourceError,
     selectedDiagnosticButton,
     previewLocale,
     previewInitiator,
-    previewSettingsOpen,
+    setPreviewInitiator,
     referenceStatus,
     plainTextRequest,
+    setPlainTextRequest,
     file,
     scenes,
     selectedScene,
@@ -604,12 +604,11 @@ export function createDialogueStudio(props: DialogueStudioProps, runtime: Featur
     setButtonActionMode,
     requestPlainText,
     confirmPlainText,
-    preserveNativeClipboardShortcut,
+    keepBrowserClipboardShortcut,
     previewButton,
     buttonTransition,
     buttonMode,
     updateButtonCommandTarget,
-    addStructuredButtonCommand,
     updateButtonCommandField,
     selectDiagnostic
   }

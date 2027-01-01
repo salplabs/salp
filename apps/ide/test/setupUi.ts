@@ -11,7 +11,7 @@ if (typeof window !== 'undefined') {
     Object.defineProperty(HTMLElement.prototype, name, {
       configurable: true,
       get(this: HTMLElement) {
-        return this.classList.contains('salp-code') ? 400 : 0
+        return this.classList.contains('pegea') ? 400 : 0
       }
     })
   const emptyRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 })

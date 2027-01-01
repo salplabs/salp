@@ -79,17 +79,17 @@ function fixture() {
     id: `project-${projects++}`
   })
   let acceptedActivation = 0
-  const activation = createSignal(0)
-  const replaceActivation = () => activation[1](++acceptedActivation)
-  const activePath = createSignal<string | null>(null)
-  const shown = createSignal(true)
-  const reveal = createSignal<SidebarHost['revealRequest']>(null)
-  const focus = createSignal<SidebarHost['focusRequest']>(null)
-  const create = createSignal<SidebarHost['createRequest']>(null)
-  const refresh = createSignal(0)
-  const color = createSignal('#aa0000')
-  const touched = createSignal(['BP/one.json'])
-  const editors = createSignal<SidebarOpenEditor[]>([
+  const [activation, setActivation] = createSignal(0)
+  const replaceActivation = () => setActivation(++acceptedActivation)
+  const [activePath, setActivePath] = createSignal<string | null>(null)
+  const [shown, setShown] = createSignal(true)
+  const [reveal, setReveal] = createSignal<SidebarHost['revealRequest']>(null)
+  const [focus, setFocus] = createSignal<SidebarHost['focusRequest']>(null)
+  const [create, setCreate] = createSignal<SidebarHost['createRequest']>(null)
+  const [refresh] = createSignal(0)
+  const [color, setColor] = createSignal('#aa0000')
+  const [touched, setTouched] = createSignal(['BP/one.json'])
+  const [editors] = createSignal<SidebarOpenEditor[]>([
     {
       groupId: 'left',
       groupIndex: 0,
@@ -125,14 +125,14 @@ function fixture() {
     }
   ])
   let acceptedSavedList = [savedGroup('animals', 'Animals')]
-  const savedList = createSignal(acceptedSavedList)
+  const [savedList, setSavedList] = createSignal(acceptedSavedList)
   const replaceSavedList = (value: SavedTabGroup[]) => {
     acceptedSavedList = value
-    savedList[1](value)
+    setSavedList(value)
   }
-  const savedError = createSignal<string | null>(null)
-  const savedLoading = createSignal(false)
-  const savedMode = createSignal<'live' | 'manual'>('manual')
+  const [savedError, setSavedError] = createSignal<string | null>(null)
+  const [savedLoading] = createSignal(false)
+  const [savedMode, setSavedMode] = createSignal<'live' | 'manual'>('manual')
   const savedOpen = vi.fn(async () => true)
   const savedRename = vi.fn(async () => true)
   const savedRemove = vi.fn(async () => true)
@@ -143,7 +143,7 @@ function fixture() {
     list: savedList,
     loading: savedLoading,
     error: savedError,
-    syncMode: savedMode[0],
+    syncMode: savedMode,
     hasPending: (id: string) => id === 'animals',
     isSyncing: () => false,
     open: savedOpen,
@@ -160,8 +160,7 @@ function fixture() {
   )
   const activateEditor = vi.fn()
   const applyMutation = vi.fn(async () => {})
-  const notifyMutation = vi.fn()
-  const resolveIcon = vi.fn(() => ({ icon: 'i-lucide-file-json', color: color[0]() }))
+  const resolveIcon = vi.fn(() => ({ icon: 'i-lucide-file-json', color: color() }))
   const importFiles = vi.fn(async () => {})
   const pickImportFiles = vi.fn(async () => {})
   const featureGroups = {
@@ -182,16 +181,16 @@ function fixture() {
     setOverwrite: vi.fn(),
     confirm: vi.fn(async () => {})
   }
-  const problems = createSignal(
+  const [problems, setProblems] = createSignal(
     new Map([
       ['BP', { severity: 1, count: 2 }],
       ['BP/one.json', { severity: 1, count: 2 }]
     ])
   )
   const toast = { add: vi.fn() }
-  const unsaved = createSignal(['BP/one.json'])
+  const [unsaved, setUnsaved] = createSignal(['BP/one.json'])
   const host = {
-    unsavedPaths: createKeySet(unsaved[0]),
+    unsavedPaths: createKeySet(unsaved),
     featureGroups,
     vanillaImport: latePart(vanillaImport),
     get fs() {
@@ -206,26 +205,26 @@ function fixture() {
     packRoots: { behaviorPack: 'BP' },
     worldRoots: [],
     get refreshRevision() {
-      return refresh[0]()
+      return refresh()
     },
     get activePath() {
-      return activePath[0]()
+      return activePath()
     },
     get openEditors() {
-      return editors[0]()
+      return editors()
     },
     get revealRequest() {
-      return reveal[0]()
+      return reveal()
     },
     get focusRequest() {
-      return focus[0]()
+      return focus()
     },
     get createRequest() {
-      return create[0]()
+      return create()
     },
     gitStatus: null,
     get problems() {
-      return problems[0]()
+      return problems()
     },
     unusedFiles: new Map([
       ['BP/two.json', 'No file in the project references it.'],
@@ -238,7 +237,6 @@ function fixture() {
     closeEditors,
     activateEditor,
     applyMutation,
-    notifyMutation,
     importFiles,
     pickImportFiles,
     findInFolder: vi.fn(),
@@ -276,9 +274,9 @@ function fixture() {
       toast,
       savedGroups: saved,
       clipboardStore: createExplorerClipboardStore(),
-      touchedPaths: () => touched[0](),
-      shown: shown[0],
-      ownerRevision: () => activation[0]()
+      touchedPaths: () => touched(),
+      shown,
+      ownerRevision: () => activation()
     })
   )!
   const row = (key: string) => {
@@ -297,14 +295,14 @@ function fixture() {
     replaceActivation,
     list,
     fs,
-    color,
+    setColor,
     resolveIcon,
-    activePath,
-    shown,
+    setActivePath,
+    setShown,
     editors,
-    unsaved,
-    touched,
-    problems,
+    setUnsaved,
+    setTouched,
+    setProblems,
     closeEditors,
     setClipboardTarget,
     activateEditor,
@@ -317,11 +315,11 @@ function fixture() {
     savedRemove,
     savedSync,
     replaceSavedList,
-    savedError,
-    savedMode,
-    reveal,
-    focus,
-    create,
+    setSavedError,
+    setSavedMode,
+    setReveal,
+    setFocus,
+    setCreate,
     toast
   }
 }
@@ -352,18 +350,18 @@ describe('the Explorer', () => {
   it("starts New File in the reported folder, falling back to the active file's parent", async () => {
     const test = fixture()
     await loaded(test)
-    test.activePath[1](() => 'BP/two.json')
-    test.create[1](() => ({ kind: 'file', serial: 1 }))
+    test.setActivePath(() => 'BP/two.json')
+    test.setCreate(() => ({ kind: 'file', serial: 1 }))
     await vi.waitFor(() =>
       expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
     )
     test.explorer.input.cancel()
     test.explorer.expand(test.row('BP'))
     await vi.waitFor(() => expect(test.row('BP/one.json')).toBeTruthy())
-    test.activePath[1](null)
+    test.setActivePath(null)
     test.explorer.setFocused('BP/one.json')
     await whenSettled()
-    test.create[1](() => ({ kind: 'file', serial: 2 }))
+    test.setCreate(() => ({ kind: 'file', serial: 2 }))
     await vi.waitFor(() =>
       expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
     )
@@ -421,8 +419,8 @@ describe('the Explorer', () => {
     expect({ ...decorations.unsavedPaths }).toEqual({ 'BP/one.json': true })
     expect(decorations.unused!.get('BP/two.json')).toBe('No file in the project references it.')
     const rows = test.explorer.rows()
-    test.problems[1](() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
-    test.activePath[1](() => 'BP/two.json')
+    test.setProblems(() => new Map([['BP/one.json', { severity: 2, count: 5 }]]))
+    test.setActivePath(() => 'BP/two.json')
     await vi.waitFor(() =>
       expect({ ...test.explorer.activePaths }).toEqual({ 'BP/two.json': true })
     )
@@ -433,7 +431,7 @@ describe('the Explorer', () => {
     expect(test.explorer.rows()).toBe(rows)
     const icon = () => test.explorer.resolveIcon('BP/one.json', 'file')
     expect(icon()).toEqual({ icon: 'i-lucide-file-json', color: '#aa0000' })
-    test.color[1](() => '#00aa00')
+    test.setColor(() => '#00aa00')
     await whenSettled()
     expect(icon().color).toBe('#00aa00')
     expect(test.explorer.rows()).toBe(rows)
@@ -470,10 +468,10 @@ describe('the Explorer', () => {
       folder: row('BP'),
       decorations
     })
-    expect(await changed(() => test.unsaved[1](['BP/one.json', 'BP/two.json']))).toEqual([
+    expect(await changed(() => test.setUnsaved(['BP/one.json', 'BP/two.json']))).toEqual([
       'two.dirty'
     ])
-    expect(await changed(() => test.touched[1](['BP/one.json', 'BP/two.json']))).toEqual([
+    expect(await changed(() => test.setTouched(['BP/one.json', 'BP/two.json']))).toEqual([
       'two.agent'
     ])
   })
@@ -481,23 +479,23 @@ describe('the Explorer', () => {
   it('follows the active tab only while it shows, and catches up when it does', async () => {
     const test = fixture()
     await loaded(test)
-    test.shown[1](false)
-    test.activePath[1](() => 'BP/one.json')
+    test.setShown(false)
+    test.setActivePath(() => 'BP/one.json')
     await new Promise(resolve => setTimeout(resolve, 50))
-    test.activePath[1](() => 'BP/two.json')
+    test.setActivePath(() => 'BP/two.json')
     await new Promise(resolve => setTimeout(resolve, 50))
     expect({ ...test.explorer.activePaths }).toEqual({})
     expect(test.explorer.revealRequest()).toBeNull()
-    test.shown[1](true)
+    test.setShown(true)
     await vi.waitFor(() =>
       expect(test.explorer.revealRequest()).toMatchObject({ key: 'BP/two.json', focus: false })
     )
     expect({ ...test.explorer.activePaths }).toEqual({ 'BP/two.json': true })
     // Showing it again for the same tab leaves the tree where the user scrolled it.
     const request = test.explorer.revealRequest()
-    test.shown[1](false)
+    test.setShown(false)
     await new Promise(resolve => setTimeout(resolve, 50))
-    test.shown[1](true)
+    test.setShown(true)
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(test.explorer.revealRequest()).toBe(request)
   })
@@ -505,12 +503,12 @@ describe('the Explorer', () => {
   it('goes to the active file when a hidden Explorer opens with the focus', async () => {
     const test = fixture()
     await loaded(test)
-    test.shown[1](false)
-    test.activePath[1](() => 'BP/two.json')
+    test.setShown(false)
+    test.setActivePath(() => 'BP/two.json')
     await new Promise(resolve => setTimeout(resolve, 50))
-    test.shown[1](true)
+    test.setShown(true)
     await whenSettled()
-    test.focus[1](() => ({ pane: 'explorer', serial: 1 }))
+    test.setFocus(() => ({ pane: 'explorer', serial: 1 }))
     await vi.waitFor(() =>
       expect(test.explorer.revealRequest()).toMatchObject({ key: 'BP/two.json', focus: true })
     )
@@ -520,11 +518,11 @@ describe('the Explorer', () => {
     const test = fixture()
     await loaded(test)
     test.explorer.setFocused('loose.json')
-    test.shown[1](false)
-    test.activePath[1](() => 'BP/two.json')
+    test.setShown(false)
+    test.setActivePath(() => 'BP/two.json')
     await new Promise(resolve => setTimeout(resolve, 50))
-    test.shown[1](true)
-    test.create[1](() => ({ kind: 'file', serial: 1 }))
+    test.setShown(true)
+    test.setCreate(() => ({ kind: 'file', serial: 1 }))
     await vi.waitFor(() =>
       expect(test.explorer.input.creating()).toEqual({ kind: 'file', parent: 'BP' })
     )
@@ -538,11 +536,11 @@ describe('the Explorer', () => {
       expect([test.explorer.filter.active(), test.explorer.filter.count()]).toEqual([true, 1])
     )
     expect(test.explorer.rows().map(row => row.key)).toEqual(['BP', 'BP/two.json'])
-    test.activePath[1](() => 'loose.json')
+    test.setActivePath(() => 'loose.json')
     await whenSettled()
     expect(test.explorer.filter.query()).toBe('two')
     expect(test.explorer.revealRequest()).toBeNull()
-    test.reveal[1](() => ({ serial: 3, path: 'loose.json' }))
+    test.setReveal(() => ({ serial: 3, path: 'loose.json' }))
     await vi.waitFor(() =>
       expect(test.explorer.revealRequest()).toMatchObject({
         key: 'loose.json',
@@ -641,12 +639,12 @@ describe('the Explorer', () => {
     expect(test.activateEditor).toHaveBeenCalledExactlyOnceWith('right', 'one')
     const menu = openEditors.menu(row('left:one'), [row('right:one')])
     choose(menu, 'Close Others')
-    expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[1]])
+    expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors()[1]])
     openEditors.close([row('group:right')])
-    expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors[0]()[2]])
+    expect(test.closeEditors).toHaveBeenLastCalledWith([test.editors()[2]])
     expect(openEditors.any()).toBe(true)
     openEditors.closeAll()
-    expect(test.closeEditors).toHaveBeenLastCalledWith(test.editors[0]())
+    expect(test.closeEditors).toHaveBeenLastCalledWith(test.editors())
   })
 
   it('delegates saved group opening, manual sync, and rename to the existing provider', async () => {
@@ -673,7 +671,7 @@ describe('the Explorer', () => {
     await whenSettled()
     expect(saved.renaming()).toBeNull()
     await whenSettled()
-    test.savedMode[1](() => 'live')
+    test.setSavedMode(() => 'live')
     await whenSettled()
     menu = saved.menu(saved.list()[0]!)
     const save = menu.flat().find(item => item.label === 'Save Tab Group')!
@@ -709,7 +707,7 @@ describe('the Explorer', () => {
       const saved = test.explorer.savedGroups!
       test.savedRemove.mockImplementationOnce(async () => {
         if (failure === 'rejected') throw new Error('The project is read-only')
-        test.savedError[1]('The project is read-only')
+        test.setSavedError('The project is read-only')
         return false
       })
       const menu = saved.menu(saved.list()[0]!)
@@ -746,7 +744,7 @@ describe('the Explorer', () => {
     await whenSettled()
     expect(saved.updating(saved.list()[0]!)).toBe(true)
     test.replaceActivation()
-    test.savedError[1](() => 'Replacement project error')
+    test.setSavedError(() => 'Replacement project error')
     task.resolve(false)
     await whenSettled()
     expect(saved.updating(saved.list()[0]!)).toBe(false)
@@ -759,7 +757,7 @@ describe('the Explorer', () => {
     const row = test.row('loose.json')
     const delayed = Promise.withResolvers<ReturnType<typeof file>[]>()
     test.list.mockImplementationOnce(() => delayed.promise)
-    test.reveal[1](() => ({ serial: 1, path: 'BP/one.json' }))
+    test.setReveal(() => ({ serial: 1, path: 'BP/one.json' }))
     await whenSettled()
     test.replaceActivation()
     delayed.resolve([file('BP/one.json')])
@@ -806,8 +804,8 @@ it.each(['loose', 'two'])('reveals the real pack directory while filtering for %
 it('keeps the focus on a file that was asked for while the tree follows its tab', async () => {
   const test = fixture()
   await loaded(test)
-  test.activePath[1](() => 'loose.json')
-  test.reveal[1]({ serial: 1, path: 'loose.json' })
+  test.setActivePath(() => 'loose.json')
+  test.setReveal({ serial: 1, path: 'loose.json' })
   await vi.waitFor(() => expect({ ...test.explorer.activePaths }).toEqual({ 'loose.json': true }))
   await whenSettled()
   expect(test.explorer.revealRequest()).toMatchObject({ key: 'loose.json', focus: true })
@@ -818,9 +816,9 @@ it('keeps the most recent reveal when a slow ancestor finishes loading', async (
   await loaded(test)
   const delayed = Promise.withResolvers<ReturnType<typeof file>[]>()
   test.list.mockImplementationOnce(() => delayed.promise)
-  test.reveal[1]({ serial: 1, path: 'BP/one.json' })
+  test.setReveal({ serial: 1, path: 'BP/one.json' })
   await vi.waitFor(() => expect(test.list).toHaveBeenCalledWith('BP'))
-  test.reveal[1]({ serial: 2, path: 'loose.json' })
+  test.setReveal({ serial: 2, path: 'loose.json' })
   await vi.waitFor(() => expect(test.explorer.revealRequest()?.key).toBe('loose.json'))
   delayed.resolve([file('BP/one.json')])
   await vi.waitFor(() => expect(test.explorer.rows().map(row => row.key)).toContain('BP/one.json'))

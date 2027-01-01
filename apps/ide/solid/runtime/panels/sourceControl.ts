@@ -20,7 +20,7 @@ export function createSourceControl(options: PanelDependencies) {
   const owner = usePanelOwner(options)
   const { host } = options
   const git = useSourceControl(host, options.toast)
-  const revision = owner.revision[0]
+  const revision = owner.revision
 
   const [viewMode, showAs] = createSignal<ViewMode>(
     readStored(browserStorage(), VIEW_MODE_KEY) === 'tree' ? 'tree' : 'list'

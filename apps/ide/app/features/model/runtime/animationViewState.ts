@@ -1,7 +1,5 @@
-import type { Accessor, Signal } from '@solidjs/signals'
-import { untrack } from '@solidjs/signals'
-import { createEffect } from '@solidjs/signals'
-import { createMemo as computed, createSignal as ref } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, untrack } from '@solidjs/signals'
 import {
   type EditableBone,
   animationChannelLanes,
@@ -33,61 +31,67 @@ import { useAnimationTransport } from './useAnimationTransport'
 import type { ModelSidePanel } from './useModelSelectionState'
 
 type Context = {
-  playingAnimationIds: Signal<string[]>
-  pausedAnimationIds: Signal<string[]>
+  playingAnimationIds: Accessor<string[]>
+  setPlayingAnimationIds: Setter<string[]>
+  pausedAnimationIds: Accessor<string[]>
+  setPausedAnimationIds: Setter<string[]>
   modelResource: Accessor<ModelResource | null | undefined>
-  selectedAnimation: Signal<string | null>
-  animationDocument: Signal<AnimationDocument | null>
-  clipOptionsTarget: Signal<string | null>
+  selectedAnimation: Accessor<string | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  clipOptionsTarget: Accessor<string | null>
   bones: Accessor<EditableBone[]>
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
-  selectedBoneName: Signal<string | null>
-  selectedKeyframeTime: Signal<number | null>
-  selectedKeyframeChannel: Signal<'position' | 'rotation' | 'scale'>
-  eventDraftValue: Signal<string>
-  selectedAnimationMarker: Signal<{
+  selectedBoneName: Accessor<string | null>
+  selectedKeyframeTime: Accessor<number | null>
+  setSelectedKeyframeTime: Setter<number | null>
+  selectedKeyframeChannel: Accessor<'position' | 'rotation' | 'scale'>
+  eventDraftValue: Accessor<string>
+  writeEventDraftValue: Setter<string>
+  setSelectedAnimationMarker: Setter<{
     channel: AnimationTransformChannel
     time: number
     bones: string[]
   } | null>
-  selectedAnimateEvent: Signal<{ track: AnimationEventTrackName; time: number } | null>
-  eventDraftTrack: Signal<'particle_effects' | 'sound_effects' | 'timeline'>
-  eventDraftTime: Signal<string>
+  setSelectedAnimateEvent: Setter<{ track: AnimationEventTrackName; time: number } | null>
+  writeEventDraftTrack: Setter<'particle_effects' | 'sound_effects' | 'timeline'>
+  writeEventDraftTime: Setter<string>
   onAnimateSeek: (time: number, options?: { select?: boolean; emit?: boolean }) => void
-  animateLength: Signal<number>
-  sidePanel: Signal<ModelSidePanel>
+  animateLength: Accessor<number>
+  setAnimateLength: Setter<number>
+  sidePanel: Accessor<ModelSidePanel>
   previewRef: Accessor<{
     getViewer?: () => ModelAnimationPreviewViewer | null
     isReady?: () => boolean
   } | null>
-  animateTime: Signal<number>
+  animateTime: Accessor<number>
+  setAnimateTime: Setter<number>
   emitState: () => void
-  selectedKeyframeSide: Signal<AnimationKeyframeSide>
-  selectedKeyframeFormat: Signal<AnimationKeyframeFormat>
-  keyframeFormatWarning: Signal<string | null>
+  selectedKeyframeSide: Accessor<AnimationKeyframeSide>
+  setSelectedKeyframeFormat: Setter<AnimationKeyframeFormat>
+  setKeyframeFormatWarning: Setter<string | null>
 }
 export function createAnimationViewState(bindings: Context) {
-  const animationDirty = computed(
+  const animationDirty = createMemo(
     () => bindings.modelResource()?.value.value?.animationDirty ?? false
   )
   /** Gizmo used while Animate mode is active (W/E/R do not leave Animate). */
-  const animatePoseTool = ref<'move' | 'rotate' | 'scale'>('rotate')
+  const [, setAnimatePoseTool] = createSignal<'move' | 'rotate' | 'scale'>('rotate')
   /** Bones posed in the viewport since the last keyframe / seek reload. */
-  const posedBoneNames = ref<string[]>([])
+  const [posedBoneNames, setPosedBoneNames] = createSignal<string[]>([])
 
-  const activeAnimateClip = computed(() => {
-    const id = bindings.selectedAnimation[0]()
-    const doc = bindings.animationDocument[0]()
+  const activeAnimateClip = createMemo(() => {
+    const id = bindings.selectedAnimation()
+    const doc = bindings.animationDocument()
     return id && doc ? (doc.animations[id] ?? null) : null
   })
 
-  const clipOptionsClip = computed(() => {
-    const id = bindings.clipOptionsTarget[0]()
-    const animationDocumentValue1 = bindings.animationDocument[0]()
+  const clipOptionsClip = createMemo(() => {
+    const id = bindings.clipOptionsTarget()
+    const animationDocumentValue1 = bindings.animationDocument()
     return id && animationDocumentValue1 ? (animationDocumentValue1.animations[id] ?? null) : null
   })
 
-  const clipOptionsMinimumLength = computed(() => {
+  const clipOptionsMinimumLength = createMemo(() => {
     const clip = clipOptionsClip()
     return clip ? Math.max(0, keyframeTimesFromClip(clip).at(-1) ?? 0) : 0
   })
@@ -96,21 +100,21 @@ export function createAnimationViewState(bindings: Context) {
     return id.replace(/^animation\./, '')
   }
 
-  const animateKeyframeTimes = computed(() => {
+  const animateKeyframeTimes = createMemo(() => {
     const clip = activeAnimateClip()
     return clip ? keyframeTimesFromClip(clip) : []
   })
 
-  const animateChannelLanes = computed(() => animationChannelLanes(activeAnimateClip()))
+  const animateChannelLanes = createMemo(() => animationChannelLanes(activeAnimateClip()))
 
-  const animateBoneOptions = computed(() =>
+  const animateBoneOptions = createMemo(() =>
     bindings.bones().map(bone => ({
       name: bone.name,
       locked: bindings.isElementLocked(bone.name)
     }))
   )
 
-  const animatePoseDetails = computed(() => {
+  const animatePoseDetails = createMemo(() => {
     const details = new Map<string, { bone: string; time: number; channels: Set<string> }>()
     for (const lane of animateChannelLanes()) {
       for (const marker of lane.markers) {
@@ -139,34 +143,34 @@ export function createAnimationViewState(bindings: Context) {
       }))
   })
 
-  const animateSelectedPose = computed(() =>
-    bindings.selectedBoneName[0]() && bindings.selectedKeyframeTime[0]() != null
+  const animateSelectedPose = createMemo(() =>
+    bindings.selectedBoneName() && bindings.selectedKeyframeTime() != null
       ? {
-          bone: bindings.selectedBoneName[0](),
-          time: bindings.selectedKeyframeTime[0](),
-          channel: bindings.selectedKeyframeChannel[0]()
+          bone: bindings.selectedBoneName(),
+          time: bindings.selectedKeyframeTime(),
+          channel: bindings.selectedKeyframeChannel()
         }
       : null
   )
 
-  const animateEventTimes = computed(() => animationEventTimes(activeAnimateClip()))
-  const animateEvents = computed(() => animationEvents(activeAnimateClip()))
-  const animateEventRows = computed(() => animationEventRows(activeAnimateClip()))
+  const animateEventTimes = createMemo(() => animationEventTimes(activeAnimateClip()))
+  const animateEvents = createMemo(() => animationEvents(activeAnimateClip()))
+  const animateEventRows = createMemo(() => animationEventRows(activeAnimateClip()))
 
   function eventDraftField(name: string): string {
-    return readEventDraftField(bindings.eventDraftValue[0](), name)
+    return readEventDraftField(bindings.eventDraftValue(), name)
   }
 
   function updateEventDraftField(name: string, raw: string) {
-    bindings.eventDraftValue[1](writeEventDraftField(bindings.eventDraftValue[0](), name, raw))
+    bindings.writeEventDraftValue(writeEventDraftField(bindings.eventDraftValue(), name, raw))
   }
 
   function eventDraftBoolean(name: string): boolean {
-    return readEventDraftBoolean(bindings.eventDraftValue[0](), name)
+    return readEventDraftBoolean(bindings.eventDraftValue(), name)
   }
 
   function updateEventDraftBoolean(name: string, value: boolean) {
-    bindings.eventDraftValue[1](writeEventDraftBoolean(bindings.eventDraftValue[0](), name, value))
+    bindings.writeEventDraftValue(writeEventDraftBoolean(bindings.eventDraftValue(), name, value))
   }
 
   function selectAnimateEvent(event: {
@@ -174,17 +178,17 @@ export function createAnimationViewState(bindings: Context) {
     time: number
     value: AnimationEventValue
   }) {
-    bindings.selectedAnimationMarker[1](null)
-    bindings.selectedAnimateEvent[1]({ track: event.track, time: event.time })
-    bindings.eventDraftTrack[1](event.track)
-    bindings.eventDraftTime[1](String(event.time))
-    bindings.eventDraftValue[1](eventValueText(event.value))
-    bindings.selectedKeyframeTime[1](null)
+    bindings.setSelectedAnimationMarker(null)
+    bindings.setSelectedAnimateEvent({ track: event.track, time: event.time })
+    bindings.writeEventDraftTrack(event.track)
+    bindings.writeEventDraftTime(String(event.time))
+    bindings.writeEventDraftValue(eventValueText(event.value))
+    bindings.setSelectedKeyframeTime(null)
     bindings.onAnimateSeek(event.time, { emit: true })
   }
 
-  const resolvedAnimateDuration = computed(() => {
-    const animateLengthValue2 = bindings.animateLength[0]()
+  const resolvedAnimateDuration = createMemo(() => {
+    const animateLengthValue2 = bindings.animateLength()
     if (animateLengthValue2 > 0) return animateLengthValue2
     const clip = activeAnimateClip()
     if (clip) {
@@ -192,39 +196,39 @@ export function createAnimationViewState(bindings: Context) {
       if (inferred > 0) return inferred
     }
     // Empty clips still need a scrubbable range so timestamps can be added.
-    return bindings.sidePanel[0]() === 'animate' ? 1 : 0
+    return bindings.sidePanel() === 'animate' ? 1 : 0
   })
 
-  const selectedKeyframeDelta = computed(() => {
+  const selectedKeyframeDelta = createMemo(() => {
     const clip = activeAnimateClip()
-    const bone = bindings.selectedBoneName[0]()
-    const time = bindings.selectedKeyframeTime[0]()
+    const bone = bindings.selectedBoneName()
+    const time = bindings.selectedKeyframeTime()
     if (!clip || !bone || time == null) return null
     return getBoneKeyframeDelta(clip, bone, time)
   })
 
-  const onionEnabled = ref(false)
-  const onionMode = ref<OnionMode>('neighbors')
-  const onionOpacity = ref(0.45)
-  const onionKeyedBonesOnly = ref(true)
+  const [onionEnabled, writeOnionEnabled] = createSignal(false)
+  const [onionMode, writeOnionMode] = createSignal<OnionMode>('neighbors')
+  const [onionOpacity, writeOnionOpacity] = createSignal(0.45)
+  const [onionKeyedBonesOnly, writeOnionKeyedBonesOnly] = createSignal(true)
 
   const animationOverlays = createAnimationOverlayController(() => ({
     viewer: bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null,
-    id: bindings.selectedAnimation[0](),
+    id: bindings.selectedAnimation(),
     clip: activeAnimateClip(),
-    active: bindings.sidePanel[0]() === 'animate',
-    selectedTime: bindings.selectedKeyframeTime[0](),
-    time: bindings.animateTime[0](),
-    enabled: onionEnabled[0](),
-    mode: onionMode[0](),
-    opacity: onionOpacity[0](),
-    keyedBonesOnly: onionKeyedBonesOnly[0]()
+    active: bindings.sidePanel() === 'animate',
+    selectedTime: bindings.selectedKeyframeTime(),
+    time: bindings.animateTime(),
+    enabled: onionEnabled(),
+    mode: onionMode(),
+    opacity: onionOpacity(),
+    keyedBonesOnly: onionKeyedBonesOnly()
   }))
   function refreshAnimateOverlays() {
     animationOverlays.refresh()
   }
   createEffect(
-    () => [onionEnabled[0](), onionMode[0](), onionOpacity[0](), onionKeyedBonesOnly[0]()],
+    () => [onionEnabled(), onionMode(), onionOpacity(), onionKeyedBonesOnly()],
     () => untrack(refreshAnimateOverlays),
     { defer: true }
   )
@@ -232,13 +236,16 @@ export function createAnimationViewState(bindings: Context) {
   const animationTransport = useAnimationTransport({
     selectedAnimation: bindings.selectedAnimation,
     playingAnimationIds: bindings.playingAnimationIds,
+    setPlayingAnimationIds: bindings.setPlayingAnimationIds,
     pausedAnimationIds: bindings.pausedAnimationIds,
+    setPausedAnimationIds: bindings.setPausedAnimationIds,
     animateTime: bindings.animateTime,
-    animateLength: bindings.animateLength,
+    setAnimateTime: bindings.setAnimateTime,
+    setAnimateLength: bindings.setAnimateLength,
     activeClip: () => activeAnimateClip(),
     duration: () => resolvedAnimateDuration(),
     getViewer: () => bindings.previewRef()?.getViewer?.() as ModelAnimationPreviewViewer | null,
-    shouldRefreshOnTick: () => onionEnabled[0](),
+    shouldRefreshOnTick: () => onionEnabled(),
     onRefresh: () => refreshAnimateOverlays(),
     onChange: () => bindings.emitState()
   })
@@ -257,79 +264,76 @@ export function createAnimationViewState(bindings: Context) {
     stopSelectedAnimation
   } = animationTransport
 
-  const selectedKeyframeDetail = computed(() => {
+  const selectedKeyframeDetail = createMemo(() => {
     const clip = activeAnimateClip()
-    const bone = bindings.selectedBoneName[0]()
-    const time = bindings.selectedKeyframeTime[0]()
+    const bone = bindings.selectedBoneName()
+    const time = bindings.selectedKeyframeTime()
     if (!clip || !bone || time == null) return null
     return getBoneKeyframeChannelDetail(clip, bone, time)
   })
 
-  const selectedKeyframeChannelDetail = computed(() => {
+  const selectedKeyframeChannelDetail = createMemo(() => {
     const detail = selectedKeyframeDetail()
-    return detail ? detail[bindings.selectedKeyframeChannel[0]()] : null
+    return detail ? detail[bindings.selectedKeyframeChannel()] : null
   })
 
-  const selectedKeyframeSideDetail = computed(() => {
+  const selectedKeyframeSideDetail = createMemo(() => {
     const clip = activeAnimateClip()
-    const bone = bindings.selectedBoneName[0]()
-    const time = bindings.selectedKeyframeTime[0]()
+    const bone = bindings.selectedBoneName()
+    const time = bindings.selectedKeyframeTime()
     if (!clip || !bone || time == null) return null
     return getBoneKeyframeSideDetail(
       clip,
       bone,
       time,
-      bindings.selectedKeyframeChannel[0](),
-      bindings.selectedKeyframeSide[0]()
+      bindings.selectedKeyframeChannel(),
+      bindings.selectedKeyframeSide()
     )
   })
 
-  const selectedBoneRelativeTo = computed(() => {
-    const value =
-      activeAnimateClip()?.bones[bindings.selectedBoneName[0]() ?? '']?.extras?.relative_to
+  const selectedBoneRelativeTo = createMemo(() => {
+    const value = activeAnimateClip()?.bones[bindings.selectedBoneName() ?? '']?.extras?.relative_to
     return value && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : ''
   })
 
-  const selectedKeyframeSideEval = computed(() => {
+  const selectedKeyframeSideEval = createMemo(() => {
     const raw = selectedKeyframeSideDetail()?.raw
     return raw == null
       ? null
-      : evaluateKeyframePreview(
-          raw,
-          bindings.selectedKeyframeTime[0]() ?? bindings.animateTime[0]()
-        )
+      : evaluateKeyframePreview(raw, bindings.selectedKeyframeTime() ?? bindings.animateTime())
   })
 
   createEffect(
     () => [
       activeAnimateClip(),
-      bindings.selectedKeyframeTime[0](),
-      bindings.selectedKeyframeChannel[0]()
+      bindings.selectedKeyframeTime(),
+      bindings.selectedKeyframeChannel()
     ],
     () =>
       untrack(() => {
-        bindings.selectedKeyframeFormat[1](selectedKeyframeChannelDetail()?.format ?? 'simple')
-        bindings.keyframeFormatWarning[1](null)
+        bindings.setSelectedKeyframeFormat(selectedKeyframeChannelDetail()?.format ?? 'simple')
+        bindings.setKeyframeFormatWarning(null)
       }),
     { defer: false }
   )
 
   createEffect(
-    () => bindings.selectedAnimation[0](),
+    () => bindings.selectedAnimation(),
     (id, previous) =>
       untrack(() => {
         if (id === previous) return
-        bindings.selectedAnimationMarker[1](null)
-        bindings.selectedKeyframeFormat[1]('simple')
-        bindings.keyframeFormatWarning[1](null)
+        bindings.setSelectedAnimationMarker(null)
+        bindings.setSelectedKeyframeFormat('simple')
+        bindings.setKeyframeFormatWarning(null)
       }),
     { defer: true }
   )
 
   return {
     animationDirty,
-    animatePoseTool,
+    setAnimatePoseTool,
     posedBoneNames,
+    setPosedBoneNames,
     activeAnimateClip,
     clipOptionsClip,
     clipOptionsMinimumLength,
@@ -350,9 +354,13 @@ export function createAnimationViewState(bindings: Context) {
     resolvedAnimateDuration,
     selectedKeyframeDelta,
     onionEnabled,
+    writeOnionEnabled,
     onionMode,
+    writeOnionMode,
     onionOpacity,
+    writeOnionOpacity,
     onionKeyedBonesOnly,
+    writeOnionKeyedBonesOnly,
     animationOverlays,
     refreshAnimateOverlays,
     animatePlaying,

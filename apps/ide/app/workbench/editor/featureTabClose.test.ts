@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { workspaceDefaults } from '../../../test/editorWorkspace'
+import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
 import { mountOwner } from '../../../test/owner'
 
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
 
@@ -16,7 +16,7 @@ it('guards every retained dirty member before a logical feature tab closes and d
   const child = (documents.groupStore.getActiveTab() ?? null)!
   await documents.getResource(first.path)!.commit('{"draft":true}')
   let view!: SalpEditorWorkspaceView
-  const emit = vi.fn()
+  const actions = workspaceActions()
   const wrapper = mountOwner(() => {
     view = useSalpEditorWorkspace(
       {
@@ -24,29 +24,28 @@ it('guards every retained dirty member before a logical feature tab closes and d
         ...workspaceDefaults(),
         projectResourceServices: null
       },
-      emit
+      actions
     )
   })
   try {
-    const payload = { tabId: child.id, path: child.path, dirty: false, documentId: '' }
-    view.onRequestClose(payload)
-    const members = emit.mock.calls.find(([event]) => event === 'request-close-many')![1]
+    view.onRequestClose(child.id)
+    expect(actions.requestCloseMany).toHaveBeenCalledOnce()
+    const members = actions.requestCloseMany.mock.calls[0]![0]
     expect(members).toEqual([
       expect.objectContaining({ id: first.id, path: 'a.json', dirty: true }),
       expect.objectContaining({ id: child.id, path: 'b.json', dirty: false })
     ])
     expect(documents.snapshot().tabs).toHaveLength(2)
-    emit.mockClear()
-    view.onRequestCloseMany([payload, { ...payload, tabId: first.id }])
-    expect(emit).toHaveBeenCalledWith('request-close-many', members)
-    emit.mockClear()
+    actions.requestCloseMany.mockClear()
+    view.onRequestCloseMany([child.id, first.id])
+    expect(actions.requestCloseMany).toHaveBeenCalledWith(members)
+    actions.requestCloseMany.mockClear()
     documents.tabGroups.toggleExpanded(documents.tabGroups.groupForTab(child.id)!.id)
-    view.onRequestClose(payload)
-    expect(emit).toHaveBeenCalledWith(
-      'request-close',
+    view.onRequestClose(child.id)
+    expect(actions.requestClose).toHaveBeenCalledWith(
       expect.objectContaining({ id: child.id, dirty: false })
     )
-    expect(emit).not.toHaveBeenCalledWith('request-close-many', expect.anything())
+    expect(actions.requestCloseMany).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()
     await documents.clear()

@@ -646,7 +646,7 @@ function readColors(host: HTMLElement, colors: readonly string[]): Float32Array<
     node.hidden = true
     if (palette) paletteSize = colors.length
     const mixes = colors.map(name => {
-      const color = palette ? `var(--salp-code-${name}, gray)` : name
+      const color = palette ? `var(--pegea-${name}, gray)` : name
       return `color-mix(in srgb, ${color}, ${color})`
     })
     node.style.backgroundImage = `linear-gradient(${mixes.join()}, #000)`

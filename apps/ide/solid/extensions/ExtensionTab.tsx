@@ -2,14 +2,14 @@ import { createSignal, Errored, Show, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Empty } from '@salplabs/ui'
 import type { TabContribution } from '@salplabs/ide-extension-api'
-import type { CanonicalFeatureModel } from '../features/studio/canonicalFeature'
-import { useCanonicalFeature } from '../features/studio/useCanonicalFeature'
+import type { DocumentStudioModel } from '../features/studio/documentStudio'
+import { useDocumentStudio } from '../features/studio/useDocumentStudio'
 
 export function ExtensionTab(props: {
-  model: CanonicalFeatureModel<{ path: string; render: TabContribution['render'] }>
+  model: DocumentStudioModel<{ path: string; render: TabContribution['render'] }>
 }) {
   const model = untrack(() => props.model)
-  const feature = useCanonicalFeature(model)
+  const feature = useDocumentStudio(model)
   let root: HTMLDivElement | undefined
   const [revision, setRevision] = createSignal(1)
   feature.connect({

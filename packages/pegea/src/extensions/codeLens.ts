@@ -30,10 +30,10 @@ export function codeLens(view: EditorView, source: LensSource) {
   let found = new MarkBuffer()
   const layer = part('lenses', blockLayer)
   installStyle(`
-.salp-code-drawn .salp-code-lenses{position:sticky;top:0}
-.salp-code-lenses button{all:unset;position:absolute;white-space:nowrap;pointer-events:auto;font-size:.85em;color:var(--salp-code-label);cursor:pointer}
-.salp-code-lenses button:empty{display:none}
-.salp-code-lenses button:hover{color:var(--salp-code-link)}`)
+.pegea-drawn .pegea-lenses{position:sticky;top:0}
+.pegea-lenses button{all:unset;position:absolute;white-space:nowrap;pointer-events:auto;font-size:.85em;color:var(--pegea-label);cursor:pointer}
+.pegea-lenses button:empty{display:none}
+.pegea-lenses button:hover{color:var(--pegea-link)}`)
   let dirty = false,
     visible = true
   const height = () => Math.max(18, view.lineHeight)

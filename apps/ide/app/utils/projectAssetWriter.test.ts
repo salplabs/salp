@@ -1,7 +1,7 @@
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectFileSystem, ProjectSession } from '@salplabs/ide-runtime/protocol'
-import { writeProjectAssetBytes, writeProjectAssetText } from './projectAssetWriter'
+import { writeProjectAsset } from './projectAssetWriter'
 
 function fakeProject() {
   const files = new Map<string, Uint8Array>()
@@ -21,10 +21,20 @@ function fakeProject() {
   } as unknown as ProjectFileSystem
   const applyChanges = vi.fn(async () => undefined)
   const session = { applyChanges } as unknown as ProjectSession
-  return { files, texts, directories, fs, session, applyChanges, sources: new WorkspaceSources() }
+  const writeFile = (_path: string, write: () => Promise<void>) => write()
+  return {
+    files,
+    texts,
+    directories,
+    fs,
+    session,
+    applyChanges,
+    writeFile,
+    sources: new WorkspaceSources()
+  }
 }
 
-describe('writeProjectAssetBytes', () => {
+describe('writeProjectAsset', () => {
   it('creates parent directories, lists the new file in the index and emits its bytes once', async () => {
     const project = fakeProject()
     const notifyWorkspaceFileChange = vi.fn(async () => undefined)
@@ -32,10 +42,10 @@ describe('writeProjectAssetBytes', () => {
     const scheduleWatchBuild = vi.fn()
     const markProjectIndexDirty = vi.fn()
 
-    await writeProjectAssetBytes({
+    await writeProjectAsset({
       ...project,
       path: 'RP/textures/particle/generated/halo.png',
-      bytes: new Uint8Array([1, 2, 3]),
+      content: new Uint8Array([1, 2, 3]),
       kind: 'texture',
       notifyWorkspaceFileChange,
       emitAssetChange,
@@ -67,10 +77,10 @@ describe('writeProjectAssetBytes', () => {
     const project = fakeProject()
     project.files.set('RP/textures/halo.png', new Uint8Array([1]))
     const notifyWorkspaceFileChange = vi.fn(async () => undefined)
-    await writeProjectAssetBytes({
+    await writeProjectAsset({
       ...project,
       path: 'RP/textures/halo.png',
-      bytes: new Uint8Array([2]),
+      content: new Uint8Array([2]),
       kind: 'texture',
       notifyWorkspaceFileChange
     })
@@ -82,10 +92,10 @@ describe('writeProjectAssetBytes', () => {
     const bytes = new Uint8Array([4, 5])
     let published: Uint8Array | undefined
 
-    await writeProjectAssetBytes({
+    await writeProjectAsset({
       ...project,
       path: 'RP/texture.png',
-      bytes,
+      content: bytes,
       kind: 'texture',
       notifyWorkspaceFileChange: async () => undefined,
       emitAssetChange: change => {
@@ -102,10 +112,10 @@ describe('writeProjectAssetBytes', () => {
     const notifyWorkspaceFileChange = vi.fn(async () => undefined)
     const emitAssetChange = vi.fn()
 
-    await writeProjectAssetText({
+    await writeProjectAsset({
       ...project,
       path: 'RP/textures/blocks/stone.texture_set.json',
-      source: '{"format_version":"1.21.30"}',
+      content: '{"format_version":"1.21.30"}',
       kind: 'texture',
       notifyWorkspaceFileChange,
       emitAssetChange
@@ -138,11 +148,11 @@ it('captures bytes before asynchronous work and suppresses stale publication', a
   }
   const bytes = new Uint8Array([1, 2, 3])
   const emitAssetChange = vi.fn()
-  const save = writeProjectAssetBytes({
+  const save = writeProjectAsset({
     ...project,
     isCurrent: () => current,
     path: 'texture.png',
-    bytes,
+    content: bytes,
     kind: 'texture',
     emitAssetChange,
     notifyWorkspaceFileChange: vi.fn(async () => {})
@@ -162,11 +172,11 @@ it('does not schedule watch or index work after a notification outlives its proj
   const markProjectIndexDirty = vi.fn()
   let current = true
   let complete!: () => void
-  const pending = writeProjectAssetText({
+  const pending = writeProjectAsset({
     ...project,
     isCurrent: () => current,
     path: 'RP/file.json',
-    source: '{}',
+    content: '{}',
     kind: 'unknown',
     notifyWorkspaceFileChange: () =>
       new Promise(resolve => {

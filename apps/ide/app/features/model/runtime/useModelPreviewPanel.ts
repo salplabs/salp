@@ -1,14 +1,15 @@
 import { geometryChanges } from './geometryChanges'
-import { untrack } from '@solidjs/signals'
-import { getOwner, onCleanup, runWithOwner, until } from '@solidjs/signals'
-import { whenSettled as nextTick } from '~/runtime/settled'
+import { whenSettled } from '~/runtime/settled'
 import {
-  createMemo as computed,
-  onCleanup as onBeforeUnmount,
-  onSettled as onMounted,
-  createSignal as ref,
-  createSignal as shallowRef,
-  createEffect
+  createMemo,
+  onCleanup,
+  onSettled,
+  createSignal,
+  createEffect,
+  getOwner,
+  runWithOwner,
+  until,
+  untrack
 } from '@solidjs/signals'
 import type { ModelRuntime } from './runtime'
 
@@ -222,39 +223,31 @@ export type ModelPreviewPanelInput = {
   allowEmptyModel?: boolean
 }
 type ModelPreviewPanelProps = Readonly<ModelPreviewPanelInput>
-type ModelPreviewPanelEmits = {
-  'selection-change': [selection: ModelPreviewSelection | null]
-  'viewport-select': [
-    selection: {
-      bone: string
-      cube: number | null
-      locator?: string | null
-      face?: string | null
-    } | null,
-    options: { additive: boolean }
-  ]
-  'viewport-hover': [hit: ModelViewerHit | null]
-  'camera-change': [state: ModelViewerCameraState]
-  'viewport-transform': [
-    payload: {
-      selection: {
-        bone: string
-        cube: number | null
-        locator?: string | null
-        face?: string | null
-      }
-      mode: 'move' | 'rotate' | 'scale'
-      position: [number, number, number]
-      rotation: [number, number, number]
-      scale: [number, number, number]
-      resize?: { axis: 0 | 1 | 2; side: 1 | -1; amount: number }
-    }
-  ]
+type ViewportHit = {
+  bone: string
+  cube: number | null
+  locator?: string | null
+  face?: string | null
+}
+type ViewportTransform = {
+  selection: ViewportHit
+  mode: 'move' | 'rotate' | 'scale'
+  position: [number, number, number]
+  rotation: [number, number, number]
+  scale: [number, number, number]
+  resize?: { axis: 0 | 1 | 2; side: 1 | -1; amount: number }
+}
+type ModelPreviewPanelCallbacks = {
+  onSelectionChange?(selection: ModelPreviewSelection | null): void
+  onViewportSelect?(selection: ViewportHit | null, options: { additive: boolean }): void
+  onViewportHover?(hit: ModelViewerHit | null): void
+  onCameraChange?(state: ModelViewerCameraState): void
+  onViewportTransform?(payload: ViewportTransform): void
   /** Each step of a gizmo drag, its total so far, to show it live. */
-  'viewport-transform-live': ModelPreviewPanelEmits['viewport-transform']
-  'texture-loaded': [asset: { path: string; url: string }]
+  onViewportTransformLive?(payload: ViewportTransform): void
+  onTextureLoaded?(asset: { path: string; url: string }): void
   /** Fired after geometry meshes are ready (initial mount or setModel). */
-  'model-ready': []
+  onModelReady?(): void
 }
 type SavedCamera = {
   path: string
@@ -271,41 +264,17 @@ export type ViewerHandle = {
   getViewport?: () => ModelViewerViewport
   setViewport?: (viewport: ModelViewerViewport) => void
   requestRendering: (immediate?: boolean) => void
-  pick: (
-    clientX: number,
-    clientY: number
-  ) => { bone: string; cube: number | null; locator?: string | null; face?: string | null } | null
+  pick: (clientX: number, clientY: number) => ViewportHit | null
   consumeTransformInteraction: () => boolean
   updateGeometry: (next: GeometryEntry, changes: readonly GeometryChange[]) => boolean
   setEditing: (
-    selection: {
-      bone: string
-      cube: number | null
-      locator?: string | null
-      face?: string | null
-    } | null,
+    selection: ViewportHit | null,
     mode: 'orbit' | 'move' | 'rotate' | 'scale' | 'pivot',
     extra?: readonly ModelViewerSelection[]
   ) => void
-  setTransformEndListener: (
-    listener:
-      | ((transform: {
-          selection: {
-            bone: string
-            cube: number | null
-            locator?: string | null
-            face?: string | null
-          }
-          mode: 'move' | 'rotate' | 'scale'
-          position: [number, number, number]
-          rotation: [number, number, number]
-          scale: [number, number, number]
-          resize?: { axis: 0 | 1 | 2; side: 1 | -1; amount: number }
-        }) => void)
-      | undefined
-  ) => void
+  setTransformEndListener: (listener: ((transform: ViewportTransform) => void) | undefined) => void
   setTransformChangeListener?: (
-    listener: ((transform: ModelPreviewPanelEmits['viewport-transform'][0]) => void) | undefined
+    listener: ((transform: ViewportTransform) => void) | undefined
   ) => void
   setSnap?: (
     enabled: boolean,
@@ -417,7 +386,7 @@ async function readJson(context: ModelPreviewContext, path: string): Promise<unk
 
 export function useModelPreviewPanel(
   props: ModelPreviewPanelProps,
-  emit: import('./runtime').Emit<ModelPreviewPanelEmits>,
+  callbacks: ModelPreviewPanelCallbacks,
   runtime: Omit<ModelRuntime, 'panels'>
 ) {
   const owner = getOwner()
@@ -425,16 +394,16 @@ export function useModelPreviewPanel(
   onCleanup(() => moduleLifetime.abort())
   /** The open entity's effect set (`entityEffects`). */
   let effectSet: { context: object; set: EntityEffectSet } | null = null
-  const viewerModule = computed(() => loadModelViewer())
+  const viewerModule = createMemo(() => loadModelViewer())
 
   const sessionViewState = runtime.viewState
-  const canvasHostRef = ref<HTMLElement | null>(null)
-  const canvasRef = ref<HTMLCanvasElement | null>(null)
-  const loading = ref(true)
-  const error = ref<string | null>(null)
-  const status = ref<string | null>(null)
+  let canvasHost: HTMLElement | undefined
+  const [canvasRef, setCanvasRef] = createSignal<HTMLCanvasElement | null>(null)
+  const [loading, setLoading] = createSignal(true)
+  const [error, setError] = createSignal<string | null>(null)
+  const [status, setStatus] = createSignal<string | null>(null)
   /** Why a preview that may stay empty (`allowEmptyModel`) draws no model. */
-  const undrawnReason = ref<string | null>(null)
+  const [undrawnReason, setUndrawnReason] = createSignal<string | null>(null)
   const missing = createMissingAssets()
   /** Whether something was looked up before the index knew the project, so its absence means nothing. */
   let lookedUpEarly = false
@@ -442,18 +411,18 @@ export function useModelPreviewPanel(
     if (assets.length && awaitsIndex()) lookedUpEarly = true
     else missing.report(part, assets)
   }
-  const geometry = shallowRef<GeometryEntry | null>(null)
-  const groupedGeometries = ref<GroupedGeometryEntry[]>([])
-  const connectedGeometries = ref<string[]>([])
-  const selectedGeometry = ref<string | null>(null)
-  const connectedTextures = ref<string[]>([])
-  const selectedTexture = ref<string | null>(null)
-  const entityState = shallowRef<EntityState | null>(null)
+  const [geometry, setGeometry] = createSignal<GeometryEntry | null>(null)
+  const [groupedGeometries, setGroupedGeometries] = createSignal<GroupedGeometryEntry[]>([])
+  const [connectedGeometries, setConnectedGeometries] = createSignal<string[]>([])
+  const [selectedGeometry, setSelectedGeometry] = createSignal<string | null>(null)
+  const [connectedTextures, setConnectedTextures] = createSignal<string[]>([])
+  const [selectedTexture, setSelectedTexture] = createSignal<string | null>(null)
+  const [entityState, writeEntityState] = createSignal<EntityState | null>(null)
   /** Whether the lookup for the entity that shows this model has answered. */
-  const entityResolved = ref(false)
-  const scenarioValues = shallowRef<ScenarioValues>({})
-  const scenarioTracks = shallowRef<Record<string, DriveTrack>>({})
-  const scenarioVariables = shallowRef<ScenarioValues>({})
+  const [entityResolved, setEntityResolved] = createSignal(false)
+  const [scenarioValues, writeScenarioValues] = createSignal<ScenarioValues>({})
+  const [scenarioTracks, setScenarioTracks] = createSignal<Record<string, DriveTrack>>({})
+  const [scenarioVariables, setScenarioVariables] = createSignal<ScenarioValues>({})
   // Plain mirrors: a setter's write is not readable from its signal until the next flush.
   let scenario: Required<Omit<SavedScenario, 'name'>> = { values: {}, tracks: {}, variables: {} }
   let clipScenario = clipScenarioFor({}, {}, {})
@@ -470,9 +439,9 @@ export function useModelPreviewPanel(
     tracks: Record<string, DriveTrack>,
     variables: ScenarioValues
   ) {
-    scenarioValues[1](values)
-    scenarioTracks[1](tracks)
-    scenarioVariables[1](variables)
+    writeScenarioValues(values)
+    setScenarioTracks(tracks)
+    setScenarioVariables(variables)
     scenario = { values, tracks, variables }
     clipScenario = clipScenarioFor(values, tracks, variables, clipScenario.scripts)
     const viewer = viewerSnapshot()
@@ -480,19 +449,18 @@ export function useModelPreviewPanel(
   }
   // The timeline's clips read the variables the entity's scripts set.
   createEffect(
-    () => entityState[0](),
+    () => entityState(),
     state => {
       const { values, tracks, variables } = scenario
       clipScenario = clipScenarioFor(values, tracks, variables, entityScripts(state))
       viewerSnapshot()?.setClipScenario?.(clipScenario)
     }
   )
-  const gameView = ref(false)
   /**
    * The runtime changes while the viewer draws, and tells nobody. Whoever reads from it follows
    * this, which reports drawn frames at most every 150 ms, and none while the model stands still.
    */
-  const [followRuntime, reportFrame] = shallowRef<void>(undefined, { equals: false })
+  const [followRuntime, reportFrame] = createSignal<void>(undefined, { equals: false })
   let reporting: ReturnType<typeof setTimeout> | undefined
   const onRender = () => {
     reporting ??= setTimeout(() => {
@@ -501,7 +469,7 @@ export function useModelPreviewPanel(
     }, 150)
   }
   onCleanup(() => clearTimeout(reporting))
-  const liveControllerStates = computed<Record<string, string>>(
+  const liveControllerStates = createMemo<Record<string, string>>(
     () => {
       followRuntime()
       return { ...inspectionRuntime()?.states }
@@ -512,7 +480,7 @@ export function useModelPreviewPanel(
    * The clips Play runs now, so Parts can mark them. A preview's resting entity and a variant
    * capture run the entity too, but they are not Play.
    */
-  const liveClips = computed<readonly string[]>(
+  const liveClips = createMemo<readonly string[]>(
     () => {
       followRuntime()
       const clips = playing
@@ -523,7 +491,7 @@ export function useModelPreviewPanel(
     { equals: shallowEqual, lazy: true }
   )
   const sounds = createSoundPreview(() => props.context)
-  onBeforeUnmount(sounds.dispose)
+  onCleanup(sounds.dispose)
 
   /**
    * The entity to inspect: the running one while Play runs it, else a copy
@@ -537,11 +505,11 @@ export function useModelPreviewPanel(
   > | null {
     const live = viewerSnapshot()?.getModel?.().animator.getEntityRuntime()
     if (live) return live
-    const state = entityState[0]()
+    const state = entityState()
     if (!state?.definition) return (inspector = null)
-    const values = scenarioValues[0]()
-    const tracks = scenarioTracks[0]()
-    const variables = scenarioVariables[0]()
+    const values = scenarioValues()
+    const tracks = scenarioTracks()
+    const variables = scenarioVariables()
     const key = JSON.stringify([values, tracks, variables])
     if (inspector?.state === state && inspector.scenario === key) return inspector.runtime
     const scenario = scenarioFor(values, () => 0, tracks)
@@ -558,32 +526,41 @@ export function useModelPreviewPanel(
     inspector = { state, scenario: key, runtime }
     return runtime
   }
-  const entityOwnerPath = ref<string | null>(null)
-  const blockDefinition = shallowRef<{ identifier: string; states: BlockStateDefinition[] } | null>(
-    null
+  const [entityOwnerPath, setEntityOwnerPath] = createSignal<string | null>(null)
+  const [blockDefinition, setBlockDefinition] = createSignal<{
+    identifier: string
+    states: BlockStateDefinition[]
+  } | null>(null)
+  const [blockStateValues, writeBlockStateValues] = createSignal<Record<string, BlockStateValue>>(
+    {}
   )
-  const blockStateValues = shallowRef<Record<string, BlockStateValue>>({})
-  const blockContext = shallowRef<AttachablePreviewContext | null>(null)
-  const blockPermutations = shallowRef<BlockPermutationMatch[]>([])
+  const [blockContext, setBlockContext] = createSignal<AttachablePreviewContext | null>(null)
+  const [blockPermutations, setBlockPermutations] = createSignal<BlockPermutationMatch[]>([])
   /** The block file as parsed, read again after the studio writes it. */
-  const blockDocument = shallowRef<unknown>(null)
+  const [blockDocument, setBlockDocument] = createSignal<unknown>(null)
   /** Which look of the block the stage draws. */
-  const blockVisual = ref<BlockVisualKind>('placed')
+  const [blockVisual, writeBlockVisual] = createSignal<BlockVisualKind>('placed')
   /** The resolved block library the stage drew from: terrain textures and geometries. */
-  const blockLibrary = shallowRef<WorldBlockLibrary | null>(null)
+  const [blockLibrary, setBlockLibrary] = createSignal<WorldBlockLibrary | null>(null)
   /** The image file of each texture reference (`textures/blocks/lamp`) the block's materials name. */
-  const blockTextureFiles = shallowRef<Record<string, string>>({})
+  const [blockTextureFiles, setBlockTextureFiles] = createSignal<Record<string, string>>({})
   /** The block that shows the open geometry file, when no entity or attachable does. */
-  const geometryBlock = shallowRef<{ path: string; identifier: string | null } | null>(null)
+  const [geometryBlock, setGeometryBlock] = createSignal<{
+    path: string
+    identifier: string | null
+  } | null>(null)
   /** The texture files the model's owner names, beside those connected to the geometry. */
-  const ownerTextureFiles = shallowRef<string[]>([])
-  const textureFiles = () => [...new Set([...connectedTextures[0](), ...ownerTextureFiles[0]()])]
+  const [ownerTextureFiles, setOwnerTextureFiles] = createSignal<string[]>([])
+  const textureFiles = () => [...new Set([...connectedTextures(), ...ownerTextureFiles()])]
   /** The texture layers the render controllers draw now, bottom first, and those hidden in Paint. */
-  const textureLayers = shallowRef<string[]>([])
-  const hiddenLayers = shallowRef<ReadonlySet<string>>(new Set())
-  const neighbourhood = shallowRef<NeighbourKind>('none')
-  const cullingReport = shallowRef<{ culled: number; skipped: number } | null>(null)
-  const wearerPass = shallowRef<{
+  const [textureLayers, writeTextureLayers] = createSignal<string[]>([])
+  const [hiddenLayers, setHiddenLayers] = createSignal<ReadonlySet<string>>(new Set())
+  const [neighbourhood, writeNeighbourhood] = createSignal<NeighbourKind>('none')
+  const [cullingReport, setCullingReport] = createSignal<{
+    culled: number
+    skipped: number
+  } | null>(null)
+  const [wearerPass, setWearerPass] = createSignal<{
     pass: {
       controller: string
       geometry: GeometryEntry
@@ -592,18 +569,18 @@ export function useModelPreviewPanel(
     }
     assets: PreviewTextureAsset[]
   } | null>(null)
-  const fileEditNotice = ref<string | null>(null)
+  const [fileEditNotice, setFileEditNotice] = createSignal<string | null>(null)
   async function stepFiles(back: boolean) {
     try {
       const result = back ? await fileHistory.undo() : await fileHistory.redo()
-      fileEditNotice[1](
+      setFileEditNotice(
         typeof result === 'object'
           ? `${result.changed} changed since; ${back ? 'undo' : 'redo'} would overwrite it.`
           : null
       )
       if (result === 'done') await exposed.reloadEntity()
     } catch (cause) {
-      fileEditNotice[1](cause instanceof Error ? cause.message : String(cause))
+      setFileEditNotice(cause instanceof Error ? cause.message : String(cause))
     }
   }
   /** The project's own copy of a file, never vanilla's at the same pack path: for edits and existence checks. */
@@ -668,9 +645,9 @@ export function useModelPreviewPanel(
     },
     bones: []
   }
-  const liveTextureAsset = shallowRef<PreviewTextureAsset | null>(null)
-  const materialTextureAssets = shallowRef<PreviewTextureAsset[]>([])
-  const liveTexture = shallowRef<{ path: string; url: string } | null>(null)
+  const [liveTextureAsset, setLiveTextureAsset] = createSignal<PreviewTextureAsset | null>(null)
+  const [materialTextureAssets, setMaterialTextureAssets] = createSignal<PreviewTextureAsset[]>([])
+  const [liveTexture, setLiveTexture] = createSignal<{ path: string; url: string } | null>(null)
   let lastIncrementalGeometry: GeometryEntry | null = null
   /** The geometry on the stage, live edits included. */
   let drawnGeometry: GeometryEntry | null = null
@@ -678,11 +655,12 @@ export function useModelPreviewPanel(
   let resizeObserver: ResizeObserver | null = null
   let resizeDebouncer: ReturnType<typeof createTrailingDebouncer> | null = null
   let stopColorMode: (() => void) | undefined
-  const previewColorMode = ref<PreviewColorMode>(resolvePreviewColorMode())
+  const [previewColorMode, setPreviewColorMode] =
+    createSignal<PreviewColorMode>(resolvePreviewColorMode())
   const biomePreview = createBiomeTintPreview({
     preferences: runtime.biomeTint(
       () => props.context,
-      () => selectedTexture[0]() ?? props.textureOverride ?? props.path
+      () => selectedTexture() ?? props.textureOverride ?? props.path
     ),
     loaded: () => applyViewerBiomeTint(),
     fallback: () => applyViewerBiomeTint()
@@ -701,33 +679,33 @@ export function useModelPreviewPanel(
     effectiveBiomeTintCategory,
     visibleBiomeTints
   } = biomePreview
-  const biomeTintOpen = ref(false)
-  const isBlockPreview = computed(() => {
+  const [biomeTintOpen, setBiomeTintOpen] = createSignal(false)
+  const isBlockPreview = createMemo(() => {
     const kind = modelPreviewSeedKindForPath(props.path)
     return kind === 'block' || kind === 'geometry'
   })
-  const canSimulateBiomeTint = computed(() => {
-    const texture = selectedTexture[0]() ?? props.textureOverride
+  const canSimulateBiomeTint = createMemo(() => {
+    const texture = selectedTexture() ?? props.textureOverride
     return Boolean(
       texture &&
       textureCreateTargetForPath(texture, 'file').mode === 'block' &&
       isBiomeTintAlbedoPath(texture)
     )
   })
-  const showBiomeTintLayerControls = computed(() =>
-    isTgaPath(selectedTexture[0]() ?? props.textureOverride ?? props.path)
+  const showBiomeTintLayerControls = createMemo(() =>
+    isTgaPath(selectedTexture() ?? props.textureOverride ?? props.path)
   )
-  const hasBiomePalette = computed(() => biomeTints[0]().length > 0)
-  const showBiomeTintControls = computed(
+  const hasBiomePalette = createMemo(() => biomeTints().length > 0)
+  const showBiomeTintControls = createMemo(
     () =>
       isBlockPreview() &&
       hasBiomePalette() &&
-      (biomeTintUsages[0]().length > 0 || canSimulateBiomeTint())
+      (biomeTintUsages().length > 0 || canSimulateBiomeTint())
   )
 
   function bindAssetSubscription(
     texturePath: string | null,
-    materialPaths = materialTextureAssets[0]().map(asset => asset.resolvedPath),
+    materialPaths = materialTextureAssets().map(asset => asset.resolvedPath),
     changed = () => void refreshTextureFromDocument(texturePath)
   ) {
     textureDocumentUnsubscribe?.()
@@ -764,29 +742,29 @@ export function useModelPreviewPanel(
     { defer: true }
   )
   /** The authored format of a geometry read from its file. */
-  const loadedFormat = shallowRef<string | null>(null)
+  const [loadedFormat, setLoadedFormat] = createSignal<string | null>(null)
   /** While the block's states or look draw another geometry than the one open in the editor. */
-  const blockDrawsOther = ref(false)
-  const editedGeometry = () => (blockDrawsOther[0]() ? null : props.geometryOverride)
+  const [blockDrawsOther, setBlockDrawsOther] = createSignal(false)
+  const editedGeometry = () => (blockDrawsOther() ? null : props.geometryOverride)
   const itemDisplay = createItemDisplayPreview({
     viewer,
-    geometry: () => editedGeometry() ?? geometry[0](),
-    formatVersion: () => (editedGeometry() ? (props.geometryFormat ?? null) : loadedFormat[0]()),
-    isBlock: () => blockDefinition[0]() !== null
+    geometry: () => editedGeometry() ?? geometry(),
+    formatVersion: () => (editedGeometry() ? (props.geometryFormat ?? null) : loadedFormat()),
+    isBlock: () => blockDefinition() !== null
   })
 
   function syncPreviewColorMode() {
     const next = resolvePreviewColorMode()
-    if (next === previewColorMode[0]()) return
-    previewColorMode[1](next)
+    if (next === previewColorMode()) return
+    setPreviewColorMode(next)
     applyViewerColorMode()
   }
 
   function applyViewerBiomeTint(instance: ViewerHandle | null = viewerSnapshot()) {
     const tint = biomeTintEnabled[0]() ? selectedBiomeTint() : null
     const category = tint
-      ? biomeTintUsages[0]().length > 0 ||
-        Object.keys(blockContext[0]()?.materialTintMethods ?? {}).length > 0
+      ? biomeTintUsages().length > 0 ||
+        Object.keys(blockContext()?.materialTintMethods ?? {}).length > 0
         ? tint.category
         : effectiveBiomeTintCategory()
       : null
@@ -801,11 +779,11 @@ export function useModelPreviewPanel(
   }
 
   function applyViewerColorMode(instance: ViewerHandle | null = viewerSnapshot()) {
-    instance?.setColorMode?.(previewColorMode[0]())
+    instance?.setColorMode?.(previewColorMode())
   }
 
   /** The brush painting on the model, or null when the viewport selects and orbits. */
-  const brush = shallowRef<{ color: Rgba; size: number } | null>(null)
+  const [brush, writeBrush] = createSignal<{ color: Rgba; size: number } | null>(null)
   const paint = createModelPaint({
     texelAt: (clientX, clientY) => {
       const viewer = viewerSnapshot()
@@ -817,9 +795,9 @@ export function useModelPreviewPanel(
     load: async previousSave => {
       const { context, files } = props
       const isCurrent = () => context === props.context && files === props.files
-      const path = liveTexture[0]()?.path
+      const path = liveTexture()?.path
       if (!context || !path || !paintablePath(path)) return null
-      const width = Number(geometry[0]()?.description?.texture_width)
+      const width = Number(geometry()?.description?.texture_width)
       await previousSave
       if (!isCurrent()) return null
       const image = await fileHistory.readTexture(path).catch(() => null)
@@ -833,7 +811,7 @@ export function useModelPreviewPanel(
       }
     },
     show: (target, dirty) => {
-      if (target.isCurrent() && liveTexture[0]()?.path === target.path)
+      if (target.isCurrent() && liveTexture()?.path === target.path)
         viewerSnapshot()?.getModel?.()?.setTextureImage?.(target.image, dirty)
     },
     // Each stroke is one undo step of the texture file.
@@ -848,32 +826,32 @@ export function useModelPreviewPanel(
             throw new Error(`${target.path} changed since; the stroke was not kept.`)
           return after
         })
-        if (target.isCurrent()) fileEditNotice[1](null)
+        if (target.isCurrent()) setFileEditNotice(null)
       } catch (cause) {
         if (!target.isCurrent()) return
-        fileEditNotice[1](cause instanceof Error ? cause.message : String(cause))
+        setFileEditNotice(cause instanceof Error ? cause.message : String(cause))
         paint.reset()
-        if (liveTexture[0]()?.path === target.path) await refreshTextureFromDocument(target.path)
+        if (liveTexture()?.path === target.path) await refreshTextureFromDocument(target.path)
       }
     }
   })
   // A reloaded texture (another editor, or this brush's own save) is read again.
   createEffect(
-    () => [props.context, props.files, liveTexture[0]()?.url],
+    () => [props.context, props.files, liveTexture()?.url],
     () => paint.reset(),
     { defer: true }
   )
 
   /** Paint while the primary button is held; the stroke is one edit once it is released. */
   function startStroke(event: PointerEvent) {
-    const current = brush[0]()
+    const current = brush()
     if (!current) return
     event.preventDefault()
     event.stopPropagation()
-    const path = liveTexture[0]()?.path
+    const path = liveTexture()?.path
     const { context, files } = props
     const dab = (next: PointerEvent) => {
-      if (context === props.context && files === props.files && path === liveTexture[0]()?.path)
+      if (context === props.context && files === props.files && path === liveTexture()?.path)
         void paint.dab(next.clientX, next.clientY, current.size, current.color)
     }
     const end = () => {
@@ -895,8 +873,8 @@ export function useModelPreviewPanel(
   function onViewportPointerDown(event: PointerEvent) {
     // The canvas is not focusable; focus the viewport so editor shortcuts
     // (arrow nudges, tool keys) leave whatever list or input had focus.
-    const canvasRefValue2 = canvasRef[0]()
-    if (brush[0]() && event.button === 0 && event.target === canvasRefValue2) {
+    const canvasRefValue2 = canvasRef()
+    if (brush() && event.button === 0 && event.target === canvasRefValue2) {
       pointerDownAt = null
       startStroke(event)
       return
@@ -911,7 +889,7 @@ export function useModelPreviewPanel(
 
   function onViewportClick(event: MouseEvent) {
     if (event.button !== 0 || !props.editTool) return
-    if (event.target !== canvasRef[0]()) return
+    if (event.target !== canvasRef()) return
     const start = pointerDownAt
     pointerDownAt = null
     // A click whose press began elsewhere (e.g. a HUD menu that closed on
@@ -932,7 +910,7 @@ export function useModelPreviewPanel(
       event.stopPropagation()
       return
     }
-    emit('viewport-select', viewerValue3?.pick(event.clientX, event.clientY) ?? null, {
+    callbacks.onViewportSelect?.(viewerValue3?.pick(event.clientX, event.clientY) ?? null, {
       additive: event.shiftKey || event.metaKey || event.ctrlKey
     })
     event.preventDefault()
@@ -941,8 +919,10 @@ export function useModelPreviewPanel(
   function configureEditorControls() {
     const instance = viewerSnapshot()
     if (!instance) return
-    instance.setTransformEndListener(transform => emit('viewport-transform', transform))
-    instance.setTransformChangeListener?.(transform => emit('viewport-transform-live', transform))
+    instance.setTransformEndListener(transform => callbacks.onViewportTransform?.(transform))
+    instance.setTransformChangeListener?.(transform =>
+      callbacks.onViewportTransformLive?.(transform)
+    )
     const settings = props.viewportSettings
     instance.setSnap?.(
       props.editSnap ?? false,
@@ -956,7 +936,7 @@ export function useModelPreviewPanel(
         instance.setProjection?.(settings.projection)
     }
     // Hover outlines only make sense where clicking selects something.
-    instance.setHoverEnabled?.(props.editTool != null, hit => emit('viewport-hover', hit))
+    instance.setHoverEnabled?.(props.editTool != null, hit => callbacks.onViewportHover?.(hit))
     // Shown as an item the model is scaled and turned: editing waits for the model view.
     const mode =
       !itemDisplay.itemDisplayContext() &&
@@ -971,36 +951,36 @@ export function useModelPreviewPanel(
 
   async function showOverlayOnly(generation: number, reason: string | null) {
     if (!runtimeSession.isCurrent(generation)) return
-    groupedGeometries[1]([])
-    connectedGeometries[1]([])
-    selectedGeometry[1](null)
-    connectedTextures[1]([])
-    selectedTexture[1](null)
-    error[1](null)
-    undrawnReason[1](reason)
+    setGroupedGeometries([])
+    setConnectedGeometries([])
+    setSelectedGeometry(null)
+    setConnectedTextures([])
+    setSelectedTexture(null)
+    setError(null)
+    setUndrawnReason(reason)
     await applyGeometry(EMPTY_GEOMETRY, null, generation)
   }
 
   function emitSelection() {
-    if (error[0]()) {
-      emit('selection-change', null)
+    if (error()) {
+      callbacks.onSelectionChange?.(null)
       return
     }
-    emit('selection-change', {
-      geometries: [...connectedGeometries[0]()],
-      textures: [...connectedTextures[0]()],
-      selectedGeometry: selectedGeometry[0](),
-      selectedTexture: selectedTexture[0]()
+    callbacks.onSelectionChange?.({
+      geometries: [...connectedGeometries()],
+      textures: [...connectedTextures()],
+      selectedGeometry: selectedGeometry(),
+      selectedTexture: selectedTexture()
     })
   }
 
   createEffect(
     () => [
-      connectedGeometries[0](),
-      selectedGeometry[0](),
-      connectedTextures[0](),
-      selectedTexture[0](),
-      error[0]()
+      connectedGeometries(),
+      selectedGeometry(),
+      connectedTextures(),
+      selectedTexture(),
+      error()
     ],
     () =>
       untrack(() => {
@@ -1010,15 +990,15 @@ export function useModelPreviewPanel(
   )
 
   function releaseTextureAssets() {
-    liveTextureAsset[0]()?.release()
-    liveTextureAsset[1](null)
-    for (const asset of materialTextureAssets[0]()) asset.release()
-    materialTextureAssets[1]([])
-    liveTexture[1](null)
+    liveTextureAsset()?.release()
+    setLiveTextureAsset(null)
+    for (const asset of materialTextureAssets()) asset.release()
+    setMaterialTextureAssets([])
+    setLiveTexture(null)
     releaseLayerAssets()
     releasePassAssets()
-    wearerPass[0]()?.assets.forEach(asset => asset.release())
-    wearerPass[1](null)
+    wearerPass()?.assets.forEach(asset => asset.release())
+    setWearerPass(null)
     neighbourAsset?.release()
     neighbourAsset = null
     neighbourPasses = []
@@ -1070,14 +1050,14 @@ export function useModelPreviewPanel(
    * (dispose alone may leave the old context counted by the browser).
    */
   function replaceCanvas(): HTMLCanvasElement | null {
-    const host = canvasHostRef[0]()
+    const host = canvasHost
     if (!host) {
       return null
     }
     const next = document.createElement('canvas')
     next.className = 'block h-full w-full min-h-0'
     host.replaceChildren(next)
-    canvasRef[1](next)
+    setCanvasRef(next)
     return next
   }
 
@@ -1102,8 +1082,8 @@ export function useModelPreviewPanel(
     const session = props.path &&
       !props.geometryOverride && {
         path: props.path,
-        selectedGeometry: selectedGeometry[0](),
-        selectedTexture: selectedTexture[0]()
+        selectedGeometry: selectedGeometry(),
+        selectedTexture: selectedTexture()
       }
     if ((!camera && !session) || !untrack(sessionViewState)) return
     // Every update copies the state of the tab, so this is a single one.
@@ -1127,11 +1107,11 @@ export function useModelPreviewPanel(
     textureDocumentUnsubscribe?.()
     textureDocumentUnsubscribe = null
     disposeViewerOnly()
-    geometry[1](null)
-    connectedGeometries[1]([])
-    selectedGeometry[1](null)
-    connectedTextures[1]([])
-    selectedTexture[1](null)
+    setGeometry(null)
+    setConnectedGeometries([])
+    setSelectedGeometry(null)
+    setConnectedTextures([])
+    setSelectedTexture(null)
   }
 
   /**
@@ -1164,7 +1144,7 @@ export function useModelPreviewPanel(
   async function refreshTextureFromDocument(path: string | null) {
     if (!drawnGeometry || !viewerSnapshot()) return
     // Materials hold their own textures, which changing the base one leaves as they were.
-    if (materialTextureAssets[0]().length) {
+    if (materialTextureAssets().length) {
       await applyGeometry(drawnGeometry, path, runtimeSession.generation())
       // The model was built again, without the wearer or neighbours drawn beside it.
       drawPasses()
@@ -1172,7 +1152,7 @@ export function useModelPreviewPanel(
   }
 
   function canvasSize(): { width: number; height: number } {
-    const canvas = canvasRef[0]()
+    const canvas = canvasRef()
     const rect = canvas?.parentElement?.getBoundingClientRect()
     return {
       width: Math.max(1, Math.floor(rect?.width ?? 480)),
@@ -1207,7 +1187,7 @@ export function useModelPreviewPanel(
     if (existing) {
       return existing
     }
-    const canvas = canvasRef[0]()
+    const canvas = canvasRef()
     if (!canvas || !runtimeSession.isCurrent(generation)) {
       return null
     }
@@ -1224,7 +1204,7 @@ export function useModelPreviewPanel(
       antialias: window.devicePixelRatio < 2,
       width,
       height,
-      colorMode: previewColorMode[0](),
+      colorMode: previewColorMode(),
       transparentBackground: true,
       materialContext,
       onRender,
@@ -1232,7 +1212,7 @@ export function useModelPreviewPanel(
       onLost: () => {
         // Geometry switches advance the generation but keep the same viewer.
         if (viewerSnapshot() === instance || runtimeSession.isCurrent(generation))
-          error[1]('The graphics card stopped responding. Close and reopen this file to see it.')
+          setError('The graphics card stopped responding. Close and reopen this file to see it.')
       }
     }) as unknown as ViewerHandle
     await instance.loadedModel
@@ -1258,29 +1238,29 @@ export function useModelPreviewPanel(
     // After the settings, whose projection can be the one of an item that was shown.
     const saved = savedCamera()
     if (saved?.overlayOnly === (geo === EMPTY_GEOMETRY)) instance.setViewport?.(saved.viewport)
-    instance.addCameraListener?.(state => emit('camera-change', state))
-    emit('model-ready')
+    instance.addCameraListener?.(state => callbacks.onCameraChange?.(state))
+    callbacks.onModelReady?.()
     return instance
   }
 
   async function refreshBiomeTints(
-    texturePath = selectedTexture[0]() ?? props.textureOverride ?? props.path,
+    texturePath = selectedTexture() ?? props.textureOverride ?? props.path,
     generation = runtimeSession.generation(),
-    discoverProjectFiles = biomeTintOpen[0]() || biomeTintEnabled[0]()
+    discoverProjectFiles = biomeTintOpen() || biomeTintEnabled[0]()
   ): Promise<boolean> {
     const context = props.context
     const isCurrent = () =>
       generation === runtimeSession.generation() &&
       mountedPath === props.path &&
       mountedContext === context &&
-      (selectedTexture[0]() ?? props.textureOverride ?? props.path) === texturePath
+      (selectedTexture() ?? props.textureOverride ?? props.path) === texturePath
     return biomePreview.refreshBiomeTints(context, texturePath, isCurrent, discoverProjectFiles)
   }
 
   function setBiomeTintCategoryOverride(category: BiomeTintCategory | null) {
-    if (biomeTintUsages[0]().length > 0) return
+    if (biomeTintUsages().length > 0) return
     biomePreview.setBiomeTintCategoryOverride(category)
-    const texturePath = selectedTexture[0]() ?? props.textureOverride
+    const texturePath = selectedTexture() ?? props.textureOverride
     const geometryValue4 = drawnGeometry
     if (geometryValue4 && texturePath) {
       void applyGeometry(geometryValue4, texturePath, runtimeSession.generation())
@@ -1300,20 +1280,15 @@ export function useModelPreviewPanel(
   createEffect(
     // Mount owns the initial texture and its failure handling. A choice made
     // during the load still needs applying once the geometry is ready.
-    () => (loading[0]() ? undefined : selectedTexture[0]()),
+    () => (loading() ? undefined : selectedTexture()),
     (texturePath, previousTexturePath) =>
       untrack(() => {
-        if (!texturePath || texturePath === previousTexturePath || !geometry[0]()) return
-        if (previousTexturePath === undefined && liveTexture[0]()?.path === texturePath) return
+        if (!texturePath || texturePath === previousTexturePath || !geometry()) return
+        if (previousTexturePath === undefined && liveTexture()?.path === texturePath) return
         const generation = runtimeSession.generation()
         void refreshBiomeTints(texturePath, generation).then(applied => {
           const geometryValue5 = drawnGeometry
-          if (
-            !applied ||
-            !viewerSnapshot() ||
-            !geometryValue5 ||
-            selectedTexture[0]() !== texturePath
-          )
+          if (!applied || !viewerSnapshot() || !geometryValue5 || selectedTexture() !== texturePath)
             return
           void applyGeometry(geometryValue5, texturePath, generation)
         })
@@ -1321,20 +1296,15 @@ export function useModelPreviewPanel(
     { defer: true }
   )
   createEffect(
-    () => biomeTintOpen[0](),
+    () => biomeTintOpen(),
     open =>
       untrack(() => {
         if (!open || !showBiomeTintControls()) return
-        const texturePath = selectedTexture[0]() ?? props.textureOverride ?? props.path
+        const texturePath = selectedTexture() ?? props.textureOverride ?? props.path
         const generation = runtimeSession.generation()
         void refreshBiomeTints(texturePath, generation, true).then(applied => {
           const geometryValue6 = drawnGeometry
-          if (
-            !applied ||
-            !viewerSnapshot() ||
-            !geometryValue6 ||
-            selectedTexture[0]() !== texturePath
-          )
+          if (!applied || !viewerSnapshot() || !geometryValue6 || selectedTexture() !== texturePath)
             return
           void applyGeometry(geometryValue6, texturePath, generation).then(
             () => {
@@ -1342,7 +1312,7 @@ export function useModelPreviewPanel(
             },
             cause => {
               if (runtimeSession.isCurrent(generation))
-                error[1](cause instanceof Error ? cause.message : String(cause))
+                setError(cause instanceof Error ? cause.message : String(cause))
             }
           )
         })
@@ -1355,12 +1325,12 @@ export function useModelPreviewPanel(
     generation: number,
     request = ++assetRequestGeneration
   ) {
-    const geo = geometry[0]()
+    const geo = geometry()
     if (!geo || !runtimeSession.isCurrent(generation) || request !== assetRequestGeneration) {
       return
     }
 
-    const previousAsset = liveTextureAsset[0]()
+    const previousAsset = liveTextureAsset()
     const absent: MissingAsset[] = []
     const { url, loadedPath, asset } = await resolveTextureUrl(texturePath, absent)
     if (!runtimeSession.isCurrent(generation) || request !== assetRequestGeneration) {
@@ -1384,10 +1354,10 @@ export function useModelPreviewPanel(
       return
     }
     previousAsset?.release()
-    liveTextureAsset[1](asset)
-    liveTexture[1](loadedPath ? { path: loadedPath, url } : null)
-    if (loadedPath) emit('texture-loaded', { path: loadedPath, url })
-    status[1](null)
+    setLiveTextureAsset(asset)
+    setLiveTexture(loadedPath ? { path: loadedPath, url } : null)
+    if (loadedPath) callbacks.onTextureLoaded?.({ path: loadedPath, url })
+    setStatus(null)
     reportMissing('texture', absent)
     bindAssetSubscription(loadedPath ?? texturePath)
   }
@@ -1399,14 +1369,14 @@ export function useModelPreviewPanel(
     tints?: Promise<boolean>
   ) {
     const request = ++assetRequestGeneration
-    geometry[1](geo)
+    setGeometry(geo)
     drawnGeometry = geo
-    const previousAsset = liveTextureAsset[0]()
-    const previousMaterialAssets = materialTextureAssets[0]()
+    const previousAsset = liveTextureAsset()
+    const previousMaterialAssets = materialTextureAssets()
     const input =
       props.attachableContext ??
-      blockContext[0]() ??
-      groupedGeometries[0]().find(entry => entry.geometryId === geo.description?.identifier)
+      blockContext() ??
+      groupedGeometries().find(entry => entry.geometryId === geo.description?.identifier)
         ?.attachableContext
     // Watch the incoming textures while the catalog, tints and viewer catch up.
     let pixelsChanged = false
@@ -1447,7 +1417,7 @@ export function useModelPreviewPanel(
           ])
           continue
         }
-        const biomeTintUsagesValue7 = biomeTintUsages[0]()
+        const biomeTintUsagesValue7 = biomeTintUsages()
         // A block says how it tints; the index knows it only for the texture, and a write later.
         const declaredTints: Record<string, string> = material.materialContext?.tintMethods
           ? { ...(material.materialContext.tintMethods as Record<string, string>) }
@@ -1496,17 +1466,17 @@ export function useModelPreviewPanel(
         for (const entry of previousMaterialAssets) entry.release()
         const { url, loadedPath, asset } = texture
         published = true
-        liveTextureAsset[1](asset)
-        materialTextureAssets[1](material.assets)
-        liveTexture[1](loadedPath ? { path: loadedPath, url } : null)
-        if (loadedPath) emit('texture-loaded', { path: loadedPath, url })
-        status[1](null)
+        setLiveTextureAsset(asset)
+        setMaterialTextureAssets(material.assets)
+        setLiveTexture(loadedPath ? { path: loadedPath, url } : null)
+        if (loadedPath) callbacks.onTextureLoaded?.({ path: loadedPath, url })
+        setStatus(null)
         reportMissing('texture', absent)
         bindAssetSubscription(
           loadedPath ?? texturePath,
           material.assets.map(asset => asset.resolvedPath)
         )
-        if (existing) emit('model-ready')
+        if (existing) callbacks.onModelReady?.()
         return
       }
     } finally {
@@ -1520,14 +1490,14 @@ export function useModelPreviewPanel(
 
   /** Drop what the last file's block resolved to, so another file never draws its materials. */
   function forgetBlock() {
-    blockDefinition[1](null)
-    blockStateValues[1]({})
-    blockContext[1](null)
-    blockPermutations[1]([])
-    blockDocument[1](null)
-    blockLibrary[1](null)
-    blockTextureFiles[1]({})
-    geometryBlock[1](null)
+    setBlockDefinition(null)
+    writeBlockStateValues({})
+    setBlockContext(null)
+    setBlockPermutations([])
+    setBlockDocument(null)
+    setBlockLibrary(null)
+    setBlockTextureFiles({})
+    setGeometryBlock(null)
     blockShape = null
   }
 
@@ -1566,36 +1536,36 @@ export function useModelPreviewPanel(
     pendingSceneUpdate = null
     await resolveBedrockFileType(props.path)
     if (!runtimeSession.isCurrent(generation)) return
-    geometry[1](null)
+    setGeometry(null)
     drawnGeometry = null
     if (!keepSelection) {
-      groupedGeometries[1]([])
-      connectedGeometries[1]([])
-      selectedGeometry[1](null)
-      connectedTextures[1]([])
-      selectedTexture[1](null)
+      setGroupedGeometries([])
+      setConnectedGeometries([])
+      setSelectedGeometry(null)
+      setConnectedTextures([])
+      setSelectedTexture(null)
     }
-    loading[1](true)
-    error[1](null)
-    status[1](null)
-    undrawnReason[1](null)
+    setLoading(true)
+    setError(null)
+    setStatus(null)
+    setUndrawnReason(null)
     missing.clear()
     lookedUpEarly = false
     const early = awaitsIndex()
     // Wait a frame so the host has layout; never put <canvas> in the template
     // (replacing it would discard the imperative WebGL context).
-    await nextTick()
+    await whenSettled()
     if (!runtimeSession.isCurrent(generation)) {
       return
     }
-    let canvas = canvasRef[0]()
+    let canvas = canvasRef()
     if (!canvas || (!keepViewer && !canvas.isConnected)) {
       canvas = replaceCanvas()
     }
     const ctx = props.context
     if (!canvas) {
-      loading[1](false)
-      error[1]('Preview is not available.')
+      setLoading(false)
+      setError('Preview is not available.')
       return
     }
     if (!ctx && !props.allowEmptyModel) return
@@ -1603,7 +1573,7 @@ export function useModelPreviewPanel(
     const preferredId = preferredGeometryId ?? props.seedIdentifier ?? null
     // Loads beside the geometry: the texture it picks is the default skin.
     // Parts waits for this file's own entity lookup before offering a setup.
-    entityResolved[1](false)
+    setEntityResolved(false)
     const resting = ctx
       ? restingState(ctx, () => runtimeSession.isCurrent(generation))
       : Promise.resolve(null)
@@ -1616,12 +1586,12 @@ export function useModelPreviewPanel(
       }
       // The editor's own geometry: an empty one (a new file) is a model to start building.
       if (props.geometryOverride) {
-        connectedGeometries[1]([
+        setConnectedGeometries([
           props.geometryOverride.description?.identifier ?? 'geometry.unknown'
         ])
-        selectedGeometry[1](props.geometryOverride.description?.identifier ?? null)
-        connectedTextures[1](props.textureOverride ? [props.textureOverride] : [])
-        selectedTexture[1](props.textureOverride ?? null)
+        setSelectedGeometry(props.geometryOverride.description?.identifier ?? null)
+        setConnectedTextures(props.textureOverride ? [props.textureOverride] : [])
+        setSelectedTexture(props.textureOverride ?? null)
         await applyGeometry(
           props.geometryOverride,
           props.textureOverride ?? null,
@@ -1632,13 +1602,13 @@ export function useModelPreviewPanel(
         if (runtimeSession.isCurrent(generation)) viewerSnapshot()?.setGeometryFormat?.(null)
         void resting.then(state => {
           if (!runtimeSession.isCurrent(generation)) return
-          entityState[1](state)
+          writeEntityState(state)
           applyEntity()
         })
-        status[1](locatorOnlyWarning(props.geometryOverride))
+        setStatus(locatorOnlyWarning(props.geometryOverride))
         return
       }
-      status[1]('Resolving connected assets…')
+      setStatus('Resolving connected assets…')
       const seedKind = modelPreviewSeedKindForPath(props.path)
       const grouped = await resolveGroupedPreviewAssets(ctx, props.path, seedKind)
       if (!runtimeSession.isCurrent(generation)) {
@@ -1647,23 +1617,23 @@ export function useModelPreviewPanel(
       reportMissing('model', grouped?.missing ?? [])
       const showNoModel = async (reason: string) => {
         if (props.allowEmptyModel) await showOverlayOnly(generation, reason)
-        else error[1](reason)
+        else setError(reason)
       }
       const applyBuiltinBlock = async (): Promise<boolean> => {
         if (seedKind !== 'block') return false
         const builtin = await resolveBuiltinBlockPreviewAssets(ctx, props.path).catch(() => null)
         if (!runtimeSession.isCurrent(generation) || !builtin) return false
-        const previousSelectedTexture = selectedTexture[0]()
+        const previousSelectedTexture = selectedTexture()
         const texturePath =
           previousSelectedTexture && builtin.texturePaths.includes(previousSelectedTexture)
             ? previousSelectedTexture
             : (builtin.texturePaths[0] ?? null)
-        connectedGeometries[1]([builtin.geometry.description?.identifier ?? 'geometry.unknown'])
-        selectedGeometry[1](builtin.geometry.description?.identifier ?? null)
-        connectedTextures[1]([...builtin.texturePaths])
-        selectedTexture[1](texturePath)
-        status[1]('Loading texture…')
-        loadedFormat[1](BUILTIN_BLOCK_GEOMETRY_FORMAT)
+        setConnectedGeometries([builtin.geometry.description?.identifier ?? 'geometry.unknown'])
+        setSelectedGeometry(builtin.geometry.description?.identifier ?? null)
+        setConnectedTextures([...builtin.texturePaths])
+        setSelectedTexture(texturePath)
+        setStatus('Loading texture…')
+        setLoadedFormat(BUILTIN_BLOCK_GEOMETRY_FORMAT)
         await applyGeometry(
           builtin.geometry,
           texturePath,
@@ -1677,7 +1647,7 @@ export function useModelPreviewPanel(
         if (await applyBuiltinBlock()) return
         // An entity that draws nothing yet still names itself in Parts while it is set up.
         void resting.then(state => {
-          if (runtimeSession.isCurrent(generation)) entityState[1](state)
+          if (runtimeSession.isCurrent(generation)) writeEntityState(state)
         })
         if (grouped?.missing.length) {
           // `missing` says why; only the overlays are left to draw.
@@ -1688,8 +1658,8 @@ export function useModelPreviewPanel(
         return
       }
 
-      groupedGeometries[1](grouped.geometries)
-      connectedGeometries[1](grouped.geometries.map(entry => entry.geometryId))
+      setGroupedGeometries(grouped.geometries)
+      setConnectedGeometries(grouped.geometries.map(entry => entry.geometryId))
       const cachedSession = sessionViewState()?.modelPreviewSession as
         | {
             path?: string
@@ -1706,14 +1676,14 @@ export function useModelPreviewPanel(
           : preferredId && grouped.geometries.some(entry => entry.geometryId === preferredId)
             ? preferredId
             : (grouped.geometries[0]?.geometryId ?? null)
-      selectedGeometry[1](pickId)
+      setSelectedGeometry(pickId)
       const entry = grouped.geometries.find(geo => geo.geometryId === pickId)
       if (!entry) {
-        error[1]('Could not resolve geometry for this file.')
+        setError('Could not resolve geometry for this file.')
         return
       }
 
-      status[1]('Loading geometry…')
+      setStatus('Loading geometry…')
       const geometryId = entry.geometryId
       const document = await readJson(ctx, entry.geometryPath)
       if (!runtimeSession.isCurrent(generation)) {
@@ -1747,20 +1717,20 @@ export function useModelPreviewPanel(
         return
       }
 
-      connectedTextures[1]([...entry.texturePaths])
+      setConnectedTextures([...entry.texturePaths])
       const state = await resting
       if (!runtimeSession.isCurrent(generation)) return
       const restingTexture = restingTexturePath(entry.texturePaths, state?.texture)
-      const previousSelectedTexture = selectedTexture[0]()
+      const previousSelectedTexture = selectedTexture()
       const nextTexturePath =
         session?.selectedTexture && entry.texturePaths.includes(session.selectedTexture)
           ? session.selectedTexture
           : previousSelectedTexture && entry.texturePaths.includes(previousSelectedTexture)
             ? previousSelectedTexture
             : (restingTexture ?? entry.texturePaths[0] ?? null)
-      selectedTexture[1](nextTexturePath)
+      setSelectedTexture(nextTexturePath)
 
-      status[1]('Loading texture…')
+      setStatus('Loading texture…')
       await applyGeometry(
         parsed,
         nextTexturePath,
@@ -1770,11 +1740,11 @@ export function useModelPreviewPanel(
       if (runtimeSession.isCurrent(generation)) {
         // The format first: rest clips read bind poses through it.
         viewerSnapshot()?.setGeometryFormat?.(geometryFormatVersion(document))
-        loadedFormat[1](geometryFormatVersion(document))
-        entityState[1](state)
+        setLoadedFormat(geometryFormatVersion(document))
+        writeEntityState(state)
         applyEntity()
       }
-      status[1](locatorOnlyWarning(parsed))
+      setStatus(locatorOnlyWarning(parsed))
     } catch (err) {
       if (runtimeSession.isCurrent(generation)) {
         const reason = err instanceof Error ? err.message : String(err)
@@ -1782,7 +1752,7 @@ export function useModelPreviewPanel(
           await showOverlayOnly(generation, reason)
         } else {
           drawnGeometry = null
-          error[1](reason)
+          setError(reason)
         }
       }
     } finally {
@@ -1790,9 +1760,9 @@ export function useModelPreviewPanel(
         const isEmpty = !drawnGeometry || drawnGeometry === EMPTY_GEOMETRY
         if (early && isEmpty && !props.geometryOverride) {
           // The new context or index revision loads it again.
-          error[1](null)
-          status[1](null)
-        } else loading[1](false)
+          setError(null)
+          setStatus(null)
+        } else setLoading(false)
         if (!drawnGeometry && viewerSnapshot()) disposeAll()
       }
     }
@@ -1822,7 +1792,7 @@ export function useModelPreviewPanel(
         : visual?.type === 'model'
           ? visual.owner.path
           : null
-    entityOwnerPath[1](owner)
+    setEntityOwnerPath(owner)
     // The owner's textures, so render controller references resolve while editing too.
     const ownerTextures =
       visual?.type === 'model'
@@ -1831,13 +1801,13 @@ export function useModelPreviewPanel(
           ? ((await Promise.resolve(context.requestModelAssets(owner)).catch(() => null))?.owners[0]
               ?.texturePaths ?? [])
           : []
-    ownerTextureFiles[1]([...ownerTextures])
+    setOwnerTextureFiles([...ownerTextures])
     const block = kind === 'geometry' && !owner ? await blockShowing(context, props.path) : null
     if (!wanted()) return null
-    geometryBlock[1](block)
+    setGeometryBlock(block)
     const state = owner ? await loadEntityState(context, owner).catch(() => null) : null
     // A load that was replaced knows nothing of the one that runs now.
-    if (wanted()) entityResolved[1](true)
+    if (wanted()) setEntityResolved(true)
     return state
   }
 
@@ -1863,16 +1833,16 @@ export function useModelPreviewPanel(
     const context = props.context
     if (!context) return
     const kind = modelPreviewSeedKindForPath(props.path)
-    if (kind === 'block' && !blockContext[0]()) return openBlock(true)
-    if (kind !== 'geometry' || entityOwnerPath[0]()) return
+    if (kind === 'block' && !blockContext()) return openBlock(true)
+    if (kind !== 'geometry' || entityOwnerPath()) return
     const generation = runtimeSession.generation()
     // Setting up an entity names its owner before the index knows it: keep that one.
     const state = await restingState(
       context,
-      () => runtimeSession.isCurrent(generation) && !entityOwnerPath[0]()
+      () => runtimeSession.isCurrent(generation) && !entityOwnerPath()
     )
     if (!state || !runtimeSession.isCurrent(generation)) return
-    entityState[1](state)
+    writeEntityState(state)
     applyEntity()
   }
 
@@ -1885,6 +1855,17 @@ export function useModelPreviewPanel(
     current.setSize(width, height)
   }
 
+  /**
+   * Moves the canvas into `host`. The editable and read-only views use different elements for it.
+   */
+  function attachCanvasHost(host: HTMLElement) {
+    canvasHost = host
+    const canvas = untrack(canvasRef)
+    if (canvas) host.replaceChildren(canvas)
+    resizeObserver?.disconnect()
+    resizeObserver?.observe(host)
+  }
+
   function onResize() {
     // Resize right away so a panel opening never shows a stretched or cropped
     // frame; the trailing pass settles any drag-resize in progress.
@@ -1893,12 +1874,12 @@ export function useModelPreviewPanel(
     resizeDebouncer.schedule()
   }
 
-  onMounted(() =>
+  onSettled(() =>
     untrack(() => {
       // Canvas is created imperatively in mountViewer — never put a <canvas> in the
       // presentation tree, where replacement would discard the WebGL context.
       void mountViewer()
-      const host = canvasHostRef[0]()
+      const host = canvasHost
       if (typeof ResizeObserver !== 'undefined' && host) {
         resizeObserver = new ResizeObserver(() => onResize())
         resizeObserver.observe(host)
@@ -1908,63 +1889,72 @@ export function useModelPreviewPanel(
     })
   )
 
+  // All props update at once. Compare these values, so that only a new source replaces the canvas.
+  const previewContext = createMemo(() => props.context)
+  const viewerSource = createMemo(
+    () => [props.path, props.seedIdentifier ?? null, previewContext()] as const,
+    { equals: shallowEqual }
+  )
+  const indexState = createMemo(
+    () => [previewContext()?.revision?.(), previewContext()?.indexError?.()] as const,
+    { equals: shallowEqual }
+  )
+
   // The viewed entity may reference geometry being edited in another pane.
   // Read the event's draft directly. Waiting for the project index here loses
   // both the frame and the opportunity to patch a single cube in place.
-  createEffect(
-    () => props.context,
-    ctx =>
-      untrack(() => {
-        if (!ctx?.subscribeAssetChanges) return
-        let serial = 0
-        const unsubscribe = ctx.subscribeAssetChanges(change => {
-          if (props.geometryOverride || !drawnGeometry) return
-          const id = selectedGeometry[0]()
-          const entry = groupedGeometries[0]().find(item => item.geometryId === id)
-          if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
-          const request = ++serial
-          if (!change.parseDraft && typeof change.content !== 'string') return
-          const instance = viewerSnapshot()
-          const previous = drawnGeometry
-          const generation = runtimeSession.generation()
-          if (!instance || previous.description?.identifier !== id) return
-          void applyDraft()
-          async function applyDraft() {
-            try {
-              const document = await (change.parseDraft?.() ??
-                ctx!.parseJsonc(change.content as string))
-              if (request !== serial) return
-              const parent = await loadGeometryParents(ctx!, document)
-              if (
-                request !== serial ||
-                !runtimeSession.isCurrent(generation) ||
-                viewerSnapshot() !== instance ||
-                props.geometryOverride ||
-                drawnGeometry !== previous ||
-                selectedGeometry[0]() !== id
-              )
-                return
-              const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
-              if (!next || !hasPreviewableGeometry(next)) return
-              const changes = geometryChanges(previous!, next)
-              if (changes.length && instance!.updateGeometry(next, changes)) {
-                drawnGeometry = next
-                geometry[1](next)
-              }
-            } catch {
-              // Incomplete JSONC is normal during typing. Keep the last good pose.
+  createEffect(previewContext, ctx =>
+    untrack(() => {
+      if (!ctx?.subscribeAssetChanges) return
+      let serial = 0
+      const unsubscribe = ctx.subscribeAssetChanges(change => {
+        if (props.geometryOverride || !drawnGeometry) return
+        const id = selectedGeometry()
+        const entry = groupedGeometries().find(item => item.geometryId === id)
+        if (!entry || !assetPathsMatch(entry.geometryPath, change.path)) return
+        const request = ++serial
+        if (!change.parseDraft && typeof change.content !== 'string') return
+        const instance = viewerSnapshot()
+        const previous = drawnGeometry
+        const generation = runtimeSession.generation()
+        if (!instance || previous.description?.identifier !== id) return
+        void applyDraft()
+        async function applyDraft() {
+          try {
+            const document = await (change.parseDraft?.() ??
+              ctx!.parseJsonc(change.content as string))
+            if (request !== serial) return
+            const parent = await loadGeometryParents(ctx!, document)
+            if (
+              request !== serial ||
+              !runtimeSession.isCurrent(generation) ||
+              viewerSnapshot() !== instance ||
+              props.geometryOverride ||
+              drawnGeometry !== previous ||
+              selectedGeometry() !== id
+            )
+              return
+            const next = geometryEntryFromValue(document, entry!.geometryId, { parent })
+            if (!next || !hasPreviewableGeometry(next)) return
+            const changes = geometryChanges(previous!, next)
+            if (changes.length && instance!.updateGeometry(next, changes)) {
+              drawnGeometry = next
+              setGeometry(next)
             }
+          } catch {
+            // JSON is often incomplete while the user types. Keep the last valid geometry.
           }
-        })
-        return () => {
-          serial++
-          unsubscribe()
         }
       })
+      return () => {
+        serial++
+        unsubscribe()
+      }
+    })
   )
 
   let indexReloadTimer: ReturnType<typeof setTimeout> | null = null
-  onBeforeUnmount(() => {
+  onCleanup(() => {
     if (indexReloadTimer) clearTimeout(indexReloadTimer)
     persistSession()
     resizeObserver?.disconnect()
@@ -1974,7 +1964,7 @@ export function useModelPreviewPanel(
   })
 
   createEffect(
-    () => [props.path, props.seedIdentifier, props.context] as const,
+    viewerSource,
     () =>
       untrack(() => {
         void mountViewer()
@@ -1983,7 +1973,7 @@ export function useModelPreviewPanel(
   )
 
   createEffect(
-    () => [props.context?.revision?.(), props.context?.indexError?.()] as const,
+    indexState,
     () =>
       untrack(() => {
         // The visual editor owns its live geometry through `geometryOverride`.
@@ -2002,7 +1992,7 @@ export function useModelPreviewPanel(
               void refreshTextureFromDocument(props.textureOverride ?? null)
               applyEntity()
             }
-          } else void mountViewer(selectedGeometry[0]())
+          } else void mountViewer(selectedGeometry())
         }, 200)
       }),
     { defer: true }
@@ -2016,7 +2006,7 @@ export function useModelPreviewPanel(
         if (next === previous) return
         if (!next) return
         // An edit draws the open geometry again, whatever the block's states chose.
-        blockDrawsOther[1](false)
+        setBlockDrawsOther(false)
         // Geometry edits happen in the bind pose.
         viewerSnapshot()?.setEntityState?.(null)
         if (next === lastIncrementalGeometry) {
@@ -2059,8 +2049,8 @@ export function useModelPreviewPanel(
     next =>
       untrack(() => {
         if (!props.geometryOverride) return
-        connectedTextures[1](next ? [next] : [])
-        selectedTexture[1](next ?? null)
+        setConnectedTextures(next ? [next] : [])
+        setSelectedTexture(next ?? null)
         if (!viewerSnapshot()) {
           pendingSceneUpdate ??= 'texture'
           return
@@ -2083,7 +2073,7 @@ export function useModelPreviewPanel(
         if (pending === 'material')
           void applyGeometry(
             shown,
-            props.textureOverride ?? selectedTexture[0]() ?? null,
+            props.textureOverride ?? selectedTexture() ?? null,
             runtimeSession.generation()
           )
         else void applyTexture(props.textureOverride ?? null, runtimeSession.generation())
@@ -2145,9 +2135,9 @@ export function useModelPreviewPanel(
     // Plain mirrors: a setter's write is not readable from its signal until the next flush.
     const running = !props.geometryOverride || playing
     viewer.setClipScenario?.(clipScenario)
-    viewer.setEntityState?.(running ? entityState[0]() : null)
+    viewer.setEntityState?.(running ? entityState() : null)
     // Play runs the entity as the game does: what its clips and states fire plays too.
-    const state = entityState[0]()
+    const state = entityState()
     if (playing && state) wireEntityEffects(viewer, state)
     // Effects preloaded for a Play about to start stay until it starts.
     else if (!preloadingEffects) releaseEntityEffects()
@@ -2187,7 +2177,7 @@ export function useModelPreviewPanel(
       set.onResolved(() => reportMissing('effects', set.missing()))
       effectSet = { context, set }
     }
-    const owner = entityOwnerPath[0]()
+    const owner = entityOwnerPath()
     void effectSet.set.setOwners('entity', owner ? { paths: [owner], seed: owner } : null)
     return effectSet.set
   }
@@ -2265,7 +2255,7 @@ export function useModelPreviewPanel(
     material: string | null,
     absent: MissingAsset[]
   ): Promise<LoadedPass | null> {
-    const known = groupedGeometries[0]().find(entry => entry.geometryId === geometryId)
+    const known = groupedGeometries().find(entry => entry.geometryId === geometryId)
     const path =
       known?.geometryPath ??
       (
@@ -2335,7 +2325,7 @@ export function useModelPreviewPanel(
 
   /** The render controllers' passes, the wearer and a block's neighbours when they are shown. */
   function drawPasses() {
-    const wearer = wearerPass[0]()
+    const wearer = wearerPass()
     viewerSnapshot()?.setGeometryPasses?.([
       ...entityPasses,
       ...(wearer ? [wearer.pass] : []),
@@ -2376,7 +2366,7 @@ export function useModelPreviewPanel(
           ? { opaque: vanilla.opaque, same: false }
           : { opaque: selfOpaque, same: true }
     const culled = cullBlockGeometry(shape.geometry, shape.rules, neighbour)
-    cullingReport[1](neighbour ? { culled: culled.culled, skipped: culled.skipped } : null)
+    setCullingReport(neighbour ? { culled: culled.culled, skipped: culled.skipped } : null)
     await applyGeometry(culled.geometry, shape.texture, generation)
     if (!runtimeSession.isCurrent(generation) || kind === 'none') return drawPasses()
     const texturePath = vanilla
@@ -2433,8 +2423,8 @@ export function useModelPreviewPanel(
    */
   async function setWearerShown(shown: boolean) {
     const context = props.context
-    wearerPass[0]()?.assets.forEach(asset => asset.release())
-    wearerPass[1](null)
+    wearerPass()?.assets.forEach(asset => asset.release())
+    setWearerPass(null)
     missing.report('wearer', [])
     if (shown && context) {
       const absent: MissingAsset[] = []
@@ -2449,9 +2439,9 @@ export function useModelPreviewPanel(
         'entity_alphatest',
         absent
       )
-      if (wearerPass[0]()) loaded?.assets.forEach(asset => asset.release())
+      if (wearerPass()) loaded?.assets.forEach(asset => asset.release())
       else {
-        wearerPass[1](loaded)
+        setWearerPass(loaded)
         reportMissing('wearer', absent)
       }
     }
@@ -2475,16 +2465,16 @@ export function useModelPreviewPanel(
    */
   async function applyTextureLayers(
     references: readonly string[],
-    hidden: ReadonlySet<string> = untrack(hiddenLayers[0])
+    hidden: ReadonlySet<string> = untrack(hiddenLayers)
   ) {
     const request = ++layerRequest
-    textureLayers[1]([...references])
+    writeTextureLayers([...references])
     const paths = references.map(reference => restingTexturePath(textureFiles(), reference))
     const base = paths[0]
     const editing = !!props.geometryOverride
     // A preview follows the controller's texture; the studio keeps the artist's and only draws it.
-    if (!editing && base && base !== selectedTexture[0]()) selectedTexture[1](base)
-    const drawBase = editing && !!base && base !== selectedTexture[0]()
+    if (!editing && base && base !== selectedTexture()) setSelectedTexture(base)
+    const drawBase = editing && !!base && base !== selectedTexture()
     // Layers the artist hid in Paint are left out; the bottom one is the base texture.
     const absent: MissingAsset[] = []
     const [baseEntry, ...resolved] = await Promise.all([
@@ -2525,7 +2515,7 @@ export function useModelPreviewPanel(
   function restoreArtistTexture() {
     if (!drawingGameBase) return
     drawingGameBase = false
-    const current = selectedTexture[0]() ?? props.textureOverride ?? null
+    const current = selectedTexture() ?? props.textureOverride ?? null
     void applyTexture(current, runtimeSession.generation()).catch(() => undefined)
   }
 
@@ -2538,14 +2528,14 @@ export function useModelPreviewPanel(
     isCurrent: () => boolean
   ) {
     const context = props.context
-    const block = blockDefinition[0]()
+    const block = blockDefinition()
     if (!context || !block) return null
     const { library } = await loadWorldBlockLibrary(context)
     if (!isCurrent()) return null
-    blockLibrary[1](library)
+    setBlockLibrary(library)
     const placed = { name: block.identifier, states: values, version: 0 }
-    blockPermutations[1](matchBlockPermutations(placed, library))
-    const model = resolveCustomBlockModel(placed, library, untrack(blockVisual[0]))
+    setBlockPermutations(matchBlockPermutations(placed, library))
+    const model = resolveCustomBlockModel(placed, library, untrack(blockVisual))
     if (!model) return null
     const references = [
       ...new Set(Object.values(model.materials).map(material => material.texture))
@@ -2563,9 +2553,9 @@ export function useModelPreviewPanel(
         files?.[index] ? [[reference, files[index]] as const] : []
       )
     )
-    blockTextureFiles[1](textureFiles)
+    setBlockTextureFiles(textureFiles)
     const materials = blockPreviewContext(block.identifier, model, textureFiles)
-    blockContext[1](materials)
+    setBlockContext(materials)
     return { context, library, placed, model, materials }
   }
 
@@ -2580,14 +2570,14 @@ export function useModelPreviewPanel(
     await loadBlockDefinition(keep)
     const isCurrent = () => runtimeSession.isCurrent(generation) && draws === blockDraws
     if (!isCurrent()) return
-    const look = await resolveBlockLook(untrack(blockStateValues[0]), isCurrent).catch(() => null)
+    const look = await resolveBlockLook(untrack(blockStateValues), isCurrent).catch(() => null)
     // A model still loading reads the materials when it is drawn.
     if (!look || !drawnGeometry) return
     if (!viewerSnapshot()) pendingSceneUpdate = 'material'
     else
       await applyGeometry(
         drawnGeometry,
-        props.textureOverride ?? selectedTexture[0]() ?? null,
+        props.textureOverride ?? selectedTexture() ?? null,
         generation
       )
   }
@@ -2614,12 +2604,12 @@ export function useModelPreviewPanel(
       texture,
       material: blockMaterials.materials?.default ? String(blockMaterials.materials.default) : null
     }
-    loadedFormat[1](model.geometryFormat ?? null)
-    blockDrawsOther[1](
+    setLoadedFormat(model.geometryFormat ?? null)
+    setBlockDrawsOther(
       !!props.geometryOverride &&
         model.geometry.description?.identifier !== props.geometryOverride.description?.identifier
     )
-    if (untrack(neighbourhood[0]) !== 'none') await showNeighbourhood(untrack(neighbourhood[0]))
+    if (untrack(neighbourhood) !== 'none') await showNeighbourhood(untrack(neighbourhood))
     else await applyGeometry(model.geometry as GeometryEntry, texture, generation)
   }
 
@@ -2644,7 +2634,7 @@ export function useModelPreviewPanel(
     current: () => boolean
   ): Promise<string | null> {
     const context = props.context
-    const owner = entityOwnerPath[0]()
+    const owner = entityOwnerPath()
     if (!context?.writeText || !owner) return 'Nothing to rename here.'
     const track = kind === 'particle' ? 'particle_effects' : 'sound_effects'
     try {
@@ -2744,22 +2734,22 @@ export function useModelPreviewPanel(
     const document = await readJson(context, props.path)
     const declared = blockStates(document)
     if (!declared.identifier) return
-    blockDocument[1](document)
-    blockDefinition[1]({ identifier: declared.identifier, states: declared.states })
+    setBlockDocument(document)
+    setBlockDefinition({ identifier: declared.identifier, states: declared.states })
     const values = defaultBlockStateValues(declared.states)
     if (keep)
       for (const state of declared.states) {
-        const chosen = untrack(blockStateValues[0])[state.name]
+        const chosen = untrack(blockStateValues)[state.name]
         if (chosen !== undefined && state.values.includes(chosen)) values[state.name] = chosen
       }
-    blockStateValues[1](values)
+    writeBlockStateValues(values)
   }
 
   /** Read the block file again and redraw it, keeping the chosen states and look. */
   async function reloadBlock() {
     loadedFilesRevision = untrack(entityFilesRevision)
     await loadBlockDefinition(true)
-    await applyBlockState(untrack(blockStateValues[0]))
+    await applyBlockState(untrack(blockStateValues))
   }
 
   /** Load what owns the model again after its file changed: the block, or the entity. */
@@ -2798,10 +2788,12 @@ export function useModelPreviewPanel(
   const setup = createSetupCommands({
     path: () => props.path,
     context: () => props.context,
-    geometryId: () => geometry[0]()?.description?.identifier,
-    entityState: entityState[0],
+    geometryId: () => geometry()?.description?.identifier,
+    entityState,
     entityOwnerPath,
+    setEntityOwnerPath,
     ownerTextureFiles,
+    setOwnerTextureFiles,
     fileHistory,
     readOwnText,
     ownFileExists,
@@ -2816,24 +2808,24 @@ export function useModelPreviewPanel(
     ...itemDisplay,
     /** A block's declared states, or none for other files. */
     /** The texture layers drawn now (as the definition names them), bottom first. */
-    textureLayers: () => textureLayers[0](),
-    hiddenLayers: () => hiddenLayers[0](),
+    textureLayers: () => textureLayers(),
+    hiddenLayers: () => hiddenLayers(),
     /** Leave a layer out of the drawing (Paint's layer stack); the base layer always draws. */
     setLayerHidden: (reference: string, hidden: boolean) => {
-      const next = new Set(hiddenLayers[0]())
+      const next = new Set(hiddenLayers())
       if (hidden) next.add(reference)
       else next.delete(reference)
-      hiddenLayers[1](next)
-      void applyTextureLayers(untrack(textureLayers[0]), next)
+      setHiddenLayers(next)
+      void applyTextureLayers(untrack(textureLayers), next)
     },
     /** The brush painting on the model, or null. */
-    brush: () => brush[0](),
+    brush: () => brush(),
     setBrush: (next: { color: Rgba; size: number } | null) => {
-      brush[1](next)
+      writeBrush(next)
       if (!next) void paint.end()
     },
     canPaint: () => {
-      const path = liveTexture[0]()?.path
+      const path = liveTexture()?.path
       return !!props.files && !!path && paintablePath(path)
     },
     /**
@@ -2853,66 +2845,65 @@ export function useModelPreviewPanel(
       let next: ImageData | null = null
       try {
         await fileHistory.editTexture(path, image => {
-          const width =
-            texelWidth || Number(geometry[0]()?.description?.texture_width) || image.width
+          const width = texelWidth || Number(geometry()?.description?.texture_width) || image.width
           return (next = change(image, image.width / width))
         })
       } catch (cause) {
         return cause instanceof Error ? cause.message : String(cause)
       }
       if (!next) return null
-      if (liveTexture[0]()?.path === path) viewerSnapshot()?.getModel?.()?.setTextureImage?.(next)
+      if (liveTexture()?.path === path) viewerSnapshot()?.getModel?.()?.setTextureImage?.(next)
       return null
     },
     /** What fills the stage around the block, and what its culling rules hid there. */
-    neighbourhood: () => neighbourhood[0](),
-    cullingReport: () => cullingReport[0](),
+    neighbourhood: () => neighbourhood(),
+    cullingReport: () => cullingReport(),
     setNeighbourhood: async (kind: NeighbourKind) => {
-      neighbourhood[1](kind)
+      writeNeighbourhood(kind)
       await showNeighbourhood(kind)
     },
     /** Whether the studio shows an attachable, which a wearer can carry. */
     isAttachable: () => {
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       return !!owner && modelPreviewSeedKindForPath(owner) === 'attachable'
     },
-    wearerShown: () => wearerPass[0]() !== null,
+    wearerShown: () => wearerPass() !== null,
     setWearerShown,
-    blockStates: (): BlockStateDefinition[] => blockDefinition[0]()?.states ?? [],
-    blockStateValues: () => blockStateValues[0](),
+    blockStates: (): BlockStateDefinition[] => blockDefinition()?.states ?? [],
+    blockStateValues: () => blockStateValues(),
     /** The block's permutations under the chosen states, in file order. */
-    blockPermutations: () => blockPermutations[0](),
+    blockPermutations: () => blockPermutations(),
     setBlockStateValues: async (values: Record<string, BlockStateValue>) => {
-      blockStateValues[1](values)
+      writeBlockStateValues(values)
       await applyBlockState(values)
     },
     /** The block file as parsed, or null for other files. */
-    blockDocument: () => blockDocument[0](),
+    blockDocument: () => blockDocument(),
     /** The block's file, when the studio may change it. */
     blockFile: () =>
-      blockDefinition[0]() && props.context?.writeText && !props.path.startsWith('__vanilla__/')
+      blockDefinition() && props.context?.writeText && !props.path.startsWith('__vanilla__/')
         ? props.path
         : null,
     /** Which look of the block the stage draws: placed, as an item, or inside another block. */
-    blockVisual: () => blockVisual[0](),
+    blockVisual: () => blockVisual(),
     /** Draw the block's look as the game resolves it, under the chosen states. */
     setBlockVisual: async (kind: BlockVisualKind) => {
-      blockVisual[1](kind)
-      await applyBlockState(untrack(blockStateValues[0]))
+      writeBlockVisual(kind)
+      await applyBlockState(untrack(blockStateValues))
     },
     /** A condition on the block's states as they are chosen now, or null when it does not evaluate. */
     evaluateBlock: (expression: string | boolean | null | undefined): boolean | null =>
       blockConditionHolds(expression, {
-        name: blockDefinition[0]()?.identifier ?? '',
-        states: blockStateValues[0](),
+        name: blockDefinition()?.identifier ?? '',
+        states: blockStateValues(),
         version: 0
       }),
     /** Terrain texture short names to the references (`textures/blocks/lamp`) they name, not files. */
-    terrainTextures: (): Record<string, string> => blockLibrary[0]()?.textures ?? {},
+    terrainTextures: (): Record<string, string> => blockLibrary()?.textures ?? {},
     /** The image file of a terrain texture the drawn block uses, or null. */
     terrainTextureFile: (name: string): string | null => {
-      const reference = terrainReference(name, blockLibrary[0]()?.textures ?? {})
-      return blockTextureFiles[0]()[reference] ?? null
+      const reference = terrainReference(name, blockLibrary()?.textures ?? {})
+      return blockTextureFiles()[reference] ?? null
     },
     /**
      * The material instances the stage draws, by the names faces use; null
@@ -2921,8 +2912,8 @@ export function useModelPreviewPanel(
     drawnMaterialInstances: (): string[] | null => {
       const materials =
         props.attachableContext ??
-        blockContext[0]() ??
-        groupedGeometries[0]().find(entry => entry.geometryId === selectedGeometry[0]())
+        blockContext() ??
+        groupedGeometries().find(entry => entry.geometryId === selectedGeometry())
           ?.attachableContext
       if (materials)
         return [
@@ -2934,12 +2925,12 @@ export function useModelPreviewPanel(
       return modelPreviewSeedKindForPath(props.path) === 'block' ? null : []
     },
     /** The block that shows the open geometry file, when no entity or attachable does. */
-    geometryBlock: () => geometryBlock[0](),
+    geometryBlock: () => geometryBlock(),
     /** Geometry identifiers a block can draw: the library's and the two built-in shapes. */
     blockGeometries: (): string[] => [
       'minecraft:geometry.full_block',
       'minecraft:geometry.cross',
-      ...Object.keys(blockLibrary[0]()?.geometries ?? {}).sort()
+      ...Object.keys(blockLibrary()?.geometries ?? {}).sort()
     ],
     /**
      * Change the block's file: one undo step; the block is read and drawn
@@ -2951,23 +2942,23 @@ export function useModelPreviewPanel(
       return editProjectFile(file, change, 'the block file', reloadBlock)
     },
     /** The entity the Play dock runs: its definition and clips, or null. */
-    entity: () => entityState[0](),
+    entity: () => entityState(),
     /** Whether the studio knows by now if an entity shows this model. */
-    entityResolved: () => entityResolved[0](),
-    scenarioValues: () => scenarioValues[0](),
+    entityResolved: () => entityResolved(),
+    scenarioValues: () => scenarioValues(),
     setScenarioValues: (values: ScenarioValues, tracks: Record<string, DriveTrack> = {}) =>
       changeScenario(values, tracks, scenario.variables),
     /** Variables the scenario holds at a value, by name. */
-    scenarioVariables: () => scenarioVariables[0](),
+    scenarioVariables: () => scenarioVariables(),
     /** Change the whole scenario: queries, tracks and held variables. */
     setScenario: (next: Omit<SavedScenario, 'name'>) =>
       changeScenario(next.values, next.tracks ?? {}, next.variables ?? {}),
     /** Queries the scenario drives over time, by name. */
-    scenarioTracks: () => scenarioTracks[0](),
+    scenarioTracks: () => scenarioTracks(),
     /** The project's saved scenarios (`salp/scenarios.json`); empty when there are none. */
     loadScenarioFile: () => loadScenarioFile(props.context),
     /** The client entity or attachable file the entity is defined in, or null. */
-    entityOwnerPath: () => entityOwnerPath[0](),
+    entityOwnerPath: () => entityOwnerPath(),
     /** Texture files the entity's owner binds, default first. */
     entityTextureFiles: () => textureFiles(),
     /** The file declaring a controller (an animation controller by default), or null. */
@@ -3000,7 +2991,7 @@ export function useModelPreviewPanel(
       await document.flush?.()
       const transaction = document.createTransaction()
       transaction.rewrites.add(document)
-      if (!(await document.transform(update, { transaction })))
+      if (!(await document.edit(() => update(document.snapshot().source), { transaction })))
         throw new Error(`${path} could not be changed.`)
     },
     /** Changes with every edit, save and revert of the files this tab edits. */
@@ -3016,11 +3007,11 @@ export function useModelPreviewPanel(
       to: string
     ): Promise<string | null> => {
       const context = props.context
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       const revision = context?.revision?.()
       const current = () =>
         props.context === context &&
-        entityOwnerPath[0]() === owner &&
+        entityOwnerPath() === owner &&
         context?.indexReady?.() !== false &&
         context?.revision?.() === revision
       if (!current()) return 'Project language analysis is not ready.'
@@ -3097,7 +3088,7 @@ export function useModelPreviewPanel(
      * step; the entity reloads. Returns why it could not, or null.
      */
     editEntity: async (change: (file: Jsonc) => Jsonc | null): Promise<string | null> => {
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       if (!owner) return 'No entity file to change.'
       return editProjectFile(owner, change, 'the entity file', exposed.reloadEntity)
     },
@@ -3108,7 +3099,7 @@ export function useModelPreviewPanel(
      */
     nameClip: async (clipId: string, name: string): Promise<string | null> => {
       const context = props.context
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       if (!context?.writeText || !owner) return 'No entity to name the clip in.'
       try {
         const text = await context.readText(owner)
@@ -3130,14 +3121,14 @@ export function useModelPreviewPanel(
      */
     unnameClip: async (clipId: string): Promise<string | null> => {
       const context = props.context
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       if (!context?.writeText || !owner) return null
       try {
         const text = await context.readText(owner)
         const result = unnameClipEdit({ path: owner, text }, clipId)
         if ('error' in result) return result.error
         if (result.text === text) return null
-        const controllers = entityState[0]()?.definition?.controllers ?? {}
+        const controllers = entityState()?.definition?.controllers ?? {}
         const users = Object.entries(controllers)
           .filter(([, controller]) => {
             const states = (controller as { states?: Record<string, { animations?: unknown }> })
@@ -3174,7 +3165,7 @@ export function useModelPreviewPanel(
       id: string
     ): Promise<{ path: string; users: string[] } | { error: string }> => {
       const context = props.context
-      const owner = entityOwnerPath[0]()
+      const owner = entityOwnerPath()
       if (!context?.writeText || !owner) return { error: 'This preview cannot change files.' }
       const path = await exposed.controllerFile(id, 'renderController')
       if (!path) return { error: `No file declares ${id}.` }
@@ -3214,8 +3205,8 @@ export function useModelPreviewPanel(
      */
     duplicateRenderController: async (id: string): Promise<{ id: string } | { error: string }> => {
       const context = props.context
-      const owner = entityOwnerPath[0]()
-      const definition = entityState[0]()?.definition
+      const owner = entityOwnerPath()
+      const definition = entityState()?.definition
       if (!context?.writeText || !owner || !definition)
         return { error: 'This preview cannot change files.' }
       try {
@@ -3273,28 +3264,28 @@ export function useModelPreviewPanel(
     undoFileEdit: () => stepFiles(true),
     redoFileEdit: () => stepFiles(false),
     /** Why the last file edit, undo or redo did not run, until the next one. */
-    fileEditNotice: () => fileEditNotice[0](),
+    fileEditNotice: () => fileEditNotice(),
     /** Load the entity again after its files changed, keeping the scenario and game view. */
     reloadEntity: async () => {
       const context = props.context
       if (!context) return
       loadedFilesRevision = untrack(entityFilesRevision)
       const generation = runtimeSession.generation()
-      const known = entityOwnerPath[0]()
-      const knownTextures = ownerTextureFiles[0]()
+      const known = entityOwnerPath()
+      const knownTextures = ownerTextureFiles()
       let state = await restingState(context)
       // Just after the studio writes the entity, the index may not know it yet: keep its owner,
       // while its file is still there (undoing the setup removes it).
       if (!state && known) {
         const exists = await ownFileExists(context, known)
         if (exists) {
-          entityOwnerPath[1](known)
-          ownerTextureFiles[1](knownTextures)
+          setEntityOwnerPath(known)
+          setOwnerTextureFiles(knownTextures)
           state = await loadEntityState(context, known).catch(() => null)
         }
       }
       if (!runtimeSession.isCurrent(generation)) return
-      entityState[1](state)
+      writeEntityState(state)
       applyEntity()
     },
     /** Whether scenarios can be saved to the project. */
@@ -3303,10 +3294,8 @@ export function useModelPreviewPanel(
     updateScenarioFile: (owner: string, change: (file: ScenarioFile) => ScenarioFile) =>
       updateScenarioFile(props.context, owner, change),
     /** Whether the viewer draws the render controllers' parts, materials, tints and texture. */
-    gameView: () => gameView[0](),
     setGameView: (enabled: boolean) => {
       gameViewOn = enabled
-      gameView[1](enabled)
       applyEntity()
     },
     /**
@@ -3326,7 +3315,7 @@ export function useModelPreviewPanel(
      */
     preloadEntityEffects: async (timeoutMs = 8000): Promise<void> => {
       const viewer = viewerSnapshot()
-      const state = entityState[0]()
+      const state = entityState()
       if (!viewer || !state) return
       preloadingEffects++
       try {
@@ -3359,7 +3348,7 @@ export function useModelPreviewPanel(
     ): Promise<(HTMLCanvasElement | null)[]> => {
       const viewer = viewerSnapshot()
       const model = viewer?.getModel?.()
-      if (!viewer?.openFrameCapture || !model?.setTexture || !entityState[0]() || !cells.length)
+      if (!viewer?.openFrameCapture || !model?.setTexture || !entityState() || !cells.length)
         return []
       const capture = await viewer.openFrameCapture(size, size).catch(() => null)
       if (!capture) return []
@@ -3378,7 +3367,7 @@ export function useModelPreviewPanel(
         for (const values of cells) {
           if (!current() || !valid()) break
           // Each cell starts the entity over, so no state carries into the next.
-          viewer.setEntityState?.(entityState[0]())
+          viewer.setEntityState?.(entityState())
           viewer.setEntityScenario?.(scenarioFor(values, now), scenario.variables)
           // Long enough for controllers to reach their states and finish the crossfades.
           model.runEntity?.(1)
@@ -3408,7 +3397,7 @@ export function useModelPreviewPanel(
         capture.dispose()
         if (valid()) {
           applyScenario(viewer)
-          const selected = selectedTexture[0]()
+          const selected = selectedTexture()
           if (selected)
             await applyTexture(selected, runtimeSession.generation()).catch(() => undefined)
           if (valid()) applyEntity()
@@ -3470,29 +3459,29 @@ export function useModelPreviewPanel(
       return inspectionRuntime()?.inspectTransitions(id) ?? []
     },
     selectGeometry: async (id: string) => {
-      if (!connectedGeometries[0]().includes(id) || selectedGeometry[0]() === id) return
+      if (!connectedGeometries().includes(id) || selectedGeometry() === id) return
       // A revision can start another lookup before this one returns.
-      selectedGeometry[1](id)
+      setSelectedGeometry(id)
       const sessionViewStateValue11 = untrack(sessionViewState)
       if (sessionViewStateValue11)
         runtime.updateViewState(draft => {
           draft.modelPreviewSession = {
             path: props.path,
             selectedGeometry: id,
-            selectedTexture: selectedTexture[0]()
+            selectedTexture: selectedTexture()
           }
         })
       await mountViewer(id)
     },
     selectTexture: (path: string) => {
-      if (connectedTextures[0]().includes(path)) selectedTexture[1](path)
+      if (connectedTextures().includes(path)) setSelectedTexture(path)
     },
     focusSelection: () => viewerSnapshot()?.focusSelection(),
     setCameraView: (view: PreviewCameraView) => viewerSnapshot()?.setCameraView(view),
     getViewer: () => viewerSnapshot(),
     /** The open entity's effect set, shared by Play and the timeline. */
     getEffects: () => entityEffects(),
-    isReady: () => viewerSnapshot() != null && !loading[0](),
+    isReady: () => viewerSnapshot() != null && !loading(),
     reload: () =>
       props.geometryOverride
         ? applyGeometry(
@@ -3516,7 +3505,7 @@ export function useModelPreviewPanel(
   }
 
   return {
-    canvasHostRef,
+    attachCanvasHost,
     loading,
     error,
     status,
@@ -3527,7 +3516,7 @@ export function useModelPreviewPanel(
     biomeTintLayerSelection,
     biomeTintLoading,
     biomeTintError,
-    biomeTintOpen,
+    setBiomeTintOpen,
     biomeTintUsages,
     biomeTintCategoryOverride,
     inferredBiomeTintCategory,

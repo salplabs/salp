@@ -88,60 +88,63 @@ impl CompletionReply {
     fn write_properties(&self, menu: &PropertyMenu, out: &mut Vec<u8>) {
         const MAX_TAILS: usize = 8;
         let mut tails: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
-        let mut open = Vec::with_capacity(160);
+        let mut fields = Vec::with_capacity(160);
+        fields.extend_from_slice(br#","kind":"#);
+        write_json(&mut fields, &PropertyMenu::KIND);
+        let kind_end = fields.len();
         if self.defaults.insert_text_format.is_none() {
-            open.extend_from_slice(br#","insertTextFormat":"#);
-            write_json(&mut open, &menu.format());
+            fields.extend_from_slice(br#","insertTextFormat":"#);
+            write_json(&mut fields, &menu.format());
         }
         let has_range = self.defaults.edit_range.is_none();
         if has_range {
-            open.extend_from_slice(br#","textEdit":{"range":"#);
-            write_json(&mut open, &menu.range());
-            open.extend_from_slice(br#","newText":"\""#);
+            fields.extend_from_slice(br#","textEdit":{"range":"#);
+            write_json(&mut fields, &menu.range());
+            fields.extend_from_slice(br#","newText":"\""#);
         } else {
-            open.extend_from_slice(br#","textEditText":"\""#);
+            fields.extend_from_slice(br#","textEditText":"\""#);
         }
+        let (kind, open) = fields.split_at(kind_end);
         for (index, property) in menu.iter().enumerate() {
             if index > 0 {
                 out.push(b',');
             }
-            let key = menu.key(property);
+            let key = property.key;
             out.extend_from_slice(br#"{"label":"#);
             match key {
                 Cow::Borrowed(name) => write_plain(out, name),
-                Cow::Owned(_) => write_json(out, &property.name()),
+                Cow::Owned(_) => write_json(out, &property.label),
             }
-            out.extend_from_slice(br#","kind":10"#);
-            if let Some(detail) = PropertyMenu::detail(property) {
+            out.extend_from_slice(kind);
+            if let Some(detail) = property.detail {
                 out.extend_from_slice(br#","detail":"#);
                 write_text(out, detail);
             }
-            if property.deprecated() {
-                out.extend_from_slice(br#","deprecated":true"#);
+            if let Some(deprecated) = property.deprecated {
+                out.extend_from_slice(br#","deprecated":"#);
+                write_json(out, &deprecated);
             }
-            if let Some(sort) = property.sort_text() {
+            if let Some(sort) = property.sort_text {
                 out.extend_from_slice(br#","sortText":"#);
                 write_text(out, sort);
             }
-            out.extend_from_slice(&open);
+            out.extend_from_slice(open);
             match key {
                 Cow::Borrowed(name) => out.extend_from_slice(name.as_bytes()),
                 Cow::Owned(key) => write_contents(out, &key),
             }
-            let value = menu.value(property);
+            let value = property.value;
             if let Some((_, tail)) = tails.iter().find(|(known, _)| *known == value) {
                 out.extend_from_within(tail.clone());
             } else {
                 let start = out.len();
-                let tail = menu.tail(value);
+                let (tail, opens) = property_tail(menu, value);
                 out.extend_from_slice(br#"\""#);
                 write_contents(out, &tail);
                 out.push(b'"');
                 if has_range {
                     out.push(b'}');
                 }
-                // A key has no stop or separator of its own to look for.
-                let opens = opens_slot(Language::Json, &tail, !tail.is_empty());
                 out.extend_from_slice(&self.item_end(opens));
                 if tails.len() < MAX_TAILS {
                     tails.push((value, start..out.len()));
@@ -168,7 +171,7 @@ impl CompletionReply {
             }
             // Reopen the object, which always has a label.
             out.pop();
-            let opens = item.command.is_none() && opens_completion_slot(self.language, item);
+            let opens = opens_completion_slot(self.language, item);
             out.extend_from_slice(&ends[usize::from(opens)]);
             write_json(out, &index);
             out.extend_from_slice(b"]}}");
@@ -412,6 +415,23 @@ fn ends_with_any(text: &str, characters: &[char]) -> bool {
     text.trim_end().ends_with(characters)
 }
 
+fn inserted_text(item: &CompletionItem) -> Option<&str> {
+    match &item.text_edit {
+        Some(CompletionTextEdit::Edit(edit)) => Some(&edit.new_text),
+        Some(CompletionTextEdit::InsertAndReplace(edit)) => Some(&edit.new_text),
+        None => item.insert_text.as_deref(),
+    }
+}
+
+/// The text after a quoted property name, and whether inserting it should open
+/// the menu again. Both depend only on `value`, so callers can reuse them for
+/// properties with the same value.
+fn property_tail(menu: &PropertyMenu, value: &str) -> (String, bool) {
+    let tail = menu.tail(value);
+    let opens = opens_slot(Language::Json, &tail, !tail.is_empty());
+    (tail, opens)
+}
+
 /// Whether accepting this item moves the cursor into a slot that has its own
 /// completions, so the client should reopen the list.
 ///
@@ -420,11 +440,10 @@ fn ends_with_any(text: &str, characters: &[char]) -> bool {
 /// does not, so Enter inside the inserted `{}` splits the braces. Other
 /// languages reopen after any structural opener (`=`, `:`, `{`, `[`, `,`).
 fn opens_completion_slot(language: Language, item: &CompletionItem) -> bool {
-    let text = match &item.text_edit {
-        Some(lsp_types::CompletionTextEdit::Edit(edit)) => edit.new_text.as_str(),
-        Some(lsp_types::CompletionTextEdit::InsertAndReplace(edit)) => edit.new_text.as_str(),
-        None => item.insert_text.as_deref().unwrap_or(&item.label),
-    };
+    if item.command.is_some() {
+        return false;
+    }
+    let text = inserted_text(item).unwrap_or(&item.label);
     let snippet = item.insert_text_format == Some(InsertTextFormat::SNIPPET);
     opens_slot(language, text, snippet)
 }

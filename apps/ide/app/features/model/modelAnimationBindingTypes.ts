@@ -1,5 +1,5 @@
 import type { ModelViewerAnimationState } from '@salplabs/model-viewer/editor'
-import type { Accessor, Signal } from '@solidjs/signals'
+import type { Accessor, Setter } from '@solidjs/signals'
 import type {
   AnimationDocument,
   AnimationKeyframeFormat,
@@ -60,25 +60,34 @@ export type ModelAnimationBindingOptions = {
   props: ModelAnimationBindingProps
   storedModelView: Record<string, unknown>
   modelResource: Accessor<ModelResource | null | undefined>
-  document: Signal<import('@salplabs/editor-model').GeometryDocument | null>
-  loading: Signal<boolean>
-  sidePanel: Signal<ModelSidePanel>
-  tool: Signal<ModelEditTool>
+  document: Accessor<import('@salplabs/editor-model').GeometryDocument | null>
+  loading: Accessor<boolean>
+  sidePanel: Accessor<ModelSidePanel>
+  setSidePanel: Setter<ModelSidePanel>
+  tool: Accessor<ModelEditTool>
+  writeTool: Setter<ModelEditTool>
   bones: Accessor<EditableBone[]>
-  selectedBoneName: Signal<string | null>
-  selectedBoneGroup: Signal<string[]>
-  selectedCubeIndex: Signal<number | null>
-  selectedLocatorName: Signal<string | null>
+  selectedBoneName: Accessor<string | null>
+  setSelectedBoneName: Setter<string | null>
+  setSelectedBoneGroup: Setter<string[]>
+  setSelectedCubeIndex: Setter<number | null>
+  setSelectedLocatorName: Setter<string | null>
   currentElementLocked: Accessor<boolean>
   selectBoneByName: (name: string) => void
   activeGeometry: Accessor<{ description: { identifier?: string } } | null>
-  connectedAnimationPaths: Signal<string[]>
+  connectedAnimationPaths: Accessor<string[]>
+  setConnectedAnimationPaths: Setter<string[]>
   /** The panel gives the animation binding and edit session the same signals. */
-  animationDocument: Signal<AnimationDocument | null>
-  activeAnimationPath: Signal<string | null>
-  animationIds: Signal<string[]>
-  selectedAnimation: Signal<string | null>
-  animateStatus: Signal<string | null>
+  animationDocument: Accessor<AnimationDocument | null>
+  setAnimationDocument: Setter<AnimationDocument | null>
+  activeAnimationPath: Accessor<string | null>
+  setActiveAnimationPath: Setter<string | null>
+  animationIds: Accessor<string[]>
+  setAnimationIds: Setter<string[]>
+  selectedAnimation: Accessor<string | null>
+  setSelectedAnimation: Setter<string | null>
+  animateStatus: Accessor<string | null>
+  setAnimateStatus: Setter<string | null>
   persistModelEditLayout: () => void
   emitState: () => void
   getPreviewPanel: () => {

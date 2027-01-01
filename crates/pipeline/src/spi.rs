@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::ProjectFs;
+use salp_fs::{ProjectFs, SharedSource};
 use salp_project_config::BuildMode;
 
 use crate::content::AppliedTransformer;
@@ -211,7 +211,7 @@ pub trait BuildPipeline: Send + Sync {
         _path: &Utf8Path,
         content: &ModuleContent,
         mode: BuildMode,
-    ) -> salp_fs::SharedSource {
+    ) -> SharedSource {
         crate::encode_content_shared(content, mode)
     }
 
@@ -235,7 +235,9 @@ pub struct PreparedLoad {
     pub bytes: Option<Vec<u8>>,
     /// Typed artifacts produced by compiler preparation.
     pub loaded: Option<LoadOutput>,
-    pub imports: BTreeSet<Utf8PathBuf>,
+    /// The files it imports, with the contents that a generator read. For an
+    /// authored script, they are in its graph instead.
+    pub imports: BTreeMap<Utf8PathBuf, Option<SharedSource>>,
     /// Files that weren't there; one that appears changes what an import finds.
     pub absent: BTreeSet<Utf8PathBuf>,
     /// Authored modules included in this load's bundle; suppress their separate outputs.

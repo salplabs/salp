@@ -57,8 +57,8 @@ export class Shapes implements Boxes {
     const boxes = this.#boxes
     const { style } = shape
     if (boxes[at] !== paint) {
-      shape.className = `salp-code-box salp-code-${shapeName(paint)}`
-      style.setProperty('--salp-code-paint', `var(${colorVariable(paintColor(paint))})`)
+      shape.className = `pegea-box pegea-${shapeName(paint)}`
+      style.setProperty('--pegea-paint', `var(${colorVariable(paintColor(paint))})`)
       boxes[at] = paint
     }
     if (texts[index] !== text) shape.textContent = (texts[index] = text) ?? ''

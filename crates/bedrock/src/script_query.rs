@@ -28,34 +28,34 @@ pub(crate) mod computed;
 /// Structural match against a Salp-owned subset of Oxc node shapes.
 #[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ScriptMatch {
+pub(crate) struct ScriptMatch {
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
-    pub node_type: Option<String>,
+    node_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callee: Option<Box<ScriptMatch>>,
+    callee: Option<Box<ScriptMatch>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arguments: Option<BTreeMap<String, ScriptMatch>>,
+    arguments: Option<BTreeMap<String, ScriptMatch>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub property: Option<NameConstraint>,
+    property: Option<NameConstraint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub object: Option<Box<ScriptMatch>>,
+    object: Option<Box<ScriptMatch>>,
     #[serde(default, rename = "typeof", skip_serializing_if = "Option::is_none")]
-    pub typeof_value: Option<String>,
+    typeof_value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<NameConstraint>,
+    name: Option<NameConstraint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Box<ScriptMatch>>,
+    source: Option<Box<ScriptMatch>>,
 }
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(untagged)]
-pub enum NameConstraint {
+enum NameConstraint {
     Exact(String),
     Predicate(Predicate),
 }
 
 impl ScriptMatch {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    fn validate(&self) -> Result<(), String> {
         if let Some(node_type) = &self.node_type {
             match node_type.as_str() {
                 "CallExpression"
@@ -107,9 +107,9 @@ pub(crate) fn validate_query(pattern: &ScriptMatch, select: &str) -> Result<(), 
 }
 
 #[derive(Debug, Clone)]
-pub struct ScriptQueryHit<T = String> {
-    pub value: T,
-    pub range: Range<usize>,
+pub(crate) struct ScriptQueryHit<T = String> {
+    pub(crate) value: T,
+    pub(crate) range: Range<usize>,
 }
 
 /// The query instruction index that marks a command call among a file's
@@ -293,7 +293,7 @@ pub struct ScriptCommandLiteral {
 impl ScriptCommandLiteral {
     /// Whether the source spells the command exactly, without escapes, so
     /// command offsets are source offsets from `range.start`.
-    pub fn is_plain(&self, source: &str) -> bool {
+    pub(crate) fn is_plain(&self, source: &str) -> bool {
         source.get(self.range.clone()) == Some(self.value.as_str())
     }
 }
@@ -569,7 +569,7 @@ impl CompiledScriptQueries {
     }
 
     /// Parse `source` once and run every query against that AST.
-    pub(crate) fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
+    fn execute(&self, file_path: &str, source: &str) -> Vec<Vec<ScriptQueryHit>> {
         self.execute_indexed(file_path, source, None)
     }
 
@@ -1262,28 +1262,31 @@ fn query_script(
 pub(crate) fn resolve_script_import(
     from_file: &str,
     spec: &str,
-    known_files: &std::collections::BTreeSet<String>,
+    mut exists: impl FnMut(&str) -> bool,
 ) -> Option<String> {
     if !(spec.starts_with("./") || spec.starts_with("../")) {
         return None;
     }
     let joined = join_relative_script_path(from_file, spec)?;
-    let mut candidates = Vec::new();
-    candidates.push(joined.clone());
-    if let Some(sibling) = typescript_sibling(&joined) {
-        candidates.push(sibling);
+    if exists(&joined) {
+        return Some(joined);
     }
-    if !has_script_extension(&joined) {
+    if has_script_extension(&joined) {
+        return typescript_sibling(&joined).filter(|path| exists(path));
+    }
+    let mut candidate = joined;
+    for suffix in ["", "/index"] {
+        candidate.push_str(suffix);
+        let stem = candidate.len();
         for extension in [".ts", ".js", ".mjs", ".cjs"] {
-            candidates.push(format!("{joined}{extension}"));
-        }
-        for extension in [".ts", ".js", ".mjs", ".cjs"] {
-            candidates.push(format!("{joined}/index{extension}"));
+            candidate.push_str(extension);
+            if exists(&candidate) {
+                return Some(candidate);
+            }
+            candidate.truncate(stem);
         }
     }
-    candidates
-        .into_iter()
-        .find(|candidate| known_files.contains(candidate))
+    None
 }
 
 /// What the import `spec` must say once its file is `from` and the file it
@@ -1676,7 +1679,7 @@ mod tests {
         let result = renamed_script_import("./size.js", "grow.ts", target, target).unwrap();
         assert_eq!(result, "./BP/scripts/lib/size.js");
         assert_eq!(
-            resolve_script_import("grow.ts", &result, &[target.to_owned()].into()).as_deref(),
+            resolve_script_import("grow.ts", &result, |path| path == target).as_deref(),
             Some(target)
         );
     }
@@ -1692,7 +1695,7 @@ mod tests {
                 renamed_script_import("../other", from, "BP/scripts/other.ts", target).unwrap();
             assert_eq!(result, expected);
             assert_eq!(
-                resolve_script_import(from, &result, &[target.to_owned()].into()).as_deref(),
+                resolve_script_import(from, &result, |path| path == target).as_deref(),
                 Some(target)
             );
         }
@@ -1704,18 +1707,19 @@ mod tests {
         files.insert("BP/scripts/items/glow_helpers.ts".to_owned());
         files.insert("BP/scripts/items/real.js".to_owned());
         files.insert("BP/scripts/items/real.ts".to_owned());
+        let resolve = |spec| {
+            resolve_script_import("BP/scripts/items/glow.ts", spec, |path| {
+                files.contains(path)
+            })
+        };
         assert_eq!(
-            resolve_script_import("BP/scripts/items/glow.ts", "./glow_helpers.js", &files)
-                .as_deref(),
+            resolve("./glow_helpers.js").as_deref(),
             Some("BP/scripts/items/glow_helpers.ts")
         );
         assert_eq!(
-            resolve_script_import("BP/scripts/items/glow.ts", "./real.js", &files).as_deref(),
+            resolve("./real.js").as_deref(),
             Some("BP/scripts/items/real.js")
         );
-        assert_eq!(
-            resolve_script_import("BP/scripts/items/glow.ts", "./missing.js", &files),
-            None
-        );
+        assert_eq!(resolve("./missing.js"), None);
     }
 }
