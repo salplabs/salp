@@ -14,6 +14,7 @@ import type { IdeAgentWorkspaceOptions } from './ideAgentWorkspace'
 export function useIdeAgent(options: {
   /** The project shows, so there is time for what the first screen did not need. */
   ready(): boolean
+  currentProject(): unknown
   sidebarHost: SidebarHost
   workspace: IdeAgentWorkspaceOptions
   bridge: AgentTabBridge
@@ -39,7 +40,7 @@ export function useIdeAgent(options: {
   createEffect(createMemo(options.ready), ready => {
     if (ready) agent.load().catch(cause => console.error('[salp] The agent did not load', cause))
   })
-  const commands = agentActions(agent)
+  const commands = agentActions(agent, options.currentProject)
   const tests = draftTestActions(agent)
   return { agent, actions: createMemo((): IdeAction[] => [...commands, ...tests()]) }
 }

@@ -44,10 +44,13 @@ function reload() {
     listDirectory: async () => []
   } as unknown as AgentWorkspace
   const [ready, setReady] = createSignal(false)
+  const openThreadTab = vi.fn()
+  let project = {}
   let late!: ReturnType<typeof useIdeAgent>
   const page = mountOwner(() => {
     late = useIdeAgent({
       ready,
+      currentProject: () => project,
       sidebarHost: {
         projectKey: 'project',
         projectPath: null,
@@ -61,11 +64,11 @@ function reload() {
         project: () => 'project',
         lint: () => []
       }) as never,
-      bridge: { openThreadTab: vi.fn(), closeThreadTab: vi.fn(), retitleThreadTab: vi.fn() }
+      bridge: { openThreadTab, closeThreadTab: vi.fn(), retitleThreadTab: vi.fn() }
     })
   })
   unmount.push(() => page.unmount())
-  return { late, setReady }
+  return { late, setReady, openThreadTab, openAnother: () => void (project = {}) }
 }
 
 beforeEach(() => {
@@ -101,3 +104,15 @@ it('goes on at once with a thread whose time came while the page was closed', as
   await vi.waitFor(() => expect(streamAgentTurn).toHaveBeenCalledOnce())
   expect(late.agent()?.snapshot().threads[0]!.resumeAt).toBeUndefined()
 })
+
+it.each([false, true])(
+  'starts a thread in the project it was asked in (another one opened: %s)',
+  async isOther => {
+    const { late, openThreadTab, openAnother } = reload()
+    const command = late.actions().find(({ id }) => id === 'agent.newThread')!
+    const done = command.run!({} as never)
+    if (isOther) openAnother()
+    await done
+    expect(openThreadTab).toHaveBeenCalledTimes(isOther ? 0 : 1)
+  }
+)

@@ -12,8 +12,14 @@ const AGENT_KEYBINDS = {
   snooze: { key: 'h', primary: true, shift: true }
 } satisfies Record<string, ActionKeybind>
 
-/** Commands for the thread the user looks at, and to get to the next one that needs them. */
-export function agentActions(agent: LatePart<AgentController>): IdeAction[] {
+/**
+ * Commands for the thread the user looks at, and to get to the next one that needs them. `project`
+ * is another object each time that one opens.
+ */
+export function agentActions(
+  agent: LatePart<AgentController>,
+  project: () => unknown
+): IdeAction[] {
   const shown = () => {
     const id = agent()?.activeId()
     return id && agent()!.paneVisible(id) ? id : null
@@ -22,6 +28,12 @@ export function agentActions(agent: LatePart<AgentController>): IdeAction[] {
   const act = (run: (agent: AgentController, id: string) => void) => () => {
     const id = shown()
     if (id) run(agent()!, id)
+  }
+  /** For the project it was chosen in: another one can open while the agent loads. */
+  const actLate = (run: (agent: AgentController) => void) => async () => {
+    const chosenIn = project()
+    const loaded = await agent.load()
+    if (project() === chosenIn) run(loaded)
   }
   const base = { category: 'Agent', control: 'button' } as const
   const onThread = { ...base, when: () => !!shown() }
@@ -33,7 +45,7 @@ export function agentActions(agent: LatePart<AgentController>): IdeAction[] {
       icon: 'i-lucide-arrow-right',
       defaultKeybind: AGENT_KEYBINDS.next,
       when: ctx => ctx.hasProject,
-      run: async () => void (await agent.load()).openNextWaiting()
+      run: actLate(agent => agent.openNextWaiting())
     },
     {
       ...base,
@@ -41,7 +53,7 @@ export function agentActions(agent: LatePart<AgentController>): IdeAction[] {
       title: 'New Agent Thread',
       icon: 'i-lucide-plus',
       when: ctx => ctx.hasProject,
-      run: async () => (await agent.load()).newThread()
+      run: actLate(agent => agent.newThread())
     },
     {
       ...onThread,

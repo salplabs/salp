@@ -2869,6 +2869,7 @@ export function useIdeIndexPage() {
   const sidebarHost = sidebarHostApi.host
   const { agent, actions: threadActions } = useIdeAgent({
     ready: () => hasProject() && !initialRestore.pending(),
+    currentProject: workspace.currentProject,
     sidebarHost,
     workspace: {
       captureOperation: ownsRequest =>
