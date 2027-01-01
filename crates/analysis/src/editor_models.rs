@@ -176,18 +176,25 @@ impl Analysis {
             return Err(JsonEditorModelError::PointerTooLong);
         }
         let count = pointers.len().max(1);
+        let mut db = self.db.clone();
         let source = self
             .document(uri)
             .filter(|document| document.language == Language::Json)
             .and_then(|document| {
+                let file = document.input?.file;
+                // URI aliases share the project's file. Only the job's snapshot
+                // should see this buffer when another editor wrote it last.
+                if !document.matches_content(file.revision(&db)) {
+                    file.set_revision(db.write(), document.text.clone());
+                }
                 Some(ModelSource {
                     stamp: document.stamp(),
-                    file: document.input?.file,
+                    file,
                     lineage: Arc::clone(&document.lineage),
                 })
             });
         Ok(JsonEditorModelJob {
-            db: self.db.clone(),
+            db,
             workspace: self.project_input(uri),
             uri: uri.into(),
             revision: self.project_revision(),
@@ -356,6 +363,23 @@ mod tests {
         1 + property.properties.iter().map(nodes).sum::<usize>()
             + property.items.as_deref().map(nodes).unwrap_or(0)
     }
+    #[test]
+    fn editor_models_read_the_requested_buffer_when_uris_alias() {
+        let mut analysis = analysis();
+        let alias = "file:///salp/workspace/BP/entities/%64emo.json";
+        analysis.open_document(alias.into(), "json".into(), 1, "{".into(), true);
+        for (uri, valid) in [(URI, true), (alias, false)] {
+            let job = run(analysis
+                .prepare_json_editor_models(uri, vec![String::new()], false, false)
+                .unwrap());
+            assert_eq!(job.models()[0].as_ref().unwrap().valid, valid, "{uri}");
+            assert_eq!(
+                analysis.project_document_revision(URI).unwrap().1.as_ref(),
+                "{"
+            );
+        }
+    }
+
     #[test]
     fn recursive_batch_shares_node_and_byte_budgets_without_hiding_catalog_names() {
         let analysis = analysis();
