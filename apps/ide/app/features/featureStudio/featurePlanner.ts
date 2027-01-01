@@ -48,7 +48,7 @@ import type {
   VanillaVersion
 } from '@salplabs/ide-runtime/protocol'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { projectFormatter } from '~/utils/projectFormatting'
 import { readableName } from '@salplabs/json-source'
 import {

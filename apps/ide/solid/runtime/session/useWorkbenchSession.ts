@@ -7,9 +7,9 @@ import { createFeatureStudioModel } from '../featureStudio'
 
 import { createLatePart } from '~/runtime/latePart'
 import { createSession } from '~/session/createSession'
-import { useColorMode } from '~/composables/useColorMode'
+import { useColorMode } from '~/shell/useColorMode'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { createCommandBar } from '../commandBar'
 import { createExplorer } from '../explorer'
 import { useWorkbenchWorkflows } from '../workflowBridge'
@@ -26,7 +26,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   // One session owns every island, including their provide/inject ancestry.
   const session = createSession()
   useUiExtensions(session, host.getUiExtensions?.())
-  const { files, shell, sidebar, sidebarLayout, editor, output, guard, closing } = session
+  const { files, shell, sidebar, sidebarLayout, editor, output, closing } = session
   const { folderSetup } = session.project
   const commandBar = createCommandBar(session, reportError)
   const notices = createNotices(session, reportError)
@@ -46,24 +46,12 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
   const colorMode = useColorMode()
   const toast = useToast()
   const notifications = createNotifications(toast, reportError)
-  const closeRequestOf = (question: ReturnType<typeof closing.question>) =>
-    question && {
-      token: question.batch,
-      busy: question.name === 'applying',
-      count: question.files.length,
-      files: question.files.map(path => files.intake.displayPath(path))
-    }
   const workflows = useWorkbenchWorkflows({
-    dirty: guard.request,
+    unsaved: closing.question,
     setup: folderSetup.request,
-    close: () => closeRequestOf(closing.question()),
-    current: () => ({
-      dirty: guard.requestNow(),
-      close: closeRequestOf(closing.questionNow()),
-      setup: folderSetup.requestNow()
-    }),
-    resolveDirty: guard.resolveDirty,
-    resolveClose: closing.answer
+    current: () => ({ unsaved: closing.questionNow(), setup: folderSetup.requestNow() }),
+    answer: closing.answer,
+    displayPath: files.intake.displayPath
   })
   const visiblePanes = () => [
     sidebarLayout.desktopSidebarPaneId(),

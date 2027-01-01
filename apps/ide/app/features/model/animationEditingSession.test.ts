@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { expect, it, vi } from 'vitest'
 import {
   AnimationEditingSession,
@@ -7,7 +8,7 @@ import {
   setBoneKeyframeTransformChannel,
   serializeAnimationDocument
 } from '@salplabs/editor-model'
-import { createAnimationMarkerCommands } from './runtime/animationMarkerCommands'
+import { createKeyCommands } from './runtime/animation/keyCommands'
 import { createModelEditTab } from './modelContracts'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'
@@ -23,10 +24,12 @@ it('uses the existing combined resource history for animation and geometry comma
     [geometryPath, geometrySource],
     [animationPath, animationSource]
   ])
-  const resources = new EditorResourceRegistry({
-    readExternalText: async path => disk.get(path),
-    parseJsonc: JSON.parse
-  })
+  const resources = new EditorResourceRegistry(
+    editorServices({
+      readExternalText: async path => disk.get(path)!,
+      parseJsonc: JSON.parse
+    })
+  )
   const setup = createModelEditSetup({
     tab: createModelEditTab({ path: geometryPath, animationPath }),
     resources
@@ -101,23 +104,27 @@ it('keeps the selection on a rounded drag destination for the next transform', a
       }
     })
   )
-  const apply = vi.fn()
+  const replace = vi.fn()
   const select = vi.fn()
   const seek = vi.fn()
   const marker = vi.fn()
-  const commands = createAnimationMarkerCommands({
-    animationDocument: () => doc,
-    selectedAnimation: () => 'idle',
-    isElementLocked: () => false,
-    applyAnimationDocument: apply,
-    setSelectedKeyframeTime: select,
-    setAnimateTime: seek,
-    selectedAnimationMarker: () => ({ time: 0, channel: 'position', bones: ['root'] }),
-    setSelectedAnimationMarker: marker,
-    emitState: vi.fn()
-  } as unknown as Parameters<typeof createAnimationMarkerCommands>[0])
-  commands.onAnimateMoveKeyframe({ from: 0, to: 0.132 })
-  const clip = apply.mock.calls[0]![0].animations.idle
+  const commands = createKeyCommands(
+    { isElementLocked: () => false, emitState: vi.fn() } as never,
+    {
+      clock: { setAnimateTime: seek },
+      keys: {
+        setTime: select,
+        marker: () => ({ time: 0, channel: 'position', bones: ['root'] }),
+        setMarker: marker
+      },
+      animation: {
+        selected: () => ({ id: 'idle', clip: doc.animations.idle! }),
+        replaceClip: replace
+      }
+    } as never
+  )
+  commands.moveKeys({ from: 0, to: 0.132 })
+  const clip = replace.mock.calls[0]![1]
   const result = setBoneKeyframeTransformChannel(
     clip,
     'root',

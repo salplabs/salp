@@ -13,7 +13,7 @@ import {
   type SidebarAction,
   type TerminalController
 } from '@salplabs/ui'
-import type { TerminalSessionTab } from '~/composables/useTerminalSessions'
+import type { TerminalSessionTab } from '~/shell/useTerminalSessions'
 import { createTerminalLine } from './terminalLine'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'

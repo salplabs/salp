@@ -3,7 +3,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeAction } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { ImageEditContext, ModelPreviewContext } from './preview/previewContext'
 
 export type { FileOpenRequest, FileOpenTarget }

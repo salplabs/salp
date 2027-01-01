@@ -89,15 +89,7 @@ function geometryCommands(h: ReturnType<typeof createHarness>) {
     modelClipboard,
     setModelClipboard,
     setAnimateStatus,
-    emitState: vi.fn(),
-    sidePanel: () => 'none',
-    selectedAnimationMarker: () => null,
-    onAnimateRemoveMarker: vi.fn(),
-    animationDocument: () => null,
-    selectedAnimation: () => null,
-    selectedKeyframeTime: () => null,
-    applyAnimationDocument: vi.fn(),
-    clearSelectedKeyframe: vi.fn()
+    emitState: vi.fn()
   })
 }
 

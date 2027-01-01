@@ -1,8 +1,15 @@
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { useIdeWorkspace } from './useIdeWorkspace'
 import { createTabId } from './ideTabs'
-import { isRecoveryPath, portableEditorTab, type PortableEditorTab } from './editorTabRecovery'
-import { tabGroupMemberPath } from './tabGroups'
+import {
+  isRecoveryPath,
+  needsFile,
+  portableEditorTab,
+  portableTab,
+  restoredTab,
+  type PortableEditorTab
+} from './editorTabRecovery'
+import { tabGroupMemberPath } from './tabs'
 import { sameDocumentPath } from './documentIdentity'
 
 export type SavedTabView = { memberPath: string; descriptor: PortableEditorTab }
@@ -39,7 +46,6 @@ export type PreparedSavedTabView = {
   readonly id: string
   current(): boolean
   commit(options?: { activate?: boolean }): string | null
-  dispose(): void
 }
 
 /** Restore resources and cold view lifecycles without publishing a tab or changing focus. */
@@ -78,8 +84,10 @@ export async function prepareSavedTabView(
   for (const tab of documents.groupStore.listTabs()) {
     if (!canReuse(tab.id) || tab.kind !== descriptor.kind || !matchesMember(tab)) continue
     const identity = documents.tabHost.identity(tab)
-    const metadata = await operation.run(() => documents.tabHost.serializeTabMetadata(tab))
-    if (savedTabViewIdentity({ memberPath: view.memberPath, descriptor: metadata }) !== expected)
+    if (
+      savedTabViewIdentity({ memberPath: view.memberPath, descriptor: portableTab(tab) }) !==
+      expected
+    )
       continue
     const current = () =>
       operation.isCurrent() &&
@@ -87,21 +95,16 @@ export async function prepareSavedTabView(
       documents.groupStore.listTabs().some(candidate => candidate === tab) &&
       documents.tabHost.identity(tab) === identity &&
       matchesMember(tab)
-    if (!current()) continue
-    let disposed = false
     return {
       id: tab.id,
-      current: () => !disposed && current(),
+      current,
       commit(options) {
-        if (disposed || !current()) return null
+        if (!current()) return null
         const owner = documents.groupStore.listGroups().find(group => group.tabIds.includes(tab.id))
         if (!owner) return null
         if ((options?.activate ?? host.activate) !== false) documents.setActiveTab(owner.id, tab.id)
         documents.pinTab(tab.id)
         return tab.id
-      },
-      dispose() {
-        disposed = true
       }
     }
   }
@@ -115,27 +118,20 @@ export async function prepareSavedTabView(
     operation.assertCurrent()
     documents.openInBackground({ path: descriptor.path, content: source })
   }
-  const tab = await documents.tabHost.restoreTab(restored, {
-    projectPath: project.locationKey,
-    isCurrent: operation.isCurrent,
-    readBytes: async path =>
-      isRecoveryPath(path)
-        ? operation.run(
-            async () =>
-              new Uint8Array(
-                await controller.sources.readBytes(path, source => project.fs.readBytes(source))
-              )
-          )
-        : null
-  })
+  const tab = restoredTab(restored)
   if (!tab) return null
+  if (
+    needsFile(tab) &&
+    controller.sources.getBytes(tab.path) === null &&
+    !(await operation.run(() => project.fs.exists(tab.path)))
+  )
+    return null
   let transferred = false
-  let disposed = false
   const current = () =>
-    !disposed &&
     operation.isCurrent() &&
     (host.targetPaneId === undefined || !!documents.groupStore.getGroup(host.targetPaneId))
-  const prepared: PreparedSavedTabView = {
+  if (!current()) return null
+  return {
     id: tab.id,
     current,
     commit(options) {
@@ -167,18 +163,8 @@ export async function prepareSavedTabView(
       }
       transferred = true
       return result.tab.id
-    },
-    dispose() {
-      if (disposed) return
-      disposed = true
-      if (!transferred) documents.tabHost.releaseRecoveryTab(tab)
     }
   }
-  if (!current()) {
-    prepared.dispose()
-    return null
-  }
-  return prepared
 }
 
 /** Connected-file opens use the same cold preparation and current-owner admission. */
@@ -186,12 +172,10 @@ export async function openSavedTabView(
   host: SavedTabViewHost,
   view: SavedTabView
 ): Promise<string | null> {
-  const prepared = await prepareSavedTabView(host, view)
-  try {
-    return prepared?.commit() ?? null
-  } finally {
-    prepared?.dispose()
-  }
+  let prepared = await prepareSavedTabView(host, view)
+  // The tab it found can be renamed or closed before this continues.
+  if (prepared && !prepared.current()) prepared = await prepareSavedTabView(host, view)
+  return prepared?.commit() ?? null
 }
 
 type TabGroupViewHost = Pick<SavedTabViewHost, 'documents' | 'project' | 'isCurrent'> & {
@@ -230,21 +214,16 @@ export async function openTabGroupView(
       .representedPaths(source)
       .some(sourcePath => sameDocumentPath(path, sourcePath))
   if (!current()) return null
-  const controller = documents.controller
-  const operation = controller.captureOperation(
-    () => current() && documents.controller === controller
-  )
-  const descriptor = await operation.run(() => documents.tabHost.serializeTabMetadata(source))
   return openSavedTabView(
     {
       documents,
       project: host.project,
-      isCurrent: operation.isCurrent,
+      isCurrent: current,
       targetPaneId: host.paneId,
       targetTabGroupId: targetGroup?.id ?? null,
       targetAnchorTabId: host.anchorTabId,
       activate: host.activate
     },
-    { memberPath: path, descriptor }
+    { memberPath: path, descriptor: portableTab(source) }
   )
 }

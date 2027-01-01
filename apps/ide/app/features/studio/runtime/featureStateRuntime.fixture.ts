@@ -1,10 +1,10 @@
-import { useToast } from '~/composables/useToast'
-import { useIdePrefs } from '~/composables/useIdePrefs'
+import { useToast } from '~/shell/useToast'
+import { useIdePrefs } from '~/shell/useIdePrefs'
 import { createEditorPanelLayout } from '~/workbench/panels/createEditorPanelLayout'
 import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
 import { useFooterHintBinding } from '~/workbench/panels/useFooterHintBinding'
 import { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
-import { useFeatureTranslations } from '../../../../solid/features/studio/useFeatureTranslations'
+import { useFeatureTranslations } from '../ui/useFeatureTranslations'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { FeatureRuntime } from './featureRuntime'
 

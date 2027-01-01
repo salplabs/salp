@@ -22,13 +22,7 @@ import {
   type SpriteChange
 } from '@salplabs/editor-texture/sprite'
 import { layerFilePathFor } from '~/utils/studioFiles'
-import {
-  decodeImageBytes,
-  extensionOf,
-  imageBytesToPreviewUrl,
-  imageDataToPngBytes
-} from '~/shared/image/imageCodec'
-import { encodeTextureFile } from '../textureEncode'
+import { decodeImageBytes, imageDataToPngBytes } from '~/shared/image/imageCodec'
 import { StudioDelta, StudioSnapshot } from '../model/texturePixels'
 import { isNotFound } from '~/utils/notFound'
 import { isOpenedFilePath } from '~/utils/openedFiles'
@@ -39,8 +33,6 @@ type StudioDocumentOptions = {
   path(): string
   context(): ImageEditContext | null
   resource(): TextureResource | undefined
-  /** The tab thumbnail follows the saved pixels. */
-  previewUpdated(objectUrl: string): void
   /** A different document replaced the current one (load, external edit). */
   replaced(sprite: Sprite): void
   /** Pixels or structure changed by undo or redo. */
@@ -92,9 +84,6 @@ export function createStudioDocument(options: StudioDocumentOptions) {
   let layerEncodings: LayerEncodings = new WeakMap()
   /** Undo back to the loaded document writes the file's own text, whatever its format version. */
   let loadedLayers: LoadedLayers | null = null
-  let previewUrl: string | null = null
-  let previewJob: AbortController | undefined
-  let previewTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   /** A texture-set resize is being written; nothing else may change the document. */
   let resizing = 0
@@ -256,8 +245,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     try {
       source = await context.readText(path)
     } catch (cause) {
-      if (active())
-        resource.setRejectedLayers(isNotFound(cause) ? null : { path, reason: 'unreadable' })
+      if (active()) resource.setRejectedLayers(isNotFound(cause) ? null : { reason: 'unreadable' })
       return false
     }
     // A reverted, never-saved draft still has an empty workspace document.
@@ -274,7 +262,7 @@ export function createStudioDocument(options: StudioDocumentOptions) {
     })
     if (!active()) return false
     resource.setRejectedLayers(
-      sprite ? null : { path, source, reason: mismatch ? 'mismatch' : 'invalid' }
+      sprite ? null : { source, reason: mismatch ? 'mismatch' : 'invalid' }
     )
     const current = untrack(document)
     // Painting already started on the flat document (a gesture may be open, which
@@ -628,10 +616,10 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       lastStrip = new StudioSnapshot(makeImageData(strip.width, strip.height, strip.rgba), token)
     }
     publishing = true
-    const published = resource.commit(lastStrip)
+    // A failed write shows up as an error of the resource.
+    resource.commit(lastStrip).catch(() => {})
     writeLayers()
     syncFlipbook()
-    schedulePreview(published)
   }
 
   /**
@@ -686,42 +674,12 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       setDocument(current)
       lastStrip = resource.value.value
       writeLayers()
-      schedulePreview()
       return true
     } finally {
       if (current.busy) gesture.cancel()
       resizing = 0
       setBusy(false)
     }
-  }
-
-  function schedulePreview(published?: Promise<boolean>) {
-    clearTimeout(previewTimer)
-    previewJob?.abort()
-    const resource = bound
-    const revision = token
-    const publication = published?.catch(() => false)
-    const timer = setTimeout(async () => {
-      // A slow encoder must not trigger a second synchronous PNG for the tab.
-      const ready = await publication
-      if (!resource || disposed || timer !== previewTimer || bound !== resource) return
-      const { value, bytes } = resource.snapshot()
-      if (!value) return
-      const path = options.path()
-      const job = new AbortController()
-      previewJob = job
-      const png =
-        ready && bytes && value.contentRevision === revision && extensionOf(path) === 'png'
-          ? bytes
-          : await encodeTextureFile('preview.png', value, job.signal).catch(() => null)
-      if (!png || job.signal.aborted) return
-      const url = await imageBytesToPreviewUrl('preview.png', png)
-      if (disposed || timer !== previewTimer || bound !== resource) return URL.revokeObjectURL(url)
-      if (previewUrl) URL.revokeObjectURL(previewUrl)
-      previewUrl = url
-      options.previewUpdated(url)
-    }, 250)
-    previewTimer = timer
   }
 
   // Bind to the resource, and rebind when a texture set switches maps.
@@ -811,11 +769,9 @@ export function createStudioDocument(options: StudioDocumentOptions) {
           setDocument(current)
           writeLayers()
           syncFlipbook()
-          schedulePreview()
           return
         }
         adopt(state, flipbook())
-        schedulePreview()
         // A revert brings the layer file back with the pixels; keep its layers
         // instead of flattening them (and later overwriting the file). Edits wait.
         const bind = generation
@@ -832,6 +788,8 @@ export function createStudioDocument(options: StudioDocumentOptions) {
 
   return {
     document,
+    /** Reads the texture again after an error. */
+    load,
     flipbook,
     error,
     loading,
@@ -855,8 +813,6 @@ export function createStudioDocument(options: StudioDocumentOptions) {
       retain(bound)
       disposed = true
       lastStrip = null
-      clearTimeout(previewTimer)
-      previewJob?.abort()
       const outgoingRelease = releaseLayerSync
       releaseLayerSync = null
       const flushed = flushPendingLayers()

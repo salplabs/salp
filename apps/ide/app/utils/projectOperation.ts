@@ -7,7 +7,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { SerialQueue } from '@salplabs/task-queue'
 import type { Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 
 /** The open project, for rendering and for commands. */
 export type ProjectSelection = {

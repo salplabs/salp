@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesWith } from '../../../test/savedFiles'
 import {
   resourceOwnershipContract,
@@ -61,7 +62,7 @@ resourceOwnershipContract('Text resource/session conformance', async () => {
     store.acquire('document:text:RP/test.txt', () => {
       const document = createDocumentResource({
         identity: 'document:text:RP/test.txt',
-        path: 'RP/test.txt',
+        file: { path: 'RP/test.txt' },
         initialSource: '0',
         save: savesWith(text => writes.push(Number(text)))
       })
@@ -95,12 +96,14 @@ resourceOwnershipContract('Texture resource/session conformance', async () => {
     writes: number[] = [],
     path = 'RP/textures/contract.tga'
   const initial = await encodeImageBytes(path, textureState(0).imageData)
-  store.bindServices({
-    readBytes: async () => initial,
-    saveBytes: savesBytes(async (_path, bytes) => {
-      writes.push((await decodeImageBytes(path, bytes)).data[0]!)
+  store.bindServices(
+    editorServices({
+      readBytes: async () => initial,
+      saveBytes: savesBytes(async (_path, bytes) => {
+        writes.push((await decodeImageBytes(path, bytes)).data[0]!)
+      })
     })
-  })
+  )
   const acquire = () => acquireTextureResource(path, store)
   const handle = acquire(),
     resource = handle.resource
@@ -138,7 +141,7 @@ resourceOwnershipContract('Model collection/session conformance', async () => {
     store.acquire(`document:text:${path}`, () => {
       const source = createDocumentResource({
         identity: `document:text:${path}`,
-        path,
+        file: { path },
         initialSource: '0',
         save: savesWith(text => writes.push(Number(text)))
       })

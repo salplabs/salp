@@ -78,11 +78,7 @@ describe('local editor action sources', () => {
 
   it('does not register a competing texture Select All shortcut', () => {
     const groups = createRuntimeLocalActionGroups({
-      activeTab: createTextureTab({
-        path: 'RP/textures/example.png',
-        objectUrl: 'blob:example',
-        mime: 'image/png'
-      }),
+      activeTab: createTextureTab({ path: 'RP/textures/example.png' }),
       pane: () => ({})
     })
     expect(flattenActionGroups(groups).some(entry => entry.id === 'texture.selectAll')).toBe(false)

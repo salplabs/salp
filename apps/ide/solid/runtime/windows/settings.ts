@@ -41,8 +41,8 @@ import {
 } from '~/workbench/codeEditor/editorKeymapMetadata'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 import type { SettingsDependencies } from '../serviceContracts'
-import { installPlace, minecraftInstall } from '~/composables/useMinecraftSync'
-import type { useColorMode } from '~/composables/useColorMode'
+import { installPlace, minecraftInstall } from '~/minecraft/useMinecraftSync'
+import type { useColorMode } from '~/shell/useColorMode'
 import type { EditorDefaultRow, KeybindDraft, SettingsField } from '../../windows/contracts'
 import {
   BUILT_IN_PROFILES,
@@ -69,7 +69,7 @@ const MACHINE_ROWS = [
   }
 ] as const
 import { createVanillaSettings } from './vanillaSettings'
-import { nativeUpdater } from '~/composables/useNativeUpdate'
+import { nativeUpdater } from '~/shell/useNativeUpdate'
 
 /** The open project's `salp.format.indent`, kept in its `config.json` rather than preferences. */
 const PROJECT_INDENT = 'project.indent'

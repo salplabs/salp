@@ -1,55 +1,26 @@
-import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
-import { isReadonlyTab, retainReadonlyResourcePath } from '../resources/resourceAccess'
+import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
-import { recoveryFeatureSlot } from './tabGroups'
 import type { EditorDefinitionRegistry, EditorSession } from './editorDefinitions'
 import { editorPanelWorkspaceKey } from '../panels/editorPanelLayoutCache'
 import { normalizeDocumentPath } from './documentIdentity'
 import { TabStateStore } from './tabState'
+import { isUnsavedNow, UnsavedWork } from './unsavedWork'
 import {
-  portableEditorTab,
-  type PortableEditorTab,
-  type EditorRecoveryDraft,
-  type EditorTabRecovery,
-  type EditorTabRecoveryContext,
-  type SerializedEditorTab
-} from './editorTabRecovery'
+  editsFiles,
+  isEditableTab,
+  keepsSessionOnRename,
+  tabIdentity,
+  tabSourcePaths
+} from './tabs'
 import { EditorResourceRegistry, type EditorResourceHandle } from '../resources/editorResourceStore'
 import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
-import { DiscardedEdits } from '../resources/discardedEdits'
 import { historyControllerFor } from '../resources/editorResources'
 import { releaseAll } from '../resources/resourceOwnership'
-import { flushResourceWork, hasTrackedResourceWork } from '../resources/resourcePendingWork'
+import { flushResourceWork } from '../resources/resourcePendingWork'
 
 export type TabInstance = EditorSession
-
-function tabIdentity(tab: IdeTab): string {
-  if (tab.lifecycle) return tab.lifecycle.identity(tab)
-  if (isSourceDocumentTab(tab)) return `${tab.kind}:${normalizeDocumentPath(tab.path)}`
-  switch (tab.kind) {
-    case 'audio':
-      return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.mime}`
-    case 'diff':
-      return `${tab.kind}:${normalizeDocumentPath(tab.path)}:${tab.staged ? 'staged' : 'worktree'}`
-    case 'agent':
-    case 'agent-review':
-      return `${tab.kind}:${tab.threadId}`
-  }
-  throw new Error(`Editor tab ${tab.kind} has no lifecycle identity.`)
-}
-
-export function isEditableTab(tab: IdeTab): boolean {
-  if (isReadonlyTab(tab)) return false
-  return isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
-}
-
-/** Collections consist of other resources. Everything else stands for its own files. */
-const isCollection = (resource: AnyEditorResource) => resource.kind === 'collection'
-
-const collectionsFirst = (left: AnyEditorResource, right: AnyEditorResource) =>
-  Number(isCollection(right)) - Number(isCollection(left))
 
 type TabSession = {
   instance: TabInstance
@@ -71,6 +42,7 @@ export class TabHost {
   private readonly lifetime = createLifetime()
   readonly state: TabStateStore
   readonly resources: EditorResourceRegistry
+  readonly unsavedWork: UnsavedWork
   private registry: EditorDefinitionRegistry | null
   private definitionVersion = 0
   private readonly definitionState = createSignal(0)
@@ -83,7 +55,6 @@ export class TabHost {
   private readonly slots = new Map<string, TabSlot>()
   /** Closed tabs whose files still finish their work. */
   private readonly closing = new Map<string, Promise<void>>()
-  private readonly recoveredTabReleases = new WeakMap<IdeTab, () => void>()
 
   constructor(options?: {
     registry?: EditorDefinitionRegistry
@@ -93,6 +64,13 @@ export class TabHost {
     this.registry = options?.registry ?? null
     this.state = options?.state ?? new TabStateStore()
     this.resources = options?.resources ?? new EditorResourceRegistry()
+    this.unsavedWork = new UnsavedWork(this.resources, {
+      list: () => this.tabs(),
+      find: id => this.tab(id),
+      isEditable: isEditableTab,
+      sessionResources: tab => this.sessionOf(tab.id)?.resources,
+      sourcePaths: tab => this.sourcePaths(tab)
+    })
     this.resources.onEdit = document => this.pinViewsOf(document)
     this.resources.openPaths = () =>
       this.tabs()
@@ -158,7 +136,7 @@ export class TabHost {
 
   /** Whether `acquire` works at once, without `prepare`. */
   isPrepared(tab: IdeTab): boolean {
-    return this.hasDefinition(tab.kind) && !tab.readAgain
+    return this.hasDefinition(tab.kind)
   }
 
   async prepare(tab: IdeTab): Promise<() => boolean> {
@@ -167,7 +145,6 @@ export class TabHost {
     const slot = this.slot(tab.id)
     if (!registry) throw new Error('Editor registry is not configured.')
     await registry.ensure?.(tab.kind)
-    await tab.readAgain?.(tab)
     if (generation !== this.registryGeneration)
       throw new Error('Editor workspace changed while loading.')
     if (this.slots.get(tab.id) !== slot) throw new Error('Editor tab closed while loading.')
@@ -177,110 +154,12 @@ export class TabHost {
     return () => generation === this.registryGeneration && this.slots.get(tab.id) === slot
   }
 
-  private releaseRecoveredTab(tab: IdeTab, recovery?: EditorTabRecovery): void {
-    if (recovery?.releaseTab) recovery.releaseTab(tab)
-    else tab.lifecycle?.release?.(tab, [])
-  }
-
-  private retainRecoveredTab(tab: IdeTab, recovery?: EditorTabRecovery): void {
-    let released = false
-    this.recoveredTabReleases.set(tab, () => {
-      if (released) return
-      released = true
-      this.releaseRecoveredTab(tab, recovery)
-    })
-  }
-
-  /** Release a reconstructed tab that never transferred to group ownership. */
-  releaseRecoveryTab(tab: IdeTab): void {
-    const retained = this.recoveredTabReleases.get(tab)
-    if (retained) return retained()
-    const recovery = this.registry?.list().find(entry => entry.kind === tab.kind)?.recovery
-    this.releaseRecoveredTab(tab, recovery)
-  }
-
-  /** Describe a cold editor without acquiring its session or serializing working copies. */
-  async serializeTabMetadata(tab: IdeTab): Promise<PortableEditorTab> {
-    const registry = this.registry
-    const generation = this.registryGeneration
-    if (!registry) throw new Error('Editor definitions are unavailable.')
-    if (!this.hasDefinition(tab.kind)) await registry.ensure?.(tab.kind)
-    if (registry !== this.registry || generation !== this.registryGeneration)
-      throw new Error('Editor metadata request is stale.')
-    const definition = registry.list().find(entry => entry.kind === tab.kind)
-    if (!definition?.recovery)
-      throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)
-    const descriptor = portableEditorTab({
-      ...definition.recovery.serializeTab?.(tab),
-      kind: tab.kind,
-      path: tab.path,
-      ...(tab.readonly ? { readonly: true } : {}),
-      ...(isSourceDocumentTab(tab) ? { sourceDocument: true } : {})
-    })
-    if (!descriptor) throw new Error('This editor returned nonportable tab metadata.')
-    return descriptor
-  }
-
-  /** Revive feature-owned tab behavior before identity or session acquisition. */
-  async restoreTab(
-    serialized: SerializedEditorTab,
-    context: EditorTabRecoveryContext
-  ): Promise<IdeTab | null> {
-    if (!context.isCurrent() || !serialized || typeof serialized.kind !== 'string') return null
-    const registry = this.registry
-    const generation = this.registryGeneration
-    const current = () =>
-      context.isCurrent() && registry === this.registry && generation === this.registryGeneration
-    if (!registry) return null
-    if (!this.hasDefinition(serialized.kind as IdeTab['kind']))
-      await registry.ensure?.(serialized.kind as IdeTab['kind'])
-    if (!current()) return null
-    const definition = registry.list().find(entry => entry.kind === serialized.kind)
-    const tab = await definition?.recovery?.restoreTab(serialized, context)
-    if (!tab) return null
-    if (serialized.readonly === true) tab.readonly = true
-    const featureSlot = recoveryFeatureSlot(serialized.featureSlot)
-    if (featureSlot) tab.featureSlot = featureSlot
-    this.retainRecoveredTab(tab, definition?.recovery)
-    if (!current()) {
-      this.releaseRecoveryTab(tab)
-      return null
-    }
-    return tab
-  }
-
-  /** Ask registered features to create a resource owner for an otherwise orphaned draft. */
-  async openDraft(
-    draft: EditorRecoveryDraft,
-    context: EditorTabRecoveryContext
-  ): Promise<IdeTab | null> {
-    const registry = this.registry
-    const generation = this.registryGeneration
-    const current = () =>
-      context.isCurrent() && registry === this.registry && generation === this.registryGeneration
-    if (!registry || !current()) return null
-    if (registry.ensureRecovery) await registry.ensureRecovery(draft)
-    for (const definition of registry.list()) {
-      if (!current()) return null
-      const tab = await definition.recovery?.openDraft?.(draft, context)
-      if (!tab) continue
-      this.retainRecoveredTab(tab, definition.recovery)
-      if (!current()) {
-        this.releaseRecoveryTab(tab)
-        return null
-      }
-      return tab
-    }
-    return null
-  }
-
   sourcePaths(tab: IdeTab): readonly string[] {
-    if (tab.lifecycle?.retainsSource === false) return []
+    const known = tabSourcePaths(tab)
+    if (!known.length) return []
     const paths =
       this.sessionOf(tab.id)?.resources.flatMap(resource => resource.sourcePaths ?? []) ?? []
-    return [
-      ...new Set([tab.path, ...(paths.length ? paths : (tab.lifecycle?.sourcePaths?.(tab) ?? []))])
-    ]
+    return [...new Set([tab.path, ...(paths.length ? paths : known)])]
   }
 
   /** Every file whose drafts this tab owns, linked files it does not represent included. */
@@ -299,10 +178,9 @@ export class TabHost {
       ...new Set(
         [
           ...this.sourcePaths(tab),
-          ...(tab.lifecycle?.sourcePaths?.(tab) ?? []),
+          ...tabSourcePaths(tab),
           ...related,
-          tab.featureSlot?.memberPath,
-          tab.lifecycle?.viewPath?.(tab)
+          tab.featureSlot?.memberPath
         ].filter((path): path is string => !!path)
       )
     ]
@@ -310,30 +188,26 @@ export class TabHost {
 
   /** A rename keeps mounted resources/history alive while their ownership metadata moves. */
   remapPaths(from: string, to: string, remapTabs: () => void, adoptReadonly = false): void {
-    this.resources.assertCanMove(from, to)
     this.pathRemapDepth++
     this.adoptingReadonly = adoptReadonly
     try {
-      for (const resource of this.resources.list()) resource.remapPath?.(from, to)
+      this.resources.moveFiles(from, to)
       remapTabs()
       this.state.movePlaces(from, to)
       for (const session of this.sessions()) {
-        if (adoptReadonly || session.tab.lifecycle?.retainOnRename)
+        if (adoptReadonly || keepsSessionOnRename(session.tab))
           session.identity = tabIdentity(session.tab)
       }
     } finally {
       this.pathRemapDepth--
       this.adoptingReadonly = false
-      this.resources.pathsChanged()
     }
   }
 
   private retainsDuringRename(tab: IdeTab): boolean {
     // Synchronous pane watchers see each reactive path write before remapTabs
     // returns. Keep opted-in sessions until their final identity is installed.
-    return (
-      this.pathRemapDepth > 0 && (this.adoptingReadonly || tab.lifecycle?.retainOnRename === true)
-    )
+    return this.pathRemapDepth > 0 && (this.adoptingReadonly || keepsSessionOnRename(tab))
   }
 
   /** A renamed file keeps its state for the next session. Anything else starts afresh. */
@@ -349,7 +223,6 @@ export class TabHost {
   }
 
   acquire(tab: IdeTab): TabInstance {
-    if (tab.readAgain) throw new Error(`${tab.path} has not been read yet.`)
     const slot = this.slot(tab.id)
     const existing = slot.session?.instance
     const identity = tabIdentity(tab)
@@ -406,24 +279,23 @@ export class TabHost {
     const snapshotViewState = this.state.snapshotReader<EditorSession['viewState']>(tab.id)
     const resourceHandles = setup.resources
     const resources = resourceHandles.map(handle => handle.resource)
-    const history =
-      isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
-        ? historyControllerFor(
-            resources.find(
-              resource => 'history' in resource || 'undo' in resource || 'redo' in resource
-            ) as
-              | {
-                  history?: never
-                  undo?: () => void | Promise<void>
-                  redo?: () => void | Promise<void>
-                }
-              | undefined
-          )
-        : undefined
+    const history = editsFiles(tab)
+      ? historyControllerFor(
+          resources.find(
+            resource => 'history' in resource || 'undo' in resource || 'redo' in resource
+          ) as
+            | {
+                history?: never
+                undo?: () => void | Promise<void>
+                redo?: () => void | Promise<void>
+              }
+            | undefined
+        )
+      : undefined
     const instance: TabInstance = {
       tab,
       identity,
-      workspaceKey: editorPanelWorkspaceKey(this.resources.services.authoredProject),
+      workspaceKey: editorPanelWorkspaceKey(this.resources.services.project),
       definition,
       viewState,
       updateViewState: edit => {
@@ -463,20 +335,14 @@ export class TabHost {
 
   /** Whether a file of the tab has unsaved changes, for commands. */
   isDirtyNow(tabId: string): boolean {
-    return this.editableResources(tabId).some(
-      resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChangesNow(resource)
-    )
+    return this.editableResources(tabId).some(isUnsavedNow)
   }
 
   /** The tab's text files with unsaved edits, those its studio changes beside its own included. */
   unsavedDocuments(tabId: string): DocumentResource[] {
-    const documents = this.editableResources(tabId)
-      .flatMap(resource => this.withFiles(resource))
-      .filter(
-        (resource): resource is DocumentResource =>
-          resource.kind === 'document' && hasUnsavedResourceChangesNow(resource)
-      )
-    return [...new Set(documents)]
+    return this.unsavedWork
+      .filesNow({ editedBy: tabId })
+      .filter((file): file is DocumentResource => file.kind === 'document')
   }
 
   /** `isDirtyNow` for components, which follow it. */
@@ -491,97 +357,6 @@ export class TabHost {
     return instance
       ? instance.resources.some(resource => unsaved().has(resource))
       : this.sourcePaths(tab).some(path => unsavedPaths[normalizeDocumentPath(path)])
-  }
-
-  /** The files at a path, without collections that have it among others. */
-  private filesAt(paths: readonly string[]): AnyEditorResource[] {
-    return paths.flatMap(path => this.resources.forPath(path)).filter(file => !isCollection(file))
-  }
-
-  /** A resource and the files that it keeps open, which are not always all of its `sourcePaths`. */
-  private withFiles(resource: AnyEditorResource): AnyEditorResource[] {
-    return [resource, ...(resource.members?.() ?? []), ...this.filesAt(resource.heldPaths ?? [])]
-  }
-
-  /** What these tabs can save. A tab without a session gets all of its files with the session. */
-  private heldBy(tabs: readonly IdeTab[]): Set<AnyEditorResource> {
-    return new Set(
-      tabs
-        .filter(isEditableTab)
-        .flatMap(
-          tab =>
-            this.sessionOf(tab.id)?.resources.flatMap(resource => this.withFiles(resource)) ??
-            this.filesAt(this.sourcePaths(tab))
-        )
-    )
-  }
-
-  /** What the other tabs still have when `closing` are gone. */
-  private keptWithout(closing: ReadonlySet<string>): Set<AnyEditorResource> {
-    return this.heldBy(this.tabs().filter(tab => !closing.has(tab.id)))
-  }
-
-  /**
-   * Unsaved resources that only these tabs can save. A preview may still show one of them.
-   * Collections come before their files.
-   */
-  private lostWith(tabIds: readonly string[]): AnyEditorResource[] {
-    const closing = new Set(tabIds)
-    const kept = this.keptWithout(closing)
-    return [...this.heldBy([...closing].flatMap(id => this.tab(id) ?? []))]
-      .filter(
-        resource =>
-          !kept.has(resource) &&
-          hasUnsavedResourceChangesNow(resource) &&
-          // Saving or discarding a collection includes all of its files. If another tab keeps one,
-          // only the others count, each on its own.
-          !(isCollection(resource) && this.unsavedFiles(resource).some(file => kept.has(file)))
-      )
-      .sort(collectionsFirst)
-  }
-
-  private unsavedFiles(collection: AnyEditorResource): readonly AnyEditorResource[] {
-    return collection.members?.().filter(hasUnsavedResourceChangesNow) ?? []
-  }
-
-  /** The files with changes that closing a tab loses. */
-  lostFiles(tabId: string): AnyEditorResource[] {
-    return this.lostWith([tabId]).filter(file => !isCollection(file))
-  }
-
-  /** The files with changes that closing these tabs loses. */
-  dirtyCloseFiles(tabIds: readonly string[]): string[] {
-    const paths = this.lostWith(tabIds).flatMap(resource => {
-      const files = isCollection(resource) ? this.unsavedFiles(resource) : []
-      const owned = files.length
-        ? files.flatMap(file => file.sourcePaths ?? [])
-        : (resource.sourcePaths ?? [])
-      if (owned.length) return owned
-      return tabIds.flatMap(id => {
-        const tab = this.tab(id)
-        return tab && this.resourcesOf(tab).includes(resource) ? [tab.path] : []
-      })
-    })
-    return [...new Set(paths.map(normalizeDocumentPath))]
-  }
-
-  async saveTabs(tabIds: readonly string[]): Promise<boolean> {
-    await this.resources.save(this.lostWith(tabIds))
-    return this.lostWith(tabIds).length === 0
-  }
-
-  async discardTabs(tabIds: readonly string[]): Promise<boolean> {
-    let discarded = true
-    const lost = this.lostWith(tabIds)
-    const kept = this.keptWithout(new Set(tabIds))
-    const approved = new DiscardedEdits(lost)
-    for (const resource of lost) {
-      if (!hasUnsavedResourceChangesNow(resource)) continue
-      // Someone can edit a file while the ones before it are read again.
-      if (!approved.includes(resource) || !(await this.resources.discard([resource], kept)))
-        discarded = false
-    }
-    return discarded
   }
 
   private isFor(instance: TabInstance, tab: IdeTab): boolean {

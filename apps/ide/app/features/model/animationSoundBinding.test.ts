@@ -11,10 +11,14 @@ import type { AnimationDocument } from '@salplabs/editor-model'
 import { captureOwnedOperation, WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { AnimationSoundPlayer } from './animationSounds'
 import { createEntityEffectSet, type EntityEffectSet } from './entityEffectSet'
-import {
-  useModelAnimationBinding,
-  type ModelAnimationBindingOptions
-} from './runtime/useModelAnimationBinding'
+import { useModelAnimationBinding } from './runtime/animation/useModelAnimationBinding'
+import type { ModelAnimationBindingOptions } from './modelAnimationBindingTypes'
+
+// The animation files of the model come from the props, not from the index.
+vi.mock('./previewAssets', async original => ({
+  ...(await original<typeof import('./previewAssets')>()),
+  resolvePreviewAssetsFromCache: async () => null
+}))
 
 const empty: AnimationDocument = {
   formatVersion: '1.8.0',
@@ -117,7 +121,11 @@ function setup() {
     applyAnimationEdit: (document: AnimationDocument) => {
       setAnimationDocument(document)
     },
-    bindAnimationSource: vi.fn(),
+    bindAnimationSource: vi.fn(async (next, _path, _source, replaced = animationDocument()) => {
+      if (animationDocument() !== replaced) return false
+      setAnimationDocument(next)
+      return true
+    }),
     readAnimationSource: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn()
@@ -132,8 +140,8 @@ function setup() {
     options,
     getEffects,
     dispose: () => {
-      binding.invalidateAnimationRequests()
-      binding.stopAnimateTransport()
+      binding.invalidateRequests()
+      binding.transport.stopAnimateTransport()
       scope.dispose()
       effects?.dispose()
     }
@@ -144,13 +152,13 @@ describe('Animate audio binding', () => {
   it('resolves only the added alias when live event edits change it, through one player', async () => {
     const state = setup()
     try {
-      state.binding.applyAnimationDocument(withSound('step'))
+      state.binding.applyDocument(withSound('step'))
       await vi.waitFor(() => expect(state.viewer.setEffectLayer).toHaveBeenCalledTimes(1))
       expect(state.context.requestLightningFind).toHaveBeenCalledWith(
         expect.objectContaining({ fileType: 'soundDefinition', matches: ['hero.step'] })
       )
       state.context.requestLightningFind.mockClear()
-      state.binding.applyAnimationDocument(withSound('land'))
+      state.binding.applyDocument(withSound('land'))
       await vi.waitFor(() =>
         expect(state.context.requestLightningFind).toHaveBeenCalledWith(
           expect.objectContaining({ fileType: 'soundDefinition', matches: ['hero.land'] })
@@ -190,7 +198,7 @@ describe('Animate audio binding', () => {
     )
     state.context.listFiles = async () => ['Other/sounds/step.ogg']
     try {
-      state.binding.applyAnimationDocument(withSound('step'))
+      state.binding.applyDocument(withSound('step'))
       await vi.waitFor(() => expect(state.viewer.setEffectLayer).toHaveBeenCalledOnce())
       expect(state.getEffects()!.missing()).toEqual([{ kind: 'sound', name: 'step' }])
       expect(state.context.readText).not.toHaveBeenCalledWith('Other/sounds/sound_definitions.json')
@@ -202,12 +210,12 @@ describe('Animate audio binding', () => {
   it('keeps its sound player across reloads, with the Animate panel open or closed', async () => {
     const state = setup()
     try {
-      state.binding.applyAnimationDocument(withSound('step'))
+      state.binding.applyDocument(withSound('step'))
       await vi.waitFor(() => expect(state.viewer.setEffectLayer).toHaveBeenCalledOnce())
       state.setSidePanel('none')
       await settledTick()
       state.viewer.setEffectLayer.mockClear()
-      await state.binding.reloadViewerAnimations({ play: true })
+      await state.binding.reloadViewer({ play: true })
       expect(state.viewer.setEffectLayer).not.toHaveBeenCalled()
     } finally {
       state.dispose()
@@ -224,7 +232,7 @@ describe('Animate audio binding', () => {
       }
     })
     try {
-      state.binding.applyAnimationDocument(withSound('jump'))
+      state.binding.applyDocument(withSound('jump'))
       await vi.waitFor(() =>
         expect(state.getEffects()?.missing()).toEqual([{ kind: 'sound', name: 'jump' }])
       )
@@ -252,9 +260,9 @@ describe('Animate audio binding', () => {
         })
     )
     try {
-      state.binding.applyAnimationDocument(withSound('step'))
+      state.binding.applyDocument(withSound('step'))
       await vi.waitFor(() => expect(state.context.readText).toHaveBeenCalled())
-      state.binding.invalidateAnimationRequests()
+      state.binding.invalidateRequests()
       finish('{}')
       await flushPromises()
       expect(state.viewer.setEffectLayer).not.toHaveBeenCalled()
@@ -289,7 +297,7 @@ it('retires an uncancellable animation lookup with its project without publishin
       })
   )
   let completed = false
-  const reload = state.binding.reloadViewerAnimations().then(() => {
+  const reload = state.binding.reloadViewer().then(() => {
     completed = true
   })
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
@@ -309,7 +317,7 @@ it('reports a genuine current viewer failure instead of treating it as retiremen
   state.viewer.loadAnimations.mockImplementationOnce(() => {
     throw new Error('Animator allocation failed')
   })
-  await state.binding.reloadViewerAnimations()
+  await state.binding.reloadViewer()
   await settledTick()
   expect(state.binding.clips.animateStatus).toBe('Animator allocation failed')
   state.dispose()
@@ -331,12 +339,12 @@ it('readiness follows the native viewer graph and retirement releases only that 
   })
   const [viewer, setViewer] = createCell<typeof first.viewer | null>(null)
   first.options.getPreviewPanel = () => ({ getViewer: viewer, getEffects: first.getEffects })
-  const reload = first.binding.reloadViewerAnimations()
+  const reload = first.binding.reloadViewer()
   await settledTick()
   expect(first.context.requestLightningFind).not.toHaveBeenCalled()
   setViewer(first.viewer)
   await reload
-  await second.binding.reloadViewerAnimations()
+  await second.binding.reloadViewer()
   expect(first.viewer.setEffectLayer).toHaveBeenCalledOnce()
   expect(second.viewer.setEffectLayer).toHaveBeenCalledOnce()
   first.dispose()
@@ -394,8 +402,8 @@ it('stops active sound voices after an unsubscribe failure while a sibling pane 
     })
   }
   try {
-    first.binding.applyAnimationDocument(withSound('step'))
-    second.binding.applyAnimationDocument(withSound('step'))
+    first.binding.applyDocument(withSound('step'))
+    second.binding.applyDocument(withSound('step'))
     await vi.waitFor(() => {
       expect(first.viewer.setEffectLayer).toHaveBeenCalledOnce()
       expect(second.viewer.setEffectLayer).toHaveBeenCalledOnce()
@@ -435,5 +443,41 @@ it('stops active sound voices after an unsubscribe failure while a sibling pane 
     vi.unstubAllGlobals()
     createUrl.mockRestore()
     revokeUrl.mockRestore()
+  }
+})
+
+it.each([
+  ['', '{"animations":{"walk":{}}}'],
+  [' and its JSON is broken', '{"animations":{']
+])('keeps an edit that is made while the timeline reads the file again%s', async (_, text) => {
+  const state = setup()
+  const { options, context, setSidePanel } = state
+  const path = 'RP/animations/hero.animation.json'
+  let finishReading!: () => void
+  const reading = new Promise<void>(resolve => (finishReading = resolve))
+  try {
+    options.props.animationPath = path
+    options.setActiveAnimationPath(path)
+    vi.mocked(options.readAnimationSource).mockResolvedValue(text)
+    context.readText.mockResolvedValue('')
+    const parseJsonc = vi.fn(async (text: string) => {
+      await reading
+      return JSON.parse(text)
+    })
+    context.parseJsonc = parseJsonc
+    setSidePanel('none')
+    await settledTick()
+    setSidePanel('animate')
+    await vi.waitFor(() => expect(options.readAnimationSource).toHaveBeenCalled())
+    const edited = withSound('step')
+    options.applyAnimationEdit(edited)
+    await settledTick()
+    finishReading()
+    await vi.waitFor(() => expect(parseJsonc.mock.settledResults[0]?.type).not.toBe('incomplete'))
+    await settledTick()
+    await settledTick()
+    expect(options.animationDocument()).toBe(edited)
+  } finally {
+    state.dispose()
   }
 })

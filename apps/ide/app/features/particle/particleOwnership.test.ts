@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { EditorGroupStore } from '~/workbench/editor/ideGroups'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -7,7 +8,7 @@ import {
   createServerBlockPreviewTab
 } from '../serverPreview/serverPreviewContracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
@@ -33,13 +34,15 @@ describe('Particle source ownership', () => {
     const writes: Array<[string, string]> = []
     const host = new TabHost({
       registry: createEditorDefinitionRegistry(),
-      resources: new EditorResourceRegistry({
-        parseJsonc: JSON.parse,
-        readExternalText: async () => '{}',
-        saveText: savesText(async (path, source) => {
-          writes.push([path, source])
+      resources: new EditorResourceRegistry(
+        editorServices({
+          parseJsonc: JSON.parse,
+          readExternalText: async () => '{}',
+          saveText: savesText(async (path, source) => {
+            writes.push([path, source])
+          })
         })
-      })
+      )
     })
     const editorTab = createParticleEditTab({ id: 'editor', path: 'RP/particles/a.json' })
     const previewTab = createParticlePreviewTab({ id: 'preview', path: editorTab.path })
@@ -54,9 +57,9 @@ describe('Particle source ownership', () => {
     const text = host.acquire(textTab)
     expect(text.resources[0]).toBe(source)
     await source.commit('{"edited":true}')
-    expect(host.dirtyCloseFiles([editorTab.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([editorTab.id])).toEqual([])
     // The preview shows the edit but can't save it.
-    expect(host.dirtyCloseFiles([editorTab.id, textTab.id])).toEqual([editorTab.path])
+    expect(host.unsavedWork.lostPathsNow([editorTab.id, textTab.id])).toEqual([editorTab.path])
 
     host.remapPaths('RP/particles/a.json', 'RP/particles/renamed.json', () => {
       editorTab.path = 'RP/particles/renamed.json'
@@ -241,7 +244,7 @@ describe('Particle and coordinate preview lifecycle', () => {
             createDocumentResource({
               identity: 'document:json:RP/particles/demo.json',
               initialSource: '{}',
-              path: 'RP/particles/demo.json'
+              file: { path: 'RP/particles/demo.json' }
             })
           )
         ]

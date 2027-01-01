@@ -1,13 +1,14 @@
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
-import type { PreviewServices } from '~/composables/useIdePreviewServices'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import type { useLanguageService } from '~/composables/useLanguageService'
-import { useIdeSidebarHost } from '~/composables/useIdeSidebarHost'
-import { useUnusedFiles } from '~/composables/useUnusedFiles'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
+import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { useProjectSearch } from '~/project/useProjectSearch'
+import type { useProjectExport } from '~/builds/useProjectExport'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import type { useLanguageService } from '~/language/useLanguageService'
+import { useIdeSidebarHost } from '~/shell/useIdeSidebarHost'
+import { useUnusedFiles } from '~/files/useUnusedFiles'
 import { preferenceSnapshot } from '~/utils/idePreferences'
 import type { createFileCommands, trackFiles } from './files'
 import type { createLayout, createPanelLayout } from './layout'
@@ -40,7 +41,8 @@ export function createSidebar(
     languageService: ReturnType<typeof useLanguageService>
     previewServices: PreviewServices
     projectFiles: ProjectFiles
-    projectCommands: ReturnType<typeof useIdeProjectCommands>
+    projectSearch: ReturnType<typeof useProjectSearch>
+    projectExport: ReturnType<typeof useProjectExport>
     config: ProjectConfig
     fileOpeners: ReturnType<typeof useIdeFileOpeners>
     fileIntake: ReturnType<typeof useIdeFileIntake>
@@ -56,7 +58,8 @@ export function createSidebar(
     languageService,
     previewServices,
     projectFiles,
-    projectCommands,
+    projectSearch,
+    projectExport,
     fileOpeners,
     fileIntake,
     git,
@@ -73,11 +76,10 @@ export function createSidebar(
     searchLoading,
     searchError,
     searchMatches,
-    exportTemplateAction,
-    exportWorldAction,
+    clearProjectSearch,
     onProjectSearch,
     onProjectReplace
-  } = projectCommands
+  } = projectSearch
   const { gitStatus, gitStatusByPath, refreshGitStatus, onGitStatusChange } = git
   const unusedFiles = useUnusedFiles({
     enabled: () => preferenceSnapshot().explorerUnusedHints,
@@ -112,7 +114,7 @@ export function createSidebar(
     searchLoading,
     searchError,
     searchMatches,
-    clearSearch: projectCommands.clearProjectSearch,
+    clearSearch: clearProjectSearch,
     listProjectFiles: projectFiles.listShown,
     resolveFileIcon: options.config.resolveProjectFileIcon,
     openFile: fileOpeners.openExplorerFile,
@@ -134,8 +136,8 @@ export function createSidebar(
     createServerWorld: creation.world.showServer,
     openServerPanel: showServerPanel,
     previewWorld: fileOpeners.openWorldPreviewFile,
-    exportWorldTemplate: exportTemplateAction,
-    exportWorld: exportWorldAction,
+    exportWorldTemplate: projectExport.exportTemplateAction,
+    exportWorld: projectExport.exportWorldAction,
     refreshGitStatus,
     setGitStatus: onGitStatusChange,
     openDiff: openGitDiff,

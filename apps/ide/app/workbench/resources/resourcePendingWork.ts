@@ -25,12 +25,13 @@ export function trackResourceWork<T>(resource: FlushableResource, work: Promise<
   return work
 }
 
-/** Accepted pane work is edit admission; initial resource reads are not. */
-export function hasTrackedResourceWork(resource: FlushableResource): boolean {
+/** Whether a pane is still handing an edit over, or failed to. Counts as unsaved, unlike a read. */
+export function hasPaneWorkNow(resource: FlushableResource): boolean {
   return Boolean(pending.get(resource)?.size)
 }
 
-export function hasPendingResourceWork(resource: FlushableResource): boolean {
+/** The same, and also whether the file is being read or saved. */
+export function hasRunningWorkNow(resource: FlushableResource): boolean {
   return Boolean(pending.get(resource)?.size || resource.hasPendingWork?.())
 }
 

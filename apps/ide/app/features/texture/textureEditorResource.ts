@@ -1,7 +1,7 @@
 import { encodeTextureFile } from './textureEncode'
 import { StudioDelta } from './model/texturePixels'
 import { escapePointerSegment } from '@salplabs/json-source'
-import { changesFor, SharedTape, valueOf } from '@salplabs/json-source/tape'
+import { changesFor, SharedTape } from '@salplabs/json-source/tape'
 import {
   createMemo,
   createSignal,
@@ -41,11 +41,7 @@ import {
 import { layerFilePathFor } from '~/utils/studioFiles'
 
 import { decodeImageBytes } from '~/shared/image/imageCodec'
-import {
-  documentPathSuffix,
-  normalizeDocumentPath,
-  sameDocumentPath
-} from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'
 import { receiveTexture, sameTextureContent, textureSetMapPadding } from './textureResourceValues'
 
@@ -83,8 +79,8 @@ type TextureLayerSync = {
   cancel(): void
 }
 
+/** The layer file doesn't fit the texture. */
 type RejectedLayers = {
-  path: string
   reason: 'mismatch' | 'invalid' | 'unreadable'
   source?: string
   moving?: boolean
@@ -247,15 +243,7 @@ export function acquireTextureSetResource(
   store: EditorResourceRegistry,
   primaryTexturePath?: string
 ): EditorResourceHandle<TextureSetResource> {
-  const moved = store
-    .forPath(path)
-    .find(
-      resource => resource.kind === 'collection' && resource.identity.startsWith('texture-set:')
-    )
-  let identity = moved?.identity ?? `texture-set:${normalizeDocumentPath(path)}`
-  if (!moved && store.list().some(resource => resource.identity === identity))
-    identity += ':' + crypto.randomUUID()
-  const handle = store.acquire(identity, () => {
+  const handle = store.acquireAt('texture-set', path, (identity, file) => {
     const { services } = store
     // `maps` parses the text, so the document doesn't have to.
     const sourceHandle = store.acquireDocument(path)
@@ -264,14 +252,14 @@ export function acquireTextureSetResource(
       textureSetDocument: null as TextureSetDocument | null,
       textureSetParseError: null as string | null,
       activeLayer: primaryTexturePath ? 'color' : (null as string | null),
-      mapPaths: new Map<string, string>(),
+      maps: new Map<string, TextureResource>(),
       mapRevision: 0
     }
     const [read, setPublication] = createSignal({ ...draft })
     const publish = () => runWithOwner(null, () => setPublication({ ...draft }))
     // Handles retain renamed/removed maps until the collection closes, so its
     // canonical history and unsaved background edits stay reachable.
-    const textures = new Map<string, EditorResourceHandle<TextureResource>>()
+    const textures: EditorResourceHandle<TextureResource>[] = []
     let disposed = false
     let initialized: Promise<boolean> | null = null
     const owner = getOwner()
@@ -279,26 +267,22 @@ export function acquireTextureSetResource(
     onCleanup(() => mapWaiter.abort())
     const texture = (mapPath: string) => {
       if (disposed) throw new Error('The texture set has closed.')
-      let handle = textures.get(mapPath)
+      let handle = textures.find(({ resource }) =>
+        sameDocumentPath(resource.sourcePaths?.[0], mapPath)
+      )
       if (!handle) {
         handle = acquireTextureResource(mapPath, store)
-        textures.set(mapPath, handle)
+        textures.push(handle)
         void (draft.mapRevision++, publish(), draft.mapRevision)
       }
       return handle.resource
     }
-    if (primaryTexturePath) texture(primaryTexturePath)
-    const activePath = () =>
+    const primary = primaryTexturePath ? texture(primaryTexturePath) : null
+    const activeResource = () =>
       draft.activeLayer
-        ? (draft.mapPaths.get(draft.activeLayer) ??
-          (draft.activeLayer === 'color' || draft.activeLayer === 'color_unlit'
-            ? primaryTexturePath
-            : null))
+        ? (draft.maps.get(draft.activeLayer) ??
+          (draft.activeLayer === 'color' || draft.activeLayer === 'color_unlit' ? primary : null))
         : null
-    const activeResource = () => {
-      const path = activePath()
-      return path ? (textures.get(path)?.resource ?? null) : null
-    }
     const readActiveResource = createMemo(() => {
       read()
       return activeResource()
@@ -308,7 +292,7 @@ export function acquireTextureSetResource(
     const members = () => {
       return [
         sourceHandle.resource,
-        ...new Set([...textures.values()].map(handle => handle.resource)),
+        ...textures.map(handle => handle.resource),
         ...(flipbook.snapshot() ? [flipbook.snapshot()!] : [])
       ]
     }
@@ -321,8 +305,7 @@ export function acquireTextureSetResource(
         stopDocumentWatch()
         flipbook.dispose()
         sourceHandle.release()
-        for (const handle of textures.values()) handle.release()
-        textures.clear()
+        for (const handle of textures.splice(0)) handle.release()
       },
       () => {
         read()
@@ -372,28 +355,15 @@ export function acquireTextureSetResource(
       }
     }
 
-    const resolveLayerPath = async (reference: string): Promise<string | null> => {
-      const assetStore = services.assetStore as PreviewAssetStore | undefined
-      if (assetStore) {
-        // Bedrock texture-set references are commonly bare names that resolve
-        // beside the *.texture_set.json file (for example, "stone_mer").
-        // Keep using the shared model/particle resolver, but give it that
-        // same-folder candidate explicitly because it otherwise has no
-        // directory context for a bare identifier.
-        return resolveTextureSetReferencePath(
-          reference,
-          path,
-          assetStore,
-          services.readBytes ?? services.readExternalBytes
-        )
-      }
-      return resolveTextureSetReferencePath(
+    // The references are often bare names of files beside the texture set, such as `stone_mer`, which
+    // the asset store alone can't place.
+    const resolveLayerPath = (reference: string) =>
+      resolveTextureSetReferencePath(
         reference,
-        path,
-        undefined,
-        services.readBytes ?? services.readExternalBytes
+        file.path,
+        services.contexts.texture.assetStore,
+        services.readBytes
       )
-    }
 
     const references = (document: TextureSetDocument | null) =>
       Object.entries(document?.layers ?? {}).flatMap(([name, layer]) =>
@@ -433,9 +403,7 @@ export function acquireTextureSetResource(
       onCleanup(() => controller.abort())
       return (async (): Promise<MapCandidate> => {
         try {
-          const parsed = services.parseTextureSet
-            ? await services.parseTextureSet(input.source)
-            : valueOf(sourceHandle.resource.document, sourceHandle.resource.document)
+          const parsed = await services.parseTextureSet(input.source)
           const document = normalizeParsedDocument(parsed)
           const paths = new Map<string, string>()
           if (document) {
@@ -477,24 +445,22 @@ export function acquireTextureSetResource(
         if (!current()) return false
         draft.textureSetDocument = candidate.document
         draft.textureSetParseError = candidate.error
-        draft.mapPaths = candidate.paths
+        const textures = new Map([...candidate.paths].map(([name, path]) => [name, texture(path)]))
+        draft.maps = textures
         const document = candidate.document
         if (!document) {
-          draft.activeLayer = primaryTexturePath ? 'color' : null
+          draft.activeLayer = primary ? 'color' : null
           draft.mapRevision++
           publish()
           return false
         }
-        for (const path of candidate.paths.values()) texture(path)
         const preferred =
           ['color', 'color_unlit'].find(name => document.layers[name]) ??
           [...candidate.paths.keys()][0] ??
           null
         if (!draft.activeLayer || !document.layers[draft.activeLayer]) draft.activeLayer = preferred
         publish()
-        await Promise.all(
-          [...new Set(candidate.paths.values())].map(path => texture(path).ensureLoaded())
-        )
+        await Promise.all([...new Set(textures.values())].map(texture => texture.ensureLoaded()))
         if (!current()) return false
         draft.mapRevision++
         publish()
@@ -550,29 +516,28 @@ export function acquireTextureSetResource(
     }
     // Resolution itself can need a byte read. A failed lookup is still a
     // linked map and must participate in the next selection or resize.
-    const mapPathFor = async (name: string) => {
-      const paths = draft.mapPaths
+    const mapFor = async (name: string) => {
+      const { maps } = draft
       const layer = draft.textureSetDocument?.layers[name]
-      if (paths.has(name)) return paths.get(name)
+      if (maps.has(name)) return maps.get(name)
       if (layer?.kind !== 'reference' || typeof layer.value !== 'string') return
       const resolved = await resolveLayerPath(layer.value)
-      if (!resolved || disposed || paths !== draft.mapPaths) return
-      if (!paths.has(name)) {
-        paths.set(name, resolved)
-        texture(resolved)
+      if (!resolved || disposed || maps !== draft.maps) return
+      if (!maps.has(name)) {
+        maps.set(name, texture(resolved))
         draft.mapRevision++
         publish()
       }
-      return paths.get(name)
+      return maps.get(name)
     }
     const ensureLoaded = async (): Promise<boolean> => {
       if (disposed) return false
-      if (primaryTexturePath) {
+      if (primary) {
         void ensureInitialized().catch(() => undefined)
-        return texture(primaryTexturePath).ensureLoaded()
+        return primary.ensureLoaded()
       }
       if (!(await ensureInitialized())) return false
-      if (draft.activeLayer && !activePath()) await mapPathFor(draft.activeLayer)
+      if (draft.activeLayer && !activeResource()) await mapFor(draft.activeLayer)
       return activeResource()?.ensureLoaded() ?? false
     }
     const resizeAllLayers = async (
@@ -590,21 +555,19 @@ export function acquireTextureSetResource(
       )
         return false
       const sourceRevision = sourceHandle.resource.snapshot().revision
-      const paths = draft.mapPaths
+      const { maps } = draft
       const isCurrent = () =>
         !disposed &&
         sourceHandle.resource.snapshot().revision === sourceRevision &&
-        draft.mapPaths === paths
+        draft.maps === maps
       for (const { name } of references(draft.textureSetDocument)) {
-        if (!paths.has(name) && !(await mapPathFor(name))) return false
+        if (!maps.has(name) && !(await mapFor(name))) return false
       }
       if (!isCurrent()) return false
       const transaction = store.transactions.create()
       return transaction.owner.run(async () => {
         const resources = [
-          ...new Map(
-            [...draft.mapPaths].map(([name, mapPath]) => [texture(mapPath), name])
-          ).entries()
+          ...new Map([...draft.maps].map(([name, texture]) => [texture, name])).entries()
         ]
         await Promise.all(resources.map(([resource]) => resource.ensureLoaded()))
         if (
@@ -659,13 +622,13 @@ export function acquireTextureSetResource(
 
     const selectLayer = async (name: string): Promise<boolean> => {
       if (!(await ensureInitialized())) return false
-      const mapPath = await mapPathFor(name)
+      const map = await mapFor(name)
       if (
         disposed ||
-        !mapPath ||
-        !(await texture(mapPath).ensureLoaded()) ||
+        !map ||
+        !(await map.ensureLoaded()) ||
         disposed ||
-        draft.mapPaths.get(name) !== mapPath
+        draft.maps.get(name) !== map
       )
         return false
       void ((draft.activeLayer = name), publish(), draft.activeLayer)
@@ -720,32 +683,18 @@ export function acquireTextureSetResource(
       references(read().textureSetDocument).map(layer => layer.name)
     )
     function layerState(name: string) {
-      const mapPath = draft.mapPaths.get(name) ?? (name === 'color' ? primaryTexturePath : null)
-      return mapPath ? textures.get(mapPath)?.resource.snapshot().value : null
+      return (draft.maps.get(name) ?? (name === 'color' ? primary : null))?.snapshot().value
     }
     const resource = {
       ...collection,
       get sourcePaths() {
         return collection.sourcePaths
       },
-      remapPath(from: string, to: string) {
-        const remap = (value: string) => {
-          const suffix = documentPathSuffix(value, from)
-          return suffix === null ? value : to + suffix
-        }
-        path = remap(path)
-        if (primaryTexturePath) primaryTexturePath = remap(primaryTexturePath)
-        void (
-          (draft.mapPaths = new Map(
-            [...draft.mapPaths].map(([name, path]) => [name, remap(path)])
-          )),
-          publish(),
-          draft.mapPaths
-        )
-        const handles = [...textures.values()]
-        textures.clear()
-        for (const handle of handles) textures.set(remap(handle.resource.sourcePaths![0]!), handle)
-        void (draft.mapRevision++, publish(), draft.mapRevision)
+      filesMoved() {
+        // What looks for a map now has the old path, and stops if this is another object.
+        draft.maps = new Map(draft.maps)
+        draft.mapRevision++
+        publish()
       },
       value: resourcePort(valueRead),
       read: () =>
@@ -811,8 +760,8 @@ export function acquireTextureSetResource(
       selectLayer,
       updateTextureSetLayer,
       errorForLayer: (name: string) => {
-        const path = draft.mapPaths.get(name)
-        if (path) return textures.get(path)?.resource.error.value ?? null
+        const map = draft.maps.get(name)
+        if (map) return map.error.value
         const layer = draft.textureSetDocument?.layers[name]
         return layer?.kind === 'reference' ? `Could not find texture map ${layer.value}.` : null
       },
@@ -833,13 +782,7 @@ export function acquireTextureResource(
   path: string,
   store: EditorResourceRegistry
 ): EditorResourceHandle<TextureResource> {
-  const moved = store
-    .forPath(path)
-    .find(resource => resource.kind === 'binary' && resource.identity.startsWith('texture:'))
-  let identity = moved?.identity ?? `texture:${normalizeDocumentPath(path)}`
-  if (!moved && store.list().some(resource => resource.identity === identity))
-    identity += ':' + crypto.randomUUID()
-  const handle = store.acquire(identity, () => {
+  const handle = store.acquireAt('texture', path, (identity, file) => {
     const { services } = store
     const flipbook = createFlipbookOwner(store)
     const flipbookDocument = flipbook.document
@@ -857,7 +800,7 @@ export function acquireTextureResource(
     const baseResource: BinaryResource<TextureResourceState> =
       createProjectBinaryResource<TextureResourceState>({
         identity,
-        path,
+        file,
         clone: receiveTexture,
         overlayDelay: value => (value instanceof StudioDelta ? 100 : 0),
         equals: sameTextureContent,
@@ -868,10 +811,10 @@ export function acquireTextureResource(
             sidecars.some(owner => Boolean(owner.snapshot()?.hasUnsavedChangesNow?.()))
         },
         decode: async bytes => ({
-          imageData: await decodeImageBytes(baseResource.sourcePaths![0]!, bytes)
+          imageData: await decodeImageBytes(file.path, bytes)
         }),
         encode: async state => {
-          return encodeTextureFile(baseResource.sourcePaths![0]!, state, encoding.signal)
+          return encodeTextureFile(file.path, state, encoding.signal)
         },
         services,
         afterSave: async () => {
@@ -892,18 +835,15 @@ export function acquireTextureResource(
           }
           // A kept sidecar draft keeps the texture dirty; fail the discard visibly.
           if (!reverted) {
-            throw new Error(
-              `Could not discard flipbook changes for ${baseResource.sourcePaths![0]}.`
-            )
+            throw new Error(`Could not discard flipbook changes for ${file.path}.`)
           }
         }
       })
     let initialLoad: Promise<boolean> | null = null
     const ensureLoaded = () => {
       if (baseResource.snapshot().value !== null) return Promise.resolve(true)
-      if (!services.readBytes) return Promise.resolve(false)
       initialLoad ??= services
-        .readBytes(baseResource.sourcePaths![0]!)
+        .readBytes(file.path)
         .then(bytes => (baseResource.snapshot().value === null ? baseResource.load(bytes) : true))
         .catch(cause => {
           if (baseResource.snapshot().value !== null) return true
@@ -940,24 +880,21 @@ export function acquireTextureResource(
       rejectedLayers: heldWhileHidden(rejectedLayers),
       setRejectedLayers,
       async trashRejectedLayers(issue: RejectedLayers) {
-        const current = () => layerFilePathFor(baseResource.sourcePaths![0]!) === issue.path
-        if (movingLayers || !current() || rejectedLayers() !== issue) return
+        const path = layerFilePathFor(file.path)
+        if (movingLayers || rejectedLayers() !== issue) return
         movingLayers = true
         const moving = { ...issue, moving: true }
         setRejectedLayers(moving)
         try {
-          if (!services.deleteFile) throw new Error('Trash is unavailable.')
           // A failed read could mean this path is a directory. Only move a
           // readable file, and compare its contents when we have the original.
-          const read = services.readExternalText ?? services.readText
-          const source = await read?.(issue.path)
+          const source = await services.readExternalText(path)
           if (
-            source === undefined ||
-            !current() ||
+            layerFilePathFor(file.path) !== path ||
             (issue.source !== undefined && source !== issue.source)
           )
             throw new Error('Could not verify the saved layers.')
-          await services.deleteFile(issue.path)
+          await services.deleteFile(path)
           layers.set(null)
           setRejectedLayers(previous => (previous === moving ? null : previous))
         } catch {

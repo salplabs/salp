@@ -1,4 +1,5 @@
 import type { IdeTab } from '~/workbench/editor/ideTabs'
+import { tabSourcePaths } from '~/workbench/editor/tabs'
 import { createSignal } from '@solidjs/signals'
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import {
@@ -78,9 +79,7 @@ export function createOpenedFileStore() {
   function shownBy(tabs: readonly IdeTab[]) {
     const shown = new Set<string>()
     for (const tab of tabs) {
-      if (!('path' in tab)) continue
-      for (const path of [tab.path, ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])])
-        if (entries.has(path)) shown.add(path)
+      for (const path of [tab.path, ...tabSourcePaths(tab)]) if (entries.has(path)) shown.add(path)
     }
     return shown
   }

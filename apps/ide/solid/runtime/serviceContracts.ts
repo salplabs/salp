@@ -1,22 +1,21 @@
-import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import type { SourcePosition } from '../../app/workbench/editor/editorRegistry'
 import type { ProfileSummary } from '~/shared/buildProfiles'
-import type { MinecraftSyncController } from '~/composables/useMinecraftSync'
+import type { MinecraftSyncController } from '~/minecraft/useMinecraftSync'
 import type { Accessor, Setter } from '@solidjs/signals'
 import type { FileIconAppearance, ThemeDocument } from '@salplabs/ide-runtime/protocol'
 import type { CommandBarMode, CommandBarSymbol } from '~/components/commandBarItems'
 import type { PanelHost } from '~/components/panel/panelHost'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import type { ExtensionHost } from '~/composables/useIdeExtensions'
-import type { IdeAppActionsOptions } from '~/composables/useIdeAppActions'
-import type { useProjectWorkspace } from '~/composables/useProjectWorkspace'
-import type { useWorkspaceRecovery } from '~/composables/useWorkspaceRecovery'
-import type { OpenedFileAccess } from '~/composables/useOpenedFileAccess'
-import type { useIdeFileIntake } from '~/composables/useIdeFileIntake'
-import type { useLanguageService } from '~/composables/useLanguageService'
-import type { useEditorPrefs } from '~/composables/useEditorPrefs'
-import type { useIdePrefs } from '~/composables/useIdePrefs'
-import type { useIdePanels } from '~/composables/useIdePanels'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { ExtensionHost } from '~/extensions/useIdeExtensions'
+import type { IdeAppActionsOptions } from '~/shell/useIdeAppActions'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import type { useWorkspaceRecovery } from '~/project/useWorkspaceRecovery'
+import type { useOpenedFileConflicts } from '~/files/useOpenedFileConflicts'
+import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
+import type { useLanguageService } from '~/language/useLanguageService'
+import type { useEditorPrefs } from '~/shell/useEditorPrefs'
+import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useIdePanels } from '~/shell/useIdePanels'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { ActionRegistry } from '~/utils/actions'
 import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryTypes'
@@ -27,7 +26,7 @@ import type {
   EditorWorkspaceActions,
   SalpEditorWorkspaceInput
 } from '~/workbench/editor/useSalpEditorWorkspace'
-import type { ProjectPackIcon } from '~/composables/useProjectPackIcons'
+import type { ProjectPackIcon } from '~/project/useProjectPackIcons'
 import type { createLayoutDialogs } from '~/session/layout'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
 import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
@@ -47,7 +46,7 @@ export type ApplicationDependencies = {
 export type UiExtensionDependencies = {
   editor?: {
     readonly readonlyResources: ReturnType<
-      typeof import('~/composables/useVanillaResources').useVanillaResources
+      typeof import('~/files/useVanillaResources').useVanillaResources
     >['host']
     readonly featureGroups?: import('@salplabs/ide-extension-api').FeatureGroupHost
     readonly references?: import('@salplabs/ide-extension-api').FileReferenceHost
@@ -166,15 +165,15 @@ export type AboutDependencies = {
 }
 export type DeviceDependencies = {
   deviceLink: Pick<
-    ReturnType<typeof import('~/composables/useDeviceLink').useDeviceLink>,
+    ReturnType<typeof import('~/minecraft/useDeviceLink').useDeviceLink>,
     'open' | 'busy' | 'error' | 'status' | 'close' | 'stop'
   >
   liveReload: Omit<
-    ReturnType<typeof import('~/composables/useLiveReload').useLiveReload>,
+    ReturnType<typeof import('~/minecraft/useLiveReload').useLiveReload>,
     'available' | 'show' | 'checkSetup'
   >
   buildMethod: Pick<
-    ReturnType<typeof import('~/composables/useBuildMethod').useBuildMethod>,
+    ReturnType<typeof import('~/builds/useBuildMethod').useBuildMethod>,
     'choosing' | 'choose' | 'cancel'
   >
   shell: { readonly minecraftSync: Pick<MinecraftSyncController, 'games'> }
@@ -231,7 +230,7 @@ export type NoticeDependencies = {
   }
   files: {
     readonly conflicts: Pick<
-      OpenedFileAccess['conflicts'],
+      ReturnType<typeof useOpenedFileConflicts>,
       'choices' | 'error' | 'busy' | 'resolve'
     >
   }
@@ -287,24 +286,6 @@ export type EditorWorkspaceDependencies = {
     >
     readonly language: Pick<ReturnType<typeof useLanguageService>, 'client' | 'connection'>
     readonly toFileUri: Exclude<SalpEditorWorkspaceInput['toFileUri'], undefined>
-    readonly contexts: Exclude<SalpEditorWorkspaceInput['editorContexts'], undefined>
-    readonly resourceServices: SalpEditorWorkspaceInput['projectResourceServices']
-    readonly saveText: SalpEditorWorkspaceInput['saveText']
-    readonly saveBytes: SalpEditorWorkspaceInput['saveBytes']
-    readonly readExternalText: SalpEditorWorkspaceInput['readExternalText']
-    readonly readExternalBytes: SalpEditorWorkspaceInput['readExternalBytes']
-    readonly listFiles: SalpEditorWorkspaceInput['listProjectFiles']
-    readonly webRoot: SalpEditorWorkspaceInput['webProjectRoot']
-    onOverlay(payload: {
-      path: string
-      source: DraftSource
-      dirty: boolean
-    }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishOverlay']>>
-    onImageOverlay(payload: {
-      path: string
-      bytes: Uint8Array
-      dirty: boolean
-    }): ReturnType<NonNullable<SalpEditorWorkspaceInput['publishBinaryOverlay']>>
     readonly requestClose: EditorWorkspaceActions['requestClose']
     readonly openPath: EditorWorkspaceActions['openPath']
     readonly selectTab?: (select: () => void, reason?: 'select' | 'focus') => void
@@ -320,8 +301,4 @@ export type EditorWorkspaceDependencies = {
     cursor: Parameters<EditorWorkspaceActions['updateCursor']>[0] | null
     setHints(hints: FooterHint[]): void
   }
-  runtime: Pick<
-    SalpEditorWorkspaceInput,
-    'parseMcstructure' | 'assembleJigsawPreview' | 'openMcstructureSession'
-  >
 }

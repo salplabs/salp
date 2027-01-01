@@ -28,6 +28,7 @@ import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import type { EditorResourceBase } from '~/workbench/resources/editorResources'
 import { resourcePort } from '~/workbench/resources/resourcePort'
 import { updateWorldChunkCache, type WorldLoadedChunk } from './model'
+import { WORLD_DRAFT } from './worldContracts'
 import {
   WorldDraftJournal,
   parseWorldDraft,
@@ -730,8 +731,7 @@ export function createWorldPreviewResource(
         if (!resourceDraft.dirty) return null
         const epoch = editEpoch
         const draft = await draftJournal.capture(await ensureSession(), worldPath)
-        if (epoch === editEpoch)
-          return { type: 'salp-world-cells-v1', editorKind: 'world', value: draft }
+        if (epoch === editEpoch) return { type: WORLD_DRAFT, value: draft }
       }
       throw new Error('World edits are still changing. The next recovery checkpoint will retry.')
     },

@@ -1,8 +1,8 @@
 import { normalizeProjectPath } from '@salplabs/ide-runtime/browser'
 import { DEFAULT_WORLD_DIRECTORY } from '@salplabs/ide-runtime/browser/shell'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { ProjectConfig } from '~/project/useProjectConfig'
 import { createCreationDialog } from '~/runtime/creationDialog'
 import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
 import type {

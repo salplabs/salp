@@ -1,8 +1,9 @@
+import { editorServices } from '../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { encode, decode, featureProject } from '../../test/featureFixtures'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
 import {
   createBinaryResource,
@@ -376,7 +377,7 @@ describe('a rename to where a document is open', () => {
 
     await expect(move(from, to)).rejects.toThrow(`${TO} is still open`)
     expect(rename).not.toHaveBeenCalled()
-    documents.closeDeleted(TO, new DiscardedEdits(documents.unsavedWithinNow(TO)))
+    documents.closeDeleted(TO, new DiscardedEdits(documents.unsavedWork.filesNow({ paths: [TO] })))
     await move(from, to)
     expect(rename).toHaveBeenCalledWith(from, to)
   })
@@ -387,11 +388,11 @@ describe('a rename to where a document is open', () => {
     const { resource } = documents.resources.acquire('texture:RP/b.png', () =>
       createProjectBinaryResource<Uint8Array>({
         identity: 'texture:RP/b.png',
-        path: 'RP/b.png',
+        file: { path: 'RP/b.png' },
         decode: bytes => bytes,
         encode: async bytes => bytes,
         clone: bytes => bytes.slice(),
-        services: {}
+        services: editorServices({})
       })
     )
     await resource.restoreDraft(new Uint8Array([2]), null, null)

@@ -10,8 +10,8 @@ import {
   classes,
   type SidebarAction
 } from '@salplabs/ui'
-import { lspStatusLabel } from '~/utils/languageServiceStatus'
-import type { LanguageServiceLogLevel } from '../../app/composables/useLanguageService'
+import { lspStatusLabel } from '~/language/languageServiceStatus'
+import type { LanguageServiceLogLevel } from '../../app/language/languageLog'
 import { useOutput } from './OutputContext'
 import { OutputToolbar } from './OutputToolbar'
 import { OutputSubbar, outputColumn } from './OutputParts'

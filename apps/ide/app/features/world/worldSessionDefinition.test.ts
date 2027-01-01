@@ -22,14 +22,13 @@ describe('world preview session context', () => {
       indexError
     }
     const session = createWorldPreviewSession({
-      tab: createWorldTab({ path: 'worlds/demo', projectPath: '/project' }),
+      tab: createWorldTab({ path: 'worlds/demo' }),
       resources: {
         acquire: () => ({ value: null, release() {} }),
-        services: { getContext: (key: string) => (key === 'texture' ? preview : null) }
+        services: { contexts: { texture: preview } }
       }
     } as unknown as Parameters<typeof createWorldPreviewSession>[0])
-    const read = session.context as () => WorldPreviewContext
-    const context = read()
+    const context = session.context as WorldPreviewContext
     // Without these, worlds draw vanilla textures over the project's packs.
     expect(context.requestWorldBlocks).toBe(requestWorldBlocks)
     expect(context.requestBlockTextures).toBe(requestBlockTextures)
@@ -37,6 +36,5 @@ describe('world preview session context', () => {
     // Worlds wait for the index so they draw once, with the packs.
     expect(context.indexReady).toBe(indexReady)
     expect(context.indexError).toBe(indexError)
-    expect(read()).toBe(context)
   })
 })

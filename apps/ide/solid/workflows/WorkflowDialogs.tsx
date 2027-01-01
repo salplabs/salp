@@ -22,7 +22,7 @@ function WorkflowDialog(props: { request: WorkflowRequest; onResolve: Resolve })
   const choose = (choice: WorkflowChoice) => {
     if (busy() || deciding || immediateAction) return
     // A failed save/discard must leave the original confirmation available for retry.
-    if (props.request.kind === 'close' && choice !== 'cancel') {
+    if (props.request.staysOpen && choice !== 'cancel') {
       immediateAction = true
       try {
         props.onResolve(props.request.id, choice)
@@ -58,7 +58,7 @@ function WorkflowDialog(props: { request: WorkflowRequest; onResolve: Resolve })
       ? [
           {
             choice: 'save' as const,
-            label: props.request.count > 1 ? 'Save All' : 'Save',
+            label: props.request.files.length > 1 ? 'Save All' : 'Save',
             variant: 'solid' as const
           }
         ]

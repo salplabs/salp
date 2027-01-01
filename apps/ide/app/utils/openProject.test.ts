@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { resolveBedrockFileType } from './bedrockFileTypes'
 import { createOpenProject } from './openProject'
 import { captureProjectOperation } from './projectOperation'
@@ -73,26 +73,27 @@ it('keeps the next project unavailable until real canonical documents finish dra
   await selection.close()
 })
 
-it('rejects admission after a real document flush failure, closes old resources and can retry', async () => {
+it('opens the next project after a document of the previous one failed to close', async () => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   const { documents, selection, current } = setup()
   const first = project('first')
-  const failed = project('failed')
+  const next = project('next')
   await selection.begin()(first)
   documents.openInBackground({ path: 'shared.json', content: '{}' })
   const oldController = documents.controller
   const resource = documents.getResource('shared.json')!
   await resource.flush()
   vi.spyOn(resource, 'flush').mockRejectedValueOnce(new Error('Cannot flush old source'))
-  await expect(selection.begin()(failed)).rejects.toThrow('Could not close project')
-  expect(current()).toBeNull()
+  documents.voxelClipboard.set({ blocks: [], size: { x: 1, y: 1, z: 1 } })
+  expect(await selection.begin()(next)).toBe(true)
+  expect(report).toHaveBeenCalledOnce()
+  expect(current()).toBe(next)
   expect(first.session.dispose).toHaveBeenCalledOnce()
-  expect(failed.session.dispose).toHaveBeenCalledOnce()
+  expect(next.session.dispose).not.toHaveBeenCalled()
+  expect(documents.voxelClipboard.get()).toBeNull()
   expect(oldController.sources.active).toBe(false)
   expect(documents.resources.list()).toEqual([])
   expect(documents.getResource('shared.json')).toBeUndefined()
-  const retry = project('retry')
-  expect(await selection.begin()(retry)).toBe(true)
-  expect(current()).toBe(retry)
   await selection.close()
 })
 
@@ -219,14 +220,14 @@ it('waits for the session of the previous project when requests overlap', async 
 })
 
 it('opens the next project after the session of the previous one failed to close', async () => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   const { selection, current } = setup()
   await selection.begin()(project('old', () => Promise.reject(new Error('close failed'))))
-  const replacement = project('replacement')
-  await expect(selection.begin()(replacement)).rejects.toThrow('Could not close project')
-  expect(replacement.session.dispose).toHaveBeenCalledOnce()
-  const retry = project('retry')
-  expect(await selection.begin()(retry)).toBe(true)
-  expect(current()).toBe(retry)
+  const next = project('next')
+  expect(await selection.begin()(next)).toBe(true)
+  expect(report).toHaveBeenCalledOnce()
+  expect(next.session.dispose).not.toHaveBeenCalled()
+  expect(current()).toBe(next)
 })
 
 it.each([true, false])(

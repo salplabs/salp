@@ -17,14 +17,7 @@ it('closes every member of a collapsed feature tab, each of them once', async ()
   let view!: SalpEditorWorkspaceView
   const actions = workspaceActions()
   const wrapper = mountOwner(() => {
-    view = useSalpEditorWorkspace(
-      {
-        documents,
-        ...workspaceDefaults(),
-        projectResourceServices: null
-      },
-      actions
-    )
+    view = useSalpEditorWorkspace({ documents, ...workspaceDefaults() }, actions)
   })
   try {
     view.requestClose([child.id])

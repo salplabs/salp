@@ -1,23 +1,20 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
-import { createEffect, createMemo, createSignal } from '@solidjs/signals'
+import { createEffect, createMemo } from '@solidjs/signals'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createLifetime } from '~/runtime/owner'
-import {
-  useDirtyWorkspaceGuard,
-  type DirtyGuardRequest
-} from '../../composables/useDirtyWorkspaceGuard'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { createDocumentResource } from '../resources/editorResources'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { hasPendingResourceWork, trackResourceWork } from '../resources/resourcePendingWork'
-import { createFileTab } from './ideTabs'
+import { hasRunningWorkNow, trackResourceWork } from '../resources/resourcePendingWork'
+import { createDiffTab, createFileTab, createMediaTab } from './ideTabs'
 import {
   createFeatureCompositeProbe,
   reuseFeatureCompositeProbe,
@@ -28,7 +25,7 @@ describe('useIdeWorkspace', () => {
   it('publishes the start and end of a save', async () => {
     const workspace = useIdeWorkspace()
     const disk = Promise.withResolvers<void>()
-    workspace.resources.bindServices({ saveText: savesText(() => disk.promise) })
+    workspace.resources.bindServices(editorServices({ saveText: savesText(() => disk.promise) }))
     const document = workspace.open({ path: 'slow.ts', content: 'draft' }).active
     await document.commit('edited')
     const owner = createLifetime()
@@ -177,9 +174,6 @@ describe('useIdeWorkspace', () => {
       workspace.openEditorTab(composite, undefined, { activate: false })
       workspace.openMedia({
         path: 'sound.ogg',
-        kind: 'audio',
-        objectUrl: 'blob:background-sound',
-        mime: 'audio/ogg',
         activate: false,
         preview: false
       })
@@ -341,13 +335,13 @@ describe('useIdeWorkspace', () => {
     const flushing = workspace.controller.flush().then(() => {
       flushed = true
     })
-    expect(hasPendingResourceWork(resource)).toBe(true)
+    expect(hasRunningWorkNow(resource)).toBe(true)
     expect(flushed).toBe(false)
     finish()
     await flushing
     expect(resource.source.value).toBe('accepted edit')
     expect(resource.dirty.value).toBe(true)
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
     await workspace.disposeActivation()
   })
   it('uses the injected TabHost resource lifetime instead of creating a document store', () => {
@@ -360,6 +354,16 @@ describe('useIdeWorkspace', () => {
     expect(resources.forPath('src/a.ts')).toHaveLength(1)
     workspace.closeDeleted('src/a.ts')
     expect(resources.list()).toHaveLength(0)
+  })
+
+  it('closes all tabs of a deleted folder, except for its changes', () => {
+    const workspace = useIdeWorkspace()
+    const diff = createDiffTab({ path: 'RP/sounds/a.ogg', patch: '', staged: false })
+    const kept = createMediaTab({ path: 'RP/music/b.ogg', preview: false })
+    for (const tab of [createMediaTab({ path: 'RP/sounds/a.ogg', preview: false }), diff, kept])
+      workspace.openEditorTab(tab)
+    workspace.closeDeleted('RP/sounds')
+    expect(workspace.groupStore.listTabs().map(({ id }) => id)).toEqual([diff.id, kept.id])
   })
 
   it.each(['direct', 'tracked'] as const)(
@@ -525,7 +529,7 @@ describe('useIdeWorkspace', () => {
     const handle = workspace.resources.acquire('texture:test', () =>
       createDocumentResource({
         identity: 'texture:test',
-        path: 'RP/textures/cow.png'
+        file: { path: 'RP/textures/cow.png' }
       })
     )
     await handle.resource.load('0')
@@ -533,7 +537,7 @@ describe('useIdeWorkspace', () => {
 
     expect(workspace.dirtyCount()).toBe(1)
     handle.release()
-    expect(workspace.hasUnsavedChangesNow()).toBe(false)
+    expect(workspace.unsavedWork.filesNow('everything')).toEqual([])
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
   })
 
@@ -563,7 +567,7 @@ describe('useIdeWorkspace', () => {
 
     it('marks every view of a file until it is saved or undone', async () => {
       const { workspace, resource, text, visual, state } = await twoViews()
-      workspace.resources.bindServices({ saveText: savesText(async () => true) })
+      workspace.resources.bindServices(editorServices({ saveText: savesText(async () => true) }))
       const clean = { files: [], count: 0, tabs: [] }
       const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
       expect(state()).toEqual(clean)
@@ -606,7 +610,7 @@ describe('useIdeWorkspace', () => {
       const handle = workspace.resources.acquire('texture:cow', () =>
         createDocumentResource({
           identity: 'texture:cow',
-          path: './RP\\textures\\cow.png'
+          file: { path: './RP\\textures\\cow.png' }
         })
       )
       await handle.resource.load('0')
@@ -817,7 +821,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '{"from":"disk"}',
-        path: 'BP/demo.json'
+        file: { path: 'BP/demo.json' }
       })
     )
     await studio.resource.flush()
@@ -842,7 +846,7 @@ describe('useIdeWorkspace', () => {
     for (const isRead of [true, false]) {
       const workspace = useIdeWorkspace()
       const read = Promise.withResolvers<string>()
-      workspace.resources.bindServices({ readExternalText: () => read.promise })
+      workspace.resources.bindServices(editorServices({ readExternalText: () => read.promise }))
       const studio = workspace.resources.acquireDocument('BP/demo.json')
       if (isRead) {
         read.resolve(onDisk)
@@ -871,11 +875,13 @@ describe('useIdeWorkspace', () => {
 
   it('reports a conflict when the file of a draft is gone', async () => {
     const workspace = useIdeWorkspace()
-    workspace.resources.bindServices({
-      readExternalText: async () => {
-        throw Object.assign(new Error('Missing'), { code: 'not-found' })
-      }
-    })
+    workspace.resources.bindServices(
+      editorServices({
+        readExternalText: async () => {
+          throw Object.assign(new Error('Missing'), { code: 'not-found' })
+        }
+      })
+    )
     const studio = workspace.resources.acquireDocument('BP/demo.json')
     await studio.resource.flush()
     workspace.openInBackground({
@@ -901,7 +907,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '',
-        path: 'BP/demo.json'
+        file: { path: 'BP/demo.json' }
       })
     )
     await previewResource.resource.flush()
@@ -921,12 +927,14 @@ describe('useIdeWorkspace', () => {
   it('waits for canonical source loading when reading a live resource', async () => {
     const workspace = useIdeWorkspace()
     let releaseRead: ((source: string) => void) | undefined
-    workspace.resources.bindServices({
-      readExternalText: () =>
-        new Promise<string>(resolve => {
-          releaseRead = resolve
-        })
-    })
+    workspace.resources.bindServices(
+      editorServices({
+        readExternalText: () =>
+          new Promise<string>(resolve => {
+            releaseRead = resolve
+          })
+      })
+    )
     const handle = workspace.resources.acquireDocument('BP/live.json')
 
     let settled = false
@@ -949,7 +957,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '{"live":true}',
-        path: 'BP/demo.json'
+        file: { path: 'BP/demo.json' }
       })
     )
     await document.resource.commit('{"live":true}\n', { allowInvalid: true })
@@ -995,7 +1003,7 @@ describe('resource-owned Save All', () => {
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const readExternalText = vi.fn(async () => 'canonical')
-    workspace.resources.bindServices({ readExternalText })
+    workspace.resources.bindServices(editorServices({ readExternalText }))
     await expect(resource.revert()).resolves.toBe(true)
     expect(readExternalText).toHaveBeenCalledExactlyOnceWith('hidden.ts')
     expect(resource.source.value).toBe('canonical')
@@ -1008,7 +1016,7 @@ describe('resource-owned Save All', () => {
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
+    workspace.resources.bindServices(editorServices({ saveText: savesText(saveText) }))
     await workspace.saveAll()
     expect(saveText).toHaveBeenCalledExactlyOnceWith('hidden.ts', 'edited')
     expect(workspace.dirtyCount()).toBe(0)
@@ -1017,12 +1025,14 @@ describe('resource-owned Save All', () => {
 
   it('continues after failure and leaves only the failed owner dirty', async () => {
     const workspace = useIdeWorkspace()
-    workspace.resources.bindServices({
-      saveText: savesText(async path => {
-        if (path === 'failed.ts') throw new Error('Permission denied')
-        return true
+    workspace.resources.bindServices(
+      editorServices({
+        saveText: savesText(async path => {
+          if (path === 'failed.ts') throw new Error('Permission denied')
+          return true
+        })
       })
-    })
+    )
     for (const path of ['first.ts', 'failed.ts', 'last.ts']) {
       workspace.openInBackground({ path, content: 'old' })
       await workspace.getResource(path)!.commit('edited')
@@ -1038,7 +1048,7 @@ describe('resource-owned Save All', () => {
   it('persists canonical sources once when a collection and background view share them', async () => {
     const workspace = useIdeWorkspace()
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
+    workspace.resources.bindServices(editorServices({ saveText: savesText(saveText) }))
     workspace.openInBackground({ path: 'shared.ts', content: 'old' })
     const source = workspace.getResource('shared.ts')!
     await source.commit('edited')
@@ -1063,7 +1073,7 @@ describe('resource-owned Save All', () => {
           releases.push(() => resolve(true))
         })
     )
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
+    workspace.resources.bindServices(editorServices({ saveText: savesText(saveText) }))
     // Exceed SAVE_ALL_CONCURRENCY (8) so file-8.ts stays queued behind the active batch.
     for (let index = 0; index < 9; index++) {
       const path = `file-${index}.ts`
@@ -1077,70 +1087,6 @@ describe('resource-owned Save All', () => {
     await expect(pending).rejects.toThrow('Workspace operation is stale')
     expect(saveText).toHaveBeenCalledTimes(8)
     expect(workspace.getResource('file-8.ts')!.dirty.value).toBe(true)
-  })
-
-  it('keeps the leave guard waiting for actual background resource persistence', async () => {
-    const workspace = useIdeWorkspace()
-    let finish!: () => void
-    const saveText = vi.fn(
-      () =>
-        new Promise<boolean>(resolve => {
-          finish = () => resolve(true)
-        })
-    )
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
-    workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
-    await workspace.getResource('hidden.ts')!.commit('edited')
-    const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
-    const guard = useDirtyWorkspaceGuard({
-      dirtyCount: workspace.dirtyCount,
-      hasUnsavedChangesNow: workspace.hasUnsavedChangesNow,
-      writeRequest
-    })
-    const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
-    await settledTick()
-    request()!.resolve('save')
-    await vi.waitFor(() => expect(saveText).toHaveBeenCalledOnce())
-    let settled = false
-    void leaving.then(() => {
-      settled = true
-    })
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    finish()
-    await expect(leaving).resolves.toBe(true)
-  })
-
-  it('does not permit leaving when an edit was queued during a held resource save', async () => {
-    const workspace = useIdeWorkspace()
-    let finish!: () => void
-    const saveText = vi.fn(
-      () =>
-        new Promise<boolean>(resolve => {
-          finish = () => resolve(true)
-        })
-    )
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
-    workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
-    const resource = workspace.getResource('hidden.ts')!
-    await resource.commit('edited')
-    const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
-    const guard = useDirtyWorkspaceGuard({
-      dirtyCount: workspace.dirtyCount,
-      hasUnsavedChangesNow: workspace.hasUnsavedChangesNow,
-      writeRequest
-    })
-    const leaving = guard.confirmLeave('Switch', 'Save?', () => workspace.saveAll())
-    await settledTick()
-    request()!.resolve('save')
-    await vi.waitFor(() => expect(saveText).toHaveBeenCalledOnce())
-    const editing = resource.commit('newer')
-    finish()
-    await editing
-    const result = await leaving.catch(() => false)
-    expect(result).toBe(false)
-    expect(resource.source.value).toBe('newer')
-    expect(resource.dirty.value).toBe(true)
   })
 
   it('keeps an unavailable background persistence service dirty', async () => {

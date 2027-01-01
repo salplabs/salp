@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
@@ -23,10 +24,12 @@ describe('renamed Model preview ownership', () => {
     async createTab => {
       const host = new TabHost({
         registry: createEditorDefinitionRegistry(),
-        resources: new EditorResourceRegistry({
-          readExternalText: async () => '{}',
-          parseJsonc: JSON.parse
-        })
+        resources: new EditorResourceRegistry(
+          editorServices({
+            readExternalText: async () => '{}',
+            parseJsonc: JSON.parse
+          })
+        )
       })
       const workspace = useIdeWorkspace([], { tabHost: host })
       const oldPath = 'RP/models/original.geo.json'

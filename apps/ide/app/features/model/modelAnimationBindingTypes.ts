@@ -99,7 +99,13 @@ export type ModelAnimationBindingOptions = {
   isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
   selectBone: (bone: EditableBone) => void
   applyAnimationEdit: (next: AnimationDocument) => void
-  bindAnimationSource: (next: AnimationDocument, path: string, source: string) => Promise<void>
+  /** Returns false if `replaced` isn't shown any more. */
+  bindAnimationSource: (
+    next: AnimationDocument,
+    path: string,
+    source: string,
+    replaced?: AnimationDocument | null
+  ) => Promise<boolean>
   readAnimationSource: (path: string, isCurrent: () => boolean) => Promise<string | null>
   undo: () => void | Promise<void>
   redo: () => void | Promise<void>

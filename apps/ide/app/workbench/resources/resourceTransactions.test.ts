@@ -18,7 +18,7 @@ async function fixture(limit = 100, reuse = false) {
     store.acquire('document:text:' + path, () =>
       createDocumentResource({
         identity: path,
-        path,
+        file: { path },
         initialSource: path,
         historyLimit: limit,
         onOverlay: ({ source }) => {

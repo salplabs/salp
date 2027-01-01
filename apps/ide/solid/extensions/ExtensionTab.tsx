@@ -2,8 +2,8 @@ import { createSignal, Errored, Show, untrack } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Empty } from '@salplabs/ui'
 import type { TabContribution } from '@salplabs/ide-extension-api'
-import type { DocumentStudioModel } from '../features/studio/documentStudio'
-import { useDocumentStudio } from '../features/studio/useDocumentStudio'
+import type { DocumentStudioModel } from '~/features/studio/ui/documentStudio'
+import { useDocumentStudio } from '~/features/studio/ui/useDocumentStudio'
 
 export function ExtensionTab(props: {
   model: DocumentStudioModel<{ path: string; render: TabContribution['render'] }>

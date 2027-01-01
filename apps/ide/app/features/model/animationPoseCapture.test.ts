@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Model } from '@salplabs/model-viewer/scene'
-import { createAnimationPoseCommands } from './runtime/animationPoseCommands'
+import { createAnimationPoses } from './runtime/animation/poses'
 
 class TestModel extends Model {
   protected override async loadTexture() {
@@ -33,11 +33,10 @@ async function capture(rest: boolean) {
     bones: { body: { position: [0, 1, 0], rotation: [10, 0, 0], scale: 1.5 } }
   })
   model.animator.play('animation.wolf.walk')
-  const commands = createAnimationPoseCommands({
-    previewRef: () => ({ getViewer: () => ({ getModel: () => model }) }),
-    isElementLocked: () => false
-  } as unknown as Parameters<typeof createAnimationPoseCommands>[0])
-  const poses = commands.captureAnimationPoses()
+  const poses = createAnimationPoses(
+    { isElementLocked: () => false } as never,
+    { viewer: { current: () => ({ getModel: () => model }) } } as never
+  ).capture()
   model.dispose()
   return poses?.body
 }

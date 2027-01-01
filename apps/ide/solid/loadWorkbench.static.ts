@@ -1,4 +1,4 @@
-import { installIdeEditors } from './features/editors'
+import { installIdeEditors } from './editors'
 import { createWorkbenchHost } from './runtime/host'
 import { mountWorkbenchSession } from './runtime/mount'
 import { createShellOutlets, mountSolidShell } from './shell/mountShell'

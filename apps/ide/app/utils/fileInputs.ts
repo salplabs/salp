@@ -5,7 +5,7 @@ import {
 } from '@salplabs/ide-core/workspace'
 import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { ProjectOperation } from './projectOperation'
 
 /** Captures disk and live inputs without replacing them with clean source-cache entries. */

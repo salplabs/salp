@@ -1,28 +1,22 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import { useToast } from '~/composables/useToast'
-import { useEditorPrefs } from '~/composables/useEditorPrefs'
-import { useIdePrefs } from '~/composables/useIdePrefs'
-import { useIdeGitStatus } from '~/composables/useIdeGitStatus'
-import { useIdeExtensions } from '~/composables/useIdeExtensions'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import { useProjectConfig } from '~/composables/useProjectConfig'
-import { useProjectFiles } from '~/composables/useProjectFiles'
-import { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
-import { useLanguageService } from '~/composables/useLanguageService'
-import { useSidebarRequests } from '~/composables/useSidebarRequests'
-import { useTerminalSessions } from '~/composables/useTerminalSessions'
+import { useToast } from '~/shell/useToast'
+import { useEditorPrefs } from '~/shell/useEditorPrefs'
+import { useIdePrefs } from '~/shell/useIdePrefs'
+import { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import { useIdeExtensions } from '~/extensions/useIdeExtensions'
+import { useProjectConfig } from '~/project/useProjectConfig'
+import { useProjectFiles } from '~/files/useProjectFiles'
+import { useIdePreviewServices } from '~/files/useIdePreviewServices'
+import { useIdeFileMutations } from '~/files/useIdeFileMutations'
+import { useLanguageService } from '~/language/useLanguageService'
+import { useSidebarRequests } from '~/shell/useSidebarRequests'
+import { useTerminalSessions } from '~/shell/useTerminalSessions'
+import { useProjectSearch } from '~/project/useProjectSearch'
+import { useCommandBarSearch } from '~/shell/useCommandBarSearch'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { browserStorage } from '~/utils/persistentStorage'
 import { isOpenedFilePath } from '~/utils/openedFiles'
-import { preferenceSnapshot } from '~/utils/idePreferences'
-import {
-  createProject,
-  createProjectGuard,
-  createLibrary,
-  restoreProject,
-  watchProject
-} from './project'
+import { createProject, createLibrary, restoreProject, watchProject } from './project'
 import {
   createLayout,
   createLayoutDialogs,
@@ -31,16 +25,17 @@ import {
   createSidebarLayout
 } from './layout'
 import { createActions, connectAgent, commandSources } from './actions'
-import { createBuilds, createBuildTargets, createExportDialog } from './build'
+import { createBuilds, createBuildTargets, createExportDialog, createProjectExport } from './build'
 import { createCreation } from './creation'
 import { connectDesktop } from './desktop'
-import { createFeatureTabs, createSavedGroups, createProjectCommands } from './documents'
-import { createEditor, createEditorServices, createPreviews, provideEditorPreviews } from './editor'
+import { createFeatureTabs, createSavedGroups } from './documents'
+import { createEditor, createEditorServices, provideEditorPreviews } from './editor'
 import { createFeatures } from './features'
 import {
   createExtensionFiles,
   createFileCommands,
   createFileIntake,
+  createFileOpeners,
   trackFiles,
   watchGit
 } from './files'
@@ -140,39 +135,30 @@ export function createSession() {
     refreshExplorer
   })
   const { closing, recovery, activation: initialRestore } = projectDocuments
-  const guard = createProjectGuard({ workspace, documents, editor, recovery, toast })
-  const { withDirtyGuard, saveAll } = guard
+  const { withDirtyGuard, saveAll } = closing
 
   // Previews, and opening files
   const previewServices = useIdePreviewServices({
     workspace,
     lifetime,
     documents,
+    openedFiles,
     languageService,
     files: projectFiles,
     refreshGitStatus: refreshGitStatusQuietly,
     packRoots: config.packRoots,
     settleEdits: projectDocuments.flushOverlays,
-    removeFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
     projectNamespace: config.projectNamespace,
     fileCreated: refreshExplorer
   })
-  const previews = createPreviews(project, previewServices)
-  const fileOpeners = useIdeFileOpeners({
-    workspace,
-    openedFiles,
-    documents,
+  const fileOpeners = createFileOpeners({
+    project,
     panels,
+    config,
     languageService,
-    modelPreviewContext: previews.model,
-    textureContext: previews.image,
     requestFeatureGroup: previewServices.requestFeatureGroup,
-    editor,
-    structureRoot: () => config.packRoots().behaviorPack ?? 'BP',
-    savedGroups: {
-      enabled: () => preferenceSnapshot().openSavedGroupForFile,
-      openForFile: savedTabGroups.openForFile
-    }
+    savedTabGroups,
+    editor
   })
   const { openExplorerFile, navigation: locations } = fileOpeners
   const files = createFileCommands({
@@ -200,20 +186,25 @@ export function createSession() {
     showProblems: panelLayout.showProblems
   })
   const terminal = useTerminalSessions(workspace)
-  const projectCommands = createProjectCommands(
-    project,
-    {
-      languageService,
-      buildProfiles: config.buildProfiles,
-      editor,
-      toast,
-      activeFilePath,
-      openExplorerFile,
-      commandBarOpen: dialogs.commandBarOpen
-    },
-    builds,
-    projectFiles
-  )
+  const commandBar = useCommandBarSearch({
+    lifetime,
+    languageService,
+    editor,
+    commandBarOpen: dialogs.commandBarOpen,
+    activeFilePath,
+    openExplorerFile,
+    listProjectFiles: projectFiles.list
+  })
+  const projectSearch = useProjectSearch({
+    lifetime,
+    documents,
+    toast,
+    markProjectIndexDirty: publisher.markProjectIndexDirty
+  })
+  const projectExport = createProjectExport(project, builds, {
+    buildProfiles: config.buildProfiles,
+    toast
+  })
   const contentLog = createContentLog(
     workspace,
     bottomPanel,
@@ -224,7 +215,7 @@ export function createSession() {
     project,
     builds,
     idePrefs,
-    projectCommands,
+    projectExport,
     config,
     scriptDebugger,
     toast,
@@ -246,7 +237,7 @@ export function createSession() {
     previewServices,
     projectFiles,
     build,
-    projectCommands,
+    commandBar,
     config,
     fileOpeners,
     showEditor,
@@ -306,11 +297,17 @@ export function createSession() {
 
   // What the user sees: editors, sidebar, agent, menus and the bottom panel
   provideEditorPreviews(workspace, git, config)
-  const services = createEditorServices({
+  createEditorServices({
     project,
-    previews,
+    config,
+    projectFiles,
+    projectDocuments,
+    previewServices,
     languageService,
     refreshGitStatusQuietly,
+    deleteFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
+    fileCreated: refreshExplorer,
+    webProjectRoot: files.webProjectRoot,
     importExternalFile: path =>
       isOpenedFilePath(path) ? fileIntake.importOpened(path) : vanillaResources.importFile(path),
     requestSetup: creation.textureSetup.show,
@@ -327,7 +324,8 @@ export function createSession() {
     languageService,
     previewServices,
     projectFiles,
-    projectCommands,
+    projectSearch,
+    projectExport,
     config,
     fileOpeners,
     fileIntake,
@@ -336,7 +334,7 @@ export function createSession() {
     creation,
     vanillaImport,
     withDirtyGuard,
-    withFileGuard: guard.withFileGuard,
+    withFileGuard: closing.withFileGuard,
     featureGroups: featureTabs.explorerFeatureGroups,
     duplicateFeature: featureStudio.duplicate,
     worldRoots: worldFolders.roots,
@@ -347,9 +345,10 @@ export function createSession() {
     requestClose: closing.request,
     applyMutation: applyUserMutation
   })
-  const sources = { project, layout, projectCommands, config, targets, featureStudio }
+  const sources = { project, layout, config, targets, featureStudio }
   const { agent, actions: agentActions } = connectAgent({
     ...sources,
+    projectSearch,
     ready: () => hasProject() && !initialRestore.pending(),
     sidebarHost,
     languageService,
@@ -358,6 +357,7 @@ export function createSession() {
   const { ideActions, actionContext } = createActions({
     ...sources,
     builds,
+    projectExport,
     panelLayout,
     sidebarLayout,
     sidebarRequests,
@@ -370,6 +370,7 @@ export function createSession() {
     editor,
     toast,
     withDirtyGuard,
+    revertActive: closing.revertActive,
     navigation: locations,
     restartLanguageServer: language.restartLanguageServer,
     lint: lint.commands,
@@ -382,9 +383,8 @@ export function createSession() {
   })
   connectDesktop({
     project,
-    guard,
+    closing,
     git,
-    flushTab: id => editor()?.flushTab(id),
     disconnect: languageService.disconnect,
     toast,
     shortcuts,
@@ -422,9 +422,26 @@ export function createSession() {
   const libraryVisible = createMemo(
     () => !initialRestore.pending() && (!hasEditor() || panels.activePanel() === 'library')
   )
+  const editors = createEditor({
+    project,
+    editorPrefs,
+    idePrefs,
+    extensions,
+    previewServices,
+    config,
+    projectDocuments,
+    languageService,
+    fileOpeners,
+    files,
+    vanillaResources,
+    extensionProjectFiles,
+    revealPath: sidebarRequests.revealInExplorer
+  })
+  const command = commandSources(dialogs, commandBar, config, featureTabs, openExplorerFile)
+  const exportDialog = createExportDialog(workspace, projectExport, config, worlds)
+
   return {
     project,
-    guard,
     closing,
     shortcuts,
     worlds,
@@ -438,7 +455,7 @@ export function createSession() {
     sidebarLayout,
     output,
     agent,
-    files: { intake: fileIntake, conflicts: project.openedFileAccess.conflicts },
+    files: { intake: fileIntake, conflicts: project.fileConflicts },
     shell: {
       panels,
       extensions,
@@ -462,30 +479,13 @@ export function createSession() {
     library: { ...library, recovery, visible: libraryVisible },
     sidebar: { savedGroups: savedTabGroups, host: sidebarHost },
     setEditor,
-    editor: createEditor({
-      project,
-      editorPrefs,
-      idePrefs,
-      extensions,
-      services,
-      previewServices,
-      config,
-      projectDocuments,
-      languageService,
-      fileOpeners,
-      files,
-      vanillaResources,
-      extensionProjectFiles,
-      listFiles: projectFiles.listShown,
-      revealPath: sidebarRequests.revealInExplorer
-    }),
-    runtime: services.runtime,
-    command: commandSources(dialogs, projectCommands, config, featureTabs, openExplorerFile),
+    editor: editors,
+    command,
     featureStudio: featureStudio.pane,
     creation,
     deviceLink: targets.deviceLink,
     liveReload: targets.liveReload,
     buildMethod: targets.buildMethod,
-    exportDialog: createExportDialog(workspace, projectCommands, config, worlds)
+    exportDialog
   }
 }

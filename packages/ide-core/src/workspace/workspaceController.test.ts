@@ -591,7 +591,10 @@ it('moves open resources after the files and before the workspace updates', asyn
   workspace.sources.set('a.png', new Uint8Array([1]))
   await workspace.renamePath('a.png', 'b.png', {
     renameOnDisk: async () => void steps.push('disk'),
-    remap: (from, to) => void steps.push(`${from} to ${to}`),
+    remap(from, to) {
+      steps.push(`${from} to ${to}`)
+      workspace.sources.remap(from, to)
+    },
     async publishMutation() {
       steps.push('workspace')
       expect(workspace.sources.getBytes('b.png')).toEqual(new Uint8Array([1]))
@@ -722,7 +725,7 @@ it('remaps dirty assets and invalidates clean caches across rename, rescan, and 
   await workspace.renamePath('RP', 'Pack', {
     renameOnDisk: async () => {},
     publishMutation: async () => {},
-    remap: () => {}
+    remap: (from, to) => workspace.sources.remap(from, to)
   })
   expect(workspace.sources.getBytes('RP/live.png')).toBeNull()
   expect(workspace.sources.getBytes('RP/clean.png')).toBeNull()

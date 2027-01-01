@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 
@@ -193,13 +194,14 @@ describe('canonical binary persistence', () => {
   it('releases the current project-byte subscription when a renamed resource closes', async () => {
     const listeners = new Map<string, (bytes: Uint8Array) => void>()
     const released: string[] = []
+    const file = { path: 'before.bin' }
     const resource = createProjectBinaryResource<number>({
       identity: 'texture:before.bin',
-      path: 'before.bin',
+      file,
       decode: bytes => bytes[0]!,
       encode: value => new Uint8Array([value]),
       clone: value => value,
-      services: {
+      services: editorServices({
         subscribeBytes: (path, listener) => {
           listeners.set(path, listener)
           return () => {
@@ -207,12 +209,13 @@ describe('canonical binary persistence', () => {
             listeners.delete(path)
           }
         }
-      }
+      })
     })
     try {
       await resource.load(new Uint8Array([1]))
       expect([...listeners.keys()]).toEqual(['before.bin'])
-      resource.remapPath?.('before.bin', 'after.bin')
+      file.path = 'after.bin'
+      resource.filesMoved?.('before.bin', 'after.bin')
       expect([...listeners.keys()]).toEqual(['after.bin'])
       expect(released).toEqual(['before.bin'])
       await resource.close?.()
@@ -322,16 +325,16 @@ it('keeps the successful image baseline when a sidecar save fails, so retry does
   let failSidecar = true
   const resource = createProjectBinaryResource<number>({
     identity: 'texture:partial-save.bin',
-    path: 'partial-save.bin',
+    file: { path: 'partial-save.bin' },
     decode: bytes => bytes[0]!,
     encode: value => new Uint8Array([value]),
     clone: value => value,
-    services: {
+    services: editorServices({
       readExternalBytes: async () => disk.slice(),
       saveBytes: async (_path, bytes) => {
         disk = bytes.slice()
       }
-    },
+    }),
     afterSave: async () => {
       if (failSidecar) throw new Error('Sidecar could not be saved')
     }

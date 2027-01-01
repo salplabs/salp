@@ -1,6 +1,6 @@
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 
 /**
  * A project-selection test double with the production command/publication boundary. `documents` get

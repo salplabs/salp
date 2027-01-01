@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { whenSettled } from '~/runtime/settled'
@@ -24,18 +25,20 @@ const geometrySource =
 
 async function setup(failSidecar = false, throwMissing = false, commitCurve = true) {
   const disk = new Map<string, string>([[geometryPath, geometrySource]])
-  const resources = new EditorResourceRegistry({
-    readExternalText: async path => {
-      if (throwMissing && !disk.has(path)) throw new DOMException('Not found', 'NotFoundError')
-      return disk.get(path)
-    },
-    parseJsonc: JSON.parse,
-    saveText: savesText(async (path, source) => {
-      if (failSidecar && path === animationEditorDataPath(animationPath))
-        throw new Error('curve write failed')
-      disk.set(path, source)
+  const resources = new EditorResourceRegistry(
+    editorServices({
+      readExternalText: async path => {
+        if (throwMissing && !disk.has(path)) throw new DOMException('Not found', 'NotFoundError')
+        return disk.get(path)!
+      },
+      parseJsonc: JSON.parse,
+      saveText: savesText(async (path, source) => {
+        if (failSidecar && path === animationEditorDataPath(animationPath))
+          throw new Error('curve write failed')
+        disk.set(path, source)
+      })
     })
-  })
+  )
   const factory = createModelEditSetup({
     tab: createModelEditTab({ path: geometryPath, animationPath }),
     resources

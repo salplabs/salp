@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
+import { isReloadableTab } from '~/workbench/editor/tabs'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTabs'
 
@@ -46,7 +47,7 @@ it('reuses a file view per contribution and closes only the owning extension’s
     .createGroups({ session: tabHost.acquire(initialTab), onReloadPreview }, null)
     .flatMap(group => group.actions)
   expect(localActions.map(action => action.title)).toEqual(['Reload'])
-  expect(initialTab.lifecycle?.reloadable).toBe(true)
+  expect(isReloadableTab(initialTab)).toBe(true)
   await localActions[0]?.run?.()
   expect(onReloadPreview).toHaveBeenCalledOnce()
   expect(first()).toBe(true)

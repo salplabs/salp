@@ -1,5 +1,5 @@
 import { createMemo, createSignal, getContext, getOwner } from '@solidjs/signals'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { menuSectionsFromActions, type IdeMenuSections } from '~/utils/contextMenu'
 import type { ActionContext, IdeAction, IdeActionGroup } from '~/utils/actions'
 import { FeatureTabProjectKey } from './featureTabProject'
@@ -9,6 +9,7 @@ import type { SerializedTabGroup } from './tabGroups'
 import type { FeatureTabMenuMember } from './featureTabMenuTypes'
 import { createFileSearch } from '~/components/fileSearch'
 import type { IdeTab } from './ideTabs'
+import { isReloadableTab } from './tabs'
 import type { TabLabels } from './tabLabels'
 import type { EditorGroupActions, EditorGroupInput } from './groupInput'
 
@@ -283,7 +284,7 @@ export function createTabMenu(
         run: () => (tab.preview ? actions.pin(id) : actions.unpin(id))
       }
     ]
-    if (tab.lifecycle?.reloadable)
+    if (isReloadableTab(tab))
       state.push({
         id: 'tab.reloadPreview',
         title: 'Reload Preview',

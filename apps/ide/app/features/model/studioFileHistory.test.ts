@@ -220,7 +220,7 @@ describe('studio file history', () => {
   })
 
   it('follows a rename of a created file, and undoes past one deleted elsewhere', async () => {
-    const { disk, files, history, live } = fixture({ 'entity.json': '1' })
+    const { disk, resources, history, live } = fixture({ 'entity.json': '1' })
     await history.writeAll([
       { path: 'entity.json', before: '1', after: '2' },
       { path: 'geo.json', before: null, after: '{}' }
@@ -229,7 +229,7 @@ describe('studio file history', () => {
     disk.delete('gone.json')
     disk.set('moved.json', disk.get('geo.json')!)
     disk.delete('geo.json')
-    files.remapPath('geo.json', 'moved.json')
+    resources.moveFiles('geo.json', 'moved.json')
     expect(await history.undo()).toBe('done')
     expect(await history.undo()).toBe('done')
     expect([...disk.keys()]).toEqual(['entity.json'])

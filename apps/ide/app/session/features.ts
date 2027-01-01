@@ -5,13 +5,13 @@ import { decodeImageBytes, imageDataToPngBytes } from '~/shared/image/imageCodec
 import { createFeatureThumbnails } from '~/shared/preview/featureThumbnails'
 import { appThumbnailStore } from '~/shared/preview/thumbnailStore'
 import { previewRelease } from '~/shared/preview/layeredFiles'
-import { useVanillaResources } from '~/composables/useVanillaResources'
-import type { PreviewServices } from '~/composables/useIdePreviewServices'
-import type { ProjectFiles } from '~/composables/useProjectFiles'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
-import type { useLanguageService } from '~/composables/useLanguageService'
-import type { useToast } from '~/composables/useToast'
+import { useVanillaResources } from '~/files/useVanillaResources'
+import type { PreviewServices } from '~/files/useIdePreviewServices'
+import type { ProjectFiles } from '~/files/useProjectFiles'
+import type { ProjectConfig } from '~/project/useProjectConfig'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
+import type { useLanguageService } from '~/language/useLanguageService'
+import type { useToast } from '~/shell/useToast'
 import { publishOutsideChanges } from '~/utils/outsideChanges'
 import { isOpenedFilePath } from '~/utils/openedFiles'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
@@ -39,7 +39,8 @@ export function createFeatures(options: {
     toast,
     refreshExplorer
   } = options
-  const { modelPreviewContext: context, requestFeatureGroup } = previewServices
+  const { requestFeatureGroup } = previewServices
+  const context = () => (workspace.project() ? documents.resources.services.contexts.model : null)
   const { publisher } = projectFiles
   const { packRoots, projectNamespace, resolveProjectFileIcon } = options.config
   const { openExplorerFile, openExplorerFileFromEditor } = fileOpeners
@@ -70,7 +71,7 @@ export function createFeatures(options: {
     publishOutsideChanges(changes, {
       isCurrent: operation.isCurrent,
       sources: operation.sources,
-      assets: previewServices.previewAssetStore(),
+      assets: documents.resources.services.contexts.model.assetStore ?? null,
       thumbnails: featureThumbnails,
       openText: documents.getResource,
       openTextPaths: () =>
@@ -105,7 +106,7 @@ export function createFeatures(options: {
     created: refreshExplorer
   })
   const vanillaImport = createLatePart(async () => {
-    const { useVanillaImport } = await import('~/composables/useVanillaImport')
+    const { useVanillaImport } = await import('~/files/useVanillaImport')
     return () =>
       useVanillaImport({
         lifetime,

@@ -1019,6 +1019,30 @@ it.each([
   }
 })
 
+it.each([
+  [false, '/project/BP/a.json', 'Path copied'],
+  [true, 'BP/a.json', 'Relative path copied']
+])('says which path the keyboard copied (Shift %s)', async (shiftKey, description, title) => {
+  const f = fixture()
+  Object.assign(f.host, { projectPath: '/project' })
+  vi.stubGlobal('navigator', {
+    platform: 'Linux',
+    clipboard: { writeText: vi.fn(async () => {}) }
+  })
+  try {
+    f.commands.onKeydown(
+      { key: 'c', ctrlKey: true, altKey: true, shiftKey, preventDefault: vi.fn() } as never,
+      file('BP/a.json'),
+      []
+    )
+    await vi.waitFor(() =>
+      expect(f.add).toHaveBeenCalledWith(expect.objectContaining({ title, description }))
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('keeps Cyrillic typeahead on Mac when Option is not held', () => {
   const f = fixture()
   const findInFolder = vi.fn()

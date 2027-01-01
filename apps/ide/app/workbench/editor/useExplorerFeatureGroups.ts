@@ -1,10 +1,11 @@
 import { createSignal, onCleanup } from '@solidjs/signals'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { SidebarFeatureGroups } from '~/shared/sidebarHost'
 import type { FeatureGroupView } from '~/shared/featureGroups'
 import type { ProjectLifetime } from '~/utils/projectOperation'
 import { sameDocumentPath } from './documentIdentity'
 import type { FeatureTabProject } from './featureTabProject'
+import { portableTab } from './editorTabRecovery'
 import { openSavedTabView } from './savedTabViews'
 
 /** Explorer admission uses the same lazy graph, resource owners and view reconstruction as tab navigation. */
@@ -142,9 +143,7 @@ export function useExplorerFeatureGroups(options: {
         if (!source || !pane) return
         // Existing membership and foreign panes keep their own view lifecycles.
         if (documents.tabGroups.groupForTab(anchorId) || !pane.tabIds.includes(anchorId)) {
-          const descriptor = await operation.run(() =>
-            documents.tabHost.serializeTabMetadata(source)
-          )
+          const descriptor = portableTab(source)
           anchorId = await operation.run(() =>
             openSavedTabView(
               {

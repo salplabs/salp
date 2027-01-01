@@ -116,7 +116,8 @@ async function checkArchitecture() {
   for (const [directory, generic] of [
     ['packages/ui/src', true],
     ['packages/ui/gallery', true],
-    ['apps/ide/solid', false]
+    ['apps/ide/solid', false],
+    ['apps/ide/app/features', false]
   ]) {
     for (const path of await files(resolve(root, directory))) {
       if (!/\.[cm]?tsx?$/.test(path) || /(?:\.test\.|\.d\.ts$|\/legacy\/)/.test(path)) continue

@@ -1,21 +1,21 @@
-import { describe, expect, it, vi } from 'vite-plus/test'
-import { composeIdeEditorContexts } from './featureComposition'
+import { expect, it, vi } from 'vite-plus/test'
+import { featureContexts } from './featureComposition'
 
-describe('featureComposition', () => {
-  it('lends structures the images of the project without the texture studio', () => {
-    const texture = { id: 'image' }
-    const contexts = composeIdeEditorContexts({
-      model: { id: 'model' },
-      texture: texture as never,
-      particle: { id: 'particle' },
-      textureActions: { updatePreview: vi.fn(), requestSetup: vi.fn() },
-      project: () => ({}),
-      controller: () => ({ sources: { active: true } as never })
-    })
-    expect(contexts.structure).toBe(texture)
-    expect(contexts.texture).not.toBe(texture)
-    expect(contexts.texture).toMatchObject(texture)
-    expect(contexts.model).toEqual({ id: 'model' })
-    expect(contexts.particle).toEqual({ id: 'particle' })
+it('adds what the texture studio asks the window for', () => {
+  const requestSetup = vi.fn()
+  const contexts = featureContexts({
+    model: { id: 'model' } as never,
+    image: { id: 'image' } as never,
+    particle: { id: 'particle' } as never,
+    textureActions: { requestSetup },
+    isCurrent: () => true
   })
+  expect(contexts).toMatchObject({
+    model: { id: 'model' },
+    texture: { id: 'image' },
+    particle: { id: 'particle' }
+  })
+  const setup = { path: 'RP/a.png', width: 16, height: 16 }
+  contexts.texture.actions!.requestSetup(setup)
+  expect(requestSetup).toHaveBeenCalledExactlyOnceWith(setup)
 })

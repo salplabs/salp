@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import {
   createMemo as createDerived,
@@ -7,8 +8,8 @@ import {
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
@@ -372,11 +373,13 @@ it.each([undefined, 'animation'])(
     const f = fixture()
     const documents = f.documents
     documents.tabHost.configureRegistry(createEditorDefinitionRegistry())
-    documents.resources.bindServices({
-      parseJsonc: JSON.parse,
-      readExternalText: f.readText,
-      saveText: savesText(vi.fn(async () => {}))
-    })
+    documents.resources.bindServices(
+      editorServices({
+        parseJsonc: JSON.parse,
+        readExternalText: f.readText,
+        saveText: savesText(vi.fn(async () => {}))
+      })
+    )
     const anchor = documents.open({
       path: 'BP/entities/cow.json',
       content: '{}',

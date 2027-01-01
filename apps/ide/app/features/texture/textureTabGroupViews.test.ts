@@ -16,7 +16,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
   vi.restoreAllMocks()
 })
-function setup() {
+function setup(exists = async (_path: string) => true) {
   const documents = useIdeWorkspace([], {
     tabHost: new TabHost({
       registry: createEditorDefinitionRegistry([
@@ -27,7 +27,7 @@ function setup() {
   })
   const project = {
     locationKey: '/project',
-    fs: { readBytes: async () => new Uint8Array([1]) }
+    fs: { exists }
   } as unknown as OpenedProject
   const left = documents.focusedGroupId()
   const anchor = documents.open({ path: 'anchor.ts', content: 'anchor', preview: false }).tab
@@ -40,14 +40,10 @@ function setup() {
 }
 
 describe('texture group-owned views', () => {
-  it('reconstructs a texture preview and association through its cold factory with independent URL ownership', async () => {
-    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-texture')
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  it('copies a texture with its texture set into another group', async () => {
     const test = setup()
     const source = createTextureTab({
       path: 'RP/shared.png',
-      objectUrl: 'blob:foreign-texture',
-      mime: 'image/png',
       textureSetPath: 'RP/shared.texture_set.json',
       preview: false
     })
@@ -62,44 +58,29 @@ describe('texture group-owned views', () => {
     expect(copy).toMatchObject({
       kind: 'image',
       path: source.path,
-      textureSetPath: source.textureSetPath,
-      objectUrl: 'blob:local-texture'
+      textureSetPath: source.textureSetPath
     })
     expect(copy).not.toBe(source)
-    expect(create).toHaveBeenCalledOnce()
     expect(test.documents.tabGroups.groupForTab(source.id)?.tabIds).toEqual(originalIds)
-    test.documents.closeTab(copy.id)
-    expect(revoke).toHaveBeenCalledWith('blob:local-texture')
-    expect(revoke).not.toHaveBeenCalledWith('blob:foreign-texture')
-    test.documents.closeTab(source.id)
-    expect(revoke).toHaveBeenCalledWith('blob:foreign-texture')
   })
 
-  it('releases a cancelled texture allocation without changing the original view', async () => {
+  it('opens nothing if the request ends while the file is looked up', async () => {
     let current = true
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+    const test = setup(async () => {
       current = false
-      return 'blob:cancelled-local'
+      return true
     })
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const test = setup()
-    const source = createTextureTab({
-      path: 'RP/shared.png',
-      objectUrl: 'blob:foreign',
-      mime: 'image/png',
-      preview: false
-    })
+    const source = createTextureTab({ path: 'RP/shared.png', preview: false })
     test.documents.openEditorTab(source)
     await whenSettled()
-    expect(await openTabGroupView({ ...test.host, isCurrent: () => current }, source.id)).toBeNull()
+    await expect(
+      openTabGroupView({ ...test.host, isCurrent: () => current }, source.id)
+    ).rejects.toThrow('stale')
     expect(
       test.documents
         .tabs()
         .filter(tab => tab.kind === 'image')
         .map(tab => tab.id)
     ).toEqual([source.id])
-    expect(source.objectUrl).toBe('blob:foreign')
-    expect(revoke).toHaveBeenCalledWith('blob:cancelled-local')
-    expect(revoke).not.toHaveBeenCalledWith('blob:foreign')
   })
 })

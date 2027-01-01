@@ -1,5 +1,6 @@
-import { savesText } from '../../../test/savedFiles'
 // @vitest-environment jsdom
+import { editorServices } from '../../../test/editorServices'
+import { savesText } from '../../../test/savedFiles'
 import { workspaceActions, workspaceDefaults } from '../../../test/editorWorkspace'
 import { createLifetime } from '~/runtime/owner'
 import { flush } from '@solidjs/signals'
@@ -11,12 +12,13 @@ it('does not republish a pending canonical document after activation clear', asy
   const documents = useIdeWorkspace()
   let finish!: (value: string) => void
   const publishOverlay = vi.fn()
-  const props = {
-    documents,
-    ...workspaceDefaults(),
-    publishOverlay,
-    projectResourceServices: { readText: vi.fn(async () => '{}') }
-  }
+  documents.provideServices(controller => {
+    const { runWrite } = controller.captureOperation()
+    return editorServices({
+      publishOverlay: (...overlay) => runWrite(() => publishOverlay(...overlay))
+    })
+  })
+  const props = { documents, ...workspaceDefaults() }
   const owner = createLifetime()
   owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))
   try {
@@ -58,8 +60,7 @@ it('closes the old path on the language server when a file moves', async () => {
     documents,
     ...workspaceDefaults(),
     lspClient: { dropFile } as never,
-    toFileUri: (path: string) => `file:///${path}`,
-    projectResourceServices: { readText: vi.fn(async () => '') }
+    toFileUri: (path: string) => `file:///${path}`
   }
   const owner = createLifetime()
   try {
@@ -86,17 +87,13 @@ it.each([
   async (command, formatOnSaveJson, rewritten) => {
     const documents = useIdeWorkspace()
     const saveText = vi.fn(async () => true)
-    const props = {
-      documents,
-      ...workspaceDefaults(),
-      formatOnSaveJson,
-      saveText: savesText(saveText),
-      projectResourceServices: {
-        readText: vi.fn(async () => '{}'),
-        formatText: async (_path: string, source: string) =>
-          `${JSON.stringify(JSON.parse(source), null, '\t')}\n`
-      }
-    }
+    documents.provideServices(() =>
+      editorServices({
+        saveText: savesText(saveText),
+        formatText: async (_path, source) => `${JSON.stringify(JSON.parse(source), null, '\t')}\n`
+      })
+    )
+    const props = { documents, ...workspaceDefaults(), formatOnSaveJson }
     const owner = createLifetime()
     try {
       const workspace = owner.run(() => useSalpEditorWorkspace(props, workspaceActions()))

@@ -170,12 +170,13 @@ const noTrackedNow = defineRule({
 const APP = '/apps/ide/app/'
 const SOLID = '/apps/ide/solid/'
 
-// State and logic must work without the components that show them.
+// State and logic must work without the components that show them. The components of a feature are in
+// its `ui` folder.
 const noSolidInApp = defineRule({
   meta: {
     messages: {
       solid:
-        '`app/` holds state and logic and knows no components. Move this code to `solid/`, or pass in what it needs.'
+        '`app/` holds state and logic and knows no components. Move this code to `solid/` or to the `ui` folder of the feature, or pass in what it needs.'
     }
   },
   create(context) {
@@ -184,13 +185,17 @@ const noSolidInApp = defineRule({
     if (start < 0) return {}
     const app = file.slice(0, start + APP.length)
     const solid = file.slice(0, start) + SOLID
+    const isComponent = path =>
+      path.startsWith(solid) ||
+      (path.startsWith(app) && /^features\/[^/]+\/ui\//.test(path.slice(app.length)))
+    if (isComponent(file)) return {}
     const check = node => {
       const path = node.source?.value
       if (typeof path !== 'string') return
       const target = /^[~@]\//.test(path)
         ? posix.join(app, path.slice(2))
         : posix.join(posix.dirname(file), path)
-      if (target.startsWith(solid)) context.report({ node, messageId: 'solid' })
+      if (isComponent(target)) context.report({ node, messageId: 'solid' })
     }
     return {
       ImportDeclaration: check,

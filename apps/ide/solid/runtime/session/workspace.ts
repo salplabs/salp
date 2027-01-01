@@ -1,6 +1,4 @@
-import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import { mapArray, onCleanup, runWithOwner } from '@solidjs/signals'
-import { parseJsonc } from '@salplabs/ide-runtime/browser/shell'
 import {
   useSalpEditorWorkspace,
   type SalpEditorWorkspaceInput
@@ -12,7 +10,7 @@ import type { EditorWorkspaceDependencies } from '../serviceContracts'
 
 /** Getter inputs retain one canonical controller while preferences and services change. */
 export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): EditorWorkspace {
-  const { editor, command, status, runtime, setEditor } = session
+  const { editor, command, status, setEditor } = session
   const input = {
     documents: editor.documents,
     get fontSize() {
@@ -42,28 +40,10 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
     get lspConnection() {
       return editor.language.connection()
     },
-    parseJsonc,
     get toFileUri() {
       return editor.toFileUri
     },
-    resolveFileIcon: command.resolveProjectFileIcon,
-    get editorContexts() {
-      return editor.contexts
-    },
-    get projectResourceServices() {
-      return editor.resourceServices
-    },
-    saveText: editor.saveText,
-    saveBytes: editor.saveBytes,
-    readExternalText: editor.readExternalText,
-    readExternalBytes: editor.readExternalBytes,
-    ...runtime,
-    listProjectFiles: editor.listFiles,
-    webProjectRoot: editor.webRoot,
-    publishOverlay: (path: string, source: DraftSource, dirty: boolean) =>
-      editor.onOverlay({ path, source, dirty }),
-    publishBinaryOverlay: (path: string, bytes: Uint8Array, dirty: boolean) =>
-      editor.onImageOverlay({ path, bytes, dirty })
+    resolveFileIcon: command.resolveProjectFileIcon
   } satisfies SalpEditorWorkspaceInput
   const api = useSalpEditorWorkspace(input, {
     requestClose: editor.requestClose,
@@ -109,7 +89,6 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
       get lspConnection() {
         return input.lspConnection
       },
-      parseJsonc: api.parseSourceJsonc,
       get toFileUri() {
         return input.toFileUri
       },

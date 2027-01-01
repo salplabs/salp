@@ -3,24 +3,17 @@ import type {
   ResourceTransaction,
   ResourceTransactions,
   TransactionResource,
-  WorkspaceProjectIdentity,
   WorkspaceResource
 } from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
-import type { DiscardedEdits } from './discardedEdits'
+import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
-import type { SavedBinary, SavedDocument, SaveResult } from '~/utils/documentWriter'
+import type { OpenFile } from './openFiles'
+import type { SavedBinary, SaveResult } from '~/utils/documentWriter'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
-import type { PreviewAssetStore } from '~/shared/preview/assetStore'
-import type {
-  JigsawPreviewInput,
-  JigsawPreviewResult,
-  McStructurePreview,
-  McStructureSession
-} from '@salplabs/ide-runtime/protocol'
 
 export type EditorResourceKind =
   | 'document'
@@ -29,57 +22,6 @@ export type EditorResourceKind =
   | 'readonly'
   | 'collection'
   | 'retained'
-
-/** Project-facing persistence and parsing hooks shared by every resource adapter. */
-export type ProjectResourceServices = {
-  importExternalFile?: (path: string) => Promise<void>
-  /** The project that these services read and write. */
-  authoredProject?: WorkspaceProjectIdentity
-  /** Reports what a file holds after it changed on disk, but not what editors publish. */
-  subscribeBytes?: (path: string, listener: (bytes: Uint8Array) => void) => () => void
-  /** Subscribe to project file changes, including live text overlays. */
-  subscribeProjectChanges?: (listener: (path: string) => void) => () => void
-  previewEdit?: (path: string, document: Pick<DocumentResource, 'snapshot'>) => void
-  publishOverlay?: (path: string, source: DraftSource, dirty: boolean) => void | Promise<void>
-  publishBinaryOverlay?: (path: string, bytes: Uint8Array, dirty: boolean) => void | Promise<void>
-  /** Writes the text of a document, which changes its own state with the result. */
-  saveText?: (document: SavedDocument, text: string) => Promise<SaveResult>
-  /** Writes a binary file. Rejects if that fails. */
-  saveBytes?: (file: SavedBinary, bytes: Uint8Array) => Promise<void>
-  /**
-   * Create a new project text file as one plan: refuses a path that
-   * exists on disk or is open in an editor, and writes all or nothing.
-   */
-  createText?: (path: string, source: string) => Promise<void>
-  /** `createText` for a binary file. */
-  createBytes?: (path: string, bytes: Uint8Array) => Promise<void>
-  /** Format text the way the project indents its files; never fails. */
-  formatText?: (path: string, source: string) => Promise<string>
-  /**
-   * Delete a project file the way the explorer does. Fails if the file has unsaved edits that
-   * aren't in `discarded`.
-   */
-  deleteFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
-  readText?: (path: string) => Promise<string>
-  readBytes?: (path: string) => Promise<Uint8Array>
-  /** Read directly from project storage, bypassing live resource overlays. */
-  readExternalText?: (path: string) => Promise<string | undefined>
-  /** Read directly from project storage, bypassing live resource overlays. */
-  readExternalBytes?: (path: string) => Promise<Uint8Array>
-  parseMcstructure?: (bytes: Uint8Array) => Promise<McStructurePreview>
-  assembleJigsawPreview?: (input: JigsawPreviewInput) => Promise<JigsawPreviewResult>
-  openMcstructureSession?: (bytes: Uint8Array) => Promise<McStructureSession>
-  /** Full project file listing used by panes that scan pack documents. */
-  listFiles?: () => Promise<string[]> | string[]
-  /** Web project folder handle for runtimes backed by File System Access. */
-  webProjectRoot?: () =>
-    | Promise<FileSystemDirectoryHandle | null>
-    | FileSystemDirectoryHandle
-    | null
-  parseJsonc?: (source: string) => Promise<unknown> | unknown
-  parseTextureSet?: (source: string) => Promise<unknown> | unknown
-  assetStore?: PreviewAssetStore
-}
 
 /** The files that other tabs still show when a tab closes. */
 export type KeptFiles = ReadonlySet<WorkspaceResource>
@@ -99,8 +41,11 @@ export type EditorResourceBase<T> = {
   prepareRename?(from: string, to: string): undefined | (() => void)
   /** Waits for the accepted saves. Later ones start once the returned function has run. */
   holdSaves?(): Promise<() => void>
-  /** Update source ownership metadata after a successful workspace rename. */
-  remapPath?(from: string, to: string): void
+  /**
+   * Something was renamed, and every `OpenFile` has its new path. Only for what depends on paths in
+   * another way, such as a subscription or a text that contains them.
+   */
+  filesMoved?(from: string, to: string): void
   readonly value: ReadonlyPort<T | null>
   /** Monotonic state revision for save/synchronization consumers. */
   readonly revision: ReadonlyPort<number>
@@ -113,7 +58,7 @@ export type EditorResourceBase<T> = {
   /** Authoritative dirty/admitted-edit state for commands before reactive settlement. */
   hasUnsavedChangesNow?(): boolean
   /** Portable drafts for retained sessions whose data is not one source file. */
-  captureSessionDraft?(): Promise<{ type: string; value: unknown; editorKind?: string } | null>
+  captureSessionDraft?(): Promise<{ type: string; value: unknown } | null>
   /** Return false when replay would conflict with newer project data. */
   restoreSessionDraft?(value: unknown): Promise<boolean>
   /** Await in-flight work, then release. Idempotent. */
@@ -204,9 +149,8 @@ export type DocumentResource = Omit<
     setTransactionOwner(owner: ResourceTransactions): void
     createTransaction(scope?: object): ResourceTransaction
     readonly kind: 'document'
-    /** Where the file is now. `remapPath` changes it, and the rest of the document stays. */
+    /** Where the file is now. A rename changes it, and the rest of the document stays. */
     readonly path: string
-    remapPath(from: string, to: string): void
     readonly value: ReadonlyPort<unknown>
     readonly revision: ReadonlyPort<number>
     readonly loading: ReadonlyPort<boolean>
@@ -384,7 +328,7 @@ export type DocumentStart = {
 export type DocumentResourceOptions = DocumentStart & {
   readonly?: () => boolean
   identity: string
-  path?: string
+  file?: OpenFile
   historyLimit?: number
   onOverlay?: (
     overlay: { source: DraftSource; dirty: boolean },
@@ -398,11 +342,11 @@ export type DocumentResourceOptions = DocumentStart & {
 
 export type ProjectDocumentResourceOptions = DocumentStart & {
   identity: string
-  path: string
+  file: OpenFile
   /** Asked each time, as a document can open before the workspace binds them. */
   readonly services: Pick<
-    ProjectResourceServices,
-    'previewEdit' | 'publishOverlay' | 'saveText' | 'readText' | 'readExternalText'
+    EditorServices,
+    'previewEdit' | 'publishOverlay' | 'saveText' | 'readExternalText'
   >
 }
 
@@ -430,7 +374,7 @@ export type BinaryResourceOptions<T> = {
   /** Related source resources can contribute dirty state to this resource. */
   additionalChanges?: { read(): boolean; snapshot(): boolean }
   external?: {
-    path: string
+    file: OpenFile
     subscribe?: (path: string, listener: (bytes: Uint8Array) => void) => (() => void) | undefined
   }
   /** Calls `checkDisk` right before it writes. That throws if somebody else changed the file. */
@@ -455,9 +399,11 @@ export type ProjectBinaryResourceOptions<T> = Omit<
   'identity' | 'sourcePaths' | 'onOverlay' | 'external' | 'save' | 'revert'
 > & {
   identity: string
-  /** Current authored path; a remappable owner also updates its external subscription. */
-  path: string | (() => string)
-  services?: ProjectResourceServices
+  file: OpenFile
+  services: Pick<
+    FileServices,
+    'readExternalBytes' | 'publishBinaryOverlay' | 'saveBytes' | 'subscribeBytes'
+  >
   /** Reverts the other files. `kept` is set when the resource closes afterwards. */
   beforeRevert?: (kept?: KeptFiles) => void | Promise<void>
   /** Disable binary overlays for retained non-image documents. */

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { createTexturePaletteStore, TEXTURE_PALETTE_FILE } from '~/shared/assets/texturePalettes'
 import { captureProjectOperation } from './projectOperation'
 import { projectMetadataIo } from './projectMetadata'

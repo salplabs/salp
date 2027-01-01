@@ -1,7 +1,8 @@
+import { editorServices } from './editorServices'
 import { vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { useWorkspaceRecovery } from '~/composables/useWorkspaceRecovery'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import { useWorkspaceRecovery } from '~/project/useWorkspaceRecovery'
 import { createLifetime } from '~/runtime/owner'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { WorkspaceRecoveryStore } from '~/workbench/editor/workspaceRecovery'
@@ -39,7 +40,8 @@ export function recoveryFixture(
         const value = disk.get(path)
         if (!(value instanceof Uint8Array)) throw new Error(`Missing: ${path}`)
         return value
-      }
+      },
+      exists: async (path: string) => disk.has(path)
     }
   } as unknown as OpenedProject
   const project = createTestProjectWorkspace<OpenedProject | null>(
@@ -47,11 +49,13 @@ export function recoveryFixture(
   )
   const documents = createIdeDocuments()
   documents.tabHost.configureRegistry(editorCatalog())
-  documents.resources.bindServices({
-    readText,
-    readExternalText: readText,
-    saveText: savesText(writeText)
-  })
+  documents.resources.bindServices(
+    editorServices({
+      readText,
+      readExternalText: readText,
+      saveText: savesText(writeText)
+    })
+  )
   const memory = memoryRecoveryStore()
   const report = vi.fn()
   const recovery = scope.run(() =>

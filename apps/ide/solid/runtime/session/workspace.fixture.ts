@@ -4,8 +4,9 @@ import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { editorServices } from '../../../test/editorServices'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
-import { savesBytes, savesText } from '../../../test/savedFiles'
+import { savesText } from '../../../test/savedFiles'
 import type { EditorGroup } from '../editor/group'
 import type { EditorWorkspaceDependencies } from '../serviceContracts'
 import { createWorkbenchWorkspace } from './workspace'
@@ -49,6 +50,7 @@ export async function openWorkspace() {
     const second = documents.open({ path: 'two.txt', content: '{"two":2}', preview: false }).tab
     const close = vi.fn(),
       saveText = vi.fn(async () => true)
+    documents.provideServices(() => editorServices({ saveText: savesText(saveText) }))
     const [editor, setEditor] = createSignal<EditorCommands | null>(null)
     const owner = {}
     const [revision, setRevision] = createSignal(1)
@@ -81,14 +83,6 @@ export async function openWorkspace() {
           workspace: () => null
         },
         toFileUri: null,
-        contexts: {},
-        resourceServices: null,
-        saveText: savesText(saveText),
-        saveBytes: savesBytes(async () => true),
-        listFiles: () => documents.resources.documents().map(file => file.path),
-        webRoot: () => null,
-        onOverlay: vi.fn(),
-        onImageOverlay: vi.fn(),
         requestClose: close,
         openPath: vi.fn(),
         selectTab: (select: () => void) => {
@@ -101,8 +95,7 @@ export async function openWorkspace() {
         preservesFocus: () => preservesFocus
       },
       command: { resolveProjectFileIcon: null },
-      status: { cursor: null, setHints: vi.fn() },
-      runtime: {}
+      status: { cursor: null, setHints: vi.fn() }
     } as unknown as EditorWorkspaceDependencies
     const back: (string | undefined)[] = []
     let preservesFocus = false

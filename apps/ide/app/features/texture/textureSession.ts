@@ -2,7 +2,7 @@ import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
-import type { TextureEditorContext, IdeTextureTab } from './textureContracts'
+import type { IdeTextureTab } from './textureContracts'
 import { acquireTextureResource, acquireTextureSetResource } from './textureEditorResource'
 
 export function createTextureSession(
@@ -15,7 +15,6 @@ export function createTextureSession(
   return {
     resources: [handle],
     // Reads unsaved buffers, then the project, then vanilla, like every studio.
-    context: () =>
-      (services.getContext?.('texture') as TextureEditorContext | null | undefined) ?? null
+    context: services.contexts.texture
   }
 }

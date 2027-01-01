@@ -1,15 +1,21 @@
 import { createProjectLifetime, type ProjectSelection } from '~/utils/projectOperation'
 import { trackLifetimes } from './lifetimes'
-import { useCloseRequests, type CloseRequestsOptions } from '~/composables/useCloseRequests'
-import { useProjectOverlays, type ProjectOverlaysOptions } from '~/composables/useProjectOverlays'
-import { useProjectSaves, type ProjectSavesOptions } from '~/composables/useProjectSaves'
+import { createClosing, type ClosingOptions } from '~/files/closing'
+import { useProjectOverlays, type ProjectOverlaysOptions } from '~/files/useProjectOverlays'
+import { useProjectSaves, type ProjectSavesOptions } from '~/files/useProjectSaves'
+import { useToast } from '~/shell/useToast'
+import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 
 type HostCallbacks = Omit<ProjectSavesOptions, 'lifetime'>
+type Editor = NonNullable<ReturnType<ClosingOptions['editor']>>
 export type DocumentServicesOptions = Omit<
-  CloseRequestsOptions & ProjectOverlaysOptions,
-  'flushOverlays' | keyof HostCallbacks
+  ClosingOptions & ProjectOverlaysOptions,
+  'editor' | 'flushOverlays' | 'recovery' | 'toast' | 'workspace' | keyof HostCallbacks
 > &
-  Partial<HostCallbacks>
+  Partial<HostCallbacks> & {
+    editor: () => Partial<EditorCommands> | null
+    recovery?: Partial<ClosingOptions['recovery']>
+  }
 
 /** What publishes, saves and closes the documents of a project, connected as in the app. */
 export function createDocumentServices(options: DocumentServicesOptions) {
@@ -23,12 +29,37 @@ export function createDocumentServices(options: DocumentServicesOptions) {
   }
   const overlays = useProjectOverlays(all)
   const saves = useProjectSaves(all)
-  const closing = useCloseRequests({ ...all, flushOverlays: overlays.flush })
+  const closing = createClosing({
+    lifetime: options.lifetime,
+    documents: options.documents,
+    workspace: { projectNow: () => null, onFolderMissing() {}, onReplace() {} },
+    editor: () => editorWith(options.editor()),
+    recovery: {
+      checkpoint: async () => {},
+      discard: async () => {},
+      resumeDiscarded: async () => {},
+      storeNow: async () => {},
+      ...options.recovery
+    },
+    flushOverlays: overlays.flush,
+    toast: useToast()
+  })
   return { overlays, saves, closing }
 }
 
+const editorWith = (commands: Partial<EditorCommands> | null): Editor | null =>
+  commands && {
+    flushTab: async () => {},
+    formatForSave: async () => false,
+    closeFile: async () => {},
+    saveAll: async () => {},
+    hasUnfinishedEditsNow: () => false,
+    inputsNow: () => new Map(),
+    captureRevert: () => null,
+    ...commands
+  }
+
 const newLifetime = trackLifetimes()
-type Editor = NonNullable<ReturnType<DocumentServicesOptions['editor']>>
 
 /** The same for tests that only have parts of the documents and of the editor. */
 export function createProbedServices({
@@ -37,29 +68,38 @@ export function createProbedServices({
   ...options
 }: Omit<DocumentServicesOptions, 'lifetime' | 'editor'> & {
   workspace: ProjectSelection
-  editor?: Partial<Editor> | null
+  editor?: Partial<EditorCommands> | null
 }) {
   const owner = newLifetime()
   const docs = options.documents
   if (!docs.groupStore) {
+    const isIn = (ids: readonly string[]) => (tab: { id: string }) => ids.includes(tab.id)
+    const unsavedIn = (ids: readonly string[]) =>
+      docs
+        .tabs()
+        .filter(isIn(ids))
+        .filter(tab => docs.getResource(tab.path)?.snapshot().dirty)
     const defaults = {
       groupStore: {
         getTab: (id: string) => docs.tabs().find(tab => tab.id === id),
         listTabs: () => docs.tabs(),
         listGroups: () => []
       },
-      tabGroups: { beginClose: () => () => {} },
-      tabHost: {
-        dirtyCloseFiles: (ids: readonly string[]) =>
-          docs
-            .tabs()
-            .filter(tab => ids.includes(tab.id) && docs.getResource(tab.path)?.snapshot().dirty)
-            .map(tab => tab.path)
-      }
+      tabGroups: { beginClose: () => () => {} }
     }
-    Object.assign(docs, { ...defaults, ...docs })
+    const unsavedWork = {
+      filesNow: (scope: { tabs: readonly string[] }) =>
+        unsavedIn(scope.tabs).map(tab => docs.getResource(tab.path)),
+      lostPathsNow: (ids: readonly string[]) => unsavedIn(ids).map(tab => tab.path),
+      saveTabs: async () => false,
+      discardTabs: async () => false
+    }
+    Object.assign(docs, {
+      ...defaults,
+      ...docs,
+      unsavedWork: { ...unsavedWork, ...docs.unsavedWork }
+    })
   }
-  if (!docs.unsavedWithinNow) Object.assign(docs, { unsavedWithinNow: () => [] })
   if (!docs.activationRevision) Object.assign(docs, { activationRevision: () => 0 })
   if (!docs.subscribeActivation)
     Object.assign(docs, {
@@ -67,15 +107,7 @@ export function createProbedServices({
         workspace.subscribeProjectChange(() => listener())
     })
   const lifetime = createProjectLifetime(workspace, docs)
-  const handle: Editor | null = editor && {
-    flushTab: async () => {},
-    formatForSave: async () => false,
-    saveTabs: async () => false,
-    discardTabs: async () => false,
-    closeFile: async () => {},
-    ...editor
-  }
-  return owner.run(() => createDocumentServices({ lifetime, editor: () => handle, ...options }))
+  return owner.run(() => createDocumentServices({ lifetime, editor: () => editor, ...options }))
 }
 
 /** A document whose state the test sets. */

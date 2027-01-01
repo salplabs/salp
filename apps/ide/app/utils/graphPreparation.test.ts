@@ -13,19 +13,19 @@ beforeEach(() => {
 })
 
 it('prepares graphs once, for the font of the canvas, when the first canvas loads', async () => {
-  await import('../../solid/features/editors')
+  await import('../../solid/editors')
   expect(catena.prepareGraph).not.toHaveBeenCalled()
 
   await import('~/features/flow/flowPane')
   const { flowTheme } = await import('~/features/flow/flowTheme')
   expect(catena.prepareGraph.mock.calls).toEqual([[flowTheme(document.body).font, true]])
 
-  await import('../../solid/features/dialogue/dialogueCanvas')
+  await import('../features/dialogue/ui/dialogueCanvas')
   expect(catena.prepareGraph).toHaveBeenCalledOnce()
 })
 
 it('prepares graphs when the scene map of a dialogue is the first', async () => {
-  await import('../../solid/features/dialogue/dialogueCanvas')
+  await import('../features/dialogue/ui/dialogueCanvas')
   expect(catena.prepareGraph).toHaveBeenCalledOnce()
 })
 

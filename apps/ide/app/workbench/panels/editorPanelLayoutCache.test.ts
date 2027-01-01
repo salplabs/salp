@@ -179,6 +179,6 @@ describe('file-scoped editor panel layouts', () => {
     expect(editorPanelWorkspaceKey({ id: 'opened-files', fs })).not.toBe(
       editorPanelWorkspaceKey({ id: 'opened-files', fs: {} })
     )
-    expect(editorPanelWorkspaceKey(undefined)).toBeUndefined()
+    expect(editorPanelWorkspaceKey(null)).toBeUndefined()
   })
 })

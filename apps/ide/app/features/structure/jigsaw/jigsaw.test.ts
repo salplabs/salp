@@ -1,8 +1,5 @@
 import { EditorDocument } from '@salplabs/pegea/document'
-import {
-  flushResourceWork,
-  hasPendingResourceWork
-} from '~/workbench/resources/resourcePendingWork'
+import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
 import { trackLifetimes } from '../../../../test/lifetimes'
@@ -663,10 +660,10 @@ describe('jigsaw edits', () => {
     const { files, make, resource } = editing()
     const editor = make(PATH)
     void editor.updateStructure(['max_depth'], 4)
-    expect(hasPendingResourceWork(resource)).toBe(true)
+    expect(hasRunningWorkNow(resource)).toBe(true)
     await flushResourceWork(resource)
     expect(files.hasUnsavedChangesNow()).toBe(true)
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
   })
 
   it('keeps file undo and redo bound to renamed sources', async () => {
@@ -676,7 +673,7 @@ describe('jigsaw edits', () => {
     const moved = PATH.replace('BP/', 'Behavior/')
     disk.set(moved, disk.get(PATH)!)
     disk.delete(PATH)
-    for (const resource of resources.list()) resource.remapPath?.(PATH, moved)
+    resources.moveFiles(PATH, moved)
     await editor.undo()
     await editor.redo()
     await files.save()

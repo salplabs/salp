@@ -308,6 +308,10 @@ test('state and logic do not import components', () => {
   const probes = {
     'app/alias.ts': `export * from '~/${component}'`,
     'app/dynamic.ts': load,
+    'app/features/flow/logic.ts': "export * from './ui/FlowEditor'",
+    'app/features/flow/ui/valid.ts':
+      "export * from '../../model/ui/parts'; export * from '~/../solid/a'",
+    'app/feature.ts': "export const load = () => import('~/features/flow/ui/parts')",
     'app/static.ts': `import { ProjectLibrary } from '${component}'; export { ProjectLibrary }`,
     'app/type.ts': `export type { ProjectLibrary } from '${component}'`,
     'app/typeImport.ts': `export type Library = import('${component}').ProjectLibrary`,
@@ -320,6 +324,8 @@ test('state and logic do not import components', () => {
   assert.deepEqual(breaking('salp/no-solid-in-app', probes), [
     'app/alias.ts',
     'app/dynamic.ts',
+    'app/feature.ts',
+    'app/features/flow/logic.ts',
     'app/static.ts',
     'app/type.ts',
     'app/typeImport.ts'

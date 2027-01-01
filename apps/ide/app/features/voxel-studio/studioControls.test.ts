@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { studioControlGroups } from './studioControls'
-import { STUDIO_TOOLS } from './ui/studioToolList'
+import { STUDIO_TOOLS } from './studioToolList'
 
 describe('studio controls', () => {
   it('declares camera, building, selection and one row per tool', () => {

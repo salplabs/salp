@@ -1,6 +1,6 @@
 import type { FileOpenerDefinition, FileOpenerHost } from '~/shared/fileOpeners'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { createWorldTab, reuseWorldTab } from './worldContracts'
+import { createWorldTab } from './worldContracts'
 
 /** Open a configured world using a project-confined retained session. */
 export function openWorldPreview(host: FileOpenerHost, path: string): void {
@@ -10,11 +10,8 @@ export function openWorldPreview(host: FileOpenerHost, path: string): void {
     return
   }
   host.showEditor()
-  const input = {
-    path: projectRelativeDocumentPath(path, opened.locationKey),
-    projectPath: opened.locationKey
-  }
-  host.documents.openEditorTab(createWorldTab(input), tab => reuseWorldTab(tab, input))
+  const tab = createWorldTab({ path: projectRelativeDocumentPath(path, opened.locationKey) })
+  host.documents.openEditorTab(tab)
 }
 
 /** Configured world directories enter through the Worlds sidebar, not a file suffix. */

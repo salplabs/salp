@@ -7,7 +7,7 @@ import { createSettings } from './settings'
 
 import type { MachineSettings, MinecraftInstall } from '@salplabs/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import { useMinecraftSync } from '~/composables/useMinecraftSync'
+import { useMinecraftSync } from '~/minecraft/useMinecraftSync'
 
 const native = vi.hoisted(() => ({
   listMinecraftInstalls: vi.fn(async (): Promise<MinecraftInstall[]> => []),

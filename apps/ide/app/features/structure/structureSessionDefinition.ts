@@ -22,8 +22,7 @@ import {
   type StructurePreviewContext
 } from './structureResource'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
-import { createStructureTab, type IdeStructureTab } from './structureContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
+import type { IdeStructureTab } from './structureContracts'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
 function createStructureSession(
@@ -36,21 +35,13 @@ function createStructureSession(
         acquireLinkedFiles(context)
       ]
   const { services } = context.resources
-  // The service binding survives mode replacement and revokes foreign activations.
-  let previous: StructurePreviewContext | null | undefined
-  let revision: string | undefined
-  let effective: StructurePreviewContext | null = null
+  const project: StructurePreviewContext = services.contexts.texture
+  const vanilla = parseVanillaResourcePath(context.tab.path)
+  const release = vanilla && { ...project, vanillaVersion: vanilla.version }
   return {
     resources,
-    context: () => {
-      const value = services.getContext?.('structure') as StructurePreviewContext | null | undefined
-      const vanilla = parseVanillaResourcePath(context.tab.path)
-      if (value === previous && vanilla?.version.revision === revision) return effective
-      previous = value
-      revision = vanilla?.version.revision
-      effective = value && vanilla ? { ...value, vanillaVersion: vanilla.version } : (value ?? null)
-      return effective
-    }
+    // The blocks of a vanilla structure are those of its own release, until it is imported.
+    context: () => (parseVanillaResourcePath(context.tab.path) ? release : project)
   }
 }
 
@@ -76,19 +67,6 @@ export const structureActionAdapter: EditorActionAdapter<VoxelStudioActionState>
 
 export const structureSessionDefinition: SessionDefinition<IdeStructureTab> = {
   kind: 'structure',
-  recovery: {
-    serializeTab: tab => ({ mode: tab.mode }),
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input
-        ? createStructureTab({ ...input, mode: stored.mode === 'edit' ? 'edit' : 'preview' })
-        : null
-    },
-    openDraft: draft =>
-      draft.kind === 'binary' && /\.mcstructure$/i.test(draft.path)
-        ? createStructureTab({ path: draft.path, mode: 'edit', preview: false })
-        : null
-  },
   createViewState: () => ({
     selectedLayer: 'primary'
   }),

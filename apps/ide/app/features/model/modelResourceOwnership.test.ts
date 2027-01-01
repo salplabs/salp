@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
@@ -53,7 +54,7 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
     parseJsonc: JSON.parse,
     readExternalText: async (path: string) => {
       if (!disk.has(path)) throw Object.assign(new Error('Missing'), { code: 'not-found' })
-      return disk.get(path)
+      return disk.get(path)!
     },
     saveText: savesText(async (path: string, source: string) => {
       writes.push({ path, source })
@@ -62,11 +63,11 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
   }
   const host = new TabHost({
     registry: createEditorDefinitionRegistry(),
-    resources: new EditorResourceRegistry(services)
+    resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
   activeWorkspaces.push(workspace)
-  workspace.resources.bindServices(services)
+  workspace.resources.bindServices(editorServices(services))
   // Unless supplied explicitly, the animation is selected later by its pane.
   const tab = workspace.openEditorTab(
     createModelEditTab({ path: seedPath, animationPath: launchAnimationPath, preview: false })

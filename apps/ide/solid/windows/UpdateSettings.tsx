@@ -8,7 +8,7 @@ import {
   SettingRow
 } from '@salplabs/ui'
 import { openDocumentationUrl } from '@salplabs/ide-runtime/browser/shell'
-import type { NativeUpdater } from '~/composables/useNativeUpdate'
+import type { NativeUpdater } from '~/shell/useNativeUpdate'
 import { WEB_APP_VERSION } from '~/utils/appInfo'
 import type { UpdateChannel } from '@salplabs/ide-runtime/protocol'
 

@@ -1,5 +1,5 @@
 import { onSettled } from '@solidjs/signals'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 
 const UPDATE_INTERVAL = 60 * 60 * 1000
 

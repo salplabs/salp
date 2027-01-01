@@ -87,6 +87,7 @@ function fixture() {
     },
     debugger: {
       ...debug.snapshot(),
+      available: true,
       statusLabel: debug.statusLabel(),
       connected: debug.connected(),
       listenCommand: debug.listenCommand(),

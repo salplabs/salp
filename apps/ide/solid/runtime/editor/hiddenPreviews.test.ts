@@ -1,11 +1,8 @@
 import { createEffect, createMemo, createRoot, createSignal, setContext } from '@solidjs/signals'
 import { ViewShown } from '@salplabs/ui/view-shown'
 import { expect, it } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
-import { useIdePreviewServices } from '~/composables/useIdePreviewServices'
-import { useProjectFiles } from '~/composables/useProjectFiles'
 import { whenSettled } from '~/runtime/settled'
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { provideProjectEditors } from '../../../test/projectEditors'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 
 it('tells a hidden preview about a new index only when it shows again', async () => {
@@ -13,18 +10,12 @@ it('tells a hidden preview about a new index only when it shows again', async ()
   const [shown, show] = createSignal(true)
   const revisions: number[] = []
   const { context, dispose } = createRoot(dispose => {
-    const workspace = createTestProjectWorkspace({ id: 'test', session: {}, fs: {} }) as never
-    const documents = createIdeDocuments()
-    const lifetime = createProjectLifetime(workspace, documents)
-    const project = { workspace, documents, lifetime }
-    const languageService = {
-      connection: () => null,
-      indexReady: () => true,
-      indexRevision
-    } as never
-    const files = useProjectFiles({ project, languageService, scheduleWatchBuild: () => {} })
-    const services = useIdePreviewServices({ ...project, languageService, files })
-    const context = services.modelPreviewContext()!
+    const workspace = createTestProjectWorkspace<unknown>({ id: 'test', session: {}, fs: {} })
+    const editors = provideProjectEditors({
+      workspace,
+      languageService: { indexReady: () => true, indexRevision }
+    })
+    const context = editors.contexts().model
     setContext(ViewShown, shown)
     const revision = createMemo(() => context.revision!())
     createEffect(revision, revision => void revisions.push(revision))

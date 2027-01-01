@@ -47,7 +47,7 @@ export type Explorer = ReturnType<typeof createExplorer>
 export function createExplorer(options: {
   host: SidebarHost
   toast: NotificationSink
-  clipboardStore?: ExplorerClipboardStore
+  clipboardStore: ExplorerClipboardStore
   savedGroups?: SavedTabGroups | null
   touchedPaths?: () => Iterable<string>
   /** Whether the user can see the Explorer. It follows the active tab only then. */

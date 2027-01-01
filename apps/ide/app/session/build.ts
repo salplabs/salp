@@ -1,22 +1,22 @@
 import { createEffect, createMemo, onCleanup, runWithOwner, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
-import type { useIdePrefs } from '~/composables/useIdePrefs'
-import type { useIdeProjectCommands } from '~/composables/useIdeProjectCommands'
-import type { ProjectConfig } from '~/composables/useProjectConfig'
+import type { useIdePrefs } from '~/shell/useIdePrefs'
+import { useProjectExport } from '~/builds/useProjectExport'
+import type { ProjectConfig } from '~/project/useProjectConfig'
 import { updatePreference } from '~/utils/idePreferences'
 import type { NotificationSink } from '~/utils/notifications'
 import { StaleProjectOperation } from '~/utils/projectOperation'
 import type { DraftTests } from '~/workbench/agent/draftTest'
 import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
-import { useBuildSession } from '~/composables/useBuildSession'
-import { useBuildSource } from '~/composables/useBuildSource'
-import { useMinecraftSync } from '~/composables/useMinecraftSync'
-import { useExportStatus } from '~/composables/useExportStatus'
-import { useServerMove } from '~/composables/useServerMove'
-import type { BuildConfiguration } from '~/composables/useSessionProfile'
-import { useDeviceLink } from '~/composables/useDeviceLink'
-import { useLiveReload } from '~/composables/useLiveReload'
-import { useBuildMethod } from '~/composables/useBuildMethod'
+import { useBuildSession } from '~/builds/useBuildSession'
+import { useBuildSource } from '~/builds/useBuildSource'
+import { useMinecraftSync } from '~/minecraft/useMinecraftSync'
+import { useExportStatus } from '~/builds/useExportStatus'
+import { useServerMove } from '~/minecraft/useServerMove'
+import type { BuildConfiguration } from '~/builds/useSessionProfile'
+import { useDeviceLink } from '~/minecraft/useDeviceLink'
+import { useLiveReload } from '~/minecraft/useLiveReload'
+import { useBuildMethod } from '~/builds/useBuildMethod'
 import {
   developmentProfile,
   exportChannels,
@@ -85,13 +85,34 @@ export function createBuilds(
   return { ...engine, server, profile }
 }
 
+export function createProjectExport(
+  { workspace, documents, lifetime }: Project,
+  { build, exportStatus }: Build,
+  options: Pick<Parameters<typeof useProjectExport>[0], 'buildProfiles' | 'toast'>
+) {
+  return useProjectExport({
+    ...options,
+    workspace,
+    lifetime,
+    beforeExport: async () => {
+      const operation = lifetime.capture()
+      if (!operation) throw new StaleProjectOperation()
+      if (build.isBuilding())
+        throw new Error('Wait for the current build to finish before exporting.')
+      await operation.run(() => operation.controller.waitForWrites())
+    },
+    exportSourceRevision: () => documents.controller.storageRevision,
+    exportStatus
+  })
+}
+
 export type BuildTargets = ReturnType<typeof createBuildTargets>
 
 export function createBuildTargets(options: {
   project: Project
   builds: Builds
   idePrefs: ReturnType<typeof useIdePrefs>
-  projectCommands: ReturnType<typeof useIdeProjectCommands>
+  projectExport: ReturnType<typeof useProjectExport>
   config: ProjectConfig
   scriptDebugger: ScriptDebugger | undefined
   toast: NotificationSink
@@ -102,7 +123,7 @@ export function createBuildTargets(options: {
 }) {
   const {
     project: { workspace, lifetime },
-    projectCommands,
+    projectExport,
     config,
     idePrefs,
     scriptDebugger,
@@ -225,7 +246,7 @@ export function createBuildTargets(options: {
       connect: () => void liveReload.setUp({ announce: true })
     },
     web: {
-      download: profile => projectCommands.exportBuildAction(profile)
+      download: profile => projectExport.exportBuildAction(profile)
     },
     server: { running: () => bdsServer.active(), start: () => bdsServer.start() },
     device: { running: () => deviceLink.status().running, show: () => deviceLink.show() }
@@ -364,22 +385,22 @@ export function createBuildTargets(options: {
 
 export function createExportDialog(
   workspace: Project['workspace'],
-  projectCommands: ReturnType<typeof useIdeProjectCommands>,
+  projectExport: ReturnType<typeof useProjectExport>,
   config: ProjectConfig,
   worlds: ReturnType<typeof createWorldDiscovery>
 ) {
   return {
     get open() {
-      return projectCommands.exportDialogOpen()
+      return projectExport.exportDialogOpen()
     },
     set open(value) {
-      runWithOwner(null, () => projectCommands.setExportDialogOpen(() => value))
+      runWithOwner(null, () => projectExport.setExportDialogOpen(() => value))
     },
     get busy() {
-      return projectCommands.exportBusy()
+      return projectExport.exportBusy()
     },
     get error() {
-      return projectCommands.exportError()
+      return projectExport.exportError()
     },
     get packs() {
       return Object.keys(config.packRoots())
@@ -398,6 +419,6 @@ export function createExportDialog(
         development: exportChannels(findProfile(profiles, development))
       }
     },
-    run: projectCommands.exportFromDialog
+    run: projectExport.exportFromDialog
   }
 }

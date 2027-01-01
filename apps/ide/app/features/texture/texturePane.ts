@@ -12,7 +12,6 @@ export type ImageEditPanelProps = {
   context: ImageEditContext | null
   /** Stable host-owned state for this texture tab/session. */
   viewState?: Record<string, unknown> | null
-  objectUrl?: string | null
   footerHints?: FooterHintApi | null
   /** Catalog schemas for the texture-set document come from the project language service. */
   lspConnection?: LanguageServerConnection | null
@@ -20,7 +19,6 @@ export type ImageEditPanelProps = {
 }
 
 export type ImageEditPanelCallbacks = {
-  onTextureUpdated?(payload: { path: string; objectUrl: string }): void
   onTextureSetup?(payload: TextureSetupPayload): void
   onOpenPath?(path: string): void
   onStateChange?(state: TextureActionState): void

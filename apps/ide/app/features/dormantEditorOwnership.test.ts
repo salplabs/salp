@@ -1,3 +1,4 @@
+import { editorServices } from '../../test/editorServices'
 import { savesText } from '../../test/savedFiles'
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -25,13 +26,13 @@ it.each([createDialogueTab, createJsonFormTab, createFlowTab])(
     expect(host.isDirtyNow(text.tab.id)).toBe(true)
     expect(host.isDirtyNow(visual.tab.id)).toBe(true)
     expect(visual.tab.preview).toBe(false)
-    expect(host.dirtyCloseFiles([text.tab.id])).toEqual([])
-    expect(host.dirtyCloseFiles([visual.tab.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([text.tab.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([visual.tab.id])).toEqual([])
     workspace.closeTab(text.tab.id)
     expect(workspace.getResource(text.active.path)).toBe(resource)
-    expect(host.dirtyCloseFiles([visual.tab.id])).not.toEqual([])
+    expect(host.unsavedWork.lostPathsNow([visual.tab.id])).not.toEqual([])
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({ saveText: savesText(saveText) })
+    workspace.resources.bindServices(editorServices({ saveText: savesText(saveText) }))
     expect(await host.save(visual.tab.id)).toBe(true)
     expect(saveText).toHaveBeenCalledExactlyOnceWith(text.active.path, '{"changed":true}')
     expect(host.isDirtyNow(visual.tab.id)).toBe(false)
@@ -56,14 +57,14 @@ it.each([createModelEditTab, createParticleEditTab])(
     host.acquire(source.tab)
     const resource = workspace.getResource(source.active.path)!
     await resource.commit('{"changed":true}', { allowInvalid: true })
-    expect(host.dirtyCloseFiles([source.tab.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([source.tab.id])).toEqual([])
     await host.close(source.tab.id)
     workspace.closeTab(source.tab.id)
     expect(workspace.getResource(source.active.path)).toBe(resource)
     expect(resource.source.value).toBe('{"changed":true}')
     expect(host.isDirtyNow(studio.tab.id)).toBe(true)
-    expect(host.dirtyCloseFiles([studio.tab.id])).not.toEqual([])
-    workspace.resources.bindServices({ saveText: savesText(async () => true) })
+    expect(host.unsavedWork.lostPathsNow([studio.tab.id])).not.toEqual([])
+    workspace.resources.bindServices(editorServices({ saveText: savesText(async () => true) }))
     expect(await host.save(studio.tab.id)).toBe(true)
     await host.close(studio.tab.id)
     workspace.closeTab(studio.tab.id)
@@ -88,8 +89,6 @@ it.each(['model-edit', 'image'] as const)(
           })
         : createTextureTab({
             path: 'RP/image.png',
-            objectUrl: '',
-            mime: 'image/png',
             textureSetPath: secondary.active.path,
             preview: false
           })
@@ -97,15 +96,17 @@ it.each(['model-edit', 'image'] as const)(
     const resource = workspace.getResource(secondary.active.path)!
     await resource.commit('{"secondary":true}', { allowInvalid: true })
     expect(host.isDirtyNow(studio.tab.id)).toBe(true)
-    expect(host.dirtyCloseFiles([secondary.tab.id])).toEqual([])
+    expect(host.unsavedWork.lostPathsNow([secondary.tab.id])).toEqual([])
     workspace.closeTab(secondary.tab.id)
     expect(workspace.getResource(secondary.active.path)).toBe(resource)
-    expect(host.dirtyCloseFiles([studio.tab.id])).not.toEqual([])
+    expect(host.unsavedWork.lostPathsNow([studio.tab.id])).not.toEqual([])
     const saveText = vi.fn(async () => true)
-    workspace.resources.bindServices({
-      saveText: savesText(saveText),
-      readExternalText: async () => '{}'
-    })
+    workspace.resources.bindServices(
+      editorServices({
+        saveText: savesText(saveText),
+        readExternalText: async () => '{}'
+      })
+    )
     expect(await host.save(studio.tab.id)).toBe(true)
     expect(saveText).toHaveBeenCalledExactlyOnceWith(secondary.active.path, '{"secondary":true}')
     await resource.commit('{"secondary":2}', { allowInvalid: true })

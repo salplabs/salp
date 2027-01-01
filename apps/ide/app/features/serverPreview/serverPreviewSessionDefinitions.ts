@@ -9,25 +9,17 @@ import {
 import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
 import { serverPreviewActions, serverPreviewSettingsActions } from './serverPreviewActions'
 import { createServerPreviewSession } from './serverPreviewSession'
-import {
-  createServerBlockPreviewTab,
-  createServerEntityPreviewTab,
-  type IdeServerPreviewTab
+import type {
+  IdeServerBlockPreviewTab,
+  IdeServerEntityPreviewTab,
+  IdeServerPreviewTab
 } from './serverPreviewContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
 
 function serverPreviewDefinition<Tab extends IdeServerPreviewTab>(
-  kind: Tab['kind'],
-  createTab: (input: { id: string; path: string }) => Tab
+  kind: Tab['kind']
 ): SessionDefinition<Tab> {
   return {
     kind,
-    recovery: {
-      restoreTab: stored => {
-        const input = recoveryTabInput(stored)
-        return input && createTab(input)
-      }
-    },
     createViewState: () => ({
       cameraView: 'perspective',
       selectedGeometry: null,
@@ -46,12 +38,8 @@ function serverPreviewDefinition<Tab extends IdeServerPreviewTab>(
   }
 }
 
-export const serverEntitySessionDefinition = serverPreviewDefinition(
-  'server-entity-preview',
-  createServerEntityPreviewTab
-)
+export const serverEntitySessionDefinition =
+  serverPreviewDefinition<IdeServerEntityPreviewTab>('server-entity-preview')
 
-export const serverBlockSessionDefinition = serverPreviewDefinition(
-  'server-block-preview',
-  createServerBlockPreviewTab
-)
+export const serverBlockSessionDefinition =
+  serverPreviewDefinition<IdeServerBlockPreviewTab>('server-block-preview')

@@ -1,3 +1,4 @@
+import { editorServices } from '../../../../test/editorServices'
 import { savesText } from '../../../../test/savedFiles'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,8 +33,8 @@ async function openStudio(...entries: object[]) {
     saveText: savesText(async () => true),
     parseJsonc
   }
-  const store = new EditorResourceRegistry(services)
-  store.bindServices(services)
+  const store = new EditorResourceRegistry(editorServices(services))
+  store.bindServices(editorServices(services))
   const { resource, release } = acquireTextureResource(TEXTURE, store)
   const flipbooks = resource.setFlipbookDocument(FLIPBOOKS)!
   await flipbooks.flush()
@@ -49,7 +50,6 @@ async function openStudio(...entries: object[]) {
           requestLightningFind: async () => [FLIPBOOKS]
         }) as never,
       resource: () => resource,
-      previewUpdated() {},
       replaced() {},
       changed() {},
       settle() {}

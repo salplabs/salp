@@ -1,11 +1,12 @@
 export type WorkflowChoice = 'save' | 'discard' | 'cancel' | 'create'
 export type WorkflowRequest = {
   id: number
-  kind: 'dirty' | 'close' | 'setup'
+  kind: 'unsaved' | 'setup'
   title: string
   description: string
   busy: boolean
   allowSave: boolean
   files: readonly string[]
-  count: number
+  /** The dialog stays open while an answer is carried out, and for another try if it fails. */
+  staysOpen: boolean
 }

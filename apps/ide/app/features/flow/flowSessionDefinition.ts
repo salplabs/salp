@@ -1,5 +1,4 @@
-import { createFlowTab, type FlowEditorCapabilities, type IdeFlowTab } from './flowContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
+import type { FlowEditorCapabilities, IdeFlowTab } from './flowContracts'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,
@@ -31,12 +30,6 @@ export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {
 
 export const flowSessionDefinition: SessionDefinition<IdeFlowTab> = {
   kind: 'flow',
-  recovery: {
-    restoreTab: stored => {
-      const input = recoveryTabInput(stored)
-      return input && createFlowTab(input)
-    }
-  },
   createViewState: () => ({ ...flowEditorViewState() }),
   createSession: createFlowSession,
   controls: flowControlGroups,

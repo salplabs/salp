@@ -1,8 +1,9 @@
-import { createAnimationTimelineSelection } from './runtime/animationTimelineSelection'
+import { createSeeking } from './runtime/animation/seeking'
+import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal as createCell } from '@solidjs/signals'
-import { useAnimationTransport } from './runtime/useAnimationTransport'
+import { useAnimationTransport } from './runtime/animation/useAnimationTransport'
 
 function createTransport(overrides: Partial<Parameters<typeof useAnimationTransport>[0]> = {}) {
   const [selectedAnimation] = createCell<string | null>('animation.walk')
@@ -57,12 +58,12 @@ describe('useAnimationTransport', () => {
     const { transport, playingAnimationIds, pausedAnimationIds, viewer } = createTransport()
 
     expect(transport.animatePlaying()).toBe(true)
-    transport.pauseSelectedAnimation()
+    transport.pauseAnimation('animation.walk')
     await whenSettled()
     expect(pausedAnimationIds()).toEqual(['animation.walk'])
     expect(viewer.pauseAnimation).toHaveBeenCalledWith('animation.walk')
 
-    transport.resumeSelectedAnimation()
+    transport.resumeAnimation('animation.walk')
     await whenSettled()
     expect(pausedAnimationIds()).toEqual([])
     expect(viewer.playAnimation).toHaveBeenCalledWith('animation.walk', { exclusive: false })
@@ -120,7 +121,7 @@ it.each(['pause', 'end', 'hold'])(
         }
       })
       transport.startAnimateTransport()
-      if (action === 'pause') transport.pauseSelectedAnimation()
+      if (action === 'pause') transport.pauseAnimation('animation.walk')
       else {
         viewer.getAnimationState.mockReturnValue({
           id: 'animation.walk',
@@ -172,7 +173,7 @@ it.each(['pause', 'end'])(
       vi.advanceTimersByTime(100)
       await whenSettled()
       expect(transport.animatePlaying()).toBe(true)
-      if (action === 'pause') transport.pauseSelectedAnimation()
+      if (action === 'pause') transport.pauseAnimation('animation.walk')
       else
         viewer.getAnimationState.mockReturnValue({
           ...state,
@@ -204,18 +205,21 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     const { transport, viewer, selectedAnimation, animateTime, setAnimateTime } = createTransport({
       onChange: emitState
     })
-    const timeline = createAnimationTimelineSelection({
-      ...transport,
-      selectedAnimation,
-      animateTime,
-      setAnimateTime,
-      emitState,
-      previewRef: () => ({ getViewer: () => viewer }),
-      refreshAnimateOverlays: vi.fn()
-    } as never)
+    const scope = createOwnerScope()
+    const seeking = scope.run(() =>
+      createSeeking(
+        { selectedAnimation, emitState } as never,
+        {
+          viewer: { current: () => viewer },
+          clock: { animateTime, setAnimateTime },
+          onion: { refresh: vi.fn() },
+          transport
+        } as never
+      )
+    )
     const playing = viewer.getAnimationState()
     transport.startAnimateTransport()
-    timeline.onAnimateScrubStart()
+    seeking.startScrub()
     viewer.getAnimationState.mockReturnValue({
       ...playing,
       playing: false,
@@ -223,7 +227,7 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     })
     vi.advanceTimersByTime(300)
     await whenSettled()
-    timeline.onAnimateScrubEnd()
+    seeking.endScrub()
     viewer.getAnimationState.mockReturnValue(playing)
     vi.advanceTimersByTime(100)
     await whenSettled()
@@ -231,6 +235,7 @@ it('keeps the play toggle on across a scrub lasting several ticks', async () => 
     expect(reported).toEqual([true])
     expect(animateTime()).toBe(playing.time)
     expect(transport.animatePlaying()).toBe(true)
+    scope.dispose()
     transport.stopAnimateTransport()
   } finally {
     vi.useRealTimers()

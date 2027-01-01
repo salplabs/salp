@@ -1,165 +1,138 @@
 import { trackLifetimes } from '../../test/lifetimes'
 import { whenSettled } from '~/runtime/settled'
-import { createSignal } from '@solidjs/signals'
+import { Cell } from '~/utils/cell'
 
 import { describe, expect, it, vi } from 'vitest'
 import { useWorkbenchWorkflows, type WorkflowSource } from './workflowBridge'
 
+type Unsaved = NonNullable<ReturnType<WorkflowSource['unsaved']>>
+type Setup = NonNullable<ReturnType<WorkflowSource['setup']>>
+
 const newLifetime = trackLifetimes()
-function fixture() {
-  const [dirty, writeDirty] = createSignal<ReturnType<WorkflowSource['dirty']>>(null)
-  const [close, writeClose] = createSignal<ReturnType<WorkflowSource['close']>>(null)
-  const [setup, writeSetup] = createSignal<ReturnType<WorkflowSource['setup']>>(null)
-  let currentSetup: ReturnType<WorkflowSource['setup']> = null
-  let currentDirty: ReturnType<WorkflowSource['dirty']> = null
-  let currentClose: ReturnType<WorkflowSource['close']> = null
-  const setDirty = (value: typeof currentDirty) => {
-    currentDirty = value
-    writeDirty(() => value)
-  }
-  const setClose = (value: typeof currentClose) => {
-    currentClose = value
-    writeClose(() => value)
-  }
-  const setSetup = (value: typeof currentSetup) => {
-    currentSetup = value
-    writeSetup(() => value)
-  }
-  const resolveDirty = vi.fn<WorkflowSource['resolveDirty']>()
-  const resolveClose = vi.fn<WorkflowSource['resolveClose']>()
-  const scope = newLifetime()
-  const bridge = scope.run(() =>
-    useWorkbenchWorkflows({
-      dirty: () => dirty(),
-      // WorkbenchHost creates a fresh projection on every read; only the payload token is stable.
-      close: () => (close() ? { ...close() } : null),
-      setup: () => setup(),
-      current: () => ({ dirty: currentDirty, close: currentClose, setup: currentSetup }),
-      resolveDirty,
-      resolveClose
-    })
-  )!
+
+function question(change: Partial<Unsaved> = {}): Unsaved {
   return {
-    dirty,
-    close,
-    setDirty,
-    setClose,
-    setSetup,
-    resolveDirty,
-    resolveClose,
-    scope,
-    bridge
+    id: {},
+    title: 'Switch project',
+    description: 'Save before switching?',
+    allowSave: true,
+    files: [],
+    drafts: [],
+    isBusy: false,
+    ...change
   }
 }
 
+/** A source that takes an answer as the real one does: the question is gone or busy at once. */
+function fixture() {
+  const unsaved = new Cell<Unsaved | null>(null)
+  const setup = new Cell<Setup | null>(null)
+  const answer = vi.fn<WorkflowSource['answer']>(() => {
+    const { now } = unsaved
+    unsaved.set(now?.batch ? { ...now, isBusy: true } : null)
+  })
+  const scope = newLifetime()
+  const bridge = scope.run(() =>
+    useWorkbenchWorkflows({
+      unsaved: () => unsaved.value,
+      setup: () => setup.value,
+      current: () => ({ unsaved: unsaved.now, setup: setup.now }),
+      answer,
+      displayPath: path => path
+    })
+  )
+  const requestNow = async () => {
+    await whenSettled()
+    return bridge.requests()[0]
+  }
+  return { unsaved, setup, answer, scope, requestNow, resolve: bridge.commands.resolveWorkflow }
+}
+
 describe('workflow ticket bridge', () => {
-  it('retains close tickets across live busy/file projections and rejects replaced request tickets', async () => {
+  it('keeps the ticket while a question about tabs changes, and rejects it for another one', async () => {
     const test = fixture()
-    const token = {}
-    test.setClose({ token, busy: false, files: ['BP/one.json', 'RP/two.json'], count: 2 })
-    await whenSettled()
-    const first = test.bridge.requests()[0]!
-    test.setClose({ token, busy: true, files: ['RP/two.json'], count: 1 })
-    await whenSettled()
-    expect(test.bridge.requests()[0]).toMatchObject({
+    const id = {}
+    const batch = ['one', 'two']
+    test.unsaved.set(question({ id, batch, files: ['BP/one.json', 'RP/two.json'] }))
+    const first = (await test.requestNow())!
+    expect(first).toMatchObject({ staysOpen: true, files: ['BP/one.json', 'RP/two.json'] })
+    test.unsaved.set(question({ id, batch, files: ['RP/two.json'], isBusy: true }))
+    expect(await test.requestNow()).toMatchObject({
       id: first.id,
       busy: true,
-      files: ['RP/two.json'],
-      description: 'Do you want to save 1 unsaved file?'
+      files: ['RP/two.json']
     })
-    test.setClose({ ...test.close()!, token: {}, busy: false })
-    test.bridge.commands.resolveWorkflow(first.id, 'discard')
-    expect(test.resolveClose).not.toHaveBeenCalled()
-    await whenSettled()
-    expect(test.bridge.requests()[0]!.id).not.toBe(first.id)
-    test.setDirty({ title: 'Switch project', description: 'Save before switching?' })
-    await whenSettled()
-    const dirty = test.bridge.requests().find(request => request.kind === 'dirty')!
-    test.setDirty({ ...test.dirty()! })
-    test.bridge.commands.resolveWorkflow(dirty.id, 'save')
-    expect(test.resolveDirty).not.toHaveBeenCalled()
+    test.unsaved.set(question({ batch }))
+    test.resolve(first.id, 'discard')
+    expect(test.answer).not.toHaveBeenCalled()
+    const second = (await test.requestNow())!
+    expect(second.id).not.toBe(first.id)
+    test.unsaved.set(question())
+    test.resolve(second.id, 'save')
+    expect(test.answer).not.toHaveBeenCalled()
   })
 
-  it('rejects invalid choices and unavailable saves, and admits one response per one-shot request', async () => {
+  it('rejects invalid choices and unavailable saves, and passes on one answer per question', async () => {
     const test = fixture()
-    test.setDirty({ title: 'Discard edits', description: 'Revert all edits?', allowSave: false })
-    await whenSettled()
-    const dirty = test.bridge.requests()[0]!
-    expect(dirty.allowSave).toBe(false)
-    test.bridge.commands.resolveWorkflow(dirty.id, 'save')
-    expect(test.resolveDirty).not.toHaveBeenCalled()
-    test.bridge.commands.resolveWorkflow(dirty.id, 'cancel')
-    test.bridge.commands.resolveWorkflow(dirty.id, 'discard')
-    expect(test.resolveDirty).toHaveBeenCalledExactlyOnceWith('cancel')
+    test.unsaved.set(question({ title: 'Discard edits', allowSave: false }))
+    const { id, allowSave } = (await test.requestNow())!
+    expect(allowSave).toBe(false)
+    test.resolve(id, 'save')
+    test.resolve(id, 'create')
+    expect(test.answer).not.toHaveBeenCalled()
+    test.resolve(id, 'cancel')
+    test.resolve(id, 'discard')
+    expect(test.answer).toHaveBeenCalledExactlyOnceWith('cancel')
   })
 
   it('answers a folder setup once, and only with create or cancel', async () => {
     const test = fixture()
-    const resolve = vi.fn()
-    test.setSetup({ name: 'Ruby', packs: ['Ruby BP', 'Ruby RP'], resolve })
-    await whenSettled()
-    const setup = test.bridge.requests()[0]!
+    const resolve = vi.fn(() => test.setup.set(null))
+    test.setup.set({ name: 'Ruby', packs: ['Ruby BP', 'Ruby RP'], resolve })
+    const setup = (await test.requestNow())!
     expect(setup).toMatchObject({
       kind: 'setup',
       title: 'Set up “Ruby”?',
       files: ['Ruby BP', 'Ruby RP']
     })
-    test.bridge.commands.resolveWorkflow(setup.id, 'discard')
+    test.resolve(setup.id, 'discard')
     expect(resolve).not.toHaveBeenCalled()
-    test.bridge.commands.resolveWorkflow(setup.id, 'create')
-    test.bridge.commands.resolveWorkflow(setup.id, 'cancel')
+    test.resolve(setup.id, 'create')
+    test.resolve(setup.id, 'cancel')
     expect(resolve).toHaveBeenCalledExactlyOnceWith(true)
   })
 
-  it('blocks busy and duplicate close actions, then permits a failed save to be retried', async () => {
+  it('lists tabs whose input is in no file after the files', async () => {
     const test = fixture()
-    const token = {}
-    test.setClose({ token, busy: true, files: ['one.json'], count: 1 })
-    await whenSettled()
-    const id = test.bridge.requests()[0]!.id
-    test.bridge.commands.resolveWorkflow(id, 'cancel')
-    test.bridge.commands.resolveWorkflow(id, 'save')
-    expect(test.resolveClose).not.toHaveBeenCalled()
-    test.setClose({ ...test.close()!, busy: false })
-    const write = Promise.withResolvers<void>()
-    test.resolveClose.mockReturnValueOnce(write.promise)
-    const saving = test.bridge.commands.resolveWorkflow(id, 'save')
-    for (const choice of ['cancel', 'discard', 'save'] as const)
-      test.bridge.commands.resolveWorkflow(id, choice)
-    expect(test.resolveClose).toHaveBeenCalledExactlyOnceWith('save')
-    await whenSettled()
-    expect(test.bridge.requests()[0]).toMatchObject({ id, busy: true })
-    write.reject(new Error('Disk is full'))
-    await expect(saving).rejects.toThrow('Disk is full')
-    await whenSettled()
-    expect(test.bridge.requests()[0]).toMatchObject({ id, busy: false })
-    await test.bridge.commands.resolveWorkflow(id, 'save')
-    expect(test.resolveClose.mock.calls).toEqual([['save'], ['save']])
+    test.unsaved.set(question({ batch: ['a', 'b'], files: ['a.json'], drafts: ['Create Feature'] }))
+    expect((await test.requestNow())?.files).toEqual(['a.json', 'Create Feature'])
   })
 
-  it('does not let an old completion release a replacement workflow or resolve after scope disposal', async () => {
+  it('blocks busy and duplicate answers, then permits a failed save to be retried', async () => {
     const test = fixture()
-    const first = Promise.withResolvers<void>()
-    const next = Promise.withResolvers<void>()
-    test.setClose({ token: {}, busy: false, files: ['old.json'], count: 1 })
-    test.resolveClose.mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise)
-    await whenSettled()
-    const oldId = test.bridge.requests()[0]!.id
-    const saving = test.bridge.commands.resolveWorkflow(oldId, 'save')
-    test.setClose({ token: {}, busy: false, files: ['new.json'], count: 1 })
-    await whenSettled()
-    const newId = test.bridge.requests()[0]!.id
-    const discarding = test.bridge.commands.resolveWorkflow(newId, 'discard')
-    first.resolve()
-    await saving
-    await whenSettled()
-    expect(test.bridge.requests()[0]).toMatchObject({ id: newId, busy: true })
-    test.bridge.commands.resolveWorkflow(oldId, 'cancel')
-    expect(test.resolveClose).toHaveBeenCalledTimes(2)
+    const asked = question({ batch: ['one'], files: ['one.json'] })
+    test.unsaved.set({ ...asked, isBusy: true })
+    const { id } = (await test.requestNow())!
+    test.resolve(id, 'cancel')
+    test.resolve(id, 'save')
+    expect(test.answer).not.toHaveBeenCalled()
+    test.unsaved.set(asked)
+    // Before the dialog has followed.
+    for (const choice of ['save', 'cancel', 'discard', 'save'] as const) test.resolve(id, choice)
+    expect(test.answer).toHaveBeenCalledExactlyOnceWith('save')
+    expect(await test.requestNow()).toMatchObject({ id, busy: true })
+    test.unsaved.set(asked)
+    expect(await test.requestNow()).toMatchObject({ id, busy: false })
+    test.resolve(id, 'save')
+    expect(test.answer.mock.calls).toEqual([['save'], ['save']])
+  })
+
+  it('resolves nothing after scope disposal', async () => {
+    const test = fixture()
+    test.unsaved.set(question())
+    const { id } = (await test.requestNow())!
     test.scope.dispose()
-    next.resolve()
-    await discarding
-    test.bridge.commands.resolveWorkflow(newId, 'cancel')
-    expect(test.resolveClose).toHaveBeenCalledTimes(2)
+    test.resolve(id, 'cancel')
+    expect(test.answer).not.toHaveBeenCalled()
   })
 })

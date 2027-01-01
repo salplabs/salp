@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BuildState } from '../../app/composables/useBuildSession'
+import type { BuildState } from '../../app/builds/useBuildSession'
 import { buildRows } from './buildRows'
 
 const state = (published: unknown[]) =>

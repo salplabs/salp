@@ -509,6 +509,7 @@ export class WorkspaceController<
       studioPaths?: readonly string[]
       renameOnDisk: () => Promise<void>
       publishMutation: () => Promise<void>
+      /** Moves everything that is open, along with its unsaved bytes in `sources`. */
       remap: (from: string, to: string) => void
     }
   ): Promise<void> {
@@ -531,7 +532,6 @@ export class WorkspaceController<
         this.sources.invalidate(to)
         // First, so that edits made while the workspace updates belong to the new path.
         ops.remap(from, to)
-        this.sources.remap(from, to)
         try {
           await ops.publishMutation()
           this.assertOpen()

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
 import { retainReadonlyResourcePath } from '../resources/resourceAccess'

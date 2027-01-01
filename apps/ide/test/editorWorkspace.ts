@@ -1,4 +1,3 @@
-import { savesBytes, savesText } from './savedFiles'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import type { MountedGroup } from '~/workbench/editor/groupInput'
 import { createHistoryController } from '~/workbench/editor/history'
@@ -15,10 +14,7 @@ export function workspaceDefaults() {
     formatOnSaveJsonc: false,
     formatOnSaveMcfunction: false,
     formatOnSaveScript: false,
-    resolveFileIcon: null,
-    editorContexts: {},
-    saveText: vi.fn(savesText(() => {})),
-    saveBytes: vi.fn(savesBytes(() => {}))
+    resolveFileIcon: null
   }
 }
 

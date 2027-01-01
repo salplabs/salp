@@ -25,7 +25,6 @@ export type VoxelClipboardStore = {
   clear: () => void
 }
 
-/** Activation-scoped clipboard; prefer this over the process-wide default. */
 export function createVoxelClipboardStore(
   initial: VoxelClipboard | null = null
 ): VoxelClipboardStore {
@@ -39,18 +38,6 @@ export function createVoxelClipboardStore(
       clipboard = null
     }
   }
-}
-
-let defaultClipboard: VoxelClipboard | null = null
-
-/** @deprecated Prefer {@link createVoxelClipboardStore} on IdeActivation. */
-export function getVoxelClipboard(): VoxelClipboard | null {
-  return defaultClipboard
-}
-
-/** @deprecated Prefer {@link createVoxelClipboardStore} on IdeActivation. */
-export function setVoxelClipboard(next: VoxelClipboard | null) {
-  defaultClipboard = next
 }
 
 /** Compose a placement around opaque NBT; decoding stays in the Rust domain. */
@@ -77,16 +64,15 @@ export function transformVoxelData(
 }
 
 /** Track the last clipboard this pane read or wrote. */
-export function createVoxelClipboardBinding(store: VoxelClipboardStore | null) {
-  const [current, setCurrent] = createSignal(store?.get() ?? getVoxelClipboard())
+export function createVoxelClipboardBinding(store: VoxelClipboardStore) {
+  const [current, setCurrent] = createSignal(store.get())
   function readVoxelClipboard(): VoxelClipboard | null {
-    const value = store?.get() ?? getVoxelClipboard()
+    const value = store.get()
     setCurrent(value)
     return value
   }
   function writeVoxelClipboard(next: VoxelClipboard | null) {
-    if (store) store.set(next)
-    else setVoxelClipboard(next)
+    store.set(next)
     setCurrent(next)
   }
   const hasClipboard = createMemo(() => (current()?.blocks.length ?? 0) > 0)
@@ -99,4 +85,4 @@ export function createVoxelClipboardBinding(store: VoxelClipboardStore | null) {
 
 export type VoxelClipboardBinding = ReturnType<typeof createVoxelClipboardBinding>
 
-export const VoxelClipboardKey = createContext<VoxelClipboardStore | null>(null, 'VoxelClipboard')
+export const VoxelClipboardKey = createContext<VoxelClipboardStore>(undefined, 'VoxelClipboard')

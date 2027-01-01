@@ -8,14 +8,12 @@ import type {
   LintDiagnostic,
   SalpDiagnostic
 } from '@salplabs/ide-runtime/protocol'
-import type { BdsLogEntry } from '~/composables/useBdsServer'
-import type { BuildState } from '~/composables/useBuildSession'
-import type {
-  LanguageServiceIndexing,
-  LanguageServiceLogEntry,
-  LanguageServiceStatus
-} from '~/composables/useLanguageService'
-import type { TerminalSessionTab } from '~/composables/useTerminalSessions'
+import type { BdsLogEntry } from '~/minecraft/useBdsServer'
+import type { BuildState } from '~/builds/useBuildSession'
+import type { LanguageServiceStatus } from '~/language/useLanguageService'
+import type { TerminalSessionTab } from '~/shell/useTerminalSessions'
+import type { LanguageServiceIndexing } from '~/language/languageIndex'
+import type { LanguageServiceLogEntry } from '~/language/languageLog'
 
 /**
  * Everything a bottom-panel view may read or do.

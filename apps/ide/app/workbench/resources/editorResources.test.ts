@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesInto, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { AssetChangeBus } from '@salplabs/asset-source'
@@ -7,27 +8,26 @@ import {
   createDocumentResource,
   createProjectDocumentResource,
   createPreviewResource,
-  createReadonlyResource,
-  type ProjectResourceServices
+  createReadonlyResource
 } from './editorResources'
 import { EditorResourceRegistry } from './editorResourceStore'
 import { ParsedValue } from './parsedValue'
 
 describe('editor resources', () => {
   it('checks and saves recovered binary data at its renamed source path', async () => {
-    let path = 'original.bin'
+    const file = { path: 'original.bin' }
     const readExternalBytes = vi.fn(async () => new Uint8Array([0]))
     const saveBytes = vi.fn(async () => {})
     const resource = createProjectBinaryResource({
       identity: 'renamed-recovered',
-      path: () => path,
+      file,
       decode: bytes => [...bytes],
       encode: value => Uint8Array.from(value),
       clone: value => [...value],
-      services: { readExternalBytes, saveBytes: savesBytes(saveBytes) }
+      services: editorServices({ readExternalBytes, saveBytes: savesBytes(saveBytes) })
     })
     await resource.restoreDraft(new Uint8Array([1]), new Uint8Array([0]), new Uint8Array([0]))
-    path = 'renamed.bin'
+    file.path = 'renamed.bin'
     expect(resource.sourcePaths).toEqual(['renamed.bin'])
     await expect(resource.save()).resolves.toBe(true)
     expect(readExternalBytes).toHaveBeenCalledExactlyOnceWith('renamed.bin')
@@ -137,11 +137,11 @@ describe('editor resources', () => {
       })
       const resource = createProjectBinaryResource({
         identity: 'missing-recovered.bin',
-        path: 'missing-recovered.bin',
+        file: { path: 'missing-recovered.bin' },
         decode: bytes => [...bytes],
         encode: value => Uint8Array.from(value),
         clone: value => [...value],
-        services: { readExternalBytes, saveBytes: savesBytes(saveBytes) }
+        services: editorServices({ readExternalBytes, saveBytes: savesBytes(saveBytes) })
       })
       await resource.restoreDraft(new Uint8Array([1]), new Uint8Array([0]), null)
       await resource.resolveConflict(false)
@@ -239,11 +239,14 @@ describe('editor resources', () => {
     const saveBytes = vi.fn(async () => {})
     const resource = createProjectBinaryResource({
       identity: 'recovered:binary',
-      path: 'asset.bin',
+      file: { path: 'asset.bin' },
       decode: bytes => [...bytes],
       encode: value => Uint8Array.from(value),
       clone: value => [...value],
-      services: { saveBytes: savesBytes(saveBytes), readExternalBytes: async () => disk }
+      services: editorServices({
+        saveBytes: savesBytes(saveBytes),
+        readExternalBytes: async () => disk
+      })
     })
     await resource.load(disk)
     await resource.restoreDraft(new Uint8Array([2]), new Uint8Array([1]), disk)
@@ -282,9 +285,9 @@ describe('editor resources', () => {
     const disk = new Map([['unread.txt', 'unread external contents']])
     const resource = createProjectDocumentResource({
       identity: 'unread.txt',
-      path: 'unread.txt',
+      file: { path: 'unread.txt' },
       initialDisk: undefined,
-      services: { saveText: savesInto(disk) }
+      services: editorServices({ saveText: savesInto(disk) })
     })
     await resource.commit('local edit')
     expect(resource.observedDisk()).toBeNull()
@@ -300,8 +303,8 @@ describe('editor resources', () => {
     const disk = new Map([['empty.txt', 'external edit']])
     const resource = createProjectDocumentResource({
       identity: 'empty.txt',
-      path: 'empty.txt',
-      services: { readExternalText: async () => '', saveText: savesInto(disk) }
+      file: { path: 'empty.txt' },
+      services: editorServices({ readExternalText: async () => '', saveText: savesInto(disk) })
     })
     await resource.flush()
     expect(resource.observedDisk()).toBe('')
@@ -315,13 +318,13 @@ describe('editor resources', () => {
     let read!: (value: string) => void
     const resource = createProjectDocumentResource({
       identity: 'matching.txt',
-      path: 'matching.txt',
-      services: {
+      file: { path: 'matching.txt' },
+      services: editorServices({
         readExternalText: () =>
           new Promise<string>(resolve => {
             read = resolve
           })
-      }
+      })
     })
     await resource.commit('matching')
     read('matching')
@@ -604,11 +607,11 @@ describe('editor resources', () => {
     let beforeRevert = 0
     const resource = createProjectBinaryResource<number>({
       identity: 'asset:project.bin',
-      path: 'RP/project.bin',
+      file: { path: 'RP/project.bin' },
       decode: bytes => bytes[0] ?? 0,
       encode: value => new Uint8Array([value]),
       clone: value => value,
-      services: {
+      services: editorServices({
         publishBinaryOverlay: (_path, bytes, dirty) => {
           overlays.push(dirty)
           saved = bytes
@@ -617,7 +620,7 @@ describe('editor resources', () => {
           saved = new Uint8Array(bytes)
         }),
         readExternalBytes: async () => new Uint8Array(disk)
-      },
+      }),
       afterSave: () => {
         afterSave++
       },
@@ -647,18 +650,18 @@ describe('editor resources', () => {
     let cause = new DOMException('No such file', 'NotFoundError')
     const resource = createProjectBinaryResource<number>({
       identity: 'asset:deleted.bin',
-      path: 'RP/deleted.bin',
+      file: { path: 'RP/deleted.bin' },
       decode: bytes => bytes[0] ?? 0,
       encode: value => new Uint8Array([value]),
       clone: value => value,
-      services: {
+      services: editorServices({
         publishBinaryOverlay: (_path, bytes, dirty) => {
           overlays.push({ bytes: [...bytes], dirty })
         },
         readExternalBytes: async () => {
           throw cause
         }
-      }
+      })
     })
     await resource.load(new Uint8Array([1]))
     await resource.commit(2)
@@ -791,9 +794,9 @@ describe('editor resources', () => {
   it('detects save conflicts against the last observed disk contents', async () => {
     const resource = createProjectDocumentResource({
       identity: 'document:disk.txt',
-      path: 'disk.txt',
+      file: { path: 'disk.txt' },
       initialSource: 'disk-v1',
-      services: { saveText: savesInto(new Map([['disk.txt', 'disk-v2']])) }
+      services: editorServices({ saveText: savesInto(new Map([['disk.txt', 'disk-v2']])) })
     })
     await resource.load('disk-v1')
     expect(resource.observedDisk()).toBe('disk-v1')
@@ -919,7 +922,7 @@ describe('editor resources', () => {
       encode: value => new Uint8Array([value]),
       clone: value => value,
       external: {
-        path: 'source.bin',
+        file: { path: 'source.bin' },
         subscribe: (_path, next) => {
           listener = next
           return unsubscribe
@@ -1005,13 +1008,13 @@ describe('editor resources', () => {
     let reads = 0
     const resource = createProjectDocumentResource({
       identity: 'document:json:bp/remount.json',
-      path: 'BP/remount.json',
-      services: {
+      file: { path: 'BP/remount.json' },
+      services: editorServices({
         readExternalText: async () => {
           reads++
           return '{"loaded":true}'
         }
-      }
+      })
     })
 
     await vi.waitFor(() => expect(resource.source.value).toBe('{"loaded":true}'))
@@ -1024,13 +1027,13 @@ describe('editor resources', () => {
     let releaseRead: ((source: string) => void) | undefined
     const resource = createProjectDocumentResource({
       identity: 'document:json:bp/flush-load.json',
-      path: 'BP/flush-load.json',
-      services: {
+      file: { path: 'BP/flush-load.json' },
+      services: editorServices({
         readExternalText: () =>
           new Promise<string>(resolve => {
             releaseRead = resolve
           })
-      }
+      })
     })
 
     let flushed = false
@@ -1050,13 +1053,13 @@ describe('editor resources', () => {
     let releaseRead: ((source: string) => void) | undefined
     const resource = createProjectDocumentResource({
       identity: 'document:json:bp/race.json',
-      path: 'BP/race.json',
-      services: {
+      file: { path: 'BP/race.json' },
+      services: editorServices({
         readExternalText: () =>
           new Promise<string>(resolve => {
             releaseRead = resolve
           })
-      }
+      })
     })
 
     await resource.commit('local edit', { allowInvalid: true })
@@ -1076,8 +1079,8 @@ describe('editor resources', () => {
     const started = Promise.withResolvers<void>()
     const resource = createProjectDocumentResource({
       identity: 'document:json:bp/parse-race.json',
-      path: 'BP/parse-race.json',
-      services: { readExternalText: () => load.promise }
+      file: { path: 'BP/parse-race.json' },
+      services: editorServices({ readExternalText: () => load.promise })
     })
 
     const localCommit = resource.edit(
@@ -1329,7 +1332,7 @@ it('does not take its own overlays and saves for outside changes, however fast t
     })
   const resource = createProjectBinaryResource<number>({
     identity: 'texture:own-changes',
-    path: 'RP/textures/a.png',
+    file: { path: 'RP/textures/a.png' },
     clone: value => value,
     decode: bytes => bytes[0]!,
     encode: value => new Uint8Array([value]),
@@ -1408,10 +1411,10 @@ it('keeps binary conflicts through edits and failed external decoding', async ()
 
 describe('project binary service binding', () => {
   it('saves through a service bound after resource creation', async () => {
-    const services: ProjectResourceServices = {}
+    const services = editorServices({ readBytes: async () => new Uint8Array([1]) })
     const resource = createProjectBinaryResource({
       identity: 'binary:late',
-      path: 'late.bin',
+      file: { path: 'late.bin' },
       services,
       decode: async bytes => bytes[0]!,
       encode: async value => new Uint8Array([value]),
@@ -1429,10 +1432,10 @@ describe('project binary service binding', () => {
 
   it('reverts through the current external reader instead of an old live reader', async () => {
     const readBytes = vi.fn(async () => new Uint8Array([8]))
-    const services: ProjectResourceServices = { readBytes }
+    const services = editorServices({ readBytes })
     const resource = createProjectBinaryResource({
       identity: 'binary:late',
-      path: 'late.bin',
+      file: { path: 'late.bin' },
       services,
       decode: async bytes => bytes[0]!,
       encode: async value => new Uint8Array([value]),
