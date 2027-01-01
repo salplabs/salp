@@ -5,6 +5,7 @@ import { withDrafts } from '../../../test/agentDrafts'
 import { mountOwner } from '../../../test/owner'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import { fetchAgentStatus, streamAgentTurn } from './client'
+import { createMemoryThreadStore } from './threadStore'
 import { createAgentThread, type AgentThread } from './threads'
 import type { AgentWorkspace } from './tools'
 import { useIdeAgent } from './useIdeAgent'
@@ -22,6 +23,13 @@ vi.mock('./client', () => ({
   signInAgent: vi.fn(),
   fetchAgentLimits: vi.fn(async () => ({}))
 }))
+const threads = vi.hoisted(() => ({
+  store: null as ReturnType<typeof createMemoryThreadStore> | null
+}))
+vi.mock('./threadStore', async original => ({
+  ...(await original<typeof import('./threadStore')>()),
+  createBrowserThreadStore: () => threads.store
+}))
 vi.mock('./ideAgentWorkspace', () => ({ createIdeAgentWorkspace: (project: unknown) => project }))
 
 const NOW = 1_000_000
@@ -37,7 +45,8 @@ const unmount: (() => void)[] = []
 
 /** The page as a reload leaves it: the thread is stored and nobody looks at the agent. */
 function reload() {
-  localStorage.setItem('salp-ide-agent:project', JSON.stringify([thread]))
+  threads.store = createMemoryThreadStore()
+  threads.store.projects.set('project', new Map([[thread.id, thread]]))
   const workspace = {
     readText: async () => null,
     listFiles: async () => [],
