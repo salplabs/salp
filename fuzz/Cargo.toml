@@ -16,7 +16,7 @@ salp_revision = { path = "../crates/revision" }
 salp_zstd = { path = "../crates/zstd" }
 salp_molang = { path = "../crates/molang" }
 zstd = { version = "0.14.6", default-features = false }
-zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bin]]
 name = "jsonc"
