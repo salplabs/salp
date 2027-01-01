@@ -797,7 +797,9 @@ impl ProjectBuildHost {
         }
     }
 
-    /// Authorize then publish a pending prepare. `permit` must match the prepare identity.
+    /// Authorize then publish a pending prepare. `permit` must match the prepare
+    /// identity, and stands for the sources as they were then: after an edit,
+    /// prepare again.
     ///
     /// Prefer [`Self::build`] when the permit decision can run in-process.
     /// Remains public for browser/service Publication.
@@ -806,6 +808,12 @@ impl ProjectBuildHost {
         permit: salp_protocol::CommitPermit,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
+        if !self.pending_changes.is_empty() {
+            return Err(BuildError::StaleRevision {
+                session: permit.session,
+                revision: permit.revision,
+            });
+        }
         let gate = OutputCommitPermit::new(permit, || {
             pipeline
                 .registry()
@@ -1903,6 +1911,34 @@ mod mutation_order_tests {
             .unwrap();
         assert_eq!(session.source(path), None);
         assert_eq!(sources.saved_text(path), None);
+    }
+
+    #[tokio::test]
+    async fn a_permit_from_before_an_edit_does_not_commit() {
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let mut session = ProjectBuildHost::open(
+            Arc::new(MemFs::with_files([("BP/a.json", "[1]")])),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let (_, old) = session.prepare_build(&pipeline).await.unwrap();
+        session
+            .apply_changes(&[BuildChange::EditorOverlay {
+                path: "BP/a.json".into(),
+                source: "[2]".into(),
+            }])
+            .await
+            .unwrap();
+        let error = session.commit_build(old, &pipeline).await.unwrap_err();
+        assert!(matches!(error, BuildError::StaleRevision { .. }), "{error}");
+
+        let (_, new) = session.prepare_build(&pipeline).await.unwrap();
+        session.commit_build(new, &pipeline).await.unwrap();
+        let built = session.built_files().unwrap();
+        assert!(built["BP/a.json"].bytes().contains(&b'2'));
     }
 
     #[tokio::test]
