@@ -2179,7 +2179,8 @@ export function useModelPreviewPanel(
    */
   function entityEffects(): EntityEffectSet | null {
     const context = props.context
-    if (!context) return null
+    // The editor silences the timeline as it closes, when this panel may be gone already.
+    if (!context || moduleLifetime.signal.aborted) return null
     if (effectSet?.context !== context || !effectSet.set.isCurrent()) {
       effectSet?.set.dispose()
       const set = createEntityEffectSet(context)

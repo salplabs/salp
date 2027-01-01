@@ -348,6 +348,14 @@ describe('model texture lifecycle', () => {
     expect(instance.dispose).not.toHaveBeenCalled()
   })
 
+  it('hands out no effects once it is closed, as nobody would dispose them', async () => {
+    const f = fixture()
+    await vi.waitFor(() => expect(f.api.exposed.isReady()).toBe(true))
+    expect(f.api.exposed.getEffects()).not.toBeNull()
+    f.wrapper.unmount()
+    expect(f.api.exposed.getEffects()).toBeNull()
+  })
+
   it('frames a model that is found after its overlays, and keeps its camera from then on', async () => {
     const found = {
       geometries: [
