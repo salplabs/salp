@@ -35,24 +35,15 @@ class TestFileHandle {
   }
 
   async createWritable() {
+    const parts: BlobPart[] = []
     return {
-      write: async (value: BufferSource | Blob | string) => {
-        this.node.lastModified++
-        if (typeof value === 'string') {
-          this.node.bytes = new TextEncoder().encode(value)
-          return
-        }
-        if (value instanceof Blob) {
-          this.node.bytes = new Uint8Array(await value.arrayBuffer())
-          return
-        }
-        const bytes =
-          value instanceof ArrayBuffer
-            ? new Uint8Array(value)
-            : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-        this.node.bytes = bytes.slice()
+      write: async (value: BlobPart) => {
+        parts.push(value)
       },
-      close: async () => {}
+      close: async () => {
+        this.node.lastModified++
+        this.node.bytes = new Uint8Array(await new Blob(parts).arrayBuffer())
+      }
     }
   }
 }

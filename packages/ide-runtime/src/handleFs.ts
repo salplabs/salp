@@ -316,34 +316,50 @@ type CopiedFile = {
   sourceParent: FileSystemDirectoryHandle
   parent: FileSystemDirectoryHandle
   name: string
-  /** The copy as it was written. */
-  copy: File
+  copy: string
 }
 
-/** FileSystemWritableFileStream accepts File/Blob directly: let the browser
- * stream the copy instead of allocating a second JS buffer for every asset. Returns the copy. */
+const COMPARED_BYTES = 1024 * 1024
+
+/** Disk-backed Files can change beneath us. Digest the very chunks we hand to the writer. */
+async function digestFile(file: File, writable?: FileSystemWritableFileStream) {
+  let digest = ''
+  for (let start = 0; start < file.size; start += COMPARED_BYTES) {
+    const bytes = await file.slice(start, start + COMPARED_BYTES).arrayBuffer()
+    const [hash] = await Promise.all([
+      crypto.subtle.digest('SHA-256', bytes),
+      writable?.write(bytes)
+    ])
+    digest += String.fromCharCode(...new Uint8Array(hash))
+  }
+  return digest
+}
+
 async function copyFile(
   source: FileSystemFileHandle,
   parent: FileSystemDirectoryHandle,
-  name: string
-): Promise<File> {
+  name: string,
+  move: boolean
+): Promise<string> {
   const file = await source.getFile()
   const target = await parent.getFileHandle(name, { create: true })
   const writable = await target.createWritable()
   try {
-    await writable.write(file)
+    const digest = move ? await digestFile(file, writable) : ''
+    if (!move) await writable.write(file)
     await writable.close()
+    return digest
   } catch (cause) {
     await writable.abort?.().catch(() => {})
     throw cause
   }
-  return target.getFile()
 }
 
 /** Returns the files it copied, and the folders below `source` with each one behind its parent. */
 async function copyDirectoryRecursive(
   source: DirectoryEntriesHandle,
-  dest: FileSystemDirectoryHandle
+  dest: FileSystemDirectoryHandle,
+  move: boolean
 ) {
   const pending: Array<[DirectoryEntriesHandle, FileSystemDirectoryHandle]> = [[source, dest]]
   const copied: CopiedFile[] = []
@@ -363,37 +379,25 @@ async function copyDirectoryRecursive(
     // One directory queue and bounded file workers, rather than unbounded
     // recursive concurrency or sequential reads/writes per file.
     await mapConcurrent(files, 8, async ([name, handle]) => {
-      const copy = await copyFile(handle, target, name)
-      copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
+      const copy = await copyFile(handle, target, name, move)
+      if (move) copied.push({ source: handle, sourceParent: directory, parent: target, name, copy })
     })
   }
   return { copied, folders }
-}
-
-const COMPARED_BYTES = 1024 * 1024
-
-async function hasSameContent(left: File, right: File) {
-  if (left.size !== right.size) return false
-  for (let start = 0; start < left.size; start += COMPARED_BYTES) {
-    const [a, b] = await Promise.all(
-      [left, right].map(
-        async file => new Uint8Array(await file.slice(start, start + COMPARED_BYTES).arrayBuffer())
-      )
-    )
-    for (let index = 0; index < a!.length; index++) if (a![index] !== b![index]) return false
-  }
-  return true
 }
 
 /** Removes the source of a copy. If it changed since, the new version is copied first. */
 async function removeCopied({ source, sourceParent, parent, name, copy }: CopiedFile) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const present = await (await parent.getFileHandle(name)).getFile()
-    if (await hasSameContent(await source.getFile(), present))
-      return sourceParent.removeEntry(source.name)
-    if (present.lastModified !== copy.lastModified || present.size !== copy.size)
+    const [original, destination] = await Promise.all([
+      source.getFile().then(file => digestFile(file)),
+      digestFile(present)
+    ])
+    if (original === destination) return sourceParent.removeEntry(source.name)
+    if (destination !== copy)
       throw new Error(`“${name}” changed in both places while it moved, so both files were kept.`)
-    copy = await copyFile(source, parent, name)
+    copy = await copyFile(source, parent, name, true)
   }
   // Something keeps writing to it, so it stays where it is.
 }
@@ -476,12 +480,16 @@ async function transferEntry(
   await assertDestinationMissing(parent, name, to)
   if (move && (await tryNativeMove(source, parent, name))) return
   if (source.kind === 'file') {
-    const copy = await copyFile(source, parent, name)
+    const copy = await copyFile(source, parent, name, move)
     if (move) await removeCopied({ source, sourceParent: fromParent, parent, name, copy })
     return
   }
   const target = await parent.getDirectoryHandle(name, { create: true })
-  const { copied, folders } = await copyDirectoryRecursive(source as DirectoryEntriesHandle, target)
+  const { copied, folders } = await copyDirectoryRecursive(
+    source as DirectoryEntriesHandle,
+    target,
+    move
+  )
   if (!move) return
   await mapConcurrent(copied, 8, removeCopied)
   for (const folder of folders.reverse()) await removeEmptyDirectory(folder.parent, folder.name)

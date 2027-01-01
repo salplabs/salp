@@ -183,6 +183,14 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.readText('from/sub/added.txt')).toBe('added')
   })
 
+  it('moves a file larger than one chunk without dropping bytes', async () => {
+    const source = 'x'.repeat(1024 * 1024) + 'end'
+    const fs = createHandleFileSystem(testRoot(directory({ original: file(source) })))
+    await fs.rename('original', 'moved')
+    expect(await fs.readText('moved')).toBe(source)
+    expect(await fs.exists('original')).toBe(false)
+  })
+
   it('keeps a file in place that never stops changing while it moves', async () => {
     const log = file('')
     const fs = createHandleFileSystem(testRoot(directory({ log })))
@@ -233,19 +241,19 @@ describe('File System Access filesystem copy', () => {
     expect(await fs.exists('from')).toBe(false)
   })
 
-  it('keeps both files if the copy changed too', async () => {
+  it.each(['other', 'xyz'])('keeps both files if the copy changed to %s', async other => {
     const edited = file('old')
     const to = directory()
     const root = directory({ from: directory({ 'a.txt': edited }) })
     const moved = moveWhile(root, () => {
       edited.bytes = new TextEncoder().encode('new')
       const copy = (root.children.get('to') as typeof to).children.get('a.txt') as typeof edited
-      copy.bytes = new TextEncoder().encode('other')
+      copy.bytes = new TextEncoder().encode(other)
     })
     await expect(moved).rejects.toThrow('changed in both places')
     const fs = createHandleFileSystem(testRoot(root))
     expect(await fs.readText('from/a.txt')).toBe('new')
-    expect(await fs.readText('to/a.txt')).toBe('other')
+    expect(await fs.readText('to/a.txt')).toBe(other)
   })
 
   it('keeps a file that takes the place of a folder while it moves', async () => {
