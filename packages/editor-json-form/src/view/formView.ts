@@ -360,6 +360,16 @@ export class FormView {
     return (line?.row === row ? line.value : this.element).getBoundingClientRect()
   }
 
+  /** Where the line under what is wrong in a row starts, or null if the row is not there. */
+  waveOf(row: number): { left: number; top: number; bottom: number } | null {
+    const line = this.pool[row % this.pool.length]
+    if (line?.row !== row) return null
+    const { element, name, value } = line
+    const underlined = element.classList.contains('form-wrong-name') ? name : value
+    const { left, top, bottom } = underlined.getBoundingClientRect()
+    return { left: left + parseFloat(getComputedStyle(underlined).paddingLeft), top, bottom }
+  }
+
   /** Opens the menu of a row the same way as a click with the other mouse button. */
   openMenu(row: number, clientX: number, clientY: number): void {
     const line = this.pool[row % this.pool.length]
@@ -596,11 +606,7 @@ export class FormView {
     clearTimeout(this.hint)
     const isShown = row !== NONE && form.rows.kind[row] === FIELD
     if (tools.hidden === isShown) tools.hidden = !isShown
-    if (!isShown) {
-      if (row !== NONE && form.rows.kind[row] === PROBLEM)
-        this.describe(row, form.problems[form.rows.detail[row]!]!.message)
-      return
-    }
+    if (!isShown) return
     this.toolsRow = row
     tools.style.transform = `translateY(${row * this.rowHeight}px)`
     const canAdd = form.hasMembers(row) && form.canAdd(form.rows.entry[row]!, row)
@@ -614,15 +620,19 @@ export class FormView {
     this.hint = window.setTimeout(() => {
       const { form, tools } = this
       if (tools.hidden || row !== this.toolsRow || form.rows.kind[row] !== FIELD) return
-      const { description } = form.schemaOf(row) ?? {}
-      const name = this.showsKeys ? form.label(row) : form.nameOf(row)
-      this.describe(row, description ? `${name}\n${description}` : name)
+      const line = this.pool[row % this.pool.length]
+      // Together with a problem, the application says it.
+      if (line?.row !== row || form.severityOf(row)) return
+      const { name, description } = this.meaningOf(row)
+      line.name.title = description ? `${name}\n${description}` : name
     }, 150)
   }
 
-  private describe(row: number, text: string): void {
-    const line = this.pool[row % this.pool.length]
-    if (line?.row === row && line.name.title !== text) line.name.title = text
+  /** The name of a setting that the row doesn't show, and what it does. */
+  meaningOf(row: number): { name: string; description: string } {
+    const { form } = this
+    const name = this.showsKeys ? form.label(row) : form.nameOf(row)
+    return { name, description: form.schemaOf(row)?.description ?? '' }
   }
 
   private onCopy(event: ClipboardEvent, isCut: boolean): void {

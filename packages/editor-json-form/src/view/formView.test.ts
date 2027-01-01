@@ -518,6 +518,18 @@ describe('choosing without typing', () => {
     kind: { types: ['string' as const], options: [{ value: 'cow' }, { value: 'pig' }] }
   }
 
+  it('shows no empty list below the field', () => {
+    open({ kind: 'cow' }, { shape: KINDS })
+    const list = view.element.querySelector<HTMLElement>('.form-picker')!
+    view.go(0)
+    press('Enter')
+    expect(list.hidden).toBe(false)
+    type('asd')
+    expect(list.hidden).toBe(true)
+    type('pi')
+    expect(list.hidden).toBe(false)
+  })
+
   it('leaves a value alone that is not in the list', () => {
     open({ kind: 'my:own' }, { shape: KINDS })
     view.go(0)
@@ -652,12 +664,37 @@ describe('edits while something else happens', () => {
     open({ a: 1 })
     const fixes = [{ title: 'Remove', edit: { kind: 'remove' as const, pointer: '/a' } }]
     view.form.setIssues(new Map([['/a', [{ message: 'Bad', severity: 'error', fixes }]]]))
-    view.go(1)
-    expect(menuOf(view).flat()).toHaveLength(1)
+    view.go(0)
+    const fix = () => menuOf(view)[0]!.find(({ id }) => id.startsWith('fix'))
     view.form.isReadonly = true
     view.refresh()
-    expect(menuOf(view)).toEqual([])
-    expect(view.rowsElement.textContent).not.toContain('Remove')
+    expect(fix()).toBeUndefined()
+    view.form.isReadonly = false
+    view.refresh()
+    fix()!.run()
+    expect(value()).toEqual({})
+  })
+
+  it('draws a line under what is wrong, or under the name if there is no text', () => {
+    open({ text: 'cow', empty: '', is_on: true, group: { a: 1 }, list: [] })
+    const issue = (severity: 'error' | 'warning') => [{ message: 'Bad', severity }]
+    view.form.setIssues(
+      new Map([
+        ['/text', issue('warning')],
+        ['/empty', issue('error')],
+        ['/is_on', issue('error')],
+        ['/group/a', issue('error')]
+      ])
+    )
+    const look = (name: string) =>
+      [...line(name).classList].filter(name => /^form-(error|warning|wrong-name)$/.test(name))
+    expect(look('text')).toEqual(['form-warning'])
+    expect(look('empty')).toEqual(['form-error', 'form-wrong-name'])
+    expect(look('is_on')).toEqual(['form-error', 'form-wrong-name'])
+    expect(look('group')).toEqual([])
+    view.form.setOpen(view.form.tape.find('/group'), false)
+    expect(line('group').dataset.count).toBe('1')
+    expect(look('list')).toEqual([])
   })
 })
 

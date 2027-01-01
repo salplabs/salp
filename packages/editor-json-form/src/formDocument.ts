@@ -17,7 +17,12 @@ import { controlFor, GROUP, isVector, LIST, TEXT } from './control'
 import { propertyOf, type FormJsonType, type FormProperty, type FormSchema } from './formSchema'
 import { lineOf, typeOf, type ValueType } from './formText'
 import { humanizeKey, jsonValueType, schemaValueTypes, starterValue } from './formValues'
-import { validateDynamicKey, type FormFix, type FormIssue } from './formValidation'
+import {
+  validateDynamicKey,
+  type FormFix,
+  type FormIssue,
+  type FormIssueSeverity
+} from './formValidation'
 import { ABSENT, COMMENT, FIELD, PROBLEM, Rows } from './rows'
 import { notesIn } from './transformerComment'
 import { Kinds, type Kind, type Shape } from './shapes'
@@ -74,7 +79,7 @@ export interface Place {
   /** Which comment before or behind the start of the value it is, or its end. */
   readonly comment?: { readonly nth: number; readonly isAfter: boolean; readonly line: number }
   readonly name: string | null
-  /** How far below its value a problem is, or 0. */
+  /** Which problem of the outermost group it is, counted from 1, or 0. */
   readonly problem: number
 }
 
@@ -603,18 +608,15 @@ export class FormDocument {
 
   setIssues(issues: ReadonlyMap<string, readonly FormIssue[]>): void {
     this.issues = issues
-    const { problems, problemEntries, isUnplaced } = this
+    const { problems, problemEntries, listedProblems } = this
     this.findProblems()
-    if (
-      isUnplaced ||
+    if (listedProblems !== this.listedProblems) this.relist()
+    else if (
       problems.length !== this.problems.length ||
-      !problemEntries.every((entry, at) => entry === this.problemEntries[at])
-    ) {
-      this.relist()
-    } else if (problems.some((issue, at) => !isSameIssue(issue, this.problems[at]!))) {
-      // The problem rows already point to the correct slots. Only their contents changed.
+      !problemEntries.every((entry, at) => entry === this.problemEntries[at]) ||
+      problems.some((issue, at) => !isSameIssue(issue, this.problems[at]!))
+    )
       this.changed(false)
-    }
   }
 
   /**
@@ -664,17 +666,45 @@ export class FormDocument {
     this.problemHandles = found.map(({ entry }) => this.handleOf(entry))
   }
 
-  /** The fixes for the problem in a row. */
-  fixesOf(row: number): readonly FormFix[] {
-    const isProblem = this.canEdit && this.rows.kind[row] === PROBLEM
-    return (isProblem && this.problems[this.rows.detail[row]!]!.fixes) || []
+  /** How many of the problems have rows of their own. */
+  private get listedProblems(): number {
+    const { root } = this
+    if (root === NONE || this.query || this.hasRootRow || !this.problemEntries.length) return 0
+    return this.firstProblem(root + 1) - this.firstProblem(root)
   }
 
-  /** Uses a fix for the problem in a row. Its value may have moved since the server looked. */
-  fix(row: number, { edit }: FormFix): boolean {
+  /**
+   * The numbers of the problems that a row has, those of numbers that share it included. What is
+   * wrong inside a group belongs to other rows.
+   */
+  problemsOf(row: number): number[] {
+    const { rows } = this
+    if (!this.problems.length) return []
+    if (rows.kind[row] === PROBLEM) return [rows.detail[row]!]
+    if (rows.kind[row] !== FIELD) return []
+    const entry = rows.entry[row]!
+    const end = this.isVector(entry, rows.shape[row]!) ? this.tape.after(entry) : entry + 1
+    const first = this.firstProblem(entry)
+    return Array.from({ length: this.firstProblem(end) - first }, (_, at) => first + at)
+  }
+
+  /** How bad the worst problem of a row is, or null if it has none. */
+  severityOf(row: number): FormIssueSeverity | null {
+    if (!this.problems.length) return null
+    const found = this.problemsOf(row).map(problem => this.problems[problem]!.severity)
+    return SEVERITIES.find(severity => found.includes(severity)) ?? null
+  }
+
+  /** The fixes for a problem, by its number. */
+  fixesOf(problem: number): readonly FormFix[] {
+    return (this.canEdit && this.problems[problem]?.fixes) || []
+  }
+
+  /** Uses a fix for a problem. Its value may have moved since the server looked. */
+  fix(problem: number, { edit }: FormFix): boolean {
     const { tape } = this
-    let entry = this.rows.entry[row]!
-    const known = this.problemPointers[this.rows.detail[row]!]!.split('/')
+    let entry = this.problemEntries[problem]!
+    const known = this.problemPointers[problem]!.split('/')
     const path = edit.pointer.split('/')
     let depth = 0
     for (let at = entry; at > 0; at = tape.parent(at)) depth++
@@ -711,8 +741,10 @@ export class FormDocument {
   nextProblem(): number {
     const { problemEntries, active } = this
     if (!problemEntries.length) return NONE
-    const from = active === NONE ? -1 : this.rows.entry[active]!
-    return problemEntries[this.firstProblem(from + 1)] ?? problemEntries[0]!
+    const last = active === NONE ? -1 : (this.problemsOf(active).at(-1) ?? NONE)
+    const next =
+      last === NONE && active !== NONE ? this.firstProblem(this.rows.entry[active]! + 1) : last + 1
+    return problemEntries[next] ?? problemEntries[0]!
   }
 
   // Search
@@ -883,14 +915,12 @@ export class FormDocument {
       // Nobody sees it, but its place is known from the last row before it.
       end = 0
     } else {
-      let first = row + 1
-      while (first < rows.count && rows.kind[first] === PROBLEM) first++
+      const first = row + 1
       end = rows.after(row)
       part.clear()
       const isListed = tape.kind(group) <= ARRAY && this.isOpen(group)
       if (isListed && !this.isVector(group, rows.shape[row]!)) {
         this.comment = this.comments?.lowerBound(tape.start(group)) ?? 0
-        this.problemCursor = this.firstProblem(group + 1)
         this.target = part
         this.offset = first
         const depth = rows.depth[row]! + 1
@@ -932,7 +962,6 @@ export class FormDocument {
       this.active = NONE
       return
     }
-    this.problemCursor = 0
     const isSearch = !!this.matches
     if (isPaged && !isSearch) this.root = this.findPage()
     const isGroup = tape.kind(this.root) <= ARRAY
@@ -943,7 +972,9 @@ export class FormDocument {
     if (this.hasRootRow) this.listRoot(declared)
     else if (!isGroup) this.add(this.root, 0, NONE, 0, declared)
     else {
-      if (!query) this.addProblems(this.root, 0, NONE)
+      const first = this.firstProblem(this.root)
+      for (let at = 0; at < this.listedProblems; at++)
+        rows.add(PROBLEM, this.root, 0, NONE, first + at, null)
       if (isPaged && isSearch) this.listMatches(this.root, declared)
       else this.listMembers(this.root, this.shapeOf(this.root, declared), 0, NONE, false)
     }
@@ -1137,19 +1168,7 @@ export class FormDocument {
     index: number,
     shape: Shape | null
   ): number {
-    const row = this.offset + this.target.add(FIELD, entry, depth, parent, index, shape)
-    if (this.problemEntries.length && !this.query) this.addProblems(entry, depth, parent)
-    return row
-  }
-
-  private problemCursor = 0
-
-  private addProblems(entry: number, depth: number, parent: number): void {
-    const { problemEntries } = this
-    let at = this.problemCursor
-    while (problemEntries[at]! < entry) at++
-    while (problemEntries[at] === entry) this.target.add(PROBLEM, entry, depth, parent, at++, null)
-    this.problemCursor = at
+    return this.offset + this.target.add(FIELD, entry, depth, parent, index, shape)
   }
 
   // The active row and the selection
@@ -1171,7 +1190,7 @@ export class FormDocument {
     return {
       handle: this.handleOf(entry),
       name: rows.kind[row] === ABSENT ? this.nameOf(row) : null,
-      problem: rows.kind[row] === PROBLEM ? row - rows.of(entry) : 0
+      problem: rows.kind[row] === PROBLEM ? row + 1 : 0
     }
   }
 
@@ -1220,12 +1239,11 @@ export class FormDocument {
     const entry = this.entryOf(handle)
     if (entry === NONE) return NONE
     if (place.comment) return this.rowOfComment(place, entry)
+    // Another one takes the place of the last.
+    for (let row = Math.min(problem, rows.count) - 1; row >= 0; row--)
+      if (rows.kind[row] === PROBLEM && rows.entry[row] === entry) return row
     const field = rows.of(entry)
-    if (name === null) {
-      for (let row = Math.min(field + problem, rows.count - 1); row > field; row--)
-        if (rows.kind[row] === PROBLEM && rows.entry[row] === entry) return row
-      return field
-    }
+    if (name === null) return field
     const added = this.tape.named(entry, name)
     if (added !== NONE) return rows.of(added)
     for (let row = field + 1; row < rows.count; row++)
@@ -1355,18 +1373,18 @@ export class FormDocument {
     let row = this.rows.of(entry)
     // The outermost group has no row, but its problems are at the top.
     if (row === NONE && entry === this.root && this.rows.kind[0] === PROBLEM) row = 0
+    // Numbers that share a row have none of their own.
+    if (row === NONE && entry > 0) row = this.rows.of(tape.parent(entry))
     if (isActive) this.activate(row)
     return row
   }
 
   // What rows say
 
-  /** Whether anything in a row is listed below it, and below what is wrong with it. */
+  /** Whether anything in a row is listed below it. */
   private listsMembers(row: number): boolean {
-    const { kind, parent, count } = this.rows
-    let next = row + 1
-    while (next < count && kind[next] === PROBLEM) next++
-    return next < count && parent[next] === row
+    const { parent, count } = this.rows
+    return row + 1 < count && parent[row + 1] === row
   }
 
   /** Whether the members of a row are listed below it. */
@@ -1895,6 +1913,8 @@ export class FormDocument {
     return control === GROUP || control === LIST
   }
 }
+
+const SEVERITIES = ['error', 'warning', 'info'] as const
 
 interface Problem {
   readonly entry: number

@@ -265,6 +265,9 @@ export class Picker {
           : text
             ? (question.checkOther(text) ?? (question.field ? '' : `Press Enter to add “${text}”.`))
             : '')
+    // A field on its own row stays when nothing fits, without an empty list below it.
+    const hasOwnField = !!question?.field && !question.isSheet
+    this.element.hidden = hasOwnField && !this.matches.length && !this.note.textContent
     this.draw()
   }
 

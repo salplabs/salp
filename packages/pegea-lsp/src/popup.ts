@@ -1,4 +1,4 @@
-import { installStyle, type EditorView } from '@salplabs/pegea'
+import { installStyle } from '@salplabs/pegea'
 
 const CSS_TEXT = `
 .salp-popup{
@@ -40,6 +40,15 @@ const CSS_TEXT = `
 `
 const GAP = 4
 
+/** What a popup can be next to: a text, or anything else that gives its places numbers. */
+export interface PopupPlaces {
+  readonly dom: HTMLElement
+  boxOf(position: number): { left: number; top: number; bottom: number } | null
+  /** Called whenever places may be somewhere else. Returns how to stop that. */
+  onRendered(listener: () => void): () => void
+  requestRender(): void
+}
+
 /** An element next to a position in the text. It follows when the text scrolls. */
 export class Popup {
   readonly element = document.createElement('div')
@@ -53,7 +62,7 @@ export class Popup {
   readonly #unsubscribe: () => void
 
   constructor(
-    private readonly view: EditorView,
+    private readonly view: PopupPlaces,
     className = ''
   ) {
     installStyle(CSS_TEXT)

@@ -11,7 +11,8 @@ export type FormIssueSeverity = 'error' | 'warning' | 'info'
 /** A quick fix from the language server. */
 export type FormFix = { title: string; edit: JsonEdit }
 
-export type FormIssue = {
+/** With the rule that it breaks, and where that is explained. */
+export type FormIssue = Pick<FormLspDiagnostic, 'source' | 'code' | 'codeDescription'> & {
   message: string
   severity: FormIssueSeverity
   /** Longer guidance, when the server has some. */
@@ -36,6 +37,9 @@ type FormLspRange = { readonly start: FormLspPosition; readonly end: FormLspPosi
 export type FormLspDiagnostic = {
   message: string | { value: string }
   severity?: number
+  source?: string
+  code?: number | string
+  codeDescription?: { readonly href: string }
   data?: unknown
   range?: FormLspRange
 }
@@ -92,7 +96,10 @@ export function formIssuesFromLsp(
         typeof diagnostic.message === 'string' ? diagnostic.message : diagnostic.message.value,
       severity,
       ...(typeof data.help === 'string' && data.help ? { help: data.help } : {}),
-      fixes: lspFixes(data)
+      fixes: lspFixes(data),
+      source: diagnostic.source,
+      code: diagnostic.code,
+      codeDescription: diagnostic.codeDescription
     }
     const { range } = diagnostic
     const rule = typeof data.rule === 'string' ? data.rule : ''

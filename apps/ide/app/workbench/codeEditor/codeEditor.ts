@@ -26,6 +26,7 @@ import {
   Hover,
   renderDocumentation,
   sectionHover,
+  textSurface,
   type LanguageFeatures,
   type OpenDocument
 } from '@salplabs/pegea-lsp'
@@ -518,7 +519,7 @@ export class CodeEditor {
       this.hover = undefined
     } else
       this.hover ??= new Hover(
-        view,
+        textSurface(view),
         sectionHover({
           sections: explain,
           renderMarkup: content => renderDocumentation(content, client?.host ?? DOCUMENTATION_HOST)

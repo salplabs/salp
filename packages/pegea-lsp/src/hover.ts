@@ -1,9 +1,9 @@
-import { wordAt, type EditorView, type Update } from '@salplabs/pegea'
+import { wordAt, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { Call, LspConnection } from './connection'
 import type { FileDiagnostics } from './diagnostics'
 import type { OpenDocument } from './documents'
-import { Popup } from './popup'
+import { Popup, type PopupPlaces } from './popup'
 import { offsetOf, textAt } from './positions'
 
 /** How long the pointer has to rest. */
@@ -48,6 +48,39 @@ export interface HoverSource {
   cancel?(): void
 }
 
+/** What the pointer moves over. */
+export interface HoverSurface extends PopupPlaces {
+  readonly canvas: HTMLElement
+  readonly scrollTop: number
+  readonly scrollLeft: number
+  /** What is under the pointer, or null if nobody could explain it. */
+  positionAt(event: PointerEvent): number | null
+  /** Called when what was explained may not be true any more. */
+  onChanged(listener: () => void): () => void
+}
+
+export function textSurface(view: EditorView): HoverSurface {
+  const { dom, canvas } = view
+  return {
+    dom,
+    canvas,
+    get scrollTop() {
+      return view.scrollTop
+    },
+    get scrollLeft() {
+      return view.scrollLeft
+    },
+    boxOf: position => view.boxOf(position),
+    onRendered: listener => view.onRendered(listener),
+    requestRender: () => view.requestRender(),
+    positionAt: event => textAt(view, event),
+    onChanged: listener =>
+      view.model.subscribe(({ changes }) => {
+        if (changes.length) listener()
+      })
+  }
+}
+
 /** Explains what the pointer rests on. */
 export class Hover {
   readonly #popup: Popup
@@ -67,7 +100,7 @@ export class Hover {
   readonly #unsubscribe: () => void
 
   constructor(
-    private readonly view: EditorView,
+    private readonly view: HoverSurface,
     private readonly source: HoverSource
   ) {
     this.#popup = new Popup(view, 'salp-hover')
@@ -77,12 +110,7 @@ export class Hover {
     view.canvas.addEventListener('pointerdown', () => this.hide(), options)
     this.#popup.element.addEventListener('pointerenter', this.#entered, options)
     this.#popup.element.addEventListener('pointerleave', this.#left, options)
-    const cleanups = [
-      view.onRendered(this.#rendered),
-      view.model.subscribe(({ changes }: Update) => {
-        if (changes.length) this.hide()
-      })
-    ]
+    const cleanups = [view.onRendered(this.#rendered), view.onChanged(() => this.hide())]
     this.#unsubscribe = () => cleanups.forEach(cleanup => cleanup())
   }
 
@@ -121,7 +149,7 @@ export class Hover {
     const distance = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))
     const isCloser = distance < this.#distance
     this.#distance = distance
-    const position = textAt(this.view, event)
+    const position = this.view.positionAt(event)
     const isOver = position !== null && position >= this.#from && position <= this.#to
     if (isOver || isCloser) {
       clearTimeout(this.#leaving)
@@ -183,7 +211,7 @@ export class Hover {
       this.#timer = setTimeout(this.#rested, left)
       return
     }
-    const position = textAt(this.view, pointer)
+    const position = this.view.positionAt(pointer)
     if (this.#popup.isShown && position !== null && position >= this.#from && position <= this.#to)
       return
     this.hide()

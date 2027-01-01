@@ -6,7 +6,7 @@ import { Diagnostics } from './diagnostics'
 import { renderDocumentation, type DocumentationHost } from './documentation'
 import { LspDocuments, type OpenDocument } from './documents'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
-import { Hover, ServerHover, type HoverHost } from './hover'
+import { Hover, ServerHover, textSurface, type HoverHost } from './hover'
 import type { Local } from './local'
 import { attachLinks } from './links'
 import { SemanticColors } from './semanticColors'
@@ -177,7 +177,7 @@ export class LanguageFeatures {
       },
       () => this.hover.hide()
     )
-    this.hover = new Hover(view, explanations)
+    this.hover = new Hover(textSurface(view), explanations)
     this.links = attachLinks(view, file, client, options)
     this.#hideProblems = diagnostics.show(view, file)
     view.keyHandlers.push(this.#onKey)

@@ -6,7 +6,7 @@ import type { Shape } from './shapes'
 export const FIELD = 0
 /** A setting that the file doesn't have. */
 export const ABSENT = 1
-/** Something that is wrong with the row above. */
+/** Something that is wrong with the outermost group, which has no row of its own. */
 export const PROBLEM = 2
 
 /** An authored comment. Negative detail on a field is the complement of an inline comment index. */
@@ -18,7 +18,7 @@ const COLUMNS = ['kind', 'entry', 'depth', 'parent', 'detail'] as const
 export class Rows {
   count = 0
   kind = new Uint8Array(64)
-  /** The value of a field, the owner of an absent setting, or the value that has a problem. */
+  /** The value of a field, the owner of an absent setting, or the group that has a problem. */
   entry = new Int32Array(64)
   depth = new Uint16Array(64)
   /** The row of the group around it, or {@link NONE}. */
@@ -81,10 +81,10 @@ export class Rows {
 
   /** The first row behind a row and everything that is listed in it. */
   after(row: number): number {
-    const { depth, kind, count } = this
+    const { depth, count } = this
     const level = depth[row]!
     let next = row + 1
-    while (next < count && (depth[next]! > level || kind[next] === PROBLEM)) next++
+    while (next < count && depth[next]! > level) next++
     return next
   }
 

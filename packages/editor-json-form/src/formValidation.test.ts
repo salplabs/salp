@@ -53,6 +53,8 @@ describe('language-server diagnostics', () => {
       {
         message: 'Expected boolean.',
         severity: 1,
+        source: 'salp',
+        code: 'type',
         data: {
           pointer: '/a',
           help: 'Use a switch.',
@@ -80,6 +82,8 @@ describe('language-server diagnostics', () => {
         message: 'Expected boolean.',
         severity: 'error',
         help: 'Use a switch.',
+        source: 'salp',
+        code: 'type',
         fixes: [
           { title: 'Change to `true`', edit: { kind: 'set', pointer: '/a', value: true } },
           { title: 'Remove `a`', edit: { kind: 'remove', pointer: '/a' } },
