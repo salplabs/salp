@@ -1,4 +1,4 @@
-import { hasUnsavedResourceChanges } from '@salplabs/ide-core/workspace'
+import { hasUnsavedResourceChanges, type TransactionResource } from '@salplabs/ide-core/workspace'
 import { isReadonlyResourcePath, retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -47,6 +47,14 @@ function ownedPaths(resource: AnyEditorResource): readonly string[] {
 export function isEditableTab(tab: IdeTab): boolean {
   if (tab.readonly || isReadonlyResourcePath(tab.path)) return false
   return isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
+}
+
+/** Another file can still undo an edit they share. The registry disposes the resource after that. */
+function sharesUndo(resource: AnyEditorResource): boolean {
+  const member = resource as AnyEditorResource & Partial<TransactionResource>
+  return (['undo', 'redo'] as const).some(direction =>
+    member.transactionEntries?.(direction).some(({ members }) => members.size > 1)
+  )
 }
 
 /**
@@ -722,6 +730,7 @@ export class TabHost {
           } catch (error) {
             failures.push(error)
           }
+          if (sharesUndo(handle.resource)) continue
           try {
             await handle.resource.close?.()
           } catch (error) {

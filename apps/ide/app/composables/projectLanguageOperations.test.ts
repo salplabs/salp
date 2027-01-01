@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
 import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
+import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
@@ -51,9 +52,13 @@ it('undoes and redoes a language server rename in all its files together', async
   const { documents, callbacks, owner } = harness()
   const { client, project } = await connectProject()
   try {
-    const paths = ['en_US.lang', 'de_DE.lang']
+    const host = documents.activation.tabHost
+    host.configureRegistry(createEditorDefinitionRegistry())
+    documents.configureDocuments({ saveText: async () => true })
+    const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
-      documents.open({ path, content: 'old=value\r\n', preview: false })
+      const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
+      host.acquire(tab)
       client.hold(uriOf(path), 'lang', callbacks.documentOf(path)!)
     }
     Object.assign(project, {
@@ -67,11 +72,23 @@ it('undoes and redoes a language server rename in all its files together', async
     const sources = () => paths.map(path => documents.getResource(path)!.snapshot().source)
     expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
     expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+    await documents.saveAll()
+    const second = documents.groupStore.findTabByPath(paths[1])!.tab
+    documents.closeTab(second.id)
+    await host.close(second.id)
     expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
     await documents.controller.undo()
     expect(sources()).toEqual(['old=value\r\n', 'old=value\r\n'])
+    const reopened = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
+    host.acquire(reopened.tab)
+    expect(callbacks.documentOf(paths[1])!.canEdit()).toBe(true)
     await documents.controller.redo()
     expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+    for (const { id } of documents.groupStore.listTabs()) {
+      documents.closeTab(id)
+      await host.close(id)
+    }
+    expect(documents.resources.list()).toEqual([])
   } finally {
     closeEditors()
     await documents.dispose()
