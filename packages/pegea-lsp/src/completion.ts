@@ -247,8 +247,9 @@ export class Completion {
       answer !== undefined &&
       onlyNarrows(this.file.languageId) &&
       wordStart(about.text, position) < position
-    if (isOld && this.#isInWord() && !isNothing) return this.#ask()
-    if (isNothing) this.#nothingAt = this.#askedAt
+    const isSameWord = !isOld || this.#isInWord()
+    if (isOld && isSameWord && !isNothing) return this.#ask()
+    if (isNothing && isSameWord) this.#nothingAt = this.#askedAt
     // A list without matches stays, because deleting a character can bring it back.
     if (!this.#list || this.isShown) this.close()
   }
