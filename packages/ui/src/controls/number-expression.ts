@@ -1,7 +1,7 @@
 import { parseNumber } from './number-text'
 
 /**
- * Evaluates typed arithmetic for studio number fields (`16/2+1`, `-(4*0.5)`, `2^3`).
+ * Evaluates typed arithmetic for number fields (`16/2+1`, `-(4*0.5)`, `2^3`).
  * Returns null for anything that is not a finite arithmetic expression; it never evaluates code.
  */
 export function evaluateNumberExpression(source: string): number | null {

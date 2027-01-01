@@ -14,10 +14,10 @@
   },
   "dependencies": {
     "@salplabs/columns": "workspace:*",
-    "@salplabs/editor-model": "workspace:*",
     "@salplabs/json-source": "workspace:*",
     "@salplabs/pegea": "workspace:*",
-    "@salplabs/protocol": "workspace:*"
+    "@salplabs/protocol": "workspace:*",
+    "@salplabs/ui": "workspace:*"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.1.2",
