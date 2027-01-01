@@ -419,8 +419,9 @@ export async function mountFeatureModelView(input: {
     await surface.open(window.devicePixelRatio < 2)
     observer.observe(canvas)
     return { dispose, missing }
-  } catch (error) {
+  } catch {
+    // The model is fine, and only this device can't show it. It can still be drawn as a picture.
     dispose()
-    throw error
+    return null
   }
 }

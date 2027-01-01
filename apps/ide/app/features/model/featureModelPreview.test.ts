@@ -82,6 +82,12 @@ it('names the missing overlay when the feature view opens with a valid base', as
   }
 })
 
+it('leaves a valid model to the picture when this device cannot draw it', async () => {
+  vi.spyOn(ModelSurface.prototype, 'open').mockRejectedValue(new Error('No WebGL'))
+  const canvas = document.createElement('canvas')
+  expect(await mountFeatureModelView({ canvas, context, owner, decode })).toBeNull()
+})
+
 it('names an unbound overlay when the particle stage draws the entity', async () => {
   vi.spyOn(codec, 'decodeImageBytes').mockImplementation(decode)
   const entities = {
