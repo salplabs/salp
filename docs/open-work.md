@@ -17,6 +17,13 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - Server panel: show which server version a project is pinned to.
 - Add tests for autocomplete in Dialogue Studio, deleted and binary files in agent reviews, and setting up the debugger.
 
+**Speed of the app** ([how to measure](ui-performance.md#measure))
+
+- The desktop app was never measured, neither under load nor when idle.
+- Splitting the editor and opening the menu of a tab miss the goal in some runs.
+- Opening a studio has one frame above the goal, and a longer one the first time. What is left is mostly the number of elements.
+- The agent session publishes everything at once, and `splitPublication` turns that into one value per field.
+
 **Renderer** ([Pyrosome](../packages/pyrosome/README.md))
 
 - Two WebGL2 views at once, one with a large model and one with terrain, need more than 6 ms of GPU time per frame.

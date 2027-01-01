@@ -1,17 +1,17 @@
 # VS Code preview releases
 
 The extension and CLI share a version. Use the same commit, lockfile and Rust
-toolchain for every native package. Keep hosted Actions disabled while the
-repository is private. All steps below run locally from `apps/vscode`.
+toolchain for every native package. All steps below run locally from
+`apps/vscode`.
 
 ## Build and test
 
-| Native host | VSIX target |
-| --- | --- |
-| Windows x64 | `win32-x64` |
-| Linux x64 with glibc | `linux-x64` |
-| Intel Mac | `darwin-x64` |
-| Apple Silicon Mac | `darwin-arm64` |
+| Native host          | VSIX target    |
+| -------------------- | -------------- |
+| Windows x64          | `win32-x64`    |
+| Linux x64 with glibc | `linux-x64`    |
+| Intel Mac            | `darwin-x64`   |
+| Apple Silicon Mac    | `darwin-arm64` |
 
 1. Update the extension manifest version alongside the CLI version.
    Review the changelog, license, publisher and screenshots. Confirm both
@@ -25,13 +25,9 @@ repository is private. All steps below run locally from `apps/vscode`.
    The test runner downloads stable VS Code unless `VSCODE_EXECUTABLE_PATH`
    points at the editor executable. On macOS, use the app's
    `Contents/MacOS/Code`. On headless Linux prefix the command with `xvfb-run -a`.
-4. Run `pnpm test:performance` on a quiet machine. Record the VS Code version,
-   host, commit and timing line. Launch time covers starting VS Code through
-   extension activation. First hover includes opening the file and waiting for
-   an indexed translation. The median and p95 cover 20 edits through the first
-   hover containing each new value, including any polling delay. Compare runs
-   on the same host and editor version. The 1,500 extra files are generated
-   functions. These measurements do not represent every pack or hardware setup.
+4. Run `pnpm test:performance` on a quiet machine. It times the start of
+   VS Code up to our activation, the first hover, and 20 edits up to the hover
+   with the new value. Compare only runs on the same host and VS Code version.
 5. Install the native VSIX in a clean profile, check the listing and exercise
    the Explorer menu and keyboard shortcuts. Retain the tested archive unchanged.
 

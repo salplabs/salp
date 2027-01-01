@@ -26,7 +26,7 @@ Events arrive late, twice, out of order or not at all. So an event only says whi
 
 - GitHub has no event for expired files, so the workflow also runs once a day. GitHub pauses schedules in public repositories after 60 days without activity.
 - `requested` isn't sent for reruns. `in_progress` is, so the workflow uses it for those.
-- The Phone card opens a static page on `preview.salp.dev`. A versioned URL fragment carries GitHub IDs, file names, sizes and access hints. The page reconstructs only GitHub artifact and Salp pre-release URLs. Never put credentials or signed links in the fragment. Its contents are visible to the reader, browser history and page scripts. Keep the host free of third-party scripts and analytics. The script-free HTML artifact is the fallback for long or unrepresentable links and is also linked under How to install.
+- The Phone card opens a static page on `preview.salp.dev`. The part of the link after `#` carries GitHub IDs, file names and sizes, and the page builds only links to GitHub artifacts and Salp's pre-releases from it. Never put credentials or signed links in there: the browser history and every script on the page can read it. So the host has no third-party scripts and no analytics. Where a link would be too long, an HTML artifact without scripts takes its place.
 - Icons come from the public `salplabs/actions` repository, so a comment never needs an image of a private one.
 
 The comparison with the base uses `git diff` and a second build of the base commit, in the read-only job.

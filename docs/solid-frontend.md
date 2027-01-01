@@ -27,15 +27,20 @@ The installed `solid-js` package explains Solid itself: `CHEATSHEET.md` lists ev
 
 ## Loading
 
+- Everything the workbench imports statically lands in the startup download, also through an `index.ts` that exports it again. Load what is only needed later with a dynamic import of its own module.
 - Studios load when someone opens one. `apps/ide/build/checkWebBuild.mjs` fails the build if one ends up in the startup code.
 - A service that startup doesn't need is a `createLatePart`, like the agent. It is null until its code is there, and a command waits for `load()`, so its first press works.
 - Show a loading state only where something is loading, not over the whole app.
+- Nothing may arrive late and move what is already on screen. Keep its place free, or show both together.
 
 ## Components
 
-- Look in the gallery (`pnpm dev:ui`) before you build something new. If two places need the same thing, add it to `packages/ui` and the gallery.
+- Look in the gallery (`pnpm dev:ui`) before you build something new. Use the panel, popover or menu that exists instead of a copy. If two places need the same thing, add it to `packages/ui` and the gallery.
+- What every editor needs belongs in the shared editor code, such as `defineEditorPanels` and `solid/editor`, not in one studio.
+- Every message to the user goes through the one notification system. Code gets it as a `NotificationSink`, usually called `toast`.
+- Our own dialogs, menus, popovers and tabs open faster than those of ui-sdk. Keep them, even where the `ui-sdk` skill says otherwise.
 - `packages/ui` handles looks and interaction only. Commands, files and storage belong to the app.
-- Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words. Put explanations in visible text.
+- Use the shared `Tooltip`, never the HTML `title` attribute. A tooltip names the action in one to three words (`Reset`, not `Reset shortcut for Import files`). Put context in `label` or `aria-label`, keys in `shortcuts` and explanations in visible text.
 - A component that appears many times is one element. Write its attributes by name and pass the rest on with `applyRest`, not with `omit` and `{...rest}` (`salp/no-row-spread`). For a hint, put `hintRef(props)` in its `ref` instead of wrapping it in a `Tooltip`.
 - Menus make their items when they open. Pass `groups` as an expression, not as a value from a memo that runs while the menu is closed.
 - Write a getter into the object literal, under a fixed name. If an object has other properties, don't add one with `get [name]()` or `Object.defineProperty`: Chrome never frees the first such getter, nor the view that it reaches.

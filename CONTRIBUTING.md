@@ -16,13 +16,13 @@ If `pnpm` fails with `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, run `npm install 
 
 ## Run it
 
-| Command | What starts |
-| --- | --- |
-| `cargo run -- <args>` | CLI |
-| `pnpm dev` | App in the browser, <http://127.0.0.1:3000> |
-| `pnpm dev:desktop` | Desktop app. It also uses port 3000, so stop `pnpm dev` first |
-| `pnpm dev:site` | Website and docs, <http://localhost:3001> |
-| `pnpm dev:ui` | Gallery of UI components, <http://127.0.0.1:3002> |
+| Command               | What starts                                                   |
+| --------------------- | ------------------------------------------------------------- |
+| `cargo run -- <args>` | CLI                                                           |
+| `pnpm dev`            | App in the browser, <http://127.0.0.1:3000>                   |
+| `pnpm dev:desktop`    | Desktop app. It also uses port 3000, so stop `pnpm dev` first |
+| `pnpm dev:site`       | Website and docs, <http://localhost:3001>                     |
+| `pnpm dev:ui`         | Gallery of UI components, <http://127.0.0.1:3002>             |
 
 `pnpm build` builds the browser app and the website, and `pnpm build:desktop` builds the desktop app.
 
@@ -127,7 +127,7 @@ pnpm verify:wasm                # build and test the package
 
 Release builds use the pinned Binaryen `wasm-opt` to remove duplicate functions, and `scripts/order.mjs` puts similar ones next to each other so that they compress better. The first build downloads Binaryen. Package verification [runs editing and build sessions](packages/salp-wasm/smoke/session.mjs) on the generated workspace engine.
 
-Compare the compressed files before and after you change the optimization passes. The general `-Os` preset can make them larger. Our web app ships the workspace engine [as a gzip file](docs/web-deployment.md#prepare).
+Compare the compressed files before and after you change the optimization passes: `-Os` can make them larger. Our web app ships the workspace engine [as a gzip file](docs/web-deployment.md#prepare).
 
 ## Speed and size
 

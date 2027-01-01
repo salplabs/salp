@@ -16,14 +16,7 @@ Opening a project must not wait for its files. Salp reads `config.json`, starts 
 
 ## Keep typing fast
 
-Completion waits for the last edit to be applied, so every edit has to be cheap.
-
-- The work for one edit must not grow with the number of project files or schema rules. Update only what the edit changed.
-- Change the database only through `write()`. It tells outdated jobs to stop, and no edit waits for one.
-- Background work waits until the user stops typing.
-- Never show a result for an old version of a file or for a project that is closed.
-
-[Architecture](architecture.md#from-a-key-press-to-an-answer) follows an edit through the engine. [CLI and IDE backend performance](backend-performance.md) has the goals and shows how to measure typing.
+Completion waits for the last edit to be applied, so every edit has to be cheap. Background work waits until the user stops typing. [Architecture](architecture.md#from-a-key-press-to-an-answer) follows an edit through the engine, and [backend performance](backend-performance.md) has the goals and shows how to measure typing.
 
 ## Binary messages
 

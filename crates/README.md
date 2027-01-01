@@ -72,4 +72,4 @@ Folders carry the name without `salp_`. `salp_architecture` declares who may dep
 | `salp_dev_features`  | Empty. Lets every crate share one build of its dependencies                                          |
 | `salp_worktree`      | `cargo seed`: copies compiled dependencies from another worktree                                     |
 
-[Contributing](../CONTRIBUTING.md#test) has the commands for tests, and [backend performance](../docs/backend-performance.md#measure) those for benchmarks.
+[Contributing](../CONTRIBUTING.md#check-your-change) has the commands for tests, and [backend performance](../docs/backend-performance.md#measure) those for benchmarks.
