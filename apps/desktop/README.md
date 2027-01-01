@@ -1,28 +1,11 @@
 # Salp Desktop
 
-Run `pnpm dev:desktop` from the repository root. It checks that port 3000 is
-available and prepares WASM and Bedrock data before launching Tauri. The Tauri
-hook stages native resources and starts Vite directly. Stop any existing browser
-IDE dev server on port 3000 first.
-
-The native shell saves window size, position, maximized state, and fullscreen
-state on exit and restores them on launch using Tauri's window-state plugin.
-Minimized state and visibility are not restored, so reopening the app always
-opens a visible window. Persistence runs in Rust; no frontend plugin bindings or
-additional IPC permissions are needed.
-
-Release builds check GitHub releases for signed updates after launch; see
-[desktop updates](../../docs/desktop-updates.md) for the release assets, signing
-key and local rehearsal.
-
-The native macOS icon is generated separately from the PWA icons. On macOS,
-run:
-
-```bash
-pnpm --dir apps/desktop generate:macos-icon
+```sh
+pnpm dev:desktop         # from the root of the repository
 ```
 
-This resizes `src-tauri/icons/icon.png` to the macOS 824px icon body, centers
-it on a transparent 1024px canvas, and regenerates only
-`src-tauri/icons/icon.icns`. It does not modify the PWA assets in
-`apps/ide/public/` or the other Tauri icon files.
+This needs port 3000, so stop `pnpm dev` first. It builds the WebAssembly and the Minecraft data, and then starts Tauri.
+
+- The window remembers its size, place and full screen. It doesn't remember being hidden, so the app always opens a window you can see.
+- Releases look for signed updates on GitHub. See [desktop updates](../../docs/desktop-updates.md).
+- The icon for macOS is not the one of the web app. `pnpm --dir apps/desktop generate:macos-icon` makes `src-tauri/icons/icon.icns` from `icon.png`, and changes nothing else.

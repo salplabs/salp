@@ -1,6 +1,6 @@
-# salp_dash
+# Dash compiler
 
-bridge.'s Dash compiler as a stage before the Salp build.
+bridge.'s Dash compiler, which runs before the Salp build.
 
 ```text
 authored files -> DashStage -> compiled packs (a ProjectFs) -> the Salp build
@@ -12,9 +12,9 @@ place of the authored packs. Nothing after it knows about Dash, and nothing in
 (`salp_architecture` checks this). `salp_service` creates a stage only when
 `ProjectConfig::runs_dash` says so.
 
-A run always compiles everything. Salp compares the compiled files with those of
-the last run and continues from the ones that changed, so there is no second
-incremental build to keep correct here.
+A run always compiles everything. Salp compares the result with the last one and
+continues from the files that changed, so there is no second incremental build to
+keep correct.
 
 ## The port
 
@@ -26,11 +26,11 @@ avoids building Oxc again for the host. After editing `js/` or changing the
 bundler, run `SALP_UPDATE_DASH=1 cargo test-crate salp_dash --lib bundle_matches_sources`
 and commit the updated bundle. The same test checks it without the variable.
 
-The browser's build worker imports the original modules on demand
-(`packages/ide-runtime/src/wasmArtifacts.ts`). `js/host.ts` is all it asks of
-its host.
+The browser's build worker imports the original modules instead
+(`packages/ide-runtime/src/wasmArtifacts.ts`). `js/host.ts` is what they need
+from either of them.
 
-It matches Dash's outputs byte for byte, except that:
+It matches Dash's output byte for byte. Keep it that way, except for these:
 
 - `buildEnd` hooks run one after another. Dash runs them at once, so files from
   generator scripts can miss Molang scripts and the files of their components.

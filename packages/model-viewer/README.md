@@ -1,48 +1,21 @@
-# @salplabs/model-viewer
+# Model viewer
 
-Vendored from [bridge-core/model-viewer](https://github.com/bridge-core/model-viewer) (MIT).
+Compiles Bedrock models and animations, and shows them in the editor. It started as a copy of [bridge-core/model-viewer](https://github.com/bridge-core/model-viewer) (MIT).
 
-Compiles Minecraft Bedrock geometry and animation data for rendering and editing.
+| Entry    | What it has                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| `core`   | `compileBedrockGeometry`, animation sampling and Molang for previews. Works without a page or renderer  |
+| `scene`  | `BedrockModelInstance`: a model that [Pyrosome](../pyrosome/README.md) can draw, with one bone per vertex |
+| `editor` | `ModelEditorViewport`: the canvas of Model Studio                                                       |
 
-## Build
+Compiled models use Bedrock's space: +X east, +Y up, +Z south, 16 units per block, and UVs in texels from the top left.
 
-```sh
-pnpm build
-```
-
-Produces separate `core`, `scene`, and `editor` ES modules.
-
-## API
-
-- `@salplabs/model-viewer/core` — DOM- and renderer-independent
-  `compileBedrockGeometry`, axis helpers, Molang preview utilities,
-  and `getBedrockBoxUvFaceRect`. Runtime animation sampling lives in
-  `compileBoneModifier` / `sampleCompiledChannel` (see `lib/Animations/interpolate.ts`).
-  Compiled geometry uses Bedrock model space
-  (+X east, +Y up, +Z south, 16 units per block) and top-left-origin logical
-  texel UVs.
-- `@salplabs/model-viewer/scene` — `BedrockModelInstance`, material-bucketed
-  meshes posed through `RigPose` (one bone per vertex and one visibility byte per bone), picking metadata, and `updateGeometry` dirty hints. It accepts
-  either raw geometry or a structured-cloned `CompiledBedrockGeometry` directly.
-- `@salplabs/model-viewer/editor` — `ModelEditorViewport`, the Pyrosome-backed IDE canvas runtime.
-
-## Viewport or renderer
-
-Use `ModelEditorViewport` from the editor entry point to show a model in an
-editor. Hosts that render models outside an editor should compile once with
-`compileBedrockGeometry` and pass the result through their renderer
-adapter. Block definitions, permutations, placement, culling, and material-instance
-policy remain host responsibilities.
+Use the viewport to edit a model. Everything else compiles once and passes the result to its own scene:
 
 ```ts
-import { compileBedrockGeometry } from '@salplabs/model-viewer/core'
-import { BedrockModelInstance } from '@salplabs/model-viewer/scene'
-
 const compiled = compileBedrockGeometry(geometry)
 const instance = new BedrockModelInstance(compiled, resolveMaterial)
 worldScene.add(instance.root)
 ```
 
-To change a model, use `updateGeometry(nextGeometry, changes)` on
-`BedrockModelInstance`. The editor viewport changes animations one at a time with
-`upsertAnimation`, `removeAnimation` and `renameAnimation`.
+Change a model with `updateGeometry(next, changes)`, which only uploads what changed. Blocks, permutations and culling are up to the host.

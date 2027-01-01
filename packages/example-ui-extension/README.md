@@ -1,14 +1,5 @@
 # Example Notes extension
 
-A trusted bundled prototype using only `@salplabs/ide-extension-api`,
-`@salplabs/ui` and Solid 2. The native `/solid/` entry activates it explicitly.
-It contributes the **Example Notes** activity-rail pane, **Show Example Notes**
-command and **Open Example Notes Window** command. The sidebar header can also
-open the window. Sidebar and window edit one shared draft, saved under the
-extension's storage namespace on this device.
+A small extension that uses only `@salplabs/ide-extension-api`, `@salplabs/ui` and Solid 2. Only the tests of the app use it. It isn't part of Salp.
 
-Activation owns its Solid root; the host owns registration lifetime, commands,
-modal focus and persisted sidebar docking. Disabling the extension removes its
-UI and commands without deleting its stored draft. It imports no internal IDE
-controllers. This example demonstrates a public UI seam; it is not an installed
-script loader or security sandbox.
+It adds a sidebar, a window and the commands to open them. Both edit the same note, which the extension's storage keeps on this device. Its tests check what every extension relies on: turning it off removes its interface, and keeps the note.

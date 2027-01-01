@@ -1,26 +1,14 @@
-# @salplabs/particle-renderer
+# Particle renderer
 
-Bedrock particle simulation and packed billboard streams for Pyrosome.
+Simulates Bedrock particles and packs them for [Pyrosome](../pyrosome/README.md), which draws them. The simulation creates no meshes.
 
-## API
+- `@salplabs/particle-renderer/core` works without the simulation: it parses particle files, has their schema and problems, and `ParticleDrawList` draws finished batches.
+- `@salplabs/particle-renderer` adds `ParticleRuntime`, which moves the particles.
 
-- `@salplabs/particle-renderer/core` works without the simulation. It parses
-  particle documents, exports the schemas and diagnostics, and draws finished
-  batches with `ParticleDrawList`.
-- `@salplabs/particle-renderer` exports `ParticleRuntime`, attachments,
-  texture contracts, `ParticleDrawList`, and the shared unit-scale constant.
-  Each effect exposes a borrowed `billboardBatch` with 17 floats per live
-  particle. The texture is a decoded image or RGBA sprite. The caller must keep
-  borrowed pixels immutable and supply a new image identity on edits.
-  Draw it through Pyrosome. The runtime creates no meshes.
+## Rules
 
-Both particle and model rendering use the same raw Bedrock coordinate contract:
-+X east, +Y up, +Z south, with 16 rendered model units per Bedrock block.
-Particle definitions, world queries, attachment velocities, and emitted event
-positions remain authored in Bedrock blocks; live particle positions,
-velocities, and billboard sizes are exposed in model units.
-
-The host owns scheduling. Call `advance(deltaSeconds)` once with the same frame
-delta used by animation playback; the runtime does not create a RAF loop or read
-wall-clock time for simulation. Source and texture edits use `particleUpdated`
-and `textureUpdated` so the active runtime and playhead can be preserved.
+- **Coordinates are those of Bedrock models:** +X east, +Y up, +Z south, 16 units per block. Files, world queries and events stay in blocks. Only live particles are in units.
+- **The host owns the time.** It calls `advance(deltaSeconds)` once per frame, with the same time as its animations. The runtime never asks for frames or reads a clock.
+- **`billboardBatch` is borrowed.** Don't keep it past the frame.
+- **Pixels of a texture never change in place.** Pass a new image after an edit.
+- Use `particleUpdated` and `textureUpdated` for edits, so a running effect keeps its place.

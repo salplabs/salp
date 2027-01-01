@@ -23,22 +23,16 @@ Solid doesn't take part in moving, zooming or typing. The pane has a `Cell` for 
 3. `FlowDocument` updates the rows and wires of that object only. It makes no texts for them.
 4. Catena uploads the slots that changed, in the next frame. It asks `FlowDocument` what the cards on the screen say, which comes straight from the text.
 
-In an entity of 776 KB with 5,100 cards, that takes 0.03 ms for a value and 0.2 ms for a name.
-
 While the text has a syntax error, the graph stays as it was and can't be edited.
 
 ## Editing
 
-- **Pull a wire** from a pin. Pins it can go to light up. On an empty place, a list opens with everything that fits: a pin of a group also offers every component the group doesn't have yet, and the pin on the left of an event offers new components that can trigger it. `Alt` removes a group instead of adding it.
-- Pins at the header of an event or a step **make something new**. Every other pin on the right **is a link in the file**, and a new wire from it changes that link. With `Ctrl` or `⌘`, the wire that is there moves to another pin.
-- A component that can trigger events in several ways asks which one. Where events can go comes from `x-salp-reference` in the schemas, never from names of properties.
-- Components are called what the visual JSON editor calls them: the title from the schema, or else their key in words. **Show JSON keys instead of names** in the toolbar shows the keys, on cards, in lists and in the form. Lists find both.
-- **Double-click** a value, or press `Enter`, to edit it where it is. `Tab` goes to the next one. A double-click on a header opens a form next to the card, which is the [visual JSON editor](../json-form/README.md). It starts with the component, and `Left` or `Up` on its first row goes on to the group around it, up to the whole entity. The pencil in the header of a component opens the same form.
-- **`⌘ Enter`** or `Ctrl+Enter` adds a setting to the selected card or row, as in the visual JSON editor. The form opens with its list of what fits.
-- The **plus** in the header of a frame lists the components it doesn't have yet. The one of an event lists what it can do, such as `sequence` and `randomize`, and then what it can be connected to.
-- **Drag** a component into another group to move it there.
+The [user docs](../../../../site/content/docs/2.app/3.studios/4.flow-studio.md) show what people can do. These rules are behind it:
 
-There are no panels at the sides. Everything opens next to what it belongs to.
+- **Pins at the header of an event or a step make something new.** Every other pin on the right is a link in the file, and a new wire from it changes that link.
+- **Where events can go comes from `x-salp-reference`** in the schemas, never from names of properties.
+- **Names are those of the [visual JSON editor](../json-form/README.md),** and a double-click on a header opens the same form. Lists find both the name and the JSON key.
+- **There are no panels at the sides.** Everything opens next to what it belongs to.
 
 ## Where the cards are
 
