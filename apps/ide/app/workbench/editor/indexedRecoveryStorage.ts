@@ -49,10 +49,8 @@ function isSmall(value: unknown): boolean {
   return value === null || typeof value !== 'object'
 }
 
-/** The drafts of a record of either version, or none of one that others have to refuse. */
 function draftsOf(record: unknown): StoredDraft[] {
-  const { writers, drafts } = (record ?? {}) as { writers?: unknown; drafts?: unknown }
-  if (Array.isArray(drafts)) return drafts
+  const { writers } = (record ?? {}) as { writers?: unknown }
   if (!Array.isArray(writers)) return []
   return writers.flatMap(writer => {
     const held = (writer as { snapshot?: { drafts?: unknown } } | null)?.snapshot?.drafts
@@ -168,16 +166,13 @@ export function createIndexedRecoveryStorage(): WorkspaceRecoveryStorage {
       return Promise.reject(new Error('Draft recovery storage is unavailable.'))
     if (cachedDb) return cachedDb
     const pending = new Promise<IDBDatabase>((resolve, reject) => {
-      // Clients of version 1 put whole workspaces blindly, and those of version 2
-      // would take drafts without contents for whole ones. Those of version 3 do not
-      // know texts in pieces. The upgrade locks them out.
       const request = indexedDB.open(DATABASE, 4)
       let abandoned = false
       request.onupgradeneeded = () => {
-        const names = request.result.objectStoreNames
-        if (!names.contains(STORE))
-          request.result.createObjectStore(STORE, { keyPath: 'projectKey' })
-        if (!names.contains(CONTENTS)) request.result.createObjectStore(CONTENTS)
+        const db = request.result
+        for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name)
+        db.createObjectStore(STORE, { keyPath: 'projectKey' })
+        db.createObjectStore(CONTENTS)
       }
       request.onerror = () =>
         reject(request.error ?? new Error('Could not open draft recovery storage.'))

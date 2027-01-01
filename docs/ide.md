@@ -41,6 +41,10 @@ Follow these rules:
 
 The browser may ask for permission again after a reload. That is normal, and the app has to handle a "no".
 
+## Workspace recovery
+
+The browser stores drafts in IndexedDB. A database upgrade replaces the recovery stores. The desktop app reads and writes only the shell's journal. Both keep one snapshot per window and refuse unsupported records. A window can take over another window's drafts only after the writer lock is free and the revision still matches.
+
 ## The Minecraft connection
 
 The debugger and live reload share one connection to Minecraft, `MinecraftLink` in `crates/service/src/minecraft_link.rs`. The service decides about every reload by the project's **Reload after builds** setting and tells the debugger with a `ReloadEvent`:

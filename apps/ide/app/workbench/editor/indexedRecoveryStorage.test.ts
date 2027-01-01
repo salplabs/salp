@@ -15,8 +15,12 @@ const long = (letter: string) => letter.repeat(5000)
 function fakeIndexedDb() {
   const stores = new Map<string, Map<string, unknown>>()
   const log: string[] = []
+  let version = 0
   const db = {
-    objectStoreNames: { contains: (name: string) => stores.has(name) },
+    get objectStoreNames() {
+      return [...stores.keys()]
+    },
+    deleteObjectStore: (name: string) => stores.delete(name),
     createObjectStore: (name: string) => void stores.set(name, new Map()),
     transaction: () => {
       const staged = new Map([...stores].map(([name, rows]) => [name, new Map(rows)]))
@@ -66,12 +70,15 @@ function fakeIndexedDb() {
     stores,
     /** What was asked since the last call. */
     asked: () => log.splice(0),
-    open: () => {
+    open: (_name: string, requested: number) => {
       const opening: { result: typeof db; onupgradeneeded?: () => void; onsuccess?: () => void } = {
         result: db
       }
       queueMicrotask(() => {
-        opening.onupgradeneeded?.()
+        if (requested > version) {
+          version = requested
+          opening.onupgradeneeded?.()
+        }
         opening.onsuccess?.()
       })
       return opening
@@ -245,34 +252,17 @@ describe('indexed recovery storage', () => {
     expect((await second.load(projectKey))?.drafts).toEqual([mine])
   })
 
-  it('reads records that still hold their drafts', async () => {
-    const draft = { kind: 'text' as const, path: 'a.ts', source: long('a') }
-    database.stores.set(
-      'workspaces',
-      new Map([
-        [
-          projectKey,
-          {
-            version: 2,
-            projectKey,
-            writers: [{ writerId: 'old', revision: 'r', snapshot: snapshot([draft]) }]
-          }
-        ]
-      ])
-    )
-    expect((await open().load(projectKey))?.drafts).toEqual([draft])
-  })
-
-  it('reads texts that were stored in one piece', async () => {
-    const store = open()
-    const draft = { kind: 'text' as const, path: 'a.ts', source: long('a') }
-    await store.save(snapshot([draft]))
-    const record = database.stores.get('workspaces')!.get(projectKey) as {
-      writers: { snapshot: { drafts: { contents: { source: unknown } }[] } }[]
-    }
-    const { contents: held } = record.writers[0]!.snapshot.drafts[0]!
-    held.source = (held.source as string[])[0]
-    expect((await store.load(projectKey))?.drafts).toEqual([draft])
+  it('replaces all stores on upgrade and keeps current drafts on reopen', async () => {
+    database.stores.set('obsolete', new Map())
+    database.stores.set('workspaces', new Map([[projectKey, { version: 1 }]]))
+    database.stores.set('contents', new Map([['unused', 'old']]))
+    const first = open()
+    expect(await first.load(projectKey)).toBeNull()
+    expect([...database.stores.keys()]).toEqual(['workspaces', 'contents'])
+    expect(contents()).toEqual([])
+    const saved = snapshot([{ kind: 'text', path: 'a.ts', source: long('a') }])
+    await first.save(saved)
+    expect(await open().load(projectKey)).toEqual(saved)
   })
 
   it('refuses a draft whose text is missing and keeps the record', async () => {

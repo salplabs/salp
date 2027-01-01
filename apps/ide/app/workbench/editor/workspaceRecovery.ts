@@ -4,7 +4,7 @@ import type { EditorRecoveryDraft, SerializedEditorTab } from './editorTabRecove
 import type { SerializedTabState } from './tabState'
 import type { SerializedTabGroup } from './tabGroups'
 import type { SourceText } from './sourceText'
-import { createIndexedRecoveryStorage, uniqueRevision } from './indexedRecoveryStorage'
+import { uniqueRevision } from './indexedRecoveryStorage'
 
 export type RecoveryDraft = EditorRecoveryDraft
 
@@ -75,8 +75,6 @@ export type WorkspaceRecoveryStorage = {
   claimWriter?(writerId: string, claim: () => Promise<void>): Promise<boolean>
 }
 
-const LEGACY_WRITER = 'legacy-v1'
-
 function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRecoverySnapshot {
   if (!value || typeof value !== 'object') return false
   const snapshot = value as Partial<WorkspaceRecoverySnapshot>
@@ -95,13 +93,8 @@ function validSnapshot(value: unknown, projectKey: string): value is WorkspaceRe
   )
 }
 
-export function readWriters(stored: unknown, projectKey: string): RecoveryWriter[] {
+function readWriters(stored: unknown, projectKey: string): RecoveryWriter[] {
   if (stored === undefined || stored === null) return []
-  if (validSnapshot(stored, projectKey)) {
-    // The exact contents are the legacy revision: a still-open older client
-    // must not be mistaken for the version this reader originally observed.
-    return [{ writerId: LEGACY_WRITER, revision: JSON.stringify(stored), snapshot: stored }]
-  }
   if (
     typeof stored === 'object' &&
     'version' in stored &&
@@ -146,7 +139,7 @@ function mergeSnapshots(writers: RecoveryWriter[]): WorkspaceRecoverySnapshot | 
 
 /** Each window publishes its own copy and only claims inactive, unchanged copies it loaded. */
 export function createWorkspaceRecoveryStore(
-  storage: WorkspaceRecoveryStorage = recoveryStorage(createIndexedRecoveryStorage(), readWriters)
+  storage: WorkspaceRecoveryStorage = recoveryStorage()
 ): WorkspaceRecoveryStore {
   const writerId = uniqueRevision()
   let retainedWriter: Promise<() => void | Promise<void>> | null = null

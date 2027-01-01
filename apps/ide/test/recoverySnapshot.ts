@@ -7,6 +7,6 @@ import type {
 /** What a storage gives back for a snapshot. */
 export function storedSnapshot(snapshot: CapturedSnapshot): WorkspaceRecoverySnapshot {
   const copy = { ...snapshot, drafts: snapshot.drafts.map(draft => ({ ...draft })) }
-  joinTexts(copy)
+  joinTexts({ writers: [{ snapshot: copy }] })
   return structuredClone(copy) as WorkspaceRecoverySnapshot
 }
