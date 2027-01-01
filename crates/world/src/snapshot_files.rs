@@ -15,14 +15,58 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) async fn read_source_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Result<Vec<u8>> {
-    if fs.metadata(path).await?.len > MAX_DB_FILE_BYTES {
+const MAX_SNAPSHOT_BYTES: u64 = 512 * 1024 * 1024;
+
+fn count_bytes(total: &mut u64, path: &Utf8Path, len: u64) -> Result<()> {
+    if len > MAX_DB_FILE_BYTES {
         return Err(WorldError::Io {
             path: PathBuf::from(path.as_str()),
             message: format!("world db file exceeds the {MAX_DB_FILE_BYTES} byte snapshot limit"),
         });
     }
-    Ok(fs.read(path).await?)
+    *total += len;
+    if *total > MAX_SNAPSHOT_BYTES {
+        return Err(WorldError::Io {
+            path: PathBuf::from(path.as_str()),
+            message: "This world database exceeds the browser's 512 MiB snapshot limit. Open it in the desktop app.".into(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) async fn load_snapshot_files(
+    fs: &dyn ProjectFs,
+    db_dir: &Utf8Path,
+    mut seed: impl FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<WorldFileHashes> {
+    let files = fs.walk_files(db_dir).await?;
+    let mut expected = 0;
+    for batch in files.chunks(256) {
+        let metadata = fs.metadata_batch(batch).await?;
+        for (index, path) in batch.iter().enumerate() {
+            let len = match metadata.get(index).and_then(Option::as_ref) {
+                Some(info) => info.len,
+                None => fs.metadata(path).await?.len,
+            };
+            count_bytes(&mut expected, path, len)?;
+        }
+    }
+    let mut actual = 0;
+    let mut originals = WorldFileHashes::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(db_dir)
+            .map(|rest| normalize_slashes(rest.as_str()))
+            .unwrap_or_else(|_| path.file_name().unwrap_or_default().to_owned());
+        if relative.is_empty() || relative.split('/').any(|part| part == "..") {
+            continue;
+        }
+        let bytes = fs.read(&path).await?;
+        count_bytes(&mut actual, &path, bytes.len() as u64)?;
+        seed(&relative, &bytes)?;
+        originals.insert(relative, hash_file(&bytes));
+    }
+    Ok(originals)
 }
 
 pub(crate) fn changed_snapshot_files(
@@ -87,29 +131,34 @@ mod tests {
     }
 
     #[test]
-    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+    fn oversized_snapshots_are_refused_before_any_file_is_loaded() {
         use salp_fs::{FsFuture, FsMetadata, MemFs};
-        struct HugeFile(MemFs);
-        impl ProjectFs for HugeFile {
+        struct LargeWorld(MemFs, u64);
+        impl ProjectFs for LargeWorld {
             salp_fs::delegate_project_fs!(0; write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
             fn metadata<'a>(&'a self, _: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
-                Box::pin(async {
-                    Ok(FsMetadata {
-                        len: MAX_DB_FILE_BYTES + 1,
-                        ..Default::default()
-                    })
-                })
+                Box::pin(async move { Ok(FsMetadata { len: self.1, ..Default::default() }) })
             }
             fn read<'a>(&'a self, _: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
-                panic!("the whole file was read")
+                panic!("read part of an oversized world")
             }
         }
-        let path = Utf8Path::new("db/000001.ldb");
-        let error = block_on(read_source_file(&HugeFile(MemFs::default()), path)).unwrap_err();
-        assert!(error.to_string().contains("snapshot limit"), "{error}");
+        let db = Utf8Path::new("db");
+        for (files, len, reason) in [(48, 64 << 20, "512 MiB"), (1, MAX_DB_FILE_BYTES + 1, "file exceeds")] {
+            let world = LargeWorld(MemFs::default(), len);
+            for i in 0..files {
+                block_on(world.write(&db.join(format!("{i:06}.ldb")), b"")).unwrap();
+            }
+            let error = block_on(load_snapshot_files(&world, db, |_, _| Ok(()))).unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
         let small = MemFs::default();
-        block_on(small.write(path, b"small")).unwrap();
-        assert_eq!(block_on(read_source_file(&small, path)).unwrap(), b"small");
+        block_on(small.write(&db.join("000001.ldb"), b"small")).unwrap();
+        let originals = block_on(load_snapshot_files(&small, db, |_, bytes| {
+            assert_eq!(bytes, b"small");
+            Ok(())
+        })).unwrap();
+        assert_eq!(originals["000001.ldb"], hash_file(b"small"));
     }
 
     #[test]

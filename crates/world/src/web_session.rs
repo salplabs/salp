@@ -21,11 +21,11 @@ use std::{
 
 use rusty_leveldb::env::Env as _;
 
-use crate::snapshot_files::{changed_snapshot_files, read_source_file};
-use crate::{hash_file, Dimension, WorldFileHashes};
+use crate::snapshot_files::{changed_snapshot_files, load_snapshot_files};
+use crate::{Dimension, WorldFileHashes};
 use camino::Utf8Path;
 use rusty_leveldb::{LdbIterator as _, MemEnv};
-use salp_fs::{normalize_slashes, ProjectFs};
+use salp_fs::ProjectFs;
 
 use crate::{
     db_env::{open_database, OpenDatabase},
@@ -312,24 +312,13 @@ pub async fn open_world_db_snapshot(
         }
         .into());
     }
-    let files = fs.walk_files(db_dir).await.map_err(WorldError::from)?;
     let env = std::rc::Rc::new(MemEnv::new());
     // The virtual dir name matches the source layout's final segment so
     // relative names line up with the FSA directory for write-back.
     let virtual_dir = PathBuf::from("db");
-    let mut originals = WorldFileHashes::new();
-    for path in files {
-        let relative = path
-            .strip_prefix(db_dir)
-            .map(|rest| normalize_slashes(rest.as_str()))
-            .unwrap_or_else(|_| path.file_name().unwrap_or_default().to_owned());
-        if relative.is_empty() || relative.split('/').any(|part| part == "..") {
-            continue;
-        }
-        let bytes = read_source_file(fs, &path).await?;
-        seed_file(&env, &virtual_dir.join(&relative), &bytes)?;
-        originals.insert(relative, hash_file(&bytes));
-    }
+    let originals = load_snapshot_files(fs, db_dir, |relative, bytes| {
+        seed_file(&env, &virtual_dir.join(relative), bytes)
+    }).await?;
     let mut snapshot = WebWorldSnapshot {
         env,
         db_dir: virtual_dir,
