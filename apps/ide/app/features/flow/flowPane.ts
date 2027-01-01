@@ -1312,12 +1312,15 @@ export class FlowPane implements Host {
     this.openOverlay({ kind: 'form', node, index, pointer, isAdding })
   }
 
+  private canAddInside(node: number): boolean {
+    return node !== NONE && kindOf(this.flow.graph.look[node * 2]!) !== MENTIONED
+  }
+
   /** Opens the list of what can be added to the selected card, which a component has in its form. */
   addInside(): void {
     const { flow, view } = this
-    const nodes = flow.selected()
-    if (nodes.length !== 1 || !this.canEdit) return
-    const [node] = nodes as [number]
+    const { node } = this.selection.now
+    if (!this.canEdit || !this.canAddInside(node)) return
     if (this.buttonKind(node) === 'add') {
       this.addToCard(node)
       return
@@ -1732,7 +1735,7 @@ export class FlowPane implements Host {
     copy: () => void this.copy(),
     paste: () => void this.paste(),
     canEdit: () => !this.isReadonly.value,
-    canAddInside: () => !this.isReadonly.value && this.selection.value.count === 1,
+    canAddInside: () => !this.isReadonly.value && this.canAddInside(this.selection.value.node),
     canAlign: () => !this.isReadonly.value && this.selection.value.count > 1,
     canDelete: () => this.canDelete,
     hasSelection: () => this.selection.value.count > 0

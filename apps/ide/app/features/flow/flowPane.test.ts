@@ -258,6 +258,20 @@ describe('wires', () => {
 })
 
 describe('lists', () => {
+  it('does not offer to add inside a card that only refers to an event', async () => {
+    const source = ENTITY.replace('"demo:grown": {}', '"demo:grown": { "trigger": "demo:missing" }')
+    const { pane, card, entity } = await openFlowPane(source)
+    const flow = pane.handle.capabilities!.flow!
+    pane.select([card('demo:missing')])
+    flush()
+    flow.addInside()
+    expect(entity.document.text.toString()).toBe(source)
+    expect(flow.canAddInside()).toBe(false)
+    pane.select([card('demo:grown')])
+    flush()
+    expect(flow.canAddInside()).toBe(true)
+  })
+
   it('connects a pin to what is far away, or to something new', async () => {
     const { pane, header, json } = await openFlowPane()
     pane.add(rightPin(header('demo:grown')), 0, 0)
