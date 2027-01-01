@@ -2121,6 +2121,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_export_includes_scripts_imported_from_outside_the_packs() {
+        let manifest = SAVED_MANIFEST.replace(
+            r#""type":"data""#,
+            r#""type":"script","entry":"scripts/main.js""#,
+        );
+        let host = MemHost::new(&[
+            (
+                "config.json",
+                r#"{"name":"Demo","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json","script"]}}}"#,
+            ),
+            ("BP/manifest.json", &manifest),
+            ("BP/scripts/main.ts", "import '../../shared.ts';"),
+            ("shared.ts", "console.log('shared source');"),
+        ]);
+        let files = unpack(export_project(&host, export_request()).await.unwrap());
+        let bundle = std::str::from_utf8(&files["BP/scripts/main.js"]).unwrap();
+        assert!(bundle.contains("shared source"));
+        assert!(!files.contains_key("shared.ts"));
+    }
+
+    #[tokio::test]
     async fn exports_fresh_saved_sources_without_publishing_custom_targets_or_using_stale_output() {
         let host = MemHost::new(&[
             ("BP/manifest.json", SAVED_MANIFEST),

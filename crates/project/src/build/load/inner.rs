@@ -246,11 +246,9 @@ pub(super) async fn prepare_captured(
         discovery_ms,
         read_ms,
     } = captured;
-    let input_revision = snapshot.revision;
     let loaders = prepare_loaders(config, pipeline.registry())?;
     let mut stats = BuildStats {
         files_discovered: scope.map_or(files.len(), |scope| scope.files_discovered),
-        input_revision,
         ..Default::default()
     };
     let pipeline_key = pipeline.registry().cache_key().to_owned();
@@ -294,6 +292,8 @@ pub(super) async fn prepare_captured(
     )
     .await?;
 
+    // Loading scripts can add dependencies outside the captured packs.
+    stats.input_revision = capture.revision();
     let targets = Arc::new(
         options
             .targets
@@ -370,7 +370,7 @@ pub(super) async fn prepare_captured(
                 inputs,
                 prunable,
                 early,
-                input_revision,
+                stats.input_revision,
                 pipeline,
                 &mut stats,
             )
