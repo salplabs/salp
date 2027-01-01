@@ -6,6 +6,7 @@ use web_time::Instant;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::stream::{self, StreamExt};
+use salp_cache::ProjectFileState;
 use salp_fs::{PathKey, PathMapExt, PathSetExt, ProjectFs};
 
 use super::transaction::RebuildTransaction;
@@ -18,6 +19,7 @@ use salp_project_config::{BuildMode, OutputTargets, ProjectConfig, TargetPlan};
 use crate::queries::BuildRecord;
 #[cfg(test)]
 use crate::queries::SourceCapture;
+use crate::session::DiskChange;
 
 use super::encode::{commit_outputs, OutputCommitPermit};
 use super::fingerprint::{metadata_unchanged, source_state_from_bytes, source_state_from_source};
@@ -517,94 +519,112 @@ impl BuildHost {
         self.exclusions.ignore().is_pack_source_path(path)
     }
 
-    pub async fn directory_changes(
-        &self,
-        directory: &Utf8Path,
-    ) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        self.scan_directory_changes(directory, true).await
+    /// The known files at or below `path`.
+    pub(crate) fn sources_within<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> impl Iterator<Item = &'a PathKey> {
+        let files = self.record.inputs().file_states().as_map();
+        files
+            .range(PathKey::from(path)..)
+            .map(|(file, _)| file)
+            .take_while(move |file| file.starts_with(path))
     }
 
-    pub(crate) async fn directory_changes_with_fresh_reads(
+    /// The saved files in `directory` that changed since this session read
+    /// them. Outside the packs, these are only files that it has read before.
+    /// With `fresh`, files are read even if their metadata is unchanged.
+    pub(crate) async fn scan_directory(
         &self,
         directory: &Utf8Path,
-    ) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        self.scan_directory_changes(directory, false).await
-    }
-
-    async fn scan_directory_changes(
-        &self,
-        directory: &Utf8Path,
-        trust_metadata: bool,
-    ) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        let pruned = self.exclusions.ignore().prune_rules();
-        if salp_fs::is_pruned_directory(directory, &pruned) {
-            return Ok(Vec::new());
+        fresh: bool,
+    ) -> Result<BTreeMap<PathKey, DiskChange>, BuildError> {
+        let sources = self.record.inputs();
+        let rules = self.exclusions.ignore();
+        let pruned = rules.prune_rules();
+        let packs = rules.pack_sources();
+        let mut files = Vec::new();
+        if (packs.contains(directory) || packs.has_root_under(directory))
+            && !salp_fs::is_pruned_directory(directory, &pruned)
+        {
+            let walk = self
+                .source_fs
+                .walk_files_with_identity(directory, &pruned)
+                .await?;
+            files = walk
+                .files
+                .into_iter()
+                .filter(|file| {
+                    !self.exclusions.contains_file(file) && self.is_pack_path(&file.path)
+                })
+                .map(|file| file.path)
+                .collect();
         }
-        let paths = self
-            .source_fs
-            .walk_files_with_identity(directory, &pruned)
-            .await?
-            .files
-            .into_iter()
-            .filter(|file| !self.exclusions.contains_file(file))
-            .map(|file| file.path)
-            .collect::<Vec<_>>();
-        let current_paths: BTreeSet<PathKey> = paths.iter().map(PathKey::from).collect();
-        let mut changed = BTreeSet::new();
-        let state = self.record.inputs();
-
-        for path in state.file_states().as_map().keys() {
-            if path.starts_with(directory)
-                && !current_paths.contains(path)
-                && !state.has_overlay(path)
-            {
-                changed.insert(path.clone());
+        let walked: BTreeSet<PathKey> = files.iter().map(PathKey::from).collect();
+        // A file with an unsaved edit stays known after it was removed.
+        let was_saved =
+            |path: &Utf8Path| !sources.has_overlay(path) || sources.view.saved(path).is_some();
+        let mut changes = BTreeMap::new();
+        for path in self.sources_within(directory) {
+            if !self.is_pack_path(path) {
+                files.push(path.to_path_buf());
+            } else if !walked.contains(path) && was_saved(path) {
+                changes.insert(path.clone(), DiskChange::Gone);
             }
-        }
-
-        let mut disk_paths = Vec::new();
-        for path in paths {
-            if !self.is_pack_path(&path) {
-                continue;
-            }
-            if let Some(overlay) = state.view.overlay(&path) {
-                let new_state = source_state_from_source(overlay, None);
-                if state.file_states().get(&path) != Some(&new_state) {
-                    changed.insert(PathKey::from(path));
-                }
-                continue;
-            }
-            disk_paths.push(path);
         }
         // Each check is a stat and maybe a read; browser handles pay a round
         // trip per call, so keep a bounded window of them in flight.
-        let mut checks = stream::iter(disk_paths)
+        let mut checks = stream::iter(files)
             .map(|path| async move {
-                let meta = self.source_fs.metadata(&path).await?;
-                let previous = state.file_states().get(&path);
-                if trust_metadata && previous.is_some_and(|old| metadata_unchanged(old, &meta)) {
-                    return Ok(None);
-                }
-                // A shared revision is hashed in chunks, without joining them.
-                // Otherwise the bytes are hashed as they were read, without
-                // creating a revision.
-                let new_state = match self.source_fs.read_shared_source(&path).await? {
-                    Some((source, stamp)) => source_state_from_source(&source, Some(&stamp)),
-                    None => {
-                        let bytes = self.source_fs.read(&path).await?;
-                        source_state_from_bytes(&bytes, Some(&meta))
+                let change = match self.saved_change(&path, fresh).await {
+                    Ok(change) => change,
+                    Err(error) if error.means_no_file(self.source_fs.as_ref(), &path).await => {
+                        was_saved(&path).then_some(DiskChange::Gone)
                     }
+                    Err(error) => return Err(error),
                 };
-                Ok::<_, BuildError>((previous != Some(&new_state)).then_some(path))
+                Ok(change.map(|change| (PathKey::from(path), change)))
             })
             .buffer_unordered(SCAN_CONCURRENCY);
-        while let Some(path) = checks.next().await {
-            if let Some(path) = path? {
-                changed.insert(PathKey::from(path));
-            }
+        while let Some(change) = checks.next().await {
+            changes.extend(change?);
         }
+        Ok(changes)
+    }
 
-        Ok(changed.into_iter().map(PathKey::into_path_buf).collect())
+    /// Reads the file at `path` and returns its contents if they changed.
+    async fn saved_change(
+        &self,
+        path: &Utf8Path,
+        fresh: bool,
+    ) -> Result<Option<DiskChange>, salp_fs::FsError> {
+        let fs = self.source_fs.as_ref();
+        let sources = self.record.inputs();
+        // The state of a file with an unsaved edit describes that text.
+        let unsaved = sources.has_overlay(path);
+        let known = sources.file_states().get(path).filter(|_| !unsaved);
+        let meta = fs.metadata(path).await?;
+        if !fresh && known.is_some_and(|known| metadata_unchanged(known, &meta)) {
+            return Ok(None);
+        }
+        let changed = |new: &ProjectFileState| {
+            let saved = sources.view.saved(path).filter(|_| unsaved);
+            let saved = saved.map(|saved| source_state_from_source(saved, None));
+            saved.as_ref().or(known).is_none_or(|old| {
+                // Imports have no time.
+                (old.length, &old.fingerprint) != (new.length, &new.fingerprint)
+                    || old.version.is_some() && old.version != new.version
+            })
+        };
+        // A shared revision is hashed in chunks, without joining them.
+        if let Some((source, meta)) = fs.read_shared_source(path).await? {
+            let new = source_state_from_source(&source, Some(&meta));
+            return Ok(changed(&new).then(|| DiskChange::Observed(source, meta)));
+        }
+        // Only changed bytes become a revision.
+        let bytes = fs.read(path).await?;
+        let new = source_state_from_bytes(&bytes, Some(&meta));
+        Ok(changed(&new).then(|| DiskChange::Observed(bytes.into(), meta)))
     }
 
     /// Names of files that are now spelled in another case. A disk that ignores
@@ -1192,7 +1212,6 @@ mod pending_tests {
         let alias = Utf8Path::new("BP/compiled/BP/a.json");
         assert!(fs.exists(alias).await.unwrap());
         assert!(host
-            .inner
             .directory_changes("BP".into())
             .await
             .unwrap()
@@ -1215,6 +1234,42 @@ mod pending_tests {
             .exists("target/BP/compiled/BP/a.json".into())
             .await
             .unwrap());
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn a_scan_notices_a_folder_that_replaces_a_file() {
+        let project = tempfile::tempdir().unwrap();
+        let fs = Arc::new(salp_fs::NativeFs::new(project.path()));
+        let file = Utf8Path::new("BP/a");
+        let inside = Utf8Path::new("BP/a/x");
+        fs.write(file, b"file").await.unwrap();
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"test","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let options = BuildOptions {
+            targets: salp_project_config::TargetPlan::folder("target"),
+            ..Default::default()
+        };
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut host) =
+            ProjectBuildHost::start(fs.clone(), fs.clone(), &config, options, &pipeline)
+                .await
+                .unwrap();
+        for (gone, added) in [(file, inside), (inside, file)] {
+            if gone == file {
+                fs.remove_file(file).await.unwrap();
+            } else {
+                fs.remove_dir_all(file).await.unwrap();
+            }
+            fs.write(added, added.as_str().as_bytes()).await.unwrap();
+            host.rebuild(&["BP".into()], &pipeline).await.unwrap();
+            let target = Utf8Path::new("target");
+            let built = fs.read(&target.join(added)).await.unwrap();
+            assert_eq!(built, added.as_str().as_bytes());
+            assert!(fs.read(&target.join(gone)).await.is_err());
+        }
     }
 
     #[tokio::test]
@@ -1249,7 +1304,6 @@ mod pending_tests {
                 .unwrap();
         assert_eq!(stats.files_discovered, 1);
         assert!(host
-            .inner
             .directory_changes("BP".into())
             .await
             .unwrap()
@@ -1305,10 +1359,7 @@ mod pending_tests {
         }
         for root in ["", "BP", "BP/loot_tables/salp"] {
             assert_eq!(
-                host.inner
-                    .directory_changes(Utf8Path::new(root))
-                    .await
-                    .unwrap(),
+                host.directory_changes(Utf8Path::new(root)).await.unwrap(),
                 [added]
             );
         }

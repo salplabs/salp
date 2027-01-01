@@ -148,7 +148,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
         },
         remove: async path => {
           if (!deleteFile) throw new Error(`Deleting ${path} is not available.`)
-          await deleteFile(path)
+          await deleteFile(path, { discard: true })
         }
       }
     }

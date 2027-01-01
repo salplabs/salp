@@ -206,11 +206,7 @@ pub(crate) async fn capture_build_snapshot(
         files.retain(|path| salp_fs::PathSetExt::contains_path(&scope.load, path));
     }
     if !overlay_paths.is_empty() {
-        files.extend(overlay_paths.iter().map(|path| path.to_path_buf()));
-        files.sort_by(|left, right| {
-            salp_fs::PathStr::new(left.as_str()).cmp(salp_fs::PathStr::new(right.as_str()))
-        });
-        files.dedup();
+        add_overlays(&mut files, &overlay_paths);
     }
 
     // `overlaid` files are not read from disk here; `unread` ones never are.
@@ -266,6 +262,27 @@ pub(crate) async fn capture_build_snapshot(
     sources.set_disk_sources(disk_sources.into_iter().collect());
 
     let snapshot = sources.snapshot();
+    record_file_states(sources, &snapshot, &files, metadata);
+    // Inventory metadata does not change authored contents or source revision.
+    Ok((snapshot, files, read_started))
+}
+
+fn add_overlays(files: &mut Vec<Utf8PathBuf>, overlays: &[PathKey]) {
+    files.extend(overlays.iter().map(|path| path.to_path_buf()));
+    files.sort_unstable_by(|left, right| {
+        salp_fs::PathStr::new(left.as_str()).cmp(salp_fs::PathStr::new(right.as_str()))
+    });
+    files.dedup();
+}
+
+/// Record the states of the captured `files`, with what the file system says
+/// about each of them.
+fn record_file_states(
+    sources: &mut SourceCapture,
+    snapshot: &salp_workspace::SourceSnapshot,
+    files: &[Utf8PathBuf],
+    metadata: Vec<Option<FsMetadata>>,
+) {
     let mut kept = files
         .iter()
         .map(PathKey::from)
@@ -314,8 +331,6 @@ pub(crate) async fn capture_build_snapshot(
     }
     let states = states.into_iter().collect();
     sources.replace_file_states(states);
-    // Inventory metadata does not change authored contents or source revision.
-    Ok((snapshot, files, read_started))
 }
 
 /// Value of `key` in a sorted map iterator advanced in key order.

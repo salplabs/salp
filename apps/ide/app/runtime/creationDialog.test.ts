@@ -1,6 +1,6 @@
-import { createSignal, flush } from '@solidjs/signals'
+import { createRoot, createSignal, flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { createCreationDialog } from './creationDialog'
 
 function fixture() {
@@ -21,19 +21,23 @@ function fixture() {
   const code = Promise.withResolvers<string>()
   const toast = { add: vi.fn() }
   const created = vi.fn()
-  const dialog = createCreationDialog<{ path: string }, string>({
-    load: () => code.promise,
-    project,
-    capture: () => capture() as never,
-    failure: ({ path }) => ({ title: `Could not create ${path}` }),
-    toast,
-    created
+  const dialog = createRoot(dispose => {
+    onTestFinished(dispose)
+    return createCreationDialog<{ path: string }, string>({
+      load: () => code.promise,
+      project,
+      capture: () => capture() as never,
+      failure: ({ path }) => ({ title: `Could not create ${path}` }),
+      toast,
+      created
+    })
   })
-  function leaveProject() {
-    current = { id: 'other' } as OpenedProject
-    setProject(current)
+  function openProject(next: OpenedProject) {
+    current = next
+    setProject(next)
   }
-  return { dialog, code, toast, created, leaveProject }
+  const leaveProject = () => openProject({ id: 'other' } as OpenedProject)
+  return { dialog, code, toast, created, leaveProject, returnToProject: () => openProject(opened) }
 }
 
 it('creates once, closes, then shows the files', async () => {
@@ -145,6 +149,17 @@ it('closes when the user opens another project', async () => {
   dialog.show({ path: 'water' })
   flush()
   expect(dialog.isOpen()).toBe(true)
+})
+
+it('stays closed when the user returns to its project', () => {
+  const { dialog, leaveProject, returnToProject } = fixture()
+  dialog.show({ path: 'stone' })
+  flush()
+  leaveProject()
+  flush()
+  returnToProject()
+  flush()
+  expect(dialog.isOpen()).toBe(false)
 })
 
 it('creates nothing if the user opens another project while the code loads', async () => {

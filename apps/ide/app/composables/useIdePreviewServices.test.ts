@@ -65,6 +65,7 @@ function previewServices<T>(
     captureWorkspaceFileChanges?: () => FileChangeNotifications
     refreshGitStatus?: () => Promise<unknown>
     scheduleWatchBuild?: (path?: string) => void
+    removeFile?: (path: string, options: { discard: boolean }) => Promise<void>
   }
 ) {
   return owned(() =>
@@ -251,6 +252,16 @@ it('rejects writes from a disposed activation even when the project object is un
   await expect(previous.writeBytes!('a.png', new Uint8Array([1]))).rejects.toThrow('stale')
   expect(opened.fs.writeBytes).not.toHaveBeenCalled()
   expect(documents.controller.sources.getBytes('a.png')).toBeNull()
+})
+
+it('discards unsaved edits of a deleted file only if the editor asks for it', async () => {
+  const removeFile = vi.fn(async () => {})
+  const services = previewServices(createTestProjectWorkspace(project('delete')), { removeFile })
+  await services.projectResourceServices()!.deleteFile!('a.json', { discard: false })
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: false })
+  // Studios undo the creation of a file this way, after they compared its contents.
+  await services.modelPreviewContext()!.removeFile!('a.json')
+  expect(removeFile).toHaveBeenLastCalledWith('a.json', { discard: true })
 })
 
 it.each([false, true])(

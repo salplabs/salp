@@ -69,6 +69,10 @@ impl Reported {
                 }
             }
             DiskChange::Remove => None,
+            DiskChange::Observed(saved, _) => {
+                self.saved.insert(PathKey::from(path), Some(saved.clone()));
+                return true;
+            }
             _ => return true,
         };
         self.saved.insert(PathKey::from(path), saved.clone()) != Some(saved)
@@ -382,14 +386,33 @@ mod tests {
         project.write("BP/new/c.txt", "elsewhere");
         assert_eq!(project.take_in(both).await.changed, ["BP/new/c.txt"]);
         assert!(project.take_in(both).await.changed.is_empty());
-        // Only the folder's event told of this one, so ours is news again.
+        // The folder's event told of this one, so its own is no news. Ours is.
         project.save("BP/new/c.txt", "here").await;
         project.write("BP/new/c.txt", "replaced");
         assert_eq!(project.take_in([both[0]]).await.changed, ["BP/new/c.txt"]);
+        assert!(project.take_in([both[1]]).await.changed.is_empty());
         project.write("BP/new/c.txt", "here");
         assert_eq!(project.take_in([both[1]]).await.changed, ["BP/new/c.txt"]);
         project.build(true).await;
         assert_eq!(project.output("BP/new/c.txt").as_deref(), Some("here"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_reported_as_a_saved_path_updates_the_reports_in_it() {
+        let project = Project::open_unwatched().await;
+        std::fs::create_dir(project.folder.path().join("BP/sub")).unwrap();
+        project.save("BP/sub/c.txt", "ours").await;
+        project.build(true).await;
+        project.write("BP/sub/c.txt", "elsewhere");
+        let folder = vec![SessionChange::Path("BP/sub".into())];
+        let told = project.service.apply_build_changes(&project.id, folder);
+        assert_eq!(told.await.unwrap().changed, ["BP/sub/c.txt"]);
+
+        project.write("BP/sub/c.txt", "ours");
+        let event = [("BP/sub/c.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/sub/c.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/sub/c.txt").as_deref(), Some("ours"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

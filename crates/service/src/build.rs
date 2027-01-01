@@ -156,27 +156,18 @@ impl BuildSession {
                 "Cannot apply source changes while output commit is in progress",
             ));
         }
-        let mut files = self
+        let planned = self
             .session
             .plan_changes(changes, Some(&self.sources), false, |path| {
                 self.dash.as_ref().is_some_and(|dash| dash.stages(path))
             })
             .await
             .map_err(error::build)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let folders: Vec<_> = changes
-            .iter()
-            .filter_map(|change| match change {
-                BuildChange::Directory(path) if self.reported.is_some() => {
-                    Some(salp_fs::PathKey::from(path))
-                }
-                _ => None,
-            })
-            .collect();
+        let mut files = planned.files;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(reported) = &mut self.reported {
             if !watching {
-                for folder in &folders {
+                for folder in &planned.folders {
                     reported.directory(folder, fs).await;
                 }
             }
@@ -207,7 +198,7 @@ impl BuildSession {
         } else {
             // The session got the contents of each save from `reported`. It
             // read folders itself, and their files may have changed in between.
-            for folder in &folders {
+            for folder in &planned.folders {
                 self.forget_outdated_reports(folder);
             }
         }

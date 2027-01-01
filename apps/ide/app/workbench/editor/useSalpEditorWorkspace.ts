@@ -144,10 +144,10 @@ export function useSalpEditorWorkspace(
       },
       formatText: async (path: string, source: string) =>
         (await captured.projectResourceServices?.formatText?.(path, source)) ?? source,
-      deleteFile: async (path: string) => {
+      deleteFile: async (path: string, options: { discard: boolean }) => {
         const context = captured.projectResourceServices
         if (!context?.deleteFile) throw new Error(`Deleting is not available for ${path}.`)
-        await context.deleteFile(path)
+        await context.deleteFile(path, options)
       },
       readText: async (path: string) => {
         const live = await docs.readResourceSource(path)

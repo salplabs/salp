@@ -1,5 +1,9 @@
+use std::io::ErrorKind;
+
 use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
+
+use crate::ProjectFs;
 
 #[derive(Debug, Error)]
 pub enum FsError {
@@ -38,7 +42,7 @@ pub enum FsError {
     Io {
         path: Utf8PathBuf,
         operation: &'static str,
-        kind: std::io::ErrorKind,
+        kind: ErrorKind,
         message: String,
     },
 
@@ -59,40 +63,53 @@ pub enum FsError {
 }
 
 impl FsError {
+    /// Whether a read failed because no file is at `path`. There can be a
+    /// folder, or one of its parents can be a file.
+    pub async fn means_no_file(&self, fs: &dyn ProjectFs, path: &Utf8Path) -> bool {
+        match self {
+            Self::NotFound { .. }
+            | Self::TypeMismatch { .. }
+            | Self::Io {
+                kind: ErrorKind::NotADirectory | ErrorKind::IsADirectory,
+                ..
+            } => true,
+            // Windows denies access to a folder that is read as a file.
+            Self::PermissionDenied { .. } => fs.is_dir(path).await.unwrap_or(false),
+            _ => false,
+        }
+    }
+
     /// Whether a mutation needs no before-image for `path`, because it has no
     /// file there. The path can also be below a file that is removed first, or
     /// be a folder whose files are removed first.
-    pub fn absent_before_write<'a>(
+    pub async fn absent_before_write<'a>(
         &self,
-        fs: &dyn crate::ProjectFs,
+        fs: &dyn ProjectFs,
         path: &Utf8Path,
         mut removals: impl Iterator<Item = &'a Utf8Path>,
     ) -> bool {
-        use std::io::ErrorKind;
-        let is_folder = match self {
+        let (below_file, is_folder) = match self {
             Self::NotFound { .. } => return true,
             Self::Io {
                 kind: ErrorKind::NotADirectory,
                 ..
-            } => false,
-            // Windows denies access to a folder that is read as a file.
+            } => (true, false),
             Self::Io {
                 kind: ErrorKind::IsADirectory,
                 ..
-            }
-            | Self::PermissionDenied { .. }
-            | Self::TypeMismatch { .. } => true,
+            } => (false, true),
+            // Browsers report both like this.
+            Self::TypeMismatch { .. } => (true, true),
+            // Windows denies access to a folder that is read as a file.
+            Self::PermissionDenied { .. } => (false, fs.is_dir(path).await.unwrap_or(false)),
             _ => return false,
         };
         let key = crate::file_mutation::mutation_key(fs);
         let path = key(path);
         removals.any(|removed| {
             let removed = key(removed);
-            if is_folder {
-                crate::is_below(&removed, &path)
-            } else {
-                crate::is_below(&path, &removed)
-            }
+            (below_file && crate::is_below(&path, &removed))
+                || (is_folder && crate::is_below(&removed, &path))
         })
     }
 
@@ -100,8 +117,8 @@ impl FsError {
     /// missing-file variant consumed by discovery and optional reads.
     pub fn from_io(path: Utf8PathBuf, operation: &'static str, error: std::io::Error) -> Self {
         match error.kind() {
-            std::io::ErrorKind::NotFound => Self::NotFound { path },
-            std::io::ErrorKind::PermissionDenied => Self::PermissionDenied {
+            ErrorKind::NotFound => Self::NotFound { path },
+            ErrorKind::PermissionDenied => Self::PermissionDenied {
                 path,
                 message: error.to_string(),
             },
@@ -136,7 +153,6 @@ mod tests {
     #[test]
     fn native_io_kinds_survive_without_message_classification() {
         use salp_protocol::{ErrorCode, HostError};
-        use std::io::ErrorKind;
         for (kind, expected) in [
             (ErrorKind::NotFound, ErrorCode::NotFound),
             (ErrorKind::PermissionDenied, ErrorCode::PermissionDenied),
@@ -156,6 +172,46 @@ mod tests {
             if kind != ErrorKind::NotFound {
                 assert_eq!(projected.causes, ["opaque localized detail"]);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_paths_without_a_file_are_absent_before_a_batch() {
+        use crate::MemFs;
+        let fs = MemFs::with_files([("pack/folder/a", "a"), ("pack/file", "b")]);
+        let [folder, file] = ["pack/folder", "pack/file"].map(Utf8Path::new);
+        let io = |path: &Utf8Path, kind: ErrorKind| {
+            FsError::from_io(path.into(), "read", std::io::Error::new(kind, "detail"))
+        };
+        let mismatch = |path: &Utf8Path| FsError::TypeMismatch { path: path.into() };
+        let inside = &folder.join("a");
+        let below = &file.join("x");
+        for (error, path, removed, absent) in [
+            (io(folder, ErrorKind::IsADirectory), folder, inside, true),
+            (io(folder, ErrorKind::IsADirectory), folder, below, false),
+            (
+                io(below, ErrorKind::NotADirectory),
+                below,
+                &file.into(),
+                true,
+            ),
+            (io(below, ErrorKind::NotADirectory), below, inside, false),
+            // Browsers use one error for both.
+            (mismatch(folder), folder, inside, true),
+            (mismatch(below), below, &file.into(), true),
+            (mismatch(below), below, inside, false),
+            // Windows reports a folder like this, but also a locked file.
+            (
+                io(folder, ErrorKind::PermissionDenied),
+                folder,
+                inside,
+                true,
+            ),
+            (io(file, ErrorKind::PermissionDenied), file, below, false),
+        ] {
+            let removals = std::iter::once(removed.as_path());
+            let found = error.absent_before_write(&fs, path, removals).await;
+            assert_eq!(found, absent, "{error}, after removing {removed}");
         }
     }
 

@@ -220,6 +220,21 @@ impl ProjectFs for MemFs {
         })
     }
 
+    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let path = Self::normalize(path);
+            let mut inner = self.inner.write().expect("memfs lock");
+            let inside = |key: &PathKey| below(&path, key).is_some();
+            if inner.files.keys().any(inside) || inner.dirs.iter().any(inside) {
+                return Err(FsError::Other(format!("`{path}` is not empty")));
+            }
+            if !inner.dirs.remove_path(&path) {
+                return Err(FsError::NotFound { path });
+            }
+            Ok(())
+        })
+    }
+
     fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async move {
             let path = Self::normalize(path);

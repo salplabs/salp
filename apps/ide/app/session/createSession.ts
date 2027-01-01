@@ -90,8 +90,7 @@ export function createSession() {
     scheduleWatchBuild: path => build.scheduleWatchBuild(path),
     packRoots: () => packRoots(),
     settleEdits: () => persistence.flushOverlays(),
-    // Undo in a studio removes a file it created, after checking that nobody changed it since.
-    removeFile: path => applyExplorerMutation({ kind: 'delete', path, discard: true }),
+    removeFile: (path, { discard }) => applyExplorerMutation({ kind: 'delete', path, discard }),
     projectNamespace: () => projectCommands.projectNamespace(),
     fileCreated: () => refreshExplorer()
   })

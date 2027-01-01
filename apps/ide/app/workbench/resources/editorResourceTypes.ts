@@ -49,8 +49,11 @@ export type ProjectResourceServices = {
   createBytes?: (path: string, bytes: Uint8Array) => Promise<void>
   /** Format text the way the project indents its files; never fails. */
   formatText?: (path: string, source: string) => Promise<string>
-  /** Delete a project file the way the explorer does. */
-  deleteFile?: (path: string) => Promise<void>
+  /**
+   * Delete a project file the way the explorer does. Without `discard`, this fails if the file has
+   * unsaved edits.
+   */
+  deleteFile?: (path: string, options: { discard: boolean }) => Promise<void>
   readText?: (path: string) => Promise<string>
   readBytes?: (path: string) => Promise<Uint8Array>
   /** Read directly from project storage, bypassing live resource overlays. */

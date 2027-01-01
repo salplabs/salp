@@ -63,6 +63,30 @@ impl<'d> JsonNode<'d> {
         self.doc.revision().slice(self.span().range())
     }
 
+    /// Pass [`Self::source_text`] to `visit`. An edited revision isn't joined
+    /// for this, even if an edit split the value.
+    #[inline]
+    pub fn read_source<T>(self, visit: impl FnOnce(&str) -> T) -> T {
+        self.doc
+            .revision()
+            .read(self.span().range(), visit)
+            .expect("value in its document")
+    }
+
+    /// Pass the decoded text of a string or key to `visit`, like
+    /// [`Self::read_source`].
+    #[inline]
+    pub fn read_text<T>(self, visit: impl FnOnce(&str) -> T) -> Option<T> {
+        let node = self.doc.raw(self.id);
+        if !matches!(node.kind(), JsonKind::String | JsonKind::Key) {
+            return None;
+        }
+        if node.has(ESCAPED) {
+            return Some(visit(self.doc.text_of(node)));
+        }
+        self.doc.revision().read(super::string_range(node), visit)
+    }
+
     /// The container or string reached end of input unclosed.
     #[inline]
     pub fn is_incomplete(self) -> bool {
@@ -929,14 +953,7 @@ impl<'d> JsonKey<'d> {
     /// if an edit split the key.
     #[inline]
     pub fn read<T>(self, visit: impl FnOnce(&str) -> T) -> T {
-        let doc = self.node.doc;
-        let key = doc.raw(self.node.id);
-        if key.has(ESCAPED) || doc.revision().contiguous().is_some() {
-            return visit(self.as_str());
-        }
-        doc.revision()
-            .read(super::string_range(key), visit)
-            .expect("key in its document")
+        self.node.read_text(visit).expect("key in its document")
     }
 
     /// Span of the quoted key, including quotes.

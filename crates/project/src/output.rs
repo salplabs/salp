@@ -481,13 +481,15 @@ async fn read_optional_batch(
         match read {
             Ok((bytes, _)) => results[index] = Some(bytes),
             Err(error)
-                if error.absent_before_write(
-                    fs,
-                    &affected[index].0,
-                    affected
-                        .iter()
-                        .filter_map(|(path, bytes)| bytes.is_none().then_some(path.as_path())),
-                ) => {}
+                if error
+                    .absent_before_write(
+                        fs,
+                        &affected[index].0,
+                        affected
+                            .iter()
+                            .filter_map(|(path, bytes)| bytes.is_none().then_some(path.as_path())),
+                    )
+                    .await => {}
             Err(error) => return Err(error.into()),
         }
     }

@@ -105,7 +105,7 @@ type IdePreviewServicesOptions = {
   /** Waits until the session and index have read the editors' unsaved edits. */
   settleEdits?: () => Promise<void>
   /** Deletes a project file the way the explorer does. */
-  removeFile?: (path: string) => Promise<void>
+  removeFile?: ProjectResourceServices['deleteFile']
   /** The project's namespace from its config. */
   projectNamespace?: () => string | null
   /** An editor wrote a file that was not there, so the explorer lists it. */
@@ -488,9 +488,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       createBytes: (path, bytes) => createFile(opened, readers.sources, { path, bytes }),
       ...(options.removeFile
         ? {
-            deleteFile: async (path: string) => {
+            deleteFile: async (path, { discard }) => {
               if (!isCurrent()) throw new Error('Project operation is stale.')
-              await options.removeFile!(path)
+              await options.removeFile!(path, { discard })
             }
           }
         : {}),
@@ -571,7 +571,10 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       writeBytes: (path: string, bytes: Uint8Array) =>
         currentResult(() => writeAsset(opened, readers.sources, path, bytes)),
       ...(options.removeFile
-        ? { removeFile: (path: string) => currentResult(() => options.removeFile!(path)) }
+        ? {
+            removeFile: (path: string) =>
+              currentResult(() => options.removeFile!(path, { discard: true }))
+          }
         : {}),
       ...(options.projectNamespace ? { projectNamespace: options.projectNamespace } : {}),
       ...(options.packRoots ? { packRoots: options.packRoots } : {})

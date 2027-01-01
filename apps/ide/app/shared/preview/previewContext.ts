@@ -120,7 +120,10 @@ export type ModelPreviewContext = PreviewContextBase & {
    */
   readProjectText?: (path: string) => Promise<string>
   readProjectBytes?: (path: string) => Promise<Uint8Array>
-  /** Delete a project file, such as one the studio created and an undo takes back. */
+  /**
+   * Delete a file the studio created, to undo that. This discards unsaved edits, so check first that
+   * nobody changed the file since.
+   */
   removeFile?: (path: string) => Promise<void>
   /** Wait until the project index has read every unsaved edit made so far. */
   settleEdits?: () => Promise<void>

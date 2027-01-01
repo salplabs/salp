@@ -667,6 +667,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_can_replace_a_folder() {
+        let project = Project::open(CONFIG, Options::default()).await;
+        project.save("BP/extra/x.txt", Some("x")).await;
+        project.build().await.unwrap();
+        assert_eq!(project.output("BP/extra/x.txt").await.unwrap(), "x");
+        let fs = project.host.admit_project("/project").unwrap().source_fs;
+        fs.remove_dir_all(Utf8Path::new("BP/extra")).await.unwrap();
+        project.save("BP/extra", Some("file")).await;
+        project.sessions.build_session(&project.id).await.unwrap();
+        assert_eq!(project.output("BP/extra").await.unwrap(), "file");
+        assert!(project.output("BP/extra/x.txt").await.is_none());
+    }
+
+    #[tokio::test]
     async fn saves_rebuild_only_what_changed() {
         let project = Project::open(CONFIG, Options::default()).await;
         project.sessions.build_session(&project.id).await.unwrap();

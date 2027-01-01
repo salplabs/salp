@@ -153,14 +153,16 @@ impl<'a> FileMutationBatch<'a> {
                     originals.insert(PathKey::from(path), bytes);
                 }
                 Err(error)
-                    if error.absent_before_write(
-                        fs,
-                        &path,
-                        mutations[..index].iter().filter_map(|change| match change {
-                            FileMutation::Remove { path } => Some(path.as_path()),
-                            _ => None,
-                        }),
-                    ) => {}
+                    if error
+                        .absent_before_write(
+                            fs,
+                            &path,
+                            mutations[..index].iter().filter_map(|change| match change {
+                                FileMutation::Remove { path } => Some(path.as_path()),
+                                _ => None,
+                            }),
+                        )
+                        .await => {}
                 Err(error) => return Err(error),
             }
         }
@@ -430,7 +432,8 @@ impl<'a> FileMutationBatch<'a> {
             .and_then(Utf8Path::from_path)
             .filter(|root| root.is_absolute());
         let mut independent = HashSet::new();
-        if fs.native_root().is_some() {
+        let removes = |change: &FileMutation<'_>| matches!(change, FileMutation::Remove { .. });
+        if self.mutations.iter().any(removes) {
             let project = key_for(Utf8Path::new(crate::layout::PROJECT_DIR));
             let internal = key_for(Utf8Path::new(crate::layout::INTERNAL_DIR));
             let mut parents = HashSet::new();
@@ -509,25 +512,28 @@ impl<'a> FileMutationBatch<'a> {
                     }
                     removed_paths.insert(key.as_str());
                     emptied.extend(key.match_indices('/').map(|(end, _)| &key[..end]));
-                } else if emptied.contains(key.as_str()) {
-                    self.remove_emptied_folder(fs, keys, key).await;
-                } else if let Some(depth) = key
-                    .rmatch_indices('/')
-                    .enumerate()
-                    .filter_map(|(depth, (end, _))| {
-                        removed_paths.contains(&key[..end]).then_some(depth)
-                    })
-                    .last()
-                    .filter(|_| !independent.contains(path))
-                {
-                    // Distinct Unicode names may share a key. Check as far as
-                    // the outermost possible removal, stopping at an existing folder.
-                    // The removed file may itself be the allowed emit root.
-                    for parent in project_path(root, path).ancestors().skip(1).take(depth + 1) {
-                        if parent.as_str().is_empty() || fs.exists(parent).await? {
-                            break;
+                } else {
+                    if emptied.contains(key.as_str()) {
+                        self.remove_emptied_folder(fs, keys, key).await;
+                    }
+                    if let Some(depth) = key
+                        .rmatch_indices('/')
+                        .enumerate()
+                        .filter_map(|(depth, (end, _))| {
+                            removed_paths.contains(&key[..end]).then_some(depth)
+                        })
+                        .last()
+                        .filter(|_| !independent.contains(path))
+                    {
+                        // Distinct Unicode names may share a key. Check as far as
+                        // the outermost possible removal, stopping at an existing folder.
+                        // The removed file may itself be the allowed emit root.
+                        for parent in project_path(root, path).ancestors().skip(1).take(depth + 1) {
+                            if parent.as_str().is_empty() || fs.exists(parent).await? {
+                                break;
+                            }
+                            missing_parents += 1;
                         }
-                        missing_parents += 1;
                     }
                 }
                 // A failed write/removal may already have changed its target.
@@ -928,6 +934,35 @@ mod tests {
         assert_eq!(fs.read(dog).await.unwrap(), b"dog");
     }
 
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn rollback_removes_the_new_parents_of_a_path_that_shares_an_emptied_key() {
+        let root = &TestDirectory::new("unicode-parents").0;
+        let fs = crate::NativeFs::new(root);
+        // The names share a key, so `猫/sub` seems to replace the folder `犬/sub`.
+        let cat = Utf8Path::new("pack/猫");
+        let dog = Utf8Path::new("pack/犬/sub/old");
+        fs.write(cat, b"cat").await.unwrap();
+        fs.write(dog, b"dog").await.unwrap();
+        let blocked = Utf8Path::new("blocked");
+        fs.create_dir_all(blocked).await.unwrap();
+        let removals = [cat, dog].map(|path| FileMutation::Remove { path: path.into() });
+        let writes = [cat.join("sub"), blocked.into()];
+        let writes = writes.map(|path| FileMutation::Write {
+            path,
+            bytes: b"new",
+        });
+        let originals = [(cat, b"cat"), (dog, b"dog")]
+            .map(|(path, bytes)| (PathKey::from(path), bytes.to_vec()));
+        let batch = FileMutationBatch::from_originals(
+            removals.into_iter().chain(writes).collect(),
+            originals.into(),
+        );
+        batch.commit(&fs).await.unwrap_err();
+        assert_eq!(fs.read(cat).await.unwrap(), b"cat");
+        assert_eq!(fs.read(dog).await.unwrap(), b"dog");
+    }
+
     #[cfg(all(feature = "native", unix))]
     #[tokio::test]
     async fn a_failed_transition_preserves_the_link_at_the_output_root() {
@@ -1263,6 +1298,23 @@ mod tests {
     async fn rollback_cannot_replace_the_file_at_the_internal_root_with_an_ignore_file() {
         check_rollback("salp/.local", "./salp/.local/state/x", "internal").await;
         check_rollback("salp", "salp/.local/state/x", "salp").await;
+    }
+
+    #[tokio::test]
+    async fn no_file_system_replaces_the_file_at_the_internal_root() {
+        let fs = crate::MemFs::with_files([("salp/.local", "old")]);
+        let file = Utf8Path::new("salp/.local");
+        let changes = vec![
+            FileMutation::Remove { path: file.into() },
+            FileMutation::Write {
+                path: file.join("x"),
+                bytes: b"new",
+            },
+        ];
+        let batch = FileMutationBatch::prepare(&fs, changes).await.unwrap();
+        let error = batch.commit(&fs).await.unwrap_err();
+        assert!(matches!(error, FileMutationError::Fs(_)), "{error}");
+        assert_eq!(fs.read(file).await.unwrap(), b"old");
     }
 
     #[cfg(feature = "native")]

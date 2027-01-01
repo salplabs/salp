@@ -1,3 +1,4 @@
+import { createEffect } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { NotificationSink } from '~/utils/notifications'
 import type { ProjectOperation } from '~/utils/projectOperation'
@@ -32,6 +33,10 @@ export function createCreationDialog<Request extends object, Code>(options: {
   const busy = new Cell(false)
   const error = new Cell<string | null>(null)
   const close = () => target.set(null)
+  // The operation refers to all documents of its project.
+  createEffect(options.project, project => {
+    if (target.now && target.now.project !== project) close()
+  })
   const shows = (shown: Request, operation: ProjectOperation) =>
     request.now === shown && target.now === operation && operation.isCurrent()
   return {

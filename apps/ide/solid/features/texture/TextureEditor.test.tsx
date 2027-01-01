@@ -296,7 +296,7 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
   const disk = new Map([[layers, '{']])
   const readText = async (target: string) => disk.get(target) ?? ''
   const deleteFile = vi
-    .fn(async (target: string) => {
+    .fn(async (target: string, _options: { discard: boolean }) => {
       disk.delete(target)
     })
     .mockRejectedValueOnce(new Error('Cannot move file'))
@@ -342,7 +342,8 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     flush()
     expect(screen.queryByRole('button', { name: 'Move layer file to Trash' })).toBeNull()
   })
-  expect(deleteFile).toHaveBeenLastCalledWith(layers)
+  // Edits of the layer file in another tab are not discarded.
+  expect(deleteFile).toHaveBeenLastCalledWith(layers, { discard: false })
   expect(disk.has(layers)).toBe(false)
   add()
   expect(screen.getByRole('listbox', { name: 'Layers' }).children.length).toBe(2)
