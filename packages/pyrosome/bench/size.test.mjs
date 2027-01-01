@@ -6,7 +6,8 @@ import { expect, it } from 'vite-plus/test'
 
 // The limit covers independently compressed chunks, including the fallback.
 // Budget increases are a separate decision from adding a feature.
-const MAX_GZIP_BYTES = 42_000
+const MAX_GZIP_BYTES = 37_800
+const MAX_GROUPED_GZIP_BYTES = 40_400
 const CURRENT_TARGET = 25 * 1024
 
 it('keeps every Pyrosome entry and both backends inside the distribution budget', async () => {
@@ -44,8 +45,8 @@ it('keeps every Pyrosome entry and both backends inside the distribution budget'
   expect(gzip).toBeLessThan(MAX_GZIP_BYTES)
 }, 60_000)
 
-// Keep the old 42 kB check as an additional regression test. The actual
-// distribution has no grouping rules and must also pass its own limit.
+// The actual distribution has no grouping rules and must pass its own limit. The old
+// grouping stays as an additional regression test.
 const legacyOutput = {
   codeSplitting: {
     groups: [
@@ -68,7 +69,7 @@ const legacyOutput = {
 for (const grouped of [false, true])
   it(
     grouped
-      ? 'retains the original grouped 42 kB budget'
+      ? 'keeps the original grouping small'
       : 'counts every independently compressed renderer and scene chunk',
     async () => {
       const { default: config, entries } = await import('../vite.config.mjs')
@@ -110,7 +111,7 @@ for (const grouped of [false, true])
       console.info(
         `Pyrosome + scene ${grouped ? 'legacy' : 'ungrouped'} distribution ${raw} bytes, ${gzip} bytes gzip`
       )
-      expect(gzip).toBeLessThan(grouped ? MAX_GZIP_BYTES : 44050)
+      expect(gzip).toBeLessThan(grouped ? MAX_GROUPED_GZIP_BYTES : 44050)
     },
     60000
   )

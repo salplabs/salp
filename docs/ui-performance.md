@@ -27,7 +27,7 @@ The brief for Pegea, applied to Solid:
 
 ## Measure
 
-`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. In a fresh checkout, run `pnpm build:wasm --release` first. The default run reports these numbers and fails when a measurement exceeds its limit in `apps/ide/bench/limits.json`. The output marks measurements without a limit. These include suggestions in the editor and all studio actions.
+`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. In a fresh checkout, run `pnpm build:wasm --release` first. The default run reports these numbers and fails when a measurement exceeds its limit in `apps/ide/bench/limits.json`. The output marks measurements without a limit.
 
 | Number     | What it is                                                                | Goal              |
 | ---------- | ------------------------------------------------------------------------- | ----------------- |

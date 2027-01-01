@@ -35,21 +35,21 @@ it('downloads little', async () => {
 
 /** Marginal cost. The host already imports the model, view and shared feature helpers. */
 const limits = {
-  split: 1400,
-  suggestions: 1250,
-  peek: 1600,
+  split: 1040,
+  suggestions: 1180,
+  peek: 1475,
   codeLens: 2350,
-  linkedEditing: 1200,
+  linkedEditing: 880,
   minimap: 1300,
   overview: 2700,
-  drag: 1900,
-  guides: 1900,
-  search: 4500,
-  stickyLines: 3000,
-  selectionMatches: 850,
-  directives: 1300,
-  git: 8000,
-  'diff/index': 8500
+  drag: 1850,
+  guides: 1700,
+  search: 4020,
+  stickyLines: 2590,
+  selectionMatches: 645,
+  directives: 1065,
+  git: 7660,
+  'diff/index': 7800
 }
 it('keeps extensions separate and small', async () => {
   for (const [name, limit] of Object.entries(limits)) {

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pause, startBrowser } from './chromium.mjs'
+import { pageReady, pause, startBrowser } from './chromium.mjs'
 
 /** Where Playwright keeps the browsers that it installed. */
 const CACHE = join(homedir(), 'Library/Caches/ms-playwright')
@@ -143,7 +143,7 @@ export async function openWebKit({ size = '1400,1000', scale = 2 } = {}) {
     await sendBrowser('Playwright.navigate', { url, pageProxyId })
     // The page before may still answer, in another process.
     const isReady = `location.href.startsWith(${JSON.stringify(url)}) && !!(${ready})`
-    while (!(await evaluate(isReady).catch(() => false))) await pause(20)
+    await pageReady(evaluate, isReady)
   }
 
   const bits = (names, values) => names.reduce((sum, name) => sum | values[name], 0)
