@@ -248,7 +248,7 @@ pub(crate) struct LspSessionState {
     pub(crate) type_inputs_generation: u64,
     /// Generation of the sources last captured for acquisition.
     type_inputs_captured: Option<u64>,
-    /// Plan digest per captured file, with the text it was computed from.
+    /// Script membership and plan digests. Only configs need their exact text.
     type_input_keys: BTreeMap<String, (Option<salp_revision::Revision>, Option<u64>)>,
     /// The last capture found no scripts. Until one appears, edits keep that
     /// capture instead of rebuilding script sources on every keystroke.
@@ -1070,9 +1070,14 @@ impl LspSessionState {
                     Some((Some(old), key)) if old == *text => key,
                     _ => salp_typescript::acquisition_input(path, text),
                 };
-                // Imported data has no planning inputs.
-                (configs.remove(path) || key.is_some() || salp_typescript::is_script(path))
-                    .then(|| (path.clone(), (Some(text.clone()), key)))
+                let config = configs.remove(path);
+                if salp_typescript::is_script(path) {
+                    Some((path.clone(), (None, key)))
+                } else if config || key.is_some() {
+                    Some((path.clone(), (Some(text.clone()), key)))
+                } else {
+                    None
+                }
             })
             .collect();
         // Keep unresolved references too, so restoring a deleted base config
@@ -1629,6 +1634,36 @@ mod startup_tests {
 
     fn initialize() -> Value {
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"workspaceDiagnostics":true}}})
+    }
+
+    #[test]
+    fn acquisition_keys_do_not_hold_closed_script_text() {
+        let mut state = seeded();
+        let path = "BP/scripts/main.ts";
+        let uri = "file:///salp/test/BP/scripts/main.ts";
+        state
+            .set_snapshot(test_snapshot(
+                "file:///salp/test",
+                &[(path, "import 'test';")],
+            ))
+            .unwrap();
+        state
+            .send_batch(vec![
+                initialize(),
+                serde_json::json!({
+            "jsonrpc":"2.0","method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,
+                "text":"import 'test'; const unsaved = 1;"}}}),
+            ])
+            .unwrap();
+        state.capture_type_sources().unwrap();
+        state.send_batch(vec![serde_json::json!({
+            "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
+        })]).unwrap();
+        assert!(state.type_inputs_current());
+        let (source, key) = &state.type_input_keys[path];
+        assert!(source.is_none());
+        assert!(key.is_some());
     }
 
     #[test]
