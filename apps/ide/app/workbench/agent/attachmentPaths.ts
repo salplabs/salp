@@ -10,8 +10,7 @@ export function attachmentPath(name: string): string {
 export function attachmentName(path: string): string | null {
   if (!path.startsWith(ATTACHMENT_PREFIX)) return null
   const parts = path.split('/')
-  // Older paths stored the filename directly after the identity.
-  if (parts.length !== 4) return parts.at(-1)!
+  if (parts.length !== 4) return null
   const name = parts[2]!
   try {
     return decodeURIComponent(name)
