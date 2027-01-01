@@ -252,7 +252,7 @@ describe('notes beside the statements', () => {
     ['a list on several lines', '/* @import(\n  ./a.json,\n  ./b.json\n) */', []],
     ['one with nothing in its lists', '/* @omit<>() @mine:step< >( ) */', []],
     ['one with a comma at the end', '/* @import<array=replace, >(./a.json, ) */', []],
-    ['one with quotes', `/* @mine:step<a=",=>", b=''>(",)", '') */`, []],
+    ['one with quotes', `/* @mine:step<a=",=>", b=''>(",)", '@') */`, []],
     ['a note on the same line', '/* A bee. @omit */', ['/* A bee. */']],
     ['a note behind one', '/* @extend(./a.json) for its wings */', ['/* for its wings */']],
     [
@@ -277,6 +277,7 @@ describe('notes beside the statements', () => {
     '/* @omit this one */',
     '/* @import(,./a.json) */',
     '/* @import(./a.json, ,./b.json) */',
+    '/* @import(./a@b.json) */',
     '/* @import<array=replace>(,./a.json) */',
     '/* @import<omit>(./a.json) */',
     '/* @import<omit=>(./a.json) */',

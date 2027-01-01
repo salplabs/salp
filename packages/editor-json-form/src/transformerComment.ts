@@ -292,9 +292,9 @@ export function planTransformerEdit(
 }
 
 const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`
-/** Something other than spaces, up to one of the characters that end it. */
+/** Something other than spaces, up to one of the characters that end it. An `@` ends everything. */
 const until = (ends: string) =>
-  String.raw`\s*(?:${QUOTED}|[^\s${ends}"'])(?:${QUOTED}|[^${ends}"'])*`
+  String.raw`\s*(?:${QUOTED}|[^\s${ends}@"'])(?:${QUOTED}|[^${ends}@"'])*`
 const ARGUMENT = until(',)')
 const OPTION = `(?:${until(',=>')}=${until(',=>')}|\\s*)`
 /**
