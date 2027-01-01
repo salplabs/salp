@@ -106,7 +106,8 @@ impl SourceCapture {
     }
 
     /// The build session's revision: it advances with every applied batch of
-    /// source changes and never repeats.
+    /// source changes and never repeats. What a build itself reads on the way
+    /// belongs to the revision it builds.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -427,6 +428,14 @@ impl SourceCapture {
             }
         }
         self.apply_source_changes(changes);
+    }
+
+    /// Let `observe` add sources that the build of this revision read itself.
+    /// They are part of it, so its outputs stay current.
+    pub(crate) fn at_this_revision(&mut self, observe: impl FnOnce(&mut Self)) {
+        let revision = self.revision;
+        observe(self);
+        self.revision = revision;
     }
 
     /// Put back a saved source without a new revision (rebuild rollback).

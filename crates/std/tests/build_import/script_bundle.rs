@@ -1540,6 +1540,32 @@ async fn rebuild_reports_errors_in_scripts_still_imported() {
     }
 }
 
+/// A script read while it is built is no edit that outdates the build.
+#[tokio::test]
+async fn imports_from_outside_the_packs_leave_the_built_packs_current() {
+    let main = Utf8Path::new("BP/scripts/main.ts");
+    let source = Arc::new(MemFs::with_files([
+        ("BP/manifest.json", MANIFEST),
+        (main.as_str(), "import '../../shared/a.js';"),
+        ("shared/a.ts", "console.log('a');"),
+        ("shared/b.ts", "console.log('b');"),
+    ]));
+    let (_, pipeline, mut session) = debug_session(&source).await;
+    assert!(session.built_files().is_some(), "cold");
+
+    let both = b"import '../../shared/a.js'; import '../../shared/b.js';";
+    source.write(main, both).await.unwrap();
+    let change = ProjectChange::Upsert(main.into());
+    session.apply_changes(&[change]).await.unwrap();
+    session.build(&pipeline).await.unwrap();
+    let built = session.built_files().expect("rebuilt");
+    let script = std::str::from_utf8(built["BP/scripts/main.js"].bytes()).unwrap();
+    assert!(
+        script.contains("'b'") || script.contains("\"b\""),
+        "{script}"
+    );
+}
+
 #[tokio::test]
 async fn directory_rebuild_finds_new_scripts_outside_the_packs() {
     let output = rebuild_like_cold(

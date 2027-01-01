@@ -858,12 +858,11 @@ pub(crate) async fn record_script_imports(
             path: dependency.clone(),
             source: salp_workspace::SourceContent::from(bytes.clone()),
         };
-        match txn.as_deref_mut() {
+        capture.at_this_revision(|capture| match txn.as_deref_mut() {
             // The source owner hashes the effective source, overlay
             // included; rollback restores it and the prior disk source.
             Some(txn) => txn.apply_sources(capture, [change]),
-            // A captured source whose own turn comes later. Adding it again
-            // would start a revision that outdates this build's outputs.
+            // A captured source whose own turn comes later.
             None if capture.has_effective_source(dependency) => {}
             // Mid-build discoveries enter the store for later captures.
             None => {
@@ -875,7 +874,7 @@ pub(crate) async fn record_script_imports(
                 capture.apply_source_changes([change]);
                 capture.set_file_state(dependency.clone(), state);
             }
-        }
+        });
         graph.insert(ModuleNode::script_dependency(dependency.clone(), &bytes));
     }
     Ok(())
