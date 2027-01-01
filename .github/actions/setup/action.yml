@@ -8,6 +8,9 @@ inputs:
   rust-cache:
     description: Name of the cache for compiled crates. Without it, Rust is not set up.
     default: ''
+  save-rust-cache:
+    description: Whether `main` keeps this cache. Jobs that borrow the one of another don't.
+    default: 'true'
   engines:
     description: Key of the built engines to restore
     default: ''
@@ -42,7 +45,9 @@ runs:
         [profile.dev.package."*"]
         opt-level = 1
         EOF
-        for crate in salp_bedrock_catalog salp_bedrock_data salp_fs salp_json salp_project \
+        printf '[profile.dev.package.salp_bedrock_catalog]\nopt-level = 2\n' \
+          >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+        for crate in salp_bedrock_data salp_fs salp_json salp_project \
             salp_revision salp_source salp_syntax salp_workspace salp_zstd; do
           printf '[profile.dev.package.%s]\nopt-level = 1\n' "$crate"
         done >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -53,7 +58,7 @@ runs:
       with:
         shared-key: ${{ inputs.rust-cache }}
         save-if: >-
-          ${{ github.ref == 'refs/heads/main'
+          ${{ github.ref == 'refs/heads/main' && inputs.save-rust-cache == 'true'
           && (runner.os == 'Linux' || inputs.rust-cache == 'rust-test') }}
     - if: ${{ inputs.engines }}
       uses: actions/cache/restore@v6
