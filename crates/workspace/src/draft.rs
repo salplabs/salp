@@ -588,9 +588,14 @@ impl DraftFs {
             })
             .cloned()
             .collect::<BTreeSet<_>>();
+        let stacked = state.info.over.is_some();
         let mut renames = HashMap::new();
         for (path, file) in &state.files {
-            if !selected.contains(path) || file.now.is_none() || file.base.is_some() {
+            if !selected.contains(path) || file.now.is_none() {
+                continue;
+            }
+            // In a parent draft, both spellings stay edits of their own.
+            if stacked && file.base.is_some() {
                 continue;
             }
             // An addition and removal may have been staged independently,
@@ -607,7 +612,7 @@ impl DraftFs {
                 {
                     old.clone()
                 }
-                _ => match self.replaced_path(&state, path).await? {
+                _ => match self.replaced_path(&state, path, file.base.as_ref()).await? {
                     Some(old) => old,
                     None => continue,
                 },
@@ -713,7 +718,6 @@ impl DraftFs {
                 state.show_project(&path);
             }
         }
-        let stacked = state.info.over.is_some();
         let mut failure = None;
         let mut done = Vec::new();
         let mut contents = Vec::new();
@@ -880,7 +884,7 @@ impl DraftFs {
             // If both spellings were missing, the volume can only confirm
             // Unicode aliases now. A later Keep must not delete this addition.
             if paths.is_some() && file.is_some_and(|file| file.base.is_none()) {
-                while let Some(old) = self.replaced_path(&state, &path).await? {
+                while let Some(old) = self.replaced_path(&state, &path, None).await? {
                     state.files.remove(&old);
                     state.show_project(&old);
                 }
@@ -1202,16 +1206,20 @@ impl DraftFs {
         Ok(targets)
     }
 
+    /// The removed file that `key` is another spelling of. If `key` was
+    /// `edited`, both have to be about the same text of the project.
     async fn replaced_path(
         &self,
         state: &State,
         key: &PathKey,
+        edited: Option<&Content>,
     ) -> Result<Option<PathKey>, FsError> {
-        if state.files.values().any(|file| file.now.is_none())
-            && self.base.case_insensitive().await?
-        {
+        let removed = |file: &DraftFile| {
+            file.now.is_none() && (edited.is_none() || edited == file.base.as_ref())
+        };
+        if state.files.values().any(removed) && self.base.case_insensitive().await? {
             for (path, file) in &state.files {
-                if file.now.is_none() && self.same_spelling_target(path, key).await? {
+                if removed(file) && self.same_spelling_target(path, key).await? {
                     return Ok(Some(path.clone()));
                 }
             }
@@ -1231,7 +1239,7 @@ impl DraftFs {
             // another file can already have cleared the marker in state.
             None if self.read_state().removes(&key) => (None, None),
             None => match self.read_base(&key).await? {
-                Some(bytes) => match self.replaced_path(state, &key).await? {
+                Some(bytes) => match self.replaced_path(state, &key, None).await? {
                     Some(old) => (None, Some(old)),
                     None => (Some(Content::new(&bytes)), None),
                 },

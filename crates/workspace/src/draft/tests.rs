@@ -1052,16 +1052,23 @@ async fn a_respelled_file_stays_in_the_project_when_a_write_fails() {
 #[tokio::test]
 async fn a_renamed_file_is_never_missing_when_its_write_fails() {
     for (old, new) in &RESPELLED[..2] {
-        let disk = StuckFs(CaselessFs::default(), new);
-        let base: Arc<dyn ProjectFs> = Arc::new(MovingFs(disk));
-        let (old, name) = (Utf8Path::new(old), Utf8Path::new(new));
-        base.write(old, b"old").await.unwrap();
-        let draft = draft(&base, "a").await;
-        draft.rename(old, name).await.unwrap();
-        draft.write(name, b"new").await.unwrap();
-        assert!(draft.keep(None, None).await.is_err());
-        assert_eq!(text(&*base, new).await.as_deref(), Some("old"));
-        assert_eq!(draft.changes().await.unwrap().len(), 2, "both halves wait");
+        for in_one_step in [true, false] {
+            let disk = StuckFs(CaselessFs::default(), new);
+            let base: Arc<dyn ProjectFs> = Arc::new(MovingFs(disk));
+            let (old, name) = (Utf8Path::new(old), Utf8Path::new(new));
+            base.write(old, b"old").await.unwrap();
+            let draft = draft(&base, "a").await;
+            if in_one_step {
+                draft.rename(old, name).await.unwrap();
+            }
+            draft.write(name, b"new").await.unwrap();
+            if !in_one_step {
+                draft.remove_file(old).await.unwrap();
+            }
+            assert!(draft.keep(None, None).await.is_err());
+            assert_eq!(text(&*base, new).await.as_deref(), Some("old"));
+            assert_eq!(draft.changes().await.unwrap().len(), 2, "both halves wait");
+        }
     }
 }
 
