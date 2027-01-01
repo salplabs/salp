@@ -332,6 +332,17 @@ it.each([0, -1, 0xffff_ffff])('keeps a file that opens when request %d is cancel
   expect(engine.log).toEqual(['textDocument/didOpen'])
 })
 
+it('leaves a number that does not fit the header to JSON', async () => {
+  const engine = new Engine()
+  const { link, answers } = throughPort(engine)
+  const uri = uris[0]!
+  json(link, 'textDocument/didOpen', { textDocument: { uri, version: 1, text: '' } })
+  expect(link.complete(uri, 2 ** 32, { line: 0, character: 0 })).toBe(false)
+  json(link, 'textDocument/hover', {}, 2 ** 32)
+  await vi.waitFor(() => expect(answers).toHaveLength(1))
+  expect(engine.log.at(-1)).toBe(`textDocument/hover ${2 ** 32}`)
+})
+
 it('asks for JSON when a file is not open, and gives its place to the next one', async () => {
   const engine = new Engine()
   const { link } = throughPort(engine)

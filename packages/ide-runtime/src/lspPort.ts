@@ -60,6 +60,7 @@ const KIND = {
 const NAMED = 128
 /** The message is about no request. 0 is the number of one. */
 const NO_REQUEST = 0xffff_ffff
+const fitsHeader = (id: number): boolean => id >>> 0 === id && id !== NO_REQUEST
 
 /** Kept between turns. A larger buffer was for a file that opened, and is let go. */
 const KEPT = 4096
@@ -116,7 +117,7 @@ class PortLink implements LspLink {
   send(message: string, { method, id, uri }: MessageInfo): void {
     if (this.#isStopped) return
     if (method === 'textDocument/didOpen' && uri !== undefined) this.#open(uri)
-    const isNumbered = typeof id === 'number' && id >>> 0 === id && id !== NO_REQUEST
+    const isNumbered = typeof id === 'number' && fitsHeader(id)
     const isNamed = id !== undefined && !isNumbered
     const lane = laneOf(method) | (isNamed ? NAMED : 0)
     if (lane & LANE.sync) this.barrier.admitted++
@@ -187,7 +188,7 @@ class PortLink implements LspLink {
     d: number
   ): boolean {
     const document = this.#documentOf(uri)
-    if (document < 0) return false
+    if (document < 0 || !fitsHeader(id)) return false
     if (this.#isStopped) return true
     this.#sent++
     this.#command(kind, lane, document, id, line, character, c, d, '')
