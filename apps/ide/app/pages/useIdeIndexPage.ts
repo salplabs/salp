@@ -1893,12 +1893,12 @@ export function useIdeIndexPage() {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) throw new Error('No project is open.')
     const path = 'config.json'
-    if (documents.getResource(path)?.snapshot().dirty)
+    const resource = documents.getResource(path)
+    if (resource?.snapshot().dirty)
       throw new Error('config.json has unsaved changes. Save or revert them first.')
     const source = await operation.readText(path)
     const next = edit(source, await operation.run(() => parseJsonc(source)))
     if (next === source) return
-    const resource = documents.getResource(path)
     if (resource) {
       const isCurrent = () => {
         const current = resource.snapshot()
@@ -1915,7 +1915,9 @@ export function useIdeIndexPage() {
     }
     if (
       !(await operation.run(() =>
-        resource ? resource.save() : projectDocuments.saveText(path, next)
+        resource
+          ? resource.save()
+          : persistence.onSave({ path, content: next, closedSource: source })
       ))
     )
       throw new Error('Could not save config.json.')

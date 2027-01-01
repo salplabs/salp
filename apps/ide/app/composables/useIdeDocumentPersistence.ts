@@ -217,11 +217,15 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
   })
   if (getOwner()) onCleanup(disposeOverlayQueues)
 
+  type TextSave = {
+    path: string
+    content: string
+    /** A change to a closed file must still find it closed and with this text on disk. */
+    closedSource?: string
+  }
   async function persistTextFile(
     opened: OpenProject,
-    path: string,
-    content: string,
-    scheduleWatch: boolean
+    { path, content, closedSource }: TextSave
   ): Promise<boolean> {
     const scope = currentOverlayScope()
     if (!scope || scope.projectId !== opened.id || scope.session !== opened.session) return false
@@ -260,6 +264,13 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       }
       // A first save may target a folder that does not exist yet.
       await ensureProjectParentDirectories(scope.operation.fs, path)
+      if (
+        closedSource !== undefined &&
+        (document ||
+          (await scope.operation.fs.readText(path)) !== closedSource ||
+          options.documents.getResource(path))
+      )
+        throw new Error(`${path} changed before it could be saved. Try again.`)
       await scope.operation.fs.writeText(path, content)
       if (
         document &&
@@ -281,13 +292,9 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
           notifyLsp: async (changedPath, source) => {
             if (isCurrentOverlayScope(scope)) await scope.notify(changedPath, source)
           },
-          ...(scheduleWatch
-            ? {
-                scheduleWatch: () => {
-                  if (isCurrentOverlayScope(scope)) options.scheduleWatchBuild(path)
-                }
-              }
-            : {})
+          scheduleWatch: () => {
+            if (isCurrentOverlayScope(scope)) options.scheduleWatchBuild(path)
+          }
         },
         [
           current && !isSavedRevision()
@@ -446,14 +453,14 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
     }
   }
 
-  async function onSave(payload: { path: string; content: string }): Promise<boolean> {
+  async function onSave(payload: TextSave): Promise<boolean> {
     const opened = options.workspace.currentProject()
     const scope = currentOverlayScope()
     if (!opened || !scope) return refuseSave()
     const file = options.documents.getByPath(payload.path)
     if (file) options.documents.setSaving(file.id, true)
     try {
-      const saved = await persistTextFile(opened, payload.path, payload.content, true)
+      const saved = await persistTextFile(opened, payload)
       // After the write, and fresh: a read already in flight predates it. Editors'
       // change gutters switch a newly changed file's base to the index from this.
       if (saved) void options.refreshGitStatus?.({ fresh: true })

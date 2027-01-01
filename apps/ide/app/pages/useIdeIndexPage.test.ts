@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
@@ -16,7 +17,7 @@ import { useIdeIndexPage } from './useIdeIndexPage'
 // controller owner is replaced. Background WASM prefetch is outside this test.
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
-  parseJsonc: async (source: string) => JSON.parse(source),
+  parseJsonc: vi.fn(async (source: string) => JSON.parse(source)),
   parseIdeProjectConfig: async (source: string) => JSON.parse(source)
 }))
 
@@ -49,7 +50,7 @@ it('constructs the empty IDE page before publishing its eager diagnostics and li
   }
 })
 
-it('saves settings through the open config and keeps them on Save All', async () => {
+async function settingsProject() {
   const scope = createLifetime()
   const page = scope.run(useIdeIndexPage)
   const { documents } = page.editor
@@ -64,18 +65,54 @@ it('saves settings through the open config and keeps them on Save All', async ()
     },
     session: { applyChanges: async () => ({ revision: 1 }) }
   } as unknown as OpenedProject
+  await vi.waitFor(() => expect(page.library.visible).toBe(true))
+  vi.spyOn(page.library.workspace, 'currentProject').mockReturnValue(project)
+  documents.configureDocuments({ saveText: page.editor.saveText })
+  return { scope, page, documents, disk: () => disk }
+}
+
+it.each([true, false])('keeps settings saved while parsing (initially open: %s)', async open => {
+  const { scope, page, documents, disk } = await settingsProject()
+  const parsing = Promise.withResolvers<void>()
+  const parsed = Promise.withResolvers<unknown>()
   try {
-    await vi.waitFor(() => expect(page.library.visible).toBe(true))
-    vi.spyOn(page.library.workspace, 'currentProject').mockReturnValue(project)
-    documents.configureDocuments({ saveText: page.editor.saveText })
-    documents.open({ path: 'config.json', content: disk })
+    const path = 'config.json'
+    if (open) documents.open({ path, content: disk() })
+    vi.mocked(parseJsonc).mockImplementationOnce(async () => {
+      parsing.resolve()
+      return parsed.promise
+    })
+    const pending = page.shell.editProjectConfig(() => '{"indentSpaces":2}')
+    await parsing.promise
+    const { active } = documents.open({ path, content: disk() })
+    const resource = documents.getResource(path)!
+    await resource.commit('{"indentSpaces":4}')
+    expect(await resource.save()).toBe(true)
+    documents.close(active.id)
+    expect(documents.getResource(path)).toBeUndefined()
+    parsed.resolve({})
+    await expect(pending).rejects.toThrow('config.json')
+    expect(disk()).toBe('{"indentSpaces":4}')
+    await page.shell.editProjectConfig(() => '{"indentSpaces":6}')
+    expect(disk()).toBe('{"indentSpaces":6}')
+  } finally {
+    parsed.resolve({})
+    scope.dispose()
+    await documents.dispose()
+  }
+})
+
+it('saves settings through the open config and keeps them on Save All', async () => {
+  const { scope, page, documents, disk } = await settingsProject()
+  try {
+    documents.open({ path: 'config.json', content: disk() })
     const resource = documents.getResource('config.json')!
     const next = '{"indentSpaces":2}'
     await page.shell.editProjectConfig(() => next)
     expect(resource.snapshot()).toMatchObject({ source: next, dirty: false })
     expect(page.shell.indentSpaces()).toBe(2)
     await documents.saveAll()
-    expect(disk).toBe(next)
+    expect(disk()).toBe(next)
     await expect(
       page.shell.editProjectConfig(() => {
         const file = resource.document
@@ -84,7 +121,7 @@ it('saves settings through the open config and keeps them on Save All', async ()
       })
     ).rejects.toThrow('Could not update')
     expect(resource.snapshot().source).toBe('{ "indentSpaces":2}')
-    expect(disk).toBe(next)
+    expect(disk()).toBe(next)
     await expect(page.shell.editProjectConfig(() => '{}')).rejects.toThrow('unsaved changes')
     await resource.undo()
     await resource.undo()
