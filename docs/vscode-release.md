@@ -18,7 +18,7 @@ toolchain for every native package. All steps below run locally from
    screenshot URLs in the packaged README are accessible while signed out
    before public distribution.
 2. Run `pnpm package:platform` on each host. This installs the locked tools,
-   runs unit tests and verifies the VSIX. The portable package from
+   builds and verifies the VSIX. Unit tests run in CI or with `pnpm test`. The portable package from
    `pnpm package` requires a separate CLI and is excluded from publication.
 3. Run `pnpm test:host`. This opens a temporary workspace with two generated
    projects, runs the packaged extension and removes the workspace afterward.
@@ -31,8 +31,8 @@ toolchain for every native package. All steps below run locally from
 5. Install the native VSIX in a clean profile, check the listing and exercise
    the Explorer menu and keyboard shortcuts. Retain the tested archive unchanged.
 
-The manual Readiness workflow mirrors the host matrix. It runs the performance fixture on Linux and uploads native artifacts.
-It has no publication step.
+The Weekly workflow, and Readiness when started by hand, run steps 2 and 3 on all four hosts and step 4 on Linux. They upload the packages.
+They have no publication step.
 
 ## Prepare
 

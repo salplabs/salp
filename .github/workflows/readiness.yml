@@ -28,10 +28,14 @@ jobs:
 
   native-package:
     uses: ./.github/workflows/cli.yml
+    with:
+      test: true
 
   vscode:
     needs: verify
     uses: ./.github/workflows/vscode.yml
+    with:
+      test: true
 
   wasm:
     needs: verify

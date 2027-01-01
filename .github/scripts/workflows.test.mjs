@@ -18,10 +18,7 @@ for (const file of readdirSync(workflows).filter(name => name.endsWith('.yml')))
       })
     if (job.includes('windows-') && job.includes('release.mjs set-version'))
       test(name + ' fetches long paths before Cargo updates the lockfile', () => {
-        assert.match(
-          job,
-          /rustup show[^]*rust-cache@[^]*fetch-crates\.mjs[^]*release\.mjs set-version/
-        )
+        assert.match(job, /rustup show[^]*fetch-crates\.mjs[^]*release\.mjs set-version/)
       })
   }
 }

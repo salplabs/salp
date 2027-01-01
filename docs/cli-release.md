@@ -17,11 +17,11 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 
 ## Release
 
-1. Make sure `.github/workflows/cli.yml` passes on all platforms for this commit.
+1. Make sure that CI has passed on `main` for this commit, and that the last [weekly run](../.github/workflows/weekly.yml) has: it tests the built packages on all platforms.
 2. If the phone page changed, check a [preview](web-deployment.md#preview-on-cloudflare) of it: `/phone` opens without a redirect, the QR codes work and no analytics or third-party scripts are injected. It must still read older links.
 3. Try the archive on a clean Windows or macOS computer: follow the [quick start](../README.md#quick-start) and open the `.mcaddon` in Minecraft.
 4. Set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`. Run `cargo update --workspace` and include `Cargo.lock` in the same commit. The builds use `--locked`. To say something in your own words, add a section for the version to `CHANGELOG.md`.
-5. Merge, then push the tag `v<version>` of that commit. This one tag releases everything, including `salplabs/data`, `salplabs/actions` and npm.
+5. Merge, then push the tag `v<version>` of that commit. This one tag releases everything, including `salplabs/data`, `salplabs/actions` and npm. The release runs no tests. It builds right away, but publishes only once CI has passed for the commit.
 6. Install the published version with the installer, and update an older one with `salp upgrade`.
 
 [Desktop updates](desktop-updates.md) covers signing and the beta and nightly channels.
@@ -54,7 +54,7 @@ node .github/scripts/smoke-cli.mjs --archive dist/salp-darwin-aarch64.tar.gz
 
 ## Data
 
-A release uses the newest commit of [`salplabs/data`](https://github.com/salplabs/data) instead of the one in `data.json`. All jobs use the same commit. After all builds and tests have passed, the workflow tags it with the version of the release. If the tag already exists, for example in a rerun, the release uses the tagged commit.
+A release uses the newest commit of [`salplabs/data`](https://github.com/salplabs/data) instead of the one in `data.json`. All jobs use the same commit. After all builds and CI have passed, the workflow tags it with the version of the release. If the tag already exists, for example in a rerun, the release uses the tagged commit.
 
 A patch for an older version uses the commit in its `data.json`, because the newest data may need a newer Salp. Before tagging the patch, run `cargo bedrock-data --pin v0.14.2` on its branch with the version you are patching. The existing pin can be older than the data of that release.
 
@@ -79,7 +79,7 @@ Workflows use the actions from `@main`, which changes only with a stable release
 
 ### Nightlies
 
-[`nightly.yml`](../.github/workflows/nightly.yml) runs every night if Salp or its data changed, and only once there is a stable release. It publishes:
+[`nightly.yml`](../.github/workflows/nightly.yml) runs every night if Salp or its data changed and CI has passed for the newest commit, and only once there is a stable release. It publishes:
 
 - The CLI and the desktop app, as a GitHub pre-release. The last seven are kept.
 - The VS Code extension, as a pre-release. The Marketplace only takes plain versions, so its last number is the date: `0.2.20270101`.

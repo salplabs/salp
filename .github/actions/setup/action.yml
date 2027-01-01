@@ -28,7 +28,8 @@ runs:
       shell: bash
       run: rustup show
     # Every run compiles our crates from scratch, which takes longer than their tests. Crates of
-    # others come from the cache. On macOS, a test counts instructions and needs optimized code.
+    # others come from the cache. Only the crates that tests spend their time in are optimized,
+    # and those that `save_cost` counts the instructions of.
     - if: ${{ inputs.rust-cache }}
       name: Compile for a single run
       shell: bash
@@ -36,18 +37,24 @@ runs:
         mkdir -p "${CARGO_HOME:-$HOME/.cargo}" # Missing on macOS
         cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
         [profile.dev]
-        opt-level = ${{ runner.os == 'macOS' && 1 || 0 }}
+        opt-level = 0
         debug = 0
         [profile.dev.package."*"]
         opt-level = 1
         EOF
+        for crate in salp_bedrock_catalog salp_bedrock_data salp_fs salp_json salp_project \
+            salp_revision salp_source salp_syntax salp_workspace salp_zstd; do
+          printf '[profile.dev.package.%s]\nopt-level = 1\n' "$crate"
+        done >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
     # Pull requests read the caches of `main`. GitHub keeps 10 GB, so they don't write their own,
-    # and neither do macOS and Windows, which only run on `main`.
+    # and macOS and Windows only keep those of the tests, which take longest to compile.
     - if: ${{ inputs.rust-cache }}
       uses: Swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.rust-cache }}
-        save-if: ${{ github.ref == 'refs/heads/main' && runner.os == 'Linux' }}
+        save-if: >-
+          ${{ github.ref == 'refs/heads/main'
+          && (runner.os == 'Linux' || inputs.rust-cache == 'rust-test') }}
     - if: ${{ inputs.engines }}
       uses: actions/cache/restore@v6
       with:

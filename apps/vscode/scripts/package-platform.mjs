@@ -72,7 +72,6 @@ writeFileSync(
   [ignore, 'CHANGELOG.md', ...files.map(file => `!bin/${file}`), ''].join('\n')
 )
 for (const [command, args] of [
-  ['pnpm', ['test']],
   ['pnpm', ['build']],
   [
     'pnpm',

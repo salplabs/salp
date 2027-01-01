@@ -46,7 +46,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-          cache: pnpm
       - name: Install Linux WebView dependencies
         if: runner.os == 'Linux'
         run: >-
@@ -55,7 +54,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install the pinned Rust toolchain
         run: rustup show
-      - uses: Swatinem/rust-cache@v2
       # Waits for GitHub if it is away, and checks out the long file names of Oxc on Windows.
       - run: node .github/scripts/fetch-crates.mjs
       - name: Set the prerelease version

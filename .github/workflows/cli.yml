@@ -11,7 +11,16 @@ on:
         description: Data commit to build with instead of the one in data.json
         type: string
         default: ''
+      test:
+        description: Also test the packages. A release doesn't, as CI has tested its commit.
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      test:
+        description: Also test the packages
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -21,32 +30,9 @@ env:
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
-  verify:
-    timeout-minutes: 60
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
-      - name: Set the prerelease version
-        if: ${{ inputs.version != '' }}
-        run: node .github/scripts/release.mjs set-version --tag v${{ inputs.version }}
-      - name: Use the data of this release
-        if: ${{ inputs.data != '' }}
-        run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
-      - name: Install the pinned Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@v2
-      - run: node .github/scripts/verify.mjs full --area rust
-      - run: node .github/scripts/verify.mjs quick --area tools
-
   package:
-    needs: verify
-    name: Package and install (${{ matrix.asset }})
-    # A tag starts with a cold cache, which takes longest on Windows and Intel macOS.
+    name: Package the CLI (${{ matrix.asset }})
+    # Compiles everything, which takes longest on Windows and Intel macOS.
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -70,7 +56,6 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
       - name: Install the pinned Rust toolchain
         run: rustup show
-      - uses: Swatinem/rust-cache@v2
       # Waits for GitHub if it is away, and checks out the long file names of Oxc on Windows.
       - run: node .github/scripts/fetch-crates.mjs
       - name: Set the prerelease version
@@ -80,9 +65,11 @@ jobs:
         if: ${{ inputs.data != '' }}
         run: node .github/scripts/data.mjs set --commit ${{ inputs.data }}
       - run: cargo bedrock-data
-      - run: cargo test -p salp_cli --release --locked
+      - if: ${{ inputs.test }}
+        run: cargo test -p salp_cli --release --locked
       - run: node .github/scripts/package-cli.mjs --platform ${{ matrix.asset }}
-      - run: node .github/scripts/smoke-cli.mjs --archive dist/salp-${{ matrix.asset }}.tar.gz
+      - if: ${{ inputs.test }}
+        run: node .github/scripts/smoke-cli.mjs --archive dist/salp-${{ matrix.asset }}.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: salp-cli-${{ matrix.asset }}
