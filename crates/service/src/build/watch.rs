@@ -379,6 +379,8 @@ mod tests {
         let handles = project.service.state.builds.lookup(&project.id).unwrap();
         let fs = Arc::clone(&handles.admitted.source_fs);
         let file = project.folder.path().join("BP/a.txt");
+        // The first batch after a build checks all reports.
+        project.take_in([]).await;
         project.write("BP/a.txt", "ours");
         let taken = handles.actor.call(move |entry| {
             Box::pin(async move {
