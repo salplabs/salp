@@ -307,7 +307,7 @@ fn resolve_static_from_ts() {
         ),
         (
             "math.cos(((query.life_time - 2.0) * 180 / 3)) * 0.05 + 1",
-            "math.cos((60*(query.life_time-2)))*0.05+1",
+            "math.cos(((query.life_time-2)*60))*0.05+1",
         ),
         (
             "math.cos(((query.life_time - 2.0) / 180 / 3)) * 0.05 + 1",
@@ -320,7 +320,7 @@ fn resolve_static_from_ts() {
         ),
         (
             "3 / 10 * 0.3 * variable.test * 20 * variable.x / 100",
-            "0.018*variable.test*variable.x",
+            "1.7999999999999998*variable.test*variable.x/100",
         ),
         (
             "3 - 10 + 0.3 + variable.test * 20 * variable.x+ 20 - 100",

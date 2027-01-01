@@ -972,9 +972,9 @@ impl fmt::Display for MolangNode<'_> {
                             child < precedence || child == precedence && !left
                         }
                         MolangKind::Assign { .. } => precedence > 0,
-                        MolangKind::Ternary { .. } => precedence > 1,
+                        MolangKind::Ternary { .. } => precedence >= TERNARY,
                         MolangKind::Unary { .. } => precedence > REDIRECT,
-                        MolangKind::Return(_) => left || precedence == 2,
+                        MolangKind::Return(_) => left || precedence == TERNARY,
                         _ => false,
                     };
                     if parens {
@@ -1040,13 +1040,14 @@ impl fmt::Display for MolangNode<'_> {
                         // `a ? b` has no second branch.
                         let mut open = false;
                         if !matches!(no.kind(), MolangKind::Void) {
-                            stack.extend([Print::Operand(no, 1, false), Print::Text(":")]);
+                            stack
+                                .extend([Print::Operand(no, TERNARY - 1, false), Print::Text(":")]);
                             open = lacks_else(yes);
                         }
                         stack.extend([
-                            Print::Operand(yes, if open { 2 } else { 0 }, false),
+                            Print::Operand(yes, if open { TERNARY } else { TERNARY - 1 }, false),
                             Print::Text("?"),
-                            Print::Operand(condition, 2, true),
+                            Print::Operand(condition, TERNARY, true),
                         ]);
                     }
                     MolangKind::Call { callee, args } => {
@@ -1158,11 +1159,11 @@ fn push_number(out: &mut String, value: f64) {
     // Molang has no literals for these.
     if !value.is_finite() {
         out.push_str(if value.is_nan() {
-            "(0/0)"
+            "math.sqrt(-1)"
         } else if value > 0.0 {
-            "(1/0)"
+            "math.exp(1000)"
         } else {
-            "(-1/0)"
+            "(-math.exp(1000))"
         });
         return;
     }
@@ -1197,21 +1198,23 @@ fn lacks_else(mut node: MolangNode<'_>) -> bool {
         }
     }
 }
-/// Precedences above those of [`binary_precedence`]. An assignment has 1 and
-/// a ternary 2.
-const REDIRECT: u8 = 10;
-const POSTFIX: u8 = 11;
+/// Precedences matching `parser::precedence`. Assignment is 1, `??` is 2,
+/// ternary `?:` is 3, `*` is 9, `/` is 10, `->` is 11, postfix is 12.
+const TERNARY: u8 = 3;
+const REDIRECT: u8 = 11;
+const POSTFIX: u8 = 12;
 fn binary_precedence(op: BinaryOp) -> (u8, bool) {
     match op {
-        BinaryOp::Or => (3, false),
-        BinaryOp::And => (4, false),
-        BinaryOp::Coalesce => (5, false),
+        BinaryOp::Coalesce => (2, false),
+        BinaryOp::Or => (4, false),
+        BinaryOp::And => (5, false),
         BinaryOp::Equal | BinaryOp::NotEqual => (6, false),
         BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
             (7, false)
         }
         BinaryOp::Add | BinaryOp::Subtract => (8, false),
-        BinaryOp::Multiply | BinaryOp::Divide => (9, false),
+        BinaryOp::Multiply => (9, false),
+        BinaryOp::Divide => (10, false),
     }
 }
 

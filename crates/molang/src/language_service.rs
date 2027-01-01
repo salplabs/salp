@@ -1090,6 +1090,7 @@ fn builtin_diagnostics(
     messages: &mut QueryContextMessages,
 ) -> Vec<salp_text::SourceDiagnostic> {
     let mut diagnostics = Vec::new();
+    validate_complex_semicolon(parsed, &mut diagnostics);
     validate_builtin_expression(
         parsed.expression.root(),
         schema,
@@ -1100,6 +1101,56 @@ fn builtin_diagnostics(
     diagnostics
 }
 
+fn validate_complex_semicolon(parsed: &Parsed, diagnostics: &mut Vec<salp_text::SourceDiagnostic>) {
+    let mut first_token = None;
+    let mut has_complex_token = false;
+    let mut last_token = None;
+    for token in &parsed.tokens {
+        if token.kind == crate::TokenKind::Eof {
+            break;
+        }
+        if first_token.is_none() {
+            first_token = Some(token);
+        }
+        if matches!(token.kind, crate::TokenKind::Eq | crate::TokenKind::Semi) {
+            has_complex_token = true;
+        }
+        last_token = Some(token);
+    }
+    if let Some(first) = first_token {
+        if first.kind == crate::TokenKind::Semi
+            && !parsed
+                .diagnostics()
+                .iter()
+                .any(|issue| issue.span.range() == first.span.range())
+        {
+            diagnostics.push(builtin_diagnostic(
+                first.span.range(),
+                salp_text::Severity::Error,
+                diagnostics::CODE_LEADING_SEMICOLON,
+                "Molang expressions cannot start with `;`".into(),
+                Some("Remove the leading `;`."),
+            ));
+        }
+    }
+    if parsed.has_errors() {
+        return;
+    }
+    if has_complex_token {
+        if let Some(last) = last_token {
+            if last.kind != crate::TokenKind::Semi {
+                diagnostics.push(builtin_diagnostic(
+                    last.span.range(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_MISSING_SEMICOLON,
+                    "complex Molang expressions must end with `;`".into(),
+                    Some("Add a trailing `;` at the end of the expression."),
+                ));
+            }
+        }
+    }
+}
+
 fn validate_builtin_expression(
     expression: MolangNode<'_>,
     schema: &MolangSchema,
@@ -1107,18 +1158,151 @@ fn validate_builtin_expression(
     messages: &mut QueryContextMessages,
     diagnostics: &mut Vec<salp_text::SourceDiagnostic>,
 ) {
-    let mut stack = vec![expression.id];
-    while let Some(id) = stack.pop() {
+    let mut stack = vec![(expression.id, 0u32, false)];
+    while let Some((id, loop_depth, in_redirect)) = stack.pop() {
         let node = expression.ast.node(id);
-        validate_builtin_node(node, schema, context, messages, diagnostics);
+        validate_builtin_node(
+            node,
+            schema,
+            context,
+            messages,
+            loop_depth,
+            in_redirect,
+            diagnostics,
+        );
         // A call validates its callee with the call's shape, rather than also
         // reporting the callee as a bare path.
-        if let MolangKind::Call { args, .. } = node.kind() {
-            stack.extend(args.iter().rev().map(|arg| arg.id));
-        } else {
-            stack.extend(expression.ast.children(id).rev());
+        match node.kind() {
+            MolangKind::Call { args, .. } => {
+                stack.extend(
+                    args.iter()
+                        .rev()
+                        .map(|arg| (arg.id, loop_depth, in_redirect)),
+                );
+            }
+            MolangKind::Loop { count, body } => {
+                stack.push((body.id, loop_depth + 1, in_redirect));
+                stack.push((count.id, loop_depth, in_redirect));
+            }
+            MolangKind::ForEach {
+                target,
+                array,
+                body,
+            } => {
+                stack.push((body.id, loop_depth + 1, in_redirect));
+                stack.push((array.id, loop_depth, in_redirect));
+                stack.push((target.id, loop_depth, in_redirect));
+            }
+            MolangKind::Redirect {
+                subject,
+                expression,
+            } => {
+                stack.push((expression.id, loop_depth, true));
+                stack.push((subject.id, loop_depth, true));
+            }
+            _ => {
+                stack.extend(
+                    expression
+                        .ast
+                        .children(id)
+                        .rev()
+                        .map(|child| (child, loop_depth, in_redirect)),
+                );
+            }
         }
     }
+}
+
+fn unwrap_group(mut node: MolangNode<'_>) -> MolangNode<'_> {
+    while let MolangKind::Group(inner) = node.kind() {
+        node = inner;
+    }
+    node
+}
+
+fn is_resource_array_access(node: MolangNode<'_>) -> bool {
+    matches!(
+        unwrap_group(node).kind(),
+        MolangKind::Index { base, .. }
+            if matches!(
+                unwrap_group(base).kind(),
+                MolangKind::Path(path) if path.first() == Some("array")
+            )
+    )
+}
+
+fn is_valid_redirect_rhs(node: MolangNode<'_>) -> bool {
+    match node.kind() {
+        MolangKind::Path(path) => {
+            path.len() >= 2 && matches!(path.first(), Some("v" | "variable" | "q" | "query"))
+        }
+        MolangKind::Call { callee, .. } => matches!(
+            callee.kind(),
+            MolangKind::Path(path)
+                if path.len() >= 2 && matches!(path.first(), Some("q" | "query"))
+        ),
+        _ => false,
+    }
+}
+
+fn is_numeric_constant(node: MolangNode<'_>) -> bool {
+    match unwrap_group(node).kind() {
+        MolangKind::Number(_) => true,
+        MolangKind::Unary {
+            op: crate::UnaryOp::Negate,
+            value,
+        } => matches!(unwrap_group(value).kind(), MolangKind::Number(_)),
+        _ => false,
+    }
+}
+
+fn is_sign_call(node: MolangNode<'_>) -> bool {
+    matches!(
+        unwrap_group(node).kind(),
+        MolangKind::MathCall {
+            func: MathBuiltin::Sign,
+            ..
+        }
+    )
+}
+
+fn is_sign_or_scaled_sign(node: MolangNode<'_>) -> bool {
+    let node = unwrap_group(node);
+    if is_sign_call(node) {
+        return true;
+    }
+    matches!(
+        node.kind(),
+        MolangKind::Binary {
+            op: crate::BinaryOp::Multiply,
+            left,
+            right,
+        } if (is_sign_call(left) && is_numeric_constant(right))
+            || (is_numeric_constant(left) && is_sign_call(right))
+    )
+}
+
+fn always_terminates(node: MolangNode<'_>) -> bool {
+    let mut stack: smallvec::SmallVec<[MolangNode<'_>; 8]> = smallvec::smallvec![node];
+    while let Some(current) = stack.pop() {
+        match unwrap_group(current).kind() {
+            MolangKind::Return(_) | MolangKind::Break | MolangKind::Continue => {}
+            MolangKind::Ternary { yes, no, .. } => {
+                if matches!(no.kind(), MolangKind::Void) {
+                    return false;
+                }
+                stack.push(no);
+                stack.push(yes);
+            }
+            MolangKind::Block(statements) => {
+                if !statements.iter().any(always_terminates) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn validate_builtin_node(
@@ -1126,6 +1310,8 @@ fn validate_builtin_node(
     schema: &MolangSchema,
     context: Option<&crate::MolangContext>,
     messages: &mut QueryContextMessages,
+    loop_depth: u32,
+    in_redirect: bool,
     diagnostics: &mut Vec<salp_text::SourceDiagnostic>,
 ) {
     match expression.kind() {
@@ -1134,7 +1320,15 @@ fn validate_builtin_node(
                 let (name, namespace) = canonical_builtin_path(path);
                 query_context_diagnostic(&name, callee, context, messages, diagnostics);
                 if matches!(namespace, Some("math") | Some("query")) {
-                    if let Some(signature) =
+                    if name == "math.lerp_rotate" {
+                        diagnostics.push(builtin_diagnostic(
+                            callee.span().clone(),
+                            salp_text::Severity::Error,
+                            diagnostics::CODE_UNKNOWN_MATH,
+                            "unknown Molang math function `math.lerp_rotate`; Bedrock uses `math.lerprotate`".into(),
+                            Some("Replace `math.lerp_rotate` with `math.lerprotate`."),
+                        ));
+                    } else if let Some(signature) =
                         definitions::signature_for(&name, schema.target_version.as_deref())
                     {
                         validate_call(
@@ -1190,11 +1384,32 @@ fn validate_builtin_node(
                     diagnostics,
                 );
             }
+            for arg in args {
+                if is_resource_array_access(arg) {
+                    diagnostics.push(builtin_diagnostic(
+                        arg.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
+                        "cannot pass resource array access to a `math.*` function".into(),
+                        Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
+                    ));
+                }
+            }
         }
         MolangKind::Path(path) => {
             let (name, namespace) = canonical_builtin_path(path);
             query_context_diagnostic(&name, expression, context, messages, diagnostics);
             if !matches!(namespace, Some("math") | Some("query")) {
+                return;
+            }
+            if name == "math.lerp_rotate" {
+                diagnostics.push(builtin_diagnostic(
+                    path_span(expression),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_UNKNOWN_MATH,
+                    "unknown Molang math function `math.lerp_rotate`; Bedrock uses `math.lerprotate`".into(),
+                    Some("Replace `math.lerp_rotate` with `math.lerprotate`."),
+                ));
                 return;
             }
             let known =
@@ -1236,6 +1451,170 @@ fn validate_builtin_node(
                 },
                 Some("Check the built-in name or choose a completion."),
             ));
+        }
+        MolangKind::Binary { op, left, right } => {
+            if op == crate::BinaryOp::Coalesce {
+                let valid_lhs = matches!(
+                    left.kind(),
+                    MolangKind::Path(path)
+                        if path.len() == 2
+                            && matches!(
+                                path.first(),
+                                Some("v" | "variable" | "t" | "temp" | "c" | "context")
+                            )
+                );
+                if !valid_lhs && !matches!(left.kind(), MolangKind::Void) {
+                    diagnostics.push(builtin_diagnostic(
+                        left.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_INVALID_COALESCE,
+                        "null-coalescing `??` requires a `variable.*`, `temp.*`, or `context.*` path on the left-hand side".into(),
+                        Some("Use a direct `v.*`, `t.*`, or `c.*` variable before `??`."),
+                    ));
+                }
+            }
+            if matches!(
+                op,
+                crate::BinaryOp::Add
+                    | crate::BinaryOp::Subtract
+                    | crate::BinaryOp::Multiply
+                    | crate::BinaryOp::Divide
+            ) && (is_resource_array_access(left) || is_resource_array_access(right))
+            {
+                diagnostics.push(builtin_diagnostic(
+                    expression.span(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
+                    "cannot perform arithmetic on resource array access".into(),
+                    Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
+                ));
+            }
+            if matches!(op, crate::BinaryOp::Add | crate::BinaryOp::Subtract)
+                && ((is_sign_or_scaled_sign(left) && is_numeric_constant(right))
+                    || (is_numeric_constant(left) && is_sign_or_scaled_sign(right)))
+            {
+                diagnostics.push(builtin_diagnostic(
+                    expression.span(),
+                    salp_text::Severity::Warning,
+                    diagnostics::CODE_SIGN_POST_OP,
+                    "Bedrock's Molang optimizer can miscompile `math.sign(...)` combined with a constant offset".into(),
+                    Some("Store `math.sign(...)` in a temporary variable before scaling or offsetting it."),
+                ));
+            }
+        }
+        MolangKind::Unary {
+            op: crate::UnaryOp::Negate,
+            value,
+        } => {
+            if is_resource_array_access(value) {
+                diagnostics.push(builtin_diagnostic(
+                    expression.span(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_RESOURCE_ARRAY_ARITHMETIC,
+                    "cannot perform arithmetic on resource array access".into(),
+                    Some("Resource arrays (`array.*`) return textures, geometries, or materials, not numbers."),
+                ));
+            }
+        }
+        MolangKind::Redirect {
+            expression: rhs, ..
+        } => {
+            if in_redirect {
+                diagnostics.push(builtin_diagnostic(
+                    expression.span(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_INVALID_REDIRECT,
+                    "nested entity pointer `->` is not supported in Bedrock Molang".into(),
+                    Some("Avoid chaining `->` operators."),
+                ));
+            } else if !matches!(rhs.kind(), MolangKind::Void | MolangKind::Redirect { .. })
+                && !is_valid_redirect_rhs(rhs)
+            {
+                diagnostics.push(builtin_diagnostic(
+                    rhs.span(),
+                    salp_text::Severity::Error,
+                    diagnostics::CODE_INVALID_REDIRECT,
+                    "right-hand side of `->` must be a `variable.*` or `query.*` expression".into(),
+                    Some("Access a `v.*` variable or `q.*` query after `->`."),
+                ));
+            }
+        }
+        MolangKind::Assign { target, .. } => {
+            let target_node = unwrap_group(target);
+            match target_node.kind() {
+                MolangKind::Redirect { .. } => {
+                    diagnostics.push(builtin_diagnostic(
+                        target.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_INVALID_REDIRECT,
+                        "cannot assign through an entity pointer `->`".into(),
+                        Some("Entity pointers (`->`) are read-only."),
+                    ));
+                }
+                MolangKind::Path(path)
+                    if matches!(path.first(), Some("t" | "temp")) && path.len() > 2 =>
+                {
+                    diagnostics.push(builtin_diagnostic(
+                        target.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_INVALID_ASSIGNMENT,
+                        format!(
+                            "cannot assign to struct member `{}` on a temporary variable",
+                            path.join(".")
+                        ),
+                        Some("Use a `variable.*` struct or a flat `temp.*` variable instead."),
+                    ));
+                }
+                MolangKind::Member { base, .. }
+                    if matches!(
+                        unwrap_group(base).kind(),
+                        MolangKind::Path(path) if matches!(path.first(), Some("t" | "temp"))
+                    ) =>
+                {
+                    diagnostics.push(builtin_diagnostic(
+                        target.span(),
+                        salp_text::Severity::Error,
+                        diagnostics::CODE_INVALID_ASSIGNMENT,
+                        "cannot assign to a struct member on a temporary variable".into(),
+                        Some("Use a `variable.*` struct or a flat `temp.*` variable instead."),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        MolangKind::Break if loop_depth == 0 => {
+            diagnostics.push(builtin_diagnostic(
+                expression.span(),
+                salp_text::Severity::Error,
+                diagnostics::CODE_INVALID_LOOP_CONTROL,
+                "`break` can only be used inside a `loop` or `for_each`".into(),
+                Some("Remove `break` or move it inside a `loop(...)` or `for_each(...)` body."),
+            ));
+        }
+        MolangKind::Continue if loop_depth == 0 => {
+            diagnostics.push(builtin_diagnostic(
+                expression.span(),
+                salp_text::Severity::Error,
+                diagnostics::CODE_INVALID_LOOP_CONTROL,
+                "`continue` can only be used inside a `loop` or `for_each`".into(),
+                Some("Remove `continue` or move it inside a `loop(...)` or `for_each(...)` body."),
+            ));
+        }
+        MolangKind::Block(statements) => {
+            for (index, statement) in statements.iter().enumerate() {
+                if always_terminates(statement) && index + 1 < statements.len() {
+                    let first = statements.get(index + 1).unwrap();
+                    let last = statements.last().unwrap();
+                    diagnostics.push(builtin_diagnostic(
+                        first.span().start..last.span().end,
+                        salp_text::Severity::Warning,
+                        diagnostics::CODE_UNREACHABLE_STATEMENT,
+                        "unreachable statement after `break`, `continue`, or `return`".into(),
+                        Some("Remove the unreachable statement(s) or move them before the exit."),
+                    ));
+                    break;
+                }
+            }
         }
         _ => {}
     }

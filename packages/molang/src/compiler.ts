@@ -155,12 +155,13 @@ export class Compiler {
           this.link(instruction[1] as unknown[]),
           this.link(instruction[2] as unknown[])
         ]
-      case NodeKind.Index:
-        return [
-          kind,
-          this.link(instruction[1] as unknown[]),
-          this.link(instruction[2] as unknown[])
-        ]
+      case NodeKind.Index: {
+        const base = instruction[1] as unknown[]
+        const wrap = base[0] === NodeKind.Path && Array.isArray(base[1]) && base[1][0] === 'array'
+        return wrap
+          ? [kind, this.link(base), this.link(instruction[2] as unknown[]), true]
+          : [kind, this.link(base), this.link(instruction[2] as unknown[])]
+      }
       case NodeKind.Call:
         return [
           kind,

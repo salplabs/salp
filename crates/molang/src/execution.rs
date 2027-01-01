@@ -68,22 +68,22 @@ impl Prepared {
     }
 }
 impl Cache {
-    pub(crate) fn execute(
+    pub(crate) fn try_execute(
         &self,
         ast: &MolangDocument,
         host: &mut impl MolangHost,
-    ) -> Option<MolangValue> {
+    ) -> Option<Result<MolangValue, crate::MolangRuntimeError>> {
         // Most documents are one path or number: those need no plan.
         match ast.nodes[ast.root].kind {
-            Kind::Number(value) => return Some(value.into()),
+            Kind::Number(value) => return Some(Ok(value.into())),
             Kind::Path(path) => {
                 let path = ast.path_view(path);
-                return Some(
+                return Some(Ok(
                     match host.get_prepared(path, path.dotted().as_str(), &self.hint) {
                         MolangValue::Null => 0.0.into(),
                         value => value,
                     },
-                );
+                ));
             }
             _ => {}
         }
@@ -98,14 +98,15 @@ impl Cache {
             self.prepared
                 .get_or_init(|| Box::new(Prepared::compile(ast)))
         };
-        prepared.root.then(|| prepared.plan.execute(ast, host))
+        prepared.root.then(|| prepared.plan.try_execute(ast, host))
     }
     pub(crate) fn execute_body(
         &self,
         ast: &MolangDocument,
         id: NodeId,
         host: &mut impl MolangHost,
-    ) -> Option<crate::evaluator::Flow> {
+        max_steps: u32,
+    ) -> Option<(crate::evaluator::Flow, u32)> {
         let prepared = self.prepared.get()?;
         let index = prepared
             .bodies
@@ -114,7 +115,7 @@ impl Cache {
         Some(
             prepared
                 .plan
-                .execute_range(ast, prepared.bodies[index].1, host),
+                .execute_range(ast, prepared.bodies[index].1, host, max_steps),
         )
     }
 }
@@ -135,7 +136,7 @@ enum Instruction {
     Store(u32),
     Postfix(u32, PostfixOp),
     Member(TextId),
-    Index,
+    Index(bool),
     Drop,
     Return,
     Jump(u32),
@@ -318,7 +319,9 @@ impl Plan {
                         tasks.push(Task::Node(base, true));
                     }
                     Kind::Index { base, index } => {
-                        tasks.push(Task::Emit(Instruction::Index));
+                        tasks.push(Task::Emit(Instruction::Index(
+                            crate::evaluator::is_resource_array_base(ast, base),
+                        )));
                         tasks.push(Task::Node(index, true));
                         tasks.push(Task::Node(base, true));
                     }
@@ -382,11 +385,23 @@ impl Plan {
             path_text,
         })
     }
+    #[cfg(test)]
     fn execute(&self, ast: &MolangDocument, host: &mut impl MolangHost) -> MolangValue {
+        self.try_execute(ast, host)
+            .unwrap_or(MolangValue::Number(0.0))
+    }
+    fn try_execute(
+        &self,
+        ast: &MolangDocument,
+        host: &mut impl MolangHost,
+    ) -> Result<MolangValue, crate::MolangRuntimeError> {
         match self.execute_flow(ast, host) {
             crate::evaluator::Flow::Value(MolangValue::Null)
-            | crate::evaluator::Flow::Return(MolangValue::Null) => 0.0.into(),
-            crate::evaluator::Flow::Value(value) | crate::evaluator::Flow::Return(value) => value,
+            | crate::evaluator::Flow::Return(MolangValue::Null) => Ok(0.0.into()),
+            crate::evaluator::Flow::Value(value) | crate::evaluator::Flow::Return(value) => {
+                Ok(value)
+            }
+            crate::evaluator::Flow::Error(message) => Err(crate::MolangRuntimeError { message }),
             _ => unreachable!("prepared expressions do not emit loop-control flow"),
         }
     }
@@ -402,20 +417,35 @@ impl Plan {
                 len: self.code.len() as u32,
             },
             host,
+            crate::evaluator::MAX_EVAL_STEPS,
         )
+        .0
     }
     fn execute_range(
         &self,
         ast: &MolangDocument,
         range: ListRange,
         host: &mut impl MolangHost,
-    ) -> crate::evaluator::Flow {
+        max_steps: u32,
+    ) -> (crate::evaluator::Flow, u32) {
         let mut returned = false;
+        let mut steps: u32 = 0;
+        let check_budget = range.len > max_steps;
 
         let mut values: SmallVec<[MolangValue; 16]> = SmallVec::new();
         let mut pc = range.start as usize;
         let end = (range.start + range.len) as usize;
         while pc < end {
+            steps += 1;
+            if check_budget && steps > max_steps {
+                return (
+                    crate::evaluator::Flow::Error(format!(
+                        "Molang evaluation exceeded {} steps",
+                        crate::evaluator::MAX_EVAL_STEPS
+                    )),
+                    steps,
+                );
+            }
             let instruction = self.code[pc];
             pc += 1;
             use Instruction::*;
@@ -478,12 +508,14 @@ impl Plan {
                 Store(id) => {
                     let value = values.pop().unwrap();
                     let path = &self.paths[id as usize];
-                    host.set_prepared(
+                    if let Err(message) = host.try_set_prepared(
                         ast.path_view(path.segments),
                         path.text.text(&self.path_text),
                         &path.hint,
                         value,
-                    );
+                    ) {
+                        return (crate::evaluator::Flow::Error(message), steps);
+                    }
                     values.push(0.0.into());
                 }
                 Postfix(path, op) => {
@@ -497,7 +529,11 @@ impl Plan {
                         } else {
                             -1.0
                         };
-                    host.set_prepared(segments, joined, &path.hint, next.into());
+                    if let Err(message) =
+                        host.try_set_prepared(segments, joined, &path.hint, next.into())
+                    {
+                        return (crate::evaluator::Flow::Error(message), steps);
+                    }
                     values.push(old);
                 }
                 Member(id) => {
@@ -513,22 +549,10 @@ impl Plan {
                     };
                     values.push(value);
                 }
-                Index => {
-                    let index = values.pop().unwrap().number() as usize;
-                    let value = match values.pop().unwrap() {
-                        MolangValue::Array(array) => {
-                            array.get(index).cloned().unwrap_or(MolangValue::Null)
-                        }
-                        MolangValue::Object(object) => {
-                            let mut buf = [0u8; 20];
-                            object
-                                .get(crate::value::write_usize_key(index, &mut buf))
-                                .cloned()
-                                .unwrap_or(MolangValue::Null)
-                        }
-                        _ => MolangValue::Null,
-                    };
-                    values.push(value);
+                Index(wrap) => {
+                    let raw_index = values.pop().unwrap().number();
+                    let base = values.pop().unwrap();
+                    values.push(crate::evaluator::index_value_at(base, raw_index, wrap));
                 }
                 Drop => {
                     values.pop();
@@ -565,11 +589,12 @@ impl Plan {
             }
         }
         let value = values.pop().unwrap();
-        if returned {
+        let flow = if returned {
             crate::evaluator::Flow::Return(value)
         } else {
             crate::evaluator::Flow::Value(value)
-        }
+        };
+        (flow, steps)
     }
 }
 fn patch(code: &mut [Instruction], at: usize) {

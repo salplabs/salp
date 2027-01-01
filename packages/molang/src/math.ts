@@ -17,20 +17,41 @@ const clamp = (value: number, min: number, max: number) => {
   if (value < min) return min
   return value
 }
-const jsRound = (value: number) => Math.floor(value + 0.5)
+const F32_EPSILON = 2 ** -23
+
+const roundHalfAwayFromZero = (value: number) => {
+  if (!Number.isFinite(value)) return value
+  const truncated = Math.trunc(value)
+  const fraction = value - truncated
+  if (fraction >= 0.5) return truncated + 1
+  if (fraction <= -0.5) return truncated - 1
+  return truncated
+}
+
+const clampUnitDrift = (value: number) => {
+  if (value > 1 && value <= 1.0005) return 1
+  if (value < -1 && value >= -1.0005) return -1
+  return value
+}
+
 const minAngle = (value: number) => {
   let result = value % 360
   result = (result + 360) % 360
   if (result >= 180) result -= 360
   return result
 }
-const lerpRotate = (startValue: number, endValue: number, amount: number) => {
-  const normalize = (value: number) => (((value + 180) % 360) + 360) % 360
-  let start = normalize(startValue)
-  let end = normalize(endValue)
-  if (start > end) [start, end] = [end, start]
-  if (end - start > 180) return normalize(end + amount * (360 - end + start))
-  return start + amount * (end - start)
+
+const lerpRotate = (start: number, end: number, amount: number) =>
+  start + amount * minAngle(end - start)
+
+const orderedBounds = (a: number, b: number): [number, number] => (a <= b ? [a, b] : [b, a])
+
+const randomIntegerInRange = (lo: number, hi: number, r: number) => {
+  const top = hi * -F32_EPSILON + 1 + hi
+  const value = Math.floor((1 - r) * lo + r * top)
+  if (value < lo) return lo
+  if (value > hi) return hi
+  return value
 }
 
 const easeOutBounce = (t: number) => {
@@ -58,8 +79,7 @@ const easeOutElastic = (t: number) => {
   return 2 ** (-10 * t) * Math.sin(((t * 10 - 0.75) * (Math.PI * 2)) / 3) + 1
 }
 
-function ease(name: string, raw: number): number {
-  const t = Math.max(0, Math.min(1, raw))
+function ease(name: string, t: number): number {
   switch (name) {
     case 'ease_in_quad':
       return t * t
@@ -92,11 +112,10 @@ function ease(name: string, raw: number): number {
     case 'ease_in_out_sine':
       return -(Math.cos(Math.PI * t) - 1) / 2
     case 'ease_in_expo':
-      return t === 0 ? 0 : 2 ** (10 * t - 10)
+      return 2 ** (10 * (t - 1))
     case 'ease_out_expo':
-      return t === 1 ? 1 : 1 - 2 ** (-10 * t)
+      return 1 - 2 ** (-10 * t)
     case 'ease_in_out_expo':
-      if (t === 0 || t === 1) return t
       return t < 0.5 ? 2 ** (20 * t - 10) / 2 : (2 - 2 ** (-20 * t + 10)) / 2
     case 'ease_in_circ':
       return 1 - Math.sqrt(1 - t * t)
@@ -126,8 +145,6 @@ function ease(name: string, raw: number): number {
       return easeInElastic(t)
     case 'ease_out_elastic':
       return easeOutElastic(t)
-    case 'ease_in_out_elastic':
-      return t < 0.5 ? easeInElastic(t * 2) / 2 : easeOutElastic(t * 2 - 1) / 2 + 0.5
     default:
       return 0
   }
@@ -135,7 +152,7 @@ function ease(name: string, raw: number): number {
 
 const rollCount = (value: number) => {
   if (!Number.isFinite(value) || value <= 0) return 0
-  return Math.min(1024, Math.ceil(value))
+  return Math.min(1024, Math.trunc(value))
 }
 
 /**
@@ -145,22 +162,26 @@ const rollCount = (value: number) => {
  */
 export function molangRandomBuiltins(randomUnit: () => number): Record<string, Numeric> {
   return {
-    random: (a, b) => arg(a) + randomUnit() * (arg(b) - arg(a)),
-    random_integer: (a, b) => jsRound(arg(a) + randomUnit() * (arg(b) - arg(a))),
+    random: (a, b) => {
+      const [lo, hi] = orderedBounds(arg(a), arg(b))
+      return lo + randomUnit() * (hi - lo)
+    },
+    random_integer: (a, b) => {
+      const [lo, hi] = orderedBounds(arg(a), arg(b))
+      return randomIntegerInRange(lo, hi, randomUnit())
+    },
     die_roll: (sum, low, high) => {
       let total = 0
       const count = rollCount(arg(sum))
-      const lower = arg(low)
-      const upper = arg(high)
-      for (let i = 0; i < count; i++) total += lower + randomUnit() * (upper - lower)
+      const [lo, hi] = orderedBounds(Math.floor(arg(low)), Math.floor(arg(high)))
+      for (let i = 0; i < count; i++) total += lo + randomUnit() * (hi - lo)
       return total
     },
     die_roll_integer: (sum, low, high) => {
       let total = 0
       const count = rollCount(arg(sum))
-      const lower = arg(low)
-      const upper = arg(high)
-      for (let i = 0; i < count; i++) total += jsRound(lower + randomUnit() * (upper - lower))
+      const [lo, hi] = orderedBounds(Math.floor(arg(low)), Math.floor(arg(high)))
+      for (let i = 0; i < count; i++) total += randomIntegerInRange(lo, hi, randomUnit())
       return total
     }
   }
@@ -171,49 +192,37 @@ export const mathBuiltins: Record<string, Numeric> = {
   abs: a => Math.abs(arg(a)),
   ceil: a => Math.ceil(arg(a)),
   floor: a => Math.floor(arg(a)),
-  round: a => jsRound(arg(a)),
+  round: a => roundHalfAwayFromZero(arg(a)),
   trunc: a => Math.trunc(arg(a)),
   sqrt: a => Math.sqrt(arg(a)),
   exp: a => Math.exp(arg(a)),
   ln: a => Math.log(arg(a)),
   pow: (a, b) => Math.pow(arg(a), arg(b)),
-  min: function min() {
-    const length = arguments.length
-    if (length === 0) return Infinity
-    if (length === 1) return arg(arguments[0])
-    if (length === 2) return Math.min(arg(arguments[0]), arg(arguments[1]))
-    let result = Math.min(arg(arguments[0]), arg(arguments[1]))
-    for (let index = 2; index < length; index++) {
-      result = Math.min(result, arg(arguments[index]))
-    }
-    return result
-  } as Numeric,
-  max: function max() {
-    const length = arguments.length
-    if (length === 0) return -Infinity
-    if (length === 1) return arg(arguments[0])
-    if (length === 2) return Math.max(arg(arguments[0]), arg(arguments[1]))
-    let result = Math.max(arg(arguments[0]), arg(arguments[1]))
-    for (let index = 2; index < length; index++) {
-      result = Math.max(result, arg(arguments[index]))
-    }
-    return result
-  } as Numeric,
+  min: (a, b) => {
+    const left = arg(a)
+    const right = arg(b)
+    return left < right ? left : right
+  },
+  max: (a, b) => {
+    const left = arg(a)
+    const right = arg(b)
+    return left > right ? left : right
+  },
   clamp: (a, b, c) => clamp(arg(a), arg(b), arg(c)),
-  mod: (a, b) => arg(a) % arg(b),
+  mod: (a, b) => {
+    const divisor = arg(b)
+    return divisor === 0 ? 0 : arg(a) % divisor
+  },
   sin: a => Math.sin((arg(a) * Math.PI) / 180),
   cos: a => Math.cos((arg(a) * Math.PI) / 180),
-  asin: a => (Math.asin(arg(a)) * 180) / Math.PI,
-  acos: a => (Math.acos(arg(a)) * 180) / Math.PI,
+  asin: a => (Math.asin(clampUnitDrift(arg(a))) * 180) / Math.PI,
+  acos: a => (Math.acos(clampUnitDrift(arg(a))) * 180) / Math.PI,
   atan: a => (Math.atan(arg(a)) * 180) / Math.PI,
   atan2: (a, b) => (Math.atan2(arg(a), arg(b)) * 180) / Math.PI,
   lerp: (a, b, c) => {
     const start = arg(a)
-    const end = arg(b)
-    const t = arg(c)
-    return start + (end - start) * (t < 0 ? 0 : t > 1 ? 1 : t)
+    return start + (arg(b) - start) * arg(c)
   },
-  lerp_rotate: (a, b, c) => lerpRotate(arg(a), arg(b), arg(c)),
   lerprotate: (a, b, c) => lerpRotate(arg(a), arg(b), arg(c)),
   hermite_blend: a => {
     const t = arg(a)
@@ -221,15 +230,14 @@ export const mathBuiltins: Record<string, Numeric> = {
   },
   min_angle: a => minAngle(arg(a)),
   ...molangRandomBuiltins(Math.random),
-  sign: a => Math.sign(arg(a)),
+  sign: a => (arg(a) < 0 ? -1 : 1),
   copy_sign: (a, b) => {
     const sign = arg(b)
     return Math.abs(arg(a)) * (sign < 0 || Object.is(sign, -0) ? -1 : 1)
   },
   inverse_lerp: (a, b, c) => {
     const start = arg(a)
-    const end = arg(b)
-    return start === end ? 0 : (arg(c) - start) / (end - start)
+    return (arg(c) - start) / (arg(b) - start)
   }
 }
 
@@ -246,10 +254,26 @@ for (const name of [
   'elastic'
 ]) {
   for (const direction of ['in', 'out', 'in_out']) {
-    mathBuiltins[`ease_${direction}_${name}`] = (startValue, endValue, amount) => {
+    const full = `ease_${direction}_${name}`
+    if (full === 'ease_in_out_elastic') {
+      mathBuiltins[full] = (startValue, endValue, amount) => {
+        const start = arg(startValue)
+        const delta = arg(endValue) - start
+        const t = arg(amount)
+        if (t === 0) return start
+        if (2 * t === 2) return start + delta
+        const v = 2 * t - 1
+        const s = Math.sin(((v - 0.075) * Math.PI * 2) / 0.3)
+        return 2 * t < 1
+          ? start - 0.5 * delta * 2 ** (10 * v) * s
+          : start + (0.5 * delta * 2 ** (-10 * v) * s + delta)
+      }
+      continue
+    }
+    mathBuiltins[full] = (startValue, endValue, amount) => {
       const start = arg(startValue)
       const end = arg(endValue)
-      return start + (end - start) * ease(`ease_${direction}_${name}`, arg(amount))
+      return start + (end - start) * ease(full, arg(amount))
     }
   }
 }

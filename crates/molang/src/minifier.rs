@@ -74,7 +74,8 @@ fn fold_static(ast: &mut MolangDocument, id: NodeId) {
                 ) = (ast.nodes[left].kind, number(right))
                 {
                     let (l, r) = (number(il), number(ir));
-                    if l.is_some() ^ r.is_some() && denom != 0.0 {
+                    if l.is_some() ^ r.is_some() && denom.abs() >= crate::evaluator::DIVIDE_EPSILON
+                    {
                         let (factor, rest) = if let Some(factor) = l {
                             (factor, ir)
                         } else {

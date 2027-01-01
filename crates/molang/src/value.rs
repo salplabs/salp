@@ -85,6 +85,12 @@ pub trait MolangHost {
     ) -> MolangValue {
         self.get(&path.iter().collect::<smallvec::SmallVec<[&str; 4]>>())
     }
+    /// Store a value, returning an error when a host safety limit is exceeded.
+    fn try_set(&mut self, path: &[&str], value: MolangValue) -> Result<(), String> {
+        self.set(path, value);
+        Ok(())
+    }
+
     fn set_prepared(
         &mut self,
         path: crate::Path<'_>,
@@ -97,7 +103,24 @@ pub trait MolangHost {
             value,
         );
     }
+
+    /// Store a value using a prepared path, reporting host safety violations.
+    fn try_set_prepared(
+        &mut self,
+        path: crate::Path<'_>,
+        joined: &str,
+        hint: &AtomicU32,
+        value: MolangValue,
+    ) -> Result<(), String> {
+        self.set_prepared(path, joined, hint, value);
+        Ok(())
+    }
 }
+
+/// Maximum nesting depth of structs created in [`MapHost`].
+pub const MAX_STRUCT_DEPTH: usize = 32;
+/// Maximum number of fields in a single struct created in [`MapHost`].
+pub const MAX_STRUCT_WIDTH: usize = 256;
 
 /// The values of a [`MapHost`] by key, in insertion order.
 pub type MolangValues = indexmap::IndexMap<String, MolangValue, BuildHasherDefault<FastHasher>>;
@@ -177,13 +200,19 @@ impl MapHost {
     }
     /// Create the objects a path without a key of its own leads through, so
     /// `v.created.value = 3` stores `v` -> `created` -> `value`.
-    fn create(&mut self, path: &[&str], value: MolangValue) {
+    fn try_create(&mut self, path: &[&str], value: MolangValue) -> Result<(), String> {
         let Some((root, members)) = path.split_first() else {
-            return;
+            return Ok(());
         };
+        let value_depth = object_depth(&value);
+        if members.len().saturating_add(value_depth) > MAX_STRUCT_DEPTH {
+            return Err(format!(
+                "Molang struct exceeds maximum depth of {MAX_STRUCT_DEPTH}"
+            ));
+        }
         if members.is_empty() {
             self.insert(*root, value);
-            return;
+            return Ok(());
         }
         self.has_objects = true;
         let at = self.position(root).unwrap_or_else(|| {
@@ -191,7 +220,7 @@ impl MapHost {
                 .insert_full((*root).to_owned(), MolangValue::Object(BTreeMap::new()))
                 .0
         });
-        set_nested(&mut self.values[at], members, value);
+        set_nested(&mut self.values[at], members, value)
     }
 }
 
@@ -224,10 +253,26 @@ impl MolangHost for MapHost {
         }
     }
     fn set(&mut self, path: &[&str], value: MolangValue) {
+        let _ = self.try_set(path, value);
+    }
+    fn try_set(&mut self, path: &[&str], value: MolangValue) -> Result<(), String> {
         // A value under the full dotted key keeps being stored there.
         match self.position(joined_path(path).as_str()) {
-            Some(at) => self.values[at] = self.noted(value),
-            None => self.create(path, value),
+            Some(at) => {
+                if path
+                    .len()
+                    .saturating_sub(1)
+                    .saturating_add(object_depth(&value))
+                    > MAX_STRUCT_DEPTH
+                {
+                    return Err(format!(
+                        "Molang struct exceeds maximum depth of {MAX_STRUCT_DEPTH}"
+                    ));
+                }
+                self.values[at] = self.noted(value);
+                Ok(())
+            }
+            None => self.try_create(path, value),
         }
     }
     fn set_prepared(
@@ -237,9 +282,31 @@ impl MolangHost for MapHost {
         hint: &AtomicU32,
         value: MolangValue,
     ) {
+        let _ = self.try_set_prepared(path, joined, hint, value);
+    }
+    fn try_set_prepared(
+        &mut self,
+        path: crate::Path<'_>,
+        joined: &str,
+        hint: &AtomicU32,
+        value: MolangValue,
+    ) -> Result<(), String> {
         match self.hinted(joined, hint) {
-            Some(at) => self.values[at] = self.noted(value),
-            None => self.create(
+            Some(at) => {
+                if path
+                    .len()
+                    .saturating_sub(1)
+                    .saturating_add(object_depth(&value))
+                    > MAX_STRUCT_DEPTH
+                {
+                    return Err(format!(
+                        "Molang struct exceeds maximum depth of {MAX_STRUCT_DEPTH}"
+                    ));
+                }
+                self.values[at] = self.noted(value);
+                Ok(())
+            }
+            None => self.try_create(
                 &path.iter().collect::<smallvec::SmallVec<[&str; 4]>>(),
                 value,
             ),
@@ -251,7 +318,35 @@ impl MolangHost for MapHost {
     }
 }
 
-fn set_nested(mut current: &mut MolangValue, path: &[&str], value: MolangValue) {
+fn object_depth(value: &MolangValue) -> usize {
+    let MolangValue::Object(root) = value else {
+        return 0;
+    };
+    let mut max_depth = 1usize;
+    let mut stack: smallvec::SmallVec<[(&BTreeMap<String, MolangValue>, usize); 8]> =
+        smallvec::smallvec![(root, 1)];
+    while let Some((object, depth)) = stack.pop() {
+        for child in object.values() {
+            if let MolangValue::Object(nested) = child {
+                let next = depth + 1;
+                if next > max_depth {
+                    max_depth = next;
+                }
+                if next > MAX_STRUCT_DEPTH {
+                    return next;
+                }
+                stack.push((nested, next));
+            }
+        }
+    }
+    max_depth
+}
+
+fn set_nested(
+    mut current: &mut MolangValue,
+    path: &[&str],
+    value: MolangValue,
+) -> Result<(), String> {
     for segment in path {
         if !matches!(current, MolangValue::Object(_)) {
             *current = MolangValue::Object(BTreeMap::new());
@@ -259,11 +354,17 @@ fn set_nested(mut current: &mut MolangValue, path: &[&str], value: MolangValue) 
         let MolangValue::Object(object) = current else {
             unreachable!()
         };
+        if !object.contains_key(*segment) && object.len() >= MAX_STRUCT_WIDTH {
+            return Err(format!(
+                "Molang struct exceeds maximum width of {MAX_STRUCT_WIDTH} fields"
+            ));
+        }
         current = object
             .entry((*segment).to_owned())
             .or_insert_with(|| MolangValue::Object(BTreeMap::new()));
     }
     *current = value;
+    Ok(())
 }
 
 /// A path's dotted spelling, borrowed or built without the heap when short.

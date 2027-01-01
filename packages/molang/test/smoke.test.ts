@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { Molang, type MolangEnvironment } from '../src/index'
+import { Molang, molangRandomBuiltins, type MolangEnvironment } from '../src/index'
 
 describe('Molang execution', () => {
   it('evaluates arithmetic and leading decimals', () => {
@@ -204,7 +204,8 @@ describe('Molang execution', () => {
       ;(environment.variable as { a: number; b: number }).a = 3
       ;(environment.variable as { a: number; b: number }).b = -0
       expect(molang.execute('math.copy_sign(v.a, v.b)')).toBe(-3)
-      expect(molang.execute('math.inverse_lerp(5, 5, query.track()) + 1')).toBe(1)
+      expect(molang.execute('math.inverse_lerp(5, 5, query.track()) + 1')).toBe(Infinity)
+      expect(molang.execute('math.inverse_lerp(5, 5, 5) + 1')).toBe(0)
       expect((environment.variable as { calls: number }).calls).toBe(1)
     }
   )
@@ -242,4 +243,40 @@ describe('Molang execution', () => {
     ).toBe(4)
     expect(molang.execute('MaTh.SQRT(9)')).toBe(3)
   })
+
+  it.each([false, true])(
+    'matches Bedrock precedence, resource array wrapping, and RNG bounds (cached=%s)',
+    useCache => {
+      const env: MolangEnvironment = {
+        variable: { a: 0, b: 10, d: 42, plain: [10, 20] },
+        array: { skins: ['a', 'b', 'c'] }
+      }
+      const molang = new Molang(env, { useCache })
+      // `/` binds tighter than `*`: 6 * (1 / 0) = 0
+      expect(molang.execute('6 * 1 / 0')).toBe(0)
+      // `??` binds looser than `?:`
+      expect(molang.execute('v.a ? v.b : v.missing ?? v.d')).toBe(42)
+      expect(() => molang.compile('v.a ? v.b ?? v.c : v.d')).toThrow()
+      // `array.*` clamps negative/non-finite indices to 0 and wraps positive indices modulo length;
+      // generic arrays stay out-of-bounds 0
+      expect(molang.execute('array.skins[3]')).toBe('a')
+      expect(molang.execute('array.skins[5]')).toBe('c')
+      expect(molang.execute('array.skins[-1]')).toBe('a')
+      expect(molang.execute('array.skins[math.sqrt(-1)]')).toBe('a')
+      expect(molang.execute('v.plain[5]')).toBe(0)
+
+      // Inverted bounds, floored die_roll bounds, and uniform random_integer distribution
+      const samples = [0, 0.49, 0.51, 0.999999]
+      let index = 0
+      const seeded = new Molang(
+        { math: molangRandomBuiltins(() => samples[index++ % samples.length]!) },
+        { useCache }
+      )
+      expect(seeded.execute('math.random(5, 2)')).toBe(2)
+      expect(seeded.execute('math.random_integer(3, 2)')).toBe(2)
+      expect(seeded.execute('math.random_integer(3, 2)')).toBe(3)
+      expect(seeded.execute('math.random_integer(3, 2)')).toBe(3)
+      expect(seeded.execute('math.die_roll(2.9, 4.9, 4.1)')).toBe(8)
+    }
+  )
 })

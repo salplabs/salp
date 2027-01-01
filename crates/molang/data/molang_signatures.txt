@@ -49,7 +49,6 @@ math.floor|value:number|number|function|Round value down to the nearest integral
 math.hermite_blend|value:number|number|function|Hermite basis blend, useful for smooth interpolation; works best with values in the range [0, 1]
 math.inverse_lerp|start:number,end:number,value:number|number|function|Return normalized progress between start and end for value
 math.lerp|start:number,end:number,0_to_1:number|number|function|Linearly interpolate from start to end via 0_to_1
-math.lerp_rotate|start:number,end:number,amount:number|number|function|Runtime compatibility alias for rotational interpolation
 math.lerprotate|start:number,end:number,0_to_1:number|number|function|Interpolate the shortest direction around a circle from start degrees to end degrees via 0_to_1
 math.ln|value:number|number|function|Natural logarithm of value
 math.max|A:number,B:number|number|function|Return the higher of A and B

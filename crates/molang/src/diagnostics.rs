@@ -12,6 +12,15 @@ pub(crate) const CODE_MISSING_ARGUMENT: &str = "salp::molang::missing_argument";
 pub(crate) const CODE_UNEXPECTED_ARGUMENT: &str = "salp::molang::unexpected_argument";
 pub(crate) const CODE_ARGUMENT_TYPE: &str = "salp::molang::argument_type";
 pub(crate) const CODE_CONSTANT_CALL: &str = "salp::molang::constant_call";
+pub(crate) const CODE_LEADING_SEMICOLON: &str = "salp::molang::leading_semicolon";
+pub(crate) const CODE_MISSING_SEMICOLON: &str = "salp::molang::missing_semicolon";
+pub(crate) const CODE_INVALID_COALESCE: &str = "salp::molang::invalid_coalesce";
+pub(crate) const CODE_INVALID_REDIRECT: &str = "salp::molang::invalid_redirect";
+pub(crate) const CODE_INVALID_ASSIGNMENT: &str = "salp::molang::invalid_assignment";
+pub(crate) const CODE_RESOURCE_ARRAY_ARITHMETIC: &str = "salp::molang::resource_array_arithmetic";
+pub(crate) const CODE_INVALID_LOOP_CONTROL: &str = "salp::molang::invalid_loop_control";
+pub(crate) const CODE_UNREACHABLE_STATEMENT: &str = "salp::molang::unreachable_statement";
+pub(crate) const CODE_SIGN_POST_OP: &str = "salp::molang::sign_post_op";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {

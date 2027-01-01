@@ -137,7 +137,7 @@ describe('entity resting state', () => {
     expect(state.hiddenBones(['bone', 'wind'])).toEqual([])
   })
 
-  it('evaluates array lookups as Molang: nested brackets, script variables, clamped indices', async () => {
+  it('evaluates array lookups as Molang: nested brackets, script variables, wrapped indices', async () => {
     const controller = (textures: string) => ({
       'controller.render.llama': {
         arrays: {
@@ -165,7 +165,8 @@ describe('entity resting state', () => {
     expect(await pick('Array.skins[(v.variant > 0) ? v.variant : 0]', ['v.variant = 1;'])).toBe(
       'textures/white'
     )
-    expect(await pick('Array.skins[query.variant + 7]')).toBe('textures/brown')
+    expect(await pick('Array.skins[query.variant + 7]')).toBe('textures/white')
+    expect(await pick('Array.skins[-1]')).toBe('textures/creamy')
     expect(await pick('Array.skins[-3]')).toBe('textures/creamy')
     expect(await pick('Texture.White')).toBe('textures/white')
   })

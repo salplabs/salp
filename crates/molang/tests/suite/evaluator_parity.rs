@@ -141,7 +141,7 @@ fn evaluates_the_reference_expressions() {
         ("Math.copy_sign(-5, 30) + Math.sign(-100)", 4.0),
         ("temp.test = 4; return temp.test; return 5;", 4.0),
         ("Math.pow(Math.clamp(500, 0, 3), 2)", 9.0),
-        ("Math.lerprotate(10, 380, 0.5) + Math.lerprotate(50, -10, 0.25)", 380.0),
+        ("Math.lerprotate(10, 380, 0.5) + Math.lerprotate(50, -10, 0.25)", 50.0),
         ("math.min_angle(360*-20 + 20) + math.min_angle(359)", 19.0),
         (
             "math.inverse_lerp(10, 50, 20) == 0.25 ? Math.round(Math.ease_out_cubic(4, 100, 0.6))",

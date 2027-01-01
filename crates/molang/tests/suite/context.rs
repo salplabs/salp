@@ -536,7 +536,7 @@ fn project_target_alone_controls_removed_query_diagnostics_and_completion() {
 #[test]
 fn document_context_diagnostic_templates_keep_contexts_and_ranges_isolated() {
     let source =
-        r#"{"a":"q.is_alive","b":"v.x = 0; q.is_alive","c":"q.is_alive","d":"q.is_alive"}"#;
+        r#"{"a":"q.is_alive","b":"v.x = 0; q.is_alive;","c":"q.is_alive","d":"q.is_alive"}"#;
     let mut entries = scan_jsonc_strings(source, &["/*".into()])
         .into_iter()
         .map(|embedded| ParsedEmbeddedMolang {
