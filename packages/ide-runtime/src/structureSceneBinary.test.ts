@@ -43,28 +43,25 @@ class Bytes {
 }
 
 function mesh(out: Bytes, withQuad: boolean) {
-  const vertices = withQuad ? 4 : 0
   out.u32(withQuad ? 1 : 0)
   if (withQuad) {
-    // One quad stored as vertices rather than as a rectangle.
     out.u32(0)
-    out.u8(3)
+    out.u8(3) // up
     out.u8(0)
-    out.u8(0)
+    out.u8(1) // stored as a rectangle
     out.u32(0x0a141e)
     out.u32(1)
   }
-  out.u32(0)
-  out.align(2) // no rectangles
+  out.u32(withQuad ? 1 : 0)
+  out.align(2)
+  if (withQuad) {
+    // A 16×16 square at y = 16, unoccluded.
+    for (const value of [16, 0, 0, 16, 16]) out.u16(value)
+    out.u8(0xff)
+  }
   out.u32(0)
   out.align(2) // no crosses
-  out.u32(vertices)
-  out.align(2)
-  // A 16×16 square at y = 16.
-  const square = [0, 16, 0, 16, 16, 0, 16, 16, 16, 0, 16, 16]
-  for (let index = 0; index < vertices * 3; index++) out.u16(square[index]!)
-  // Up texture, up normal, unoccluded.
-  for (let index = 0; index < vertices; index++) out.u8(3 | (3 << 3) | (3 << 6))
+  out.u32(0) // no vertices
   out.u32(1)
   out.align(4)
   out.u32(0)
