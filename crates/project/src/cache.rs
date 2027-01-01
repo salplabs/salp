@@ -128,9 +128,10 @@ pub struct BuildCache {
     /// saved yet writes, also one an earlier process never finished, and what
     /// the other mode or another process published.
     publishing: BTreeMap<String, Vec<CachedOutput>>,
-    /// The manifests of `publishing` in this mode's file of it. A build to one
-    /// folder keeps what a killed build to another one left there.
-    noted: BTreeSet<String>,
+    /// The manifests of `publishing` in this mode's file of it, with what this
+    /// cache added there. A build to one folder keeps what a killed build to
+    /// another one left there, until that one's process takes it out.
+    noted: BTreeMap<String, Vec<CachedOutput>>,
     /// Those that got published since. The next save takes them from the file.
     settled: BTreeSet<String>,
     dirty: bool,
@@ -234,7 +235,7 @@ impl BuildCache {
             saved: None,
             merged: false,
             publishing: BTreeMap::new(),
-            noted: BTreeSet::new(),
+            noted: BTreeMap::new(),
             settled: BTreeSet::new(),
             dirty: false,
         }
@@ -310,7 +311,7 @@ impl BuildCache {
             noted: publishing
                 .iter()
                 .flatten()
-                .map(|(path, _)| path.clone())
+                .map(|(path, _)| (path.clone(), Vec::new()))
                 .collect(),
             settled: BTreeSet::new(),
             publishing: publishing.unwrap_or_default(),
@@ -411,18 +412,19 @@ impl BuildCache {
                 let extended = [&current, &bytes[current.len()..]].concat();
                 states.push(CachedOutput::from_bytes(&extended));
             }
-            let outputs = self
-                .publishing
-                .entry(entry_key(path).into_owned())
-                .or_default();
+            let key = entry_key(path).into_owned();
+            self.settled.remove(&key);
+            let known = self.publishing.entry(key.clone()).or_default();
+            let noted = self.noted.entry(key).or_default();
             for output in states {
-                if !outputs.contains(&output) {
-                    outputs.push(output);
+                if !known.contains(&output) {
+                    known.push(output);
+                }
+                if !noted.contains(&output) {
+                    noted.push(output);
                     added = true;
                 }
             }
-            self.settled.remove(&*entry_key(path));
-            added |= self.noted.insert(entry_key(path).into_owned());
         }
         if added {
             let _ = self.write_note(fs, &BTreeSet::new()).await;
@@ -441,11 +443,14 @@ impl BuildCache {
         let name = publishing_filename(self.mode);
         let _lock = lock(fs, &store.path(LOCK)).await;
         let mut manifests = load_publishing(fs, self.mode).await.unwrap_or_default();
-        for path in &self.noted {
-            let ours = self.publishing.get(path).map_or(&[][..], Vec::as_slice);
+        for (path, ours) in &self.noted {
             let outputs = manifests.entry(path.clone()).or_default();
-            outputs.retain(|output| !ours.contains(output));
-            if !settled.contains(path) {
+            if settled.contains(path) {
+                let known = self.publishing.get(path).map_or(&[][..], Vec::as_slice);
+                outputs.retain(|output| !known.contains(output));
+            } else {
+                // Only those: what others noted may have left the file since.
+                outputs.retain(|output| !ours.contains(output));
                 outputs.extend(ours);
             }
         }
@@ -558,7 +563,7 @@ impl BuildCache {
         if !self.noted.is_empty() {
             let written = records.iter().map(|(path, _)| entry_key(path));
             let paths = written.chain(removals.iter().map(|path| entry_key(path)));
-            let settled = paths.filter(|path| self.noted.contains(&**path));
+            let settled = paths.filter(|path| self.noted.contains_key(&**path));
             self.settled.extend(settled.map(Cow::into_owned));
         }
         // A dev rebuild publishes a few outputs; update those in place. A
@@ -667,10 +672,11 @@ impl BuildCache {
         let settled = &self.settled;
         // If this fails, the next save tries again.
         if !settled.is_empty() && self.write_note(fs, settled).await.is_ok() {
-            self.noted.retain(|path| !settled.contains(path));
+            self.noted.retain(|path, _| !settled.contains(path));
             self.settled.clear();
         }
-        self.publishing.retain(|path, _| self.noted.contains(path));
+        self.publishing
+            .retain(|path, _| self.noted.contains_key(path));
     }
 
     /// Add what changed to this mode's file, or replace the file once its log
@@ -1003,6 +1009,32 @@ mod tests {
         cache.save(&fs).await;
         let noted = load_publishing(&fs, BuildMode::Production).await.unwrap();
         assert_eq!(noted.keys().collect::<Vec<_>>(), [other.as_str()]);
+    }
+
+    #[tokio::test]
+    async fn a_note_another_process_took_back_stays_away() {
+        let fs = MemFs::default();
+        let published = [
+            (Utf8Path::new("out/BP/manifest.json"), b"a".as_slice()),
+            (Utf8Path::new("other/BP/manifest.json"), b"b".as_slice()),
+        ];
+        let mut first = BuildCache::load(&fs, BuildMode::Production).await;
+        first
+            .note_publishing(&fs, &fs, published[..1].iter().copied())
+            .await;
+        // The second starts while the first publishes, and publishes after it.
+        let mut second = BuildCache::load(&fs, BuildMode::Production).await;
+        for (cache, (path, bytes)) in [&mut first, &mut second].into_iter().zip(published) {
+            cache
+                .note_publishing(&fs, &fs, [(path, bytes)].into_iter())
+                .await;
+            let noted = load_publishing(&fs, BuildMode::Production).await.unwrap();
+            assert_eq!(noted.keys().collect::<Vec<_>>(), [path.as_str()]);
+            let record = (path.to_owned(), CachedOutput::from_bytes(bytes));
+            cache.record_published(&[record], &BTreeSet::new());
+            cache.save(&fs).await;
+        }
+        assert!(load_publishing(&fs, BuildMode::Production).await.is_none());
     }
 
     #[tokio::test]
