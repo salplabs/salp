@@ -56,6 +56,8 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
   const visible = (state: EditorPanelLayoutState, id: string) =>
     !!descriptorFor(id) && state.open[id] === true && state.collapsed[id] !== true
   const snapshot = () => cloneEditorPanelLayoutState(current)
+  /** Another one shows while this one isn't there yet. */
+  let chosenMobileTab = initial?.activeMobileTab
   const retain = (
     prior: Partial<EditorPanelLayoutState> | null | undefined,
     current: EditorPanelLayoutState
@@ -63,7 +65,8 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     ...current,
     sizes: { ...prior?.sizes, ...current.sizes },
     collapsed: { ...prior?.collapsed, ...current.collapsed },
-    open: { ...prior?.open, ...current.open }
+    open: { ...prior?.open, ...current.open },
+    activeMobileTab: chosenMobileTab ?? current.activeMobileTab
   })
   let retained = retain(initial, snapshot())
   const change = (update: (state: EditorPanelLayoutState) => void) => {
@@ -103,7 +106,7 @@ export function createEditorPanelLayout<D extends EditorPanelDescriptor>(
     change(state => {
       setEditorPanelOpen(state, untrack(descriptors), id, true)
       if (editorPanelDescriptorsForMobile(untrack(descriptors)).some(panel => panel.id === id))
-        state.activeMobileTab = id
+        chosenMobileTab = state.activeMobileTab = id
     })
   }
   const toggle = (id: string) => {
