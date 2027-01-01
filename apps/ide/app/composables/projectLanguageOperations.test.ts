@@ -102,6 +102,20 @@ it('renames again after closing a shared target', async () => {
   }
 })
 
+it('undoes and saves at the new path after moving a closed target', async () => {
+  const { documents, paths, saveText, dispose } = await afterRename()
+  try {
+    const moved = 'fr_FR.lang'
+    documents.remapPath(paths[1], moved)
+    await documents.controller.undo()
+    await documents.saveAll()
+    expect(documents.getResource(paths[1])).toBeUndefined()
+    expect(saveText).toHaveBeenCalledWith(moved, 'old=value\r\n')
+  } finally {
+    await dispose()
+  }
+})
+
 it('undoes and redoes a language server rename in all its files together', async () => {
   const { documents, callbacks, host, paths, sources, dispose } = await afterRename()
   try {
