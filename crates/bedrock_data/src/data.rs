@@ -146,7 +146,7 @@ pub(crate) const CORE_SECTION: &str = "core";
 /// Where a bundle's compressed sections are.
 enum Source {
     /// The bytes the host handed over, or none when every section is plain.
-    Bytes(Arc<[u8]>),
+    Bytes(Box<[u8]>),
     /// The open bundle. Replacing the file at its path leaves this one as it
     /// is; writing into it fails the digest of the sections read afterwards.
     #[cfg(not(target_arch = "wasm32"))]
@@ -602,13 +602,13 @@ impl Layout {
 const PREFIX: usize = 48;
 
 impl BedrockData {
-    pub fn from_bundle(bytes: Arc<[u8]>) -> Result<Self, BedrockDataError> {
+    pub fn from_bundle(bytes: Box<[u8]>) -> Result<Self, BedrockDataError> {
         Self::from_versioned_bundle(bytes, env!("CARGO_PKG_VERSION"))
     }
     /// Decode and check a release bundle against its expected Salp version.
     /// Domain declaration/schema validation is performed by the domain consumers.
     pub fn from_versioned_bundle(
-        bytes: Arc<[u8]>,
+        bytes: Box<[u8]>,
         version: &str,
     ) -> Result<Self, BedrockDataError> {
         Self::decode_bundle(bytes, version, None)
@@ -618,7 +618,7 @@ impl BedrockData {
     /// available. The decoder owns the bytes throughout and checks the digest
     /// against the header just as on the synchronous path.
     pub async fn from_bundle_with_sha256(
-        bytes: Arc<[u8]>,
+        bytes: Box<[u8]>,
         sha256: impl AsyncFnOnce(&[u8]) -> Option<[u8; 32]>,
     ) -> Result<Self, BedrockDataError> {
         head_end(&bytes, bytes.len())?;
@@ -628,7 +628,7 @@ impl BedrockData {
 
     /// The bundle in `bytes`, whose body has `digest` if the host hashed it.
     fn decode_bundle(
-        bytes: Arc<[u8]>,
+        bytes: Box<[u8]>,
         version: &str,
         digest: Option<[u8; 32]>,
     ) -> Result<Self, BedrockDataError> {
@@ -673,7 +673,7 @@ impl BedrockData {
                 (path, entry)
             })
             .collect();
-        let source = Source::Bytes(Arc::default());
+        let source = Source::Bytes(Box::default());
         Self::from_parts(files, sections.into(), source, None, true)
     }
     /// The bundle of these files for Salp `version`, uncompressed, in one
@@ -1297,11 +1297,11 @@ mod tests {
                 payload,
             }
         }
-        fn assemble(&self) -> Arc<[u8]> {
+        fn assemble(&self) -> Box<[u8]> {
             self.assemble_with(|_| {})
         }
         /// The bundle, with `edit` applied to the section's compressed frame.
-        fn assemble_with(&self, edit: impl FnOnce(&mut Vec<u8>)) -> Arc<[u8]> {
+        fn assemble_with(&self, edit: impl FnOnce(&mut Vec<u8>)) -> Box<[u8]> {
             let index = encode_index(
                 self.entries
                     .iter()
@@ -1536,7 +1536,7 @@ mod tests {
                 bytes[..8].copy_from_slice(b"SALPDATA");
                 bytes[8..16].copy_from_slice(&size.to_le_bytes());
             }
-            let check = BedrockData::from_bundle_with_sha256(Arc::from(bytes), unexpected_hash);
+            let check = BedrockData::from_bundle_with_sha256(Box::new(bytes), unexpected_hash);
             assert!(matches!(
                 std::pin::pin!(check).poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Ready(Err(_))
@@ -1579,13 +1579,13 @@ mod tests {
     #[test]
     fn invalid_bundle_never_becomes_usable() {
         let parts = Parts::checkout();
-        let mut bytes = parts.assemble().to_vec();
+        let mut bytes = parts.assemble();
         *bytes.last_mut().expect("encoded bundle is non-empty") ^= 1;
-        assert!(BedrockData::from_bundle(bytes.into())
+        assert!(BedrockData::from_bundle(bytes)
             .expect_err("flipped bundle byte fails the checksum")
             .to_string()
             .contains("checksum"));
-        assert!(BedrockData::from_bundle(Arc::from(&b"SALPDATA"[..])).is_err());
+        assert!(BedrockData::from_bundle(Box::new(*b"SALPDATA")).is_err());
         for change in [
             "version",
             "format",
