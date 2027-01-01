@@ -44,14 +44,48 @@ pub fn copy_directory(
     destination: &Path,
     links: SymbolicLinks,
 ) -> Result<(), CopyError> {
+    copy_tree(source, destination, links, false)
+}
+
+/// A world owns its own db/LOCK. On Windows our exclusive lock also blocks
+/// a second handle from reading the file during the copy.
+pub(crate) fn copy_world(source: &Path, destination: &Path) -> Result<(), CopyError> {
+    copy_tree(source, destination, SymbolicLinks::Follow, true)
+}
+
+fn copy_tree(
+    source: &Path,
+    destination: &Path,
+    links: SymbolicLinks,
+    skip_db_lock: bool,
+) -> Result<(), CopyError> {
     if links == SymbolicLinks::Refuse && source.is_symlink() {
         return Err(CopyError::Link(source.to_owned()));
     }
     if clone_directory(source, destination) {
+        if skip_db_lock {
+            // macOS clones the whole directory at once, without opening files.
+            let lock = destination.join("db/LOCK");
+            match std::fs::remove_file(&lock) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(CopyError::io(&lock)(error)),
+            }
+        }
         return Ok(());
     }
     let mut files = Vec::new();
     create_directories(source, destination, links, &mut files)?;
+    if skip_db_lock {
+        let lock = source.join("db").join("LOCK");
+        files.retain(|(file, _)| {
+            if cfg!(windows) {
+                !file.as_os_str().eq_ignore_ascii_case(lock.as_os_str())
+            } else {
+                file != &lock
+            }
+        });
+    }
     copy_files(&files)
 }
 

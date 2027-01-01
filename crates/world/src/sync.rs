@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use salp_project_config::ProjectConfig;
 
-use crate::copy_directory::{copy_directory, CopyError, SymbolicLinks};
+use crate::copy_directory::{copy_world, CopyError};
 use crate::discover::{project_world_roots, read_project_config, select_minecraft_root};
 use crate::error::{Result, WorldError};
 
@@ -262,7 +262,10 @@ pub(crate) fn replace_world_directory(
     }
     let lock = |world: &Path| {
         let db = world.join("db");
-        if db.try_exists().map_err(|error| WorldError::from_io(&db, error))? {
+        if db
+            .try_exists()
+            .map_err(|error| WorldError::from_io(&db, error))?
+        {
             crate::world_db::WorldLock::acquire(&db).map(Some)
         } else {
             Ok(None)
@@ -272,7 +275,7 @@ pub(crate) fn replace_world_directory(
     let _destination_lock = lock(&destination)?;
     let work = work_directory(&parent)?;
     let staging = work.path().join("new");
-    copy_directory(source, &staging, SymbolicLinks::Follow).map_err(|error| match error {
+    copy_world(source, &staging).map_err(|error| match error {
         CopyError::Io { path, source } => WorldError::from_io(path, source),
         CopyError::Link(path) => WorldError::Io {
             path,
@@ -294,6 +297,10 @@ pub(crate) fn replace_world_directory(
         } else {
             format!("{work_name}-previous-{name}")
         });
+        // MoveFileW cannot rename a directory while we have db/LOCK open.
+        // On other systems keep both locks through installation and cleanup.
+        #[cfg(windows)]
+        drop(_destination_lock);
         rename_exclusive(&destination, &previous).map_err(|error| WorldError::Io {
             path: destination.clone(),
             message: format!("failed to stage existing world: {error}"),
@@ -569,6 +576,25 @@ mod tests {
             fs::create_dir_all(root.join("two/demo")).unwrap();
             check(root);
         });
+    }
+
+    #[test]
+    fn sync_leaves_the_database_lock_with_its_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        for world in [&source, &target] {
+            fs::create_dir_all(world.join("db")).unwrap();
+            fs::write(world.join("db/LOCK"), b"private").unwrap();
+        }
+        fs::write(source.join("LOCK"), b"unrelated").unwrap();
+        fs::write(source.join("db/CURRENT"), b"manifest").unwrap();
+        replace_world_directory(&source, &target, true, false).unwrap();
+        assert_eq!(fs::read(source.join("db/LOCK")).unwrap(), b"private");
+        assert!(!target.join("db/LOCK").exists());
+        assert_eq!(fs::read(target.join("LOCK")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(target.join("db/CURRENT")).unwrap(), b"manifest");
+        crate::world_db::WorldLock::acquire(&target.join("db")).unwrap();
     }
 
     #[test]
