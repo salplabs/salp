@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -11,8 +10,7 @@ import {
   type DirtyGuardRequest
 } from '../../composables/useDirtyWorkspaceGuard'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { createDocumentResource, createProjectDocumentResource } from '../resources/editorResources'
-import type { DocumentResource } from '../resources/editorResourceTypes'
+import { createDocumentResource } from '../resources/editorResources'
 import { EditorResourceRegistry } from '../resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { createFlowTab } from '~/features/flow/flowContracts'
@@ -531,8 +529,7 @@ describe('useIdeWorkspace', () => {
     const handle = workspace.resources.acquire('texture:test', () =>
       createDocumentResource({
         identity: 'texture:test',
-        sourcePath: 'RP/textures/cow.png',
-        readValue: readTextDocument
+        path: 'RP/textures/cow.png'
       })
     )
     await handle.resource.load('0', true)
@@ -570,7 +567,7 @@ describe('useIdeWorkspace', () => {
 
     it('marks every view of a file until it is saved or undone', async () => {
       const { workspace, resource, text, visual, state } = await twoViews()
-      workspace.configureDocuments({ saveText: async () => true })
+      workspace.resources.bindServices({ saveText: async () => true })
       const clean = { files: [], count: 0, tabs: [] }
       const unsaved = { files: ['BP/a.json'], count: 1, tabs: [text, visual] }
       expect(state()).toEqual(clean)
@@ -613,8 +610,7 @@ describe('useIdeWorkspace', () => {
       const handle = workspace.resources.acquire('texture:cow', () =>
         createDocumentResource({
           identity: 'texture:cow',
-          sourcePath: './RP\\textures\\cow.png',
-          readValue: readTextDocument
+          path: './RP\\textures\\cow.png'
         })
       )
       await handle.resource.load('0', true)
@@ -668,46 +664,49 @@ describe('useIdeWorkspace', () => {
   })
 
   it.each([
-    ['RP/particles/a.txt', 'RP/particles/a.json', '{"b":1}', { b: 1 }],
-    ['RP/particles/a.json', 'RP/particles/a.txt', '{"b":1}', '{"b":1}']
-  ])(
-    'keeps one document when %s becomes %s, and reads it as the new type',
-    async (from, to, text, value) => {
-      const workspace = useIdeWorkspace()
-      workspace.open({ path: from, content: '{}', preview: false })
-      const document = workspace.getResource(from)!
-      await document.flush()
-      await document.commit(text)
-      workspace.remapPath(from, to)
+    ['RP/particles/a.txt', 'RP/particles/a.json'],
+    ['RP/particles/a.json', 'RP/particles/a.txt']
+  ])('keeps one document when %s becomes %s, and whoever reads it', async (from, to) => {
+    const text = '{"b":1}'
+    const workspace = useIdeWorkspace()
+    workspace.open({ path: from, content: '{}', preview: false })
+    const document = workspace.getResource(from)!
+    document.readJson()
+    await document.flush()
+    await document.commit(text)
+    workspace.remapPath(from, to)
 
-      const kind = to.endsWith('.json') ? 'json' : 'text'
-      const studio = workspace.resources.acquire(
-        `document:${kind}:${to}`,
-        (): DocumentResource<unknown> => {
-          throw new Error('The file has a document already.')
-        }
-      )
-      await document.flush()
-      expect(studio.resource).toBe(document)
-      expect(workspace.resources.forPath(to)).toEqual([document])
-      expect(document.snapshot()).toMatchObject({ parsed: value, source: text, dirty: true })
-      await document.undo()
-      expect(document.snapshot()).toMatchObject({ source: '{}', dirty: false })
-      studio.release()
-    }
-  )
+    const studio = workspace.resources.acquireDocument(to)
+    await document.flush()
+    expect(studio.resource).toBe(document)
+    expect(workspace.resources.forPath(to)).toEqual([document])
+    expect(document.snapshot()).toMatchObject({ parsed: { b: 1 }, source: text, dirty: true })
+    await document.undo()
+    expect(document.snapshot()).toMatchObject({ parsed: {}, source: '{}', dirty: false })
+    studio.release()
+  })
 
-  it('reads a document again that a studio still shows when its type changes', async () => {
+  it('does not move an imported file onto one that is open', async () => {
+    const workspace = useIdeWorkspace()
+    const [from, to] = ['/downloads/a.txt', 'BP/a.txt']
+    workspace.open({ path: from, content: 'from', preview: false })
+    workspace.open({ path: to, content: 'to', preview: false })
+    const documents = [workspace.getResource(from), workspace.getResource(to)]
+    expect(() => workspace.adoptExternalPath(from, to)).toThrow(`${to} is still open`)
+    expect([workspace.getResource(from), workspace.getResource(to)]).toEqual(documents)
+    expect(workspace.groupStore.listTabs().map(tab => tab.path)).toEqual([from, to])
+  })
+
+  it('refuses a broken replacement for as long as its path says JSON', async () => {
     const workspace = useIdeWorkspace()
     workspace.open({ path: 'a.txt', content: '{"b":1}', preview: false })
     const document = workspace.getResource('a.txt')!
-    const studio = workspace.resources.acquire(document.identity, () => document)
     await document.flush()
-    expect(document.snapshot().parsed).toBe('{"b":1}')
+    expect(await document.commit('{"b":')).toBe(true)
+    await document.undo()
     workspace.remapPath('a.txt', 'a.json')
-    await document.flush()
-    expect(document.snapshot().parsed).toEqual({ b: 1 })
-    studio.release()
+    expect(await document.commit('{"b":')).toBe(false)
+    expect(document.snapshot()).toMatchObject({ source: '{"b":1}', dirty: false })
   })
 
   it('parses JSONC comments on a shared resource immediately via the shared tape', async () => {
@@ -715,18 +714,12 @@ describe('useIdeWorkspace', () => {
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }
     ])
     const document = workspace.getByPath('BP/demo.jsonc')!
-    const { resource, release } = workspace.resources.acquire(
-      workspace.getResource(document.path)!.identity,
-      (): DocumentResource<unknown> => {
-        throw new Error('The document has a resource already.')
-      }
-    )
-    expect(resource).toBe(workspace.getResource(document.path))
+    const resource = workspace.getResource(document.path)!
+    resource.readJson()
     await resource.flush()
 
     expect(resource.parsed.value).toEqual({ value: 1 })
     expect(resource.dirty.value).toBe(false)
-    release()
   })
 
   it('parses a document only while someone needs more than its text', async () => {
@@ -752,12 +745,7 @@ describe('useIdeWorkspace', () => {
       type(9, 10, '3')
       await resource.flush()
 
-      const { release } = workspace.resources.acquire(
-        resource.identity,
-        (): DocumentResource<unknown> => {
-          throw new Error('The document has a resource already.')
-        }
-      )
+      const release = resource.readJson()
       await resource.flush()
       expect(resource.snapshot()).toMatchObject({ parsed: { value: 3 }, loading: false })
       expect(wholeReads).toHaveBeenCalledTimes(1)
@@ -777,14 +765,37 @@ describe('useIdeWorkspace', () => {
     }
   })
 
+  it('keeps a draft unsaved when a studio has its file already', async () => {
+    const workspace = useIdeWorkspace()
+    const studio = workspace.resources.acquire('document:json:bp/demo.json', () =>
+      createDocumentResource({
+        identity: 'document:json:bp/demo.json',
+        initialSource: '{"from":"disk"}',
+        path: 'BP/demo.json'
+      })
+    )
+    await studio.resource.flush()
+
+    workspace.openInBackground({
+      path: 'BP/demo.json',
+      content: '{"from":"draft"}',
+      baseline: '{"from":"disk"}',
+      dirty: true
+    })
+    await studio.resource.flush()
+    expect(studio.resource.snapshot()).toMatchObject({ source: '{"from":"draft"}', dirty: true })
+    await studio.resource.undo()
+    expect(studio.resource.snapshot()).toMatchObject({ source: '{"from":"disk"}', dirty: false })
+    studio.release()
+  })
+
   it('hydrates document metadata from a preview-created source resource', async () => {
     const workspace = useIdeWorkspace()
     const previewResource = workspace.resources.acquire('document:json:bp/demo.json', () =>
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '',
-        readValue: doc => JSON.parse(doc.text.toString()),
-        sourcePath: 'BP/demo.json'
+        path: 'BP/demo.json'
       })
     )
     await previewResource.resource.flush()
@@ -804,18 +815,13 @@ describe('useIdeWorkspace', () => {
   it('waits for canonical source loading when reading a live resource', async () => {
     const workspace = useIdeWorkspace()
     let releaseRead: ((source: string) => void) | undefined
-    const handle = workspace.resources.acquire('document:json:bp/live.json', () =>
-      createProjectDocumentResource({
-        identity: 'document:json:bp/live.json',
-        path: () => 'BP/live.json',
-        initialSource: '',
-        readValue: readTextDocument,
-        load: () =>
-          new Promise<string>(resolve => {
-            releaseRead = resolve
-          })
-      })
-    )
+    workspace.resources.bindServices({
+      readExternalText: () =>
+        new Promise<string>(resolve => {
+          releaseRead = resolve
+        })
+    })
+    const handle = workspace.resources.acquireDocument('BP/live.json')
 
     let settled = false
     const source = workspace.readResourceSource('BP/live.json').then(value => {
@@ -837,8 +843,7 @@ describe('useIdeWorkspace', () => {
       createDocumentResource({
         identity: 'document:json:bp/demo.json',
         initialSource: '{"live":true}',
-        readValue: doc => JSON.parse(doc.text.toString()),
-        sourcePath: 'BP/demo.json'
+        path: 'BP/demo.json'
       })
     )
     await document.resource.commit('{"live":true}\n', { allowInvalid: true })
@@ -884,7 +889,7 @@ describe('resource-owned Save All', () => {
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const readExternalText = vi.fn(async () => 'canonical')
-    workspace.configureDocuments({ readExternalText })
+    workspace.resources.bindServices({ readExternalText })
     await expect(resource.revert()).resolves.toBe(true)
     expect(readExternalText).toHaveBeenCalledExactlyOnceWith('hidden.ts')
     expect(resource.source.value).toBe('canonical')
@@ -897,7 +902,7 @@ describe('resource-owned Save All', () => {
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')
     const saveText = vi.fn(async () => true)
-    workspace.configureDocuments({ saveText })
+    workspace.resources.bindServices({ saveText })
     await workspace.saveAll()
     expect(saveText).toHaveBeenCalledExactlyOnceWith('hidden.ts', 'edited')
     expect(workspace.dirtyCount()).toBe(0)
@@ -906,7 +911,7 @@ describe('resource-owned Save All', () => {
 
   it('continues after failure and leaves only the failed owner dirty', async () => {
     const workspace = useIdeWorkspace()
-    workspace.configureDocuments({
+    workspace.resources.bindServices({
       saveText: async path => {
         if (path === 'failed.ts') throw new Error('Permission denied')
         return true
@@ -927,7 +932,7 @@ describe('resource-owned Save All', () => {
   it('persists canonical sources once when a collection and background view share them', async () => {
     const workspace = useIdeWorkspace()
     const saveText = vi.fn(async () => true)
-    workspace.configureDocuments({ saveText })
+    workspace.resources.bindServices({ saveText })
     workspace.openInBackground({ path: 'shared.ts', content: 'old' })
     const source = workspace.getResource('shared.ts')!
     await source.commit('edited')
@@ -952,7 +957,7 @@ describe('resource-owned Save All', () => {
           releases.push(() => resolve(true))
         })
     )
-    workspace.configureDocuments({ saveText })
+    workspace.resources.bindServices({ saveText })
     // Exceed SAVE_ALL_CONCURRENCY (8) so file-8.ts stays queued behind the active batch.
     for (let index = 0; index < 9; index++) {
       const path = `file-${index}.ts`
@@ -977,7 +982,7 @@ describe('resource-owned Save All', () => {
           finish = () => resolve(true)
         })
     )
-    workspace.configureDocuments({ saveText })
+    workspace.resources.bindServices({ saveText })
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     await workspace.getResource('hidden.ts')!.commit('edited')
     const [request, writeRequest] = createSignal<DirtyGuardRequest | null>(null)
@@ -1009,7 +1014,7 @@ describe('resource-owned Save All', () => {
           finish = () => resolve(true)
         })
     )
-    workspace.configureDocuments({ saveText })
+    workspace.resources.bindServices({ saveText })
     workspace.openInBackground({ path: 'hidden.ts', content: 'old' })
     const resource = workspace.getResource('hidden.ts')!
     await resource.commit('edited')

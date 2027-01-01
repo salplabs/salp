@@ -1,10 +1,5 @@
-import type { EditorDocument, Text, LineEnding } from '@salplabs/pegea/document'
+import type { Text, LineEnding } from '@salplabs/pegea/document'
 import type { DraftSource, TextSplice, TextVersion } from '@salplabs/ide-runtime/protocol'
-
-/** Returns the text with the line endings of the file. The editor itself uses LF. */
-export function readTextDocument(_document: EditorDocument, source: SourceText): string {
-  return source.toString()
-}
 
 /** Text inside of the editor only has `\n`, so files keep their line ending beside it. */
 export function readSource(source: string): { normalized: string; ending: LineEnding } {

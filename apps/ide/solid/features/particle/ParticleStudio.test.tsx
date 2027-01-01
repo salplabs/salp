@@ -121,6 +121,7 @@ async function fixture(initialSource = source, extra: Record<string, unknown> = 
     previewResource: preview as never,
     ...(extra.props as object)
   }))
+  f.resource.readJson()
   cleanups.push(() => {
     f.dispose()
     preview.dispose()
@@ -354,17 +355,15 @@ it('keeps the movement control while the keyboard is in it', async () => {
 
 it.each([
   ['opens with the value of a restored draft', source.replace(':5', ':7'), '7/s'],
-  ['opens a restored draft that is broken', '{"particle_effect": ', 'Unexpected end of JSON input']
+  ['opens a restored draft that is broken', '{"particle_effect": ', 'This file is not valid JSON.']
 ])('%s', async (_, draft, shown) => {
   const f = await fixture()
-  // While only its text is in use, nobody parses the document.
-  f.resource.useParsed!(false)
   await f.resource.restoreDraft(draft, source, source)
-  f.resource.useParsed!(true)
   const view = render(() => <ParticleEditor model={f.model()} />)
   cleanups.push(view.unmount)
   await opens(() => view.queryByRole('status', { name: 'Loading Particle Studio' }))
   expect(view.container.textContent).toContain(shown)
+  expect(f.resource.snapshot()).toMatchObject({ source: draft, dirty: true })
 })
 
 it('stands still while it waits behind another tab', async () => {
@@ -609,12 +608,12 @@ it('shows the effects an effect starts as parts, each with its own recipe', asyn
     'RP/particles/test.json': flash,
     'RP/particles/debris.json': debris
   }
-  const child = createDocumentResource<unknown>({
+  const child = createDocumentResource({
     identity: 'document:debris',
-    sourcePath: 'RP/particles/debris.json',
-    initialSource: debris,
-    readValue: doc => JSON.parse(doc.text.toString())
+    path: 'RP/particles/debris.json',
+    initialSource: debris
   })
+  child.readJson()
   await child.flush()
   cleanups.push(() => child.dispose())
   const { f, view } = await mounted(flash, {

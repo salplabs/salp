@@ -345,7 +345,7 @@ it('reads external geometry and text alongside a project without changing its au
     disk: true
   })
   f.read.mockResolvedValue(new TextEncoder().encode('{"minecraft:geometry":[]}'))
-  f.documents.configureDocuments({
+  f.documents.resources.bindServices({
     readExternalText: f.files.readText,
     saveText: async (path, source) => {
       await f.services.saveBytes(path, new TextEncoder().encode(source))
@@ -555,9 +555,8 @@ it('routes direct document-resource saves and reverts to the external text host'
   })
   const text = createProjectDocumentResource({
     identity: `text:${f.path}`,
-    path: () => f.path,
+    path: f.path,
     initialSource: disk,
-    readValue: doc => JSON.parse(doc.text.toString()),
     services: f.services.resources()
   })
   try {
@@ -646,7 +645,7 @@ function openExternalText(f: ReturnType<typeof fixture>) {
     disk.text = new TextDecoder().decode(bytes)
   })
   const services = f.services.resources()
-  f.documents.configureDocuments({
+  f.documents.resources.bindServices({
     readExternalText: services.readExternalText,
     saveText: services.saveText,
     publishOverlay: services.publishOverlay

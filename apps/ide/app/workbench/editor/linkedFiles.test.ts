@@ -35,7 +35,7 @@ describe('linked files', () => {
         { path: A, update: set(2) },
         { path: 'BP/missing.json', update: set(2) }
       ])
-    ).rejects.toThrow('not found')
+    ).rejects.toThrow('BP/missing.json does not exist.')
     expect(await live(A)).toBe('{"value":1}')
     await expect(
       files.edit([{ path: '__vanilla__/release/1.21.100/a.json', update: set(2) }])
@@ -65,7 +65,7 @@ describe('linked files', () => {
 
   it('creates an optional file on save and forgets it on revert', async () => {
     const { disk, files } = linkedFilesFixture({})
-    const document = files.open('salp/layout.json', true)
+    const document = files.open('salp/layout.json')
     await document.flush?.()
     await document.edit(() => '{"x":1}')
     await files.revert()

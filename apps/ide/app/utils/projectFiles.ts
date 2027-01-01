@@ -6,7 +6,7 @@ import { readSource } from '~/workbench/editor/sourceText'
 import { mapConcurrent } from '@salplabs/task-queue'
 import { ensureProjectParentDirectories } from './projectAssetWriter'
 import { dispatchWorkspaceMutations, type WorkspaceMutation } from './workspaceEvents'
-import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isNotFound } from '~/utils/notFound'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ProjectOperation, CaptureFileChangeNotifications } from './projectOperation'
 
@@ -146,7 +146,10 @@ export function writeEntries(
   const path = change.kind === 'copy' ? change.to : change.path
   if (change.kind === 'rename')
     return controller.renamePath(path, change.to, {
-      renameOnDisk: () => fs.rename(path, change.to),
+      async renameOnDisk() {
+        documents.resources.assertCanMove(path, change.to)
+        await fs.rename(path, change.to)
+      },
       publishMutation: () => publish([change]),
       remap(from, to) {
         assertCurrent()

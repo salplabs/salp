@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal } from '@solidjs/signals'
@@ -230,7 +229,8 @@ describe('useIdeDocumentPersistence', () => {
         editor: () => null,
         captureFileChangeNotifications: () => notifyWorkspaceFileChange
       })
-      documents.configureDocuments({
+      documents.resources.bindServices({
+        readText: async () => disk,
         saveText: (path, content) => persistence.onSave({ path, content }),
         publishOverlay: (path, source, dirty) => persistence.onOverlay({ path, source, dirty })
       })
@@ -239,8 +239,7 @@ describe('useIdeDocumentPersistence', () => {
       if (initiallyDirty) await document.commit('{"weight":2}')
       const handle = acquireLinkedFiles({
         tab: { id: 'studio' } as never,
-        resources: documents.resources,
-        services: { readText: async () => disk }
+        resources: documents.resources
       })
       try {
         expect(await handle.resource.edit([{ path, update: () => next }])).not.toBeNull()
@@ -300,7 +299,7 @@ describe('useIdeDocumentPersistence', () => {
         documents.openInBackground({ path, content: '{}' })
         await documents.getResource(path)!.commit('{"edited":true}')
       }
-      documents.configureDocuments({
+      documents.resources.bindServices({
         saveText: (path, content) => persistence.onSave({ path, content })
       })
       const saving = documents.saveAll()
@@ -535,10 +534,9 @@ describe('useIdeDocumentPersistence', () => {
         closeFile
       })[0]
     })
-    const resource: DocumentResource<string> = createProjectDocumentResource({
+    const resource: DocumentResource = createProjectDocumentResource({
       identity: 'a.json',
-      path: () => 'a.json',
-      readValue: readTextDocument,
+      path: 'a.json',
       initialSource: '1',
       services: {
         readExternalText: readText,
@@ -1020,7 +1018,7 @@ describe('save completion ownership', () => {
       documents: documents as never,
       editor: () => null
     })
-    documents.configureDocuments({
+    documents.resources.bindServices({
       saveText: (path, content) => persistence.onSave({ path, content })
     })
     documents.openInBackground({ path, content: disk })
@@ -1189,15 +1187,14 @@ describe('Flow first sidecar persistence', () => {
       const writeText = vi.fn(async (path: string, value: string) => {
         disk.set(path, value)
       })
-      const resources = new EditorResourceRegistry()
+      const resources = new EditorResourceRegistry({
+        parseJsonc: source => JSON.parse(source),
+        readExternalText: readText,
+        saveText: (path, source) => persistence.onSave({ path, content: source })
+      })
       const setup = createFlowSession({
         tab: createFlowTab({ path: sourcePath, documentId: 'demo' }),
-        resources,
-        services: {
-          parseJsonc: source => JSON.parse(source),
-          readExternalText: readText,
-          saveText: (path, source) => persistence.onSave({ path, content: source })
-        }
+        resources
       })
       const flow = setup.resources[0]!.resource as FlowResource
       const source = flow.sourceDocuments.value.source!

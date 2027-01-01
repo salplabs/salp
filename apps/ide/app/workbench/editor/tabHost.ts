@@ -4,7 +4,7 @@ import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/si
 import { createLifetime } from '~/runtime/owner'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { recoveryFeatureSlot } from './tabGroups'
-import type { EditorDefinitionRegistry, EditorServices, EditorSession } from './editorDefinitions'
+import type { EditorDefinitionRegistry, EditorSession } from './editorDefinitions'
 import { editorPanelWorkspaceKey } from '../panels/editorPanelLayoutCache'
 import { normalizeDocumentPath } from './documentIdentity'
 import { TabStateStore } from './tabState'
@@ -17,7 +17,11 @@ import {
   type SerializedEditorTab
 } from './editorTabRecovery'
 import { EditorResourceRegistry, type EditorResourceHandle } from '../resources/editorResourceStore'
-import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
+import type {
+  AnyEditorResource,
+  DocumentResource,
+  DocumentStart
+} from '../resources/editorResources'
 import { historyControllerFor } from '../resources/editorResources'
 import { releaseAll } from '../resources/resourceOwnership'
 import { flushResourceWork, hasTrackedResourceWork } from '../resources/resourcePendingWork'
@@ -66,7 +70,6 @@ export class TabHost {
   private readonly lifetime = createLifetime()
   readonly state: TabStateStore
   readonly resources: EditorResourceRegistry
-  services: EditorServices
   private registry: EditorDefinitionRegistry | null
   private definitionVersion = 0
   private readonly definitionState = createSignal(0)
@@ -79,7 +82,7 @@ export class TabHost {
   private pinConfiguredTab?: (tabId: string) => void
   private readonly documentEdits = new Map<string, () => void>()
   private readonly instances = new Map<string, TabInstance>()
-  private readonly documentResources = new Map<string, EditorResourceHandle<AnyEditorResource>>()
+  private readonly documentResources = new Map<string, EditorResourceHandle<DocumentResource>>()
   private readonly closing = new Map<string, Promise<void>>()
   private readonly sessionHandles = new Map<
     string,
@@ -91,20 +94,14 @@ export class TabHost {
     registry?: EditorDefinitionRegistry
     state?: TabStateStore
     resources?: EditorResourceRegistry
-    services?: EditorServices
   }) {
     this.registry = options?.registry ?? null
     this.state = options?.state ?? new TabStateStore()
     this.resources = options?.resources ?? new EditorResourceRegistry()
-    this.services = options?.services ?? {}
   }
 
   get definitionRegistry(): EditorDefinitionRegistry | null {
     return this.registry
-  }
-
-  configureServices(services: EditorServices): void {
-    this.services = services
   }
 
   configureTabs(tabs: () => readonly IdeTab[], pin?: (tabId: string) => void): void {
@@ -264,22 +261,18 @@ export class TabHost {
   }
 
   /** Keep a background source alive until its owning document closes. */
-  retainDocumentResource<T extends AnyEditorResource>(
+  retainDocumentResource(
     documentId: string,
-    identity: string,
-    factory: () => T
-  ): T {
+    path: string,
+    start?: DocumentStart
+  ): DocumentResource {
     const existing = this.documentResources.get(documentId)
-    if (existing) return existing.resource as T
-    const handle = this.resources.acquire(identity, factory, true)
-    this.documentResources.set(documentId, handle as EditorResourceHandle<AnyEditorResource>)
-    const resource = handle.resource
-    if (resource.kind === 'document') {
-      const stop = (resource as DocumentResource<unknown>).subscribeEdits?.(() =>
-        this.pinResourceViews(resource)
-      )
-      if (stop) this.documentEdits.set(documentId, stop)
-    }
+    if (existing) return existing.resource
+    const handle = this.resources.acquireDocument(path, start)
+    this.documentResources.set(documentId, handle)
+    const { resource } = handle
+    const stop = resource.subscribeEdits?.(() => this.pinResourceViews(resource))
+    if (stop) this.documentEdits.set(documentId, stop)
     return resource
   }
 
@@ -327,6 +320,7 @@ export class TabHost {
 
   /** A rename keeps mounted resources/history alive while their ownership metadata moves. */
   remapPaths(from: string, to: string, remapTabs: () => void, adoptReadonly = false): void {
+    this.resources.assertCanMove(from, to)
     this.pathRemapDepth++
     this.adoptingReadonly = adoptReadonly
     try {
@@ -382,13 +376,7 @@ export class TabHost {
     let setup: ReturnType<typeof definition.createSession>
     try {
       if (tab.readonly) owner.run(() => onCleanup(retainReadonlyResourcePath(tab.path)))
-      setup = owner.run(() =>
-        definition.createSession({
-          tab,
-          resources: this.resources,
-          services: this.services
-        })
-      )!
+      setup = owner.run(() => definition.createSession({ tab, resources: this.resources }))!
     } catch (error) {
       owner.dispose()
       throw error
@@ -436,7 +424,7 @@ export class TabHost {
     const instance: TabInstance = {
       tab,
       identity,
-      workspaceKey: editorPanelWorkspaceKey(this.services.authoredProject),
+      workspaceKey: editorPanelWorkspaceKey(this.resources.services.authoredProject),
       definition,
       viewState,
       updateViewState: edit => {
@@ -468,7 +456,7 @@ export class TabHost {
       // Pin at command admission, before parsing or native publication can yield.
       const documents = resources.filter(
         resource => resource.kind === 'document'
-      ) as DocumentResource<unknown>[]
+      ) as DocumentResource[]
       const subscriptions = documents.flatMap(resource =>
         resource.subscribeEdits
           ? [
@@ -510,7 +498,7 @@ export class TabHost {
   }
 
   /** The tab's text files with unsaved edits, those its studio changes beside its own included. */
-  unsavedDocuments(tabId: string): DocumentResource<unknown>[] {
+  unsavedDocuments(tabId: string): DocumentResource[] {
     const tab = this.tabs().find(tab => tab.id === tabId)
     const resources =
       this.instances.get(tabId)?.resources ??
@@ -519,7 +507,7 @@ export class TabHost {
       .flatMap(resource => [...(resource.sourcePaths ?? []), ...(resource.heldPaths ?? [])])
       .flatMap(path => this.resources.forPath(path))
       .filter(
-        (resource): resource is DocumentResource<unknown> =>
+        (resource): resource is DocumentResource =>
           resource.kind === 'document' && hasUnsavedResourceChanges(resource)
       )
     return [...new Set(documents)]

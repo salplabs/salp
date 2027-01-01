@@ -10,7 +10,7 @@ import type { FeatureRuntime } from './featureRuntime'
 
 /** Host services only; each studio owns its native Solid graph directly. */
 export function featureStateRuntime(
-  document?: DocumentResource<unknown>,
+  document?: DocumentResource,
   viewState?: Record<string, unknown>
 ): FeatureRuntime {
   return {

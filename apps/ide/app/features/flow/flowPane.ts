@@ -71,8 +71,8 @@ prepareGraphs()
 
 export interface FlowPaneOptions {
   readonly filePath: string
-  readonly source: DocumentResource<unknown>
-  readonly layout: DocumentResource<unknown>
+  readonly source: DocumentResource
+  readonly layout: DocumentResource
   readonly viewState?: Record<string, unknown>
   openSource?(): void
   saveState?(state: FlowEditorViewState): void
@@ -488,7 +488,7 @@ export class FlowPane implements Host {
     return `flow-${++actionCount}`
   }
 
-  private latest(direction: 'undo' | 'redo'): DocumentResource<unknown> | null {
+  private latest(direction: 'undo' | 'redo'): DocumentResource | null {
     const { source, layout } = this.options
     const at = direction === 'undo' ? -1 : 0
     const mine = source.transactionEntries(direction).at(at)

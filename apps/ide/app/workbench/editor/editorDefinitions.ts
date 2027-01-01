@@ -32,8 +32,8 @@ export type EditorDefinitionRegistry = {
 
 export type EditorSessionFactoryContext = {
   tab: IdeTab
+  /** Also has the services of the project. */
   resources: EditorResourceRegistry
-  services: EditorServices
 }
 
 export type EditorServices = ProjectResourceServices & {

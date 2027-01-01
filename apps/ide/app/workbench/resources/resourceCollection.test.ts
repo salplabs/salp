@@ -1,12 +1,11 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { expect, it } from 'vitest'
 import { createDocumentResource } from './documentResource'
 import { createResourceCollection } from './resourceCollection'
 
 it('drains every member before close releases them, even when another member fails', async () => {
   let finish!: () => void
-  const a = createDocumentResource({ identity: 'a', readValue: readTextDocument })
-  const b = createDocumentResource({ identity: 'b', readValue: readTextDocument })
+  const a = createDocumentResource({ identity: 'a' })
+  const b = createDocumentResource({ identity: 'b' })
   await Promise.all([a.load('a', true), b.load('b', true)])
   await a
     .edit(() => {

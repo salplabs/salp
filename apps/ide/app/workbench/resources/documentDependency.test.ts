@@ -4,9 +4,9 @@ import { createDocumentResource } from './documentResource'
 it('updates the native text snapshot immediately after commit and undo', async () => {
   const resource = createDocumentResource({
     identity: 'native-only',
-    initialSource: '0',
-    readValue: doc => Number(doc.text.toString())
+    initialSource: '0'
   })
+  resource.readJson()
   try {
     await resource.flush()
     await expect(resource.commit('1')).resolves.toBe(true)

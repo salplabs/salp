@@ -70,7 +70,7 @@ function DiffContent(props: { model: DocumentStudioModel<DiffProps> }) {
     | {
         path: string
         context: GitEditorContext
-        resource: import('../../../app/workbench/resources/editorResources').DocumentResource<unknown>
+        resource: import('../../../app/workbench/resources/editorResources').DocumentResource
       }
     | undefined
   >(undefined)

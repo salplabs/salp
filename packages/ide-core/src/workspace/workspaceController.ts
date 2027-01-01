@@ -578,8 +578,8 @@ export class WorkspaceController {
             { cause: error }
           )
         }
-        this.sources.remap(from, to)
         ops.remap(from, to)
+        this.sources.remap(from, to)
       } catch (cause) {
         failures.push(cause)
       }

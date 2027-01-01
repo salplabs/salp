@@ -5,11 +5,16 @@ import {
   WorkspaceResourceRegistry,
   type EditorResourceHandle as ResourceHandle
 } from '@salplabs/ide-core/workspace'
-import type { AnyEditorResource, DocumentResource } from './editorResources'
-import { normalizeDocumentPath } from '../editor/documentIdentity'
+import { createProjectDocumentResource } from './documentResource'
+import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
+import type { EditorServices } from '../editor/editorDefinitions'
+import { documentPathSuffix, normalizeDocumentPath } from '../editor/documentIdentity'
 
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
 export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T>
+
+const isDocument = (resource: AnyEditorResource): resource is DocumentResource =>
+  resource.kind === 'document'
 
 function hasConflict(resource: AnyEditorResource): boolean {
   const { conflict, sourceConflict } = resource as {
@@ -33,8 +38,10 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   readonly unsavedCount: Accessor<number>
   /** Call it after resources moved to other paths, which they don't say themselves. */
   readonly pathsChanged: () => void
+  private openedDocuments = 0
+  private project: { services: EditorServices }
 
-  constructor() {
+  constructor(services: EditorServices = {}) {
     const lifetime = createLifetime()
     const [read, publish] = lifetime.run(() => createSignal<readonly AnyEditorResource[]>([]))!
     let inventory: () => AnyEditorResource[] = () => []
@@ -44,13 +51,10 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     }
     super({ normalizePath: normalizeDocumentPath, inventoryChanged: changed })
     inventory = () => super.list()
+    this.project = { services }
     this.lifetime = lifetime
     this.read = read
-    this.pathsChanged = () => {
-      for (const resource of inventory())
-        if (resource.kind === 'document') (resource as DocumentResource<unknown>).pathChanged?.()
-      changed()
-    }
+    this.pathsChanged = changed
     this.unsaved = lifetime.run(() =>
       createMemo(() => new Set(read().filter(resource => resource.dirty.value)), {
         equals: (before, next) =>
@@ -77,36 +81,63 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     return saved
   }
 
-  /** How many users of a document need more than its text. */
-  private readonly parsedUsers = new WeakMap<AnyEditorResource, number>()
+  /**
+   * What the files of the open project are read, saved and published with. An editor takes them
+   * when it opens, because the next project gets its own.
+   */
+  get services(): EditorServices {
+    return this.project.services
+  }
 
-  /** Documents are only parsed while someone acquired them without `readsTextOnly`. */
-  override acquire<T extends AnyEditorResource>(
-    identity: string,
-    factory: EditorResourceFactory<T>,
-    readsTextOnly = false
-  ): EditorResourceHandle<T> {
-    const handle = this.acquireOwned(identity, factory)
-    const { resource } = handle
-    if (resource.kind !== 'document') return handle
-    const countUser = (added: number) => {
-      const users = (this.parsedUsers.get(resource) ?? 0) + added
-      this.parsedUsers.set(resource, users)
-      ;(resource as DocumentResource<unknown>).useParsed?.(users > 0)
-    }
-    countUser(readsTextOnly ? 0 : 1)
-    let isReleased = readsTextOnly
-    return {
-      ...handle,
-      release: () => {
-        if (!isReleased) countUser(-1)
-        isReleased = true
-        handle.release()
-      }
+  /** Also reaches documents that were opened before there were any. */
+  bindServices(services: EditorServices): void {
+    this.project.services = services
+  }
+
+  /** The next project starts without any. Documents that are still closing keep theirs. */
+  retireServices(): void {
+    this.project = { services: {} }
+  }
+
+  documents(): DocumentResource[] {
+    return this.list().filter(isDocument)
+  }
+
+  documentAt(path: string | null | undefined): DocumentResource | undefined {
+    return this.forPath(path).find(isDocument)
+  }
+
+  /**
+   * The one document of a file: its text, undo history and disk state. Whoever asks first opens
+   * it, and `start` is for a caller that has the text already. Everyone else shares it, whatever
+   * they read in it. It keeps its identity when the file moves.
+   */
+  acquireDocument(path: string, start?: DocumentStart): EditorResourceHandle<DocumentResource> {
+    const identity = this.documentAt(path)?.identity ?? `document:${++this.openedDocuments}`
+    const { project } = this
+    return this.acquire(identity, () =>
+      createProjectDocumentResource({
+        identity,
+        path,
+        get services() {
+          return project.services
+        },
+        ...start
+      })
+    )
+  }
+
+  /** A file has one document, so none can move to where another one is. */
+  assertCanMove(from: string, to: string): void {
+    for (const document of this.documents()) {
+      const suffix = documentPathSuffix(document.path, from)
+      const there = suffix === null ? undefined : this.documentAt(to + suffix)
+      if (there && there !== document)
+        throw new Error(`${there.path} is still open or has unsaved changes.`)
     }
   }
 
-  private acquireOwned<T extends AnyEditorResource>(
+  override acquire<T extends AnyEditorResource>(
     identity: string,
     factory: EditorResourceFactory<T>
   ): EditorResourceHandle<T> {

@@ -31,11 +31,12 @@ function createStructureSession(context: EditorSessionFactoryContext): EditorSes
   if (context.tab.kind !== 'structure')
     throw new Error('Structure session factory received another tab kind.')
   const resources = /\.mcstructure$/i.test(context.tab.path)
-    ? [acquireStructureResource(context.tab.path, context.resources, context.services)]
+    ? [acquireStructureResource(context.tab.path, context.resources)]
     : [
-        acquireJigsawPreviewResource(context.tab.path, context.resources, context.services),
+        acquireJigsawPreviewResource(context.tab.path, context.resources),
         acquireLinkedFiles(context)
       ]
+  const { services } = context.resources
   // The service binding survives mode replacement and revokes foreign activations.
   let previous: StructurePreviewContext | null | undefined
   let revision: string | undefined
@@ -43,10 +44,7 @@ function createStructureSession(context: EditorSessionFactoryContext): EditorSes
   return {
     resources,
     context: () => {
-      const value = context.services.getContext?.('structure') as
-        | StructurePreviewContext
-        | null
-        | undefined
+      const value = services.getContext?.('structure') as StructurePreviewContext | null | undefined
       const vanilla = parseVanillaResourcePath(context.tab.path)
       if (value === previous && vanilla?.version.revision === revision) return effective
       previous = value

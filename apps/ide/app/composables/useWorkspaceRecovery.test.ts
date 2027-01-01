@@ -61,8 +61,11 @@ function fixture(
   )
   const documents = createIdeDocuments()
   const registration = configureIdeFeatureEditors(documents.tabHost)
-  documents.configureDocuments({ readExternalText: readText, saveText: writeText })
-  documents.tabHost.configureServices({ readText, readExternalText: readText })
+  documents.resources.bindServices({
+    readText,
+    readExternalText: readText,
+    saveText: writeText
+  })
   let snapshot: WorkspaceRecoverySnapshot | null = null
   const memory: WorkspaceRecoveryStore = store ?? {
     load: vi.fn(async () => (snapshot ? structuredClone(snapshot) : null)),
@@ -477,7 +480,7 @@ describe('workspace recovery', () => {
     }
     vi.spyOn(fs, 'readText').mockImplementation(refuse)
     vi.spyOn(fs, 'readBytes').mockImplementation(refuse)
-    test.documents.configureDocuments({ readExternalText: path => fs.readText(path) })
+    test.documents.resources.bindServices({ readExternalText: path => fs.readText(path) })
     const openPaths = () => test.documents.tabs().map(tab => 'path' in tab && tab.path)
     try {
       await test.recovery.open(test.project.currentProject()!)

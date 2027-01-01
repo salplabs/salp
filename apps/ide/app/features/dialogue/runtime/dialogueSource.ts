@@ -101,7 +101,7 @@ export class DialogueSource {
   private readonly reader: TapeReader
   constructor(
     readonly document: EditorDocument,
-    private readonly resource?: DocumentResource<unknown>
+    private readonly resource?: DocumentResource
   ) {
     this.reader = new TapeReader(document, (isWhole, changes) => this.follow(isWhole, changes))
     this.tape = this.reader.shared.tape

@@ -4,16 +4,9 @@ import { documentStudioFixture } from '../../runtime/editor/remainders/documentS
 import { useDocumentStudio } from '../studio/useDocumentStudio'
 import { createDialogueStudio } from '../../../app/features/dialogue/runtime/createDialogueStudio'
 import { parseDialogueModel, type DialogueScene } from '../../../app/features/dialogue/model'
-import { blankJsoncComments } from '@salplabs/json-source'
 
 async function open(source: string) {
-  const f = await documentStudioFixture(
-    'dialogue',
-    source,
-    modelValue => ({ modelValue }),
-    true,
-    value => JSON.parse(blankJsoncComments(value))
-  )
+  const f = await documentStudioFixture('dialogue', source, modelValue => ({ modelValue }))
   const [api, stop] = createRoot(dispose => {
     const feature = useDocumentStudio(f.model())
     return [createDialogueStudio(feature), dispose] as const

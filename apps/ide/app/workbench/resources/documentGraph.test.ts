@@ -1,7 +1,9 @@
 import { whenSettled as settled } from '~/runtime/settled'
 import { createEffect, createRoot } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createDocumentResource, createProjectDocumentResource } from './documentResource'
+import { createDocumentResource } from './documentResource'
+import type { DocumentResourceOptions } from './editorResourceTypes'
+import { ParsedValue } from './parsedValue'
 
 const owners: Array<() => void> = []
 afterEach(() => {
@@ -10,6 +12,7 @@ afterEach(() => {
     .reverse()
     .forEach(dispose => dispose())
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 function owned<T>(create: () => T): T {
   return createRoot(dispose => {
@@ -17,17 +20,19 @@ function owned<T>(create: () => T): T {
     return create()
   })
 }
+function ownedJson(options: DocumentResourceOptions) {
+  const resource = owned(() => createDocumentResource(options))
+  resource.readJson()
+  return resource
+}
 it('keeps an immediate transaction draft and publishes an atomic native document snapshot', async () => {
-  const resource = owned(() =>
-    createDocumentResource({
-      identity: 'native-draft',
-      initialSource: '0',
-      readValue: doc => Number(doc.text.toString())
-    })
-  )
+  const resource = ownedJson({
+    identity: 'native-draft',
+    initialSource: '0'
+  })
   await resource.flush()
   const history = resource.history
-  const seen: Array<{ source: string; parsed: number | null; dirty: boolean }> = []
+  const seen: Array<{ source: string; parsed: unknown; dirty: boolean }> = []
   owned(() =>
     createEffect(resource.read, state => {
       seen.push({ source: state.source, parsed: state.parsed, dirty: state.dirty })
@@ -55,18 +60,15 @@ it('aborts the initial read on retirement and refuses queued edits without late 
   const answer = Promise.withResolvers<string>()
   let signal!: AbortSignal
   const publish = vi.fn()
-  const resource = owned(() =>
-    createDocumentResource({
-      identity: 'native-cancel',
-      initialSource: '0',
-      initialRead: cancellation => {
-        signal = cancellation
-        return answer.promise
-      },
-      onOverlay: publish,
-      readValue: doc => Number(doc.text.toString())
-    })
-  )
+  const resource = ownedJson({
+    identity: 'native-cancel',
+    initialSource: '0',
+    initialRead: cancellation => {
+      signal = cancellation
+      return answer.promise
+    },
+    onOverlay: publish
+  })
   const reservation = resource.reserveTransaction()
   await reservation.ready
   const edit = resource.commit('1')
@@ -83,47 +85,23 @@ it('aborts the initial read on retirement and refuses queued edits without late 
 
 async function numberDocument() {
   const publish = vi.fn()
-  const read = vi.fn((source: string) => Number(source))
-  const resource = owned(() =>
-    createDocumentResource({
-      identity: 'native-retry',
-      initialSource: '0',
-      readValue: doc => read(doc.text.toString()),
-      onOverlay: publish
-    })
-  )
+  const resource = ownedJson({
+    identity: 'native-retry',
+    path: 'BP/number.json',
+    initialSource: '0',
+    onOverlay: publish
+  })
   await resource.flush()
-  const failOnce = () =>
-    read.mockImplementationOnce(() => {
-      throw new Error('temporary parse failure')
-    })
-  async function retry(expected: string[]) {
+  async function retry() {
     await expect(resource.commit('1')).resolves.toBe(true)
     expect(resource.read()).toMatchObject({ source: '1', parsed: 1, error: null, dirty: true })
-    expect(read.mock.calls.map(([source]) => source)).toEqual(expected)
     expect(resource.history.undoSize).toBe(1)
   }
-  return { resource, publish, failOnce, retry }
+  return { resource, publish, retry }
 }
 
-it('keeps the previous revision when a strict replacement fails its reader', async () => {
-  const { resource, publish, failOnce, retry } = await numberDocument()
-  failOnce()
-  await expect(resource.commit('1')).resolves.toBe(false)
-  expect(resource.snapshot()).toMatchObject({
-    source: '0',
-    parsed: 0,
-    error: 'temporary parse failure',
-    dirty: false
-  })
-  expect(resource.history.undoSize).toBe(0)
-  expect(publish).not.toHaveBeenCalled()
-  await retry(['0', '1', '1'])
-  expect(publish).toHaveBeenCalledOnce()
-})
-
-it('rejects invalid candidates and retries a failed load for the same source', async () => {
-  const { resource, failOnce, retry } = await numberDocument()
+it('keeps the previous revision when a strict replacement is broken', async () => {
+  const { resource, publish, retry } = await numberDocument()
   await expect(resource.commit('{')).resolves.toBe(false)
   expect(resource.snapshot()).toMatchObject({
     source: '0',
@@ -132,30 +110,36 @@ it('rejects invalid candidates and retries a failed load for the same source', a
     dirty: false
   })
   expect(resource.history.undoSize).toBe(0)
-  failOnce()
-  await expect(resource.load('1')).resolves.toBe(false)
-  expect(resource.snapshot().sourceError).toBe('temporary parse failure')
+  expect(publish).not.toHaveBeenCalled()
+  await retry()
+  expect(publish).toHaveBeenCalledOnce()
+})
+
+it('reads a file again after a load that was broken', async () => {
+  const { resource, retry } = await numberDocument()
+  await expect(resource.load('{')).resolves.toBe(false)
+  expect(resource.snapshot()).toMatchObject({ source: '{', parsed: null })
+  expect(resource.snapshot().sourceError).toBeTruthy()
   await expect(resource.load('0', true)).resolves.toBe(true)
-  await retry(['0', '1', '0', '1'])
+  expect(resource.snapshot()).toMatchObject({ source: '0', parsed: 0, error: null })
+  await retry()
 })
 
 it('owns the initial project read and ignores its late failure after disposal', async () => {
   let rejectRead!: (cause: unknown) => void
   let signal!: AbortSignal
-  const readValue = vi.fn(() => 0)
   const resource = owned(() =>
-    createProjectDocumentResource({
+    createDocumentResource({
       identity: 'native-project-read',
-      path: () => 'number.txt',
-      readValue,
-      load: cancellation => {
-        signal = cancellation!
+      initialRead: cancellation => {
+        signal = cancellation
         return new Promise((_resolve, reject) => {
           rejectRead = reject
         })
       }
     })
   )
+  resource.readJson()
   expect(resource.hasPendingWork!()).toBe(true)
   resource.dispose()
   expect(signal.aborted).toBe(true)
@@ -164,7 +148,6 @@ it('owns the initial project read and ignores its late failure after disposal', 
   await Promise.resolve()
   expect(resource.snapshot()).toMatchObject({ source: '', parsed: null, error: null, dirty: false })
   expect(resource.hasPendingWork!()).toBe(false)
-  expect(readValue).not.toHaveBeenCalled()
 })
 
 it('announces accepted edits synchronously without treating initial reads or saves as edits', async () => {
@@ -172,8 +155,7 @@ it('announces accepted edits synchronously without treating initial reads or sav
     createDocumentResource({
       identity: 'native-admission',
       initialSource: '0',
-      save: async () => {},
-      readValue: doc => Number(doc.text.toString())
+      save: async () => {}
     })
   )
   const admitted = vi.fn()
@@ -207,16 +189,15 @@ it('announces accepted edits synchronously without treating initial reads or sav
 
 it('reports an active initial read failure and keeps the document editable', async () => {
   const resource = owned(() =>
-    createProjectDocumentResource({
+    createDocumentResource({
       identity: 'native-read-failure',
-      path: () => 'number.txt',
       initialSource: '0',
-      readValue: doc => Number(doc.text.toString()),
-      load: async () => {
+      initialRead: async () => {
         throw new Error('project read unavailable')
       }
     })
   )
+  resource.readJson()
   await resource.flush()
   expect(resource.snapshot()).toMatchObject({
     source: '0',
@@ -228,13 +209,10 @@ it('reports an active initial read failure and keeps the document editable', asy
 })
 
 it('keeps projections readonly and guards explicit error and conflict commands by resource lifetime and revision', async () => {
-  const resource = owned(() =>
-    createDocumentResource({
-      identity: 'native-readonly',
-      initialSource: '0',
-      readValue: doc => Number(doc.text.toString())
-    })
-  )
+  const resource = ownedJson({
+    identity: 'native-readonly',
+    initialSource: '0'
+  })
   await resource.flush()
   expect(resource.value).toBe(resource.parsed)
   expect(Reflect.set(resource.source, 'value', 'bypass')).toBe(false)
@@ -274,21 +252,18 @@ it.each(['commit', 'load'] as const)(
   'does not let an older deferred parse cancel a newer strict %s',
   async operation => {
     vi.useFakeTimers()
-    const read = vi.fn((source: string) => Number(source))
-    const resource = owned(() =>
-      createDocumentResource({
-        identity: `native-deferred-${operation}`,
-        initialSource: '0',
-        readValue: doc => read(doc.text.toString())
-      })
-    )
+    const parse = vi.spyOn(ParsedValue.prototype, 'refresh')
+    const resource = ownedJson({
+      identity: `native-deferred-${operation}`,
+      initialSource: '0'
+    })
     await resource.flush()
     await resource.commit('1', { allowInvalid: true, deferParse: true })
     const latest = operation === 'commit' ? resource.commit('2') : resource.load('2', true)
     await expect(latest).resolves.toBe(true)
     await vi.advanceTimersByTimeAsync(250)
     await resource.flush()
-    expect(read.mock.calls).toEqual([['0'], ['1'], ['2']])
+    expect(parse).toHaveBeenCalledTimes(3)
     expect(resource.snapshot()).toMatchObject({ source: '2', parsed: 2 })
   }
 )
@@ -297,20 +272,14 @@ it.each(['baseline', 'draft'] as const)(
   'does not mutate recovery flags after disposal following the %s read',
   async phase => {
     const started = Promise.withResolvers<void>()
-    let restoring = false
-    const resource = owned(() =>
-      createDocumentResource({
-        identity: `native-recovery-cancel-${phase}`,
-        initialSource: '0',
-        readValue: doc => {
-          const source = doc.text.toString()
-          if (restoring && source === (phase === 'baseline' ? '0' : '1')) started.resolve()
-          return Number(source)
-        }
-      })
-    )
+    const resource = ownedJson({
+      identity: `native-recovery-cancel-${phase}`,
+      initialSource: '2'
+    })
     await resource.flush()
-    restoring = true
+    resource.document.subscribe(({ after }) => {
+      if (after.toString() === (phase === 'baseline' ? '0' : '1')) started.resolve()
+    })
     const retired = started.promise.then(() => {
       resource.dispose()
       return resource.snapshot()

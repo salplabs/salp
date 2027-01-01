@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createEffect } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
@@ -13,8 +12,7 @@ it('notifies native field observers for actual value changes while preserving un
   const { document, binary, collection } = owner.run(() => ({
     document: createDocumentResource({
       identity: 'field-source',
-      initialSource: 'zero',
-      readValue: readTextDocument
+      initialSource: 'zero'
     }),
     binary: createBinaryResource({
       identity: 'field-bytes',

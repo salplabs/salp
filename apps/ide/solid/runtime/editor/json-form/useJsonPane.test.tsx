@@ -35,8 +35,7 @@ afterEach(() => {
 async function resourceOf(initialSource = SOURCE) {
   const resource = createDocumentResource({
     identity: 'json-resource',
-    initialSource,
-    readValue: doc => JSON.parse(doc.text.toString()) as unknown
+    initialSource
   })
   cleanups.push(() => resource.dispose())
   await resource.flush().catch(() => {})
@@ -294,7 +293,6 @@ describe('the Visual Editor of a file', () => {
     let finish!: (source: string) => void
     const resource = createDocumentResource({
       identity: 'slow',
-      readValue: doc => JSON.parse(doc.text.toString()) as unknown,
       initialRead: () => new Promise<string>(resolve => (finish = resolve))
     })
     cleanups.push(() => resource.dispose())
@@ -316,7 +314,6 @@ describe('the Visual Editor of a file', () => {
   it('says what is wrong with a file that cannot be read, and reads it again on request', async () => {
     const resource = createDocumentResource({
       identity: 'gone',
-      readValue: doc => JSON.parse(doc.text.toString()) as unknown,
       initialRead: () => Promise.reject(new Error('The file is gone.')),
       revert: vi.fn(async () => SOURCE).mockRejectedValueOnce(new Error('The file is still gone.'))
     })

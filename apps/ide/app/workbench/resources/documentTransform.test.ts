@@ -10,15 +10,17 @@ afterEach(() => {
   resources.splice(0).forEach(resource => resource.dispose())
   vi.useRealTimers()
 })
+const countOf = (value: unknown) => (value as { count: number }).count
+
 async function document(source = '{ "count": 0 }') {
   const overlay = vi.fn()
   const resource = createDocumentResource({
     identity: 'transform',
+    path: 'transform.json',
     initialSource: source,
-    onOverlay: overlay,
-    readValue: doc =>
-      JSON.parse(doc.text.toString().replace(/\/\/[^\n]*/g, '')) as { count: number }
+    onOverlay: overlay
   })
+  resource.readJson()
   resources.push(resource)
   await resource.flush()
   return { resource, overlay }
@@ -28,7 +30,7 @@ it('supersedes an older transform with admitted source text and preserves JSONC'
   const { resource } = await document('{\n // authored comment\n "count": 0\n}\n')
   const increment = () =>
     resource.edit(({ text }, value) =>
-      replaceJsoncValue(text.toString(), '/count', value()!.count + 1)
+      replaceJsoncValue(text.toString(), '/count', countOf(value()) + 1)
     )
   const first = increment()
   const typing = resource.commit('{\n // edited comment\n "count": 40\n}\n', { allowInvalid: true })
@@ -37,7 +39,7 @@ it('supersedes an older transform with admitted source text and preserves JSONC'
   expect(resource.source.value).toBe('{\n // edited comment\n "count": 41\n}\n')
   expect(resource.history.undoSize).toBe(2)
   await resource.undo()
-  expect(resource.parsed.value?.count).toBe(40)
+  expect(countOf(resource.parsed.value)).toBe(40)
 })
 
 it('captures gesture groups at admission and keeps independent gestures separate', async () => {
@@ -52,7 +54,7 @@ it('captures gesture groups at admission and keeps independent gestures separate
   await Promise.all([first, second, third])
   expect(resource.history.undoSize).toBe(2)
   await resource.undo()
-  expect(resource.parsed.value?.count).toBe(2)
+  expect(countOf(resource.parsed.value)).toBe(2)
 })
 
 it('does not run or publish a queued transform after its pane ownership is revoked', async () => {
@@ -66,7 +68,7 @@ it('does not run or publish a queued transform after its pane ownership is revok
   await expect(transformed).resolves.toBe(false)
   expect(update).not.toHaveBeenCalled()
   expect(overlay).toHaveBeenCalledTimes(1)
-  expect(resource.parsed.value?.count).toBe(1)
+  expect(countOf(resource.parsed.value)).toBe(1)
 })
 
 it('rechecks ownership after asynchronous transform preparation', async () => {
@@ -83,14 +85,14 @@ it('rechecks ownership after asynchronous transform preparation', async () => {
   current = false
   finish('{ "count": 9 }')
   await expect(transformed).resolves.toBe(false)
-  expect(resource.parsed.value?.count).toBe(0)
+  expect(countOf(resource.parsed.value)).toBe(0)
   expect(overlay).not.toHaveBeenCalled()
 })
 
 it('allows explicit invalid-source edits, while strict structured transforms refuse invalid results', async () => {
   const { resource } = await document()
   await expect(resource.edit(() => '{ invalid')).resolves.toBe(false)
-  expect(resource.parsed.value?.count).toBe(0)
+  expect(countOf(resource.parsed.value)).toBe(0)
   await expect(resource.edit(() => '{ invalid', { allowInvalid: true })).resolves.toBe(true)
   expect(resource.sourceError.value).toBeTruthy()
   await resource.edit(({ text }, value) => {
@@ -98,7 +100,7 @@ it('allows explicit invalid-source edits, while strict structured transforms ref
     expect(value()).toBeNull()
     return '{ "count": 2 }'
   })
-  expect(resource.parsed.value?.count).toBe(2)
+  expect(countOf(resource.parsed.value)).toBe(2)
   expect(resource.sourceError.value).toBeNull()
 })
 
@@ -107,11 +109,11 @@ it('observes deferred text parsing before exposing a structured value', async ()
   const { resource } = await document()
   await resource.commit('{ "count": 10 }', { allowInvalid: true, deferParse: true })
   const editing = resource.edit(({ text }, value) =>
-    replaceJsoncValue(text.toString(), '/count', value()!.count + 1)
+    replaceJsoncValue(text.toString(), '/count', countOf(value()) + 1)
   )
   await vi.advanceTimersByTimeAsync(50)
   await editing
-  expect(resource.parsed.value?.count).toBe(11)
+  expect(countOf(resource.parsed.value)).toBe(11)
 })
 
 it('does not publish or create history for no-op/refused edits and recovers after a thrown transform', async () => {
@@ -128,5 +130,5 @@ it('does not publish or create history for no-op/refused edits and recovers afte
   expect(resource.history.undoSize).toBe(0)
   expect(overlay).not.toHaveBeenCalled()
   await resource.edit(({ text }) => replaceJsoncValue(text.toString(), '/count', 1))
-  expect(resource.parsed.value?.count).toBe(1)
+  expect(countOf(resource.parsed.value)).toBe(1)
 })

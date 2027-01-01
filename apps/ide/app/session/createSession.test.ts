@@ -166,7 +166,7 @@ async function settingsProject() {
   } as unknown as OpenedProject
   await vi.waitFor(() => expect(session.library.visible()).toBe(true))
   vi.spyOn(session.library.workspace, 'currentProject').mockReturnValue(project)
-  documents.configureDocuments({ saveText: session.editor.saveText })
+  documents.resources.bindServices({ saveText: session.editor.saveText })
   return { scope, session, documents, disk: () => disk }
 }
 
@@ -240,7 +240,7 @@ it('leaves typing unsaved while settings wait for the session', async () => {
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   try {
-    documents.configureDocuments({
+    documents.resources.bindServices({
       publishOverlay: () => {
         started.resolve()
         return finish.promise

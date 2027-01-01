@@ -12,6 +12,8 @@ export type ResourceTransaction = {
   readonly members: Set<TransactionResource>
   /** Members whose whole text the app wrote out again, so its layout is not the author's. */
   readonly rewrites: Set<TransactionResource>
+  /** One of the members dropped this step from its history, so no one can move it any more. */
+  isForgotten?: boolean
   /** Synchronize a projection after all members move and before observers run. */
   onStage?: (direction: HistoryDirection) => void
   readonly restore: Set<(direction: HistoryDirection) => void | Promise<void>>
@@ -31,10 +33,13 @@ export class ResourceTransactions {
   private active = true
   private pending: Promise<unknown> | null = null
 
-  constructor(private readonly onChanged?: () => void) {}
+  /** `onForgotten` runs when the members of a shared step no longer need each other. */
+  constructor(private readonly onForgotten?: () => void) {}
 
-  changed(): void {
-    if (this.active) this.onChanged?.()
+  /** A history dropped its entry of this step. */
+  forget(transaction: ResourceTransaction): void {
+    transaction.isForgotten = true
+    if (this.active && transaction.members.size > 1) this.onForgotten?.()
   }
 
   create(scope?: object): ResourceTransaction {

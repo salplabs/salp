@@ -19,7 +19,7 @@ import type {
 } from '@salplabs/ide-runtime/protocol'
 import { valueOf } from '@salplabs/json-source/tape'
 import { createProjectBinaryResource, sameBytes } from '~/workbench/resources/binaryResource'
-import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
+import type { BinaryResource } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,
@@ -192,11 +192,11 @@ function structureResourceIdentity(
 
 export function acquireStructureResource(
   path: string,
-  resources: EditorResourceRegistry,
-  services: EditorServices
+  resources: EditorResourceRegistry
 ): EditorResourceHandle<StructureResource> {
   const identity = structureResourceIdentity(path, 'structure', resources)
   return resources.acquire(identity, () => {
+    const { services } = resources
     if (!services.openMcstructureSession) throw new Error('Structure sessions are not available.')
     let session: McStructureSession | null = null
     let stagedSession: { bytes: Uint8Array; session: McStructureSession } | null = null
@@ -774,11 +774,11 @@ async function renderableJigsawPreview(
  */
 export function acquireJigsawPreviewResource(
   path: string,
-  resources: EditorResourceRegistry,
-  services: EditorServices
+  resources: EditorResourceRegistry
 ): EditorResourceHandle<StructureResource> {
   const identity = structureResourceIdentity(path, 'jigsaw-preview', resources)
   return resources.acquire(identity, () => {
+    const { services } = resources
     if (!services.assembleJigsawPreview)
       throw new Error('Jigsaw preview assembly is not available.')
     let previewRevision = 0
@@ -956,9 +956,7 @@ export function acquireJigsawPreviewResource(
       parseJsonc: async source =>
         services.parseJsonc ? await services.parseJsonc(source) : JSON.parse(source),
       readOpenJson: async target => {
-        const doc = resources
-          .forPath(resolvePath(target))
-          .find((entry): entry is DocumentResource<unknown> => entry.kind === 'document')
+        const doc = resources.documentAt(resolvePath(target))
         if (!doc) return undefined
         await doc.flush?.()
         return doc.document.text.length ? valueOf(doc.document, doc.document) : {}

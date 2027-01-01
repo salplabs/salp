@@ -26,7 +26,10 @@ function setup() {
     disk.set(path, source)
     return true
   })
-  documents.configureDocuments({ readExternalText: async path => disk.get(path), saveText: write })
+  documents.resources.bindServices({
+    readExternalText: async path => disk.get(path),
+    saveText: write
+  })
   const tabs = ['a.json', 'b.json', 'clean.json'].map(path => {
     disk.set(path, '{}')
     return documents.open({ path, content: '{}', preview: false }).tab

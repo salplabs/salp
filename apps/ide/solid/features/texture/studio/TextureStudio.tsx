@@ -96,8 +96,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
           : null,
       revision: value.mapRevision.value,
       sourceRevision: document?.revision.value ?? 0,
-      documentPath:
-        document?.sourcePaths?.[0] ?? document?.identity.replace(/^document:json:/, '') ?? null,
+      documentPath: document?.path || null,
       documentSource: document?.read().source ?? ''
     }
   })

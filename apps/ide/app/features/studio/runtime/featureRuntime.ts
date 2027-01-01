@@ -24,7 +24,7 @@ export type TranslationInputs = {
   locale(): string | null | undefined
 }
 export type FeatureRuntime = {
-  document: Accessor<DocumentResource<unknown> | undefined>
+  document: Accessor<DocumentResource | undefined>
   viewState: Accessor<Readonly<Record<string, unknown>> | null | undefined>
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
   preview<T>(read: () => PreviewResource<T>): PreviewBinding<T>

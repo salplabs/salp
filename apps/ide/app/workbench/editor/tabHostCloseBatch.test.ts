@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
 import { createResourceCollection } from '../resources/resourceCollection'
@@ -15,17 +14,15 @@ async function setup(outsideView: boolean | 'cold' | 'composite' = false) {
   const revertB = vi.fn(async () => '1')
   const a = createDocumentResource({
     identity: 'a',
-    sourcePath: 'a.json',
+    path: 'a.json',
     initialSource: '1',
-    readValue: readTextDocument,
     save: saveA,
     revert: revertA
   })
   const b = createDocumentResource({
     identity: 'b',
-    sourcePath: 'b.json',
+    path: 'b.json',
     initialSource: '1',
-    readValue: readTextDocument,
     save: saveB,
     revert: revertB
   })

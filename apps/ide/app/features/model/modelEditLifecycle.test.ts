@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   createMemo as createDerived,
@@ -20,7 +19,6 @@ import {
   type GeometryDocument
 } from '@salplabs/editor-model'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import { readOptionalJsonDocument } from '~/workbench/resources/parsedValue'
 import {
   createDocumentResource,
   type DocumentResource
@@ -89,18 +87,12 @@ async function setup(
     store.acquire(`document:${path}`, () =>
       createDocumentResource({
         identity: `document:${path}`,
-        sourcePath: path,
+        path,
         initialSource: texts[path] ?? '',
         readonly: options.readonly,
-        ...(options.inPlace
-          ? { readValue: readOptionalJsonDocument }
-          : { readValue: readTextDocument }),
         onOverlay: ({ source, dirty }) => publish(path, source, dirty),
         save: async () => {
-          await options.save?.(
-            store.forPath(path).find(resource => resource.kind === 'document')!.value
-              .value as string
-          )
+          await options.save?.(store.documentAt(path)!.source.value)
         }
       })
     )
@@ -966,7 +958,7 @@ it('preserves animation JSONC when a key moves or changes', async () => {
 })
 
 /** What an action does with a model and its file. Unlike its time, this is the same on a busy computer. */
-async function workOf(file: DocumentResource<unknown>, action: () => unknown) {
+async function workOf(file: DocumentResource, action: () => unknown) {
   const slice = vi.spyOn(Object.getPrototypeOf(file.document.text) as Text, 'slice')
   const written = vi.mocked(boneToValue)
   const parsed = [vi.mocked(parseGeometryDocument), vi.mocked(parseAnimationValue)]

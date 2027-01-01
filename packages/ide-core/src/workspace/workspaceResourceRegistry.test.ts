@@ -130,7 +130,7 @@ function sharedFiles(count: number) {
     step.members.add(resource)
     return registry.acquire(resource.identity, () => resource)
   })
-  return { registry, handles, entries }
+  return { registry, step, handles, entries }
 }
 
 it('visits a shared undo step once when a member closes', () => {
@@ -144,14 +144,14 @@ it('visits a shared undo step once when a member closes', () => {
 it.each(['save', 'discard', 'revert'] as const)(
   'keeps text edited after close until %s',
   async operation => {
-    const { registry, handles, entries } = sharedFiles(2)
+    const { registry, step, handles, entries } = sharedFiles(2)
     const closed = handles[0]!
     const { resource } = closed
     const dispose = vi.spyOn(resource, 'dispose')
     closed.release()
     resource.dirty.value = true
     entries.mockReturnValue([])
-    registry.transactions.changed()
+    registry.transactions.forget(step)
     await Promise.resolve()
     expect(dispose).not.toHaveBeenCalled()
     expect(await registry[operation]([resource])).toBe(true)
@@ -162,14 +162,14 @@ it.each(['save', 'discard', 'revert'] as const)(
 )
 
 it('collects only the closed files that Save All wrote successfully', async () => {
-  const { registry, handles, entries } = sharedFiles(3)
+  const { registry, step, handles, entries } = sharedFiles(3)
   const [first, second] = handles
   for (const handle of [first!, second!]) {
     handle.release()
     handle.resource.dirty.value = true
   }
   entries.mockReturnValue([])
-  registry.transactions.changed()
+  registry.transactions.forget(step)
   vi.spyOn(second!.resource, 'save').mockRejectedValueOnce(new Error('disk full'))
   await expect(registry.saveAll()).rejects.toThrow('Could not save all')
   expect(registry.list()).toEqual([second!.resource, handles[2]!.resource])

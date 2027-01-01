@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import {
   resourceOwnershipContract,
   type ResourceOwnershipFixture
@@ -61,9 +60,8 @@ resourceOwnershipContract('Text resource/session conformance', async () => {
     store.acquire('document:text:RP/test.txt', () => {
       const document = createDocumentResource({
         identity: 'document:text:RP/test.txt',
-        sourcePath: 'RP/test.txt',
+        path: 'RP/test.txt',
         initialSource: '0',
-        readValue: readTextDocument,
         save: async () => {
           writes.push(Number(document.snapshot().source))
         }
@@ -98,13 +96,13 @@ resourceOwnershipContract('Texture resource/session conformance', async () => {
     writes: number[] = [],
     path = 'RP/textures/contract.tga'
   const initial = await encodeImageBytes(path, textureState(0).imageData)
-  const acquire = () =>
-    acquireTextureResource(path, store, {
-      readBytes: async () => initial,
-      saveBytes: async (_path, bytes) => {
-        writes.push((await decodeImageBytes(path, bytes)).data[0]!)
-      }
-    })
+  store.bindServices({
+    readBytes: async () => initial,
+    saveBytes: async (_path, bytes) => {
+      writes.push((await decodeImageBytes(path, bytes)).data[0]!)
+    }
+  })
+  const acquire = () => acquireTextureResource(path, store)
   const handle = acquire(),
     resource = handle.resource
   await resource.ensureLoaded()
@@ -137,19 +135,18 @@ resourceOwnershipContract('Model collection/session conformance', async () => {
   const store = new EditorResourceRegistry(),
     writes: number[] = [],
     path = 'RP/models/contract.geo.json'
-  const document = (sourcePath: string) =>
-    store.acquire(`document:text:${sourcePath}`, () => {
+  const document = (path: string) =>
+    store.acquire(`document:text:${path}`, () => {
       const source = createDocumentResource({
-        identity: `document:text:${sourcePath}`,
-        sourcePath,
+        identity: `document:text:${path}`,
+        path,
         initialSource: '0',
-        readValue: readTextDocument,
         save: async () => {
           writes.push(Number(source.snapshot().source))
         }
       })
       return source
-    }) as EditorResourceHandle<DocumentResource<unknown>>
+    }) as EditorResourceHandle<DocumentResource>
   const acquire = () => acquireModelResource(path, null, store, document)
   const handle = acquire(),
     resource = handle.resource

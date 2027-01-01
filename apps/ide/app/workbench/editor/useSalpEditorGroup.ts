@@ -227,12 +227,15 @@ export function useSalpEditorGroup(props: SalpEditorGroupInput, actions: EditorG
       state
     )
     groups.unshift(
-      ...externalImportGroups(tab.path, props.tabHost.services.importExternalFile, cause =>
-        toast.add({
-          title: 'Could not import file',
-          description: cause instanceof Error ? cause.message : String(cause),
-          color: 'error'
-        })
+      ...externalImportGroups(
+        tab.path,
+        props.tabHost.resources.services.importExternalFile,
+        cause =>
+          toast.add({
+            title: 'Could not import file',
+            description: cause instanceof Error ? cause.message : String(cause),
+            color: 'error'
+          })
       )
     )
     return groups

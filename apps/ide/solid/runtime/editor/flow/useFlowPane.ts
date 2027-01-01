@@ -15,8 +15,8 @@ type FlowProps = {
   documentKey?: string
   filePath?: string
   viewState?: Record<string, unknown>
-  sourceResource?: DocumentResource<unknown>
-  layoutResource?: DocumentResource<unknown>
+  sourceResource?: DocumentResource
+  layoutResource?: DocumentResource
   readonly?: boolean
   lspConnection?: LanguageServerConnection | null
   lspClient?: IdeLanguageClient | null

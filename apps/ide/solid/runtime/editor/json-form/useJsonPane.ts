@@ -18,7 +18,7 @@ type JsonProps = {
   documentKey?: string
   filePath?: string
   viewState?: Record<string, unknown>
-  sourceResource?: DocumentResource<unknown>
+  sourceResource?: DocumentResource
   readonly?: boolean
   lspConnection?: FormServer['connection']
   lspClient?: FormServer['client']

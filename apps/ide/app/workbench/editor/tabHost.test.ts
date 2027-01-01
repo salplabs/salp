@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal, createMemo, createEffect, onCleanup, type Setter } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
@@ -89,7 +88,7 @@ describe('TabHost', () => {
     })
     const close = vi.fn(() => gate)
     const dispose = vi.fn()
-    host.retainDocumentResource('background', 'background', () => ({
+    host.resources.acquire('background', () => ({
       ...createReadonlyResource({ identity: 'background', loader: async () => 'source' }),
       close,
       dispose
@@ -112,7 +111,7 @@ describe('TabHost', () => {
     const closeFailure = new Error('background close failed')
     const disposeFailure = new Error('background release failed')
     const otherDispose = vi.fn()
-    host.retainDocumentResource('failed', 'failed', () => ({
+    host.resources.acquire('failed', () => ({
       ...createReadonlyResource({ identity: 'failed', loader: async () => 'source' }),
       close: async () => {
         throw closeFailure
@@ -121,7 +120,7 @@ describe('TabHost', () => {
         throw disposeFailure
       }
     }))
-    host.retainDocumentResource('other', 'other', () => ({
+    host.resources.acquire('other', () => ({
       ...createReadonlyResource({ identity: 'other', loader: async () => 'source' }),
       dispose: otherDispose
     }))
@@ -256,8 +255,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/shared.json',
               initialSource: '{"ok":true}',
-              readValue: doc => JSON.parse(doc.text.toString()),
-              sourcePath: 'BP/shared.json',
+              path: 'BP/shared.json',
               ...(revert && { revert })
             })
           )
@@ -269,7 +267,7 @@ describe('TabHost', () => {
     const second = createFileTab({ id: 'two', path: 'BP/shared.json', documentId: 'shared' })
     const firstInstance = host.acquire(first)
     const secondInstance = host.acquire(second)
-    const document = firstInstance.resources[0] as DocumentResource<unknown>
+    const document = firstInstance.resources[0] as DocumentResource
     return { resources, host, first, second, secondInstance, document }
   }
   it('does not close a document resource while another tab still shares it', async () => {
@@ -354,28 +352,17 @@ describe('TabHost', () => {
   })
 
   it('treats a dirty document whose only other holder is the background retainer as exclusive', async () => {
-    const resources = new EditorResourceRegistry()
     const registry = createEditorDefinitionRegistry()
-    const identity = 'document:json:BP/retained.json'
-    const factory = () =>
-      createDocumentResource({
-        identity,
-        initialSource: '{"ok":true}',
-        readValue: doc => JSON.parse(doc.text.toString()),
-        sourcePath: 'BP/retained.json',
-        revert: async () => '{"ok":true}'
-      })
     registry.register({
       ...fileEditorStub(),
-      createSession: ({ resources: store }) => ({ resources: [store.acquire(identity, factory)] })
+      createSession: ({ tab, resources }) => ({ resources: [resources.acquireDocument(tab.path)] })
     })
-    const host = new TabHost({ registry, resources })
+    const host = new TabHost({
+      registry,
+      resources: new EditorResourceRegistry({ readExternalText: async () => '{"ok":true}' })
+    })
     // The workspace retains every open text document in the background.
-    const document = host.retainDocumentResource(
-      'retained',
-      identity,
-      factory
-    ) as DocumentResource<unknown>
+    const document = host.retainDocumentResource('retained', 'BP/retained.json')
     const tab = createFileTab({
       id: 'retained-tab',
       path: 'BP/retained.json',
@@ -398,13 +385,11 @@ describe('TabHost', () => {
       const first = createDocumentResource({
         identity: 'first',
         initialSource: '1',
-        readValue: readTextDocument,
         revert: async () => '1'
       })
       const missing = createDocumentResource({
         identity: 'missing',
         initialSource: '1',
-        readValue: readTextDocument,
         revert: async () => undefined
       })
       await first.commit('2')
@@ -439,8 +424,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: `document:json:${tab.path}`,
               initialSource: '{}',
-              readValue: doc => JSON.parse(doc.text.toString()),
-              sourcePath: tab.path
+              path: tab.path
             })
           )
         ]
@@ -449,7 +433,7 @@ describe('TabHost', () => {
     const host = new TabHost({ registry, resources })
     const first = createFileTab({ id: 'reused', path: 'BP/first.json', documentId: 'first' })
     const session = host.acquire(first)
-    const document = session.resources[0] as DocumentResource<unknown>
+    const document = session.resources[0] as DocumentResource
     await document.flush()
     await document.commit('{"dirty":true}')
     expect(document.dirty.value).toBe(true)
@@ -473,8 +457,7 @@ describe('TabHost', () => {
             createDocumentResource({
               identity: 'document:json:BP/alone.json',
               initialSource: '{}',
-              readValue: doc => JSON.parse(doc.text.toString()),
-              sourcePath: 'BP/alone.json'
+              path: 'BP/alone.json'
             })
           )
         ]
@@ -483,7 +466,7 @@ describe('TabHost', () => {
     const host = new TabHost({ registry, resources })
     const tab = createFileTab({ id: 'alone', path: 'BP/alone.json', documentId: 'alone' })
     const session = host.acquire(tab)
-    const document = session.resources[0] as DocumentResource<unknown>
+    const document = session.resources[0] as DocumentResource
     await document.flush()
     await host.close(tab.id)
     expect(resources.list()).toHaveLength(0)
@@ -504,8 +487,7 @@ describe('TabHost', () => {
               createDocumentResource({
                 identity: `document:${tab.id}`,
                 initialSource: '{}',
-                readValue: doc => JSON.parse(doc.text.toString()),
-                sourcePath: tab.path
+                path: tab.path
               })
             )
           ]
@@ -513,7 +495,7 @@ describe('TabHost', () => {
       })
       const host = new TabHost({ registry })
       const session = host.acquire(tab)
-      const document = session.resources[0] as DocumentResource<unknown>
+      const document = session.resources[0] as DocumentResource
       await document.flush()
 
       expect(tab.preview).toBe(true)
@@ -525,37 +507,21 @@ describe('TabHost', () => {
     }
   )
 
-  it('owns background document references independently from pane sessions', async () => {
+  it('owns background document references independently from pane sessions', () => {
     const resources = new EditorResourceRegistry()
-    let disposed = 0
-    const host = new TabHost({ resources, registry: createEditorDefinitionRegistry() })
-    const background = host.retainDocumentResource('document-one', 'shared-document', () =>
-      createReadonlyResource({
-        identity: 'shared-document',
-        loader: async () => 'source',
-        disposeValue: () => {
-          disposed++
-        }
-      })
-    )
-    const pane = resources.acquire('shared-document', () =>
-      createReadonlyResource({
-        identity: 'shared-document',
-        loader: async () => 'source',
-        disposeValue: () => {
-          disposed++
-        }
-      })
-    )
+    const host = new TabHost({ registry: createEditorDefinitionRegistry(), resources })
+    const background = host.retainDocumentResource('document-one', 'a.txt', { initialSource: 'a' })
+    const dispose = vi.spyOn(background, 'dispose')
+    const pane = resources.acquireDocument('a.txt')
+    expect(pane.resource).toBe(background)
 
-    await vi.waitFor(() => expect(background.value.value).toBe('source'))
     host.releaseDocumentResource('document-one')
     expect(resources.list()).toContain(background)
-    expect(disposed).toBe(0)
+    expect(dispose).not.toHaveBeenCalled()
 
     pane.release()
     expect(resources.list()).toHaveLength(0)
-    expect(disposed).toBe(1)
+    expect(dispose).toHaveBeenCalledOnce()
   })
 
   it('preserves the disk source as the undo baseline for dirty text overlays', async () => {
@@ -564,13 +530,12 @@ describe('TabHost', () => {
       createDocumentResource({
         identity: 'document:json:BP/demo.json',
         initialSource: 'before',
-        readValue: readTextDocument,
-        sourcePath: 'BP/demo.json'
+        path: 'BP/demo.json'
       })
     )
     await handle.resource.flush()
 
-    await handle.resource.commit('after')
+    await handle.resource.commit('after', { allowInvalid: true })
     expect(handle.resource.source.value).toBe('after')
     expect(handle.resource.dirty.value).toBe(true)
 
@@ -610,12 +575,12 @@ it('captures authored workspace scope on the canonical session independently of 
   registry.register({ ...registry.get('file'), createSession: () => ({ resources: [] }) })
   const host = new TabHost({
     registry,
-    services: { authoredProject: { id: 'panel-project', fs: {} } }
+    resources: new EditorResourceRegistry({ authoredProject: { id: 'panel-project', fs: {} } })
   })
   const tab = createFileTab({ id: 'panel-view', path: 'BP/one.json', documentId: 'one' })
   const instance = host.acquire(tab)
   expect(instance.workspaceKey).toBe('project:panel-project')
-  host.services.authoredProject = { id: 'replacement', fs: {} }
+  host.resources.services.authoredProject = { id: 'replacement', fs: {} }
   expect(instance.workspaceKey).toBe('project:panel-project')
 })
 

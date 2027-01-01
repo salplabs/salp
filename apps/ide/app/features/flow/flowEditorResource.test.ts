@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it } from 'vitest'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createProjectDocumentResource } from '~/workbench/resources/editorResources'
@@ -15,21 +14,11 @@ describe('flowEditorResource', () => {
       ['BP/entities/Cow.json', '{"minecraft:entity":{}}'],
       [FLOW_LAYOUT_FILE, '{"version":3,"layouts":{}}']
     ])
-    const acquireDocument = (
-      path: string,
-      options?: {
-        load?: () => Promise<string | undefined>
-        revert?: () => Promise<string | undefined>
-      }
-    ) =>
+    const acquireDocument = (path: string) =>
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path: () => path,
-          readValue: doc => JSON.parse(doc.text.toString() || '{}'),
-          initialSource: sources.get(path) ?? '',
-          load: options?.load ?? (async () => sources.get(path)),
-          revert: options?.revert ?? (async () => sources.get(path)),
+          path,
           services: {
             async saveText(nextPath, content) {
               sources.set(nextPath, content)
@@ -41,9 +30,7 @@ describe('flowEditorResource', () => {
         })
       )
 
-    const handle = acquireFlowResource('BP/entities/Cow.json', store, acquireDocument, async () =>
-      sources.get(FLOW_LAYOUT_FILE)
-    )
+    const handle = acquireFlowResource('BP/entities/Cow.json', store, acquireDocument)
     const flow = handle.resource
     await flow.flush()
     const source = flow.sourceDocuments.value.source!
@@ -73,15 +60,16 @@ describe('flowEditorResource', () => {
   })
 
   it('reverts a renamed canonical source through its current path', async () => {
-    const store = new EditorResourceRegistry()
     const original = 'BP/entities/cow.json'
     const renamed = 'BP/entities/renamed.json'
     const savedSource = '{"minecraft:entity":{}}'
     const sources = new Map([[original, savedSource]])
+    const services = { readExternalText: async (path: string) => sources.get(path) }
+    const store = new EditorResourceRegistry(services)
+    store.bindServices(services)
     const setup = createFlowSession({
       tab: createFlowTab({ path: original, documentId: 'cow' }),
-      resources: store,
-      services: { readExternalText: async path => sources.get(path) }
+      resources: store
     })
     const flow = setup.resources[0]!.resource as FlowResource
     try {
@@ -106,20 +94,14 @@ describe('flowEditorResource', () => {
       store.acquire(`document:json:${normalizeDocumentPath(path)}`, () =>
         createProjectDocumentResource({
           identity: `document:json:${normalizeDocumentPath(path)}`,
-          path: () => path,
-          readValue: readTextDocument,
+          path,
           initialSource: path === FLOW_LAYOUT_FILE ? '{"version":3,"layouts":{}}\n' : '{}',
           services: {}
         })
       )
     const baseline = store.list().length
     for (let index = 0; index < 3; index++) {
-      const handle = acquireFlowResource(
-        `BP/entities/e${index}.json`,
-        store,
-        acquireDocument,
-        async () => undefined
-      )
+      const handle = acquireFlowResource(`BP/entities/e${index}.json`, store, acquireDocument)
       await handle.resource.flush()
       await handle.resource.close!()
       handle.release()

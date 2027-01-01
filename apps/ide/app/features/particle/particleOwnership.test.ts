@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 import { TabHost } from '~/workbench/editor/tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createFileTab } from '~/workbench/editor/ideTabs'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
@@ -28,19 +29,19 @@ describe('Particle source ownership', () => {
     const writes: Array<[string, string]> = []
     const host = new TabHost({
       registry: createEditorDefinitionRegistry(),
-      services: {
+      resources: new EditorResourceRegistry({
         parseJsonc: JSON.parse,
         readExternalText: async () => '{}',
         saveText: async (path, source) => {
           writes.push([path, source])
         }
-      }
+      })
     })
     const editorTab = createParticleEditTab({ id: 'editor', path: 'RP/particles/a.json' })
     const previewTab = createParticlePreviewTab({ id: 'preview', path: editorTab.path })
     const editor = host.acquire(editorTab)
     const preview = host.acquire(previewTab)
-    const source = editor.resources[0] as DocumentResource<unknown>
+    const source = editor.resources[0] as DocumentResource
     await source.flush()
     expect(preview.resources[0]).toBe(source)
     expect(preview.resources[1]).toBe(editor.resources[1])
@@ -60,7 +61,7 @@ describe('Particle source ownership', () => {
     const recreated = host.acquire(
       createParticleEditTab({ id: 'recreated', path: 'RP/particles/a.json' })
     )
-    const recreatedSource = recreated.resources[0] as DocumentResource<unknown>
+    const recreatedSource = recreated.resources[0] as DocumentResource
     await recreatedSource.flush()
     expect(recreatedSource).not.toBe(source)
     await recreatedSource.commit('{"new":true}')
@@ -233,8 +234,7 @@ describe('Particle and coordinate preview lifecycle', () => {
             createDocumentResource({
               identity: 'document:json:RP/particles/demo.json',
               initialSource: '{}',
-              readValue: doc => JSON.parse(doc.text.toString()),
-              sourcePath: 'RP/particles/demo.json'
+              path: 'RP/particles/demo.json'
             })
           )
         ]
@@ -242,7 +242,7 @@ describe('Particle and coordinate preview lifecycle', () => {
     })
     const host = new TabHost({ registry })
     const session = host.acquire(createParticlePreviewTab({ path: 'RP/particles/demo.json' }))
-    const document = session.resources[0] as DocumentResource<unknown>
+    const document = session.resources[0] as DocumentResource
     await document.commit('{"edited":true}')
 
     expect(document?.dirty.value).toBe(true)

@@ -33,7 +33,7 @@ function setup(count = 1) {
     const path = files.add({ id: `original-${index}`, name: 'custom.json', read, write })
     return { path, read, write, source: () => disk }
   })
-  documents.configureDocuments({
+  documents.resources.bindServices({
     readExternalText: files.readText,
     saveText: async (path, content) => {
       await files.writeText(path, content)

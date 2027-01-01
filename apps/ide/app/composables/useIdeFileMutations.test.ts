@@ -42,7 +42,7 @@ function fixture() {
     remapPath,
     close,
     groupStore: { listDocuments: () => [{ path: 'BP/folder/live.json', id: 'live' }] },
-    resources: { forPath: () => [] },
+    resources: { forPath: () => [], assertCanMove: () => {} },
     hasDirtyResource: () => false,
     getResource: () => undefined,
     getByPath: vi.fn(() => ({ id: 'live' })),

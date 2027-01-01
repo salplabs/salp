@@ -1,6 +1,5 @@
 import { createSignal } from '@solidjs/signals'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import {
   hasUnsavedResourceChanges,
   resourceHistory,
@@ -10,7 +9,6 @@ import {
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
 import type {
-  EditorServices,
   EditorSession,
   EditorSessionFactoryContext
 } from '~/workbench/editor/editorDefinitions'
@@ -27,13 +25,14 @@ import {
   commitDocumentTransaction,
   createResourceCollection
 } from '~/workbench/resources/resourceCollection'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
+import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
 import { isJsonDocumentPath } from '~/workbench/lsp/documentPathKinds'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { isNotFound } from '~/utils/notFound'
 
 const LINKED_FILES = 'linked-files:'
 
-type Document = DocumentResource<unknown>
+type Document = DocumentResource
 type Member = EditableEditorResource & TransactionResource
 
 type Creation = TransactionResource & {
@@ -79,10 +78,13 @@ type LinkedTextEdit =
  * The project files a studio changes besides the one its tab shows. Each is
  * the shared resource of its path, so an edit stays unsaved until Save, joins
  * the edits of any other tab on that file, and is saved, reverted and closed
- * with this tab.
+ * with this tab. `readsJson` is for a studio that shows their parsed values.
  */
-export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
-  const { acquire, sourceResource, readExternalText } = createSessionTools(context)
+export function acquireLinkedFiles(
+  context: EditorSessionFactoryContext,
+  { readsJson = false } = {}
+) {
+  const { acquire, sourceResource, readExternalText, services } = createSessionTools(context)
   const identity = `${LINKED_FILES}${context.tab.id}`
   return acquire(identity, () => {
     let linked: { path: string; handle: EditorResourceHandle<Member> }[] = []
@@ -110,7 +112,6 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       return [...members(), ...creations]
     })
 
-    const absent = (cause: unknown) => hostErrorFromUnknown(cause).code === 'not-found'
     /** How a file this tab creates reaches the project. */
     const createdIo = (text: boolean): CreatedFileIo => {
       const {
@@ -120,7 +121,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
         saveText,
         saveBytes,
         deleteFile
-      } = context.services
+      } = services
       const bytesUnavailable = (path: string) => () =>
         Promise.reject(new Error(`Reading ${path} is not available.`))
       return {
@@ -130,7 +131,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
           ).then(
             content => content !== undefined,
             cause => {
-              if (absent(cause)) return false
+              if (isNotFound(cause)) return false
               throw cause
             }
           ),
@@ -187,7 +188,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
 
     /** The text a new file is written with: formatted as the project asks. */
     const formatText = async (path: string, source: string) =>
-      (await context.services.formatText?.(path, source)) ?? source
+      (await services.formatText?.(path, source)) ?? source
 
     /** A file this tab created, as a member of the undo step it was created in. */
     function creation(
@@ -231,7 +232,7 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
 
     /** Write one new file, refusing one that exists. */
     async function write(path: string, content: CreatedContent) {
-      const { createText, createBytes } = context.services
+      const { createText, createBytes } = services
       if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
       if (!(typeof content === 'string' ? createText : createBytes))
         throw new Error('Creating files is not available in this editor.')
@@ -295,35 +296,19 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       return handle.resource
     }
 
-    /**
-     * The document of a linked file, kept until the tab closes. An `optional`
-     * one may not exist yet; saving it creates it.
-     */
-    function open(path: string, optional = false): Document {
-      return hold<Document>(path, 'document', () => {
-        const json = isJsonDocumentPath(path)
-        const load = async (path: string) => {
-          try {
-            return await readExternalText(path)
-          } catch (cause) {
-            if (optional && absent(cause)) return undefined
-            throw cause
-          }
-        }
-        return sourceResource(path, json ? 'json' : 'text', { load, revert: load, optional })
-      })
+    /** The document of a linked file, kept until the tab closes. Saving creates a missing one. */
+    function open(path: string): Document {
+      return hold<Document>(path, 'document', () =>
+        sourceResource(path, { readsJson: readsJson && isJsonDocumentPath(path) })
+      )
     }
 
     /** The texture or structure of a linked file, kept until the tab closes. */
     function link<T extends Member & { kind: 'binary' }>(
       path: string,
-      take: (
-        path: string,
-        resources: EditorResourceRegistry,
-        services: EditorServices
-      ) => EditorResourceHandle<T>
+      take: (path: string, resources: EditorResourceRegistry) => EditorResourceHandle<T>
     ): T {
-      return hold<T>(path, 'binary', () => take(path, context.resources, context.services))
+      return hold<T>(path, 'binary', () => take(path, context.resources))
     }
 
     /**
@@ -346,9 +331,11 @@ export function acquireLinkedFiles(context: EditorSessionFactoryContext) {
       }> = []
       for (const { entry, resource } of targets) {
         const snapshot = resource.snapshot()
-        const { dirty, sourceConflict, editError } = snapshot
+        const { dirty, sourceConflict, editError, missing } = snapshot
         if (resource.observedDisk() === null && !dirty)
-          throw new Error(editError ?? `${entry.path} could not be read.`)
+          throw new Error(
+            missingFileError(resource, missing) ?? editError ?? `${entry.path} could not be read.`
+          )
         if (sourceConflict)
           throw new Error(
             `${entry.path} also changed on disk. Resolve the conflict before editing it.`

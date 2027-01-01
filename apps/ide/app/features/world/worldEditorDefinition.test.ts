@@ -24,8 +24,10 @@ describe('world preview session context', () => {
     }
     const session = createWorldPreviewSession({
       tab: createWorldTab({ path: 'worlds/demo', projectPath: '/project' }),
-      resources: { acquire: () => ({ value: null, release() {} }) },
-      services: { getContext: (key: string) => (key === 'texture' ? preview : null) }
+      resources: {
+        acquire: () => ({ value: null, release() {} }),
+        services: { getContext: (key: string) => (key === 'texture' ? preview : null) }
+      }
     } as unknown as EditorSessionFactoryContext)
     const read = session.context as () => WorldPreviewContext
     const context = read()

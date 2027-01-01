@@ -10,6 +10,7 @@ import {
   until
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
+import { isNotFound } from '~/utils/notFound'
 import { History } from '../editor/history'
 import type {
   BinaryResource,
@@ -564,12 +565,7 @@ function createOwnedBinaryResource<T>(
             disk = await options.readExternal()
           } catch (cause) {
             if (!isCurrent()) return
-            const missing =
-              typeof cause === 'object' &&
-              cause !== null &&
-              (('name' in cause && cause.name === 'NotFoundError') ||
-                ('code' in cause && (cause.code === 'not-found' || cause.code === 'ENOENT')))
-            if (!missing || observedDiskBytes !== null) {
+            if (!isNotFound(cause) || observedDiskBytes !== null) {
               draft.conflict = true
               draft.externalBytes = null
               throw cause

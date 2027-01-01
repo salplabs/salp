@@ -53,7 +53,7 @@ describe('IDE composition', () => {
       finish = resolve
     })
     const closeResource = vi.fn(() => gate)
-    host.retainDocumentResource('background', 'background', () => ({
+    host.resources.acquire('background', () => ({
       ...createReadonlyResource({ identity: 'background', loader: async () => 'source' }),
       close: closeResource
     }))

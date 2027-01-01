@@ -4,6 +4,7 @@ import { whenSettled as settledTick } from '~/runtime/settled'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
@@ -48,16 +49,22 @@ async function fixture(seedPath = geometryPath, launchAnimationPath?: string | n
   const writes: { path: string; source: string }[] = []
   const services = {
     parseJsonc: JSON.parse,
-    readExternalText: async (path: string) => disk.get(path),
+    readExternalText: async (path: string) => {
+      if (!disk.has(path)) throw Object.assign(new Error('Missing'), { code: 'not-found' })
+      return disk.get(path)
+    },
     saveText: async (path: string, source: string) => {
       writes.push({ path, source })
       disk.set(path, source)
     }
   }
-  const host = new TabHost({ registry: createEditorDefinitionRegistry(), services })
+  const host = new TabHost({
+    registry: createEditorDefinitionRegistry(),
+    resources: new EditorResourceRegistry(services)
+  })
   const workspace = useIdeWorkspace([], { tabHost: host })
   activeWorkspaces.push(workspace)
-  workspace.configureDocuments(services)
+  workspace.resources.bindServices(services)
   // Unless supplied explicitly, the animation is selected later by its pane.
   const tab = workspace.openEditorTab(
     createModelEditTab({ path: seedPath, animationPath: launchAnimationPath, preview: false })
@@ -456,6 +463,31 @@ describe('Model live resource ownership', () => {
     expect(curves.dirty.value).toBe(false)
   })
 
+  it('moves no animation whose curves would land on an open file', async () => {
+    const f = await fixture()
+    await editModel(f)
+    const moved = 'RP/animations/renamed.animation.json'
+    const path = animationEditorDataPath(moved)
+    f.workspace.open({ path, content: '{}', preview: false })
+    const document = f.workspace.getResource(path)
+    const curves = f.model.snapshotSources().curves!
+    const renameOnDisk = vi.fn(async () => {})
+    const ops = {
+      renameOnDisk,
+      publishMutation: async () => {},
+      remap: f.workspace.remapPath
+    }
+    await expect(f.workspace.controller.renamePath(animationPath, moved, ops)).rejects.toThrow(
+      `${path} is still open`
+    )
+    expect(renameOnDisk).not.toHaveBeenCalled()
+
+    // Opened too late to refuse the move, it keeps its place.
+    f.workspace.remapPath(animationPath, moved)
+    expect(f.workspace.resources.forPath(path)).toEqual([document])
+    expect(curves.path).toBe(animationEditorDataPath(animationPath))
+  })
+
   it.each([geometryPath, ownerPath])(
     'keeps the original composite when a renamed %s tab is split or remounted with a dynamically selected animation',
     async seedPath => {
@@ -528,8 +560,8 @@ describe('Model live resource ownership', () => {
     const gate = new Promise<void>(resolve => {
       finish = resolve
     })
-    const saveText = f.host.services.saveText!
-    f.host.services.saveText = async (path, source) => {
+    const saveText = f.host.resources.services.saveText!
+    f.host.resources.services.saveText = async (path, source) => {
       if (path === geometryPath) {
         writing()
         await gate

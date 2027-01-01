@@ -22,6 +22,7 @@ import { assetPathsMatch } from '~/shared/preview/assetStore'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
 import type { FooterHintApi } from '~/workbench/panels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
+import { missingFileError } from '~/workbench/resources/resourceAccess'
 import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
 import type { ParticleOnEntity } from '../particleContracts'
 import type { ParticleEditorActionState } from '../particleActions'
@@ -421,14 +422,11 @@ export function createParticleStudio(
     if (next !== null) {
       const resource = props.links?.open(next)
       if (!resource) return
-      try {
-        await resource.flush()
-        if (!resource.snapshot().source && props.context)
-          await resource.load(await props.context.readText(next), true)
-      } catch (error) {
-        document.setEditError(error instanceof Error ? error.message : String(error))
-        return
-      }
+      await resource.flushEdits()
+      const { missing, editError } = resource.snapshot()
+      const problem =
+        missingFileError(resource, missing) ?? (resource.document.text.length ? null : editError)
+      if (problem) return document.setEditError(problem)
     }
     if (token !== selection) return
     document.invalidate()
@@ -541,10 +539,7 @@ export function createParticleStudio(
     setLoading(true)
     try {
       const resource = features.document()
-      if (!resource?.value.value) {
-        const text = props.context ? await props.context.readText(props.path) : ''
-        await resource?.load(text, true)
-      }
+      if (!resource?.parsed.value) await resource?.flushEdits()
       // Panel transitions save view state synchronously; snapshot it first.
       const session = features.viewState() ? ({ ...features.viewState() } as ViewState) : null
       const restorePlayback = !!session && ('playing' in session || 'time' in session)

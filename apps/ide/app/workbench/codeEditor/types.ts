@@ -35,7 +35,7 @@ export type EditorFeature = (editor: CodeEditor) => () => void
 
 /** The text of a file, along with what the rest of the IDE knows about it. */
 export type EditorDocumentResource = Pick<
-  DocumentResource<unknown>,
+  DocumentResource,
   'document' | 'history' | 'snapshot' | 'historyRestore' | 'undo' | 'redo' | 'markClean' | 'flush'
 >
 

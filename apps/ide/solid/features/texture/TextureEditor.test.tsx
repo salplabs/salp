@@ -132,7 +132,8 @@ async function openTexture(services = {}, height = 1, isShown = () => true) {
   const row = [10, 20, 30, 255, 200, 100, 50, 128]
   const data = new Uint8ClampedArray(Array.from({ length: height }, () => row).flat())
   const bytes = await encodeImageBytes(path, { width: 2, height, data } as ImageData)
-  const resource = acquireTextureResource(path, store, { readBytes: async () => bytes })
+  store.bindServices({ readBytes: async () => bytes })
+  const resource = acquireTextureResource(path, store)
   const source = testTextureSource(
     { path, context: { readBytes: async () => bytes, ...services } as never },
     resource.resource
@@ -212,11 +213,12 @@ it('replays a folded undo step on the layered document back to the save point', 
     data: new Uint8ClampedArray([10, 20, 30, 255, 200, 100, 50, 255])
   } as ImageData
   const bytes = await encodeImageBytes(path, image)
-  const resource = acquireTextureResource(path, store, {
+  store.bindServices({
     readBytes: async () => bytes,
     readExternalBytes: async () => bytes,
     saveBytes: async () => true
   })
+  const resource = acquireTextureResource(path, store)
   const source = testTextureSource(
     { path, context: { readBytes: async () => bytes } as never },
     resource.resource
@@ -260,7 +262,7 @@ it('replays a folded undo step on the layered document back to the save point', 
 it('preserves read-only preview sizing and decode errors without exposing paint capabilities', async () => {
   const store = new EditorResourceRegistry()
   const path = 'RP/textures/items/readonly.png'
-  const resource = acquireTextureResource(path, store, {})
+  const resource = acquireTextureResource(path, store)
   const source = testTextureSource(
     { path, context: null, objectUrl: 'blob:readonly' },
     resource.resource
@@ -305,7 +307,7 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     return true
   })
   const context = { readBytes: async () => bytes, readText }
-  const resource = acquireTextureResource(path, store, {
+  store.bindServices({
     ...context,
     readExternalText: async target => disk.get(target),
     readExternalBytes: async () => bytes,
@@ -313,6 +315,7 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     saveText,
     deleteFile
   })
+  const resource = acquireTextureResource(path, store)
   const source = testTextureSource({ path, context }, resource.resource)
   cleanup.push(() => {
     source.dispose()
@@ -401,7 +404,8 @@ it.each([
   const image = { width: 1, height: 1, data: new Uint8ClampedArray(4) } as ImageData
   const bytes = await encodeImageBytes(path, image)
   const readBytes = read ?? (async () => bytes)
-  const resource = acquireTextureResource(path, store, { readBytes })
+  store.bindServices({ readBytes })
+  const resource = acquireTextureResource(path, store)
   const source = testTextureSource(
     { path, context: { readBytes, ...context } as never },
     resource.resource

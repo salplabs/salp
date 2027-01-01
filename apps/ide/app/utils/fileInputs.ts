@@ -23,7 +23,7 @@ export function captureFileInputs(
     for (const resource of documents.resources.forPath(path)) {
       const conflict =
         resource.kind === 'document'
-          ? (resource as DocumentResource<unknown>).snapshot().sourceConflict
+          ? (resource as DocumentResource).snapshot().sourceConflict
           : 'conflict' in resource &&
             (resource.conflict as { readonly value: boolean }).value === true
       if (conflict)

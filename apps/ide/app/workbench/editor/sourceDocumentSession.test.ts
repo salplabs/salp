@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createDocumentResource, type DocumentResourceOptions } from '../resources/editorResources'
 
@@ -6,7 +5,7 @@ const resources: Array<{ dispose(): void }> = []
 afterEach(() => {
   resources.splice(0).forEach(resource => resource.dispose())
 })
-function createTestDocumentResource<T>(options: Omit<DocumentResourceOptions<T>, 'identity'>) {
+function createTestDocumentResource(options: Omit<DocumentResourceOptions, 'identity'> = {}) {
   const resource = createDocumentResource({ identity: 'test-document', ...options })
   resources.push(resource)
   return resource
@@ -15,13 +14,8 @@ function createTestDocumentResource<T>(options: Omit<DocumentResourceOptions<T>,
 describe('DocumentResource', () => {
   it('parses, overlays, and keeps history bounded', async () => {
     const overlays: Array<{ source: string; dirty: boolean }> = []
-    const session = createTestDocumentResource<number>({
+    const session = createTestDocumentResource({
       historyLimit: 3,
-      readValue: doc => {
-        const value = Number(doc.text.toString())
-        if (!Number.isFinite(value)) throw new Error('invalid number')
-        return value
-      },
       onOverlay: overlay => {
         overlays.push({ ...overlay, source: overlay.source.toString() })
       }
@@ -38,9 +32,8 @@ describe('DocumentResource', () => {
   })
 
   it('rejects invalid commits without changing the parsed document', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource({ path: 'BP/value.json' })
+    session.readJson()
     await session.load('1', true)
     expect(await session.commit('x')).toBe(false)
     expect(session.source.value).toBe('1')
@@ -49,9 +42,7 @@ describe('DocumentResource', () => {
   })
 
   it('does not apply stale commits', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
     await session.load('1', true)
     const reservation = session.reserveTransaction()
     await reservation.ready
@@ -64,9 +55,8 @@ describe('DocumentResource', () => {
   })
 
   it('does not apply a commit that finishes after disposal', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
+    session.readJson()
     const reservation = session.reserveTransaction()
     await reservation.ready
     const pending = session.commit('2')
@@ -78,9 +68,7 @@ describe('DocumentResource', () => {
   })
 
   it('serializes rapid edits so history follows editor order', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
     await session.load('0', true)
 
     const first = session.commit('1')
@@ -94,9 +82,7 @@ describe('DocumentResource', () => {
   })
 
   it('coalesces adjacent editor input groups into one undo step', async () => {
-    const session = createTestDocumentResource<string>({
-      readValue: readTextDocument
-    })
+    const session = createTestDocumentResource()
     await session.load('', true)
 
     await session.commit('a', { historyGroup: 'typing' })
@@ -111,9 +97,8 @@ describe('DocumentResource', () => {
   })
 
   it('keeps raw editor text while its parsed projection is invalid', async () => {
-    const session = createTestDocumentResource<{ value: number }>({
-      readValue: doc => JSON.parse(doc.text.toString()) as { value: number }
-    })
+    const session = createTestDocumentResource()
+    session.readJson()
     await session.load('{"value":1}', true)
 
     expect(await session.commit('{', { allowInvalid: true, historyGroup: 'typing' })).toBe(true)
@@ -143,9 +128,7 @@ describe('DocumentResource', () => {
   })
 
   it('starts a new group after saving', async () => {
-    const session = createTestDocumentResource<string>({
-      readValue: readTextDocument
-    })
+    const session = createTestDocumentResource()
     await session.load('', true)
 
     await session.commit('a', { historyGroup: 'typing' })
@@ -160,9 +143,7 @@ describe('DocumentResource', () => {
   })
 
   it('does not move history when an undo becomes stale', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
     await session.load('0', true)
     await session.commit('1')
     await session.commit('2')
@@ -175,9 +156,7 @@ describe('DocumentResource', () => {
   })
 
   it('resets history and the clean baseline for an authoritative reload', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
     await session.load('0', true)
     await session.commit('1')
     session.markClean()
@@ -188,9 +167,8 @@ describe('DocumentResource', () => {
   })
 
   it('centralizes external document updates and conflict resolution', async () => {
-    const session = createTestDocumentResource<number>({
-      readValue: doc => Number(doc.text.toString())
-    })
+    const session = createTestDocumentResource()
+    session.readJson()
     await session.load('1', true)
 
     expect(await session.applyExternal('2')).toBe('applied')

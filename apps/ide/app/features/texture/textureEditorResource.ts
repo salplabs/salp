@@ -14,7 +14,6 @@ import {
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import type { ReadonlyPort } from '~/runtime/ports'
-import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
@@ -24,6 +23,7 @@ import type {
 } from '~/workbench/resources/editorResourceStore'
 import type { resourceHistory, TransactionResource } from '@salplabs/ide-core/workspace'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
+import { missingFileError } from '~/workbench/resources/resourceAccess'
 import { createPixelPatchHistory } from './pixelHistory'
 import {
   type PixelRect,
@@ -36,7 +36,11 @@ import {
 
 import { layerFilePathFor } from '@salplabs/editor-texture/sprite'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import {
+  documentPathSuffix,
+  normalizeDocumentPath,
+  sameDocumentPath
+} from '~/workbench/editor/documentIdentity'
 import { resolvePreviewTexturePath, type PreviewAssetStore } from '~/shared/preview/assetStore'
 import { receiveTexture, sameTextureContent, textureSetMapPadding } from './textureResourceValues'
 
@@ -84,14 +88,14 @@ type RejectedLayers = {
 
 export type TextureResource = Omit<BinaryResource<TextureResourceState>, 'commit'> & {
   commit(value: TextureResourceState, options?: TextureCommitOptions): Promise<boolean>
-  readonly flipbookDocument: Readonly<ReadonlyPort<DocumentResource<unknown> | null>>
+  readonly flipbookDocument: Readonly<ReadonlyPort<DocumentResource | null>>
   /** Load the canonical bytes once and share that promise with the pane. */
   ensureLoaded(): Promise<boolean>
-  setFlipbookDocument(path: string | null): DocumentResource<unknown> | null
+  setFlipbookDocument(path: string | null): DocumentResource | null
   /** The studio's layer source file, saved and reverted with the texture. */
-  readonly layerDocument: Readonly<ReadonlyPort<DocumentResource<unknown> | null>>
+  readonly layerDocument: Readonly<ReadonlyPort<DocumentResource | null>>
   discardUndoBefore(revision: number): void
-  setLayerDocument(path: string | null): DocumentResource<unknown> | null
+  setLayerDocument(path: string | null): DocumentResource | null
   rejectedLayers(): RejectedLayers | null
   setRejectedLayers(issue: RejectedLayers | null): void
   trashRejectedLayers(issue: RejectedLayers): Promise<void>
@@ -145,7 +149,7 @@ export type TextureSetResource = Omit<
   readonly activeTexture: Readonly<ReadonlyPort<TextureResource | null>>
   readonly mapRevision: Readonly<ReadonlyPort<number>>
   readonly layerNames: ReadonlyPort<string[]>
-  readonly sourceDocument: Readonly<ReadonlyPort<DocumentResource<unknown> | null>>
+  readonly sourceDocument: Readonly<ReadonlyPort<DocumentResource | null>>
   readonly history: ReturnType<typeof resourceHistory>
   readonly selectLayer: (name: string) => Promise<boolean>
   readonly updateTextureSetLayer: (name: string, value: unknown) => Promise<boolean>
@@ -236,7 +240,6 @@ export async function resolveTextureSetReferencePath(
 export function acquireTextureSetResource(
   path: string,
   store: EditorResourceRegistry,
-  services: EditorServices,
   primaryTexturePath?: string
 ): EditorResourceHandle<TextureSetResource> {
   const moved = store
@@ -248,13 +251,8 @@ export function acquireTextureSetResource(
   if (!moved && store.list().some(resource => resource.identity === identity))
     identity += ':' + crypto.randomUUID()
   const handle = store.acquire(identity, () => {
-    // Use one canonical JSON identity for the texture-set source. This lets
-    // either opener create the resource first without splitting edits between
-    // two document working copies.
-    const sourceHandle = createSessionTools({ resources: store, services }).sourceResource(
-      path,
-      'json'
-    )
+    const { sourceResource, services } = createSessionTools({ resources: store })
+    const sourceHandle = sourceResource(path, { readsJson: true })
 
     const draft = {
       textureSetDocument: null as TextureSetDocument | null,
@@ -277,7 +275,7 @@ export function acquireTextureSetResource(
       if (disposed) throw new Error('The texture set has closed.')
       let handle = textures.get(mapPath)
       if (!handle) {
-        handle = acquireTextureResource(mapPath, store, services)
+        handle = acquireTextureResource(mapPath, store)
         textures.set(mapPath, handle)
         void (draft.mapRevision++, publish(), draft.mapRevision)
       }
@@ -299,7 +297,7 @@ export function acquireTextureSetResource(
       read()
       return activeResource()
     })
-    const flipbook = createFlipbookOwner(store, services)
+    const flipbook = createFlipbookOwner(store)
     const flipbookDocument = flipbook.document
     const members = () => {
       return [
@@ -705,7 +703,10 @@ export function acquireTextureSetResource(
     const bytesRead = createMemo(() => readActiveResource()?.bytes.value ?? null)
     const externalBytesRead = createMemo(() => readActiveResource()?.externalBytes.value ?? null)
     const sourceErrorRead = createMemo(
-      () => read().textureSetParseError ?? sourceHandle.resource.error.value
+      () =>
+        read().textureSetParseError ??
+        sourceHandle.resource.error.value ??
+        missingFileError(sourceHandle.resource)
     )
     const layerNamesRead = createMemo(() =>
       references(read().textureSetDocument).map(layer => layer.name)
@@ -862,8 +863,7 @@ export function acquireTextureSetResource(
 
 export function acquireTextureResource(
   path: string,
-  store: EditorResourceRegistry,
-  services: EditorServices
+  store: EditorResourceRegistry
 ): EditorResourceHandle<TextureResource> {
   const moved = store
     .forPath(path)
@@ -872,10 +872,11 @@ export function acquireTextureResource(
   if (!moved && store.list().some(resource => resource.identity === identity))
     identity += ':' + crypto.randomUUID()
   const handle = store.acquire(identity, () => {
-    const flipbook = createFlipbookOwner(store, services)
+    const { services } = store
+    const flipbook = createFlipbookOwner(store)
     const flipbookDocument = flipbook.document
     // Layer files hold megabytes of pixels that only the studio reads, from their text.
-    const layers = createFlipbookOwner(store, services, true)
+    const layers = createFlipbookOwner(store)
     const [rejectedLayers, setRejectedLayers] = createSignal<RejectedLayers | null>(null)
     let movingLayers = false
     const sidecars = [flipbook, layers]
@@ -1026,73 +1027,26 @@ export function acquireTextureResource(
   return handle
 }
 
-function createFlipbookOwner(
-  store: EditorResourceRegistry,
-  services: EditorServices,
-  readsTextOnly = false
-) {
-  const { sourceResource } = createSessionTools({ resources: store, services })
-  let flipbookHandle: EditorResourceHandle<DocumentResource<unknown>> | undefined
-  let currentDocument: DocumentResource<unknown> | null = null
-  const [read, setDocument] = createSignal(currentDocument as DocumentResource<unknown> | null)
+function createFlipbookOwner(store: EditorResourceRegistry) {
+  let flipbookHandle: EditorResourceHandle<DocumentResource> | undefined
+  let currentDocument: DocumentResource | null = null
+  const [read, setDocument] = createSignal(currentDocument as DocumentResource | null)
   const flipbookDocument = {
     get value() {
       return read()
     }
   }
-  const publishDocument = (next: DocumentResource<unknown> | null) => {
+  const publishDocument = (next: DocumentResource | null) => {
     currentDocument = next
     runWithOwner(null, () => setDocument(next))
   }
   const set = (jsonPath: string | null) => {
-    const normalized = jsonPath ? normalizeDocumentPath(jsonPath) : null
-    if (
-      currentDocument?.sourcePaths?.[0] &&
-      normalizeDocumentPath(currentDocument.sourcePaths[0]) === normalized
-    ) {
-      return currentDocument
-    }
+    if (sameDocumentPath(currentDocument?.path, jsonPath)) return currentDocument
     flipbookHandle?.release()
     flipbookHandle = undefined
     publishDocument(null)
     if (!jsonPath) return null
-    const canRead = Boolean(services.readExternalText || services.readText)
-    const readSidecar = (path: string) =>
-      services.readExternalText ? services.readExternalText(path) : services.readText!(path)
-    /** Optional sidecar: missing on disk is empty, not an error. */
-    const readOptional = async (path: string): Promise<string | undefined> => {
-      if (!canRead) return undefined
-      try {
-        return await readSidecar(path)
-      } catch (cause) {
-        if (isMissingFile(cause)) return undefined
-        throw cause
-      }
-    }
-    /**
-     * Revert clears the draft only for a confirmed missing file. An unavailable
-     * reader or an empty read result must not discard unsaved sidecar edits.
-     */
-    const readForRevert = async (path: string): Promise<string | undefined> => {
-      if (!canRead) throw new Error(`Text lookup is not available for ${path}.`)
-      let source: string | undefined
-      try {
-        source = await readSidecar(path)
-      } catch (cause) {
-        if (isMissingFile(cause)) return undefined
-        throw cause
-      }
-      if (source === undefined) throw new Error(`Could not read ${path}.`)
-      return source
-    }
-    flipbookHandle = sourceResource(jsonPath, 'json', {
-      load: readOptional,
-      // As an optional file, a confirmed absent read clears the never-saved
-      // draft instead of failing the texture discard.
-      revert: readForRevert,
-      optional: true,
-      readsTextOnly
-    })
+    flipbookHandle = store.acquireDocument(jsonPath)
     publishDocument(flipbookHandle.resource)
     return currentDocument
   }
@@ -1107,15 +1061,4 @@ function createFlipbookOwner(
       publishDocument(null)
     }
   }
-}
-
-export function isMissingFile(cause: unknown): boolean {
-  if (typeof cause !== 'object' || cause === null) return false
-  const { name, code, message } = cause as { name?: unknown; code?: unknown; message?: unknown }
-  return (
-    name === 'NotFoundError' ||
-    code === 'not-found' ||
-    code === 'ENOENT' ||
-    (typeof message === 'string' && /not found|no such file|ENOENT/i.test(message))
-  )
 }

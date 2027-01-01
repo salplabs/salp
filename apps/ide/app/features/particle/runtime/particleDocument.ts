@@ -19,12 +19,13 @@ import {
 import { parseParticleDocument, type ParticleConfig } from '@salplabs/particle-renderer/core'
 import { createAsyncGeneration } from '~/workbench/panels/previewRuntimeSession'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { missingFileError } from '~/workbench/resources/resourceAccess'
 import { createParticleMolangValidation } from '../particleMolangValidation'
 
 type Options = {
   path: () => string
   readonly: () => boolean
-  resource: Accessor<DocumentResource<unknown> | undefined>
+  resource: Accessor<DocumentResource | undefined>
   /** Runs after a committed edit, for texture and state refreshes. A drag changes neither. */
   onCommitted(): void | Promise<void>
 }
@@ -71,7 +72,9 @@ export function createParticleDocument(options: Options) {
   const curveKeys = createMemo(() => effect()?.curves.map(curve => curve.key) ?? [])
 
   const sourceError = createMemo(() => options.resource()?.sourceError.value ?? null)
-  const editError = createMemo(() => options.resource()?.editError.value ?? null)
+  const editError = createMemo(
+    () => missingFileError(options.resource()) ?? options.resource()?.editError.value ?? null
+  )
   const sourceConflict = createMemo(() => options.resource()?.sourceConflict.value ?? false)
   const dirty = createMemo(() => options.resource()?.dirty.value ?? false)
   const canUndo = createMemo(() => options.resource()?.history.canUndo ?? false)

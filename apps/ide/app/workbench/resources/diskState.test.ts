@@ -45,7 +45,7 @@ it.each([
   ['base', 'base', false],
   ['base', 'changed', true]
 ] as const)('recovers a draft based on %j with %j on disk', (baseline, current, conflict) => {
-  const disk = new DiskState(null, baseline === null)
+  const disk = new DiskState(undefined)
   disk.recover(baseline, current)
   expect(disk.baseline).toBe(baseline)
   expect(disk.conflict).toEqual(conflict ? { external: current ?? null } : null)

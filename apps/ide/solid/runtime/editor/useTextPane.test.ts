@@ -1,4 +1,3 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { expect, it, vi } from 'vitest'
@@ -17,8 +16,7 @@ it('observes the canonical native graph and releases the borrowed connection whe
   const test = createRoot(dispose => {
     const resource = createDocumentResource({
       identity: 'text-native-graph',
-      initialSource: 'before',
-      readValue: readTextDocument
+      initialSource: 'before'
     })
     const session = {
       tab: { kind: 'file', id: 'text', path: 'text.txt' },
@@ -98,8 +96,7 @@ it('observes the canonical native graph and releases the borrowed connection whe
 it('stays the same while someone types, and follows each undo that waited for other files', async () => {
   const resource = createDocumentResource({
     identity: 'text-pane-typing',
-    initialSource: 'before',
-    readValue: readTextDocument
+    initialSource: 'before'
   })
   const session = {
     tab: { kind: 'file', id: 'text', path: 'text.txt' },
@@ -206,8 +203,7 @@ it('says why its file could not be read, and reads it again on request', async (
   const resource = createDocumentResource({
     identity: 'text-pane-unread',
     initialRead: () => Promise.reject(new Error('The disk is asleep.')),
-    revert: async () => 'text',
-    readValue: readTextDocument
+    revert: async () => 'text'
   })
   const session = {
     tab: { kind: 'file', id: 'text', path: 'text.txt' },

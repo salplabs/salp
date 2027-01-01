@@ -1,12 +1,7 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, flush, onSettled, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
-import {
-  createDocumentResource,
-  createReadonlyResource,
-  type DocumentResource
-} from './editorResources'
+import { createDocumentResource, createReadonlyResource } from './editorResources'
 import { EditorResourceRegistry } from './editorResourceStore'
 
 describe('EditorResourceRegistry', () => {
@@ -15,9 +10,8 @@ describe('EditorResourceRegistry', () => {
     const resources = ['a', 'b'].map(identity =>
       createDocumentResource({
         identity,
-        sourcePath: identity,
-        initialSource: '',
-        readValue: readTextDocument
+        path: identity,
+        initialSource: ''
       })
     )
     const disposers = resources.map((resource, index) => {
@@ -47,9 +41,8 @@ describe('EditorResourceRegistry', () => {
       const create = () =>
         createDocumentResource({
           identity: 'document:text:a.json',
-          sourcePath: 'a.json',
-          initialSource: 'old',
-          readValue: readTextDocument
+          path: 'a.json',
+          initialSource: 'old'
         })
       const child = store.acquire('document:text:a.json', create)
       await child.resource.commit('saved', { allowInvalid: true })
@@ -62,12 +55,11 @@ describe('EditorResourceRegistry', () => {
       )
       const independent = createDocumentResource({
         identity: 'independent',
-        sourcePath: 'a.json',
-        readValue: readTextDocument,
+        path: 'a.json',
         save
       })
       await independent.load('old', true)
-      await independent.commit('saved')
+      await independent.commit('saved', { allowInvalid: true })
       const saving = store.save([independent])
       await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
       let current = child.resource
@@ -124,8 +116,7 @@ describe('EditorResourceRegistry', () => {
         onCleanup(released)
         return createDocumentResource({
           identity: 'shared',
-          initialSource: 'first',
-          readValue: readTextDocument
+          initialSource: 'first'
         })
       })
     )!
@@ -189,8 +180,7 @@ describe('EditorResourceRegistry', () => {
       const handle = store.acquire(`document:leak:${index}`, () =>
         createDocumentResource({
           identity: `document:leak:${index}`,
-          initialSource: 'x',
-          readValue: readTextDocument
+          initialSource: 'x'
         })
       )
       await handle.resource.close!()
@@ -200,100 +190,85 @@ describe('EditorResourceRegistry', () => {
   })
 })
 
-describe('EditorResourceRegistry path migration', () => {
-  it('retains a renamed resource when its old path is reused before reacquiring the new path', async () => {
+describe('the document of a file', () => {
+  it('is the same for everyone, however the path is written', () => {
     const store = new EditorResourceRegistry()
-    let path = 'old/a.ts'
-    const persisted: string[] = []
-    const moved: DocumentResource<string> = createDocumentResource({
-      identity: 'document:text:old/a.ts',
-      sourcePath: () => path,
-      initialSource: 'original',
-      readValue: readTextDocument,
-      save: async () => {
-        persisted.push(moved.source.value)
-      }
+    const first = store.acquireDocument('BP/a.json', { initialSource: '{}' })
+    const second = store.acquireDocument('./BP\\a.json', { initialSource: 'ignored' })
+    expect(second.resource).toBe(first.resource)
+    expect(store.documentAt('BP/a.json')).toBe(first.resource)
+    first.release()
+    expect(store.documentAt('BP/a.json')).toBe(second.resource)
+    second.release()
+    expect(store.documentAt('BP/a.json')).toBeUndefined()
+  })
+
+  it('moves with its file, and a new file at the old path gets its own', async () => {
+    const saved: string[][] = []
+    const store = new EditorResourceRegistry({
+      saveText: async (path, source) => void saved.push([path, source])
     })
+    const original = store.acquireDocument('old/a.ts', { initialSource: 'original' })
+    const moved = original.resource
+    const { identity } = moved
     const dispose = vi.spyOn(moved, 'dispose')
-    const retained = store.acquire(moved.identity, () => moved)
-    await moved.commit('edited', { allowInvalid: true })
-    path = 'new/a.ts'
-    const replacement = store.acquire('document:text:old/a.ts', () =>
-      createDocumentResource({
-        identity: 'document:text:old/a.ts',
-        sourcePath: 'old/a.ts',
-        initialSource: 'replacement',
-        readValue: readTextDocument
-      })
-    )
+    await moved.commit('edited')
+    moved.remapPath('old', 'new')
+
+    const replacement = store.acquireDocument('old/a.ts', { initialSource: 'replacement' })
+    const renamed = store.acquireDocument('new/a.ts')
+    expect(renamed.resource).toBe(moved)
+    expect(moved.identity).toBe(identity)
+    expect(replacement.resource).not.toBe(moved)
     expect(store.list()).toEqual([moved, replacement.resource])
+    expect(store.forPath('new/a.ts')).toEqual([moved])
+    expect(store.forPath('old/a.ts')).toEqual([replacement.resource])
     await store.save()
-    expect(persisted).toEqual(['edited'])
+    expect(saved).toEqual([['new/a.ts', 'edited']])
+    await moved.undo()
+    expect(moved.snapshot()).toMatchObject({ source: 'original', dirty: true })
+
     store.clear()
     expect(dispose).toHaveBeenCalledOnce()
     expect(store.forPath('new/a.ts')).toEqual([])
-    retained.release()
-    replacement.release()
+    for (const handle of [original, renamed, replacement]) handle.release()
     expect(dispose).toHaveBeenCalledOnce()
   })
 
-  it('shares a document resource after its source path changes', () => {
-    const store = new EditorResourceRegistry()
-    const document = createDocumentResource({
-      identity: 'document:text:old/a.ts',
-      sourcePath: () => 'new/a.ts',
-      initialSource: 'source',
-      readValue: readTextDocument
-    })
-    const first = store.acquire('document:text:old/a.ts', () => document)
-    const second = store.acquire('document:text:new/a.ts', () =>
-      createDocumentResource({
-        identity: 'document:text:new/a.ts',
-        sourcePath: 'new/a.ts',
-        readValue: readTextDocument
-      })
-    )
-
-    expect(second.resource).toBe(document)
-    first.release()
-    second.release()
-    expect(store.list()).toHaveLength(0)
+  it('keeps the services that it was opened with', async () => {
+    const save = vi.fn(async () => {})
+    const store = new EditorResourceRegistry({ saveText: save })
+    const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
+    store.retireServices()
+    store.bindServices({ saveText: vi.fn() })
+    await resource.commit('b')
+    await resource.save()
+    expect(save).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
+    release()
   })
 
-  it('does not reuse a renamed resource for a new file at its former path', () => {
+  it('is saved with services that came after it', async () => {
+    const saveText = vi.fn(async () => {})
     const store = new EditorResourceRegistry()
-    let currentPath = 'old/a.ts'
-    const movedDocument = createDocumentResource({
-      identity: 'document:text:old/a.ts',
-      sourcePath: () => currentPath,
-      initialSource: 'moved',
-      readValue: readTextDocument
-    })
-    const original = store.acquire('document:text:old/a.ts', () => movedDocument)
+    const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
+    store.bindServices({ saveText })
+    await resource.commit('b')
+    await resource.save()
+    expect(saveText).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
+    release()
+  })
 
-    currentPath = 'new/a.ts'
-    expect(store.forPath(currentPath)).toContain(movedDocument)
-    const renamed = store.acquire('document:text:new/a.ts', () => {
-      throw new Error('The renamed document should retain its resource.')
-    })
-    const replacement = store.acquire('document:text:old/a.ts', () =>
-      createDocumentResource({
-        identity: 'document:text:old/a.ts',
-        sourcePath: 'old/a.ts',
-        initialSource: 'replacement',
-        readValue: readTextDocument
-      })
-    )
-
-    expect(renamed.resource).toBe(movedDocument)
-    expect(replacement.resource).not.toBe(movedDocument)
-    expect(store.forPath('new/a.ts')).toEqual([movedDocument])
-    expect(store.forPath('old/a.ts')).toEqual([replacement.resource])
-
-    original.release()
-    renamed.release()
-    replacement.release()
-    expect(store.list()).toHaveLength(0)
+  it.each<[string, () => Promise<string | null | undefined>, string | null]>([
+    ['missing', async () => null, null],
+    ['missing', () => Promise.reject(Object.assign(new Error(), { code: 'ENOENT' })), null],
+    ['unreadable', () => Promise.reject(new Error('Offline')), 'Offline'],
+    ['unreadable', async () => undefined, 'Cannot read a.json.']
+  ])('says whether its file is %s', async (kind, read, error) => {
+    const store = new EditorResourceRegistry({ readExternalText: read as () => Promise<string> })
+    const { resource, release } = store.acquireDocument('a.json')
+    await resource.flush()
+    expect(resource.snapshot()).toMatchObject({ missing: kind === 'missing', error, source: '' })
+    release()
   })
 })
 
@@ -349,9 +324,8 @@ it('refuses to save a file that changed on disk, until the user has chosen', asy
   const { resource } = registry.acquire(path, () =>
     createDocumentResource({
       identity: path,
-      sourcePath: path,
+      path,
       initialSource: '{}',
-      readValue: readTextDocument,
       save
     })
   )

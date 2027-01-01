@@ -1,35 +1,33 @@
 import type { SourceText } from '../editor/sourceText'
 
 /** `null` if the file doesn't exist, `undefined` if it couldn't be read. */
-type DiskRead = string | null | undefined
+export type DiskRead = string | null | undefined
 
 export class DiskState {
   // Compared by identity, so that resolving an old conflict doesn't affect a newer one.
   conflict: { external: string | null } | null = null
   private compared?: { source: SourceText; same: boolean }
 
-  constructor(
-    private source: string | null,
-    private readonly optional = false
-  ) {}
+  constructor(private source: DiskRead) {}
 
+  /** The last text that was seen. */
   get observed(): string | null {
-    return this.source
+    return this.source ?? null
   }
 
   get baseline(): DiskRead {
-    return this.source ?? (this.optional ? null : undefined)
+    return this.source
   }
 
   /** Stores the text that is known to be on disk. The draft can already have newer edits. */
-  observe(source: string | null): void {
+  observe(source: DiskRead): void {
     if (source === this.source) return
     this.source = source
     this.compared = undefined
   }
 
   matchesDisk(source: SourceText): boolean {
-    if (this.source === null) return true
+    if (this.source == null) return true
     if (this.compared?.source !== source)
       this.compared = { source, same: this.source === source.toString() }
     return this.compared.same
@@ -79,7 +77,7 @@ export class DiskState {
   }
 
   recover(baseline: DiskRead, disk: DiskRead): void {
-    this.observe(baseline ?? null)
+    this.observe(baseline)
     this.conflict = baseline !== undefined && baseline === disk ? null : { external: disk ?? null }
   }
 }

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
+import { isNotFound } from '~/utils/notFound'
 
 vi.mock('~/shared/vanillaPacks', () => ({ vanillaPacks: { installedRelease: vi.fn() } }))
 vi.mock('~/shared/vanillaSource', () => ({ readVanillaFile: vi.fn() }))
 
-const { layeredFiles, isNotFound, releaseFor } = await import('./layeredFiles')
+const { layeredFiles, releaseFor } = await import('./layeredFiles')
 
 const version = { edition: 'stable' as const, version: '1.26.60.5', revision: 'a'.repeat(40) }
 const roots = { behaviorPack: 'packs/BP', resourcePack: 'packs/RP' }

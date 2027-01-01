@@ -66,7 +66,7 @@ function createOwnedCollection<T>(
   const conflictRead = createMemo(() =>
     readMembers().some(resource =>
       'sourceConflict' in resource
-        ? (resource as DocumentResource<unknown>).sourceConflict.value
+        ? (resource as DocumentResource).sourceConflict.value
         : 'conflict' in resource && (resource.conflict as { value: boolean }).value
     )
   )
@@ -164,7 +164,7 @@ function createOwnedCollection<T>(
 /** Stage the entire gesture before its first overlay publication. */
 export async function commitDocumentTransaction(
   changes: readonly {
-    resource: DocumentResource<unknown>
+    resource: DocumentResource
     source: string | Changes
     before?: string
     revision?: number

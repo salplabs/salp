@@ -1,7 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 import type { ParticleEffectEdit } from '@salplabs/editor-particle'
 import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isNotFound } from '~/utils/notFound'
 import { resolveParticleAssets } from '../previewAssets'
 import {
   PARTICLE_SPRITE_LAYOUT,

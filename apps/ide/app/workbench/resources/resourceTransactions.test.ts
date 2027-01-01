@@ -1,4 +1,4 @@
-import { readTextDocument } from '~/workbench/editor/sourceText'
+import { Text } from '@salplabs/pegea/document'
 import { afterEach, expect, it, vi } from 'vitest'
 import { resourceHistory } from '@salplabs/ide-core/workspace'
 import { createDocumentResource } from './documentResource'
@@ -18,10 +18,9 @@ async function fixture(limit = 100, reuse = false) {
     store.acquire('document:text:' + path, () =>
       createDocumentResource({
         identity: path,
-        sourcePath: path,
+        path,
         initialSource: path,
         historyLimit: limit,
-        readValue: readTextDocument,
         onOverlay: ({ source }) => {
           overlays.set(path, source.toString())
         }
@@ -84,13 +83,11 @@ it.each(['undo', 'redo'] as const)(
 it('routes standalone documents through the grouped owner before reserving either queue', async () => {
   const a = createDocumentResource({
     identity: 'a',
-    initialSource: 'a',
-    readValue: readTextDocument
+    initialSource: 'a'
   })
   const b = createDocumentResource({
     identity: 'b',
-    initialSource: 'b',
-    readValue: readTextDocument
+    initialSource: 'b'
   })
   await Promise.all([a.flush(), b.flush()])
   await commitDocumentTransaction(
@@ -165,6 +162,27 @@ it.each([false, true])(
   }
 )
 
+it('walks no history for an edit next to a closed file of the same step', async () => {
+  const f = await fixture()
+  f.handles[1]!.release()
+  const walks = vi.spyOn(f.a, 'transactionEntries')
+  f.a.document.edit({ changes: [{ from: 0, to: 0, insert: Text.of('x') }] })
+  await f.a.commit('newer', { allowInvalid: true })
+  await Promise.resolve()
+  expect(walks).not.toHaveBeenCalled()
+  expect(f.store.forPath('b')).toContain(f.b)
+})
+
+it('lets a closed file go once a new edit replaces the undone step it shared', async () => {
+  const f = await fixture()
+  f.handles[1]!.release()
+  expect(await f.a.undo()).toBe(true)
+  expect(f.store.forPath('b')).toContain(f.b)
+  await f.a.commit('another way', { allowInvalid: true })
+  await Promise.resolve()
+  expect(f.store.forPath('b')).toEqual([])
+})
+
 it('reports all publication and view-restoration failures after every member cursor moves', async () => {
   const f = await fixture()
   const publishA = f.a.publishSource
@@ -234,8 +252,7 @@ it('orders standalone dirty initial history before later edits in the same activ
       createDocumentResource({
         identity: path,
         initialSource: path,
-        initialDirty: path === 'a',
-        readValue: readTextDocument
+        initialDirty: path === 'a'
       })
     )
   )

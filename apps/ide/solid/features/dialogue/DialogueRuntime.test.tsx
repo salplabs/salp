@@ -113,7 +113,6 @@ it('opens a file with the panels as its last tab left them', async () => {
       // What the tab bar knows about a tab that was just opened.
       modelValue => ({ modelValue, actionState: dialogueActionAdapter.getState({}) }),
       true,
-      JSON.parse,
       {
         workspaceKey: 'project:guide',
         tab: { id: 'view', kind: 'dialogue', path: 'BP/dialogue/guide.json' }
@@ -354,16 +353,10 @@ it('promotes translation string substitutions to a rich-text envelope without lo
 })
 
 async function renderDialogue(text: string) {
-  const f = await documentStudioFixture(
-    'dialogue',
-    text,
-    modelValue => ({
-      modelValue,
-      documentKey: 'guide'
-    }),
-    true,
-    value => JSON.parse(blankJsoncComments(value))
-  )
+  const f = await documentStudioFixture('dialogue', text, modelValue => ({
+    modelValue,
+    documentKey: 'guide'
+  }))
   cleanups.push(f.dispose)
   const view = render(() => <DialogueEditor model={f.model()} />)
   cleanups.push(view.unmount)
@@ -384,8 +377,6 @@ it('keeps comments and authored spacing inside and between scenes when editing a
 
 it('shows an issue while the text next to it is broken', async () => {
   const f = await renderDialogue(source)
-  // As in the app, where nobody parses the whole file for this studio.
-  f.resource.useParsed(false)
   const { document } = f.resource
   const badge = () => {
     flush()
@@ -1855,39 +1846,27 @@ it.each(['Scene tag', 'On open command 1', 'Command 1'])(
   }
 )
 
-it('cancelled studio parse cannot lend old command ids to a raw replacement', async () => {
+it('gives a raw replacement no command ids of the scenes before it', async () => {
   const scene = (scene_tag: string) => ({
     scene_tag,
     on_open_commands: ['/say same', '/say ' + scene_tag]
   })
   const doc = (...names: string[]) =>
     JSON.stringify({ 'minecraft:npc_dialogue': { scenes: names.map(scene) } })
-  const entered = Promise.withResolvers<void>()
-  const pending = Promise.withResolvers<void>()
-  const f = await documentStudioFixture(
-    'dialogue',
-    doc('first', 'second'),
-    modelValue => ({ modelValue, documentKey: 'guide' }),
-    true,
-    async value => {
-      if (value.includes('waiting')) {
-        entered.resolve()
-        await pending.promise
-      }
-      return JSON.parse(value)
-    }
-  )
+  const f = await documentStudioFixture('dialogue', doc('first', 'second'), modelValue => ({
+    modelValue,
+    documentKey: 'guide'
+  }))
   cleanups.push(f.dispose)
   const view = render(() => <DialogueEditor model={f.model()} />)
   cleanups.push(view.unmount)
   fireEvent.input(view.getByRole('textbox', { name: 'NPC name' }), { target: { value: 'waiting' } })
-  await entered.promise
+  await vi.waitFor(() => expect(f.resource.source.value).toContain('waiting'))
   const field = view.getByRole('textbox', { name: 'On open command 1' })
   field.focus()
   fireEvent.input(field, { target: { value: '/say my-draft' } })
   flush()
   const changed = f.resource.commit(doc('second'), { allowInvalid: true })
-  pending.resolve()
   await changed
   await f.resource.flush()
   flush()

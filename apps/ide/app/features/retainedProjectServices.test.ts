@@ -106,7 +106,7 @@ it('retains a dirty Structure resource and history across mode suspension while 
       }
     ])
     const history = resource.history
-    const services = documents.tabHost.services
+    const services = documents.resources.services
     const oldContext = editorSessionContext<StructurePreviewContext>(session)!
     expect(resource.dirty.value).toBe(true)
     const saving = resource.save()
@@ -135,7 +135,7 @@ it('retains a dirty Structure resource and history across mode suspension while 
 
     expect(documents.controller).toBe(controller)
     expect(documents.controller.sources).toBe(sources)
-    expect(documents.tabHost.services).toBe(services)
+    expect(documents.resources.services).toBe(services)
     expect(documents.tabHost.acquire(tab)).toBe(session)
     expect(session.resources[0]).toBe(resource)
     expect(resource.history).toBe(history)
@@ -165,7 +165,7 @@ it('retains a dirty Structure resource and history across mode suspension while 
       readBytes: nextRead
     }
     editor.configureActivation()
-    expect(documents.tabHost.services).not.toBe(services)
+    expect(documents.resources.services).not.toBe(services)
     await expect(services.readBytes!('RP/a.png')).rejects.toThrow('closed')
     expect(editorSessionContext(session)).toBeNull()
   } finally {

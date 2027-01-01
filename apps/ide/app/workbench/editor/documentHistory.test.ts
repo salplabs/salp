@@ -2,7 +2,7 @@ import { createEffect } from '@solidjs/signals'
 import { EditorModel, mainRange, singleSelection, Text } from '@salplabs/pegea'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentResource } from '../resources/editorResources'
-import { readTextDocument, SourceText } from './sourceText'
+import { SourceText } from './sourceText'
 import { whenSettled } from '~/runtime/settled'
 import { trackLifetimes } from '../../../test/lifetimes'
 
@@ -13,10 +13,10 @@ async function open(source: string, options = {}) {
   const resource = createDocumentResource({
     identity: 'a.json',
     initialSource: source,
-    readValue: doc => JSON.parse(doc.text.toString()) as unknown,
     onOverlay: overlay => void overlays.push({ ...overlay, source: overlay.source.toString() }),
     ...options
   })
+  resource.readJson()
   await resource.flush()
   const model = new EditorModel(resource.document)
   const type = (at: number, text: string, group: string | symbol = 'type') =>
@@ -35,10 +35,8 @@ describe('editing the text of a document directly', () => {
     vi.useFakeTimers()
     const resource = createDocumentResource({
       identity: 'notes.txt',
-      initialSource: 'a\r\n',
-      readValue: readTextDocument
+      initialSource: 'a\r\n'
     })
-    resource.useParsed!(false)
     await resource.flush()
     const model = new EditorModel(resource.document)
     const before = resource.read()

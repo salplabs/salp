@@ -22,13 +22,13 @@ it('rebinds project services after an activation reset while retired resources r
     view = useSalpEditorWorkspace(props, workspaceActions())
   })
   try {
-    const retired = documents.tabHost.services
+    const retired = documents.resources.services
     expect(await retired.readText!('same.json')).toBe('first')
     expect(await view.parseSourceJsonc('{}')).toEqual({ source: '{}', owner: 'first' })
     await documents.disposeActivation()
     props.projectResourceServices = { readText: nextRead, parseJsonc: nextParse }
     view.configureActivation()
-    const current = documents.tabHost.services
+    const current = documents.resources.services
     expect(current).not.toBe(retired)
     await expect(retired.readText!('same.json')).rejects.toThrow('closed')
     expect(await current.readText!('same.json')).toBe('next')
@@ -36,6 +36,46 @@ it('rebinds project services after an activation reset while retired resources r
     expect(await view.parseSourceJsonc('{}')).toEqual({ source: '{}', owner: 'next' })
     expect(firstRead).toHaveBeenCalledOnce()
     expect(nextRead).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('reads, saves and publishes a document with the services its editors get', async () => {
+  const documents = useIdeWorkspace()
+  const path = 'notes.txt'
+  const readExternalText = vi.fn(async () => 'saved')
+  const saveText = vi.fn(async () => true)
+  const publishOverlay = vi.fn()
+  // A restored tab can open its document before the workspace binds anything.
+  documents.openInBackground({ path: 'early.txt', content: 'early' })
+  const wrapper = mountOwner(() => {
+    useSalpEditorWorkspace(
+      {
+        documents,
+        ...workspaceDefaults(),
+        projectResourceServices: null,
+        readExternalText,
+        saveText,
+        publishOverlay
+      },
+      workspaceActions()
+    )
+  })
+  try {
+    const { tab } = documents.open({ path, preview: false })
+    const session = documents.tabHost.acquire(tab)
+    const document = documents.getResource(path)!
+    expect(session.resources).toContain(document)
+    await document.flush()
+    expect(document.snapshot().source).toBe('saved')
+    for (const resource of [document, documents.getResource('early.txt')!]) {
+      await resource.commit('edited')
+      await resource.save()
+      expect(saveText).toHaveBeenLastCalledWith(resource.path, 'edited')
+      expect(publishOverlay).toHaveBeenCalledWith(resource.path, expect.anything(), true)
+    }
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()
@@ -246,7 +286,7 @@ it('serves and saves the next project when it opens while the workspace mounts, 
     setShown(true)
     setProject(next)
     await flushPromises()
-    const bound = documents.tabHost.services
+    const bound = documents.resources.services
     expect(bound.getContext!('model')).toEqual(next)
     expect(bound.authoredProject).toEqual(next)
     expect(await bound.readText!('BP/entities/bee.json')).toBe('next')

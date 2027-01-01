@@ -1,5 +1,4 @@
 import type { Accessor } from '@solidjs/signals'
-import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { SourceText } from '~/workbench/editor/sourceText'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -48,11 +47,8 @@ export function createProjectLanguageOperations(options: {
     },
     documentOf: path => documents.getResource(path)?.document,
     *workspaceDocuments() {
-      for (const resource of documents.resources.list()) {
-        if (resource.kind !== 'document') continue
-        const path = resource.sourcePaths?.[0]
-        if (path) yield [path, (resource as DocumentResource<unknown>).document] as const
-      }
+      for (const { path, document } of documents.resources.documents())
+        yield [path, document] as const
     },
     acquirePeek(path, content, owner) {
       if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
@@ -65,7 +61,7 @@ export function createProjectLanguageOperations(options: {
       if (!source) return null
       const resource = documents.getResource(path)!
       // A tab may close while its preview still has focus.
-      const handle = documents.resources.acquire(resource.identity, () => resource, true)
+      const handle = documents.resources.acquireDocument(path)
       const retainUnsaved = () => {
         if (
           !owner.isCurrent() ||

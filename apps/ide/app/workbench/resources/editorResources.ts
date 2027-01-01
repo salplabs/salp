@@ -14,6 +14,7 @@ export type {
   ReadonlyResource,
   PreviewResource,
   DocumentResourceOptions,
+  DocumentStart,
   ProjectDocumentResourceOptions,
   BinaryResourceOptions,
   ProjectBinaryResourceOptions,

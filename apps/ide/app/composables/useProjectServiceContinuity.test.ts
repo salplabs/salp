@@ -107,7 +107,7 @@ async function openTurtle() {
   }
   const flow = documents.openEditorTab(createFlowTab({ path: PATH, documentId })).tab
   documents.tabHost.acquire(flow)
-  const layout = documents.resources.forPath(FLOW_LAYOUT_FILE)[0] as DocumentResource<unknown>
+  const layout = documents.resources.forPath(FLOW_LAYOUT_FILE)[0] as DocumentResource
   await layout.flush()
   await flushPromises()
   await recovery.checkpoint()

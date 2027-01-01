@@ -5,6 +5,7 @@ import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { upsertLangEntries } from '@salplabs/ide-runtime/browser/shell'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import { createFilePlan, prepareDraft } from './filePlan'
+import { writeEntries } from './projectFiles'
 import { captureProjectOperation } from './projectOperation'
 
 const LANG = 'RP/texts/en_US.lang'
@@ -323,5 +324,69 @@ describe('authored feature plan publication', () => {
       [ATLAS, null]
     ])
     expect(test.documents.getResource(ATLAS)).toBeUndefined()
+  })
+})
+
+describe('a rename to where a document is open', () => {
+  const FROM = 'BP/entities/cow.json'
+  const TO = 'BP/animals/cow.json'
+
+  function renaming() {
+    const test = harness({ [FROM]: '{}' })
+    const operation = captureProjectOperation(
+      test.workspace.currentProject as never,
+      test.documents
+    )!
+    const rename = vi.spyOn(test.fs, 'rename')
+    test.documents.open({ path: FROM, content: '{}', preview: false })
+    return {
+      ...test,
+      rename,
+      move: (path: string, to: string) =>
+        writeEntries(operation, test.documents, { kind: 'rename', path, to }, async () => {})
+    }
+  }
+
+  // The disk refuses a file that is there. These are the ones it does not know.
+  it.each([
+    ['file', FROM, TO],
+    ['folder', 'BP/entities', 'BP/animals']
+  ])('leaves a %s and both documents as they are', async (_, from, to) => {
+    const { documents, move, rename } = renaming()
+    await documents.getResource(FROM)!.commit('{"from":1}')
+    documents.open({ path: TO, content: '{"to":1}', baseline: null, dirty: true, preview: false })
+    const [moving, there] = [documents.getResource(FROM)!, documents.getResource(TO)!]
+    await there.flush()
+
+    await expect(move(from, to)).rejects.toThrow(`${TO} is still open`)
+    expect(rename).not.toHaveBeenCalled()
+    expect(documents.resources.forPath(FROM)).toEqual([moving])
+    expect(documents.resources.forPath(TO)).toEqual([there])
+    expect(moving.snapshot()).toMatchObject({ source: '{"from":1}', dirty: true })
+    expect(there.snapshot()).toMatchObject({ source: '{"to":1}', dirty: true })
+  })
+
+  it('keeps one document each when it is opened while the disk is busy', async () => {
+    const { documents, move, rename } = renaming()
+    const moving = documents.getResource(FROM)!
+    await moving.commit('{"from":1}')
+    rename.mockImplementation(async () => {
+      documents.open({ path: TO, content: '{}', preview: false })
+    })
+
+    await expect(move(FROM, TO)).rejects.toThrow(`${TO} is still open`)
+    expect(documents.resources.forPath(TO)).toEqual([documents.getResource(TO)])
+    expect(documents.resources.forPath(FROM)).toEqual([moving])
+    expect(moving.snapshot()).toMatchObject({ source: '{"from":1}', dirty: true })
+  })
+
+  it('works once that document is closed', async () => {
+    const { documents, move } = renaming()
+    const moving = documents.getResource(FROM)!
+    const { active } = documents.open({ path: TO, content: '{}', preview: false })
+    documents.close(active.id)
+    await move(FROM, TO)
+    expect(documents.getResource(TO)).toBe(moving)
+    expect(documents.getResource(FROM)).toBeUndefined()
   })
 })

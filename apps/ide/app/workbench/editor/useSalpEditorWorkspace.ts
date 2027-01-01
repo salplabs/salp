@@ -214,9 +214,8 @@ export function useSalpEditorWorkspace(
     },
     { defer: true }
   )
-  docs.configureDocuments(editorServices)
   const editorRegistration = configureIdeFeatureEditors(docs.tabHost)
-  docs.tabHost.configureServices(editorServices)
+  docs.resources.bindServices(editorServices)
 
   const { files, groups, tabs, focusedGroupId, tabHost } = docs
 
@@ -245,10 +244,8 @@ export function useSalpEditorWorkspace(
         servicePorts = nextPorts
         serviceOwner = bindProjectEditorServices(servicePorts.ports, servicePorts.ownsProject)
         editorServices = serviceOwner.services
-        // Only new services are passed on. Documents that stay open already use the current ones.
-        docs.configureDocuments(editorServices)
       }
-      docs.tabHost.configureServices(editorServices)
+      docs.resources.bindServices(editorServices)
     }
   })
   // Handles services that change through props. Closing or switching a project goes through
@@ -456,7 +453,7 @@ export function useSalpEditorWorkspace(
     }
   }
 
-  const unsavedPaths = (documents: readonly DocumentResource<unknown>[]) => [
+  const unsavedPaths = (documents: readonly DocumentResource[]) => [
     ...new Set(documents.flatMap(document => document.sourcePaths ?? []))
   ]
 
@@ -575,7 +572,7 @@ export function useSalpEditorWorkspace(
       const unsaved = docs.resources
         .list()
         .filter(
-          (resource): resource is DocumentResource<unknown> =>
+          (resource): resource is DocumentResource =>
             resource.kind === 'document' && hasUnsavedResourceChanges(resource)
         )
       for (const path of unsavedPaths(unsaved)) await formatForSave(path)

@@ -960,7 +960,9 @@ it('publishes background drafts to model and particle views before indexing, eve
       documents,
       captureWorkspaceFileChanges: () => vi.fn(async () => {})
     })
-    documents.configureDocuments({ previewEdit: services.projectResourceServices()!.previewEdit })
+    documents.resources.bindServices({
+      previewEdit: services.projectResourceServices()!.previewEdit
+    })
     const model = vi.fn(),
       particles = vi.fn()
     const stopModel = services.modelPreviewContext()!.subscribeAssetChanges!(model)

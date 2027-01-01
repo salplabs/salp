@@ -12,7 +12,7 @@ export type DocumentStudioModel<P extends object> = {
   locale(): string
   commands: {
     isCurrent(): boolean
-    document(): DocumentResource<unknown> | undefined
+    document(): DocumentResource | undefined
     viewState(): Readonly<Record<string, unknown>> | null
     updateViewState(edit: (draft: Record<string, unknown>) => void): void
     panelMemory?: EditorPanelMemory

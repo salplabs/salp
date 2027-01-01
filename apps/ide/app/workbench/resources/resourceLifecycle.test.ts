@@ -13,7 +13,6 @@ function resourceFor(
   if (kind === 'document') {
     const resource = createDocumentResource({
       identity: kind,
-      readValue: doc => Number(doc.text.toString()),
       save: hooks.save,
       onOverlay: ({ source }, isCurrent) => hooks.publish?.(Number(source), isCurrent)
     })
@@ -158,8 +157,7 @@ describe.each<Kind>(['document', 'binary'])('%s resource lifetime', kind => {
 describe('resource adapter-specific pending work', () => {
   it('exposes accepted document work before the first source change', async () => {
     const resource = createDocumentResource({
-      identity: 'pending-text',
-      readValue: doc => Number(doc.text.toString())
+      identity: 'pending-text'
     })
     const gate = Promise.withResolvers<string>()
     const editing = resource.edit(() => gate.promise)
@@ -224,8 +222,7 @@ describe('document transform preparation lifetime', () => {
   it('retains a caught preparation failure until a native flush observes it', async () => {
     const resource = createDocumentResource({
       identity: 'failed-transform',
-      initialSource: '0',
-      readValue: doc => Number(doc.text.toString())
+      initialSource: '0'
     })
     await resource.flush()
     const gate = Promise.withResolvers<void>()
@@ -239,7 +236,7 @@ describe('document transform preparation lifetime', () => {
     const caught = expect(failed).rejects.toThrow('field preparation failed')
     gate.resolve()
     await caught
-    await resource.edit((_, value) => String(value()! + 1))
+    await resource.edit((_, value) => String(Number(value()) + 1))
     expect(resource.source.value).toBe('1')
     expect(resource.hasPendingWork!()).toBe(true)
     await expect(resource.flush()).rejects.toThrow('field preparation failed')
@@ -253,7 +250,6 @@ describe('document transform preparation lifetime', () => {
     const resource = createDocumentResource({
       identity: 'transform-publication-retry',
       initialSource: '0',
-      readValue: doc => Number(doc.text.toString()),
       onOverlay: () => {
         if (failPublication) throw new Error('publication failed')
       }

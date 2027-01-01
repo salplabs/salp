@@ -77,16 +77,12 @@ describe('shared tape across every studio', () => {
 }
 `
     const store = new EditorResourceRegistry()
-    const docHandle = store.acquire(
-      'document:json:RP/models/entity/demo.geo.json',
-      () =>
-        createDocumentResource({
-          identity: 'document:json:RP/models/entity/demo.geo.json',
-          sourcePath: 'RP/models/entity/demo.geo.json',
-          initialSource: source,
-          readValue: doc => valueOf(doc, doc)
-        }),
-      true
+    const docHandle = store.acquire('document:json:RP/models/entity/demo.geo.json', () =>
+      createDocumentResource({
+        identity: 'document:json:RP/models/entity/demo.geo.json',
+        path: 'RP/models/entity/demo.geo.json',
+        initialSource: source
+      })
     )
     await docHandle.resource.flush()
     wholeReads.mockClear()
@@ -94,13 +90,9 @@ describe('shared tape across every studio', () => {
 
     const form = new FormDocument(docHandle.resource.document)
     const modelHandle = acquireModelResource('RP/models/entity/demo.geo.json', null, store, () =>
-      store.acquire(
-        'document:json:RP/models/entity/demo.geo.json',
-        () => {
-          throw new Error('should reuse existing document')
-        },
-        true
-      )
+      store.acquire('document:json:RP/models/entity/demo.geo.json', () => {
+        throw new Error('should reuse existing document')
+      })
     )
     const initialGeo = parseGeometryDocument(
       valueOf(docHandle.resource.document, docHandle.resource.document)
@@ -166,9 +158,9 @@ describe('shared tape across every studio', () => {
     const source = `{\r\n  // keep header\r\n  "format_version": "1.10.0",\r\n  "particle_effect": {\r\n    "description": {\r\n      "identifier": "demo:spark",\r\n      "basic_render_parameters": { "material": "particles_alpha", "texture": "textures/particle/particles" }\r\n    },\r\n    "components": {\r\n      "minecraft:emitter_rate_steady": { "spawn_rate": 10, "max_particles": 50 },\r\n      "minecraft:emitter_lifetime_events": { "creation_event": "boom" }\r\n    },\r\n    "events": {\r\n      "boom": { "particle_effect": { "effect": "demo:sub", "type": "emitter" } }\r\n    }\r\n  }\r\n}\r\n`
     const resource = createDocumentResource({
       identity: 'document:json:rp/particles/demo.particle.json',
-      initialSource: source,
-      readValue: doc => valueOf(doc, doc)
+      initialSource: source
     })
+    resource.readJson()
     await resource.flush()
     expect(wholeReads).toHaveBeenCalledTimes(1)
 
@@ -375,10 +367,8 @@ describe('shared tape across every studio', () => {
 `
     const resource = createDocumentResource({
       identity: 'document:json:bp/dialogue/dup.diag.json',
-      initialSource: source,
-      readValue: doc => valueOf(doc, doc)
+      initialSource: source
     })
-    resource.useParsed?.(false)
     await resource.flush()
     wholeReads.mockClear()
     updates.mockClear()

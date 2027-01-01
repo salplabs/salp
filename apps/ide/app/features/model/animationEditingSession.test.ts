@@ -19,15 +19,17 @@ it('uses the existing combined resource history for animation and geometry comma
   const geometrySource =
     '{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.test"},"bones":[]}]}'
   const animationSource = '{"format_version":"1.8.0","animations":{"idle":{"bones":{}}}}'
-  const resources = new EditorResourceRegistry()
   const disk = new Map([
     [geometryPath, geometrySource],
     [animationPath, animationSource]
   ])
+  const resources = new EditorResourceRegistry({
+    readExternalText: async path => disk.get(path),
+    parseJsonc: JSON.parse
+  })
   const setup = createModelEditSetup({
     tab: createModelEditTab({ path: geometryPath, animationPath }),
-    resources,
-    services: { readExternalText: async path => disk.get(path), parseJsonc: JSON.parse }
+    resources
   })
   const model = setup.resources[0]!.resource as ModelResource
   let live = await parseAnimationDocument(animationSource)

@@ -28,11 +28,7 @@ async function open(
 ) {
   const source = createDocumentResource({
     identity: 'bee',
-    initialSource: comment + json,
-    readValue: doc => {
-      const text = doc.text.toString()
-      return JSON.parse(text.slice(text.indexOf('{"')))
-    }
+    initialSource: comment + json
   })
   request.mockImplementation(async () => {
     const read = readComment(source.document.text.toString())
@@ -268,7 +264,7 @@ it('shows the id of each controller statement, even for an unknown controller', 
 it('updates the debug choices when the JSON changes beneath the same comment', async () => {
   const { source } = await open('/* @debug */\n')
   expect(screen.getByRole('button', { name: 'Only some…' })).toBeTruthy()
-  await source.commit('/* @debug */\n{"animations":{}}', { allowInvalid: true })
+  await source.commit('/* @debug */\n{"animations":{}}')
   await screen.findByRole('combobox', { name: 'Animation' })
   expect(screen.queryByRole('button', { name: 'Only some…' })).toBeNull()
 })

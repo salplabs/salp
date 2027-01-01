@@ -8,15 +8,12 @@
  * What to read comes from the layered index (`salp_bedrock::Layers`), which
  * resolves the same order in Rust; this module only reads bytes.
  */
-import {
-  hostErrorFromUnknown,
-  IMAGE_EXTENSIONS,
-  type VanillaVersion
-} from '@salplabs/ide-runtime/protocol'
+import { IMAGE_EXTENSIONS, type VanillaVersion } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import { canonicalVanillaPath } from '~/shared/vanillaPackPaths'
 import { vanillaPacks } from '~/shared/vanillaPacks'
 import { readVanillaFile } from '~/shared/vanillaSource'
+import { isNotFound } from '~/utils/notFound'
 
 /**
  * The vanilla release previews layer under the project: the installed
@@ -24,15 +21,6 @@ import { readVanillaFile } from '~/shared/vanillaSource'
  */
 export async function previewRelease(): Promise<VanillaVersion | null> {
   return vanillaPacks.installedRelease()
-}
-
-/** Whether a read failed because the file does not exist, not for another reason. */
-export function isNotFound(cause: unknown): boolean {
-  if (cause && typeof cause === 'object') {
-    if ('name' in cause && cause.name === 'NotFoundError') return true
-    if ('code' in cause && (cause.code === 'not-found' || cause.code === 'ENOENT')) return true
-  }
-  return hostErrorFromUnknown(cause).code === 'not-found'
 }
 
 /** The vanilla release an index request answers over: a vanilla path's own, else the selected one. */

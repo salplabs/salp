@@ -36,7 +36,7 @@ import {
 } from '~/workbench/editor/workspaceRecovery'
 import { storableSource } from '~/workbench/editor/sourceText'
 import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
-import { isNotFound } from '~/shared/preview/layeredFiles'
+import { isNotFound } from '~/utils/notFound'
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import {
   assertPhase,
@@ -194,7 +194,7 @@ function projectOnlySnapshot<T extends CapturedSnapshot>(snapshot: T): T {
   }
 }
 
-const isDocument = (resource: AnyEditorResource): resource is DocumentResource<unknown> =>
+const isDocument = (resource: AnyEditorResource): resource is DocumentResource =>
   resource.kind === 'document' && 'source' in resource && 'observedDisk' in resource
 const isBinary = (resource: AnyEditorResource): resource is BinaryResource<unknown> =>
   resource.kind === 'binary' && 'captureDraft' in resource && 'restoreDraft' in resource

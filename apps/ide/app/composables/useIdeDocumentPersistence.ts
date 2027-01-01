@@ -16,6 +16,7 @@ import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { useIdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from './useProjectWorkspace'
 import type { AssetChange } from '@salplabs/asset-source'
+import { isNotFound } from '~/utils/notFound'
 import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
 import { ReportedSaveError } from '~/utils/reportSave'
 import { ensureProjectParentDirectories, writeProjectAsset } from '~/utils/projectAssetWriter'
@@ -246,13 +247,8 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
             throw new Error('Resolve the external file conflict before saving.')
           }
         } catch (error) {
-          const missing =
-            typeof error === 'object' &&
-            error !== null &&
-            (('name' in error && error.name === 'NotFoundError') ||
-              ('code' in error && (error.code === 'not-found' || error.code === 'ENOENT')))
           // Only a confirmed missing file with no prior disk source is a first save.
-          if (!missing || document.observedDisk() !== null) throw error
+          if (!isNotFound(error) || document.observedDisk() !== null) throw error
         }
       }
       // A first save may target a folder that does not exist yet.

@@ -50,7 +50,9 @@ async function fixture(aliases = false) {
       source = value
     }
   }
-  const handle = acquireTextureSetResource(path, store, services)
+  store.bindServices(services)
+  store.bindServices(services)
+  const handle = acquireTextureSetResource(path, store)
   expect(await handle.resource.ensureLoaded()).toBe(true)
   return {
     store,
@@ -67,7 +69,7 @@ async function fixture(aliases = false) {
 
 it('shares canonical pixels and chronological history across direct and set views even when pane revisions match', async () => {
   const f = await fixture()
-  const direct = acquireTextureResource(f.color, f.store, f.services)
+  const direct = acquireTextureResource(f.color, f.store)
   const version = f.resource.mapRevision.value
   await f.resource.commit(state(7, 1))
   await direct.resource.commit(state(9, 1))
@@ -84,12 +86,12 @@ it('shares canonical pixels and chronological history across direct and set view
 
 it('keeps grouped pixel peers alive after closing a set and reuses them on reopen', async () => {
   const f = await fixture()
-  const direct = acquireTextureResource(f.color, f.store, f.services)
+  const direct = acquireTextureResource(f.color, f.store)
   expect(await f.resource.resizeAllLayers(2, 1, 'left')).toBe(true)
   f.handle.release()
   expect(f.store.forPath(f.normal).filter(resource => resource.kind === 'binary')).toHaveLength(1)
   expect(await direct.resource.undo()).toBe(true)
-  const reopened = acquireTextureSetResource(f.path, f.store, f.services)
+  const reopened = acquireTextureSetResource(f.path, f.store)
   await reopened.resource.ensureLoaded()
   expect(reopened.resource.imageDataForLayer('normal')?.width).toBe(1)
   expect(await reopened.resource.redo()).toBe(true)
@@ -109,8 +111,8 @@ it('resizes duplicate references once without duplicate reservations or historie
 
 it('preflights every pixel peer before direct grouped undo and follows later direct edits first', async () => {
   const f = await fixture()
-  const color = acquireTextureResource(f.color, f.store, f.services)
-  const normal = acquireTextureResource(f.normal, f.store, f.services)
+  const color = acquireTextureResource(f.color, f.store)
+  const normal = acquireTextureResource(f.normal, f.store)
   await f.resource.resizeAllLayers(2, 1)
   await normal.resource.commit(state(8))
   expect(await color.resource.undo()).toBe(false)
@@ -140,7 +142,7 @@ it('retains detached dirty maps for canonical save/recovery and preserves unknow
 
 it('reflects canonical external conflicts in a set without overwriting shared dirty pixels', async () => {
   const f = await fixture()
-  const direct = acquireTextureResource(f.color, f.store, f.services)
+  const direct = acquireTextureResource(f.color, f.store)
   await direct.resource.commit(state(8))
   const external = await encodeImageBytes(f.color, state(9).imageData)
   expect(await direct.resource.applyExternal(external)).toBe('conflict')
@@ -153,7 +155,7 @@ it('reflects canonical external conflicts in a set without overwriting shared di
 
 it('preserves dirty canonical textures and their save path across rename and reopen', async () => {
   const f = await fixture()
-  const direct = acquireTextureResource(f.color, f.store, f.services)
+  const direct = acquireTextureResource(f.color, f.store)
   await direct.resource.commit(state(8))
   const renamed = 'RP/moved/stone.tga'
   for (const [path, bytes] of [...f.disk]) {
@@ -161,7 +163,7 @@ it('preserves dirty canonical textures and their save path across rename and reo
     f.disk.set(path.replace('RP/textures/', 'RP/moved/'), bytes)
   }
   for (const resource of f.store.list()) resource.remapPath?.('RP/textures', 'RP/moved')
-  const reopened = acquireTextureResource(renamed, f.store, f.services)
+  const reopened = acquireTextureResource(renamed, f.store)
   expect(reopened.resource).toBe(direct.resource)
   expect(f.resource.value.value?.imageData.data[0]).toBe(8)
   expect(await f.resource.save()).toBe(true)
@@ -172,7 +174,7 @@ it('preserves dirty canonical textures and their save path across rename and reo
 
 it('rejects a resize prepared against maps replaced by a newer source edit', async () => {
   const f = await fixture()
-  const direct = acquireTextureResource(f.normal, f.store, f.services)
+  const direct = acquireTextureResource(f.normal, f.store)
   const reserve = direct.resource.reserveTransaction
   let release!: () => void
   let waiting!: () => void
@@ -210,23 +212,19 @@ it('does not reacquire image handles after a set closes during metadata loading'
   const pending = new Promise<void>(resolve => {
     finish = resolve
   })
-  const handle = acquireTextureSetResource(
-    'RP/stone.texture_set.json',
-    store,
-    {
-      readText: async () => '{"minecraft:texture_set":{"color":"stone"}}',
-      readBytes: async () => encodeImageBytes('RP/stone.tga', state(1).imageData),
-      parseTextureSet: async () => {
-        await pending
-        return {
-          formatVersion: '1.21.30',
-          layers: { color: { value: 'stone', kind: 'reference' } },
-          diagnostics: []
-        }
+  store.bindServices({
+    readText: async () => '{"minecraft:texture_set":{"color":"stone"}}',
+    readBytes: async () => encodeImageBytes('RP/stone.tga', state(1).imageData),
+    parseTextureSet: async () => {
+      await pending
+      return {
+        formatVersion: '1.21.30',
+        layers: { color: { value: 'stone', kind: 'reference' } },
+        diagnostics: []
       }
-    },
-    'RP/stone.tga'
-  )
+    }
+  })
+  const handle = acquireTextureSetResource('RP/stone.texture_set.json', store, 'RP/stone.tga')
   const loading = handle.resource.selectLayer('color')
   handle.release()
   finish()

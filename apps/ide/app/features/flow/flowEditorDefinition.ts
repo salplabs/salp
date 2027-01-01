@@ -1,6 +1,5 @@
 import { createFlowTab, type FlowEditorCapabilities } from './flowContracts'
 import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
-import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type {
   EditorActionAdapter,
   EditorSessionFactoryContext,
@@ -18,37 +17,17 @@ import { acquireFlowResource, type FlowResource } from './flowEditorResource'
 import { flowEditorViewState, type FlowEditorViewState } from './flowEditorState'
 import { createFlowActionGroups } from './flowActions'
 
-function documentResourcesFor(context: EditorPaneRenderContext): DocumentResource<unknown>[] {
+function documentResourcesFor(context: EditorPaneRenderContext): DocumentResource[] {
   return context.session.resources.filter(
     resource => resource.kind === 'document'
-  ) as DocumentResource<unknown>[]
+  ) as DocumentResource[]
 }
 
 export function createFlowSession(context: EditorSessionFactoryContext): EditorSessionSetup {
   if (context.tab.kind !== 'flow')
     throw new Error('Flow session factory received another tab kind.')
-  const { sourceResource, readExternalText } = createSessionTools(context)
-  const readOptionalLayout = async () => {
-    try {
-      return await readExternalText(FLOW_LAYOUT_FILE)
-    } catch (cause) {
-      if (hostErrorFromUnknown(cause).code === 'not-found') return undefined
-      throw cause
-    }
-  }
-  const acquireDocument = (
-    path: string,
-    options?: {
-      load?: () => Promise<string | undefined>
-      revert?: () => Promise<string | undefined>
-    }
-    // The graph reads the text itself, edit by edit, so nobody has to parse the whole file for it.
-  ) => sourceResource(path, 'json', { ...options, readsTextOnly: true })
-  return {
-    resources: [
-      acquireFlowResource(context.tab.path, context.resources, acquireDocument, readOptionalLayout)
-    ]
-  }
+  const { sourceResource } = createSessionTools(context)
+  return { resources: [acquireFlowResource(context.tab.path, context.resources, sourceResource)] }
 }
 
 export const flowActionAdapter: EditorActionAdapter<FlowEditorViewState> = {

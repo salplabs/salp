@@ -371,7 +371,7 @@ it.each([undefined, 'animation'])(
     const f = fixture()
     const documents = f.documents
     documents.tabHost.configureRegistry(createEditorDefinitionRegistry())
-    documents.configureDocuments({
+    documents.resources.bindServices({
       parseJsonc: JSON.parse,
       readExternalText: f.readText,
       saveText: vi.fn(async () => {})

@@ -75,7 +75,7 @@ it('imports into the owning pack and preserves tab, session and view state while
   const path = vanillaResourcePath(version, 'behavior_pack/entities/bee.json')
   const bytes = new TextEncoder().encode('{"value":1}')
   vi.mocked(readVanillaFile).mockResolvedValue(bytes)
-  f.documents.configureDocuments({
+  f.documents.resources.bindServices({
     saveText: async (target, text) => {
       f.files.set(target, new TextEncoder().encode(text))
       return true

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readTextDocument } from '~/workbench/editor/sourceText'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { setKeybindOverride } from '~/utils/actions'
@@ -136,7 +135,6 @@ describe('the place of the user', () => {
     let load = (_: string) => {}
     const resource = createDocumentResource({
       identity: 'late.txt',
-      readValue: readTextDocument,
       initialRead: () => new Promise<string>(resolve => (load = resolve))
     })
     const kept = { textSelection: { ranges: [{ anchor: 2, head: 4 }], main: 0 } }
@@ -167,9 +165,8 @@ describe('the place of the user', () => {
       store.acquire(`document:text:${path}`, () =>
         createDocumentResource({
           identity: path,
-          sourcePath: path,
-          initialSource,
-          readValue: readTextDocument
+          path,
+          initialSource
         })
       ).resource
     const [a, b] = [create('a', 'one two'), create('b', 'x')]
