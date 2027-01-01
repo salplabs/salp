@@ -526,7 +526,13 @@ mod tests {
             sources.watched_loss();
             let start = sources.walk_start();
             let exclusions = SourceExclusions::from_config(None);
-            sources.trust_walk(start, exclusions, std::iter::empty(), std::iter::empty());
+            sources.finish_walk(
+                start,
+                |_| false,
+                Some(exclusions),
+                std::iter::empty(),
+                std::iter::empty(),
+            );
             assert!(matches!(sources.trust(|_| true), Trust::All { .. }));
             report_event(&event, root, &sources);
             match sources.trust(|_| true) {

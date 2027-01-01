@@ -148,7 +148,7 @@ impl WorkspaceSources {
         self.lock().coverage.lose();
     }
 
-    /// Take before a walk whose result [`Self::trust_walk`] gets.
+    /// Take before a walk whose result [`Self::finish_walk`] gets.
     pub fn walk_start(&self) -> WalkStart {
         let coverage = &self.lock().coverage;
         WalkStart {
@@ -157,21 +157,28 @@ impl WorkspaceSources {
         }
     }
 
-    /// Mark the files a walk found for searches: `read` with the text they
-    /// have, `unread` for the first search that needs them. Does nothing
-    /// without a watcher that saw all changes since `start`.
-    pub fn trust_walk<'a>(
+    /// Forget missing files. Only a watcher that saw all changes since
+    /// `start` can vouch for the next search. Pass no exclusions when
+    /// changes behind links can go unseen.
+    pub fn finish_walk<'a>(
         &self,
         start: WalkStart,
-        exclusions: SourceExclusions,
+        present: impl Fn(&Utf8Path) -> bool,
+        exclusions: Option<SourceExclusions>,
         read: impl Iterator<Item = (&'a Utf8Path, &'a Revision)>,
         unread: impl Iterator<Item = Utf8PathBuf>,
     ) {
         let state = &mut *self.lock();
-        let coverage = &mut state.coverage;
         // Another walk's result knows of changes this one may not.
-        if coverage.watchers == 0 || coverage.epoch != start.epoch || coverage.exclusions.is_some()
-        {
+        if state.coverage.epoch != start.epoch || state.coverage.exclusions.is_some() {
+            return;
+        }
+        state.retain_saved(|path| !is_search_source_path(path) || present(path));
+        let Some(exclusions) = exclusions else {
+            return;
+        };
+        let coverage = &mut state.coverage;
+        if coverage.watchers == 0 {
             return;
         }
         coverage.unverified.retain(

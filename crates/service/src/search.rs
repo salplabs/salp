@@ -206,9 +206,6 @@ impl SearchState {
             .collect::<Vec<_>>();
         cancellation.check()?;
         let present: BTreeSet<_> = paths.iter().cloned().collect();
-        self.sources.retain_saved(|path| {
-            !salp_workspace::is_search_source_path(path) || present.contains(path)
-        });
         let known = |path: &Utf8Path| present.contains(path);
         let overlays = self
             .overlays(req.overlays, &matcher, &exclusions, known, cancellation)
@@ -234,11 +231,14 @@ impl SearchState {
             }
         }
         cancellation.check()?;
-        if !has_links {
-            let read = captured.iter().map(|(path, text)| (path.as_path(), text));
-            self.sources
-                .trust_walk(start, exclusions, read, unread.into_iter());
-        }
+        let read = captured.iter().map(|(path, text)| (path.as_path(), text));
+        self.sources.finish_walk(
+            start,
+            known,
+            (!has_links).then_some(exclusions),
+            read,
+            unread.into_iter(),
+        );
         let texts = captured.iter().map(|(path, text)| (path.as_str(), text));
         find_in(&matcher, texts, &overlays, cancellation)
     }

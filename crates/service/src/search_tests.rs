@@ -4,7 +4,7 @@ use salp_fs::{FsFuture, FsMetadata, MemFs};
 use salp_protocol::{SearchDocument, SearchQuery};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-type MetadataGate = (
+type Gate = (
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 );
@@ -13,7 +13,7 @@ struct CountingFs {
     inner: MemFs,
     reads: AtomicUsize,
     stamp: AtomicU64,
-    metadata_gate: Mutex<Option<MetadataGate>>,
+    metadata_gate: Mutex<Option<Gate>>,
 }
 impl CountingFs {
     fn new() -> Self {
@@ -927,6 +927,7 @@ struct AskedFs {
     inner: MemFs,
     calls: AtomicUsize,
     reads: AtomicUsize,
+    listing_gate: Mutex<Option<Gate>>,
     during_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -936,6 +937,7 @@ impl AskedFs {
             inner: MemFs::with_files(files.iter().copied()),
             calls: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            listing_gate: Mutex::default(),
             during_read: Mutex::default(),
         })
     }
@@ -981,7 +983,17 @@ impl ProjectFs for AskedFs {
         self.ask().is_dir(path)
     }
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<salp_fs::DirEntry>> {
-        self.ask().read_dir(path)
+        Box::pin(async move {
+            let entries = self.ask().read_dir(path).await?;
+            if path == "BP" {
+                let gate = self.listing_gate.lock().unwrap().take();
+                if let Some((listed, resume)) = gate {
+                    listed.send(()).unwrap();
+                    resume.await.unwrap();
+                }
+            }
+            Ok(entries)
+        })
     }
     fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
         self.ask().canonicalize(path)
@@ -1184,6 +1196,31 @@ async fn lost_events_cost_one_walk() {
     assert_eq!(walked.paths.len(), 3);
     assert!(walked.calls < 100);
     assert_eq!(project.all().await.calls, 0);
+}
+
+#[tokio::test]
+async fn an_older_walk_cannot_remove_a_file_another_search_found() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    let mut older = SearchState {
+        fs: project.fs.clone(),
+        sources: project.state.sources.clone(),
+        revision: None,
+    };
+    let (listed, ready) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *project.fs.listing_gate.lock().unwrap() = Some((listed, resume));
+    let cancel = SearchCancellation::default();
+    let (first, ()) = tokio::join!(older.find(request(0, vec![]), &cancel), async {
+        ready.await.unwrap();
+        project.fs.put("BP/new.json", "needle").await;
+        project.saw("BP/new.json");
+        assert_eq!(project.all().await.paths, ["BP/a.json", "BP/new.json"]);
+        release.send(()).unwrap();
+    });
+    assert_eq!(first.unwrap().len(), 1);
+    let again = project.all().await;
+    assert_eq!(again.paths, ["BP/a.json", "BP/new.json"]);
+    assert_eq!(again.calls, 0);
 }
 
 #[tokio::test]

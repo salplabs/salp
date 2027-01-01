@@ -51,6 +51,13 @@ impl Drop for ReadTickets<'_> {
 }
 
 impl Sources {
+    pub(crate) fn retain_saved(&mut self, keep: impl Fn(&Utf8Path) -> bool) {
+        self.reads.retain(|path, _| keep(path));
+        if self.saved.retain(keep) {
+            self.revision += 1;
+        }
+    }
+
     fn previous(
         &self,
         path: &Utf8Path,
@@ -298,15 +305,6 @@ impl WorkspaceSources {
             state.revision += 1;
         }
         state.note_change(&scope);
-    }
-
-    /// Reconcile a discovered scope without copying retained source payloads or maps.
-    pub fn retain_saved(&self, keep: impl Fn(&Utf8Path) -> bool) {
-        let mut state = self.lock();
-        state.reads.retain(|path, _| keep(path));
-        if state.saved.retain(|path| keep(path)) {
-            state.revision += 1;
-        }
     }
 
     fn configure(state: &mut Sources, config: ProjectConfig) {
