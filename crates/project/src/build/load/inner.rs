@@ -63,7 +63,7 @@ pub(crate) async fn prepare_with_config_state(
         capture,
         output_session_id,
         captured,
-        Some(cache),
+        BuildSession::Retained(Box::new(cache)),
         scope,
     )
     .await
@@ -226,6 +226,11 @@ pub(crate) async fn capture_sources(
     })
 }
 
+pub(super) enum BuildSession {
+    OneShot,
+    Retained(Box<BuildCache>),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_captured(
     source_fs: Arc<dyn ProjectFs>,
@@ -236,7 +241,7 @@ pub(super) async fn prepare_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: CapturedSources,
-    retained: Option<BuildCache>,
+    session: BuildSession,
     scope: Option<&ColdScope>,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let CapturedSources {
@@ -252,10 +257,9 @@ pub(super) async fn prepare_captured(
         ..Default::default()
     };
     let pipeline_key = pipeline.registry().cache_key().to_owned();
-    let is_one_shot = retained.is_none();
     // Ownership remains authoritative even when transform/output reuse is disabled.
     let allow_direct = scope.is_none()
-        && is_one_shot
+        && matches!(session, BuildSession::OneShot)
         && !options.profile
         && !pipeline.registry().has_project_global_hooks()
         && config
@@ -266,9 +270,9 @@ pub(super) async fn prepare_captured(
             .flatten()
             .next()
             .is_none();
-    let cache = match retained {
-        Some(cache) => cache,
-        None => BuildCache::load(source_fs.as_ref(), options.mode).await,
+    let cache = match session {
+        BuildSession::Retained(cache) => *cache,
+        BuildSession::OneShot => BuildCache::load(source_fs.as_ref(), options.mode).await,
     };
     let mut profile = options.profile.then(|| BuildProfile {
         discovery_ms,

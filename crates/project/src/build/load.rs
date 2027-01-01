@@ -154,7 +154,7 @@ pub async fn build_with_config(
         &mut capture,
         "local".into(),
         captured,
-        None,
+        inner::BuildSession::OneShot,
     )
     .await?;
     if super::stamp::applies(&host.options, pipeline) && host.graph_is_pure(pipeline) {
@@ -352,7 +352,7 @@ pub(crate) async fn build_with_config_state(
         capture,
         output_session_id,
         captured,
-        Some(cache),
+        inner::BuildSession::Retained(Box::new(cache)),
     )
     .await
 }
@@ -369,7 +369,7 @@ async fn build_captured(
     capture: &mut SourceCapture,
     output_session_id: String,
     captured: inner::CapturedSources,
-    retained: Option<BuildCache>,
+    session: inner::BuildSession,
 ) -> Result<(BuildStats, BuildHost), BuildError> {
     let (_, mut host) = inner::prepare_captured(
         source_fs,
@@ -380,7 +380,7 @@ async fn build_captured(
         capture,
         output_session_id,
         captured,
-        retained,
+        session,
         None,
     )
     .await?;
