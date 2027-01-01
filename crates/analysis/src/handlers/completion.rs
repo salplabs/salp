@@ -67,7 +67,7 @@ impl Analysis {
             document.version == origin.version
                 || document.language == Language::Json
                     && item.kind == Some(lsp_types::CompletionItemKind::PROPERTY)
-                    && is_in_property_name(document, origin.position)
+                    && is_typing_property(document, origin.position, &item.label)
         })
     }
 
@@ -181,13 +181,31 @@ impl Analysis {
     }
 }
 
-/// Whether a menu at `position` completes the name of a property.
-fn is_in_property_name(document: &crate::documents::Document, position: Position) -> bool {
+/// Check the whole name: the old cursor can be just before its opening quote.
+fn is_typing_property(
+    document: &crate::documents::Document,
+    position: Position,
+    label: &str,
+) -> bool {
     let snapshot = document.effective_snapshot();
     let source = snapshot.source.as_ref();
     let offset = snapshot.line_index.offset(source.len(), position);
     snapshot.json_index().is_some_and(|index| {
-        crate::completion::schema_property_replace_range(source, offset, index).is_some()
+        let Some(mut range) =
+            crate::completion::schema_property_replace_range(source, offset, index)
+        else {
+            return false;
+        };
+        if range.is_empty() && source.as_bytes().get(offset) == Some(&b'"') {
+            range.end += 1;
+        }
+        let name = crate::completion::property_completion_range(source, range, label);
+        let prefix = crate::completion::completion_prefix(source, &name);
+        let end = name.end - usize::from(source[name].ends_with('"'));
+        end > offset
+            && !prefix.is_empty()
+            && prefix.len() < label.len()
+            && label.starts_with(&prefix)
     })
 }
 

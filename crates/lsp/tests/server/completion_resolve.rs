@@ -84,20 +84,22 @@ fn stale_completion_resolve_returns_the_original_item() {
         .expect("format_version completion")
         .clone();
 
-    server.handle(notification(
-        "textDocument/didChange",
-        json!({
-            "textDocument": { "uri": MANIFEST_JSON_URI, "version": 2 },
-            "contentChanges": [{ "text": "{ \"format_version\": \"1.21.0\" }" }]
-        }),
-    ));
-    let resolved = server.handle(request(21, "completionItem/resolve", item.clone()));
-    assert_eq!(resolved[0]["result"]["label"], item["label"]);
-    assert_eq!(resolved[0]["result"]["data"], item["data"]);
-    assert!(
-        resolved[0]["result"].get("documentation").is_none()
-            || resolved[0]["result"]["documentation"].is_null()
-    );
+    for (version, text) in [
+        (2, "{\n  \"unrelated\": 42\n}"),
+        (3, "{\n  \"format_version\": \"1.21.0\"\n}"),
+        (4, "{\n  \"header\"\n}"),
+        (5, "{\n  \n}"),
+    ] {
+        server.handle(notification(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": MANIFEST_JSON_URI, "version": version },
+                "contentChanges": [{ "text": text }]
+            }),
+        ));
+        let resolved = server.handle(request(21, "completionItem/resolve", item.clone()));
+        assert_eq!(resolved[0]["result"], item, "{text}");
+    }
 }
 
 #[test]
@@ -272,6 +274,26 @@ fn properties_stay_resolvable_while_their_name_is_typed() {
         .as_str()
         .unwrap_or_else(|| panic!("{resolved:?}"));
     assert!(text.contains("format_version"));
+}
+
+#[test]
+fn the_closing_quote_does_not_count_as_typing_on() {
+    let (mut server, list) = property_menu(json!([]), "{\n\"f\"\n}", true);
+    let item = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["label"] == "format_version")
+        .unwrap();
+    server.handle_deferred(notification(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":MANIFEST_JSON_URI,"version":2},
+            "contentChanges":[{"text":"{\n\"f\"\n\n}"}]
+        }),
+    ));
+    let resolved = server.handle_deferred(request(3, "completionItem/resolve", item.clone()));
+    assert_eq!(&resolved[0]["result"], item);
 }
 
 fn property_menu(defaults: Value, source: &str, encoded: bool) -> (Dispatcher, Value) {
