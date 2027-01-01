@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build the npm package `pegea` in `dist`: plain JavaScript with types and no
+ * Build the npm package `@salplabs/pegea` in `dist`: plain JavaScript with types and no
  * dependencies. Inside the repository, everything imports the sources instead.
  */
 import { cpSync, globSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,7 +9,6 @@ import { productChangelog } from '../../../.github/scripts/changelog.mjs'
 import { ROOT, run } from '../../../.github/scripts/commands.mjs'
 import { workspaceVersion } from '../../../.github/scripts/release.mjs'
 
-const NAME = 'pegea'
 const REPOSITORY = 'https://github.com/salplabs/salp'
 const DIRECTORY = 'packages/pegea'
 const source = join(ROOT, DIRECTORY)
@@ -44,7 +43,7 @@ writeFileSync(
   join(output, 'package.json'),
   `${JSON.stringify(
     {
-      name: NAME,
+      name: manifest.name,
       version,
       description: 'A fast code editor for the web that draws only what you see.',
       keywords: ['editor', 'code-editor', 'text-editor', 'webgpu'],
@@ -73,7 +72,6 @@ const link = path => {
   return new URL(path, `${base}${DIRECTORY}/`).href
 }
 const readme = readFileSync(join(source, 'README.md'), 'utf8')
-  .replaceAll(manifest.name, NAME)
   .replace(/(\]\()([^)\s]+)(\))/g, (_, before, path, after) => before + link(path) + after)
   .replace(/((?:src|href)=")([^"]+)(")/g, (_, before, path, after) => before + link(path) + after)
 writeFileSync(join(output, 'README.md'), readme)
@@ -85,4 +83,4 @@ run(process.execPath, [
   `for (const file of ${JSON.stringify(files.map(file => built(`./${file}`, '.js')))})
     await import(new URL(file, ${JSON.stringify(new URL('../dist/', import.meta.url).href)}))`
 ])
-console.log(`Packaged ${NAME} ${version} in ${DIRECTORY}/dist`)
+console.log(`Packaged ${manifest.name} ${version} in ${DIRECTORY}/dist`)

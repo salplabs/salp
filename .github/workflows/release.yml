@@ -177,20 +177,16 @@ jobs:
       - run: pnpm -C packages/pegea package
       - run: node .github/scripts/publish-npm.mjs --directory packages/pegea/dist
 
-  # Both stores trust this file and environment by name, so renaming either breaks it.
-  stores:
+  # The Marketplace trusts this file and environment by name, so renaming either breaks it.
+  marketplace:
     if: ${{ !contains(github.ref_name, '-') && github.repository == 'salplabs/salp' }}
     needs: publish
-    name: Publish the extension with ${{ matrix.tool }}
+    name: Publish the VS Code extension
     runs-on: ubuntu-22.04
     environment: Publish VS Code
     permissions:
       contents: read
       id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [vsce, ovsx]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -203,7 +199,7 @@ jobs:
           pattern: salp-vscode-*
           path: apps/vscode/release
           merge-multiple: true
-      - run: pnpm -C apps/vscode verify:release --publish ${{ matrix.tool }}
+      - run: pnpm -C apps/vscode verify:release --publish vsce
 
   # The hosts show the latest stable release, so prereleases skip them.
   web:

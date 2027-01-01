@@ -9,7 +9,7 @@
 Salp's text editor. It renders, highlights and edits text. Files, language servers and other services come from the host application. It has no dependencies.
 
 ```sh
-npm install pegea
+npm install @salplabs/pegea
 ```
 
 Every release of Salp publishes it with the same version number. Before 1.0, a minor version may change the API.
