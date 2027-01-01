@@ -16,7 +16,7 @@
 use crate::short_names::resource_names;
 use crate::{Finding, Severity};
 use salp_bedrock::BedrockProjectIndex;
-use salp_json::{JsonArray, JsonNode, JsonObject};
+use salp_json::{JsonArray, JsonNode, JsonRead};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether files of `definition` have controller checks.
@@ -61,8 +61,7 @@ pub(crate) fn controller_findings(definition: &str, root: JsonNode<'_>) -> Vec<F
 pub(crate) fn entries<'d>(
     value: Option<JsonNode<'d>>,
 ) -> impl Iterator<Item = (&'d str, JsonNode<'d>)> {
-    let object = value.and_then(JsonNode::as_object);
-    object.into_iter().flat_map(JsonObject::iter)
+    value.into_iter().flat_map(JsonRead::entries)
 }
 
 /// The items of `value`, none if it is no array.
@@ -554,6 +553,24 @@ mod tests {
 
     fn array_reads(expression: &str) -> Vec<String> {
         namespace_reads(&resource_names(expression), "array.").collect()
+    }
+
+    #[test]
+    fn repeated_transition_keeps_its_first_position_and_last_condition() {
+        let document = JsonDocument::parse(
+            r#"{
+            "animation_controllers": {"controller.animation.demo": {"states": {
+                "default": {"transitions": [{"walk":"0","run":"1","walk":"1"}]},
+                "walk": {}, "run": {}
+            }}}
+        }"#,
+        );
+        let findings = super::controller_findings("animationController", document.root().unwrap());
+        assert_eq!(findings.len(), 2);
+        assert!(findings[0].message.contains("state \"run\""));
+        assert!(findings[1]
+            .message
+            .contains("transition to \"run\" never runs"));
     }
 
     #[test]
