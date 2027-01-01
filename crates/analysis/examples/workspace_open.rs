@@ -39,6 +39,15 @@ fn main() {
         .block_on(run());
 }
 
+fn reset_pack_walk(root: &std::path::Path) {
+    let record = root
+        .join(salp_fs::layout::CACHE_DIR)
+        .join("discovery/pack-files.json");
+    if record.exists() {
+        std::fs::remove_file(record).unwrap();
+    }
+}
+
 async fn run() {
     let mut args = std::env::args().skip(1);
     let count: usize = args.next().map_or(100_000, |n| n.parse().unwrap());
@@ -69,12 +78,7 @@ async fn run() {
     if args.next().as_deref() == Some("seed") {
         return;
     }
-    let record = root
-        .join(salp_fs::layout::CACHE_DIR)
-        .join("discovery/source-files.json");
-    if record.exists() {
-        std::fs::remove_file(record).unwrap();
-    }
+    reset_pack_walk(&root);
     println!("phase,ns,calls,bytes,live_delta,process_peak");
     let fs: Arc<dyn ProjectFs> = if std::env::var_os("MEM").is_some() {
         let files = std::iter::once((
@@ -235,4 +239,19 @@ async fn run() {
     let reopened = WorkspaceSources::default();
     let snapshot = phase!("reopen", open(&reopened).await.unwrap());
     assert_eq!(snapshot.files.len(), count + 1);
+}
+
+#[test]
+fn cold_open_removes_the_previous_pack_walk() {
+    let root = std::env::temp_dir().join(format!("salp-open-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let record = root
+        .join(salp_fs::layout::CACHE_DIR)
+        .join("discovery/pack-files.json");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, "previous walk").unwrap();
+    reset_pack_walk(&root);
+    let retained = record.exists();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(!retained);
 }
