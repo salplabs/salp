@@ -14,7 +14,7 @@ export interface ListRow {
   readonly detail: HTMLElement
 }
 
-/** A list with a selected row, which only has elements for the rows that are visible. */
+/** Only the visible items and the selection need elements. */
 export class VirtualList {
   readonly element = document.createElement('div')
   selected = 0
@@ -43,7 +43,7 @@ export class VirtualList {
         const top = Math.max(0, Math.min(element.scrollTop, end))
         if (this.#top === top) return
         this.#top = top
-        this.#draw()
+        this.#draw(true)
       },
       { passive: true }
     )
@@ -56,7 +56,7 @@ export class VirtualList {
 
   /** The id of the selected row, for `aria-activedescendant`. */
   get selectedId(): string {
-    return `${this.#id}-${this.selected % this.#rows.length}`
+    return this.#rows[0]!.element.id
   }
 
   /** Shows other items, from the first one on. */
@@ -105,19 +105,28 @@ export class VirtualList {
     this.element.scrollTop = top
   }
 
-  #draw(): void {
+  #draw(scrolling = false): void {
     const first = Math.max(0, Math.floor((this.#top - PADDING) / ROW_HEIGHT))
     // One more than fits, because the first and the last may both be cut off.
     const last = Math.min(this.#count, first + ROWS_SHOWN + 1)
-    while (this.#rows.length < Math.min(this.#count, ROWS_SHOWN + 1)) this.#addRow()
-    for (const { element } of this.#rows) element.hidden = true
-    for (let index = first; index < last; index++) {
-      const row = this.#rows[index % this.#rows.length]!
-      row.element.hidden = false
-      row.element.style.transform = `translateY(${index * ROW_HEIGHT + PADDING}px)`
-      row.element.setAttribute('aria-selected', String(index === this.selected))
-      this.render(row, index)
+    // Keep the active descendant in its own row, even when it scrolls out of sight.
+    let used = 0
+    if (this.#count) {
+      if (!scrolling) this.#drawRow(0, this.selected)
+      used++
     }
+    for (let index = first; index < last; index++)
+      if (index !== this.selected) this.#drawRow(used++, index)
+    for (; used < this.#rows.length; used++) this.#rows[used]!.element.hidden = true
+  }
+
+  #drawRow(slot: number, index: number): void {
+    if (slot === this.#rows.length) this.#addRow()
+    const row = this.#rows[slot]!
+    row.element.hidden = false
+    row.element.style.transform = `translateY(${index * ROW_HEIGHT + PADDING}px)`
+    if (!slot) row.element.id = `${this.#id}-${index}`
+    this.render(row, index)
   }
 
   #addRow(): void {
@@ -128,7 +137,7 @@ export class VirtualList {
       return created
     }
     const element = create('row', this.element)
-    element.id = `${this.#id}-${this.#rows.length}`
+    element.setAttribute('aria-selected', String(!this.#rows.length))
     element.setAttribute('role', 'option')
     this.#rows.push({
       element,
