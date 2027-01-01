@@ -118,6 +118,7 @@ it('keeps the latest overlay and view when a source edit is admitted behind an u
 
 it('does not revisit a closed peer until an edit drops its shared step', async () => {
   const f = await fixture(2)
+  f.b.markClean()
   f.handles[1]!.release()
   const entries = vi.spyOn(f.b, 'transactionEntries')
   const file = f.a.document
@@ -132,6 +133,7 @@ it('does not revisit a closed peer until an edit drops its shared step', async (
 
 it('keeps a grouped peer alive across close/reopen and collects it when the owning history resets', async () => {
   const f = await fixture()
+  f.b.markClean()
   f.handles[1]!.release()
   expect(f.store.forPath('b')).toContain(f.b)
   const reopened = f.store.acquire('document:text:b', () => {

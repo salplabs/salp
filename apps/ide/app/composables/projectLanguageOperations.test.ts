@@ -8,6 +8,7 @@ import type { TextEdit } from 'vscode-languageserver-protocol'
 import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
 import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
+import { useDirtyWorkspaceGuard, type DirtyGuardRequest } from './useDirtyWorkspaceGuard'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
@@ -113,6 +114,73 @@ it('undoes and saves at the new path after moving a closed target', async () => 
     expect(saveText).toHaveBeenCalledWith(moved, 'old=value\r\n')
   } finally {
     await dispose()
+  }
+})
+
+async function branchAfterUndo({ documents, paths }: Awaited<ReturnType<typeof afterRename>>) {
+  await documents.controller.undo()
+  const file = documents.getResource(paths[0])!.document
+  file.edit({ changes: [{ from: 0, to: 0, insert: Text.of('x') }] })
+  await documents.controller.flush()
+}
+
+it('saves a closed file after typing in its peer drops their shared redo step', async () => {
+  const f = await afterRename()
+  const { documents, paths, saveText } = f
+  try {
+    await branchAfterUndo(f)
+    await documents.saveAll()
+    expect(saveText).toHaveBeenCalledWith(paths[1], 'old=value\r\n')
+    expect(documents.getResource(paths[1])).toBeUndefined()
+    expect(documents.hasUnsavedChanges()).toBe(false)
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('asks before quitting with a closed draft, then releases it on project switch', async () => {
+  const f = await afterRename()
+  const { documents, paths, host } = f
+  try {
+    const peer = documents.getResource(paths[1])!
+    const dispose = vi.spyOn(peer, 'dispose')
+    await branchAfterUndo(f)
+    const tab = documents.groupStore.findTabByPath(paths[0])!.tab
+    await host.save(tab.id)
+    const guard = useDirtyWorkspaceGuard({
+      dirtyCount: documents.dirtyCount,
+      hasUnsavedChanges: documents.hasUnsavedChanges,
+      request: createSignal<DirtyGuardRequest | null>(null)
+    })
+    const quitting = guard.confirmLeave('Quit Salp IDE')
+    expect(guard.currentRequest()?.title).toBe('Quit Salp IDE')
+    guard.currentRequest()!.resolve('cancel')
+    expect(await quitting).toBe(false)
+    expect(dispose).not.toHaveBeenCalled()
+    await documents.disposeActivation({ id: 'next', fs: {} })
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(documents.resources.list()).toEqual([])
+    expect(documents.hasUnsavedChanges()).toBe(false)
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('frees a reopened draft when its last tab closes with Don’t save', async () => {
+  const f = await afterRename()
+  const { documents, paths, host } = f
+  try {
+    documents.configureDocuments({ readExternalText: async () => 'new=value\r\n' })
+    await branchAfterUndo(f)
+    const { tab } = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
+    host.acquire(tab)
+    expect(host.dirtyCloseFiles([tab.id])).toEqual([paths[1]])
+    expect(await host.discard(tab.id)).toBe(true)
+    documents.closeTab(tab.id)
+    await host.close(tab.id)
+    expect(documents.getResource(paths[1])).toBeUndefined()
+  } finally {
+    await f.dispose()
   }
 })
 
