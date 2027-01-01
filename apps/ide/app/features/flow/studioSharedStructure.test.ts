@@ -80,7 +80,7 @@ describe('shared tape across every studio', () => {
     const docHandle = store.acquire('document:json:RP/models/entity/demo.geo.json', () =>
       createDocumentResource({
         identity: 'document:json:RP/models/entity/demo.geo.json',
-        path: 'RP/models/entity/demo.geo.json',
+        file: { path: 'RP/models/entity/demo.geo.json' },
         initialSource: source
       })
     )

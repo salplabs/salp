@@ -564,6 +564,14 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     if (changed) setExpandedBones(next)
   }
 
+  /** Selects a bone and shows its row. */
+  function selectBoneByName(name: string) {
+    const bone = boneByName().get(name)
+    if (!bone) return
+    revealBone(name)
+    selectBone(bone)
+  }
+
   function setAllBonesExpanded(expanded: boolean) {
     setExpandedBones(expanded ? Object.fromEntries(bones().map(bone => [bone.name, true])) : {})
   }
@@ -703,6 +711,7 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     toggleBoneVisibility,
     renameOutlinerKeys,
     selectBone,
+    selectBoneByName,
     applyOutlinerSelection,
     setOutlinerSelection,
     toggleSelection,
@@ -721,3 +730,4 @@ export function useModelSelectionState(options: ModelSelectionStateOptions) {
     clearOutlinerVisibility
   }
 }
+export type ModelSelection = ReturnType<typeof useModelSelectionState>

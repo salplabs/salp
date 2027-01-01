@@ -1,4 +1,4 @@
-import type { BuildState } from '../../app/composables/useBuildSession'
+import type { BuildState } from '../../app/builds/useBuildSession'
 import type { SalpDiagnostic } from '@salplabs/ide-runtime/protocol'
 import { baseName } from '~/utils/fileTree'
 

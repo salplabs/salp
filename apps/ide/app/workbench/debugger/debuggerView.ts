@@ -1,4 +1,4 @@
-import type { ConsoleEntry, SourceLink } from './scriptDebugger'
+import type { ConsoleEntry, SourceLink } from './debuggerConsole'
 
 /** Syntax-like colour for a debugger value preview. */
 export function valueTone(value: string, type?: string): string {

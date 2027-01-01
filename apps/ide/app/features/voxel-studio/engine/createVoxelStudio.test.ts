@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSignal } from '@solidjs/signals'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { whenSettled } from '~/runtime/settled'
 import { flushPromises, mountOwner } from '../../../../test/owner'
 import type { StudioEdit } from './studioTypes'

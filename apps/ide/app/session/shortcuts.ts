@@ -1,5 +1,5 @@
-import type { useIdeAppActions } from '~/composables/useIdeAppActions'
-import type { useIdeFileOpeners } from '~/composables/useIdeFileOpeners'
+import type { useIdeAppActions } from '~/shell/useIdeAppActions'
+import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { onKeybindChange, type KeybindTarget } from '~/utils/actions'
 import { createKeybindChords } from '~/utils/keybindChords'
 import { isContentEditableTarget, isUiInputTarget } from '~/utils/keyboard'

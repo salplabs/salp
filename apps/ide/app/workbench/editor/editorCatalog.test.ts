@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { editors } from '../../../solid/features/editors'
+import { editors } from '../../../solid/editors'
 import { openingEditor } from '../../../test/editors'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
 import { flattenActionGroups } from '~/utils/actions'
@@ -11,14 +11,19 @@ import type { IdeFileTab } from './ideTabs'
 
 const host = {} as FileOpenerHost
 const partsOf = (kind: string) => ({ session: { kind } }) as EditorParts
-const late = (kind: 'file' | 'audio', load = async () => partsOf(kind)) => ({ kind, load })
+const tab = { icon: 'test' }
+const late = (kind: 'file' | 'audio', load = async () => partsOf(kind)) => ({
+  kind,
+  tab,
+  load
+})
 
 describe('editor catalog', () => {
   it('has the parts of small editors from the start and loads the others once', async () => {
     const load = vi.fn(async () => partsOf('file'))
     const catalog = new EditorCatalog([
       late('file', load),
-      { kind: 'audio', parts: partsOf('audio') }
+      { kind: 'audio', tab, parts: partsOf('audio') }
     ])
     expect(catalog.list().map(session => session.kind)).toEqual(['audio'])
     expect(catalog.isStudio('file')).toBe(true)
@@ -68,28 +73,6 @@ describe('editor catalog', () => {
       expect(open).not.toHaveBeenCalled()
     }
   )
-
-  it('loads the editor of a draft whose tab is gone', async () => {
-    const source = vi.fn(async () => {})
-    const other = vi.fn(async () => {})
-    const catalog = new EditorCatalog([
-      openingEditor('source', { label: 'Source' }, source),
-      openingEditor('other', { label: 'Other', supports: () => false }, other, 'example-source')
-    ])
-    const session = { kind: 'session', path: 'a', type: 'source', value: {} } as const
-    await catalog.ensureRecovery({
-      kind: 'binary',
-      path: 'a',
-      bytes: new Uint8Array(),
-      baseline: null
-    })
-    await catalog.ensureRecovery({ ...session, editorKind: 'binary-probe' })
-    expect(source).toHaveBeenCalledOnce()
-    expect(other).not.toHaveBeenCalled()
-    await expect(catalog.ensureRecovery({ ...session, editorKind: 'missing' })).rejects.toThrow(
-      'no editor of the kind missing'
-    )
-  })
 })
 
 describe('the editors of the app', () => {

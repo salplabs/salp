@@ -1,3 +1,4 @@
+import { editorServices } from '../../test/editorServices'
 import { savesText, savesWith } from '../../test/savedFiles'
 import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
@@ -41,10 +42,12 @@ describe('editor session factories', () => {
     async retainBackground => {
       const host = new TabHost({
         registry: createEditorDefinitionRegistry(),
-        resources: new EditorResourceRegistry({
-          readExternalText: async () => '{}',
-          parseJsonc: JSON.parse
-        })
+        resources: new EditorResourceRegistry(
+          editorServices({
+            readExternalText: async () => '{}',
+            parseJsonc: JSON.parse
+          })
+        )
       })
       const file = createFileTab({ id: 'text', path: 'BP/entities/demo.json' })
       const flowTab = createFlowTab({ id: 'flow', path: file.path })
@@ -64,15 +67,15 @@ describe('editor session factories', () => {
         await text.commit('{"edited":true}', { allowInvalid: true })
         expect(flow.dirty.value).toBe(true)
 
-        expect(host.dirtyCloseFiles([file.id])).toEqual([])
-        expect(await host.discardTabs([file.id])).toBe(true)
+        expect(host.unsavedWork.lostPathsNow([file.id])).toEqual([])
+        expect(await host.unsavedWork.discardTabs([file.id])).toBe(true)
         expect(text.source.value).toBe('{"edited":true}')
         expect(flow.dirty.value).toBe(true)
 
         tabs.shift()
         await host.close(flowTab.id)
-        expect(host.dirtyCloseFiles([file.id])).not.toEqual([])
-        expect(await host.discardTabs([file.id])).toBe(true)
+        expect(host.unsavedWork.lostPathsNow([file.id])).not.toEqual([])
+        expect(await host.unsavedWork.discardTabs([file.id])).toBe(true)
         expect(text.source.value).toBe('{}')
         expect(text.dirty.value).toBe(false)
       } finally {
@@ -87,13 +90,13 @@ describe('editor session factories', () => {
     const lazy = (source: string) => new Proxy(JSON.parse(source), {})
     const resources = new EditorResourceRegistry()
     const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
-    workspace.resources.bindServices({ parseJsonc: lazy })
+    workspace.resources.bindServices(editorServices({ parseJsonc: lazy }))
     workspace.openInBackground({ path: 'BP/shared.json', content: '{"a": {"b": [1]}}' })
     const shared = workspace.getResource('BP/shared.json')!
     shared.readJson()
     await shared.flush()
     expect(structuredClone(shared.parsed.value)).toStrictEqual({ a: { b: [1] } })
-    workspace.resources.bindServices({ readExternalText: async () => '{"c": 2}' })
+    workspace.resources.bindServices(editorServices({ readExternalText: async () => '{"c": 2}' }))
     const own = createFileSession({
       tab: createFileTab({ path: 'BP/own.json' }),
       resources
@@ -111,10 +114,12 @@ describe('editor session factories', () => {
     'opens one document for a file in the %s and then the %s editor',
     async (...order) => {
       const saveText = vi.fn(async () => {})
-      const resources = new EditorResourceRegistry({
-        readExternalText: async () => '{"a":1}',
-        saveText: savesText(saveText)
-      })
+      const resources = new EditorResourceRegistry(
+        editorServices({
+          readExternalText: async () => '{"a":1}',
+          saveText: savesText(saveText)
+        })
+      )
       const path = 'RP/particles/bee.json'
       const open = {
         text: () =>
@@ -163,13 +168,15 @@ describe('editor session factories', () => {
     async first => {
       const disk = new Map([['BP/entities/cow.json', '{}']])
       const layoutPath = 'salp/flow-layouts.json'
-      const resources = new EditorResourceRegistry({
-        readExternalText: async path => {
-          if (!disk.has(path)) throw new DOMException('No such file', 'NotFoundError')
-          return disk.get(path)
-        },
-        saveText: savesText(async (path, source) => void disk.set(path, source))
-      })
+      const resources = new EditorResourceRegistry(
+        editorServices({
+          readExternalText: async path => {
+            if (!disk.has(path)) throw new DOMException('No such file', 'NotFoundError')
+            return disk.get(path)!
+          },
+          saveText: savesText(async (path, source) => void disk.set(path, source))
+        })
+      )
       const openText = () => resources.acquireDocument(layoutPath)
       const openFlow = () =>
         createFlowSession({
@@ -195,12 +202,14 @@ describe('editor session factories', () => {
     const resources = new EditorResourceRegistry()
     const saves: string[] = []
     const workspace = useIdeWorkspace([], { tabHost: new TabHost({ resources }) })
-    workspace.resources.bindServices({
-      parseJsonc: source => JSON.parse(source),
-      saveText: savesText(async path => {
-        saves.push(path)
+    workspace.resources.bindServices(
+      editorServices({
+        parseJsonc: source => JSON.parse(source),
+        saveText: savesText(async path => {
+          saves.push(path)
+        })
       })
-    })
+    )
     workspace.openInBackground({ path: 'BP/shared.json', content: '{}' })
 
     const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
@@ -233,10 +242,10 @@ describe('editor session factories', () => {
       createDocumentResource({
         identity: 'document:json:RP/models/cow.geo.json',
         initialSource: '{}',
-        path: 'RP/models/cow.geo.json'
+        file: { path: 'RP/models/cow.geo.json' }
       })
     )
-    resources.bindServices({ parseJsonc: source => JSON.parse(source) })
+    resources.bindServices(editorServices({ parseJsonc: source => JSON.parse(source) }))
     const model = createModelEditSetup({
       tab: createModelEditTab({ path: 'RP/entities/cow.entity.json' }),
       resources
@@ -290,11 +299,13 @@ describe('editor session factories', () => {
       readBytes: async () => new Uint8Array(),
       parseJsonc: async () => ({})
     }
-    resources.bindServices({
-      readBytes: async () => new Uint8Array(),
-      parseJsonc: source => JSON.parse(source),
-      getContext: key => (key === 'model' ? modelContext : null)
-    })
+    resources.bindServices(
+      editorServices({
+        readBytes: async () => new Uint8Array(),
+        parseJsonc: source => JSON.parse(source),
+        contexts: { model: modelContext }
+      })
+    )
     const context = <Tab extends IdeTab>(tab: Tab) => ({ tab, resources })
 
     const file = createFileSession(context(createFileTab({ path: 'BP/demo.json' })))
@@ -311,14 +322,8 @@ describe('editor session factories', () => {
     const particlePreview = createParticlePreviewSession(
       context(createParticlePreviewTab({ path: 'BP/demo.json' }))
     )
-    const texture = createTextureSession(
-      context(createTextureTab({ path: 'RP/demo.png', objectUrl: '', mime: 'image/png' }))
-    )
-    const audio = createAudioSession(
-      context(
-        createMediaTab({ path: 'RP/demo.ogg', kind: 'audio', objectUrl: '', mime: 'audio/ogg' })
-      )
-    )
+    const texture = createTextureSession(context(createTextureTab({ path: 'RP/demo.png' })))
+    const audio = createAudioSession(context(createMediaTab({ path: 'RP/demo.ogg' })))
     const diff = createDiffSession(
       context(createDiffTab({ path: 'BP/demo.json', patch: '', staged: false }))
     )
@@ -334,7 +339,7 @@ describe('editor session factories', () => {
 
     expect(file.resources?.[0]?.resource.kind).toBe('document')
     expect(particle.resources?.[0]?.resource).toBe(file.resources?.[0]?.resource)
-    expect(model.resources?.[0]?.resource.identity).toBe('model:BP/demo.json:')
+    expect(model.resources?.[0]?.resource.identity).toBe('model:BP/demo.json')
     const modelResource = model.resources?.[0]?.resource as ModelResource
     modelResource.bindSources({
       geometryPath: 'BP/demo.json',
@@ -349,8 +354,7 @@ describe('editor session factories', () => {
     expect(texture.resources?.[0]?.resource.identity).toBe('texture:RP/demo.png')
     // Preview contexts are layered once, where they are made: a session
     // passes the project's context through unchanged.
-    const readModelContext = model.context as () => Record<string, unknown>
-    expect(readModelContext()).toBe(modelContext)
+    expect(model.context).toBe(modelContext)
     expect(audio.resources?.[0]?.resource.identity).toBe('readonly:RP/demo.ogg')
     expect(diff.resources?.[0]?.resource.identity).toContain('readonly:diff:')
     expect(
@@ -363,11 +367,13 @@ describe('editor session factories', () => {
   })
 
   it('keeps a document dirty when the persistence boundary rejects a save', async () => {
-    const resources = new EditorResourceRegistry({
-      saveText: async () => {
-        throw new Error('The disk is full.')
-      }
-    })
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        saveText: async () => {
+          throw new Error('The disk is full.')
+        }
+      })
+    )
     const setup = createFileSession({
       tab: createFileTab({ path: 'BP/demo.json' }),
       resources
@@ -382,9 +388,11 @@ describe('editor session factories', () => {
   })
 
   it('discards a document through its session resource', async () => {
-    const resources = new EditorResourceRegistry({
-      readExternalText: async () => '{"disk":true}'
-    })
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        readExternalText: async () => '{"disk":true}'
+      })
+    )
     const setup = createFileSession({
       tab: createFileTab({ path: 'BP/demo.json' }),
       resources
@@ -403,20 +411,22 @@ describe('editor session factories', () => {
 
   it('discards a Flow document when its optional layout sidecar does not exist', async () => {
     const reads: string[] = []
-    const resources = new EditorResourceRegistry({
-      parseJsonc: source => JSON.parse(source),
-      readExternalText: async path => {
-        reads.push(path)
-        if (path === 'salp/flow-layouts.json')
-          throw new HostFailure({
-            code: 'not-found',
-            message: 'Opaque localized detail',
-            paths: [path],
-            causes: []
-          })
-        return '{"minecraft:entity":{"components":{}}}'
-      }
-    })
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        parseJsonc: source => JSON.parse(source),
+        readExternalText: async path => {
+          reads.push(path)
+          if (path === 'salp/flow-layouts.json')
+            throw new HostFailure({
+              code: 'not-found',
+              message: 'Opaque localized detail',
+              paths: [path],
+              causes: []
+            })
+          return '{"minecraft:entity":{"components":{}}}'
+        }
+      })
+    )
     const setup = createFlowSession({
       tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
@@ -465,16 +475,18 @@ describe('editor session factories', () => {
     new Error('File not found in an unrelated cache')
   ])('retains dirty Flow layout when a non-missing read rejects: %s', async failure => {
     let rejectLayout = false
-    const resources = new EditorResourceRegistry({
-      parseJsonc: source => JSON.parse(source),
-      readExternalText: async path => {
-        if (path === 'salp/flow-layouts.json') {
-          if (rejectLayout) throw failure
-          return '{"version":3,"layouts":{}}\n'
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        parseJsonc: source => JSON.parse(source),
+        readExternalText: async path => {
+          if (path === 'salp/flow-layouts.json') {
+            if (rejectLayout) throw failure
+            return '{"version":3,"layouts":{}}\n'
+          }
+          return '{"minecraft:entity":{"components":{}}}'
         }
-        return '{"minecraft:entity":{"components":{}}}'
-      }
-    })
+      })
+    )
     const setup = createFlowSession({
       tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
@@ -495,15 +507,17 @@ describe('editor session factories', () => {
 
   it('loads Flow sidecar through the same fallback reader as its source', async () => {
     const reads: string[] = []
-    const resources = new EditorResourceRegistry({
-      parseJsonc: source => JSON.parse(source),
-      readText: async path => {
-        reads.push(path)
-        if (path === 'salp/flow-layouts.json')
-          throw new DOMException('Opaque localized detail', 'NotFoundError')
-        return '{"minecraft:entity":{"components":{}}}'
-      }
-    })
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        parseJsonc: source => JSON.parse(source),
+        readText: async path => {
+          reads.push(path)
+          if (path === 'salp/flow-layouts.json')
+            throw new DOMException('Opaque localized detail', 'NotFoundError')
+          return '{"minecraft:entity":{"components":{}}}'
+        }
+      })
+    )
     const setup = createFlowSession({
       tab: createFlowTab({ path: 'BP/entities/demo.json' }),
       resources
@@ -522,12 +536,14 @@ describe('editor session factories', () => {
 
   it('keeps a multi-file model dirty when the second write fails', async () => {
     const writes: string[] = []
-    const resources = new EditorResourceRegistry({
-      saveText: savesText(async path => {
-        writes.push(path)
-        if (path.includes('animation')) throw new Error('disk full')
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        saveText: savesText(async path => {
+          writes.push(path)
+          if (path.includes('animation')) throw new Error('disk full')
+        })
       })
-    })
+    )
     const setup = createModelEditSetup({
       tab: createModelEditTab({
         path: 'RP/models/cow.geo.json',
@@ -554,11 +570,13 @@ describe('editor session factories', () => {
 
   it('saves an externally dirty animation document through the model session', async () => {
     const writes: string[] = []
-    const resources = new EditorResourceRegistry({
-      saveText: savesText(async path => {
-        writes.push(path)
+    const resources = new EditorResourceRegistry(
+      editorServices({
+        saveText: savesText(async path => {
+          writes.push(path)
+        })
       })
-    })
+    )
     const animationDocument = resources.acquire(
       'document:json:RP/animations/cow.animation.json',
       () =>
@@ -566,7 +584,7 @@ describe('editor session factories', () => {
           identity: 'document:json:RP/animations/cow.animation.json',
           initialSource: 'animation edited',
           initialDirty: true,
-          path: 'RP/animations/cow.animation.json',
+          file: { path: 'RP/animations/cow.animation.json' },
           save: savesWith(() => writes.push('RP/animations/cow.animation.json'))
         })
     )
@@ -591,7 +609,9 @@ describe('editor session factories', () => {
   })
 
   it('lets a JSON file be emptied again', async () => {
-    const resources = new EditorResourceRegistry({ readExternalText: async () => '' })
+    const resources = new EditorResourceRegistry(
+      editorServices({ readExternalText: async () => '' })
+    )
     const { resource } = resources.acquireDocument('curves.json')
     await resource.flush()
     expect(await resource.commit('{}')).toBe(true)

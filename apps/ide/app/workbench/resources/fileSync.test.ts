@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { savesBytes } from '../../../test/savedFiles'
 import { saveDocument } from '~/utils/documentWriter'
@@ -35,9 +36,9 @@ type Disk = {
 function openText(disk: Disk): OpenFile {
   const file = createProjectDocumentResource({
     identity: 'document:a.txt',
-    path: 'a.txt',
+    file: { path: 'a.txt' },
     initialSource: disk.text,
-    services: {
+    services: editorServices({
       readExternalText: async () => disk.text,
       publishOverlay: (_path, _text, dirty) => disk.overlay(dirty),
       saveText: (document, text) =>
@@ -47,7 +48,7 @@ function openText(disk: Disk): OpenFile {
           write: (_path, text) => disk.write(text),
           publish: () => disk.published()
         })
-    }
+    })
   })
   return {
     load: text => file.load(text),
@@ -71,7 +72,7 @@ function openBinary(disk: Disk): OpenFile {
   let changed: ((bytes: Uint8Array) => void) | undefined
   const file = createProjectBinaryResource<string>({
     identity: 'binary:a.bin',
-    path: 'a.bin',
+    file: { path: 'a.bin' },
     decode: bytes => toText(bytes)!,
     encode: toBytes,
     clone: text => text,
@@ -338,9 +339,9 @@ describe.each([
 it('compares a text with the file only once until one of them changes', async () => {
   const file = createProjectDocumentResource({
     identity: 'document:a.txt',
-    path: 'a.txt',
+    file: { path: 'a.txt' },
     initialSource: 'first',
-    services: {}
+    services: editorServices({})
   })
   await file.flush()
   await file.edit(() => 'mine')

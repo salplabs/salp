@@ -18,7 +18,7 @@ describe('EditorGroupStore', () => {
         kind === 'file'
           ? groups.openFileInFocused('next.ts')
           : kind === 'audio'
-            ? groups.openMediaInFocused('next.ogg', 'audio', 'blob:next', 'audio/ogg')
+            ? groups.openMediaInFocused('next.ogg')
             : kind === 'diff'
               ? groups.openDiffInFocused('next.ts', 'diff', { staged: false })
               : groups.openEditorInFocused(createFileTab({ path: 'next.ts' }))
@@ -50,7 +50,7 @@ describe('EditorGroupStore', () => {
         kind === 'file'
           ? groups.openFileInFocused(path, { preview, activate })
           : kind === 'media'
-            ? groups.openMediaInFocused(path, 'audio', `blob:${path}`, 'audio/ogg', {
+            ? groups.openMediaInFocused(path, {
                 preview,
                 activate
               })
@@ -124,7 +124,6 @@ describe('EditorGroupStore', () => {
 
     expect(again.id).toBe(first.id)
     expect(again.kind).toBe('agent')
-    expect(again.presentation).toEqual({ icon: 'i-lucide-bot', primary: true })
     expect(again.title).toBe('Where do cows spawn?')
     expect(again.preview).toBe(false)
     expect(groups.listTabs()).toHaveLength(1)
@@ -179,7 +178,7 @@ describe('EditorGroupStore', () => {
         kind === 'file'
           ? groups.openFileInFocused('next.ts')
           : kind === 'audio'
-            ? groups.openMediaInFocused('next.ogg', 'audio', 'blob:next', 'audio/ogg')
+            ? groups.openMediaInFocused('next.ogg')
             : kind === 'diff'
               ? groups.openDiffInFocused('next.ts', '', { staged: false })
               : groups.openEditorInFocused(createFileTab({ path: 'next.ts', preview: true }))
@@ -470,19 +469,6 @@ describe('EditorGroupStore', () => {
     expect(
       groups.listTabs().filter(tab => tab.kind === 'file' && tab.path === 'src/a.ts')
     ).toHaveLength(0)
-  })
-
-  it('revokes media blob URLs when clearing all tabs', () => {
-    const groups = new EditorGroupStore()
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    groups.openMediaInFocused('sounds/cow.ogg', 'audio', 'blob:salp-cow', 'audio/ogg', {
-      preview: false
-    })
-
-    groups.clear()
-
-    expect(revoke).toHaveBeenCalledWith('blob:salp-cow')
-    revoke.mockRestore()
   })
 })
 

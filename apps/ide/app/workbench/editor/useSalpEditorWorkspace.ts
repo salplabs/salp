@@ -1,9 +1,9 @@
 import { whenSettled } from '~/runtime/settled'
 import { createEffect, createMemo, onCleanup, onSettled, setContext } from '@solidjs/signals'
 import { untrack } from '@solidjs/signals'
-import { useEditorServices, type EditorServicesInput } from './projectEditorServices'
 
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
+import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 import type { DiscardedEdits } from '../resources/discardedEdits'
 import type { DocumentResource } from '../resources/editorResources'
 import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
@@ -20,14 +20,15 @@ import type { MountedGroup } from './groupInput'
 import { isReadonlyTab } from '../resources/resourceAccess'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { FooterHint } from '../panels/footerHints'
-import { flushResourceWork, hasPendingResourceWork } from '../resources/resourcePendingWork'
+import { flushResourceWork, hasRunningWorkNow } from '../resources/resourcePendingWork'
 import type { EditorTabCommand } from './tabCommands'
 import type { EditorPaneHandle } from './editorRegistry'
 
 type WorkspaceApi = ReturnType<typeof useIdeWorkspace>
 
-export type SalpEditorWorkspaceInput = EditorServicesInput & {
+export type SalpEditorWorkspaceInput = {
   documents: WorkspaceApi
+  lspClient: IdeLanguageClient | null
   lspConnection: LanguageServerConnection | null
   /** Map a project-relative path to a stable file URI. */
   toFileUri: ((path: string) => string) | null
@@ -63,7 +64,6 @@ export function useSalpEditorWorkspace(
   const docs = props.documents
   setContext(TabGroupsKey, () => docs.tabGroups)
 
-  useEditorServices(props, docs)
   docs.tabHost.configureRegistry(editorCatalog())
 
   const { groups, tabs, focusedGroupId, tabHost } = docs
@@ -211,11 +211,11 @@ export function useSalpEditorWorkspace(
    * undo step, so undo in the studio still steps over whole edits.
    */
   async function formatResource(path: string): Promise<boolean> {
-    const format = props.projectResourceServices?.formatText
     const resource = docs.getResource(path)
-    if (!format || !resource) return false
+    if (!resource) return false
+    const { formatText } = docs.resources.services
     return resource
-      .edit(() => format(path, resource.snapshot().source), { amend: true })
+      .edit(() => formatText(path, resource.snapshot().source), { amend: true })
       .catch(() => false)
   }
 
@@ -275,9 +275,9 @@ export function useSalpEditorWorkspace(
 
   /**
    * Reverts the tab that is active now, even if another one is shown by the time it runs. Reverts
-   * nothing and returns false if there are unsaved edits that aren't in `discarded`.
+   * nothing and returns false if the tab has unsaved edits that aren't in `discarded`.
    */
-  function captureRevert(): ((discarded?: DiscardedEdits) => Promise<boolean>) | null {
+  function captureRevert() {
     const tab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
     if (!tab) return null
     /** The pane that shows the tab, once it has followed the last switch. */
@@ -285,13 +285,14 @@ export function useSalpEditorWorkspace(
       await whenSettled()
       return paneOf(tab.id)
     }
-    return async discarded => {
+    const revert = async (discarded?: DiscardedEdits): Promise<boolean> => {
       let canRevert = false
       await docs.controller.discardDirty({
         async revert() {
           await (await pane())?.flush?.()
           const shown = await pane()
-          canRevert = docs.unsavedWithinNow().every(resource => discarded?.includes(resource))
+          const unsaved = docs.unsavedWork.filesNow({ editedBy: tab.id })
+          canRevert = unsaved.every(resource => discarded?.includes(resource))
           if (!canRevert) return
           if (shown?.revert && !isReadonlyTab(tab)) await shown.revert()
           else await docs.tabHost.revert(tab.id)
@@ -299,6 +300,7 @@ export function useSalpEditorWorkspace(
       })
       return canRevert
     }
+    return { id: tab.id, revert }
   }
 
   function canRevertActive(): boolean {
@@ -385,24 +387,20 @@ export function useSalpEditorWorkspace(
     if (failures.length) throw new AggregateError(failures, 'Could not flush tab edits')
   }
 
-  function hasPendingEdits(): boolean {
+  /** Whether a pane has input that its files don't have yet, or a file still reads or writes. */
+  function hasUnfinishedEditsNow(): boolean {
     if (allPanes().some(pane => pane.hasPendingEdits?.())) return true
-    return docs.tabHost.resources.list().some(hasPendingResourceWork)
+    return docs.tabHost.resources.list().some(hasRunningWorkNow)
   }
 
-  async function saveTabs(tabIds: readonly string[]) {
-    for (const id of tabIds) await flushTab(id)
-    return docs.tabHost.saveTabs(tabIds)
-  }
-
-  async function discardTabs(tabIds: readonly string[]) {
-    let discarded = false
-    await docs.controller.discardDirty({
-      async revert() {
-        discarded = await docs.tabHost.discardTabs(tabIds)
-      }
-    })
-    return discarded
+  /** By tab ID, the input of panes that no file has, such as a draft in Create Feature. */
+  function inputsNow(): ReadonlyMap<string, string> {
+    const inputs = new Map<string, string>()
+    for (const { id } of docs.groupStore.listTabs()) {
+      const pane = paneOf(id)
+      if (pane?.hasPendingEdits?.()) inputs.set(id, pane.inputNow?.() ?? '')
+    }
+    return inputs
   }
 
   function onSplitRight(groupId?: string) {
@@ -511,9 +509,8 @@ export function useSalpEditorWorkspace(
     cutSelection: () => editableGroup()?.handleNow()?.cutSelection?.(),
     pasteClipboard: () => editableGroup()?.handleNow()?.pasteClipboard?.(),
     flushTab,
-    saveTabs,
-    discardTabs,
-    hasPendingEdits,
+    hasUnfinishedEditsNow,
+    inputsNow,
     focusEditor: () => focusedGroup()?.focusEditor(),
     revealPath,
     getActionGroups: () => focusedGroup()?.toolbar() ?? [],
@@ -526,7 +523,6 @@ export function useSalpEditorWorkspace(
 
   return {
     commands,
-    parseSourceJsonc: (source: string) => docs.resources.services.parseJsonc!(source),
     tabHost,
     groups,
     tabs,

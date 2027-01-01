@@ -1,5 +1,5 @@
 import { errorMessage } from '@salplabs/agent-host/protocol'
-import type { TestedDraft } from '~/composables/useBuildSource'
+import type { TestedDraft } from '~/builds/useBuildSource'
 import type { Changes } from './changes'
 import type { ProjectThreads } from './projectThreads'
 import type { AgentThread } from './threads'

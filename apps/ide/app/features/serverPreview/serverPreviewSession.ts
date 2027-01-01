@@ -3,18 +3,17 @@ import type {
   EditorSessionFactoryContext,
   EditorSessionSetup
 } from '~/workbench/editor/editorDefinitions'
-import { createSession, createSessionTools } from '~/workbench/editor/editorSessionFactories'
+import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 
 export function createServerPreviewSession(
   context: EditorSessionFactoryContext<IdeServerPreviewTab>
 ): EditorSessionSetup {
-  const { previewResource } = createSessionTools(context)
-  return createSession(
-    [
+  const { previewResource, services } = createSessionTools(context)
+  return {
+    resources: [
       previewResource(context.tab.kind, context.tab.path, 'data'),
       previewResource(context.tab.kind, context.tab.path, 'viewer')
     ],
-    context,
-    'model'
-  )
+    context: services.contexts.model
+  }
 }

@@ -68,16 +68,21 @@ export function draftRequest(draft: FeatureDraft, named: boolean): FeatureCreate
   }
 }
 
-/** Whether closing would lose anything typed: identity, values or file choices. */
-export function draftDirty(draft: FeatureDraft | null): boolean {
-  if (!draft) return false
-  return (
-    draft.identifier !== draft.suggested.identifier ||
-    draft.name !== draft.suggested.name ||
-    Object.keys(draft.settings).length > 0 ||
-    Object.keys(draft.files).length > 0
-  )
+/** What the user has entered: the identity if it isn't the suggested one, values and file choices. */
+export function enteredIn(draft: FeatureDraft | null) {
+  if (!draft) return {}
+  const { identifier, name, suggested, settings, files } = draft
+  return {
+    ...(identifier !== suggested.identifier && { identifier }),
+    ...(name !== suggested.name && { name }),
+    ...(Object.keys(settings).length > 0 && { settings }),
+    ...(Object.keys(files).length > 0 && { files })
+  }
 }
+
+/** Whether closing would lose anything that the user has entered. */
+export const draftDirty = (draft: FeatureDraft | null): boolean =>
+  Object.keys(enteredIn(draft)).length > 0
 
 /** The first message per field, for showing each beside its control. */
 export function issuesByField(issues: readonly FeatureIssue[]): Map<string, string> {

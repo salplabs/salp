@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { flushResourceWork, hasPendingResourceWork, trackResourceWork } from './resourcePendingWork'
+import { flushResourceWork, hasRunningWorkNow, trackResourceWork } from './resourcePendingWork'
 
 describe('resource-owned pane work', () => {
   it('waits for an entire detached queue before flushing its source', async () => {
@@ -11,14 +11,14 @@ describe('resource-owned pane work', () => {
     const second = vi.fn()
     const queue = first.then(second)
     trackResourceWork(resource, queue)
-    expect(hasPendingResourceWork(resource)).toBe(true)
+    expect(hasRunningWorkNow(resource)).toBe(true)
     const flushing = flushResourceWork(resource)
     expect(resource.flush).not.toHaveBeenCalled()
     finish()
     await flushing
     expect(second).toHaveBeenCalledOnce()
     expect(resource.flush).toHaveBeenCalledOnce()
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
   })
 
   it('reports a settled failure even after its pane caught the rejection', async () => {
@@ -26,10 +26,10 @@ describe('resource-owned pane work', () => {
     const failure = new Error('late edit failed')
     const work = trackResourceWork(resource, Promise.reject(failure))
     await work.catch(() => undefined)
-    expect(hasPendingResourceWork(resource)).toBe(true)
+    expect(hasRunningWorkNow(resource)).toBe(true)
     await expect(flushResourceWork(resource)).rejects.toBe(failure)
     expect(resource.flush).toHaveBeenCalledOnce()
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
     await flushResourceWork(resource)
   })
 
@@ -50,7 +50,7 @@ describe('resource-owned pane work', () => {
     expect(flushed).toBe(false)
     finish()
     await flushing
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
   })
 
   it('waits for every queue and preserves distinct queue/source failures', async () => {
@@ -72,6 +72,6 @@ describe('resource-owned pane work', () => {
     expect(resource.flush).not.toHaveBeenCalled()
     finish()
     await expect(flushing).rejects.toMatchObject({ errors: [editFailure, flushFailure] })
-    expect(hasPendingResourceWork(resource)).toBe(false)
+    expect(hasRunningWorkNow(resource)).toBe(false)
   })
 })

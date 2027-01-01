@@ -12,7 +12,7 @@ export async function loadWorkbench() {
     { createShellOutlets },
     { createUiExtensions }
   ] = await Promise.all([
-    import('./features/editors'),
+    import('./editors'),
     import('./runtime/host'),
     import('./runtime/mount'),
     import('./shell/mountShell'),

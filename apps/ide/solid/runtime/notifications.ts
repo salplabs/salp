@@ -8,7 +8,7 @@ import {
   untrack
 } from '@solidjs/signals'
 
-import type { Toast, useToast } from '~/composables/useToast'
+import type { Toast, useToast } from '~/shell/useToast'
 import { createToastTimers } from './toastTimers'
 
 type CanonicalToasts = ReturnType<typeof useToast>

@@ -1,5 +1,5 @@
 import type { ExtensionTabHost, TabContribution } from '@salplabs/ide-extension-api'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { emptyActionAdapter } from '~/workbench/editor/editorActionAdapters'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
@@ -8,6 +8,7 @@ import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/
 interface UiExtensionTab extends IdeTabBase {
   kind: 'extension-view'
   path: string
+  contributionId: string
   contribution: TabContribution
 }
 declare module '~/workbench/editor/ideTabs' {
@@ -63,15 +64,8 @@ export function createExtensionTabs(
           id: createTabId(),
           path,
           title: `${contribution.title} · ${titleFromPath(path)}`,
-          presentation: { icon: contribution.icon, titlePrefix: contribution.title },
-          lifecycle: {
-            editable: false,
-            retainsSource: false,
-            reloadable: contribution.reloadable,
-            identity: tab =>
-              tab.kind === 'extension-view' ? `${tab.contribution.id}:${tab.path}` : ''
-          },
           preview: false,
+          contributionId: contribution.id,
           contribution
         },
         undefined,
@@ -81,7 +75,7 @@ export function createExtensionTabs(
     },
     close(id) {
       for (const tab of documents.groupStore.listTabs()) {
-        if (tab.kind === 'extension-view' && tab.contribution.id === id) {
+        if (tab.kind === 'extension-view' && tab.contributionId === id) {
           documents.closeTab(tab.id)
           documents.tabHost.release(tab.id)
         }

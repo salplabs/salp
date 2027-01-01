@@ -3,7 +3,8 @@ import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
-import { createScriptDebugger, persistDebuggerSettings, type SetupContext } from './scriptDebugger'
+import { persistDebuggerSettings } from './debuggerStorage'
+import { createScriptDebugger, type SetupContext } from './scriptDebugger'
 import { debuggerPath } from './scriptModules'
 
 afterEach(() => vi.useRealTimers())
@@ -322,6 +323,26 @@ describe('the shared connection', () => {
     expect(mc.requests.at(-1)).toEqual({ type: 'detach', sessionId: 'session' })
   })
 
+  it('keeps waiting for Minecraft if the connection changes before the service answers', async () => {
+    vi.useFakeTimers()
+    const joined = Promise.withResolvers<unknown>()
+    const mc = fakeMinecraft({ join: () => joined.promise })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    const starting = debug.start()
+    await vi.advanceTimersByTimeAsync(1)
+    debug.configureSettings({ mode: 'attach' })
+    joined.resolve({
+      type: 'waiting',
+      sessionId: 'session',
+      link: null,
+      loadedPacks: null,
+      rejoinOffer: null
+    })
+    await starting
+    expect(debug.snapshot()).toMatchObject({ status: 'listening', error: '' })
+    await debug.dispose()
+  })
+
   it('waits and restores itself after the world was opened again', async () => {
     vi.useFakeTimers()
     let away = 0
@@ -569,14 +590,15 @@ describe('debugger setup', () => {
 
   it('validates remote settings before building', async () => {
     const build = vi.fn()
-    const debug = createScriptDebugger(vi.fn(), vi.fn(), context({ build }))
+    const mc = fakeMinecraft({ project: () => ({ modules: MODULES, lanAddress: '192.0.2.1' }) })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context({ build }))
     debug.configureSettings({ bindHost: '0.0.0.0' })
     await whenSettled()
     expect(debug.remoteCommand()).toContain('<this computer’s address>')
     await debug.start()
     expect(build).not.toHaveBeenCalled()
     expect(debug.snapshot().error).toContain('network address')
-    debug.applyState({ lanAddress: '192.0.2.1' })
+    await debug.refreshProject()
     await whenSettled()
     expect(debug.remoteCommand()).toBe('/script debugger connect 192.0.2.1 19155')
     debug.configureSettings({ connectHost: 'localhost' })

@@ -95,7 +95,9 @@ async function openFirst() {
   /** What the user typed that the pane hasn't passed on yet. */
   let typed: string | null = null
   const editor: Partial<EditorCommands> = {
-    hasPendingEdits: () => typed !== null,
+    hasUnfinishedEditsNow: () => typed !== null,
+    inputsNow: () =>
+      new Map(typed === null ? [] : documents.groupStore.listTabs().map(tab => [tab.id, ''])),
     flushTab: async () => {
       if (typed === null) return
       const text = typed
@@ -114,13 +116,29 @@ async function openFirst() {
   await workspace.openProject('one')
   await opens('one')
   const openNotes = async (from = one) => {
-    documents.resources.bindServices({
-      saveText: session.editor.saveText,
-      publishOverlay: (path, source, dirty) => session.editor.onOverlay({ path, source, dirty })
-    })
     documents.open({ path: PATH, content: from.files.get(PATH)! })
     await whenSettled()
     return documents.getResource(PATH)!
+  }
+  /** A file that the user opened by itself, with unsaved text. */
+  const openLoose = async () => {
+    const { openedFiles } = session.project
+    const disk = { text: 'loose', write: Promise.resolve() }
+    const writing = vi.fn()
+    const path = openedFiles.add({
+      id: 'loose',
+      name: 'loose.txt',
+      read: async () => new TextEncoder().encode(disk.text),
+      write: async bytes => {
+        writing()
+        await disk.write
+        disk.text = new TextDecoder().decode(bytes)
+      }
+    })
+    documents.open({ path, content: disk.text, preview: false })
+    const document = documents.getResource(path)!
+    await document.commit('typed')
+    return { path, disk, writing, document }
   }
   return {
     session,
@@ -130,6 +148,7 @@ async function openFirst() {
     two,
     opens,
     openNotes,
+    openLoose,
     type: (t: string) => (typed = t)
   }
 }
@@ -139,12 +158,12 @@ it('saves the text that is still in a pane before another project opens', async 
   await f.openNotes()
   f.type('typed')
   f.session.library.openRecent('two')
-  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
-  f.session.guard.resolveDirty('save')
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  f.session.closing.answer('save')
   await f.opens('two')
   expect(f.one.files.get(PATH)).toBe('typed')
   expect(f.two.files.get(PATH)).toBe('two')
-  expect(f.documents.hasUnsavedChangesNow()).toBe(false)
+  expect(f.documents.unsavedWork.filesNow('everything')).toEqual([])
 })
 
 it('keeps the project and the text of a pane if the switch is cancelled', async () => {
@@ -152,8 +171,8 @@ it('keeps the project and the text of a pane if the switch is cancelled', async 
   const notes = await f.openNotes()
   f.type('typed')
   f.session.library.openRecent('two')
-  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
-  f.session.guard.resolveDirty('cancel')
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  f.session.closing.answer('cancel')
   await Promise.resolve()
   expect(f.workspace.projectNow()?.id).toBe('one')
   expect(notes.snapshot()).toMatchObject({ source: 'typed', dirty: true })
@@ -169,8 +188,8 @@ it('asks and finishes a running save when a switch skips the first question', as
   const saving = notes.save()
   await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
   const switching = f.workspace.openProject('two')
-  await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
-  f.session.guard.resolveDirty('discard')
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  f.session.closing.answer('discard')
   await whenSettled()
   expect(f.one.dispose).not.toHaveBeenCalled()
   write.resolve()
@@ -193,8 +212,8 @@ it.each(['save', 'discard'] as const)(
     const saving = notes.save()
     await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
     f.session.library.openRecent('two')
-    await vi.waitFor(() => expect(f.session.guard.requestNow()).not.toBeNull())
-    f.session.guard.resolveDirty(decision)
+    await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+    f.session.closing.answer(decision)
     await whenSettled()
     expect(f.workspace.projectNow()?.id).toBe('one')
     write.resolve()
@@ -264,6 +283,47 @@ it('keeps a document of the previous project from writing into the next one', as
   expect(await next.save()).toBe(true)
   expect(f.two.files.get(PATH)).toBe('typed')
   expect(f.one.files.get(PATH)).toBe('one')
+})
+
+it('keeps a file that was opened while the previous project closes, and saves it where it is', async () => {
+  const f = await openFirst()
+  const closed = Promise.withResolvers<void>()
+  f.one.dispose.mockReturnValueOnce(closed.promise)
+  const switching = f.workspace.openProject('two')
+  await vi.waitFor(() => expect(f.one.dispose).toHaveBeenCalled())
+  const loose = await f.openLoose()
+  closed.resolve()
+  await switching
+  await f.opens('two')
+  expect(f.documents.getResource(loose.path)).toBe(loose.document)
+  expect(loose.document.snapshot()).toMatchObject({ source: 'typed', dirty: true })
+  expect(await loose.document.save()).toBe(true)
+  expect(loose.disk.text).toBe('typed')
+  expect(f.two.writing).not.toHaveBeenCalled()
+  await loose.document.commit('again')
+  const { sources } = f.documents.controller
+  await vi.waitFor(() =>
+    expect(new TextDecoder().decode(sources.getBytes(loose.path)!)).toBe('again')
+  )
+})
+
+it('finishes a running save of a file that was opened by itself before the project changes', async () => {
+  const f = await openFirst()
+  const loose = await f.openLoose()
+  const write = Promise.withResolvers<void>()
+  loose.disk.write = write.promise
+  const saving = loose.document.save()
+  await vi.waitFor(() => expect(loose.writing).toHaveBeenCalled())
+  const switching = f.workspace.openProject('two')
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  void f.session.closing.answer('discard')
+  await whenSettled()
+  expect(f.one.dispose).not.toHaveBeenCalled()
+  write.resolve()
+  expect(await saving).toBe(true)
+  await switching
+  expect(loose.disk.text).toBe('typed')
+  expect(f.two.writing).not.toHaveBeenCalled()
 })
 
 it('drops a change of the settings that is ready after the switch', async () => {

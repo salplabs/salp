@@ -1,30 +1,22 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
-import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
 import { textureFileOpeners } from './textureFileOpener'
 
-vi.mock('~/shared/image/imageCodec', () => ({ imageBytesToPreviewUrl: vi.fn() }))
 afterEach(() => {
   vi.clearAllMocks()
   vi.restoreAllMocks()
 })
 
 it.each(['project switch', 'activation reset'])(
-  'drops a texture decoded after %s and releases its URL',
+  'drops a texture that was read before %s',
   async change => {
-    let finish!: (url: string) => void
-    vi.mocked(imageBytesToPreviewUrl).mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          finish = resolve
-        })
-    )
-    const original = { fs: { readBytes: vi.fn(async () => new Uint8Array([1])) } }
+    const { promise, resolve: finish } = Promise.withResolvers<Uint8Array>()
+    const readBytes = vi.fn(() => promise)
+    const original = { fs: { readBytes } }
     let opened = original
     const documents = createIdeDocuments()
     const openMedia = vi.spyOn(documents, 'openEditorTab')
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
     const host = {
       project: () => opened,
       documents,
@@ -37,13 +29,12 @@ it.each(['project switch', 'activation reset'])(
       { path: 'old.tga', textureSetPath: null } as never,
       host as never
     )
-    await vi.waitFor(() => expect(imageBytesToPreviewUrl).toHaveBeenCalled())
+    await vi.waitFor(() => expect(readBytes).toHaveBeenCalled())
     if (change === 'project switch') opened = { ...original }
     else await documents.dispose()
-    finish('blob:old-activation')
+    finish(new Uint8Array([1]))
     await pending
     expect(openMedia).not.toHaveBeenCalled()
-    expect(revoke).toHaveBeenCalledWith('blob:old-activation')
     expect(host.fail).not.toHaveBeenCalled()
   }
 )
@@ -91,7 +82,6 @@ it.each(['before read', 'during read'])('opens effective unsaved bytes %s', asyn
       })
   )
   const opened = { fs: { readBytes } }
-  vi.mocked(imageBytesToPreviewUrl).mockResolvedValueOnce('blob:effective')
   const host = {
     documents,
     project: () => opened,
@@ -111,7 +101,6 @@ it.each(['before read', 'during read'])('opens effective unsaved bytes %s', asyn
     finish(new Uint8Array([1]))
   }
   await opening
-  expect(imageBytesToPreviewUrl).toHaveBeenCalledWith(path, unsaved)
   expect(documents.controller.sources.getBytes(path)).toEqual(unsaved)
   expect(documents.tabs()[0]?.kind).toBe('image')
   if (timing === 'before read') expect(readBytes).not.toHaveBeenCalled()
@@ -122,7 +111,6 @@ it('forgets the bytes of an image when its last tab closes', async () => {
   const documents = createIdeDocuments()
   const path = 'RP/stone.png'
   const opened = { fs: { readBytes: async () => new Uint8Array([1]) } }
-  vi.mocked(imageBytesToPreviewUrl).mockResolvedValueOnce('blob:image')
   const host = {
     documents,
     project: () => opened,

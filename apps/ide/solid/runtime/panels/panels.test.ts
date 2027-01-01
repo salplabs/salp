@@ -82,7 +82,7 @@ vi.mock('@salplabs/ide-runtime/desktop', () => ({
   loadNativeWorldIcon: runtime.worldIcon,
   nativeBdsServer: runtime.bds
 }))
-vi.mock('~/composables/useIdePrefs', () => ({
+vi.mock('~/shell/useIdePrefs', () => ({
   useIdePrefs: () => ({ worldSyncBackup: () => true })
 }))
 const scopes: ReturnType<typeof createLifetime>[] = []

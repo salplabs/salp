@@ -1,27 +1,19 @@
+import { editorServices } from '../../../test/editorServices'
 import { expect, it } from 'vitest'
 import { createTextureSession } from './textureSession'
 import { createTextureTab, type TextureEditorContext } from './textureContracts'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 
-it('hands panes the shared texture context, which reads buffers, project, then vanilla', () => {
-  const resources = new EditorResourceRegistry()
-  let host: TextureEditorContext | null = {
-    readBytes: async () => new Uint8Array([1])
-  } as TextureEditorContext
-  resources.bindServices({ getContext: () => host })
+it('hands panes the texture context of the project that it was opened in', () => {
+  const readBytes: TextureEditorContext['readBytes'] = async () => new Uint8Array([1])
+  const services = editorServices({ contexts: { texture: { readBytes } } })
+  const resources = new EditorResourceRegistry(services)
   const session = createTextureSession({
-    tab: createTextureTab({ path: 'RP/stone.tga', objectUrl: 'blob:stone', mime: 'image/x-tga' }),
+    tab: createTextureTab({ path: 'RP/stone.tga' }),
     resources
   })
-  const getContext = session.context as () => TextureEditorContext | null
-  const first = getContext()
-  // Context identity is the pane's async metadata ownership boundary.
-  expect(first).toBe(host)
-  expect(getContext()).toBe(first)
-  host = { ...host! }
-  expect(getContext()).toBe(host)
-  host = null
-  expect(getContext()).toBeNull()
+  // Panes compare the context to drop answers that belong to another one.
+  expect(session.context).toBe(services.contexts.texture)
   for (const handle of session.resources) handle.release()
   resources.clear()
 })

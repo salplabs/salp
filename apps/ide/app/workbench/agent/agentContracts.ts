@@ -17,7 +17,6 @@ export function createAgentTab(input: IdeAgentTabInput): IdeAgentTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'agent',
-    presentation: { icon: 'i-lucide-bot', primary: true },
     threadId: input.threadId,
     path: '',
     title: input.title,
@@ -42,7 +41,6 @@ export function createAgentReviewTab(input: { threadId: string; file: string }):
   return {
     id: createTabId(),
     kind: 'agent-review',
-    presentation: { icon: 'i-lucide-file-diff' },
     threadId: input.threadId,
     file: input.file,
     path: '',

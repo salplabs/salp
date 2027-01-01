@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { whenSettled } from '~/runtime/settled'
 import { createMemo, setContext } from '@solidjs/signals'
@@ -58,10 +59,10 @@ async function fixture() {
   }
   const host = new TabHost({
     registry: createEditorDefinitionRegistry(),
-    resources: new EditorResourceRegistry(services)
+    resources: new EditorResourceRegistry(editorServices(services))
   })
   const workspace = useIdeWorkspace([], { tabHost: host })
-  workspace.resources.bindServices(services)
+  workspace.resources.bindServices(editorServices(services))
   const studio = workspace.openEditorTab(
     createModelEditTab({ path: ownerPath, animationPath, initialTool: 'animate', preview: false })
   ).tab

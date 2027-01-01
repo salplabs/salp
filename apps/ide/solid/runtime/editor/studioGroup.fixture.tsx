@@ -1,11 +1,14 @@
+import { editorServices } from '../../../test/editorServices'
 import { AssetChangeBus, type AssetKind } from '@salplabs/asset-source'
 import { heldWhileHidden, ViewShown } from '@salplabs/ui'
 import { cleanup, render } from '@solidjs/testing-library'
+import { setContext } from '@solidjs/signals'
 import { createRoot, createSignal, flush } from 'solid-js'
 import { attribution } from 'solid-js/attribution'
 import { OBSERVE } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { PreviewAssetStore } from '~/shared/preview/assetStore'
+import { createVoxelClipboardStore, VoxelClipboardKey } from '~/shared/voxelClipboardModel'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import { TabHost } from '~/workbench/editor/tabHost'
@@ -83,20 +86,22 @@ export function openGroup(
     sources: { subscribe: () => () => {}, subscribeAll: () => () => {}, get: () => undefined }
   } as never)
   const context = { ...project, assetStore }
-  registry.bindServices({
-    readText,
-    readBytes,
-    readExternalText: readText,
-    readExternalBytes: readBytes,
-    saveText: async (path: string, text: string) => void disk.set(path, text),
-    saveBytes: async (path: string, bytes: Uint8Array) =>
-      void disk.set(path, new Uint8Array(bytes)),
-    publishOverlay: async () => {},
-    parseJsonc: project.parseJsonc,
-    listFiles: project.listFiles,
-    getContext: () => context,
-    ...services
-  } as never)
+  registry.bindServices(
+    editorServices({
+      readText,
+      readBytes,
+      readExternalText: readText,
+      readExternalBytes: readBytes,
+      saveText: async (path: string, text: string) => void disk.set(path, text),
+      saveBytes: async (path: string, bytes: Uint8Array) =>
+        void disk.set(path, new Uint8Array(bytes)),
+      publishOverlay: async () => {},
+      parseJsonc: project.parseJsonc,
+      listFiles: project.listFiles,
+      contexts: { model: context, texture: context, particle: context },
+      ...services
+    } as never)
+  )
   const tabHost = new TabHost({ registry: editorCatalog(), resources: registry })
   const workspace = useIdeWorkspace([], { tabHost })
   const [tab, setTab] = createSignal<IdeTab | null>(null)
@@ -105,6 +110,7 @@ export function openGroup(
   const states: unknown[] = []
   const { shared, studios, shown, hiddenNow } = createRoot(dispose => {
     stops.push(dispose)
+    setContext(VoxelClipboardKey, createVoxelClipboardStore())
     return createGroupPanes({
       get tab() {
         return tab()
@@ -114,8 +120,7 @@ export function openGroup(
         readonly: false,
         fontSize: 13,
         tabSize: 2,
-        onCursor() {},
-        parseJsonc: project.parseJsonc
+        onCursor() {}
       },
       actions: { state: {}, emit: event => void states.push(event) },
       tabHost,

@@ -1,4 +1,4 @@
-import { createSignal } from '@solidjs/signals'
+import { createSignal, getOwner, runWithOwner } from '@solidjs/signals'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import {
@@ -29,7 +29,7 @@ import {
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
 import { isJsonDocumentPath } from '~/workbench/lsp/documentPathKinds'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { isNotFound } from '~/utils/notFound'
 
 const LINKED_FILES = 'linked-files:'
@@ -55,7 +55,6 @@ export type CreatedFileIo = {
 }
 export type CreatedFile = {
   path(): string
-  remap(from: string, to: string): void
   /** Whether undo would lose, or redo overwrite, what the path holds now. */
   changed(direction: HistoryDirection, io: CreatedFileIo): Promise<boolean>
   write(io: CreatedFileIo): Promise<void>
@@ -91,9 +90,10 @@ export function acquireLinkedFiles(
   context: EditorSessionFactoryContext,
   { readsJson = false } = {}
 ) {
-  const { acquire, sourceResource, readExternalText, services } = createSessionTools(context)
+  const { acquire, sourceResource, services } = createSessionTools(context)
   const identity = `${LINKED_FILES}${context.tab.id}`
   return acquire(identity, () => {
+    const owner = getOwner()
     let linked: { path: string; handle: EditorResourceHandle<Member> }[] = []
     const [read, publish] = createSignal<readonly Member[]>([])
     const members = () => linked.map(entry => entry.handle.resource)
@@ -110,7 +110,6 @@ export function acquireLinkedFiles(
     const transactions = new ResourceTransactions()
     // Read back right after a change, before the graph settles; the signal only notifies.
     let creations: Creation[] = []
-    const createdFiles: CreatedFile[] = []
     const [readCreations, notifyCreations] = createSignal(0)
     const creationsChanged = () => void notifyCreations(count => count + 1)
     const history = resourceHistory(() => {
@@ -121,61 +120,44 @@ export function acquireLinkedFiles(
 
     /** How a file this tab creates reaches the project. */
     const createdIo = (text: boolean): CreatedFileIo => {
-      const {
-        readText = readExternalText,
-        readBytes,
-        readExternalBytes = readBytes,
-        saveText,
-        saveBytes,
-        deleteFile
-      } = services
-      const bytesUnavailable = (path: string) => () =>
-        Promise.reject(new Error(`Reading ${path} is not available.`))
+      const { readExternalText, readExternalBytes } = services
       return {
         exists: path =>
-          Promise.resolve(
-            text ? readExternalText(path) : (readExternalBytes ?? bytesUnavailable(path))(path)
-          ).then(
-            content => content !== undefined,
+          (text ? readExternalText(path) : readExternalBytes(path)).then(
+            () => true,
             cause => {
               if (isNotFound(cause)) return false
               throw cause
             }
           ),
-        read: async path =>
-          text
-            ? ((await readText(path)) ?? '')
-            : (readBytes ?? readExternalBytes ?? bytesUnavailable(path))(path),
+        read: path => (text ? services.readText(path) : services.readBytes(path)),
         write: async (path, content) => {
-          if (!saveText || !saveBytes) throw new Error(`Could not create ${path}.`)
-          if (typeof content !== 'string') return saveBytes({ path }, content)
+          if (typeof content !== 'string') return services.saveBytes({ path }, content)
           const file = {
             path,
             isExpected: (disk: string | null) => disk === null,
             snapshot: () => ({ source: content })
           }
-          const result = await saveText(file, content)
+          const result = await services.saveText(file, content)
           if (result.kind === 'conflict') throw new Error(`${path} already exists.`)
           await result.published
           // A buffer that still shows this text has nothing left to save.
           const open = context.resources.documentAt(path)
           if (open?.snapshot().source === content) open.markClean()
         },
-        remove: async (path, discarded) => {
-          if (!deleteFile) throw new Error(`Deleting ${path} is not available.`)
-          await deleteFile(path, discarded)
-        }
+        remove: services.deleteFile
       }
     }
 
     /**
      * A file a studio creates at once, which undo removes and redo writes
-     * again. It follows renames of its path.
+     * again.
      */
     function createdFile(path: string, content: CreatedContent): CreatedFile {
+      const openFile = runWithOwner(owner, () => context.resources.file(path))
       const hasOtherDraft = () =>
         context.resources
-          .forPath(path)
+          .forPath(openFile.path)
           .some(
             resource =>
               hasUnsavedResourceChangesNow(resource) &&
@@ -184,39 +166,30 @@ export function acquireLinkedFiles(
               )
           )
       const file: CreatedFile = {
-        path: () => path,
-        remap(from, to) {
-          const suffix = documentPathSuffix(path, from)
-          if (suffix !== null) path = `${to}${suffix}`
-        },
+        path: () => openFile.path,
         async changed(direction, io) {
           // A file deleted by another program can still have edits in an editor.
-          if (!(await io.exists(path))) return direction === 'undo' && hasOtherDraft()
+          if (!(await io.exists(openFile.path))) return direction === 'undo' && hasOtherDraft()
           return (
             direction === 'redo' ||
-            !sameContent(await io.read(path, typeof content === 'string'), content)
+            !sameContent(await io.read(openFile.path, typeof content === 'string'), content)
           )
         },
-        write: io => io.write(path, content),
-        captureEdits: () => new DiscardedEdits(context.resources.forPath(path)),
+        write: io => io.write(openFile.path, content),
+        captureEdits: () => new DiscardedEdits(context.resources.forPath(openFile.path)),
         async remove(io, discarded = file.captureEdits()) {
           // Deleted elsewhere already: only the buffers are left.
-          if (await io.exists(path)) await io.remove(path, discarded)
+          if (await io.exists(openFile.path)) await io.remove(openFile.path, discarded)
           // A buffer still open on it must not bring it back on Save, except with newer edits.
-          for (const resource of context.resources.forPath(path))
+          for (const resource of context.resources.forPath(openFile.path))
             if (discarded.includes(resource)) {
               if (resource.kind === 'document') (resource as Document).markClean(null)
               else if (resource.kind === 'binary') (resource as EditableEditorResource).markClean()
             }
         }
       }
-      createdFiles.push(file)
       return file
     }
-
-    /** The text a new file is written with: formatted as the project asks. */
-    const formatText = async (path: string, source: string) =>
-      (await services.formatText?.(path, source)) ?? source
 
     /** A file this tab created, as a member of the undo step it was created in. */
     function creation(
@@ -264,10 +237,7 @@ export function acquireLinkedFiles(
 
     /** Write one new file, refusing one that exists. */
     async function write(path: string, content: CreatedContent) {
-      const { createText, createBytes } = services
       if (isReadonlyResourcePath(path)) throw new Error(`${path} is read only.`)
-      if (!(typeof content === 'string' ? createText : createBytes))
-        throw new Error('Creating files is not available in this editor.')
       const key = normalizeDocumentPath(path)
       const undone = creations.find(
         entry => !entry.exists() && normalizeDocumentPath(entry.path()) === key
@@ -287,8 +257,8 @@ export function acquireLinkedFiles(
         publish(members())
         for (const { handle } of stale) handle.release()
       }
-      if (typeof content === 'string') await createText!(path, content)
-      else await createBytes!(path, content)
+      if (typeof content === 'string') await services.createText(path, content)
+      else await services.createBytes(path, content)
     }
 
     /** Write new files at once as one undo step, which removes them again. */
@@ -300,7 +270,7 @@ export function acquireLinkedFiles(
       if (label) transaction.label = label
       for (const { path, content: given } of files) {
         // Undo compares the file with the text of its step, so that is what gets formatted.
-        const content = typeof given === 'string' ? await formatText(path, given) : given
+        const content = typeof given === 'string' ? await services.formatText(path, given) : given
         await write(path, content)
         // Kept even when a later file is refused, so undo removes what was written.
         creations.push(creation(path, content, transaction))
@@ -417,10 +387,7 @@ export function acquireLinkedFiles(
       create,
       createAll,
       createdFile,
-      formatText,
-      remapPath: (from: string, to: string) => {
-        for (const entry of createdFiles) entry.remap(from, to)
-      },
+      formatText: services.formatText,
       open,
       link,
       edit,

@@ -1,12 +1,13 @@
+import { editorServices } from '../../test/editorServices'
 import type { DraftSource, OpenedProject, ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { trackLifetimes } from '../../test/lifetimes'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createDocumentServices } from '../../test/documentServices'
-import { createIdeDocuments, type IdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments, type IdeDocuments } from '~/files/useIdeDocuments'
 import { editProjectJson } from './projectFiles'
-import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
+import { useIdeFileMutations } from '~/files/useIdeFileMutations'
 import { createProjectLifetime } from './projectOperation'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
@@ -16,7 +17,7 @@ vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source)
 }))
-vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
+vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
 vi.mock('@salplabs/ide-runtime/browser/trash', () => ({
   async trashProjectPath(fs: ProjectFileSystem, path: string) {
     const text = await fs.readText(path).catch(() => null)
@@ -95,13 +96,16 @@ function fixture(saved: Record<string, string>) {
       editor: () => null
     })
   )
-  documents.resources.bindServices({
-    readText: fs.readText,
-    readExternalText: fs.readText,
-    readExternalBytes: path => fs.readBytes(path),
-    ...saves,
-    publishOverlay: (path, source, dirty) => overlays.publish({ path, source, dirty })
-  })
+  documents.resources.bindServices(
+    editorServices({
+      readText: fs.readText,
+      readExternalText: fs.readText,
+      readExternalBytes: path => fs.readBytes(path),
+      ...saves,
+      publishOverlay: (path, source, dirty) => overlays.publish({ path, source, dirty }),
+      publishBinaryOverlay: (path, bytes, dirty) => overlays.publish({ path, bytes, dirty })
+    })
+  )
   const { applyExplorerMutation } = useIdeFileMutations({
     lifetime: projectLifetime,
     documents,
@@ -109,7 +113,8 @@ function fixture(saved: Record<string, string>) {
     updateFileReferences: async () => async () => true,
     toast: { add: vi.fn() }
   })
-  const unsavedNow = (path: string) => new DiscardedEdits(documents.unsavedWithinNow(path))
+  const unsavedNow = (path: string) =>
+    new DiscardedEdits(documents.unsavedWork.filesNow({ paths: [path] }))
   async function edit(path: string, text: string) {
     documents.open({ path, content: files.get(path), preview: false })
     const resource = documents.getResource(path)!
@@ -121,7 +126,7 @@ function fixture(saved: Record<string, string>) {
     const { resource } = documents.resources.acquire(`binary:${path}`, () =>
       createProjectBinaryResource<string>({
         identity: `binary:${path}`,
-        path,
+        file: { path },
         decode,
         encode,
         clone: value => value,
@@ -306,10 +311,11 @@ it('closes an image with its file', async () => {
   const { resource } = documents.resources.acquire('texture:RP/a.png', () =>
     createProjectBinaryResource<Uint8Array>({
       identity: 'texture:RP/a.png',
-      path,
+      file: { path },
       decode: bytes => bytes,
       encode: async bytes => bytes,
-      clone: bytes => bytes.slice()
+      clone: bytes => bytes.slice(),
+      services: editorServices()
     })
   )
   await resource.load(new Uint8Array([1]))
@@ -586,6 +592,40 @@ it('copies the unsaved curves of an unsaved animation', async () => {
   })
 })
 
+it('copies what the editors show of a folder and its studio files', async () => {
+  const f = fixture({
+    [ANIMATION]: '{}',
+    [CURVES]: '{"a":1}',
+    [TEXTURE]: 'pixels',
+    [LAYERS]: '{"b":1}',
+    'RP/saved.json': '{}'
+  })
+  await f.edit(ANIMATION, '{"a":2}')
+  await f.edit(CURVES, '')
+  await f.editBinary(TEXTURE, 'painted')
+  const saved = Object.fromEntries(f.files)
+  await f.apply({ kind: 'copy', path: 'RP', to: 'RP copy' })
+  expect(Object.fromEntries(f.files)).toEqual({
+    ...saved,
+    'RP copy/animations/a.json': '{"a":2}',
+    'salp/animation-curves/RP%20copy/animations/a.json': '',
+    'RP copy/textures/a.png': 'painted',
+    'art/layers/RP copy/textures/a.png.layers': '{"b":1}',
+    'RP copy/saved.json': '{}'
+  })
+})
+
+it('copies unsaved curves of a saved animation', async () => {
+  const f = fixture({ [ANIMATION]: '{}' })
+  await f.edit(CURVES, '{"b":1}')
+  await f.apply({ kind: 'copy', path: ANIMATION, to: 'RP/animations/b.json' })
+  expect(Object.fromEntries(f.files)).toEqual({
+    [ANIMATION]: '{}',
+    'RP/animations/b.json': '{}',
+    'salp/animation-curves/RP/animations/b.json': '{"b":1}'
+  })
+})
+
 it('renames a folder while a file in it saves another one with it', async () => {
   const f = fixture({ 'RP/flipbook.json': '{}' })
   const document = await f.edit('RP/flipbook.json', '{"a":1}')
@@ -594,17 +634,17 @@ it('renames a folder while a file in it saves another one with it', async () => 
   const { resource } = f.documents.resources.acquire('texture:RP/a.png', () =>
     createProjectBinaryResource<Uint8Array>({
       identity: 'texture:RP/a.png',
-      path: 'RP/a.png',
+      file: { path: 'RP/a.png' },
       decode: bytes => bytes,
       encode: async bytes => bytes,
       clone: bytes => bytes.slice(),
-      services: {
+      services: editorServices({
         async saveBytes({ path }) {
           started.resolve()
           await finish.promise
           f.files.set(path, 'pixels')
         }
-      },
+      }),
       afterSave: async () => void (await document.save())
     })
   )
@@ -739,6 +779,6 @@ it('leaves no hidden unsaved changes when a closed JSON file cannot be saved', a
   f.fs.writeText.mockRejectedValueOnce(new Error('disk full'))
   await expect(f.editJson('config.json', '{"name":"new"}')).rejects.toThrow('disk full')
   expect(f.files.get('config.json')).toBe('{}')
-  expect(f.documents.hasUnsavedChangesNow()).toBe(false)
+  expect(f.documents.unsavedWork.filesNow('everything')).toEqual([])
   expect(f.documents.resources.list()).toEqual([])
 })

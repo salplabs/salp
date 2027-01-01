@@ -81,7 +81,7 @@ Use `salp_bedrock::Layers` for this. The paths it returns are final and need no 
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
-- `apps/ide/solid/features` defines the editors and connects them to their logic in `apps/ide/app/features`. Studios are loaded when they are opened.
+- `apps/ide/app/features` has one folder for each feature, with its components in `ui/`. `apps/ide/solid/editors.ts` lists the editors. Studios are loaded when they are opened.
 - Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
 - Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
 - `apps/site` is independent of the app.

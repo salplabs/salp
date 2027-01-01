@@ -1,6 +1,6 @@
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { clearBedrockFileTypeCache } from './bedrockFileTypes'
 import type { OpenedFileStore } from './openedFiles'
 import type { ProjectSelection } from './projectOperation'
@@ -86,7 +86,6 @@ export function createOpenProject(
         let canOpen = isLatest()
         try {
           if (canOpen && confirmReplace) canOpen = (await confirmReplace(next)) && isLatest()
-          if (canOpen) await closeCurrent(next)
         } catch (error) {
           try {
             await next.session.dispose()
@@ -94,6 +93,14 @@ export function createOpenProject(
             throw new AggregateError([error, releaseError], 'Could not open or release project')
           }
           throw error
+        }
+        if (canOpen) {
+          try {
+            await closeCurrent(next)
+          } catch (error) {
+            // The previous project is closed all the same, so this is no reason to open neither.
+            console.error(error)
+          }
         }
         if (!canOpen || !isLatest()) {
           await next.session.dispose()

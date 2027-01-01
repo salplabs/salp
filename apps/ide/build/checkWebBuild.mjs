@@ -8,15 +8,15 @@ import { htmlModuleFiles } from './inlineStartupAssets.mjs'
 import { checkNoVanillaAssets } from './vanillaAssets.mjs'
 
 export const STUDIO_PARTS = {
-  'json-form': 'solid/features/json-form/parts.ts',
-  flow: 'solid/features/flow/parts.ts',
-  spatial: 'solid/features/spatial/parts.ts',
-  world: 'solid/features/world/parts.ts',
-  texture: 'solid/features/texture/parts.ts',
-  model: 'solid/features/model/parts.ts',
-  particle: 'solid/features/particle/parts.ts',
-  dialogue: 'solid/features/dialogue/parts.ts',
-  'server-preview': 'solid/features/serverPreview/parts.ts'
+  'json-form': 'app/features/json-form/ui/parts.ts',
+  flow: 'app/features/flow/ui/parts.ts',
+  spatial: 'app/features/structure/ui/parts.ts',
+  world: 'app/features/world/ui/parts.ts',
+  texture: 'app/features/texture/ui/parts.ts',
+  model: 'app/features/model/ui/parts.ts',
+  particle: 'app/features/particle/ui/parts.ts',
+  dialogue: 'app/features/dialogue/ui/parts.ts',
+  'server-preview': 'app/features/serverPreview/ui/parts.ts'
 }
 
 /** Vite can merge HTML entries and emit shared chunks under hashed manifest keys. */
@@ -68,7 +68,7 @@ function startupManifestGraph(manifest, html) {
   // galleries and examples have their own entry and cannot hide behind this graph.
   for (const key of main.dynamicImports ?? []) visit(key)
   for (const [source, name] of [
-    ['solid/features/editors.ts', 'editors'],
+    ['solid/editors.ts', 'editors'],
     ['solid/runtime/host.ts', 'host'],
     ['solid/runtime/mount.ts', 'mount'],
     ['solid/shell/mountShell.tsx', 'mountShell'],

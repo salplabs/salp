@@ -1,13 +1,11 @@
-import { createModelLocks } from './runtime/modelLocks'
+import { createModelLocks } from './runtime/edit/locks'
 import { whenSettled } from '~/runtime/settled'
 import { createSignal as createCell, createSignal as createShallowCell } from '@solidjs/signals'
 import { createLifetime as createOwnerScope } from '~/runtime/owner'
 import { beforeEach, expect, it, vi } from 'vitest'
-import {
-  geometryIndexOf,
-  useModelEditSession,
-  type ModelEditSessionOptions
-} from './runtime/useModelEditSession'
+import { geometryIndexOf } from './runtime/session/geometrySource'
+import type { ModelEditSessionOptions } from './runtime/session/types'
+import { useModelEditSession } from './runtime/session/useModelEditSession'
 import type { GeometryDocument } from '@salplabs/editor-model'
 import { resolvePreviewAssetsFromCache, resolveGroupedPreviewAssets } from './previewAssets'
 
@@ -47,6 +45,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
   const [texturePath, setTexturePath] = createCell<string | null>(null)
   const [texturePaths, setTexturePaths] = createCell<string[]>([])
   const syncPreviewGeometry = vi.fn()
+  const seedSelectionFromGeometry = vi.fn()
   const preloadAnimationData = vi.fn(async () => {})
   const [lockedElements, setLockedElements] = createCell<Record<string, boolean>>({})
   const scope = createOwnerScope()
@@ -99,7 +98,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
         face: 'north'
       }),
       restoreSelection: vi.fn(),
-      seedSelectionFromGeometry: vi.fn(),
+      seedSelectionFromGeometry,
       applyPreviewChange: vi.fn(),
       persistViewState: vi.fn(),
       preloadAnimationData,
@@ -127,6 +126,7 @@ function setup(path = 'RP/models/test.geo.json', context: Record<string, unknown
     texturePaths,
     setTexturePaths,
     syncPreviewGeometry,
+    seedSelectionFromGeometry,
     preloadAnimationData,
     scope
   }
@@ -366,6 +366,57 @@ it('selects newly discovered texture candidates and preserves a selection change
     expect(f.texturePath()).toBe(b)
   } finally {
     f.scope.dispose()
+  }
+})
+
+/** A file with two geometries, of which an entity draws one or both. */
+const twoGeometries = JSON.stringify({
+  format_version: '1.12.0',
+  'minecraft:geometry': ['first', 'second'].map(name => ({
+    description: { identifier: `geometry.${name}`, texture_width: 16, texture_height: 16 },
+    bones: [{ name }]
+  }))
+})
+const geometriesOf = (...names: string[]) =>
+  ({
+    geometries: names.map(name => ({
+      geometryId: `geometry.${name}`,
+      geometryPath: `RP/models/${name}.geo.json`,
+      texturePaths: []
+    }))
+  }) as never
+
+it('edits the geometry that the entity draws if its file has several', async () => {
+  vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(geometriesOf('second'))
+  const f = setup('RP/entity/test.json', {
+    indexReady: () => true,
+    readText: async () => twoGeometries
+  })
+  await f.session.loadDocument()
+  expect(f.seedSelectionFromGeometry).toHaveBeenCalledExactlyOnceWith(1, 2)
+  f.scope.dispose()
+})
+
+it('waits for a slow file when it switches to another geometry, and reads it once', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue(geometriesOf('first', 'second'))
+    const readText = vi.fn(async (path: string) => {
+      if (path.includes('second')) await new Promise(resolve => setTimeout(resolve, 10_000))
+      return twoGeometries
+    })
+    const f = setup('RP/entity/test.json', { indexReady: () => true, readText })
+    await f.session.loadDocument()
+    readText.mockClear()
+    const switching = f.session.switchSeedGeometry('geometry.second')
+    await vi.advanceTimersByTimeAsync(10_000)
+    await switching
+    expect(f.session.error()).toBeNull()
+    expect(f.session.selectedSeedGeometryId()).toBe('geometry.second')
+    expect(readText).toHaveBeenCalledExactlyOnceWith('RP/models/second.geo.json')
+    f.scope.dispose()
+  } finally {
+    vi.useRealTimers()
   }
 })
 

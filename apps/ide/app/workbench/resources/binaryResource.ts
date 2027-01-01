@@ -1,5 +1,4 @@
 import { disposeAll } from '@salplabs/ide-core'
-import { documentPathSuffix } from '../editor/documentIdentity'
 import {
   OperationRetiredError,
   ResourceTransactions,
@@ -35,22 +34,18 @@ export function createProjectBinaryResource<T>(
 ): BinaryResource<T> {
   const {
     identity,
-    path,
+    file,
     services,
     beforeRevert,
     publishBinaryOverlay = true,
     ...resourceOptions
   } = options
-  let movedPath: string | null = null
-  const resourcePath = () => movedPath ?? (typeof path === 'function' ? path() : path)
-  const resource = createBinaryResource({
+  return createBinaryResource({
     ...resourceOptions,
     identity,
-    sourcePaths: () => [resourcePath()],
-    readonly: () => options.readonly?.() || isReadonlyResourcePath(resourcePath()),
-    readExternal: services?.readExternalBytes
-      ? () => services.readExternalBytes!(resourcePath())
-      : undefined,
+    sourcePaths: () => [file.path],
+    readonly: () => options.readonly?.() || isReadonlyResourcePath(file.path),
+    readExternal: () => services.readExternalBytes(file.path),
     ...(publishBinaryOverlay
       ? {
           onOverlay: (
@@ -58,30 +53,17 @@ export function createProjectBinaryResource<T>(
             isCurrent?: () => boolean
           ) => {
             if (isCurrent && !isCurrent()) return
-            return services?.publishBinaryOverlay?.(resourcePath(), bytes, dirty)
+            return services.publishBinaryOverlay(file.path, bytes, dirty)
           }
         }
       : {}),
-    save: async (bytes, check) => {
-      const saveBytes = services?.saveBytes
-      if (!saveBytes) throw new Error('Binary saving is not available.')
-      await saveBytes({ path: resourcePath(), ...check }, bytes)
-    },
+    save: (bytes, check) => services.saveBytes({ path: file.path, ...check }, bytes),
     revert: async kept => {
       await beforeRevert?.(kept)
-      const readExternalBytes = services?.readExternalBytes ?? services?.readBytes
-      return readExternalBytes ? readExternalBytes(resourcePath()) : undefined
+      return services.readExternalBytes(file.path)
     },
-    external: { path: resourcePath(), subscribe: services?.subscribeBytes }
+    external: { file, subscribe: services.subscribeBytes }
   })
-  const remap = resource.remapPath
-  resource.remapPath = (from, to) => {
-    const suffix = documentPathSuffix(resourcePath(), from)
-    if (suffix === null) return
-    movedPath = to + suffix
-    remap?.(from, to)
-  }
-  return resource
 }
 
 /** Generic byte-backed resource for textures, audio, and future binary assets. */
@@ -214,6 +196,7 @@ function createOwnedBinaryResource<T>(
   function port<K extends keyof ReturnType<typeof snapshot>>(key: K) {
     return resourcePort(createMemo(() => reactiveRead()[key]))
   }
+  let subscribedPath: string | undefined
   let unsubscribeExternal: (() => void) | undefined
   let transactionOwner = new ResourceTransactions()
   let encodedRevision = -1
@@ -589,12 +572,8 @@ function createOwnedBinaryResource<T>(
 
   const resource: BinaryResource<T> = {
     kind: 'binary' as const,
-    remapPath(from, to) {
-      if (!options.external) return
-      const suffix = documentPathSuffix(options.external.path, from)
-      if (suffix === null) return
-      options.external.path = to + suffix
-      subscribeExternal()
+    filesMoved() {
+      if (options.external?.file.path !== subscribedPath) subscribeExternal()
     },
     setTransactionOwner: owner => {
       transactionOwner = owner
@@ -664,8 +643,10 @@ function createOwnedBinaryResource<T>(
     dispose: lifecycle.dispose
   }
   function subscribeExternal() {
+    const { external } = options
     unsubscribeExternal?.()
-    unsubscribeExternal = options.external?.subscribe?.(options.external.path, nextBytes => {
+    subscribedPath = external?.file.path
+    unsubscribeExternal = external?.subscribe?.(external.file.path, nextBytes => {
       void resource.applyExternal(nextBytes).catch(() => undefined)
     })
   }

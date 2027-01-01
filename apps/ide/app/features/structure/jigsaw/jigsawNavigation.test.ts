@@ -1,3 +1,4 @@
+import { editorServices } from '../../../../test/editorServices'
 import { savesText } from '../../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JigsawGraph, McStructurePreview } from '@salplabs/ide-runtime/protocol'
@@ -138,18 +139,20 @@ describe('Jigsaw navigation representation', () => {
       saveText = vi.fn(async () => {})
     const host = new TabHost({
       registry: createEditorDefinitionRegistry([structureSessionDefinition]),
-      resources: new EditorResourceRegistry({
-        readText: async () => '{}',
-        listFiles: () => [],
-        saveText: savesText(saveText),
-        assembleJigsawPreview: async () => ({
-          ...snapshot,
-          preview,
-          diagnostics: [],
-          pieceCount: 0,
-          structure: new Uint8Array()
+      resources: new EditorResourceRegistry(
+        editorServices({
+          readText: async () => '{}',
+          listFiles: async () => [],
+          saveText: savesText(saveText),
+          assembleJigsawPreview: async () => ({
+            ...snapshot,
+            preview,
+            diagnostics: [],
+            pieceCount: 0,
+            structure: new Uint8Array()
+          })
         })
-      })
+      )
     })
     const workspace = useIdeWorkspace([], { tabHost: host })
     workspaces.push(workspace)

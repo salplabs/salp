@@ -164,14 +164,14 @@ it('keeps the parts of the studios out of the list of editors', () => {
   const visited = new Set<string>()
   const pending = [
     join(appRoot, 'features/featureComposition.ts'),
-    join(ideRoot, 'solid/features/editors.ts')
+    join(ideRoot, 'solid/editors.ts')
   ]
   const bodies: string[] = []
   while (pending.length) {
     const file = pending.pop()!
     if (visited.has(file)) continue
     visited.add(file)
-    if (/features\/[^/]+\/parts\.ts$/.test(file)) bodies.push(relative(appRoot, file))
+    if (/features\/[^/]+\/ui\/parts\.ts$/.test(file)) bodies.push(relative(appRoot, file))
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
     for (const specifier of runtimeImports(source)) {
       const target = specifier.startsWith('.')
@@ -233,10 +233,10 @@ it('keeps studio controllers and presentations outside every native startup impo
       (/^packages\/editor-[^/]+\//.test(rel) &&
         rel !== 'packages/editor-texture/src/flipbookFile.ts') ||
       // Only the definition of a studio is there from the start.
-      /^apps\/ide\/solid\/features\/(?:model|particle|texture|flow|json-form|spatial|world|dialogue|serverPreview|biome)\/(?!definition\.ts$)/.test(
+      /^apps\/ide\/app\/features\/(?:model|particle|texture|flow|json-form|structure|world|dialogue|serverPreview|biome)\/ui\/(?!definition\.ts$)/.test(
         rel
       ) ||
-      /\/features\/[^/]+\/(?:native|parts)\.ts$/.test(rel)
+      /\/features\/[^/]+\/ui\/parts\.ts$/.test(rel)
     )
       forbidden.push(rel)
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)

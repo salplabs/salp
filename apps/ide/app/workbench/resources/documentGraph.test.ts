@@ -88,7 +88,7 @@ async function numberDocument() {
   const publish = vi.fn()
   const resource = ownedJson({
     identity: 'native-retry',
-    path: 'BP/number.json',
+    file: { path: 'BP/number.json' },
     initialSource: '0',
     onOverlay: publish
   })

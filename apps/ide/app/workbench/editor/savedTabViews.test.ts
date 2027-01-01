@@ -32,7 +32,7 @@ function setup() {
   const readText = vi.fn(async () => 'disk source')
   const project = {
     locationKey: '/project',
-    fs: { readText, readBytes: async () => new Uint8Array([1]) }
+    fs: { readText, exists: async () => true }
   } as unknown as OpenedProject
   const left = documents.focusedGroupId()
   const anchor = documents.open({ path: 'anchor.ts', content: 'anchor', preview: false }).tab
@@ -255,14 +255,6 @@ describe('group-local editor views', () => {
     test.documents.tabGroups.merge(source.id, sibling.id)
     const foreign = test.documents.tabGroups.groupForTab(source.id)!
     const foreignIds = [...foreign.tabIds]
-    const gate = Promise.withResolvers<void>()
-    const serialize = test.documents.tabHost.serializeTabMetadata.bind(test.documents.tabHost)
-    const metadata = vi
-      .spyOn(test.documents.tabHost, 'serializeTabMetadata')
-      .mockImplementation(async tab => {
-        await gate.promise
-        return serialize(tab)
-      })
     test.documents.focusGroup(test.left)
     const pending = test.documents.tabGroups.switchMember(
       test.anchor.id,
@@ -276,10 +268,8 @@ describe('group-local editor views', () => {
       'model.json',
       { activate: false }
     )
-    await vi.waitFor(() => expect(metadata).toHaveBeenCalledWith(source))
     test.documents.focusGroup(test.right)
     test.documents.setActiveTab(test.right, sibling.id)
-    gate.resolve()
     expect(await pending).toBe(true)
     const local = test.documents.tabGroups.groupForTab(test.anchor.id)!
     const copy = local.tabIds
@@ -300,23 +290,19 @@ describe('group-local editor views', () => {
   })
 
   it.each(['owner', 'anchor', 'group'] as const)(
-    'abandons an independent view when its %s changes during serialization',
+    'abandons an independent view when its %s changes while its file is read',
     async changed => {
       const test = setup()
       const source = test.open('shared.ts')
       const gate = Promise.withResolvers<void>()
-      const serialize = test.documents.tabHost.serializeTabMetadata.bind(test.documents.tabHost)
-      const metadata = vi
-        .spyOn(test.documents.tabHost, 'serializeTabMetadata')
-        .mockImplementation(async tab => {
-          await gate.promise
-          return serialize(tab)
-        })
+      const read = vi
+        .spyOn(test.documents, 'readResourceSource')
+        .mockImplementation(async () => (await gate.promise, 'shared'))
       let current = true
       const pending = openTabGroupView({ ...test.host, isCurrent: () => current }, source.id)
       // Attach the rejection handler before the ownership mutation invalidates the operation.
       const result = pending.catch(() => null)
-      await vi.waitFor(() => expect(metadata).toHaveBeenCalledWith(source))
+      await vi.waitFor(() => expect(read).toHaveBeenCalledWith(source.path))
       if (changed === 'owner') current = false
       if (changed === 'anchor') test.documents.closeTab(test.anchor.id)
       if (changed === 'group') {

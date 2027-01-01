@@ -8,7 +8,7 @@ import type {
   WorldSyncDirection
 } from '@salplabs/ide-runtime/protocol'
 import { writeClipboardText } from '@salplabs/ui'
-import { useIdePrefs } from '~/composables/useIdePrefs'
+import { useIdePrefs } from '~/shell/useIdePrefs'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import { projectWorldOrder } from '~/utils/playableWorlds'
 import { syncActionLabel } from '~/utils/worldSync'

@@ -65,11 +65,6 @@ export function getAssetDocument(
   return undefined
 }
 
-export function getAssetDocumentBytes(sources: WorkspaceSources, path: string): Uint8Array | null {
-  const document = getAssetDocument(sources, path)
-  return document?.source ?? null
-}
-
 export function subscribeAssetDocumentCandidates(
   sources: WorkspaceSources,
   path: string,

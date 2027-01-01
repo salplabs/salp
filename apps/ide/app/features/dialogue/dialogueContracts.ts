@@ -1,5 +1,4 @@
 import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
-import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export interface IdeDialogueTab extends IdeTabBase {
   kind: 'dialogue'
@@ -21,19 +20,7 @@ export function createDialogueTab(input: IdeDialogueTabInput): IdeDialogueTab {
     path: input.path,
     sourceDocument: true,
     title: input.title ?? `Dialogue Studio · ${titleFromPath(input.path)}`,
-    preview: input.preview ?? false,
-    presentation: {
-      icon: 'i-lucide-messages-square',
-      primary: true,
-      titlePrefix: 'Dialogue Studio'
-    },
-    lifecycle: {
-      editable: true,
-      identity: tab => {
-        if (tab.kind !== 'dialogue') throw new Error('Invalid Dialogue Studio tab.')
-        return `${tab.kind}:${normalizeDocumentPath(tab.path)}`
-      }
-    }
+    preview: input.preview ?? false
   }
 }
 

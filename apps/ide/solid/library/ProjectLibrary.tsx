@@ -24,7 +24,7 @@ import {
   ToolbarButton
 } from '@salplabs/ui'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
-import { useToast } from '../../app/composables/useToast'
+import { useToast } from '../../app/shell/useToast'
 import {
   canRemoveFromCatalog,
   displayProjectLocation,

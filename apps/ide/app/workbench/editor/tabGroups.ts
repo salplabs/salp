@@ -1,19 +1,9 @@
 import { createContext, createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
-import { createTabId, type IdeTab, type IdeTabGroupView } from './ideTabs'
+import { createTabId, type IdeTab } from './ideTabs'
 import type { EditorGroup } from './ideGroups'
 import { sameDocumentPath } from './documentIdentity'
-import { isRecoveryPath } from './editorTabRecovery'
+import { tabGroupMemberPath, tabIdentity } from './tabs'
 import { keepUnchanged, sameContents } from '~/utils/publication'
-
-/** A selected source can differ from a composite editor's primary owner. */
-export function tabGroupMemberPath(tab: IdeTab): string {
-  return (
-    tab.featureSlot?.memberPath ?? tab.lifecycle?.viewPath?.(tab) ?? ('path' in tab ? tab.path : '')
-  )
-}
-function viewIdentity(tab: IdeTab): string {
-  return tab.lifecycle?.identity(tab) ?? JSON.stringify([tab.kind, 'path' in tab ? tab.path : ''])
-}
 
 export type TabGroupRecord = {
   id: string
@@ -599,7 +589,7 @@ export class TabGroups {
         let member = this.store.getTab(openedId)
         if (!member || member.kind === 'diff' || member.kind === 'agent') return false
         const memberPath = requestedPath ?? tabGroupMemberPath(member)
-        const identity = viewIdentity(member)
+        const identity = tabIdentity(member)
         const owningGroup = this.groupForTab(member.id)
         const currentGroup = this.groupForTab(tabId)
         if (owningGroup && owningGroup !== currentGroup)
@@ -611,7 +601,7 @@ export class TabGroups {
                 .map(id => this.store.getTab(id)!)
                 .find(
                   tab =>
-                    viewIdentity(tab) === identity &&
+                    tabIdentity(tab) === identity &&
                     sameDocumentPath(tabGroupMemberPath(tab), memberPath)
                 )
         if (retained) member = retained
@@ -823,25 +813,4 @@ export class TabGroups {
   }
 }
 
-export function recoveryFeatureSlot(value: unknown): IdeTabGroupView | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const stored = value as Partial<IdeTabGroupView>
-  return typeof stored.id === 'string' &&
-    stored.id.length > 0 &&
-    stored.id.length <= 1024 &&
-    (stored.groupKey === null ||
-      (typeof stored.groupKey === 'string' && stored.groupKey.length <= 4096)) &&
-    (stored.groupLabel === undefined ||
-      (typeof stored.groupLabel === 'string' && stored.groupLabel.length <= 1024)) &&
-    (stored.memberPath === undefined || isRecoveryPath(stored.memberPath)) &&
-    typeof stored.selected === 'boolean'
-    ? {
-        id: stored.id,
-        groupKey: stored.groupKey,
-        ...(stored.groupLabel ? { groupLabel: stored.groupLabel } : {}),
-        ...(stored.memberPath ? { memberPath: stored.memberPath } : {}),
-        selected: stored.selected
-      }
-    : undefined
-}
 export const TabGroupsKey = createContext<Accessor<TabGroups> | null>(null)

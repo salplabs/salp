@@ -165,7 +165,7 @@ describe('the place of the user', () => {
       store.acquire(`document:text:${path}`, () =>
         createDocumentResource({
           identity: path,
-          path,
+          file: { path },
           initialSource
         })
       ).resource

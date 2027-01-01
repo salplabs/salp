@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { parseGeometryDocument } from '@salplabs/editor-model'
-import { blankGeometrySource } from './runtime/useModelEditSession'
+import { blankGeometrySource } from './runtime/session/geometrySource'
 
 it('starts an empty geometry file as a blank model named after it', () => {
   const document = parseGeometryDocument(

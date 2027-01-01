@@ -12,6 +12,7 @@ import {
   setBoneKeyframeTransformChannel,
   snapMovedModelValue,
   type AnimationDocument,
+  type AnimationTransformChannel,
   type EditableBone,
   type EditableCube,
   type FaceName,
@@ -19,6 +20,7 @@ import {
   type Vec3
 } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
+import type { AnimationMarker } from './animation/keySelection'
 import { uniqueBone, type ModelSidePanel, type SelectedCube } from './useModelSelectionState'
 import { cubeCenter } from './useModelElementCommands'
 
@@ -64,13 +66,9 @@ export type UseModelViewportEditsOptions = {
     animateTime: Accessor<number>
     setAnimateTime: Setter<number>
     selectedKeyframeTime: Accessor<number | null>
-    setSelectedKeyframeTime: Setter<number | null>
-    setSelectedKeyframeChannel: Setter<'position' | 'rotation' | 'scale'>
-    setSelectedAnimationMarker: Setter<{
-      channel: 'position' | 'rotation' | 'scale'
-      time: number
-      bones: string[]
-    } | null>
+    setSelectedKeyframeTime: (time: number | null) => void
+    setSelectedKeyframeChannel: (channel: AnimationTransformChannel) => void
+    setSelectedAnimationMarker: (marker: AnimationMarker | null) => void
     posedBoneNames: Accessor<string[]>
     setPosedBoneNames: Setter<string[]>
     setAnimateStatus: Setter<string | null>

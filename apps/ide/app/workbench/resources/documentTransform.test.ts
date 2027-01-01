@@ -16,7 +16,7 @@ async function document(source = '{ "count": 0 }') {
   const overlay = vi.fn()
   const resource = createDocumentResource({
     identity: 'transform',
-    path: 'transform.json',
+    file: { path: 'transform.json' },
     initialSource: source,
     onOverlay: overlay
   })

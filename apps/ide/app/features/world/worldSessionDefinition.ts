@@ -13,6 +13,7 @@ import {
   markGroupsRequiresEditorFocus
 } from '~/workbench/editor/localActionSources'
 import '../voxel-studio/studioContracts'
+import '../texture/textureContracts'
 import {
   createVoxelStudioActions,
   type VoxelStudioActionState
@@ -20,30 +21,23 @@ import {
 import { studioToolOf } from '~/features/voxel-studio/engine/studioViewState'
 import { studioControlGroups } from '~/features/voxel-studio/studioControls'
 import { createWorldPreviewResource, type WorldPreviewResource } from './worldResource'
-import type { WorldPreviewContext } from './worldPreviewContext'
-import { createWorldTab, type IdeWorldTab } from './worldContracts'
-import { recoveryTabInput } from '~/workbench/editor/editorTabRecovery'
+import type { IdeWorldTab } from './worldContracts'
 
 export function createWorldPreviewSession(
   context: EditorSessionFactoryContext<IdeWorldTab>
 ): EditorSessionSetup {
   const { tab, resources } = context
   const { services } = resources
-  const identity = `world:${normalizeDocumentPath(tab.path)}:${tab.projectPath}`
+  const identity = `world:${normalizeDocumentPath(tab.path)}`
+  const projectPath = services.project?.locationKey ?? ''
   const handle = resources.acquire(identity, () =>
-    createWorldPreviewResource(identity, tab.projectPath, tab.path, {
-      webRoot: () => services.webProjectRoot?.() ?? null,
+    createWorldPreviewResource(identity, projectPath, tab.path, {
+      webRoot: services.webProjectRoot,
       webWorldRoots: async () => {
-        const source = services.readExternalText
-          ? await services.readExternalText('config.json')
-          : services.readText
-            ? await services.readText('config.json')
-            : undefined
+        const source = await services.readExternalText('config.json')
         if (!source) return ['worlds']
         try {
-          const parsed = services.parseJsonc
-            ? await services.parseJsonc(source)
-            : JSON.parse(source)
+          const parsed = await services.parseJsonc(source)
           const values = (parsed as { worlds?: unknown }).worlds
           if (Array.isArray(values)) {
             const roots = values
@@ -59,35 +53,7 @@ export function createWorldPreviewSession(
       }
     })
   ) as EditorResourceHandle<WorldPreviewResource>
-  let previous: WorldPreviewContext | null | undefined
-  let worldContext: WorldPreviewContext | null = null
-  return {
-    resources: [handle],
-    context: () => {
-      const previewContext = services.getContext?.('texture') as
-        | WorldPreviewContext
-        | null
-        | undefined
-      if (previewContext === previous && worldContext) return worldContext
-      previous = previewContext
-      worldContext = {
-        readBytes: previewContext?.readBytes ?? services.readBytes,
-        assetStore: previewContext?.assetStore,
-        // Without these, worlds resolve blocks and their images from the
-        // vanilla release alone and project resource packs never apply.
-        ...(previewContext?.requestWorldBlocks
-          ? { requestWorldBlocks: previewContext.requestWorldBlocks }
-          : {}),
-        ...(previewContext?.requestBlockTextures
-          ? { requestBlockTextures: previewContext.requestBlockTextures }
-          : {}),
-        ...(previewContext?.revision ? { revision: previewContext.revision } : {}),
-        ...(previewContext?.indexReady ? { indexReady: previewContext.indexReady } : {}),
-        ...(previewContext?.indexError ? { indexError: previewContext.indexError } : {})
-      }
-      return worldContext
-    }
-  }
+  return { resources: [handle], context: services.contexts.texture }
 }
 
 export const worldActionAdapter: EditorActionAdapter<VoxelStudioActionState> = {
@@ -108,16 +74,6 @@ export const worldActionAdapter: EditorActionAdapter<VoxelStudioActionState> = {
 
 export const worldSessionDefinition: SessionDefinition<IdeWorldTab> = {
   kind: 'world',
-  recovery: {
-    restoreTab: (stored, context) => {
-      const input = recoveryTabInput(stored)
-      return input ? createWorldTab({ ...input, projectPath: context.projectPath }) : null
-    },
-    openDraft: (draft, context) =>
-      draft.kind === 'session' && draft.type === 'salp-world-cells-v1'
-        ? createWorldTab({ path: draft.path, projectPath: context.projectPath })
-        : null
-  },
   createViewState: () => ({
     dimension: 'overworld'
   }),

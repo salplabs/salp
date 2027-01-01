@@ -1,5 +1,5 @@
 import { vi } from 'vite-plus/test'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import type { SidebarHost } from '~/shared/sidebarHost'
 import type { AgentEvent } from '@salplabs/agent-host/protocol'
 import {

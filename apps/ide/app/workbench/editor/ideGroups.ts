@@ -18,7 +18,8 @@ import {
   type IdeAgentTab
 } from '../agent/agentContracts'
 import { createFeatureStudioTab, type IdeFeatureStudioTab } from '~/featureStudio/featureStudioTab'
-import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
+import { sameDocumentPath } from './documentIdentity'
+import { moveTabPaths, tabIdentity, tabSourcePaths } from './tabs'
 import { createSignal, runWithOwner } from '@solidjs/signals'
 import { TabGroups, type SerializedTabGroup } from './tabGroups'
 import { keepUnchanged, sameContents } from '~/utils/publication'
@@ -93,6 +94,20 @@ function createEmptyGroup(): EditorGroup {
  * VS Code-style editor workspace: up to {@link MAX_EDITOR_GROUPS} panes,
  * each with its own tab strip. The resource registry owns the files that tabs show.
  */
+/** Stored groups with those of their tabs that are still there. Each shows one, if it has any. */
+export function groupsWith(groups: readonly EditorGroup[], tabs: readonly IdeTab[]): EditorGroup[] {
+  const existing = new Set(tabs.map(tab => tab.id))
+  return groups.slice(0, MAX_EDITOR_GROUPS).map(group => {
+    const tabIds = group.tabIds.filter(id => existing.has(id))
+    const isActiveThere = tabIds.includes(group.activeTabId ?? '')
+    return {
+      ...group,
+      tabIds,
+      activeTabId: isActiveThere ? group.activeTabId : (tabIds[0] ?? null)
+    }
+  })
+}
+
 export class EditorGroupStore {
   constructor(
     private readonly options: {
@@ -238,16 +253,7 @@ export class EditorGroupStore {
       for (const tab of tabs) this.tabs.set(tab.id, tab)
       // A restored tab can have the ID and the values of one that is gone, but is another one.
       this.published = { ...this.published, tabs: [] }
-      const restored = groups.slice(0, MAX_EDITOR_GROUPS).map(group => {
-        const tabIds = group.tabIds.filter(id => this.tabs.has(id))
-        return {
-          ...group,
-          tabIds,
-          activeTabId: tabIds.includes(group.activeTabId ?? '')
-            ? group.activeTabId
-            : (tabIds[0] ?? null)
-        }
-      })
+      const restored = groupsWith(groups, tabs)
       this.groups.splice(
         0,
         this.groups.length,
@@ -346,16 +352,6 @@ export class EditorGroupStore {
   }
 
   referencesPath(path: string): boolean {
-    for (const tab of this.tabs.values()) {
-      if (
-        (isSourceDocumentTab(tab) ||
-          (!!tab.lifecycle && tab.lifecycle.retainsSource !== false) ||
-          tab.kind === 'audio') &&
-        sameDocumentPath(tab.path, path)
-      ) {
-        return true
-      }
-    }
     return this.findSourceOwner(path) !== null
   }
 
@@ -390,8 +386,8 @@ export class EditorGroupStore {
         const tab = this.tabs.get(tabId)
         if (
           tab &&
-          (this.options.sourcePaths?.(tab) ?? tab.lifecycle?.sourcePaths?.(tab) ?? []).some(
-            source => sameDocumentPath(source, path)
+          (this.options.sourcePaths?.(tab) ?? tabSourcePaths(tab)).some(source =>
+            sameDocumentPath(source, path)
           )
         )
           return { group, tab }
@@ -550,8 +546,7 @@ export class EditorGroupStore {
             tab?.kind === candidate.kind &&
             sameDocumentPath(tab.path, candidate.path) &&
             (!(options?.preserveViewIdentity || options?.activate === false) ||
-              (tab.lifecycle?.identity(tab) ?? tab.path) ===
-                (candidate.lifecycle?.identity(candidate) ?? candidate.path)) &&
+              tabIdentity(tab) === tabIdentity(candidate)) &&
             reuse?.(tab as T) !== false
         ) as T | undefined
       if (existing) {
@@ -580,9 +575,6 @@ export class EditorGroupStore {
    */
   openMediaInFocused(
     path: string,
-    kind: 'audio',
-    objectUrl: string,
-    mime: string,
     options?: EditorTabOpenOptions & { preview?: boolean; title?: string }
   ): OpenMediaTabResult {
     try {
@@ -610,9 +602,6 @@ export class EditorGroupStore {
 
       const tab = createMediaTab({
         path,
-        kind,
-        objectUrl,
-        mime,
         title: options?.title ?? titleFromPath(path),
         preview: asPreview
       })
@@ -853,58 +842,12 @@ export class EditorGroupStore {
     return this.groups.length < MAX_EDITOR_GROUPS
   }
 
-  /** Replace the preview URL for an open image/audio tab (revokes the previous blob URL). */
-  updateMediaObjectUrl(path: string, objectUrl: string): boolean {
-    try {
-      let updated = false
-      for (const tab of this.tabs.values()) {
-        if (tab.lifecycle?.updatePreview?.(tab, path, objectUrl)) {
-          updated = true
-          continue
-        }
-        if (tab.kind !== 'audio' || !sameDocumentPath(tab.path, path)) {
-          continue
-        }
-        if (tab.objectUrl.startsWith('blob:')) {
-          URL.revokeObjectURL(tab.objectUrl)
-        }
-        tab.objectUrl = objectUrl
-        updated = true
-      }
-      return updated
-    } finally {
-      this.publish()
-    }
-  }
-
   /** Remap tab paths after a file/folder rename (exact match or under `from/`). */
   remapPath(from: string, to: string): void {
     try {
-      const changed: string[] = []
-      for (const tab of this.tabs.values()) {
-        if (!isSourceDocumentTab(tab) && !tab.lifecycle && tab.kind !== 'audio') {
-          continue
-        }
-        const paths = [
-          tab.path,
-          tab.featureSlot?.memberPath,
-          ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])
-        ]
-        if (paths.some(path => path && documentPathSuffix(path, from) !== null))
-          changed.push(tab.id)
-        const suffix = documentPathSuffix(tab.path, from)
-        if (suffix !== null) {
-          tab.path = suffix === '' ? to : `${to}${suffix}`
-          tab.title = tab.presentation?.titlePrefix
-            ? `${tab.presentation.titlePrefix} · ${titleFromPath(tab.path)}`
-            : titleFromPath(tab.path)
-        }
-        tab.lifecycle?.remapPath?.(tab, from, to)
-        if (tab.featureSlot?.memberPath) {
-          const memberSuffix = documentPathSuffix(tab.featureSlot.memberPath, from)
-          if (memberSuffix !== null) tab.featureSlot.memberPath = `${to}${memberSuffix}`
-        }
-      }
+      const changed = this.listTabs()
+        .filter(tab => moveTabPaths(tab, from, to))
+        .map(tab => tab.id)
       this.tabGroups.didRemapPaths(changed)
     } finally {
       this.publish()
@@ -994,19 +937,6 @@ export class EditorGroupStore {
 
   clear(): void {
     try {
-      const remaining = this.listTabs()
-      while (remaining.length) {
-        const tab = remaining.shift()!
-        tab.lifecycle?.release?.(tab, remaining)
-        if (
-          tab.kind === 'audio' &&
-          tab.objectUrl.startsWith('blob:') &&
-          !remaining.some(other => other.kind === 'audio' && other.objectUrl === tab.objectUrl) &&
-          typeof URL !== 'undefined'
-        ) {
-          URL.revokeObjectURL(tab.objectUrl)
-        }
-      }
       this.tabs.clear()
       this.tabGroups.clear()
       this.groups.splice(0, this.groups.length, createEmptyGroup())

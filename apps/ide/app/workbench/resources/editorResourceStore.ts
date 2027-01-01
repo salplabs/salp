@@ -1,4 +1,4 @@
-import { createMemo, createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
+import { createMemo, createSignal, onCleanup, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
 import { createLifetime, type Lifetime } from '~/runtime/owner'
 import {
@@ -8,7 +8,8 @@ import {
 } from '@salplabs/ide-core/workspace'
 import { createProjectDocumentResource } from './documentResource'
 import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
-import type { EditorServices } from '../editor/editorDefinitions'
+import { noServices, type EditorServices } from './editorServices'
+import { OpenFiles, type OpenFile } from './openFiles'
 import { documentPathSuffix, normalizeDocumentPath } from '../editor/documentIdentity'
 
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
@@ -33,7 +34,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   readonly read: Accessor<readonly AnyEditorResource[]>
   /**
    * What the UI marks as unsaved. A command asks `hasUnsavedResourceChangesNow` instead, which knows
-   * of an edit before it is published, and `hasTrackedResourceWork` for one that is on its way.
+   * of an edit before it is published, and `hasPaneWorkNow` for one that is on its way.
    */
   readonly unsaved: Accessor<ReadonlySet<AnyEditorResource>>
   /** The files of the unsaved resources, for a row or a mark that knows only its path. */
@@ -41,18 +42,19 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   readonly unsavedCount: Accessor<number>
   /** The text files that are being saved, for the mark of their tab. */
   readonly savingPaths: KeySet
-  /** Call it after resources moved to other paths, which they don't say themselves. */
-  readonly pathsChanged: () => void
   /** Runs when a document accepts an edit, before anything shows it. */
   onEdit: (document: DocumentResource) => void = () => {}
   /** The files of tabs without a session. The tab host knows them. */
   openPaths: () => Iterable<string> = () => []
+  private readonly files = new OpenFiles()
+  private readonly changed: () => void
   private openedDocuments = 0
+  private openedAgain = 0
   /** Where files are being moved to right now. */
   private readonly destinations = new Set<{ readonly path: string }>()
   private project: { services: EditorServices }
 
-  constructor(services: EditorServices = {}) {
+  constructor(services = noServices) {
     const lifetime = createLifetime()
     const [read, publish] = lifetime.run(() => createSignal<readonly AnyEditorResource[]>([]))!
     let inventory: () => AnyEditorResource[] = () => []
@@ -69,7 +71,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     this.project = { services }
     this.lifetime = lifetime
     this.read = read
-    this.pathsChanged = changed
+    this.changed = changed
     this.unsaved = lifetime.run(() =>
       createMemo(() => new Set(read().filter(resource => resource.dirty.value)), {
         equals: (before, next) =>
@@ -121,7 +123,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
 
   /** The next project starts without any. Documents that are still closing keep theirs. */
   retireServices(): void {
-    this.project = { services: {} }
+    this.project = { services: noServices }
   }
 
   documents(): DocumentResource[] {
@@ -148,7 +150,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     return this.acquire(identity, () =>
       createProjectDocumentResource({
         identity,
-        path,
+        file: this.file(path),
         get services() {
           return project.services
         },
@@ -157,8 +159,43 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     )
   }
 
+  /** The file at `path`, for the resource that is being created. It is released with the resource. */
+  file(path: string): OpenFile {
+    const { file, release } = this.files.use(path)
+    onCleanup(release)
+    return file
+  }
+
+  /**
+   * The resource of an editor for the file at `path`. If one is open already, it is shared, also if
+   * the file was renamed since. `isWanted` chooses between several for the same file.
+   */
+  acquireAt<T extends AnyEditorResource>(
+    family: string,
+    path: string,
+    create: (identity: string, file: OpenFile) => T,
+    isWanted: (resource: AnyEditorResource) => boolean = () => true
+  ): EditorResourceHandle<T> {
+    const open = this.forPath(path).find(
+      resource => resource.identity.startsWith(`${family}:`) && isWanted(resource)
+    )
+    let identity = open?.identity ?? `${family}:${normalizeDocumentPath(path)}`
+    // A file that was at this path before keeps its identity.
+    if (!open && this.list().some(resource => resource.identity === identity))
+      identity += `:${++this.openedAgain}`
+    return this.acquire(identity, () => create(identity, this.file(path)))
+  }
+
+  /** A file or folder was renamed. Fails if that would give a file two documents. */
+  moveFiles(from: string, to: string): void {
+    this.assertCanMove(from, to)
+    this.files.move(from, to)
+    for (const resource of this.list()) resource.filesMoved?.(from, to)
+    this.changed()
+  }
+
   /** A file has one document, so none can move to where another one is. */
-  assertCanMove(from: string, to: string): void {
+  private assertCanMove(from: string, to: string): void {
     for (const document of this.documents()) {
       const suffix = documentPathSuffix(document.path, from)
       const there = suffix === null ? undefined : this.documentAt(to + suffix)

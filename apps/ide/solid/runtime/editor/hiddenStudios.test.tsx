@@ -193,13 +193,7 @@ const studios: Record<string, Studio> = {
   },
   texture: {
     files: async () => ({ 'RP/textures/test.png': await image(1) }),
-    tab: () =>
-      createTextureTab({
-        path: 'RP/textures/test.png',
-        objectUrl: '',
-        mime: 'image/png',
-        preview: false
-      }),
+    tab: () => createTextureTab({ path: 'RP/textures/test.png', preview: false }),
     content: inputs,
     change: async group => {
       const [texture] = group.registry.forPath('RP/textures/test.png')

@@ -1,12 +1,13 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesInto } from '../../../test/savedFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
-import type { EditorServices } from './editorDefinitions'
+import type { EditorServices } from '~/workbench/resources/editorServices'
 import { acquireLinkedFiles } from './linkedFiles'
 
 /** Linked files over an in-memory project; `disk` only changes on a save. */
 export function linkedFilesFixture(
   files: Record<string, string | Uint8Array>,
-  services: EditorServices = {}
+  services: Partial<EditorServices> = {}
 ) {
   const disk = new Map(Object.entries(files))
   const missing = (path: string) =>
@@ -18,7 +19,7 @@ export function linkedFilesFixture(
   }
   const readText = async (path: string) => (await read(path)) as string
   const readBytes = async (path: string) => (await read(path)) as Uint8Array
-  const fileServices: EditorServices = {
+  const fileServices = editorServices({
     readExternalText: readText,
     readExternalBytes: readBytes,
     readBytes,
@@ -39,7 +40,7 @@ export function linkedFilesFixture(
     saveText: (document, text) => savesInto(disk as Map<string, string>)(document, text),
     saveBytes: savesBytes((path, bytes) => disk.set(path, bytes)),
     ...services
-  }
+  })
   const resources = new EditorResourceRegistry(fileServices)
   resources.bindServices(fileServices)
   const open = (tabId: string) => acquireLinkedFiles({ tab: { id: tabId } as never, resources })

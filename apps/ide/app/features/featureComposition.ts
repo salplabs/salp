@@ -1,24 +1,23 @@
 import { createTextureHostContext, type TextureHostActions } from './texture/textureContracts'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
-import type { WorkspaceController } from '@salplabs/ide-core/workspace'
+import type {
+  ImageEditContext,
+  ModelPreviewContext,
+  ParticlePreviewContext
+} from '~/shared/preview/previewContext'
+import type { EditorContexts } from '~/workbench/resources/editorServices'
 
-/** App-level context composition keeps feature host adapters out of the workbench. */
-export function composeIdeEditorContexts(input: {
-  model: unknown
-  texture: ImageEditContext | null
-  particle: unknown
+/** What the studios read, for the services of a project. It keeps the features out of the session. */
+export const featureContexts = (input: {
+  model: ModelPreviewContext
+  image: ImageEditContext
+  particle: ParticlePreviewContext
   textureActions: TextureHostActions
-  project(): unknown
-  controller(): Pick<WorkspaceController, 'sources'>
-}): Record<string, unknown> {
-  return {
-    model: input.model,
-    texture: input.texture && createTextureHostContext(input.texture, input.textureActions, input),
-    particle: input.particle,
-    // The voxel studio reads images itself, so it needs nothing of the texture studio.
-    structure: input.texture
-  }
-}
+  isCurrent(): boolean
+}): Omit<EditorContexts, 'git'> => ({
+  model: input.model,
+  texture: createTextureHostContext(input.image, input.textureActions, input.isCurrent),
+  particle: input.particle
+})
 
 /** Thumbnail drawers the model, block and structure features contribute. */
 export { featureThumbnailDrawers } from './featureThumbnailDrawers'

@@ -2,13 +2,11 @@ import type { IdeTab } from './ideTabs'
 import type { EditorPanelLayoutModel } from '../panels/createEditorPanelLayout'
 import type { HistoryController } from './history'
 import type { EditorToolbarSelect, PaneCommands } from './editorRegistry'
-import type { EditorTabRecovery } from './editorTabRecovery'
 import type { ControlGroup } from '../panels/controls'
 import type { EditorResourceHandle, EditorResourceRegistry } from '../resources/editorResourceStore'
-import type { AnyEditorResource, ProjectResourceServices } from '../resources/editorResources'
+import type { AnyEditorResource } from '../resources/editorResources'
 import type { EditorActionGroup } from './editorActions'
 import type { RuntimeLocalActionInput } from './localActionSources'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
 
 export type EditorViewState = Record<string, unknown>
 
@@ -24,14 +22,12 @@ export interface EditorActionAdapter<State> {
   createSettingsGroups?(): EditorActionGroup[]
 }
 
-/** How an editor makes, restores and controls the sessions of its tabs. */
+/** How an editor makes and controls the sessions of its tabs. */
 export interface SessionDefinition<Tab extends IdeTab = IdeTab> {
   kind: Tab['kind']
   toolbarControls?(session: EditorSession, pane: PaneCommands): EditorToolbarSelect[]
   createViewState(tab: Tab): EditorViewState
   createSession(context: EditorSessionFactoryContext<Tab>): EditorSessionSetup
-  /** How its tabs are saved and restored. Without it, they close with the window. */
-  recovery?: EditorTabRecovery<Tab>
   actionAdapter: EditorActionAdapter<unknown>
   /** What the controls dialog lists for the keyboard and mouse while the editor shows. */
   controls?(): readonly ControlGroup[]
@@ -39,7 +35,6 @@ export interface SessionDefinition<Tab extends IdeTab = IdeTab> {
 
 export type EditorDefinitionRegistry = {
   ensure?(kind: IdeTab['kind']): Promise<void>
-  ensureRecovery?(draft: import('./editorTabRecovery').EditorRecoveryDraft): Promise<void>
   get(kind: IdeTab['kind']): SessionDefinition
   list(): readonly SessionDefinition[]
 }
@@ -48,13 +43,6 @@ export type EditorSessionFactoryContext<Tab extends IdeTab = IdeTab> = {
   tab: Tab
   /** Also has the services of the project. */
   resources: EditorResourceRegistry
-}
-
-export type EditorServices = ProjectResourceServices & {
-  /** Definition-owned project context lookup; panes never receive this through the workbench shell. */
-  getContext?: (key: string) => unknown
-  /** Answers the schema questions of visual editors. */
-  lspClient?: IdeLanguageClient | null
 }
 
 export type EditorSessionSetup = {

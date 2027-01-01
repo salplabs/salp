@@ -1,3 +1,4 @@
+import { editorServices } from '../../test/editorServices'
 import { createDocumentServices } from '../../test/documentServices'
 import { savesText } from '../../test/savedFiles'
 import { createProjectLifetime } from '~/utils/projectOperation'
@@ -10,7 +11,7 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
 const fixtures: Array<{ documents: ReturnType<typeof useIdeWorkspace>; scope: Lifetime }> = []
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     fixture.scope.dispose()
@@ -34,13 +35,15 @@ function setup(count = 1) {
     const path = files.add({ id: `original-${index}`, name: 'custom.json', read, write })
     return { path, read, write, source: () => disk }
   })
-  documents.resources.bindServices({
-    readExternalText: files.readText,
-    saveText: savesText(async (path, content) => {
-      await files.writeText(path, content)
-      return true
+  documents.resources.bindServices(
+    editorServices({
+      readExternalText: files.readText,
+      saveText: savesText(async (path, content) => {
+        await files.writeText(path, content)
+        return true
+      })
     })
-  })
+  )
   const tabs = hosts.map(
     host => documents.open({ path: host.path, content: host.source(), preview: false }).tab
   )
@@ -49,14 +52,13 @@ function setup(count = 1) {
     documents.closeTab(id)
     await documents.tabHost.close(id)
   })
-  const saveTabs = vi.fn((ids: readonly string[]) => documents.tabHost.saveTabs(ids))
-  const discardTabs = vi.fn((ids: readonly string[]) => documents.tabHost.discardTabs(ids))
+  const saveTabs = vi.spyOn(documents.unsavedWork, 'saveTabs')
+  const discardTabs = vi.spyOn(documents.unsavedWork, 'discardTabs')
   const workspace = createTestProjectWorkspace(null)
   const afterAnswer = vi.fn(async () => {})
   const editor = {
     closeFile,
-    saveTabs,
-    discardTabs,
+    inputsNow: () => new Map(),
     flushTab: async () => {},
     formatForSave: async () => false
   }
@@ -65,7 +67,7 @@ function setup(count = 1) {
       lifetime: createProjectLifetime(workspace, documents as never),
       documents: documents as never,
       editor: () => editor,
-      afterAnswer
+      recovery: { checkpoint: afterAnswer }
     })
   )!
   const dirty = async () => {
@@ -150,7 +152,7 @@ describe('standalone unsaved file close', () => {
     expect(f.documents.getResource(f.hosts[0]!.path)?.dirty.value).toBe(true)
     expect(f.hosts[0]!.source()).toBe('{"saved":0}')
     expect(f.closing.question()).not.toBeNull()
-    expect(f.closing.question()?.name).not.toBe('applying')
+    expect(f.closing.question()?.isBusy).not.toBe(true)
     expect(f.afterAnswer).not.toHaveBeenCalled()
     await f.closing.answer('save')
     expect(f.hosts[0]!.source()).toBe('{"draft":0}')
@@ -180,7 +182,7 @@ describe('standalone unsaved file close', () => {
       expect(f.closeFile).not.toHaveBeenCalled()
       expect(f.documents.tabs()).toHaveLength(1)
       expect(f.afterAnswer).not.toHaveBeenCalled()
-      expect(f.closing.question()?.name).not.toBe('applying')
+      expect(f.closing.question()?.isBusy).not.toBe(true)
       expect(toastAdd).not.toHaveBeenCalled()
     }
   )

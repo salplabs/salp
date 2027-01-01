@@ -7,7 +7,8 @@ import { ensureProjectParentDirectories } from './projectAssetWriter'
 import { findStudioMoves, makeRoom, type FileSteps, type PathMove } from './studioFiles'
 import { dispatchWorkspaceMutations, type WorkspaceMutation } from './workspaceEvents'
 import { isNotFound } from '~/utils/notFound'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
+import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import {
   turnsOf,
   type CaptureFileChangeNotifications,
@@ -252,6 +253,68 @@ async function moveEntry(
   }
 }
 
+/** Throws if the file is open as text, or has unsaved changes in another editor. */
+function assertReplaceable(operation: ProjectOperation, documents: IdeDocuments, path: string) {
+  operation.assertCurrent()
+  for (const resource of documents.resources.forPath(path)) {
+    if (resource.kind === 'document' || hasUnsavedResourceChangesNow(resource))
+      throw new FileChangedError(path)
+  }
+}
+
+/** The unsaved contents of all files in `folder`, which can also be one file. */
+function unsavedContents(
+  { controller }: ProjectOperation,
+  { resources }: IdeDocuments,
+  folder: string
+) {
+  const texts = resources.documentsWithin(folder).flatMap(document => {
+    const { dirty, source } = document.snapshot()
+    return dirty ? [{ path: document.path, content: source }] : []
+  })
+  const binaries = controller.sources.capture(path => documentPathSuffix(path, folder) !== null)
+  return [...texts, ...binaries.map(({ path, bytes }) => ({ path, content: bytes }))]
+}
+
+/** Copies a file or folder as the editors show it, with its curves and layers. */
+async function copyEntry(
+  operation: ProjectOperation,
+  documents: IdeDocuments,
+  { path, to }: Extract<EntryChange, { kind: 'copy' }>,
+  publish: Publish
+): Promise<void> {
+  const { fs } = operation
+  const studioMoves = await findStudioMoves(fs, path, to)
+  const moves: PathMove[] = [[path, to], ...studioMoves]
+  // A file that is still being saved would be copied with its old or only part of its new text.
+  const open = moves.flatMap(([from]) => documents.resources.within(from))
+  await Promise.allSettled(open.map(resource => resource.flush?.()))
+  for (const [, target] of moves) assertReplaceable(operation, documents, target)
+  const copied: string[] = []
+  await allOrNothing(operation, async steps => {
+    for (const move of moves) {
+      const [from, target] = move
+      const unsaved = unsavedContents(operation, documents, from)
+      const isOnDisk = from === path || (await fs.exists(from))
+      if (!isOnDisk && !unsaved.length) continue
+      if (from !== path) await makeRoom(steps, move)
+      if (isOnDisk) await fs.copy(from, target)
+      steps.done(() => operation.project.fs.remove(target))
+      for (const { path, content } of unsaved) {
+        const file = target + documentPathSuffix(path, from)
+        await ensureProjectParentDirectories(fs, file)
+        if (typeof content === 'string') await fs.writeText(file, content)
+        else await fs.writeBytes(file, content)
+      }
+      copied.push(target)
+    }
+    operation.assertCurrent()
+  })
+  await operation.controller.rescan(to, {
+    publishMutation: () => publish(copied.map(path => ({ kind: 'rescan', path })))
+  })
+}
+
 /**
  * Runs a file operation and publishes the result. Throws if a new file would replace an open
  * document or unsaved changes.
@@ -269,8 +332,8 @@ export function writeEntries(
     const discarded = change.kind === 'delete' ? change.discarded : undefined
     return controller.deletePath(path, {
       async removeOnDisk() {
-        const unsaved = documents
-          .unsavedWithinNow(path)
+        const unsaved = documents.unsavedWork
+          .filesNow({ paths: [path] })
           .find(resource => !discarded?.includes(resource))
         if (unsaved) throw unsavedChanges(unsaved.sourcePaths?.[0] ?? path)
         if (change.kind === 'remove') return fs.remove(path)
@@ -287,18 +350,9 @@ export function writeEntries(
       }
     })
   }
-  const rescan = () =>
-    controller.rescan(path, {
-      publishMutation: () => publish([{ kind: 'rescan', path }])
-    })
-  if (change.kind === 'rescan') return rescan()
-  const check = (path: string) => {
-    assertCurrent()
-    for (const resource of documents.resources.forPath(path)) {
-      if (resource.kind === 'document' || hasUnsavedResourceChangesNow(resource))
-        throw new FileChangedError(path)
-    }
-  }
+  if (change.kind === 'rescan')
+    return controller.rescan(path, { publishMutation: () => publish([{ kind: 'rescan', path }]) })
+  const check = (path: string) => assertReplaceable(operation, documents, path)
   if (change.kind === 'importMany') {
     const { files } = change
     return controller.writeMany(
@@ -331,44 +385,7 @@ export function writeEntries(
   }
   return controller.write(path, async () => {
     check(path)
-    if (change.kind === 'copy') {
-      // A file that is still being saved would be copied with its old or only part of its new text.
-      const studioMoves = await findStudioMoves(fs, change.path, path)
-      const sources = [change.path, ...studioMoves.map(([from]) => from)]
-      const open = sources.flatMap(source => documents.resources.within(source))
-      await Promise.allSettled(open.map(resource => resource.flush?.()))
-      for (const target of [path, ...studioMoves.map(([, to]) => to)]) check(target)
-      const isDraft = documents.getResource(change.path)?.snapshot().dirty === true
-      let content: string | undefined
-      const copied: string[] = []
-      await allOrNothing(operation, async steps => {
-        const copy = async ([from, to]: PathMove, draft?: string) => {
-          if (draft === undefined) await fs.copy(from, to)
-          else await fs.createFile(to, draft)
-          steps.done(() => operation.project.fs.remove(to))
-        }
-        if (isDraft) {
-          const source = await readForEdit(operation, documents, change.path)
-          check(path)
-          if (!source.isCurrent()) throw new FileChangedError(change.path)
-          content = source.source!
-        }
-        await copy([change.path, path], content)
-        for (const move of studioMoves) {
-          const studioFile = isDraft ? documents.getResource(move[0])?.snapshot() : undefined
-          const draft = (studioFile?.dirty && studioFile.source) || undefined
-          if (!draft && !(await fs.exists(move[0]))) continue
-          await makeRoom(steps, move)
-          await copy(move, draft)
-          copied.push(move[1])
-        }
-        assertCurrent()
-      })
-      if (content === undefined) await rescan()
-      else await publish([{ kind: 'add', path, content }])
-      if (copied.length) await publish(copied.map(path => ({ kind: 'rescan', path })))
-      return
-    }
+    if (change.kind === 'copy') return copyEntry(operation, documents, change, publish)
     if (change.kind === 'import') {
       await ensureProjectParentDirectories(fs, path)
       check(path)

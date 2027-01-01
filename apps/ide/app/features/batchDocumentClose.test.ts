@@ -1,3 +1,4 @@
+import { editorServices } from '../../test/editorServices'
 import { createDocumentServices } from '../../test/documentServices'
 import { savesText } from '../../test/savedFiles'
 import { createProjectLifetime } from '~/utils/projectOperation'
@@ -11,7 +12,7 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
 const owners: ReturnType<typeof createLifetime>[] = []
 const add = vi.hoisted(() => vi.fn())
-vi.mock('~/composables/useToast', () => ({ useToast: () => ({ add }) }))
+vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add }) }))
 afterEach(async () => {
   for (const owner of owners.splice(0)) owner.dispose()
   for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
@@ -27,10 +28,12 @@ function setup() {
     disk.set(path, source)
     return true
   })
-  documents.resources.bindServices({
-    readExternalText: async path => disk.get(path),
-    saveText: savesText(write)
-  })
+  documents.resources.bindServices(
+    editorServices({
+      readExternalText: async path => disk.get(path)!,
+      saveText: savesText(write)
+    })
+  )
   const tabs = ['a.json', 'b.json', 'clean.json'].map(path => {
     disk.set(path, '{}')
     return documents.open({ path, content: '{}', preview: false }).tab
@@ -43,8 +46,9 @@ function setup() {
     await documents.tabHost.close(id)
   })
   const flushTab = vi.fn(async () => {})
-  const saveTabs = vi.fn((ids: readonly string[]) => documents.tabHost.saveTabs(ids))
-  const discardTabs = vi.fn((ids: readonly string[]) => documents.tabHost.discardTabs(ids))
+  const { saveTabs: saves, discardTabs: discards } = documents.unsavedWork
+  const saveTabs = vi.spyOn(documents.unsavedWork, 'saveTabs')
+  const discardTabs = vi.spyOn(documents.unsavedWork, 'discardTabs')
   const formatForSave = vi.fn(async (_path: string) => false)
   const workspace = createTestProjectWorkspace({
     id: 'batch-close',
@@ -55,9 +59,8 @@ function setup() {
   owners.push(owner)
   const editor = {
     closeFile,
+    inputsNow: () => new Map(),
     flushTab,
-    saveTabs,
-    discardTabs,
     formatForSave
   }
   const { closing } = owner.run(() =>
@@ -80,6 +83,8 @@ function setup() {
     flushTab,
     saveTabs,
     discardTabs,
+    saves,
+    discards,
     formatForSave,
     closing,
     request,
@@ -145,10 +150,7 @@ describe('aggregate unsaved group close', () => {
       const gate = new Promise<void>(resolve => {
         finish = resolve
       })
-      const actual =
-        decision === 'save'
-          ? f.documents.tabHost.saveTabs.bind(f.documents.tabHost)
-          : f.documents.tabHost.discardTabs.bind(f.documents.tabHost)
+      const actual = (decision === 'save' ? f.saves : f.discards).bind(f.documents.unsavedWork)
       port.mockImplementationOnce(async ids => {
         await gate
         return actual(ids)
@@ -178,7 +180,7 @@ describe('aggregate unsaved group close', () => {
       if (when === 'before') f.flushTab.mockImplementationOnce(async () => void (await f.dirty(1)))
       else
         f.discardTabs.mockImplementationOnce(async ids => {
-          const discarded = await f.documents.tabHost.discardTabs(ids)
+          const discarded = await f.discards.call(f.documents.unsavedWork, ids)
           await f.dirty(1)
           return discarded
         })

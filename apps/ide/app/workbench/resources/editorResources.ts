@@ -4,7 +4,6 @@
  */
 export type {
   EditorResourceKind,
-  ProjectResourceServices,
   EditorResourceBase,
   EditableEditorResource,
   DocumentCommitOptions,

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { useToast } from '~/composables/useToast'
+import { useToast } from '~/shell/useToast'
 import { showError, showMessage } from './showMessage'
 
 const shown = () =>

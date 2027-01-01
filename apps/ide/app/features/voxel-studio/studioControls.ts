@@ -1,6 +1,6 @@
 import type { ControlGroup } from '~/workbench/panels/controls'
 import { STUDIO_KEYBINDS } from './studioKeybinds'
-import { STUDIO_TOOLS } from './ui/studioToolList'
+import { STUDIO_TOOLS } from './studioToolList'
 
 /** Keyboard and mouse reference shared by the world and structure studios. */
 export function studioControlGroups(): ControlGroup[] {

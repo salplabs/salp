@@ -1,5 +1,5 @@
 import { scriptDebuggerActions } from '~/workbench/debugger/debuggerActions'
-import { provideScriptDebugger } from '~/workbench/debugger/scriptDebugger'
+import { provideScriptDebugger } from '~/workbench/debugger/provideScriptDebugger'
 
 type ScriptDebugging = {
   provide: typeof provideScriptDebugger

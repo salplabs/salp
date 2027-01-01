@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { IdeTabBase } from './ideTabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
+import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { createBinaryResource } from '../resources/binaryResource'
@@ -16,6 +17,8 @@ declare module './ideTabs' {
     'rename-probe'?: RenameProbeTab
   }
 }
+
+installEditor('rename-probe', { icon: 'i-probe', editable: true })
 
 it('recreates a session with captured source paths when its resource has not opted into retaining rename lifetime', async () => {
   const writes: string[] = []
@@ -52,8 +55,7 @@ it('recreates a session with captured source paths when its resource has not opt
     id: 'rename-probe',
     path: 'assets/old.bin',
     title: 'Probe',
-    preview: false,
-    lifecycle: { editable: true, identity: tab => `${tab.kind}:${tab.path}` }
+    preview: false
   } satisfies RenameProbeTab).tab
   try {
     const original = host.acquire(tab)

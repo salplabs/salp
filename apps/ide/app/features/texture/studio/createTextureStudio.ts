@@ -43,7 +43,6 @@ type TextureStudioOptions = {
   textureSet?(): TextureSetResource | null
   /** The colorable TGA layer this tab showed last. */
   tgaView?: TgaViewMode
-  previewUpdated(objectUrl: string): void
   /** Whether the studio shows. Behind another tab its frames stand still. */
   isShown: Accessor<boolean>
 }
@@ -211,7 +210,6 @@ export function createTextureStudio(options: TextureStudioOptions) {
     path: options.path,
     context: options.context,
     resource: options.resource,
-    previewUpdated: options.previewUpdated,
     replaced: next => {
       const image = next.cels.values().next().value?.image
       const colors = image ? extractPalette(image, 64, 65_536) : []
@@ -613,6 +611,7 @@ export function createTextureStudio(options: TextureStudioOptions) {
     displayFilter,
     loading: studioDocument.loading,
     error: studioDocument.error,
+    load: studioDocument.load,
     flipbook: studioDocument.flipbook,
     document: studioDocument.document,
     commands: {

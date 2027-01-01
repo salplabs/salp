@@ -1,3 +1,4 @@
+import { editorServices } from '../../../test/editorServices'
 import { savesText, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, flush, onSettled, onCleanup } from '@solidjs/signals'
@@ -11,7 +12,7 @@ describe('EditorResourceRegistry', () => {
     const resources = ['a', 'b'].map(identity =>
       createDocumentResource({
         identity,
-        path: identity,
+        file: { path: identity },
         initialSource: ''
       })
     )
@@ -42,7 +43,7 @@ describe('EditorResourceRegistry', () => {
       const create = () =>
         createDocumentResource({
           identity: 'document:text:a.json',
-          path: 'a.json',
+          file: { path: 'a.json' },
           initialSource: 'old'
         })
       const child = store.acquire('document:text:a.json', create)
@@ -56,7 +57,7 @@ describe('EditorResourceRegistry', () => {
       )
       const independent = createDocumentResource({
         identity: 'independent',
-        path: 'a.json',
+        file: { path: 'a.json' },
         save: savesWith(save)
       })
       await independent.load('old')
@@ -206,15 +207,17 @@ describe('the document of a file', () => {
 
   it('moves with its file, and a new file at the old path gets its own', async () => {
     const saved: string[][] = []
-    const store = new EditorResourceRegistry({
-      saveText: savesText(async (path, source) => void saved.push([path, source]))
-    })
+    const store = new EditorResourceRegistry(
+      editorServices({
+        saveText: savesText(async (path, source) => void saved.push([path, source]))
+      })
+    )
     const original = store.acquireDocument('old/a.ts', { initialSource: 'original' })
     const moved = original.resource
     const { identity } = moved
     const dispose = vi.spyOn(moved, 'dispose')
     await moved.commit('edited')
-    moved.remapPath('old', 'new')
+    store.moveFiles('old', 'new')
 
     const replacement = store.acquireDocument('old/a.ts', { initialSource: 'replacement' })
     const renamed = store.acquireDocument('new/a.ts')
@@ -238,10 +241,10 @@ describe('the document of a file', () => {
 
   it('keeps the services that it was opened with', async () => {
     const save = vi.fn(async () => {})
-    const store = new EditorResourceRegistry({ saveText: savesText(save) })
+    const store = new EditorResourceRegistry(editorServices({ saveText: savesText(save) }))
     const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
     store.retireServices()
-    store.bindServices({ saveText: savesText(vi.fn()) })
+    store.bindServices(editorServices({ saveText: savesText(vi.fn()) }))
     await resource.commit('b')
     await resource.save()
     expect(save).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
@@ -252,20 +255,22 @@ describe('the document of a file', () => {
     const saveText = vi.fn(async () => {})
     const store = new EditorResourceRegistry()
     const { resource, release } = store.acquireDocument('a.txt', { initialSource: 'a' })
-    store.bindServices({ saveText: savesText(saveText) })
+    store.bindServices(editorServices({ saveText: savesText(saveText) }))
     await resource.commit('b')
     await resource.save()
     expect(saveText).toHaveBeenCalledExactlyOnceWith('a.txt', 'b')
     release()
   })
 
-  it.each<[string, () => Promise<string | null | undefined>, string | null]>([
+  it.each<[string, (() => Promise<string | null>) | null, string | null]>([
     ['missing', async () => null, null],
     ['missing', () => Promise.reject(Object.assign(new Error(), { code: 'ENOENT' })), null],
     ['unreadable', () => Promise.reject(new Error('Offline')), 'Offline'],
-    ['unreadable', async () => undefined, 'Cannot read a.json.']
+    ['unreadable', null, 'Reading is not available for a.json.']
   ])('says whether its file is %s', async (kind, read, error) => {
-    const store = new EditorResourceRegistry({ readExternalText: read as () => Promise<string> })
+    const store = new EditorResourceRegistry(
+      editorServices(read ? { readExternalText: read as () => Promise<string> } : {})
+    )
     const { resource, release } = store.acquireDocument('a.json')
     await resource.flush()
     expect(resource.snapshot()).toMatchObject({ missing: kind === 'missing', error, source: '' })
@@ -325,7 +330,7 @@ it('refuses to save a file that changed on disk, until the user has chosen', asy
   const { resource } = registry.acquire(path, () =>
     createDocumentResource({
       identity: path,
-      path,
+      file: { path },
       initialSource: '{}',
       save: savesWith(save)
     })

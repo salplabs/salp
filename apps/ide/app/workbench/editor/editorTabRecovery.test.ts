@@ -1,23 +1,20 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { IdeTabBase, EditorTabLifecycle } from './ideTabs'
-import type { SessionDefinition } from './editorDefinitions'
-import {
-  createEditorDefinitionRegistry,
-  workbenchSessionDefinitions
-} from '../../../test/editorRegistry'
-import { TabHost } from './tabHost'
-import { documentPathSuffix } from './documentIdentity'
-import { createReadonlyResource } from '../resources/editorResources'
+import { describe, expect, it } from 'vitest'
+import { installEditor } from '../../../test/editors'
 import {
   isRecoveryPath,
-  recoveryTabInput,
-  type EditorTabRecoveryContext
+  isRestorable,
+  needsFile,
+  portableTab,
+  restoredTab,
+  tabForDraft
 } from './editorTabRecovery'
+import { createDiffTab, createFileTab, createMediaTab, type IdeTabBase } from './ideTabs'
 
 interface RecoveryProbeTab extends IdeTabBase {
   kind: 'recovery-probe'
   path: string
   metadataPath: string
+  mode: string
 }
 
 declare module './ideTabs' {
@@ -26,414 +23,133 @@ declare module './ideTabs' {
   }
 }
 
-afterEach(() => vi.restoreAllMocks())
-
-function context(isCurrent: () => boolean = () => true): EditorTabRecoveryContext {
-  return { projectPath: '/current/project', readBytes: async () => null, isCurrent }
-}
-
-function probeDefinition(release = vi.fn()): SessionDefinition {
-  const lifecycle: EditorTabLifecycle = {
-    editable: true,
-    identity: tab => {
-      if (tab.kind !== 'recovery-probe') throw new Error('Wrong probe kind')
-      return `${tab.path}:${tab.metadataPath}`
-    },
-    remapPath: (tab, from, to) => {
-      if (tab.kind !== 'recovery-probe') return
-      const suffix = documentPathSuffix(tab.metadataPath, from)
-      if (suffix !== null) tab.metadataPath = `${to}${suffix}`
-    },
-    release
-  }
-  const createProbeTab = (input: {
-    id: string
-    path: string
-    metadataPath: string
-    title?: string
-    preview?: boolean
-  }): RecoveryProbeTab => ({
-    ...input,
-    kind: 'recovery-probe',
-    title: input.title ?? 'Probe',
-    preview: input.preview ?? false,
-    lifecycle,
-    presentation: { icon: 'i-lucide-test-tube' }
-  })
-  return {
-    kind: 'recovery-probe',
-    createViewState: () => ({}),
-    actionAdapter: { getState: () => null, writeState: () => {}, createGroups: () => [] },
-    createSession: ({ tab, resources }) => ({
-      resources: [
-        resources.acquire(`probe:${tab.path}`, () =>
-          createReadonlyResource({ identity: `probe:${tab.path}`, loader: async () => 'source' })
-        )
-      ]
-    }),
-    recovery: {
-      restoreTab: stored => {
-        const input = recoveryTabInput(stored)
-        return input && isRecoveryPath(stored.metadataPath)
-          ? createProbeTab({ ...input, metadataPath: stored.metadataPath })
-          : null
-      },
-      openDraft: draft =>
-        draft.kind === 'binary' && draft.path.endsWith('.probe')
-          ? createProbeTab({
-              id: 'draft-probe',
-              path: draft.path,
-              metadataPath: 'metadata/index.json'
-            })
-          : null
-    }
-  }
-}
-
-describe('feature-owned tab recovery', () => {
-  it('loads only the owning definition when recovering a dormant editor', async () => {
-    const definition = probeDefinition()
-    const createSession = vi.spyOn(definition, 'createSession')
-    const ensure = vi.fn(async () => {
-      registry.register(definition)
-    })
-    const registry = createEditorDefinitionRegistry([], ensure)
-    const host = new TabHost({ registry })
-    const restored = await host.restoreTab(
-      {
-        kind: definition.kind,
-        id: 'cold',
-        path: 'assets/scene.probe',
-        metadataPath: 'metadata/index.json'
-      },
-      context()
-    )
-    expect(restored).toMatchObject({ id: 'cold', kind: definition.kind })
-    expect(ensure).toHaveBeenCalledExactlyOnceWith(definition.kind)
-    expect(createSession).not.toHaveBeenCalled()
-    expect(host.resources.list()).toEqual([])
-    host.releaseRecoveryTab(restored!)
-  })
-
-  it('does not revive an editor after its registry changes while the feature loads', async () => {
-    const definition = probeDefinition()
-    const restore = vi.spyOn(definition.recovery!, 'restoreTab')
-    let finish!: () => void
-    const gate = new Promise<void>(resolve => {
-      finish = resolve
-    })
-    const registry = createEditorDefinitionRegistry([], async () => {
-      await gate
-      registry.register(definition)
-    })
-    const host = new TabHost({ registry })
-    const pending = host.restoreTab(
-      {
-        kind: definition.kind,
-        id: 'cold',
-        path: 'assets/scene.probe',
-        metadataPath: 'metadata/index.json'
-      },
-      context()
-    )
-    host.configureRegistry(createEditorDefinitionRegistry([]))
-    finish()
-    expect(await pending).toBeNull()
-    expect(restore).not.toHaveBeenCalled()
-    expect(host.resources.list()).toEqual([])
-  })
-
-  it('loads orphan draft owners through the registry recovery policy before delegation', async () => {
-    const ensureRecovery = vi.fn(async () => {
-      registry.register(probeDefinition())
-    })
-    const registry = createEditorDefinitionRegistry([], undefined, ensureRecovery)
-    const host = new TabHost({ registry })
-    const draft = {
-      kind: 'binary' as const,
-      path: 'assets/scene.probe',
-      bytes: new Uint8Array([1]),
-      baseline: null
-    }
-    const tab = await host.openDraft(draft, context())
-    expect(ensureRecovery).toHaveBeenCalledExactlyOnceWith(draft)
-    expect(tab).toMatchObject({ kind: 'recovery-probe', path: draft.path })
-    expect(host.resources.list()).toEqual([])
-    host.releaseRecoveryTab(tab!)
-  })
-
-  it('reconstructs cold identity, rename and release behavior before acquiring a contributed tab', async () => {
-    const release = vi.fn()
-    const definition = probeDefinition(release)
-    const host = new TabHost({ registry: createEditorDefinitionRegistry([definition]) })
-    const serialized = JSON.parse(
-      JSON.stringify({
-        id: 'saved-tab',
-        kind: 'recovery-probe',
-        path: 'assets/scene.probe',
-        metadataPath: 'metadata/index.json',
-        title: 'Saved scene',
-        preview: false,
-        lifecycle: { identity: () => 'stale' },
-        presentation: { icon: 'stale' }
-      })
-    )
-
-    const restored = await host.restoreTab(serialized, context())
-    expect(restored).toMatchObject({
-      id: 'saved-tab',
-      title: 'Saved scene',
-      preview: false,
-      presentation: { icon: 'i-lucide-test-tube' }
-    })
-    expect(host.resources.list()).toHaveLength(0)
-    expect(host.identity(restored!)).toBe('assets/scene.probe:metadata/index.json')
-    restored!.lifecycle!.remapPath!(restored!, 'metadata', 'renamed')
-    expect(host.identity(restored!)).toBe('assets/scene.probe:renamed/index.json')
-
-    const session = host.acquire(restored!)
-    expect(session.resources[0]?.identity).toBe('probe:assets/scene.probe')
-    await host.clear()
-    host.releaseRecoveryTab(restored!)
-    expect(release).toHaveBeenCalledExactlyOnceWith(restored, [])
-  })
-
-  it('skips unavailable definitions and opt-out tabs without acquiring resources', async () => {
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
-    })
-    expect(await host.restoreTab({ kind: 'uninstalled-feature' }, context())).toBeNull()
-    expect(await host.restoreTab({ kind: 'diff', id: 'diff', path: 'a.txt' }, context())).toBeNull()
-    expect(await new TabHost().restoreTab({ kind: 'file' }, context())).toBeNull()
-    expect(host.resources.list()).toHaveLength(0)
-  })
-
-  it('delegates orphan drafts to independently contributed editor definitions', async () => {
-    const host = new TabHost({ registry: createEditorDefinitionRegistry([probeDefinition()]) })
-    const restored = await host.openDraft(
-      { kind: 'binary', path: 'assets/scene.probe', bytes: new Uint8Array([1]), baseline: null },
-      context()
-    )
-    expect(restored).toMatchObject({ kind: 'recovery-probe', path: 'assets/scene.probe' })
-    expect(host.acquire(restored!).resources[0]?.identity).toBe('probe:assets/scene.probe')
-    await host.clear()
-    expect(
-      await host.openDraft(
-        { kind: 'session', path: 'unknown', type: 'another-feature-v1', value: {} },
-        context()
-      )
-    ).toBeNull()
-  })
-
-  it.each(['restore', 'draft'] as const)(
-    'releases a stale %s candidate through the captured feature owner',
-    async operation => {
-      const definition = probeDefinition()
-      let finish!: () => void
-      const gate = new Promise<void>(resolve => {
-        finish = resolve
-      })
-      const tab = await definition.recovery!.restoreTab(
-        { id: 'late', path: 'assets/scene.probe', metadataPath: 'metadata/index.json' },
-        context()
-      )
-      const release = vi.fn()
-      definition.recovery = {
-        restoreTab: async () => {
-          await gate
-          return tab
-        },
-        openDraft: async () => {
-          await gate
-          return tab
-        },
-        releaseTab: release
-      }
-      const registry = createEditorDefinitionRegistry([definition])
-      const host = new TabHost({ registry })
-      let current = true
-      const pending =
-        operation === 'restore'
-          ? host.restoreTab(
-              { kind: definition.kind },
-              context(() => current)
-            )
-          : host.openDraft(
-              {
-                kind: 'binary',
-                path: 'assets/scene.probe',
-                bytes: new Uint8Array(),
-                baseline: null
-              },
-              context(() => current)
-            )
-      current = false
-      registry.register({ ...definition, recovery: undefined })
-      finish()
-      expect(await pending).toBeNull()
-      expect(release).toHaveBeenCalledExactlyOnceWith(tab)
-      expect(host.resources.list()).toHaveLength(0)
-    }
-  )
-
-  it('propagates a feature recovery failure so the manager can retain its journal', async () => {
-    const failure = new Error('Cannot revive feature data')
-    const definition = probeDefinition()
-    definition.recovery = {
-      restoreTab: () => {
-        throw failure
-      }
-    }
-    const host = new TabHost({ registry: createEditorDefinitionRegistry([definition]) })
-    await expect(host.restoreTab({ kind: definition.kind }, context())).rejects.toBe(failure)
-  })
-
-  it('retains the original feature cleanup when a later layout restore is abandoned', async () => {
-    const definition = probeDefinition()
-    const release = vi.fn()
-    definition.recovery!.releaseTab = release
-    const registry = createEditorDefinitionRegistry([definition])
-    const host = new TabHost({ registry })
-    const tab = await host.restoreTab(
-      {
-        kind: definition.kind,
-        id: 'kept',
-        path: 'assets/scene.probe',
-        metadataPath: 'metadata/index.json'
-      },
-      context()
-    )
-    const replacementRelease = vi.fn()
-    registry.register({
-      ...definition,
-      recovery: { ...definition.recovery!, releaseTab: replacementRelease }
-    })
-    host.releaseRecoveryTab(tab!)
-    host.releaseRecoveryTab(tab!)
-    expect(release).toHaveBeenCalledExactlyOnceWith(tab)
-    expect(replacementRelease).not.toHaveBeenCalled()
-  })
+const createProbeTab = (
+  input: Pick<RecoveryProbeTab, 'id' | 'path'> & Partial<RecoveryProbeTab>
+): RecoveryProbeTab => ({
+  title: 'Probe',
+  preview: false,
+  metadataPath: 'metadata/index.json',
+  mode: 'view',
+  ...input,
+  kind: 'recovery-probe'
 })
 
-describe('builtin tab recovery', () => {
-  it('restores a file through its factory as a tab that edits its document', async () => {
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
+installEditor('recovery-probe', {
+  icon: 'i-probe',
+  paths: ['metadataPath'],
+  view: ['mode'],
+  saved: () => ({ extra: 1 }),
+  restore: (input, { metadataPath }) =>
+    isRecoveryPath(metadataPath) ? createProbeTab({ ...input, metadataPath }) : null,
+  openDraft: draft =>
+    draft.kind === 'binary' && draft.path.endsWith('.probe')
+      ? createProbeTab({ id: 'draft', path: draft.path })
+      : null
+})
+
+const stored = {
+  kind: 'recovery-probe',
+  id: 'saved-tab',
+  path: 'assets/scene.probe',
+  metadataPath: 'metadata/index.json',
+  title: 'Saved scene',
+  preview: true
+}
+
+describe('stored tabs', () => {
+  it('opens a tab again with what its editor needs, and with nothing else that was stored', () => {
+    expect(
+      restoredTab({ ...stored, readonly: true, lifecycle: {}, objectUrl: 'blob:old' })
+    ).toEqual({ ...stored, mode: 'view', readonly: true })
+    expect(restoredTab({ ...stored, title: 1, preview: 'yes' })).toMatchObject({
+      title: 'Probe',
+      preview: false
     })
-    const restored = await host.restoreTab(
-      {
-        kind: 'file',
-        id: 'saved',
-        path: 'BP/demo.json',
-        sourceDocument: true,
-        preview: false,
-        lifecycle: { identity: 'old' }
-      },
-      context()
-    )
-    expect(restored).toEqual({
+  })
+
+  it('opens a file as a tab that edits its document', () => {
+    expect(
+      restoredTab({ kind: 'file', id: 'saved', path: 'BP/demo.json', sourceDocument: true })
+    ).toEqual({
       kind: 'file',
       id: 'saved',
       path: 'BP/demo.json',
       sourceDocument: true,
       title: 'demo.json',
-      preview: false
+      preview: true
     })
   })
 
-  it('regenerates audio ownership and releases an abandoned preview URL', async () => {
-    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fresh-audio')
-    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
-    })
-    const readBytes = vi.fn(async () => new Uint8Array([1, 2]))
-    const restored = await host.restoreTab(
-      {
-        kind: 'audio',
-        id: 'audio',
-        path: 'RP/sounds/test.ogg',
-        objectUrl: 'blob:obsolete',
-        mime: 'wrong'
-      },
-      { ...context(), readBytes }
-    )
-    expect(restored).toMatchObject({
-      kind: 'audio',
-      objectUrl: 'blob:fresh-audio',
-      mime: 'audio/ogg'
-    })
-    expect(readBytes).toHaveBeenCalledExactlyOnceWith('RP/sounds/test.ogg')
-    expect(create).toHaveBeenCalledOnce()
-    host.releaseRecoveryTab(restored!)
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:fresh-audio')
-  })
-
-  it('does not allocate audio URLs when the project changes during its read', async () => {
-    const create = vi.spyOn(URL, 'createObjectURL')
-    let current = true
-    const host = new TabHost({
-      registry: createEditorDefinitionRegistry(workbenchSessionDefinitions)
-    })
-    const restored = await host.restoreTab(
-      { kind: 'audio', id: 'audio', path: 'RP/sounds/test.ogg' },
-      {
-        ...context(() => current),
-        readBytes: async () => {
-          current = false
-          return new Uint8Array([1])
-        }
-      }
-    )
-    expect(restored).toBeNull()
-    expect(create).not.toHaveBeenCalled()
+  it.each([
+    ['an unknown kind', { kind: 'uninstalled-feature' }],
+    ['no kind', { kind: undefined }],
+    ['a diff, which closes with the window', { kind: 'diff' }],
+    ['no id', { id: '' }],
+    ['a field that the editor refuses', { metadataPath: '../index.json' }]
+  ])('opens nothing for %s', (_reason, change) => {
+    expect(restoredTab({ ...stored, ...change })).toBeNull()
   })
 
   it.each(['../secret', '/root/file', '\\server\\file', 'C:\\file', 'a/../b', 'a\0b', ''])(
-    'rejects invalid persisted source path %j',
+    'opens nothing for the path %j',
     path => {
       expect(isRecoveryPath(path)).toBe(false)
-      expect(recoveryTabInput({ id: 'tab', path })).toBeNull()
+      expect(restoredTab({ ...stored, path })).toBeNull()
     }
   )
-})
 
-it('restores validated feature slot labels after the feature factory revives a cold tab', async () => {
-  const definition = probeDefinition()
-  const host = new TabHost({ registry: createEditorDefinitionRegistry([definition]) })
-  const restored = await host.restoreTab(
-    {
-      id: 'member',
-      kind: 'recovery-probe',
-      path: 'assets/scene.probe',
-      metadataPath: 'metadata/index.json',
-      featureSlot: {
-        id: 'feature-slot',
-        groupKey: 'feature:cow',
-        groupLabel: 'demo:cow',
-        selected: true,
-        ignored: 'value'
-      }
-    },
-    context()
-  )
-  expect(restored?.featureSlot).toEqual({
-    id: 'feature-slot',
-    groupKey: 'feature:cow',
-    groupLabel: 'demo:cow',
-    selected: true
+  it('allows an empty path only for tabs that never have a file', () => {
+    expect(restoredTab({ kind: 'create-feature', id: 'new', path: '' })).toMatchObject({ path: '' })
+    expect(restoredTab({ kind: 'file', id: 'new', path: '' })).toBeNull()
   })
-  host.releaseRecoveryTab(restored!)
-  const invalid = await host.restoreTab(
-    {
-      id: 'invalid',
+
+  it('keeps the place in a tab group only if it is valid', () => {
+    const featureSlot = {
+      id: 'slot',
+      groupKey: 'feature:cow',
+      groupLabel: 'demo:cow',
+      selected: true
+    }
+    expect(restoredTab({ ...stored, featureSlot: { ...featureSlot, ignored: 1 } })).toMatchObject({
+      featureSlot
+    })
+    expect(
+      restoredTab({ ...stored, featureSlot: { ...featureSlot, ignored: 1 } })
+    ).not.toHaveProperty('featureSlot.ignored')
+    expect(
+      restoredTab({ ...stored, featureSlot: { ...featureSlot, groupKey: [] } })
+    ).not.toHaveProperty('featureSlot')
+  })
+
+  it('keeps of a tab in a saved group what makes it this view', () => {
+    const tab = createProbeTab({ id: 'a', path: stored.path, readonly: true })
+    expect(portableTab(tab)).toEqual({
+      mode: 'view',
+      metadataPath: 'metadata/index.json',
+      extra: 1,
       kind: 'recovery-probe',
       path: 'assets/scene.probe',
-      metadataPath: 'metadata/index.json',
-      featureSlot: { id: 'feature-slot', groupKey: [], selected: true }
-    },
-    context()
-  )
-  expect(invalid?.featureSlot).toBeUndefined()
-  host.releaseRecoveryTab(invalid!)
+      readonly: true
+    })
+    const diff = createDiffTab({ path: 'a.txt', patch: '', staged: false })
+    expect(isRestorable(tab)).toBe(true)
+    expect(isRestorable(diff)).toBe(false)
+    expect(() => portableTab(diff)).toThrow('The diff view cannot be saved in a tab group.')
+  })
+
+  it('opens unsaved work without a tab in the first editor that takes it', () => {
+    const bytes = new Uint8Array([1])
+    expect(tabForDraft({ kind: 'binary', path: 'assets/a.probe', bytes })).toMatchObject({
+      kind: 'recovery-probe',
+      path: 'assets/a.probe'
+    })
+    expect(tabForDraft({ kind: 'binary', path: 'assets/a.bin', bytes })).toBeNull()
+    expect(tabForDraft({ kind: 'session', path: 'a', type: 'unknown', value: {} })).toBeNull()
+  })
+
+  it('needs the file only for sounds and pictures', () => {
+    expect(needsFile(createMediaTab({ path: 'RP/sounds/a.ogg' }))).toBe(true)
+    expect(needsFile(createFileTab({ path: 'RP/a.svg' }))).toBe(false)
+    expect(needsFile(createProbeTab({ id: 'a', path: 'a.probe' }))).toBe(false)
+  })
 })

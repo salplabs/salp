@@ -3,6 +3,13 @@ import { createModelEditTab, createModelPreviewTab, reuseModelEditTab } from './
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorGroupStore } from '~/workbench/editor/ideGroups'
 import { TabHost } from '~/workbench/editor/tabHost'
+import {
+  editsFiles,
+  isReloadableTab,
+  tabGroupMemberPath,
+  tabIdentity,
+  tabSourcePaths
+} from '~/workbench/editor/tabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 
 describe('Model feature tab ownership', () => {
@@ -94,13 +101,10 @@ describe('Model feature tab ownership', () => {
       path: 'RP/entity/cow.json',
       animationPath: 'RP/animations/shared.json'
     })
-    expect(tab.lifecycle?.viewPath?.(tab)).toBe('RP/animations/shared.json')
-    expect(tab.lifecycle?.sourcePaths?.(tab)).toEqual([
-      'RP/entity/cow.json',
-      'RP/animations/shared.json'
-    ])
+    expect(tabGroupMemberPath(tab)).toBe('RP/animations/shared.json')
+    expect(tabSourcePaths(tab)).toEqual(['RP/entity/cow.json', 'RP/animations/shared.json'])
     reuseModelEditTab(tab, { path: tab.path, animationPath: null })
-    expect(tab.lifecycle?.viewPath?.(tab)).toBe('RP/entity/cow.json')
+    expect(tabGroupMemberPath(tab)).toBe('RP/entity/cow.json')
   })
 
   it('reopens animation mode while preserving omitted associations and clearing explicit null', () => {
@@ -128,8 +132,8 @@ describe('Model feature tab ownership', () => {
     tab.animationPath = 'RP/animations/cow.json'
     expect(host.acquire(tab)).not.toBe(first)
     const preview = createModelPreviewTab({ path: 'RP/entity/cow.json', seedIdentifier: 'cow' })
-    expect(preview.lifecycle?.editable).toBe(false)
-    expect(preview.lifecycle?.reloadable).toBe(true)
-    expect(preview.lifecycle?.identity(preview)).toContain('cow')
+    expect(editsFiles(preview)).toBe(false)
+    expect(isReloadableTab(preview)).toBe(true)
+    expect(tabIdentity({ ...preview, seedIdentifier: 'pig' })).not.toBe(tabIdentity(preview))
   })
 })

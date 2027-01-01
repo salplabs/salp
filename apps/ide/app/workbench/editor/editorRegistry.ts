@@ -23,8 +23,16 @@ export type EditorPaneHandle = {
   focusEditor?: () => void
   revealPosition?: (line?: number, column?: number, isCurrent?: () => boolean) => void
   flush?: () => void | Promise<void>
-  /** Synchronous signal for unsubmitted or in-flight pane edits. */
+  /**
+   * Whether the pane has input that its file doesn't have yet. If no file takes the input, as with a
+   * draft, this stays true after `flush`, and closing the tab asks the user first.
+   */
   hasPendingEdits?: () => boolean
+  /**
+   * That input as text, if no file takes it. After the user agreed to discard it, other input makes
+   * the question appear again.
+   */
+  inputNow?: () => string
   /** Persist pane-local transient state without writing files to disk. */
   persistTransientState?: () => void | Promise<void>
   /**
@@ -95,7 +103,6 @@ export type EditorPaneServices = {
   tabSize: number
   /** Spaces per level in the project's files; null for tabs. */
   indentSpaces?: number | null
-  parseJsonc?: (source: string) => Promise<unknown> | unknown
   onCursor: (payload: { line: number; column: number }) => void
 }
 

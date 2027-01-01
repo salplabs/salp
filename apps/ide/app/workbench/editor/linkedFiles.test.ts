@@ -240,11 +240,11 @@ describe('linked files', () => {
   })
 
   it('follows a rename of a file it created', async () => {
-    const { disk, files } = linkedFilesFixture({})
+    const { disk, files, resources } = linkedFilesFixture({})
     await files.create(A, '{"value":1}')
     disk.set(B, '{"value":1}')
     disk.delete(A)
-    files.remapPath(A, B)
+    resources.moveFiles(A, B)
     await files.undo()
     expect(disk.size).toBe(0)
   })

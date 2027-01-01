@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { createSignal as createCell, createSignal as createShallowCell } from '@solidjs/signals'
-import { useModelResourceCapture } from './runtime/useModelResourceCapture'
+import { useModelResourceCapture } from './runtime/session/useModelResourceCapture'
 import type { GeometryDocument } from '@salplabs/editor-model'
 import type { ModelResource, ModelSelectionSnapshot } from './modelEditorResource'
 

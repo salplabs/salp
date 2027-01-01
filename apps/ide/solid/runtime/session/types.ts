@@ -5,7 +5,7 @@ import type { Notices } from '../notices'
 import type { WindowsModel } from '../../windows/contracts'
 
 import type { Session } from '~/session/createSession'
-import type { useColorMode } from '~/composables/useColorMode'
+import type { useColorMode } from '~/shell/useColorMode'
 import type { CommandBar } from '../commandBar'
 import type { Explorer } from '../explorer'
 import type { useWorkbenchWorkflows } from '../workflowBridge'

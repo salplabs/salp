@@ -1,54 +1,41 @@
 import { onCleanup, onSettled } from '@solidjs/signals'
 import { isPageUnloading } from '@salplabs/ide-runtime/lifecycle'
-import type { useDirtyWorkspaceGuard } from '~/composables/useDirtyWorkspaceGuard'
-import type { useIdeGitStatus } from '~/composables/useIdeGitStatus'
+import type { Closing } from '~/files/closing'
+import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
 import {
   createNativeUpdater,
   provideNativeUpdater,
   type NativeUpdaterOptions
-} from '~/composables/useNativeUpdate'
+} from '~/shell/useNativeUpdate'
 import { taskProgress } from '~/shared/taskProgress'
 import { preferenceSnapshot, subscribePreferences } from '~/utils/idePreferences'
 import { createNativeCloseHandler } from '~/utils/nativeClose'
 import type { NotificationSink } from '~/utils/notifications'
-import type { createProjectGuard, Project } from './project'
+import type { Project } from './project'
 import type { createShortcuts } from './shortcuts'
 
-type CloseOptions = {
-  documents: {
-    tabs(): readonly { id: string }[]
-    controller: { flush(): Promise<void> }
-  }
-  flushTab(id: string): void | Promise<void>
-  confirmLeave: ReturnType<typeof useDirtyWorkspaceGuard>['confirmLeave']
-  saveAllDirty(): Promise<void>
-  clear(): Promise<void>
-  disconnect(): Promise<void>
-  toast: NotificationSink
-}
-
 export function createDesktopClose(
-  options: CloseOptions,
+  options: {
+    closing: Pick<Closing, 'confirmLeave' | 'flushEdits'>
+    clear(): Promise<void>
+    disconnect(): Promise<void>
+    toast: NotificationSink
+  },
   host: Pick<
     typeof import('@salplabs/ide-runtime/desktop'),
     'setNativeWindowVisible' | 'resolveNativeClose'
   >
 ) {
-  const { documents, saveAllDirty, toast } = options
-  const { setNativeWindowVisible, resolveNativeClose } = host
+  const { closing, toast } = options
   const requestClose = createNativeCloseHandler({
-    async flush() {
-      await Promise.all(documents.tabs().map(tab => options.flushTab(tab.id)))
-      await documents.controller.flush()
-    },
-    confirm: () =>
-      options.confirmLeave('Quit Salp IDE', 'Save your changes before quitting?', saveAllDirty),
-    setVisible: setNativeWindowVisible,
+    flush: closing.flushEdits,
+    confirm: () => closing.confirmLeave('Quit Salp IDE', 'Save your changes before quitting?'),
+    setVisible: host.setNativeWindowVisible,
     async close() {
       await options.clear()
       await options.disconnect()
     },
-    reply: resolveNativeClose,
+    reply: host.resolveNativeClose,
     reportError: cause =>
       toast.add({
         title: 'Could not close Salp IDE',
@@ -56,42 +43,30 @@ export function createDesktopClose(
         color: 'error'
       })
   })
-
   // Unlike quitting, installing an update asks before flushing the panes.
-  async function prepareRestart() {
-    const approved = await options.confirmLeave(
-      'Update Salp IDE',
-      'Save your changes before restarting?',
-      saveAllDirty
-    )
-    if (!approved) return false
-    await Promise.all(documents.tabs().map(tab => options.flushTab(tab.id)))
-    await documents.controller.flush()
-    return true
-  }
+  const prepareRestart = () =>
+    closing.confirmLeave('Update Salp IDE', 'Save your changes before restarting?', true)
   return { requestClose, prepareRestart }
 }
 
 export function connectDesktop(options: {
   project: Project
-  guard: ReturnType<typeof createProjectGuard>
+  closing: Closing
   git: ReturnType<typeof useIdeGitStatus>
-  flushTab: CloseOptions['flushTab']
-  disconnect: CloseOptions['disconnect']
+  disconnect(): Promise<void>
   toast: NativeUpdaterOptions['toast']
   shortcuts: ReturnType<typeof createShortcuts>
   refreshWorlds(): void
   updateMobileViewport(): void
 }) {
   const {
-    project: { workspace, documents },
-    guard: { confirmLeave, saveAllDirty },
+    project: { workspace },
+    closing,
     git: {
       refreshGitStatusOnWindowFocus,
       refreshGitStatusOnVisibilityChange,
       stopGitStatusPolling
     },
-    flushTab,
     disconnect,
     toast,
     shortcuts,
@@ -108,7 +83,7 @@ export function connectDesktop(options: {
    * formatting would interrupt typing.
    */
   const autoSaveOnBlur = () => {
-    if (preferenceSnapshot().autoSave === 'focusChange') void saveAllDirty()
+    if (preferenceSnapshot().autoSave === 'focusChange') void closing.saveAllDirty()
   }
   onSettled(() => {
     shortcuts.listen()
@@ -134,15 +109,7 @@ export function connectDesktop(options: {
           } = await import('@salplabs/ide-runtime/desktop')
           await ensureNativeProtocol([])
           const { requestClose, prepareRestart } = createDesktopClose(
-            {
-              documents,
-              flushTab,
-              confirmLeave,
-              saveAllDirty,
-              clear: workspace.clear,
-              disconnect,
-              toast
-            },
+            { closing, clear: workspace.clear, disconnect, toast },
             { setNativeWindowVisible, resolveNativeClose }
           )
           const stopMenu = await listen<string>(NATIVE_MENU_ACTION_EVENT, ({ payload }) => {

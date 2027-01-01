@@ -1,7 +1,7 @@
 import type { MenuItem } from '@salplabs/ui'
 import type { IdeNavigationItem } from '~/utils/ideNavigation'
 import type { CommandBarPaletteItem } from '~/components/commandBarItems'
-import type { MinecraftAttention } from '~/composables/useLiveReload'
+import type { MinecraftAttention } from '~/minecraft/useLiveReload'
 import type { Notifications } from './notifications'
 import type { AgentView } from './agent/agentView'
 import type { Notices } from './notices'

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { createTabId, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { installEditor } from '../../test/editors'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
 interface ExampleSourceTab extends IdeTabBase {
@@ -13,6 +14,8 @@ declare module '~/workbench/editor/ideTabs' {
   }
 }
 
+installEditor('example-source', { icon: 'i-example', titlePrefix: 'Example' })
+
 it('opens, reuses, renames and closes a feature-defined source tab without shell cases', async () => {
   const workspace = useIdeWorkspace()
   const input = { path: 'BP/entities/cow.json', content: '{}' }
@@ -23,8 +26,7 @@ it('opens, reuses, renames and closes a feature-defined source tab without shell
       path: document.path,
       sourceDocument: true,
       title: 'Example · cow.json',
-      preview: false,
-      presentation: { icon: 'i-example', titlePrefix: 'Example' }
+      preview: false
     }))
   const first = open()
   expect(open().tab.id).toBe(first.tab.id)

@@ -2,7 +2,7 @@ import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import { createIdeDocuments } from '~/composables/useIdeDocuments'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { captureProjectOperation, StaleProjectOperation } from './projectOperation'
 import { createJigsaw, createProjectWorld, createStructure } from './voxelCreation'
 

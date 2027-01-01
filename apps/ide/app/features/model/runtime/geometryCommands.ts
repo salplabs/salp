@@ -1,6 +1,5 @@
 import type { Accessor, Setter } from '@solidjs/signals'
 import {
-  type AnimationTransformChannel,
   cloneModelElement,
   copyModelElements,
   createDefaultBone,
@@ -8,68 +7,31 @@ import {
   createDefaultLocator,
   type EditableBone,
   type EditableCube,
-  type EditableGeometry,
   pasteModelElements,
   promoteBoneField,
   promoteGeometryBones,
-  removeKeyframeAt,
   uniqueElementName,
-  type AnimationDocument,
   type ModelClipboardPayload,
   type ModelElementRef,
   type OutlinerElementRef
 } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
-import type { SelectedCube } from './useModelSelectionState'
+import type { IsElementLocked } from './edit/locks'
+import type { ModelSelection } from './useModelSelectionState'
 import { useModelStructureCommands } from './useModelStructureCommands'
 
-type Context = {
-  boneSubtree: (bone: EditableBone) => EditableBone[]
-  boneByName: Accessor<Map<string, EditableBone>>
-  currentBone: Accessor<EditableBone | null>
-  isElementLocked: (bone: string, cube?: number | null, locator?: string | null) => boolean
+type Context = ModelSelection & {
+  isElementLocked: IsElementLocked
   /** Fit a new cube's UVs to the model, such as mapping it as a block does. */
   prepareNewCube?: (cube: EditableCube, bone: EditableBone) => void
   mutate: (action: () => void, label?: string, change?: () => GeometryChange | null) => void
-  activeGeometry: Accessor<EditableGeometry | null>
-  setBoneExpanded: (name: string, expanded: boolean) => void
-  selectBone: (bone: EditableBone) => void
-  selectCube: (bone: EditableBone, index: number) => void
-  bones: Accessor<EditableBone[]>
-  selectLocator: (bone: EditableBone, name: string) => void
-  selectedLocatorName: Accessor<string | null>
-  selectedCubeIndex: Accessor<number | null>
-  selectedCubes: Accessor<SelectedCube[]>
-  selectedBoneRoots: () => EditableBone[]
-  revealBone: (name: string) => void
-  setOutlinerSelection: (refs: readonly ModelElementRef[], primary: ModelElementRef | null) => void
   modelClipboard: Accessor<ModelClipboardPayload | null>
   setModelClipboard: Setter<ModelClipboardPayload | null>
   setAnimateStatus: Setter<string | null>
   emitState: () => void
-  hiddenBones: Accessor<Record<string, boolean>>
-  setHiddenBones: Setter<Record<string, boolean>>
-  expandedBones: Accessor<Record<string, boolean>>
-  setExpandedBones: Setter<Record<string, boolean>>
-  clearSelection: () => void
-  sidePanel: Accessor<'none' | 'texture' | 'animate'>
-  selectedAnimationMarker: Accessor<{
-    channel: AnimationTransformChannel
-    time: number
-    bones: string[]
-  } | null>
-  onAnimateRemoveMarker: (marker: {
-    channel: AnimationTransformChannel
-    time: number
-    bones: string[]
-  }) => void
-  animationDocument: Accessor<AnimationDocument | null>
-  selectedAnimation: Accessor<string | null>
-  selectedBoneName: Accessor<string | null>
-  selectedKeyframeTime: Accessor<number | null>
-  applyAnimationDocument: (next: AnimationDocument) => void
-  clearSelectedKeyframe: () => void
 }
+
+/** Adds, copies, groups and deletes bones, cubes and locators. */
 export function createGeometryCommands(bindings: Context) {
   function uniqueBoneName(base: string) {
     return uniqueElementName(base, name => bindings.boneByName().has(name))
@@ -400,27 +362,6 @@ export function createGeometryCommands(bindings: Context) {
   }
 
   function deleteSelection() {
-    const selectedAnimationMarkerValue2 = bindings.selectedAnimationMarker()
-    if (bindings.sidePanel() === 'animate') {
-      // In Animate the selection being deleted is a keyframe, never geometry.
-      if (selectedAnimationMarkerValue2) {
-        bindings.onAnimateRemoveMarker(selectedAnimationMarkerValue2)
-        return
-      }
-      const doc = bindings.animationDocument()
-      const id = bindings.selectedAnimation()
-      const clip = id ? doc?.animations[id] : undefined
-      const bone = bindings.selectedBoneName()
-      const time = bindings.selectedKeyframeTime()
-      if (!doc || !id || !clip || !bone || time == null || bindings.isElementLocked(bone)) return
-      bindings.applyAnimationDocument({
-        ...doc,
-        animations: { ...doc.animations, [id]: removeKeyframeAt(clip, time, [bone]) }
-      })
-      bindings.clearSelectedKeyframe()
-      bindings.emitState()
-      return
-    }
     const refs = selectionRefs()
     const first = refs[0]
     if (!first) return

@@ -1,11 +1,6 @@
+import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type { PreviewCameraView } from '~/shared/preview/previewContracts'
-import {
-  createTabId,
-  titleFromPath,
-  type IdeTabBase,
-  type EditorTabLifecycle
-} from '~/workbench/editor/ideTabs'
-import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
 
 export interface IdeModelPreviewTab extends IdeTabBase {
   kind: 'model-preview'
@@ -49,40 +44,10 @@ type IdeModelEditTabInput = {
   preview?: boolean
 }
 
-const modelPreviewLifecycle: EditorTabLifecycle = {
-  editable: false,
-  retainOnRename: true,
-  reloadable: true,
-  identity: tab => {
-    if (tab.kind !== 'model-preview')
-      throw new Error('Model preview lifecycle received another tab kind.')
-    return `model-preview:${normalizeDocumentPath(tab.path)}:${tab.seedIdentifier ?? ''}`
-  }
-}
-
-const modelEditLifecycle: EditorTabLifecycle = {
-  editable: true,
-  retainOnRename: true,
-  identity: tab => {
-    if (tab.kind !== 'model-edit') throw new Error('Model lifecycle received another tab kind.')
-    return `model-edit:${normalizeDocumentPath(tab.path)}:${tab.seedIdentifier ?? ''}:${normalizeDocumentPath(tab.animationPath ?? '')}`
-  },
-  sourcePaths: tab =>
-    tab.kind === 'model-edit' ? [tab.path, ...(tab.animationPath ? [tab.animationPath] : [])] : [],
-  viewPath: tab => (tab.kind === 'model-edit' ? (tab.animationPath ?? tab.path) : tab.path),
-  remapPath: (tab, from, to) => {
-    if (tab.kind !== 'model-edit' || !tab.animationPath) return
-    const suffix = documentPathSuffix(tab.animationPath, from)
-    if (suffix !== null) tab.animationPath = `${to}${suffix}`
-  }
-}
-
 export function createModelPreviewTab(input: IdeModelPreviewTabInput): IdeModelPreviewTab {
   return {
     id: input.id ?? createTabId(),
     kind: 'model-preview',
-    lifecycle: modelPreviewLifecycle,
-    presentation: { icon: 'i-lucide-box' },
     path: input.path,
     seedIdentifier: input.seedIdentifier ?? null,
     title: input.title ?? titleFromPath(input.path),
@@ -94,8 +59,6 @@ export function createModelEditTab(input: IdeModelEditTabInput): IdeModelEditTab
   return {
     id: input.id ?? createTabId(),
     kind: 'model-edit',
-    lifecycle: modelEditLifecycle,
-    presentation: { icon: 'i-lucide-box', primary: true },
     path: input.path,
     seedIdentifier: input.seedIdentifier ?? null,
     animationPath: input.animationPath ?? null,
@@ -168,5 +131,11 @@ declare module '@salplabs/ide-core' {
     animationPath?: string | null
     initialTool?: 'animate' | null
     focusPart?: ModelFocusPart | null
+  }
+}
+
+declare module '~/workbench/resources/editorServices' {
+  interface EditorContexts {
+    model: ModelPreviewContext
   }
 }

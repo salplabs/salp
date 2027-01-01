@@ -1,3 +1,4 @@
+import { editorServices } from '../../../../test/editorServices'
 import { savesBytes, savesText } from '../../../../test/savedFiles'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
@@ -29,11 +30,13 @@ const state = (fill: number) => ({
 async function open() {
   const store = new EditorResourceRegistry()
   const layersPath = 'RP/textures/cow.png.layers'
-  store.bindServices({
-    readText: async path => (path === layersPath ? '{"v":1}' : ''),
-    parseJsonc: async source => JSON.parse(source),
-    saveText: savesText(async () => true)
-  })
+  store.bindServices(
+    editorServices({
+      readText: async path => (path === layersPath ? '{"v":1}' : ''),
+      parseJsonc: async source => JSON.parse(source),
+      saveText: savesText(async () => true)
+    })
+  )
   const texture = acquireTextureResource('RP/textures/cow.tga', store)
   await texture.resource.load(await encodeImageBytes('RP/textures/cow.tga', image(1)))
   const layers = texture.resource.setLayerDocument(layersPath)!
@@ -58,30 +61,32 @@ async function openStudio(
   const initialBytes = await encodeImageBytes(path, baseImage)
   let savedBytes = initialBytes
 
-  store.bindServices({
-    readBytes: async () => savedBytes,
-    readExternalBytes: async () => savedBytes,
-    saveBytes: savesBytes(async (_p, bytes) => {
-      savedBytes = new Uint8Array(bytes)
-      return true
-    }),
-    readText: async target => {
-      const value = disk.get(target)
-      if (value === undefined) {
-        const err = new Error('ENOENT') as Error & { code?: string }
-        err.code = 'ENOENT'
-        throw err
-      }
-      return value
-    },
-    readExternalText: async target => disk.get(target),
-    saveText: savesText(async (target, source) => {
-      disk.set(target, source)
-      savedTexts.push({ path: target, source })
-      return true
-    }),
-    parseJsonc: async source => JSON.parse(source)
-  })
+  store.bindServices(
+    editorServices({
+      readBytes: async () => savedBytes,
+      readExternalBytes: async () => savedBytes,
+      saveBytes: savesBytes(async (_p, bytes) => {
+        savedBytes = new Uint8Array(bytes)
+        return true
+      }),
+      readText: async target => {
+        const value = disk.get(target)
+        if (value === undefined) {
+          const err = new Error('ENOENT') as Error & { code?: string }
+          err.code = 'ENOENT'
+          throw err
+        }
+        return value
+      },
+      readExternalText: async target => disk.get(target)!,
+      saveText: savesText(async (target, source) => {
+        disk.set(target, source)
+        savedTexts.push({ path: target, source })
+        return true
+      }),
+      parseJsonc: async source => JSON.parse(source)
+    })
+  )
   const texture = acquireTextureResource(path, store)
 
   let stopRoot = () => {}
@@ -101,7 +106,6 @@ async function openStudio(
           parseJsonc: async (source: string) => JSON.parse(source)
         }) as never,
       resource: () => texture.resource,
-      previewUpdated: () => {},
       replaced: () => {},
       changed: () => {},
       settle: () => {}
@@ -452,21 +456,23 @@ describe('studio side files', () => {
       const deleteFile = vi.fn(async (target: string) => {
         disk.delete(target)
       })
-      store.bindServices({
-        readBytes: async () => bytes,
-        readExternalBytes: async () => bytes,
-        saveBytes: savesBytes(async (_, next) => {
-          bytes = new Uint8Array(next)
-          return true
-        }),
-        deleteFile,
-        readText,
-        readExternalText: async target => disk.get(target),
-        saveText: savesText(async (target, source) => {
-          disk.set(target, source)
-          return true
+      store.bindServices(
+        editorServices({
+          readBytes: async () => bytes,
+          readExternalBytes: async () => bytes,
+          saveBytes: savesBytes(async (_, next) => {
+            bytes = new Uint8Array(next)
+            return true
+          }),
+          deleteFile,
+          readText,
+          readExternalText: async target => disk.get(target)!,
+          saveText: savesText(async (target, source) => {
+            disk.set(target, source)
+            return true
+          })
         })
-      })
+      )
       const texture = acquireTextureResource(path, store)
       const { studio, stop } = createRoot(stop => ({
         stop,
@@ -474,8 +480,7 @@ describe('studio side files', () => {
           isShown: () => true,
           path: () => path,
           context: () => ({ readText, readBytes: async () => bytes }) as never,
-          resource: () => texture.resource,
-          previewUpdated: () => {}
+          resource: () => texture.resource
         })
       }))
       try {
@@ -526,7 +531,7 @@ describe('studio side files', () => {
       const path = 'RP/textures/blocks/stone.tga'
       const layers = layerFilePathFor(path)
       const bytes = await encodeImageBytes(path, image(255))
-      const store = new EditorResourceRegistry({ readBytes: async () => bytes })
+      const store = new EditorResourceRegistry(editorServices({ readBytes: async () => bytes }))
       const texture = acquireTextureResource(path, store)
       let finish!: (value: string) => void
       const slow = new Promise<string>(resolve => {
@@ -547,8 +552,7 @@ describe('studio side files', () => {
             isShown: () => true,
             path: () => path,
             context: () => context,
-            resource: () => texture.resource,
-            previewUpdated: () => {}
+            resource: () => texture.resource
           })
         }))
       let pane = mount()
@@ -603,15 +607,17 @@ describe('studio side files', () => {
       const missing = async () => {
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
       }
-      store.bindServices({
-        readBytes: async () => bytes,
-        readExternalBytes: async () => bytes,
-        readExternalText: missing,
-        saveBytes: savesBytes(async (_, saved) => {
-          bytes = new Uint8Array(saved)
-          return true
+      store.bindServices(
+        editorServices({
+          readBytes: async () => bytes,
+          readExternalBytes: async () => bytes,
+          readExternalText: missing,
+          saveBytes: savesBytes(async (_, saved) => {
+            bytes = new Uint8Array(saved)
+            return true
+          })
         })
-      })
+      )
       const texture = acquireTextureResource(path, store)
       let finish!: (value: string) => void
       const slow = new Promise<string>(resolve => {
@@ -630,8 +636,7 @@ describe('studio side files', () => {
               readBytes: async () => bytes,
               readText: async (target: string) => (target === layers ? readLayers() : '')
             }),
-            resource: () => texture.resource,
-            previewUpdated: () => {}
+            resource: () => texture.resource
           })
         }))
       let pane = mount()
@@ -704,11 +709,13 @@ describe('studio side files', () => {
     }
     const deleteFile = vi.fn(async () => {})
     const context = { readBytes: async () => bytes, readText }
-    const store = new EditorResourceRegistry({
-      ...context,
-      deleteFile,
-      readExternalText: readText
-    })
+    const store = new EditorResourceRegistry(
+      editorServices({
+        ...context,
+        deleteFile,
+        readExternalText: readText
+      })
+    )
     const texture = acquireTextureResource(path, store)
     const { studio, stop } = createRoot(stop => ({
       stop,
@@ -716,8 +723,7 @@ describe('studio side files', () => {
         isShown: () => true,
         path: () => path,
         context: () => context,
-        resource: () => texture.resource,
-        previewUpdated: () => {}
+        resource: () => texture.resource
       })
     }))
     try {
@@ -757,20 +763,19 @@ describe('studio side files', () => {
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
       }
     }
-    const store = new EditorResourceRegistry(context)
-    store.bindServices(context)
+    const store = new EditorResourceRegistry(editorServices(context))
+    store.bindServices(editorServices(context))
     const texture = acquireTextureResource(path, store)
     /** The document that the studio showed, and what stands for all that a studio holds. */
     async function openAndClose() {
-      const view = { previewUpdated: () => {} }
+      const view = { isShown: true }
       const { studio, stop } = createRoot(stop => ({
         stop,
         studio: createTextureStudio({
-          isShown: () => true,
+          isShown: () => view.isShown,
           path: () => path,
           context: () => context,
-          resource: () => texture.resource,
-          previewUpdated: () => view.previewUpdated()
+          resource: () => texture.resource
         })
       }))
       await vi.waitFor(() => {

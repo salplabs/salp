@@ -5,10 +5,12 @@ import type { SessionDefinition } from './editorDefinitions'
 import type { PaneModel, PaneStatus, TextPane } from './editorPane'
 import type { IdeTab } from './ideTabs'
 import type { PaneContent, SessionPane } from './paneInput'
+import type { TabDefinition } from './tabDefinition'
 
 /** What the app knows about an editor from the start, and how to get the rest. */
 export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
   kind: Tab['kind']
+  tab: IdeTab extends Tab ? TabDefinition : TabDefinition<Tab>
   /** The entries of this editor in "Open with". */
   openers?: readonly FileOpenerDefinition[]
   /**
@@ -65,7 +67,7 @@ export const editorParts = <Tab extends IdeTab, Model extends PaneModel>(parts: 
 
 type TabOf<Kind extends IdeTab['kind']> = Extract<IdeTab, { kind: Kind }>
 
-/** Describes an editor for the list in `solid/features/editors.ts`. */
+/** Describes an editor for the list in `solid/editors.ts`. */
 export function defineEditor<Kind extends IdeTab['kind']>(
   definition: { kind: Kind } & EditorDefinition<TabOf<NoInfer<Kind>>>
 ): EditorDefinition<TabOf<NoInfer<Kind>>> {

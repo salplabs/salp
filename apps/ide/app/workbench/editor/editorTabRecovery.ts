@@ -1,16 +1,17 @@
-import type { IdeTab } from './ideTabs'
+import { editorCatalog } from './editorCatalog'
+import { isSourceDocumentTab, type IdeTab, type IdeTabGroupView } from './ideTabs'
+import { mediaKindForPath } from './mediaKinds'
 
-/** Data retained independently from a mounted pane or its runtime resources. */
 /**
- * `baseline` is the disk version a draft was based on: `null` when the file was
+ * Unsaved work as it is stored. `baseline` is the disk version a draft was based on: `null` when the file was
  * confirmed absent, missing (`undefined`) when unknown, which restores as a conflict.
  */
 export type EditorRecoveryDraft =
   | { kind: 'text'; path: string; source: string; baseline?: string | null }
   | { kind: 'binary'; path: string; bytes: Uint8Array; baseline?: Uint8Array | null }
-  | { kind: 'session'; path: string; type: string; value: unknown; editorKind?: string }
+  | { kind: 'session'; path: string; type: string; value: unknown }
 
-/** Persisted records do not carry executable lifecycle or live preview ownership. */
+/** A stored tab. Another version can have written it, so nothing about it is certain. */
 export type SerializedEditorTab = Record<string, unknown>
 
 /** Portable view identity only; bookmarks never carry working copies or runtime ownership. */
@@ -23,8 +24,6 @@ const runtimeFields = new Set([
   'id',
   'objectUrl',
   'projectPath',
-  'lifecycle',
-  'presentation',
   'source',
   'content',
   'bytes',
@@ -61,13 +60,6 @@ export function portableEditorTab(value: unknown): PortableEditorTab | null {
   return JSON.parse(JSON.stringify(record)) as PortableEditorTab
 }
 
-type EditorRecoveryTabInput = {
-  id: string
-  path: string
-  title?: string
-  preview?: boolean
-}
-
 export function isRecoveryPath(path: unknown): path is string {
   return (
     typeof path === 'string' &&
@@ -78,73 +70,84 @@ export function isRecoveryPath(path: unknown): path is string {
   )
 }
 
-/** Select common cold factory inputs without copying persisted runtime fields. */
-export function recoveryTabInput(serialized: SerializedEditorTab): EditorRecoveryTabInput | null {
-  if (
-    !serialized ||
-    typeof serialized !== 'object' ||
-    typeof serialized.id !== 'string' ||
-    !serialized.id ||
-    !isRecoveryPath(serialized.path)
+/** What all stored tabs have, checked. */
+export type RestoredTabInput = { id: string; path: string; title?: string; preview?: boolean }
+
+/** Whether the tab opens again after a restart. */
+export const isRestorable = (tab: IdeTab): boolean => !!editorCatalog().tab(tab.kind)?.restore
+
+/** Creates a stored tab again. Its editor doesn't have to be loaded. */
+export function restoredTab(stored: SerializedEditorTab): IdeTab | null {
+  const { kind, id, path, title, preview } = stored
+  const definition = typeof kind === 'string' ? editorCatalog().tab(kind) : undefined
+  const isPathless = definition?.keepsFile === false && path === ''
+  if (!definition?.restore || typeof id !== 'string' || !id) return null
+  if (!isPathless && !isRecoveryPath(path)) return null
+  const tab: IdeTab | null = definition.restore(
+    {
+      id,
+      path: path as string,
+      ...(typeof title === 'string' ? { title } : {}),
+      ...(typeof preview === 'boolean' ? { preview } : {})
+    },
+    stored
   )
-    return null
-  return {
-    id: serialized.id,
-    path: serialized.path,
-    ...(typeof serialized.title === 'string' ? { title: serialized.title } : {}),
-    ...(typeof serialized.preview === 'boolean' ? { preview: serialized.preview } : {})
-  }
-}
-
-export type EditorTabRecoveryContext = {
-  /** Current project root/location; never trust a persisted absolute project root. */
-  projectPath: string
-  /** Read current disk bytes, with the newest binary draft as a missing-file fallback. */
-  readBytes(path: string): Promise<Uint8Array | null>
-  /** A tab that was open stays when `readBytes` fails, and reads its file again when it shows. */
-  keepsUnreadTabs?: boolean
-  /** Async factories must release allocations and return null after activation changes. */
-  isCurrent(): boolean
-}
-
-/** Feature factories reconstruct cold lifecycle/presentation and any preview leases. */
-export interface EditorTabRecovery<Tab extends IdeTab = IdeTab> {
-  /** Additional portable view metadata only, excluding buffers, resource payloads and owner IDs. */
-  serializeTab?(tab: Tab): SerializedEditorTab
-  restoreTab(
-    serialized: SerializedEditorTab,
-    context: EditorTabRecoveryContext
-  ): Tab | null | Promise<Tab | null>
-  /** Create a suitable owner when a retained draft has no tab in the saved layout. */
-  openDraft?(
-    draft: EditorRecoveryDraft,
-    context: EditorTabRecoveryContext
-  ): Tab | null | Promise<Tab | null>
-  /** Release a revived tab abandoned before its ownership transfers to a group. */
-  releaseTab?(tab: Tab): void
-}
-
-/** Gives a tab what it shows of its file. Null when the file is gone. */
-export async function restoreWithBytes<T extends IdeTab & { path: string }>(
-  tab: T,
-  context: EditorTabRecoveryContext,
-  fill: (tab: T, bytes: Uint8Array) => void | Promise<void>
-): Promise<T | null> {
-  let bytes: Uint8Array | null
-  try {
-    bytes = await context.readBytes(tab.path)
-  } catch (cause) {
-    if (!context.keepsUnreadTabs) throw cause
-    tab.readAgain = async current => {
-      const unread = current as T
-      const bytes = await context.readBytes(unread.path)
-      if (!bytes) throw new Error(`${unread.path} no longer exists.`)
-      await fill(unread, bytes)
-      delete unread.readAgain
-    }
-    return tab
-  }
-  if (!bytes || !context.isCurrent()) return null
-  await fill(tab, bytes)
+  if (!tab) return null
+  if (stored.readonly === true) tab.readonly = true
+  const featureSlot = recoveryFeatureSlot(stored.featureSlot)
+  if (featureSlot) tab.featureSlot = featureSlot
   return tab
+}
+
+/** What a saved group keeps of a tab, for every window and without unsaved work. */
+export function portableTab(tab: IdeTab): PortableEditorTab {
+  const definition = editorCatalog().tab(tab.kind)
+  if (!definition?.restore) throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)
+  const { view = [], paths = [], saved } = definition
+  const fields = tab as unknown as SerializedEditorTab
+  const descriptor = portableEditorTab({
+    ...Object.fromEntries([...view, ...paths].map(field => [field, fields[field] ?? null])),
+    ...saved?.(tab),
+    kind: tab.kind,
+    path: tab.path,
+    ...(tab.readonly ? { readonly: true } : {}),
+    ...(isSourceDocumentTab(tab) ? { sourceDocument: true } : {})
+  })
+  if (!descriptor) throw new Error(`The ${tab.kind} view has data that cannot be saved.`)
+  return descriptor
+}
+
+/** Creates the tab for unsaved work that no stored tab shows. */
+export function tabForDraft(draft: EditorRecoveryDraft): IdeTab | null {
+  for (const { tab } of editorCatalog().definitions) {
+    const opened = tab.openDraft?.(draft)
+    if (opened) return opened
+  }
+  return null
+}
+
+/** Whether a tab is of no use without its file. Other editors say what is missing. */
+export const needsFile = (tab: IdeTab): boolean =>
+  !isSourceDocumentTab(tab) && mediaKindForPath(tab.path) !== null
+
+export function recoveryFeatureSlot(value: unknown): IdeTabGroupView | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const stored = value as Partial<IdeTabGroupView>
+  return typeof stored.id === 'string' &&
+    stored.id.length > 0 &&
+    stored.id.length <= 1024 &&
+    (stored.groupKey === null ||
+      (typeof stored.groupKey === 'string' && stored.groupKey.length <= 4096)) &&
+    (stored.groupLabel === undefined ||
+      (typeof stored.groupLabel === 'string' && stored.groupLabel.length <= 1024)) &&
+    (stored.memberPath === undefined || isRecoveryPath(stored.memberPath)) &&
+    typeof stored.selected === 'boolean'
+    ? {
+        id: stored.id,
+        groupKey: stored.groupKey,
+        ...(stored.groupLabel ? { groupLabel: stored.groupLabel } : {}),
+        ...(stored.memberPath ? { memberPath: stored.memberPath } : {}),
+        selected: stored.selected
+      }
+    : undefined
 }

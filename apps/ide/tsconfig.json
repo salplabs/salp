@@ -21,6 +21,7 @@
   },
   "include": [
     "app/**/*.ts",
+    "app/**/*.tsx",
     "solid/**/*.ts",
     "solid/**/*.tsx",
     "sidecar/**/*.ts",
@@ -31,6 +32,8 @@
     "vite.config.ts"
   ],
   "exclude": [
+    "app/features/*/ui/**/*.test.ts",
+    "app/features/*/ui/**/*.test.tsx",
     "solid/**/*.test.ts",
     "solid/**/*.test.tsx",
     "sidecar/**/*.test.ts",

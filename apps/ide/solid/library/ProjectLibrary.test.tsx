@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
-import { useToast } from '../../app/composables/useToast'
+import { useToast } from '../../app/shell/useToast'
 import type { CreateProjectResult } from '../../app/utils/libraryTypes'
 import { testState } from '../testState'
 import type { LibraryDependencies } from '../runtime/serviceContracts'

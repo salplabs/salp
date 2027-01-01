@@ -44,8 +44,10 @@ describe('layered preview reads', () => {
         /requestVanilla(?:Find|IndexData|ModelAssets|FeatureVisual|FeatureGroup|TextureFiles|WorldBlocks)\b/
       )
     ).toEqual([])
-    const services = files.find(file => file.path === 'app/composables/useIdePreviewServices.ts')!
-    expect(services.text).toContain('layeredFiles(')
+    expect(using(/\blayeredFiles\(/)).toEqual(
+      expect.arrayContaining(['app/files/projectFileServices.ts'])
+    )
+    const services = files.find(file => file.path === 'app/files/useIdePreviewServices.ts')!
     expect(services.text).toContain('indexedConnection(opened) ?? vanillaQueries')
     expect(services.text).toMatch(
       /requestFeatureVisual\(layeredQueries\(opened\), path, await releaseFor\(path\)\)/
@@ -54,7 +56,8 @@ describe('layered preview reads', () => {
 
   it('reads every studio file through the shared layered reader', () => {
     for (const path of [
-      'app/composables/useIdePreviewServices.ts',
+      'app/files/projectFileServices.ts',
+      'app/files/useIdePreviewServices.ts',
       'app/features/voxel-studio/engine/blockTextures.ts',
       'app/features/shared/worldBlocks.ts',
       'app/session/features.ts'

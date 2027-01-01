@@ -1,10 +1,12 @@
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { IdeDocuments } from '~/composables/useIdeDocuments'
-import { isNotFound, onDisk } from '~/utils/notFound'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
+import { onDisk } from '~/utils/notFound'
 import type { AnyEditorResource } from '../resources/editorResources'
-import type { EditorTabRecoveryContext, SerializedEditorTab } from './editorTabRecovery'
-import type { IdeTab } from './ideTabs'
-import { isBinary, isDraftPath, isExternalPath } from './recoveryCapture'
+import { editorCatalog } from './editorCatalog'
+import { needsFile, restoredTab, tabForDraft } from './editorTabRecovery'
+import { groupsWith } from './ideGroups'
+import { isSourceDocumentTab, type IdeTab } from './ideTabs'
+import { isBinary, isExternalPath } from './recoveryCapture'
 import { withLeftPlaces } from './reloadPlaces'
 import { sameRecoveryBytes, type RecoveredWork, type RecoveryDraft } from './workspaceRecovery'
 
@@ -23,6 +25,10 @@ type RestoreOptions = {
   restoredTabs: WeakSet<IdeTab>
 }
 
+/** Loads the code of these tabs. If that fails, the pane of the tab says so. */
+const loadEditors = (tabs: readonly IdeTab[]) =>
+  Promise.allSettled(tabs.map(tab => editorCatalog().ensure(tab.kind)))
+
 const bytesOf = (bytes: ArrayLike<number>) => new Uint8Array(bytes)
 
 /**
@@ -34,22 +40,11 @@ export function createRecoveryRestore(options: RestoreOptions) {
   const { tabHost, groupStore, resources } = documents
   const readText = (path: string) => onDisk(() => project.fs.readText(path))
 
-  const tabContext: EditorTabRecoveryContext = {
-    projectPath: project.locationKey,
-    isCurrent,
-    keepsUnreadTabs: true,
-    async readBytes(path) {
-      if (!isDraftPath(path)) return null
-      try {
-        return bytesOf(await project.fs.readBytes(path))
-      } catch (cause) {
-        // A missing asset can still retain its saved tab and view state.
-        const draft = draftsNow().find(draft => draft.kind === 'binary' && draft.path === path)
-        if (draft?.kind === 'binary') return bytesOf(draft.bytes)
-        if (isNotFound(cause)) return null
-        throw cause
-      }
-    }
+  /** Whether there is a file or a draft of it. */
+  async function exists(path: string): Promise<boolean> {
+    if (draftsNow().some(draft => draft.kind === 'binary' && draft.path === path)) return true
+    // It fails if the file cannot be read right now.
+    return project.fs.exists(path).catch(() => true)
   }
 
   /** Opens the text files, with their drafts. Returns the files that are gone. */
@@ -89,42 +84,28 @@ export function createRecoveryRestore(options: RestoreOptions) {
     work: RecoveredWork,
     missing: ReadonlySet<string>
   ): Promise<readonly IdeTab[]> {
-    const descriptors = work.tabs.flatMap((stored): SerializedEditorTab[] => {
-      const { path } = stored
-      if (typeof path === 'string' && missing.has(path)) return []
-      if (!stored.sourceDocument) return [stored]
-      return isDraftPath(path) && documents.getResource(path) ? [stored] : []
+    const restored = work.tabs.flatMap(stored => {
+      const tab = restoredTab(stored)
+      if (!tab || missing.has(tab.path)) return []
+      if (isSourceDocumentTab(tab) && !documents.getResource(tab.path)) return []
+      return tabHost.sourcePaths(tab).some(isExternalPath) ? [] : [tab]
     })
-    // Tab restores are independent disk and module loads: start them together and adopt in stored
-    // order.
-    const results = await Promise.allSettled(
-      descriptors.map(descriptor => tabHost.restoreTab(descriptor, tabContext))
+    const canShow = await Promise.all(
+      restored.map(async tab => !needsFile(tab) || (await exists(tab.path)))
     )
-    const revived = results.flatMap(result =>
-      result.status === 'fulfilled' && result.value ? [result.value] : []
-    )
-    const failure = results.find(result => result.status === 'rejected')
-    if (failure || !isCurrent()) {
-      for (const tab of revived) tabHost.releaseRecoveryTab(tab)
-      if (failure) throw failure.reason
-      return []
-    }
-    const isInProject = (tab: IdeTab) =>
-      tabHost.sourcePaths(tab).every(path => !isExternalPath(path))
-    const tabs = revived.filter(isInProject)
-    for (const tab of revived) if (!isInProject(tab)) tabHost.releaseRecoveryTab(tab)
+    if (!isCurrent()) return []
+    const tabs = restored.filter((_, index) => canShow[index])
+    // The layout waits for the editors that it shows, so that none of them arrives late.
+    const shown = new Set(groupsWith(work.groups, tabs).map(group => group.activeTabId))
+    await loadEditors(tabs.filter(tab => shown.has(tab.id)))
+    if (!isCurrent()) return []
 
-    const replaced = groupStore.listTabs().filter(tab => !tabs.includes(tab))
-    let isAdopted = false
-    try {
-      documents.tabState.seed(withLeftPlaces(options.projectKey, work.viewStates))
-      groupStore.restoreLayout(work.groups, tabs, work.focusedGroupId, work.tabGroups)
-      isAdopted = true
-    } finally {
-      if (!isAdopted) for (const tab of tabs) tabHost.releaseRecoveryTab(tab)
-    }
-    for (const tab of replaced) if (options.restoredTabs.has(tab)) tabHost.releaseRecoveryTab(tab)
+    const replaced = groupStore.listTabs()
+    documents.tabState.seed(withLeftPlaces(options.projectKey, work.viewStates))
+    groupStore.restoreLayout(work.groups, tabs, work.focusedGroupId, work.tabGroups)
     for (const tab of tabs) options.restoredTabs.add(tab)
+    // So that a hidden tab shows at once later.
+    void loadEditors(tabs)
     reopenTabs(replaced.filter(tab => !options.restoredTabs.has(tab)))
     return tabs
   }
@@ -144,16 +125,9 @@ export function createRecoveryRestore(options: RestoreOptions) {
         .find(entry => entry.tab && entry.tab !== tab && tabHost.identity(entry.tab) === identity)
       if (duplicate?.tab) {
         groupStore.setActive(duplicate.group.id, duplicate.tab.id)
-        tabHost.releaseRecoveryTab(tab)
         continue
       }
-      // `openEditorTab` releases the previews it replaces.
-      const result = documents.openEditorTab(
-        tab as IdeTab & { path: string },
-        existing => tabHost.identity(existing) === identity,
-        { preserveViewIdentity: true }
-      )
-      if (result.tab !== tab) tabHost.releaseRecoveryTab(tab)
+      documents.openEditorTab(tab, undefined, { preserveViewIdentity: true })
     }
   }
 
@@ -165,24 +139,13 @@ export function createRecoveryRestore(options: RestoreOptions) {
     const find = () => resources.forPath(draft.path).find(accepts)
     const owner = find()
     if (owner) return owner
-    const candidate = await tabHost.openDraft(draft, tabContext)
+    const candidate = tabForDraft(draft)
     if (!candidate) return undefined
-    if (!isCurrent()) {
-      tabHost.releaseRecoveryTab(candidate)
-      return undefined
-    }
-    let isAdopted = false
-    try {
-      const { tab } = documents.openEditorTab(
-        candidate,
-        tab => tabHost.identity(tab) === tabHost.identity(candidate)
-      )
-      isAdopted = tab === candidate
-      options.restoredTabs.add(tab)
-      tabHost.acquire(tab)
-    } finally {
-      if (!isAdopted) tabHost.releaseRecoveryTab(candidate)
-    }
+    await editorCatalog().ensure(candidate.kind)
+    if (!isCurrent()) return undefined
+    const { tab } = documents.openEditorTab(candidate, undefined, { preserveViewIdentity: true })
+    options.restoredTabs.add(tab)
+    tabHost.acquire(tab)
     return find()
   }
 
@@ -225,20 +188,23 @@ export function createRecoveryRestore(options: RestoreOptions) {
     restoreTexts,
     restoreTabs,
     /** Opens the sessions of hidden tabs that a draft needs. All others stay closed. */
-    acquireOwners(tabs: readonly IdeTab[], failed: (cause: unknown) => void): void {
+    async acquireOwners(tabs: readonly IdeTab[], failed: (cause: unknown) => void): Promise<void> {
       const needed = new Set(
         draftsNow()
           .filter(draft => draft.kind !== 'text')
           .map(draft => draft.path)
       )
-      for (const tab of tabs) {
-        if (!tabHost.sourcePaths(tab).some(path => needed.has(path))) continue
-        try {
-          tabHost.acquire(tab)
-        } catch (cause) {
-          failed(cause)
-        }
-      }
+      const owners = tabs.filter(tab => tabHost.sourcePaths(tab).some(path => needed.has(path)))
+      await Promise.all(
+        owners.map(async tab => {
+          try {
+            await editorCatalog().ensure(tab.kind)
+            if (isCurrent() && groupStore.getTab(tab.id) === tab) tabHost.acquire(tab)
+          } catch (cause) {
+            failed(cause)
+          }
+        })
+      )
     },
     /** Puts a draft into its editor. False if it has to stay stored. */
     async replay(draft: RecoveryDraft): Promise<boolean> {
