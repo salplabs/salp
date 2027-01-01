@@ -206,7 +206,7 @@ async fn write_text<H: Host + ?Sized>(
     let relative = project_target(&root_path, &path)?;
     host.admit_project(&root_path)?
         .source_fs
-        .write_string(&relative, &content)
+        .save(&relative, content.as_bytes())
         .await
         .map_err(service_fs)?;
     Ok(FsResponse::Empty)
@@ -255,7 +255,7 @@ async fn write_bytes<H: Host + ?Sized>(
     let relative = project_target(root_path, path)?;
     host.admit_project(root_path)?
         .source_fs
-        .write(&relative, bytes)
+        .save(&relative, bytes)
         .await
         .map_err(service_fs)?;
     Ok(FsResponse::Empty)
@@ -293,7 +293,7 @@ async fn write_files<H: Host + ?Sized>(
     // race a refresh/retry against still-running writes from this batch.
     let results = futures_util::stream::iter(files.into_iter().map(|(path, contents)| {
         let fs = &fs;
-        async move { fs.write(&path, contents.as_ref()).await.map_err(service_fs) }
+        async move { fs.save(&path, contents.as_ref()).await.map_err(service_fs) }
     }))
     .buffer_unordered(COPY_CONCURRENCY);
     use futures_util::StreamExt;

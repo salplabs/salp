@@ -257,6 +257,12 @@ pub trait ProjectFs: Send + Sync {
     /// Write bytes, creating parent directories as needed.
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()>;
 
+    /// [`Self::write`] for what the user saves: once it returns, the system has
+    /// the new text on the disk, or the file still has the old one.
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.write(path, bytes)
+    }
+
     /// Publish a new file or append to an existing one without truncating
     /// its original contents on failure. When present, `original_len` is
     /// the length of the original prefix of `bytes`. The caller supplies

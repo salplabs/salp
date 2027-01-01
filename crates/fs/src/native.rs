@@ -333,7 +333,7 @@ impl NativeFs {
                         let result = if full_disk.load(Ordering::Relaxed) {
                             Err(std::io::ErrorKind::StorageFull.into())
                         } else {
-                            write_file(&full, bytes.bytes())
+                            write_file(&full, bytes.bytes()).map(drop)
                         };
                         if let Err(error) = &result {
                             if error.kind() == std::io::ErrorKind::StorageFull {
@@ -670,7 +670,7 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> 
 ///
 /// An existing file isn't emptied first: cutting off what is too long and writing
 /// over the rest takes half the time, as the blocks are not freed in between.
-fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -691,7 +691,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         return Err(error);
     }
-    Ok(())
+    Ok(file)
 }
 
 /// [`write_file`] for what can't be built again: a full disk leaves the old text.
@@ -700,22 +700,30 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// need some too, as a file may share its blocks with a copy or a snapshot. A file
 /// that is replaced instead would lose its links and tags, and give its folder a
 /// new time, after which discovery walks the project again.
+///
+/// `sync` is [`on_disk`] for what the user saves. On a full disk, APFS accepts new
+/// text for a file that shares its blocks and drops it later; only `fsync` tells.
+/// Tests pass an error here, as that takes a full volume with a cloned file.
 fn save_file(
     path: &Path,
     bytes: &[u8],
     mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut old = Vec::new();
     let mut options = std::fs::OpenOptions::new();
-    let Ok(mut file) = options.read(true).write(true).open(path) else {
-        return write_file(path, bytes);
+    let mut file = match options.read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(_) => return sync(&write_file(path, bytes)?),
     };
-    if file.read_to_end(&mut old)? == 0 {
-        return write_file(path, bytes);
+    file.read_to_end(&mut old)?;
+    if old.is_empty() && bytes.is_empty() {
+        // Only this gives the file a new time.
+        return write_file(path, bytes).map(drop);
     }
     let (start, end) = bytes.split_at(bytes.len().min(old.len()));
-    let mut save = || {
+    let save = || {
         if !end.is_empty() {
             write(&mut file, end)?;
         }
@@ -724,7 +732,7 @@ fn save_file(
         if bytes.len() < old.len() {
             file.set_len(bytes.len() as u64)?;
         }
-        Ok(())
+        sync(&file)
     };
     save().inspect_err(|_| {
         // What was written over has blocks of its own by now. Where that ended,
@@ -733,6 +741,57 @@ fn save_file(
         let _ = file.write_all(&old);
         let _ = file.set_len(old.len() as u64);
     })
+}
+
+/// Wait until the system has given a file's contents to the disk. On macOS,
+/// `sync_data` would also wait for the disk to empty its own cache.
+fn on_disk(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let synced = {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn fsync(file: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: the file is open.
+        match unsafe { fsync(file.as_raw_fd()) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let synced = file.sync_data();
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    // Some network volumes can't tell.
+    synced.or_else(|error| match error.kind() {
+        InvalidInput | Unsupported => Ok(()),
+        _ => Err(error),
+    })
+}
+
+impl NativeFs {
+    fn save_synced<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+        bytes: &'a [u8],
+        sync: fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let full = self.resolve_mut(path)?;
+            if let Some(parent) = full.parent() {
+                self.prepare_internal(parent).await;
+                fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
+            }
+            let bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || {
+                save_file(&full, &bytes, std::io::Write::write_all, sync)
+            })
+            .await
+            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+            .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
+        })
+    }
 }
 
 impl ProjectFs for NativeFs {
@@ -943,20 +1002,11 @@ impl ProjectFs for NativeFs {
     }
 
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            let full = self.resolve_mut(path)?;
-            if let Some(parent) = full.parent() {
-                self.prepare_internal(parent).await;
-                fs::create_dir_all(parent)
-                    .await
-                    .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
-            }
-            let bytes = bytes.to_vec();
-            tokio::task::spawn_blocking(move || save_file(&full, &bytes, std::io::Write::write_all))
-                .await
-                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-                .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
-        })
+        self.save_synced(path, bytes, |_| Ok(()))
+    }
+
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.save_synced(path, bytes, on_disk)
     }
 
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
@@ -1724,22 +1774,27 @@ mod tests {
     fn a_save_on_a_full_disk_keeps_the_old_text() {
         use std::io::Write;
         let path = std::env::temp_dir().join(format!("salp-fs-full-{}", std::process::id()));
+        let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
         let mut results = Vec::new();
         for (new, writes) in [("new text", 1), ("new", 1), ("a longer new text", 2)] {
             // The last round has enough space.
-            for space in 0..=writes {
+            for space in 0..=writes + 1 {
+                let enough = space > writes;
                 std::fs::write(&path, b"old text").unwrap();
                 let mut done = 0;
-                let saved = save_file(&path, new.as_bytes(), |file, part| {
+                let write = |file: &mut std::fs::File, part: &[u8]| {
                     done += 1;
                     if done > space {
                         file.write_all(&part[..2])?;
-                        return Err(std::io::ErrorKind::StorageFull.into());
+                        return Err(full());
                     }
                     file.write_all(part)
-                });
+                };
+                // The round before the last only finds out at the end.
+                let sync = |_: &std::fs::File| if enough { Ok(()) } else { Err(full()) };
+                let saved = save_file(&path, new.as_bytes(), write, sync);
                 let text = std::fs::read_to_string(&path).unwrap();
-                results.push((saved.is_ok(), text, space == writes, new));
+                results.push((saved.is_ok(), text, enough, new));
             }
         }
         std::fs::remove_file(&path).unwrap();
