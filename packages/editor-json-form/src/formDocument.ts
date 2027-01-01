@@ -978,11 +978,12 @@ export class FormDocument {
 
   private list(): void {
     const { tape, rows } = this
+    const before = rows.count
     rows.clear()
     const { isPaged, query } = this
     this.root = this.findBase()
     if (this.root === NONE) {
-      rows.shape.length = 0
+      rows.release(before)
       this.active = NONE
       return
     }
@@ -1003,7 +1004,7 @@ export class FormDocument {
       else this.listMembers(this.root, this.shapeOf(this.root, declared), 0, NONE, false)
     }
     if (!query && !this.root) this.commentsBefore(Infinity, 0, 0, NONE)
-    rows.shape.length = rows.count
+    rows.release(before)
     this.active = this.findPlace()
   }
 

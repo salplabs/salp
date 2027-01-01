@@ -51,10 +51,10 @@ describe('kinds of groups', () => {
     const form = open({ a: { x: 1, y: 2 } })
     set(form, { '/a': group({ x: {}, y: {} }) })
     form.setOpen(form.tape.find('/a'), false)
-    expect(form.rows.shape).toHaveLength(form.rows.count)
+    expect(form.rows.shape.slice(form.rows.count).some(Boolean)).toBe(false)
     form.setOpen(form.tape.find('/a'), true)
     form.setOpen(0, false)
-    expect(form.rows.shape).toHaveLength(form.rows.count)
+    expect(form.rows.shape.slice(form.rows.count).some(Boolean)).toBe(false)
     expect(form['part'].shape.some(Boolean)).toBe(false)
   })
 

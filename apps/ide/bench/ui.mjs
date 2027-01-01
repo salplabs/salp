@@ -79,7 +79,8 @@ async function startupSize(folder) {
   return bytes / 1024
 }
 
-async function measure(browser, url) {
+/** `progress.step` tells what was measured last, in case the browser stops to answer. */
+async function measure(browser, url, progress) {
   const { evaluate, load, mouse } = browser
   await load(`${url}manifest.webmanifest`, 'document.readyState === "complete"')
   const files = studioFiles().map(([path, content]) =>
@@ -191,6 +192,7 @@ async function measure(browser, url) {
    */
   const run = async (name, count, gap, step, reset, { once = false, keeps = false } = {}) => {
     if (!isWanted(name)) return
+    progress.step = name
     const repeat = async (times, measured, wait = gap) => {
       const values = []
       for (let index = 0; index < times; index++) {
@@ -399,8 +401,11 @@ const serve = outDir =>
 async function measureOnce(server) {
   const open = isWebKit ? openWebKit : openBrowser
   const browser = await open({ size: '1440,900', scale: 1 })
+  const progress = { step: 'opening the project' }
   try {
-    return await measure(browser, server.resolvedUrls.local[0])
+    return await measure(browser, server.resolvedUrls.local[0], progress)
+  } catch (error) {
+    throw new Error(`${progress.step}: ${error.message}`, { cause: error })
   } finally {
     await browser.close()
   }
@@ -419,9 +424,15 @@ const downloads = await Promise.all(folders.map(startupSize))
 /** For each build, what every round measured. */
 const measured = folders.map(() => [])
 try {
-  for (let round = 0; round < rounds; round++) {
-    const results = await Promise.all(servers.map(measureOnce))
-    results.forEach((result, index) => measured[index].push(result))
+  for (let round = 1; round <= rounds; round++) {
+    try {
+      const results = await Promise.all(servers.map(measureOnce))
+      results.forEach((result, index) => measured[index].push(result))
+    } catch (error) {
+      // The other rounds took minutes and still count.
+      console.error(`Round ${round} of ${rounds} failed in "${error.message}"`)
+      process.exitCode = 1
+    }
   }
 } finally {
   await Promise.all(others.map(other => other.terminate()))
@@ -439,13 +450,15 @@ const UNITS = {
   kept: 'KiB',
   calls: ''
 }
+if (!measured[0].length) process.exit()
+const finished = measured[0].length
 const names = Object.keys(measured[0][0].results)
 const middle = (runs, read) => median(runs.map(read))
 
 /** Two builds side by side, "before → after". */
 function compare() {
   console.log(
-    `${fileCount} files, median of ${rounds} browsers, "before → after", both builds at once, no limits checked`
+    `${fileCount} files, median of ${finished} browsers, "before → after", both builds at once, no limits checked`
   )
   const cell = (label, read, unit) => {
     const [before, after] = measured.map(runs => middle(runs, read))
@@ -470,7 +483,7 @@ async function checkLimits() {
       : {}
   const [runs] = measured
   const mode = quick || isWebKit ? 'no limits checked' : '"measured of limit"'
-  console.log(`${fileCount} files, median of ${rounds} browsers, ${mode}`)
+  console.log(`${fileCount} files, median of ${finished} browsers, ${mode}`)
   for (const name of names) {
     const cells = Object.entries(UNITS).map(([kind, unit]) =>
       report(
