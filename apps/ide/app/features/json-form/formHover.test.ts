@@ -48,6 +48,22 @@ it('explains what is wrong in a row, and fixes it', async () => {
     return found!
   })
   expect(popup.textContent).toBe('No asd here.Change to cowenum')
+
+  // Without a pointer, the menu opens it.
+  json.hideHover()
+  expect(popup.hidden).toBe(true)
+  const explain = () => {
+    json.menu()
+    json.menuItems.now[0]!.find(({ id }) => id === 'explain')!.onSelect!()
+  }
+  explain()
+  await vi.waitFor(() => expect(popup.hidden).toBe(false))
+  view.go(1)
+  expect(popup.hidden).toBe(true)
+  view.go(0)
+  explain()
+  await vi.waitFor(() => expect(popup.hidden).toBe(false))
+
   popup.querySelector('button')!.click()
   expect(JSON.parse(text.text.toString())).toEqual({ kind: 'cow', fine: 1 })
   expect(popup.hidden).toBe(true)

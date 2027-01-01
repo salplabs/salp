@@ -1,5 +1,5 @@
-import { onSettled } from 'solid-js'
-import { ContextMenu } from '@salplabs/ui'
+import { onCleanup, onSettled } from 'solid-js'
+import { ContextMenu, onViewHidden } from '@salplabs/ui'
 import type { JsonForm } from '../../../app/features/json-form/jsonForm'
 
 /** Puts a form on the page. It draws itself, and only its menu is a component. */
@@ -16,6 +16,9 @@ export function JsonFormSurface(props: {
 }) {
   const { json } = props
   let parent!: HTMLDivElement
+  const hideHover = () => json.hideHover()
+  onViewHidden(hideHover)
+  onCleanup(hideHover)
   onSettled(() => {
     const { element } = json.view
     if (props.label) element.setAttribute('aria-label', props.label)

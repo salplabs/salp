@@ -19,6 +19,7 @@ export function hoverProblems(view: FormView): Hover {
     async ask(row) {
       const parts = form.problemsOf(row).map(problem => {
         const { help, severity, ...issue } = form.problems[problem]!
+        const message = form.messageOf(row, problem)
         const fixes = form.fixesOf(problem).map(fix => ({
           label: fix.title.replaceAll('`', ''),
           run() {
@@ -26,7 +27,7 @@ export function hoverProblems(view: FormView): Hover {
             form.fix(problem, fix)
           }
         }))
-        const diagnostic = { ...issue, severity: SEVERITIES[severity], data: { help } }
+        const diagnostic = { ...issue, message, severity: SEVERITIES[severity], data: { help } }
         return problemElement(diagnostic, fixes, DOCUMENTATION_HOST)
       })
       const { name, description } = view.meaningOf(row)

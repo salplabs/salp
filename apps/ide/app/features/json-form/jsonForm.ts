@@ -67,17 +67,18 @@ export class JsonForm implements FormHost {
     this.view = new FormView(this.form, this)
     const share = Number(localStorage.getItem(NAME_SHARE))
     if (share) this.view.setNameShare(share)
-    this.form.subscribe(isSameShape => {
-      // What is wrong with the active row can be something else now.
-      if (!isSameShape) this.describe()
-    })
-    this.view.element.addEventListener('pointerenter', this.explainProblems, { once: true })
+    this.view.element.addEventListener('pointerenter', () => void this.loadHover(), { once: true })
   }
 
-  /** Nobody needs the explanations before there is a pointer on the form. */
-  private readonly explainProblems = async (): Promise<void> => {
+  /** Nobody needs the explanations before there is a pointer on the form, or before they ask. */
+  private async loadHover(): Promise<Hover | undefined> {
     const { hoverProblems } = await import('./formHover')
-    if (!this.isGone) this.hover = hoverProblems(this.view)
+    if (!this.isGone) return (this.hover ??= hoverProblems(this.view))
+  }
+
+  /** A popup about a row is not a part of the form, so it would stay when the form hides. */
+  hideHover(): void {
+    this.hover?.hide()
   }
 
   setReadonly(isReadonly: boolean): void {
@@ -109,19 +110,29 @@ export class JsonForm implements FormHost {
   }
 
   menu(): void {
+    const { form } = this
     const shortcuts = shortcutsOf()
-    this.menuItems.set(
-      menuOf(this.view).map(group =>
-        group.map(({ id, label, icon, command, isDanger, run }) => ({
-          id,
-          label,
-          iconName: icon,
-          danger: isDanger,
-          shortcuts: command && shortcuts.get(command),
-          onSelect: run
-        }))
-      )
+    const groups: MenuItem[][] = menuOf(this.view).map(group =>
+      group.map(({ id, label, icon, command, isDanger, run }) => ({
+        id,
+        label,
+        iconName: icon,
+        danger: isDanger,
+        shortcuts: command && shortcuts.get(command),
+        onSelect: run
+      }))
     )
+    // For those who can't point at the row.
+    if (form.active !== NONE && form.severityOf(form.active))
+      groups.unshift([
+        {
+          id: 'explain',
+          label: 'Show what is wrong',
+          iconName: 'circle-alert',
+          onSelect: () => void this.explain(form.active)
+        }
+      ])
+    this.menuItems.set(groups)
   }
 
   copy(text: string): void {
@@ -130,6 +141,10 @@ export class JsonForm implements FormHost {
 
   drawn(first: number, last: number): void {
     this.schemas.show(first, last)
+  }
+
+  private async explain(row: number): Promise<void> {
+    await (await this.loadHover())?.showAt(row)
   }
 
   commentError(text: string): void {
@@ -142,6 +157,7 @@ export class JsonForm implements FormHost {
   }
 
   moved(): void {
+    this.hideHover()
     this.describe()
     this.onMoved?.()
   }
@@ -174,7 +190,8 @@ export class JsonForm implements FormHost {
     const severity = form.severityOf(row)
     if (severity) {
       const problem = form.problemsOf(row).find(at => form.problems[at]!.severity === severity)!
-      const { message, help } = form.problems[problem]!
+      const { help } = form.problems[problem]!
+      const message = form.messageOf(row, problem)
       return { name: '', text: help ? `${message} ${help}` : message, tone: severity }
     }
     const schema = form.schemaOf(row)
