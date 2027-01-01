@@ -1,0 +1,49 @@
+diff --git a/dist/dev-shared.js b/dist/dev-shared.js
+index 1b88dd0..5c6bf37 100644
+--- a/dist/dev-shared.js
++++ b/dist/dev-shared.js
+@@ -3363,7 +3363,11 @@ function enqueueSub(node) {
+ function actualInsertIntoHeap(n, heap) {
+   const parentHeight =
+     (n._parent?._root ? n._parent._parentComputed?._height : n._parent?._height) ?? -1;
+-  if (parentHeight >= n._height) n._height = parentHeight + 1;
++  if (parentHeight >= n._height) {
++    liftOwned(n, (n._height = parentHeight + 1));
++    for (let s = n._subs; s !== null; s = s._nextSub)
++      if (s._sub !== n._parent) insertIntoHeapHeight(s._sub, heap);
++  }
+   const height = n._height;
+   const heapAtHeight = heap._heap[height];
+   if (heapAtHeight === undefined) heap._heap[height] = n;
+diff --git a/dist/observe/core/heap.js b/dist/observe/core/heap.js
+index d97b1cc..adb2c9a 100644
+--- a/dist/observe/core/heap.js
++++ b/dist/observe/core/heap.js
+@@ -17,7 +17,10 @@ import { dirtyQueue } from "./scheduler.js";
+ 
+ function actualInsertIntoHeap(e, t) {
+     const E = (e._parent?.Ht ? e._parent.Pt?.lt : e._parent?.lt) ?? -1;
+-    if (E >= e.lt) e.lt = E + 1;
++    if (E >= e.lt) {
++        liftOwned(e, e.lt = E + 1);
++        for (let E = e.o; E !== null; E = E.t) if (E.u !== e._parent) insertIntoHeapHeight(E.u, t);
++    }
+     const n = e.lt;
+     const I = t.jt[n];
+     if (I === undefined) t.jt[n] = e; else {
+diff --git a/dist/prod/core/heap.js b/dist/prod/core/heap.js
+index 3e54bda..15af970 100644
+--- a/dist/prod/core/heap.js
++++ b/dist/prod/core/heap.js
+@@ -17,7 +17,10 @@ import { dirtyQueue } from "./scheduler.js";
+ 
+ function actualInsertIntoHeap(e, t) {
+     const E = (e._parent?.Qe ? e._parent.Ke?.he : e._parent?.he) ?? -1;
+-    if (E >= e.he) e.he = E + 1;
++    if (E >= e.he) {
++        liftOwned(e, e.he = E + 1);
++        for (let E = e.o; E !== null; E = E.t) if (E.u !== e._parent) insertIntoHeapHeight(E.u, t);
++    }
+     const n = e.he;
+     const I = t.et[n];
+     if (I === undefined) t.et[n] = e; else {

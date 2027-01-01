@@ -141,9 +141,11 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
       renderLabel={item => (
         <>
           <Show when={item().prefix}>
-            <span class="salp-command-prefix font-normal text-[var(--salp-text-muted)]">
-              {item().prefix}{' '}
-            </span>
+            {prefix => (
+              <span class="salp-command-prefix font-normal text-[var(--salp-text-muted)]">
+                {prefix()}{' '}
+              </span>
+            )}
           </Show>
           <span class="salp-command-label">
             {/* By position, so the next key changes the texts instead of making new elements. */}
@@ -156,10 +158,12 @@ export function SolidCommandBar(props: SolidCommandBarProps) {
             </For>
           </span>
           <Show when={item().suffix}>
-            <span class="salp-command-suffix font-normal text-[var(--salp-text-muted)]">
-              {' '}
-              {item().suffix}
-            </span>
+            {suffix => (
+              <span class="salp-command-suffix font-normal text-[var(--salp-text-muted)]">
+                {' '}
+                {suffix()}
+              </span>
+            )}
           </Show>
         </>
       )}

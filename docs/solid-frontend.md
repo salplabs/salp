@@ -72,10 +72,12 @@ pnpm -C apps/ide typecheck
 pnpm -C apps/ide test <file>
 pnpm -C apps/ide test:solid-lint      # wrong use of Solid 2
 pnpm -C apps/ide test:attribution     # slow or stuck async updates
+pnpm -C packages/ui test              # *.production.test.tsx runs on the build of Solid that users have
 pnpm -C packages/ui check:architecture
 ```
 
 ## Update Solid or ui-sdk
 
 - Solid's signals, renderer and compiler must have the same version, and `@ui-sdk/solid` must support it.
+- We patch `@solidjs/signals`, see `patchedDependencies` in `pnpm-workspace.yaml`. Try each new release without the patch: if `solidOrder.production.test.tsx` passes, delete the patch.
 - Update `@ui-sdk/core` and `@ui-sdk/solid` together. Then try pickers, menus inside dialogs, and tooltips in the gallery.

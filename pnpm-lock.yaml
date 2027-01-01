@@ -30,6 +30,9 @@ overrides:
   terser@5: 5.51.4
   '@vscode/vsce>minimatch': ^11.0.10
 
+patchedDependencies:
+  '@solidjs/signals@2.0.4': 2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165
+
 importers:
 
   .:
@@ -156,7 +159,7 @@ importers:
         version: link:../../packages/ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/web':
         specifier: 2.0.4
         version: 2.0.4(solid-js@2.0.4)
@@ -265,7 +268,7 @@ importers:
         version: link:../../packages/ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/web':
         specifier: 2.0.4
         version: 2.0.4(solid-js@2.0.4)
@@ -465,7 +468,7 @@ importers:
         version: link:../ui
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@solidjs/vite-plugin':
         specifier: 3.0.1
         version: 3.0.1(@babel/core@7.29.7(supports-color@10.2.2))(@solidjs/web@2.0.4(solid-js@2.0.4))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.36(typescript@7.1.2))(@vue/language-core@3.3.13)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(typescript@7.1.2)(vue-tsc@3.3.13(typescript@7.1.2))(yaml@2.9.1))(solid-js@2.0.4)
@@ -979,7 +982,7 @@ importers:
         version: link:../task-queue
       '@solidjs/signals':
         specifier: 2.0.4
-        version: 2.0.4
+        version: 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.26
         version: 0.1.0-beta.26
@@ -9847,7 +9850,7 @@ snapshots:
       '@solidjs/compiler-wasm32-wasi': 2.0.3
       '@solidjs/compiler-win32-x64-msvc': 2.0.3
 
-  '@solidjs/signals@2.0.4': {}
+  '@solidjs/signals@2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)': {}
 
   '@solidjs/testing-library@1.0.0-rc.2(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
@@ -13811,7 +13814,7 @@ snapshots:
 
   solid-js@2.0.4:
     dependencies:
-      '@solidjs/signals': 2.0.4
+      '@solidjs/signals': 2.0.4(patch_hash=2c0dd5ac3f64f5239865787c952de1d847e65614d92f1339909f469ac55bb165)
       seroval: 1.8.1
       seroval-plugins: 1.8.0(seroval@1.8.1)
 
