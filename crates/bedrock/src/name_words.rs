@@ -163,7 +163,10 @@ impl WordCounts {
     }
 
     pub(crate) fn writes(&self, name: &str) -> bool {
-        let name = trim(name);
+        let name = match self.named {
+            Named::Translations => trim(name),
+            Named::Files => name,
+        };
         self.words[shard(name)].contains_key(name)
     }
     pub(crate) fn has_prefixes(&self) -> bool {

@@ -1082,6 +1082,7 @@ fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
         file(db.write(), "RP/textures/entity/orphan.png", "png"),
         file(db.write(), "RP/textures/entity/pig/pig.png", "png"),
         file(db.write(), "RP/textures/entity/scripted.png", "png"),
+        file(db.write(), "RP/textures/entity/scripted..png", "png"),
         file(db.write(), "RP/textures/custom_ui/panel.png", "png"),
         file(
             db.write(),
@@ -1133,6 +1134,10 @@ fn unused_files_skip_references_vanilla_replacements_mentions_and_kept_files() {
             ),
             (
                 "RP/textures/entity/orphan.png".to_owned(),
+                "texture".to_owned()
+            ),
+            (
+                "RP/textures/entity/scripted..png".to_owned(),
                 "texture".to_owned()
             ),
         ]
