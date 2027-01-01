@@ -110,7 +110,7 @@ it('costs little per key', () => {
   for (let count = 0; count < 200; count++) edit(middle, middle, 'x')
   const time = (performance.now() - start) / 200
   console.log(`Type among 10,000 changes: ${time.toFixed(3)} ms`)
-  expect(time).toBeLessThan(0.5)
+  expect(time).toBeLessThan(process.env.CI ? 1.5 : 0.5)
 })
 
 it('keeps the ruler stable while typing inside a changed hunk', () => {

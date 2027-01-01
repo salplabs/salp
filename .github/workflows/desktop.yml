@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Anonymous requests for license texts run into GitHub's limit.
+  GITHUB_TOKEN: ${{ github.token }}
+
 jobs:
   desktop:
     name: Package desktop (${{ matrix.asset }})

@@ -172,6 +172,9 @@ jobs:
       - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }}
       - run: node .github/scripts/data.mjs set --commit ${{ needs.version.outputs.data }}
       - run: pnpm -C apps/ide build
+        # Anonymous requests for license texts run into GitHub's limit.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # Apart from the build, so that only this step sees the token.
       - run: pnpm -C apps/ide deploy:cloudflare --skip-build
         env:

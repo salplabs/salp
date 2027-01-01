@@ -293,7 +293,8 @@ function areaCommands(mode, area, offline) {
           '-D',
           'warnings'
         ],
-        ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', ...flags]
+        // One run reports the failures of every crate, not only of the first.
+        ['cargo', 'test', '--workspace', '--exclude', 'salp_desktop', '--no-fail-fast', ...flags]
       )
       if (mode === 'release') {
         result.push([node, '.github/scripts/cli-size.mjs', ...(offline ? ['--offline'] : [])])

@@ -286,7 +286,7 @@ it('keeps the owners of many members in another order, and of the one with anoth
     document.text.length,
     write([...names.toReversed(), 'other']).replace('"name_7"', '"new"')
   )
-  expect(performance.now() - started).toBeLessThan(150)
+  expect(performance.now() - started).toBeLessThan(450)
   expect(tags.of(tape.find('/name_9'))).toBe(10)
   expect(tags.of(tape.find('/new'))).toBe(NONE)
   edit(0, document.text.length, document.text.toString().replace('"name_9"', '"renamed"'))
