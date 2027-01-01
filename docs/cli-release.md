@@ -73,7 +73,7 @@ After a tag such as `v0.2.0` or `v0.2.0-alpha.1`, [`release.yml`](../.github/wor
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
-If a job fails, rerun the failed jobs. They skip what is already published.
+If jobs fail because GitHub has no runner or the network is down, [`rerun.yml`](../.github/workflows/rerun.yml) restarts them, twice at most. For other failures, rerun the failed jobs yourself. They skip what is already published.
 
 Workflows use the actions from `@main`, which changes only with a stable release and matches the Salp version they install. Existing comments load their icons from `assets/` on `main`, so renaming or changing a file there affects them. The actions download the archives by name, so renaming an archive requires a change in the action.
 

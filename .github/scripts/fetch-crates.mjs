@@ -1,9 +1,14 @@
 #!/usr/bin/env node
-/** Download the locked crates on Windows, where Cargo cannot check out Oxc by itself. */
+/**
+ * Download the locked crates: on Windows, where Cargo cannot check out Oxc by itself, and in CI,
+ * where a build should not fail an hour later because GitHub was away for a minute.
+ */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+const ROOT = join(import.meta.dirname, '../..')
 
 /** The Git settings that a private folder would hide, in the order Cargo looks for them. */
 function userSettings({ XDG_CONFIG_HOME, APPDATA, LOCALAPPDATA, HOME, USERPROFILE }) {
@@ -17,6 +22,28 @@ function userSettings({ XDG_CONFIG_HOME, APPDATA, LOCALAPPDATA, HOME, USERPROFIL
     .filter(Boolean)
     .map(folder => join(folder, 'git/config'))
     .find(file => existsSync(file))
+}
+
+/** Seconds between the attempts in CI, as an outage can outlast Cargo's own retries. */
+const WAITS = [10, 20, 40, 60, 60]
+
+const sleep = seconds =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000)
+
+/** Download the crates of all targets, on any system, with several attempts. */
+export function fetchForCi({ wait = sleep, runner = execFileSync, ...options } = {}) {
+  const fetch = (_command, _args, { cwd = ROOT, env = process.env } = {}) =>
+    runner('cargo', ['fetch', '--locked'], { cwd, env, stdio: 'inherit' })
+  for (const seconds of [...WAITS, 0])
+    try {
+      if ((options.platform ?? process.platform) === 'win32')
+        return fetchCrates({ ...options, runner: fetch })
+      return fetch()
+    } catch (error) {
+      if (!seconds) throw error
+      console.error(`Downloading the crates failed. Trying again in ${seconds} s.`)
+      wait(seconds)
+    }
 }
 
 /**
@@ -44,7 +71,7 @@ export function fetchCrates({
       'cargo',
       ['fetch', '--locked', '--target', 'host-tuple', ...(offline ? ['--offline'] : [])],
       {
-        cwd: join(import.meta.dirname, '../..'),
+        cwd: ROOT,
         env: { ...env, XDG_CONFIG_HOME: folder },
         stdio: 'inherit'
       }
@@ -56,7 +83,8 @@ export function fetchCrates({
 
 if (import.meta.main) {
   try {
-    fetchCrates({ offline: process.argv.includes('--offline') })
+    if (process.env.CI) fetchForCi()
+    else fetchCrates({ offline: process.argv.includes('--offline') })
   } catch (error) {
     console.error(error.message)
     process.exitCode = error.status ?? 1

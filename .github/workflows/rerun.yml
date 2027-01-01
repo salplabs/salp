@@ -1,0 +1,32 @@
+name: Restart after an outage
+
+on:
+  workflow_run:
+    workflows: [CI, Release, Nightly]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: ${{ contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) }}
+    name: Restart jobs without a runner or network
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This event uses the code of `main`, never that of a pull request.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      - run: node .github/scripts/rerun.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

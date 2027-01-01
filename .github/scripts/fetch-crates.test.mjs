@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { onTestFinished, test } from 'vite-plus/test'
-import { fetchCrates } from './fetch-crates.mjs'
+import { fetchCrates, fetchForCi } from './fetch-crates.mjs'
 
 /** What Git reads in the environment that Cargo gets. */
 function setting(name, env) {
@@ -68,4 +68,30 @@ test('a failed download removes the private settings and stops the build', () =>
 
 test('other systems need no extra step', () => {
   fetchCrates({ platform: 'darwin', runner: () => assert.fail('must not run Cargo') })
+})
+
+test('CI downloads the crates of every target and waits for GitHub to come back', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const calls = []
+    const waits = []
+    fetchForCi({
+      platform,
+      env: home(),
+      wait: seconds => waits.push(seconds),
+      runner: (command, args) => {
+        calls.push([command, ...args].join(' '))
+        if (calls.length < 3) throw new Error('offline')
+      }
+    })
+    assert.deepEqual(calls, Array(3).fill('cargo fetch --locked'))
+    assert.deepEqual(waits, [10, 20])
+  }
+  const failure = new Error('offline')
+  const runner = () => {
+    throw failure
+  }
+  assert.throws(
+    () => fetchForCi({ platform: 'linux', wait: () => {}, runner }),
+    error => error === failure
+  )
 })

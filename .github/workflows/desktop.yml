@@ -56,7 +56,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
-      # Oxc has long file names that Cargo cannot check out on Windows by itself.
+      # Waits for GitHub if it is away, and checks out the long file names of Oxc on Windows.
       - run: node .github/scripts/fetch-crates.mjs
       - name: Set the prerelease version
         if: ${{ inputs.version != '' }}
