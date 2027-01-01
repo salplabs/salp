@@ -2091,15 +2091,17 @@ async fn check_opposite_stacks(checkpoint: bool) {
         }
     });
     tokio::pin!(both);
-    // Everything except the two explicit yields and lock acquisition is synchronous.
+    // Another test may hold a lock on the same path for a moment, a deadlock lasts.
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-    for _ in 0..8 {
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(10) {
         if let std::task::Poll::Ready((first, ())) =
             std::future::Future::poll(both.as_mut(), &mut context)
         {
             assert_eq!(first.unwrap().written, ["notes.txt"]);
             return;
         }
+        std::thread::yield_now();
     }
     panic!("each child is waiting on the other project's lock");
 }

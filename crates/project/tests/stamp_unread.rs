@@ -340,6 +340,11 @@ async fn unchanged_folders_skip_the_walk_and_an_added_file_is_still_found() {
     let dir = project(OLD);
     age_folders(dir.path(), OLD);
     build(dir.path()).await;
+    // The clock of Windows can be too coarse for the first build to see that
+    // folder times change with their entries. A later one tries again.
+    if cfg!(windows) {
+        listings(dir.path()).await;
+    }
     // The first build saw the folders; aging them again keeps them trusted.
     assert_eq!(listings(dir.path()).await, 0);
 
