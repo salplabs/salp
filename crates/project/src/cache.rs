@@ -178,7 +178,7 @@ async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
     let store = CacheCatalog::project().build();
     let path = store.path(&filename(mode));
     // Before the file is read, so a change meanwhile shows later.
-    let metadata = fs.metadata(&path).await.unwrap_or_default();
+    let metadata = fs.metadata(&path).await.ok();
     match fs.read(&path).await {
         // A damaged file says nothing, and neither does an older one then.
         Ok(bytes) => read_file(&bytes, metadata).unwrap_or_default(),
@@ -196,7 +196,7 @@ async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
     }
 }
 
-fn read_file(bytes: &[u8], metadata: FsMetadata) -> Option<SavedFile> {
+fn read_file(bytes: &[u8], metadata: Option<FsMetadata>) -> Option<SavedFile> {
     let read = ownership::decode(bytes)?;
     let mut observed = Vec::new();
     let mut entries = Vec::with_capacity(read.entries.len());
@@ -213,10 +213,12 @@ fn read_file(bytes: &[u8], metadata: FsMetadata) -> Option<SavedFile> {
     Some(SavedFile {
         entries: entries.into_iter().collect(),
         observed: observed.into_iter().collect(),
-        saved: (read.valid == bytes.len()).then_some(Saved {
-            metadata,
-            base: read.base as u64,
-        }),
+        saved: metadata
+            .filter(|_| read.valid == bytes.len())
+            .map(|metadata| Saved {
+                metadata,
+                base: read.base as u64,
+            }),
         json: false,
     })
 }
@@ -665,7 +667,7 @@ impl BuildCache {
         if found.is_none() || found.as_ref() != saved {
             // Another process saved since, or this file is new or damaged.
             let bytes = fs.read(&path).await.ok();
-            match bytes.and_then(|bytes| read_file(&bytes, found?)) {
+            match bytes.and_then(|bytes| read_file(&bytes, found)) {
                 Some(file) => self.adopt_file(file),
                 None => self.saved = None,
             }
@@ -1181,6 +1183,33 @@ mod tests {
         ]);
         let cache = BuildCache::load(&fs, BuildMode::Debug).await;
         assert!(cache.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_save_keeps_readable_records_when_metadata_fails() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct MissingOnce(MemFs, AtomicBool);
+        impl ProjectFs for MissingOnce {
+            salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+            fn metadata<'a>(&'a self, path: &'a Utf8Path) -> salp_fs::FsFuture<'a, FsMetadata> {
+                if self.1.swap(false, Ordering::Relaxed) {
+                    return Box::pin(async {
+                        Err(salp_fs::FsError::Other("metadata failed".into()))
+                    });
+                }
+                self.0.metadata(path)
+            }
+        }
+
+        let fs = MissingOnce(MemFs::new(), AtomicBool::new(true));
+        let mut other = BuildCache::load(&fs.0, BuildMode::Debug).await;
+        saved(&fs.0, 30).await;
+        other.record(Utf8Path::new("out/new.json"), b"new");
+        other.save(&fs).await;
+        assert!(!other.dirty);
+        let read = BuildCache::load(&fs.0, BuildMode::Debug).await;
+        assert_eq!(read.entries.len(), 31);
     }
 
     #[tokio::test]
