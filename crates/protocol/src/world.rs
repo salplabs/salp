@@ -821,17 +821,9 @@ pub enum WorldGenerator {
     Superflat,
 }
 
+#[cfg(feature = "typescript")]
 impl WorldGenerator {
-    #[cfg(feature = "typescript")]
     pub const VARIANTS: &'static [Self] = &[Self::Void, Self::Superflat];
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "void" => Some(Self::Void),
-            "superflat" => Some(Self::Superflat),
-            _ => None,
-        }
-    }
 }
 
 /// Renderer-facing block catalog data, preserving authored insertion order.

@@ -18,17 +18,6 @@ wire_enum! {
     }
 }
 
-impl BdsWorldKind {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "normal" | "default" | "infinite" => Some(Self::Normal),
-            "flat" | "superflat" => Some(Self::Flat),
-            "void" => Some(Self::Void),
-            _ => None,
-        }
-    }
-}
-
 wire_enum! {
     #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
     #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

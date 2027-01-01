@@ -1754,12 +1754,11 @@ mod world_label_tests {
     }
 
     #[test]
-    fn generator_parser_and_serialization_share_host_labels() {
+    fn generator_labels_round_trip() {
         for (label, generator) in [
             ("void", WorldGenerator::Void),
             ("superflat", WorldGenerator::Superflat),
         ] {
-            assert_eq!(WorldGenerator::parse(label), Some(generator));
             assert_eq!(
                 serde_json::to_value(generator).unwrap(),
                 serde_json::json!(label)
@@ -1769,7 +1768,6 @@ mod world_label_tests {
                 generator
             );
         }
-        assert_eq!(WorldGenerator::parse("flat"), None);
     }
 }
 
