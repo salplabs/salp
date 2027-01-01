@@ -696,23 +696,43 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// [`write_file`] for what can't be built again: a full disk leaves the old text.
 ///
-/// Only a longer file needs more space, so its end is added first. A file that
-/// is replaced instead would lose its links and tags, and give its folder a new
-/// time, after which discovery walks the project again.
+/// The end of a longer text needs space for sure, so it comes first. The rest can
+/// need some too, as a file may share its blocks with a copy or a snapshot. A file
+/// that is replaced instead would lose its links and tags, and give its folder a
+/// new time, after which discovery walks the project again.
 fn save_file(
     path: &Path,
     bytes: &[u8],
-    append: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
-        let before = file.metadata()?.len();
-        if let Some(end @ [_, ..]) = bytes.get(before as usize..).filter(|_| before > 0) {
-            append(&mut file, end).inspect_err(|_| {
-                let _ = file.set_len(before);
-            })?;
-        }
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut old = Vec::new();
+    let mut options = std::fs::OpenOptions::new();
+    let Ok(mut file) = options.read(true).write(true).open(path) else {
+        return write_file(path, bytes);
+    };
+    if file.read_to_end(&mut old)? == 0 {
+        return write_file(path, bytes);
     }
-    write_file(path, bytes)
+    let (start, end) = bytes.split_at(bytes.len().min(old.len()));
+    let mut save = || {
+        if !end.is_empty() {
+            write(&mut file, end)?;
+        }
+        file.rewind()?;
+        write(&mut file, start)?;
+        if bytes.len() < old.len() {
+            file.set_len(bytes.len() as u64)?;
+        }
+        Ok(())
+    };
+    save().inspect_err(|_| {
+        // What was written over has blocks of its own by now. Where that ended,
+        // this can fail as well, but from there on the old text is still there.
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.write_all(&old);
+        let _ = file.set_len(old.len() as u64);
+    })
 }
 
 impl ProjectFs for NativeFs {
@@ -932,14 +952,10 @@ impl ProjectFs for NativeFs {
                     .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
             }
             let bytes = bytes.to_vec();
-            tokio::task::spawn_blocking(move || {
-                save_file(&full, &bytes, |file, end| {
-                    std::io::Write::write_all(file, end)
-                })
-            })
-            .await
-            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-            .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
+            tokio::task::spawn_blocking(move || save_file(&full, &bytes, std::io::Write::write_all))
+                .await
+                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+                .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
         })
     }
 
@@ -1645,25 +1661,29 @@ mod tests {
     fn a_save_on_a_full_disk_keeps_the_old_text() {
         use std::io::Write;
         let path = std::env::temp_dir().join(format!("salp-fs-full-{}", std::process::id()));
-        std::fs::write(&path, b"old text").unwrap();
-        let full = |file: &mut std::fs::File, end: &[u8]| {
-            file.write_all(&end[..3])?;
-            Err(std::io::ErrorKind::StorageFull.into())
-        };
-        let refused = save_file(&path, b"a longer new text", full);
-        let kept = std::fs::read(&path).unwrap();
-        // These need no more space than there is.
-        let same = save_file(&path, b"new text", full).map(|()| std::fs::read(&path).unwrap());
-        let shorter = save_file(&path, b"new", full).map(|()| std::fs::read(&path).unwrap());
-        let grown = save_file(&path, b"longer", |file, end| file.write_all(end));
-        let longer = std::fs::read(&path).unwrap();
+        let mut results = Vec::new();
+        for (new, writes) in [("new text", 1), ("new", 1), ("a longer new text", 2)] {
+            // The last round has enough space.
+            for space in 0..=writes {
+                std::fs::write(&path, b"old text").unwrap();
+                let mut done = 0;
+                let saved = save_file(&path, new.as_bytes(), |file, part| {
+                    done += 1;
+                    if done > space {
+                        file.write_all(&part[..2])?;
+                        return Err(std::io::ErrorKind::StorageFull.into());
+                    }
+                    file.write_all(part)
+                });
+                let text = std::fs::read_to_string(&path).unwrap();
+                results.push((saved.is_ok(), text, space == writes, new));
+            }
+        }
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
-        assert_eq!(kept, b"old text");
-        assert_eq!(same.unwrap(), b"new text");
-        assert_eq!(shorter.unwrap(), b"new");
-        grown.unwrap();
-        assert_eq!(longer, b"longer");
+        for (saved, text, enough, new) in results {
+            let expected = if enough { new } else { "old text" };
+            assert_eq!((saved, text.as_str()), (enough, expected), "{new}");
+        }
     }
 
     #[test]
