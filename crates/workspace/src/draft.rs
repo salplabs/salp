@@ -1315,13 +1315,11 @@ impl DraftFs {
             );
         }
         let mut found = Vec::new();
-        for path in names
-            .iter()
-            .filter_map(|name| removals.names.get(name))
-            .flatten()
-        {
-            if !found.contains(&path) && self.same_spelling_target(path, key).await? {
-                found.push(path);
+        for name in &names {
+            for path in removals.names.get(name).into_iter().flatten() {
+                if !found.contains(&path) && self.same_spelling_target(path, key).await? {
+                    found.push(path);
+                }
             }
         }
         Ok(found)
