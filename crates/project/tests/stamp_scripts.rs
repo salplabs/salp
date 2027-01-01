@@ -121,8 +121,11 @@ fn outputs(root: &Path) -> BTreeMap<String, String> {
             if path.is_dir() {
                 visit(&path, base, found);
             } else {
-                let name = path.strip_prefix(base).unwrap().display().to_string();
-                found.insert(name, std::fs::read_to_string(&path).unwrap());
+                let name = path.strip_prefix(base).unwrap().to_str().unwrap();
+                found.insert(
+                    salp_fs::normalize_slashes(name),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
             }
         }
     }
@@ -457,4 +460,11 @@ async fn a_one_shot_build_never_takes_a_script_build_for_its_own() {
     .await
     .unwrap();
     assert!(outputs(root)["BP/scripts/main.js"].contains("installed-2"));
+}
+
+#[test]
+fn windows_output_keys_use_project_separators() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), r"out/BP\scripts\main.js", "example");
+    assert_eq!(outputs(dir.path())["BP/scripts/main.js"], "example");
 }

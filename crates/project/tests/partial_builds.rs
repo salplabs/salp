@@ -437,7 +437,10 @@ fn texts(folder: &Path) -> std::collections::BTreeMap<String, String> {
                 folders.push(path);
             } else {
                 let name = path.strip_prefix(folder).unwrap().to_str().unwrap();
-                found.insert(name.to_owned(), std::fs::read_to_string(&path).unwrap());
+                found.insert(
+                    salp_fs::normalize_slashes(name),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
             }
         }
     }
