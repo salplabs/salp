@@ -200,6 +200,12 @@ fn resolve<'a>(text: &'a str, source: Option<&'a str>, span: Span) -> &'a str {
     }
 }
 
+/// Order equal texts by row so duplicate paths and values retain source order.
+fn sort_by_text(order: &mut [u32], spans: &[Span], text: &str, source: Option<&str>) {
+    let value = |row: u32| resolve(text, source, spans[row as usize]);
+    order.sort_unstable_by(|&a, &b| value(a).cmp(value(b)).then(a.cmp(&b)));
+}
+
 /// Entries are equal when they hold the same rows, data and schemas: an
 /// edit that leaves every row's text alone compares equal although the
 /// source a value points into changed.
@@ -476,17 +482,16 @@ impl LightningFileEntry {
             }
             let mut by_value = grouped.clone();
             let mut by_path = grouped;
+            let source = self.source.as_deref();
             for key in 0..self.keys as usize {
                 let range = starts[key] as usize..starts[key + 1] as usize;
-                let field = |order: &mut [u32], spans: &[Span]| {
-                    order.sort_unstable_by(|&a, &b| {
-                        self.text(spans[a as usize])
-                            .cmp(self.text(spans[b as usize]))
-                            .then(a.cmp(&b))
-                    });
-                };
-                field(&mut by_value[range.clone()], self.row_values());
-                field(&mut by_path[range], self.row_paths());
+                sort_by_text(
+                    &mut by_value[range.clone()],
+                    self.row_values(),
+                    &self.text,
+                    source,
+                );
+                sort_by_text(&mut by_path[range], self.row_paths(), &self.text, source);
             }
             Box::new(RowOrders {
                 starts: starts.into(),
@@ -836,10 +841,12 @@ impl EntryBuilder {
     /// Add those of the distinct `rows` that are not already present.
     pub(crate) fn extend_distinct(&mut self, rows: &[SchemaIndexValue]) {
         let mut held: Vec<u32> = (0..self.row_keys.len() as u32).collect();
-        held.sort_unstable_by(|&a, &b| {
-            self.slice(self.row_paths[a as usize])
-                .cmp(self.slice(self.row_paths[b as usize]))
-        });
+        sort_by_text(
+            &mut held,
+            &self.row_paths,
+            &self.text,
+            self.source.as_deref(),
+        );
         for row in rows {
             let range = row
                 .range
@@ -872,7 +879,7 @@ impl EntryBuilder {
         let slice = |span: Span| resolve(text, source, span);
         // Keys in name order; rows and data refer to them by that order.
         let mut order: Vec<u32> = (0..keys.len() as u32).collect();
-        order.sort_unstable_by(|&a, &b| slice(keys[a as usize]).cmp(slice(keys[b as usize])));
+        sort_by_text(&mut order, keys, text, source);
         let mut rank = vec![0u32; keys.len()];
         for (position, &key) in order.iter().enumerate() {
             rank[key as usize] = position as u32;
@@ -961,6 +968,7 @@ mod tests {
                 row("sound", "/a", "sounds/self"),
                 row("sound", "/a/1/x", "sounds/deep"),
                 row("identifier", "/c", "demo:a"),
+                row("sound", "/a", "sounds/also"),
             ],
         );
         let values = |rows: &[u32]| {
@@ -975,12 +983,12 @@ mod tests {
         // The path itself, then below it; `/a-b` sorts between them but is
         // not below `/a`.
         let [exact, below] = entry.rows_under("sound", "/a");
-        assert_eq!(values(exact), ["sounds/self"]);
+        assert_eq!(values(exact), ["sounds/self", "sounds/also"]);
         assert_eq!(values(below), ["sounds/a", "sounds/deep"]);
         // The root scope holds every row of the key.
         let [exact, below] = entry.rows_under("sound", "");
         assert!(exact.is_empty());
-        assert_eq!(below.len(), 4);
+        assert_eq!(below.len(), 5);
         // Equal entries with and without a built index stay equal.
         let other = entry.clone();
         assert_eq!(other, entry);
