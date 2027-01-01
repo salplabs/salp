@@ -73,6 +73,39 @@ describe('text', () => {
     expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
   })
 
+  it.each([true, false])(
+    'keeps new typing in a file opened after the request (held: %s)',
+    async held => {
+      const key = 'tile.demo.name'
+      const { apply, client, documents, textOf } = await openProject({ a: key }, { b: key })
+      const texts = client.edits.texts()
+      const opened = new EditorDocument(key)
+      documents.set('b', opened)
+      if (held) client.hold(uriOf('b'), 'lang', opened)
+      opened.edit({ changes: [{ from: 6, to: 6, insert: Text.of('X') }] })
+      const edits = [replace(0, key.length, 'tile.new.name')]
+      expect(await apply({ changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } }, texts)).toBe(
+        false
+      )
+      expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
+    }
+  )
+
+  it('refuses a different document returned while opening a closed file', async () => {
+    const { apply, documents, project, textOf } = await openProject({ a: 'one' }, { b: 'two' })
+    project.openDocument.mockImplementationOnce(async path => {
+      const current = new EditorDocument('tXwo')
+      documents.set(path, current)
+      return current
+    })
+    expect(
+      await apply({
+        changes: { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
+      })
+    ).toBe(false)
+    expect([textOf('a'), textOf('b')]).toEqual(['one', 'tXwo'])
+  })
+
   it('moves an edit along with what the user typed since the question', async () => {
     const { apply, textOf, client, documents } = await openProject({ a: 'one two' })
     const texts = client.edits.texts()

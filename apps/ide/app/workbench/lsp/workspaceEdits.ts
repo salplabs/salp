@@ -33,7 +33,7 @@ type Step = lsp.TextDocumentEdit | FileStep
 type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAction/resolve'
 
 /** The texts that the server knew when it was asked for an edit. */
-export type Texts = ReadonlyMap<OpenDocument, Snapshot>
+export type Texts = ReadonlyMap<string, { file: OpenDocument; snapshot: Snapshot }>
 
 /** The changes of one file, once they are known to fit. */
 interface Prepared {
@@ -62,8 +62,9 @@ export class WorkspaceEdits {
 
   /** Take these at the same time as the request for an edit is made. */
   texts(): Texts {
-    const texts = new Map<OpenDocument, Snapshot>()
-    for (const file of this.client.documents.values()) texts.set(file, file.snapshot())
+    const texts = new Map<string, { file: OpenDocument; snapshot: Snapshot }>()
+    for (const file of this.client.documents.values())
+      texts.set(file.uri, { file, snapshot: file.snapshot() })
     return texts
   }
 
@@ -127,12 +128,12 @@ export class WorkspaceEdits {
           if (!(await this.applyFileStep(step))) return false
         } else if (step.edits.length) {
           let ready = prepared.get(step)
-          const isTracked = texts.has(this.client.documents.get(step.textDocument.uri)!)
+          const isTracked = texts.has(step.textDocument.uri)
           // The user can go on typing while files move. Only of the files that the server knew is
           // it known where an edit belongs then.
           if (!ready || (isTracked && ready.document.version !== ready.version))
             ready = (await this.prepare([step], texts))?.get(step)
-          if (!ready || ready.document.version !== ready.version) return false
+          if (!ready || !this.isCurrent(step, ready)) return false
           if (!ready.document.edit({ changes: ready.changes })) return false
         }
         isApplied = true
@@ -165,13 +166,23 @@ export class WorkspaceEdits {
     // Files open only once everything else fits.
     for (const { step, path, source } of closed) {
       const document = await this.files.openDocument(path, source)
-      const ready = document && prepareIn(document, changesIn(document.text, step.edits))
+      if (!document || document.text.toString() !== source) return null
+      const ready = prepareIn(document, changesIn(document.text, step.edits))
       if (!ready) return null
       prepared.set(step, ready)
     }
-    for (const { document, version } of prepared.values())
-      if (document.version !== version || !document.canEdit()) return null
+    for (const [step, ready] of prepared) if (!this.isCurrent(step, ready)) return null
     return prepared
+  }
+
+  private isCurrent(step: lsp.TextDocumentEdit, { document, version }: Prepared) {
+    const path = this.files.toProjectPath(step.textDocument.uri)
+    return (
+      path !== null &&
+      this.files.documentOf(path) === document &&
+      document.version === version &&
+      document.canEdit()
+    )
   }
 
   /** Prepares a step for a file that is open. Returns undefined for others. */
@@ -180,23 +191,22 @@ export class WorkspaceEdits {
     texts: Texts
   ): Prepared | null | undefined {
     const file = this.client.documents.get(uri)
-    if (file) {
-      const about = texts.get(file) ?? file.snapshot()
-      if (version != null && file.document.version !== version) return null
-      return prepareIn(file.document, changesFrom(file, about, edits as lsp.TextEdit[]))
-    }
-    if (version != null) return null
-    const path = this.files.toProjectPath(uri)
-    const document = path === null ? undefined : this.files.documentOf(path)
-    return document && prepareIn(document, changesIn(document.text, edits))
+    const about = texts.get(uri)
+    if (file !== about?.file) return null
+    if (!about) return version == null ? undefined : null
+    if (version != null && about.file.document.version !== version) return null
+    return prepareIn(
+      about.file.document,
+      changesFrom(about.file, about.snapshot, edits as lsp.TextEdit[])
+    )
   }
 
   private async load(step: lsp.TextDocumentEdit): Promise<Closed | null> {
     const { uri, version } = step.textDocument
     const path = this.files.toProjectPath(uri)
-    if (path === null || version != null) return null
+    if (path === null || version != null || this.files.documentOf(path)) return null
     const loaded = await this.files.loadFile(path)
-    if (!loaded) return null
+    if (!loaded || this.files.documentOf(path)) return null
     const source = loaded.content.replace(/\r\n?/g, '\n')
     return changesIn(Text.of(source), step.edits) && { step, path, source }
   }
