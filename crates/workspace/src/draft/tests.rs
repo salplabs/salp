@@ -2149,8 +2149,8 @@ async fn check_added_sibling(name: &str, reverse: bool, only_added: bool, extra:
     let base = project();
     let parent = Arc::new(draft(&base, "parent").await);
     let source = Utf8Path::new("BP/entities");
-    let pig = source.join("pig.json");
-    let added = source.join(format!("{name}.json"));
+    let pig = salp_fs::project_child(source, "pig.json");
+    let added = salp_fs::project_child(source, &format!("{name}.json"));
     let original = base.read(&pig).await.unwrap();
     parent
         .rename(source, Utf8Path::new("BP/mobs"))

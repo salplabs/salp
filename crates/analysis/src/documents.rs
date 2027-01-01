@@ -1942,6 +1942,14 @@ pub fn file_uri_path(uri: &str) -> Option<std::path::PathBuf> {
 /// Encode a native absolute path as a file URI shared by native LSP hosts.
 pub fn file_uri(path: &Path) -> String {
     let value = salp_fs::normalize_slashes(&path.to_string_lossy());
+    // What `canonicalize` returns on Windows: `\\?\C:\a` and `\\?\UNC\server\a`.
+    let value = match value.strip_prefix("//?/") {
+        Some(path) => match path.strip_prefix("UNC/") {
+            Some(share) => format!("//{share}"),
+            None => path.to_owned(),
+        },
+        None => value,
+    };
     // URIs produced by editors escape spaces and a handful of delimiters. A
     // conservative encoder keeps path separators readable and is sufficient
     // for the project-relative paths exposed by the index.
@@ -2283,6 +2291,15 @@ mod document_cache_tests {
         );
         assert_eq!(
             file_uri(Path::new(r"\\server\pack\a.json")),
+            "file://server/pack/a.json"
+        );
+        // As `canonicalize` returns them on Windows.
+        assert_eq!(
+            file_uri(Path::new(r"\\?\C:\pack\a.json")),
+            "file:///C:/pack/a.json"
+        );
+        assert_eq!(
+            file_uri(Path::new(r"\\?\UNC\server\pack\a.json")),
             "file://server/pack/a.json"
         );
     }

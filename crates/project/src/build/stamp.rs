@@ -479,7 +479,7 @@ fn pack_roots(config: &ProjectConfig) -> Vec<Utf8PathBuf> {
 pub(crate) fn manifest_paths(config: &ProjectConfig) -> Vec<Utf8PathBuf> {
     pack_roots(config)
         .into_iter()
-        .map(|root| root.join("manifest.json"))
+        .map(|root| salp_fs::project_path(root.join("manifest.json")))
         .collect()
 }
 

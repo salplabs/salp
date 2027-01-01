@@ -4,7 +4,7 @@ use super::{
     evaluate::{Evaluation, Transformed},
     *,
 };
-use salp_fs::{FileId, PathKey};
+use salp_fs::{project_child, FileId, PathKey};
 
 /// The built-in finalizer writing Bedrock's pack inventories.
 pub(super) const PACK_CONTENTS: &str = "packContents";
@@ -82,7 +82,7 @@ impl BuildHost {
                         break 'check;
                     }
                     for (rel_path, input) in &run.reads {
-                        let logical = root_path.join(rel_path);
+                        let logical = project_child(root_path, rel_path);
                         let matched = self
                             .output_registry
                             .source_owners(&logical)
@@ -217,7 +217,7 @@ impl BuildHost {
                     let mut outputs = BTreeSet::new();
                     for file in written {
                         validate_finalizer_path(&owner, &file.path)?;
-                        let output = root_path.join(&file.path);
+                        let output = project_child(root_path, &file.path);
                         if salp_project_config::output::find_pack_id(&self.config, &output)
                             != Some(pack_id)
                         {

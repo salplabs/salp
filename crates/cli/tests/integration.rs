@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
@@ -2586,9 +2586,10 @@ fn world_sync_uses_the_selected_configuration() {
             );
         }
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let world = Path::new(report["result"]["plan"][field].as_str().unwrap());
         assert_eq!(
-            report["result"]["plan"][field],
-            cwd.join("two/lobby").to_str().unwrap(),
+            world.canonicalize().unwrap(),
+            cwd.join("two/lobby").canonicalize().unwrap(),
             "{direction}"
         );
     }

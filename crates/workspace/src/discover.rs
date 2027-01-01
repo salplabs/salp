@@ -1224,7 +1224,8 @@ impl CapturedExtensionManifest {
         manifest
             .flat_map(|manifest| &manifest.contributes.languages)
             .filter_map(|language| {
-                let path = root.join(language.path.as_deref()?.trim_start_matches("./"));
+                let guest = language.path.as_deref()?.trim_start_matches("./");
+                let path = salp_fs::project_child(root, guest);
                 Some((language, path))
             })
             .collect()

@@ -131,7 +131,7 @@ impl CacheStore {
     }
 
     pub fn path(&self, name: &str) -> Utf8PathBuf {
-        self.root.join(name)
+        salp_fs::project_path(self.root.join(name))
     }
 
     pub async fn load<T: DeserializeOwned>(&self, fs: &dyn ProjectFs, name: &str) -> Option<T> {

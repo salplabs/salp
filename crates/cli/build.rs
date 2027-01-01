@@ -7,4 +7,9 @@ fn main() {
         // and need no separate table. The default from macOS 12 on.
         println!("cargo::rustc-link-arg-bin=salp=-Wl,-fixup_chains");
     }
+    // Windows gives the main thread 1 MB, which large commands overflow. Use
+    // the 8 MB of the other systems.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo::rustc-link-arg-bin=salp=/STACK:8388608");
+    }
 }

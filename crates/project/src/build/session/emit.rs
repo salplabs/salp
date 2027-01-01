@@ -2,7 +2,8 @@ use super::*;
 use crate::build::encode;
 use salp_export::PackLabel;
 use salp_fs::{
-    any_within_sorted, project_child, FileId, PathKey, PathStr, PathSubtreeExt, SharedSource,
+    any_within_sorted, project_child, project_path, FileId, PathKey, PathStr, PathSubtreeExt,
+    SharedSource,
 };
 use salp_project_config::target::BrandedPack;
 
@@ -172,7 +173,7 @@ impl BuildHost {
     /// Modules emitting a labeled pack's manifest.
     fn manifest_ids(&self, pack: &BrandedPack) -> &[FileId] {
         self.output_registry
-            .source_owners(&Utf8Path::new(&pack.root).join("manifest.json"))
+            .source_owners(&project_child(Utf8Path::new(&pack.root), "manifest.json"))
     }
 
     /// Modules emitting a labeled pack's language files.
@@ -298,7 +299,10 @@ impl BuildHost {
         };
         let mut folders = Vec::new();
         for pack in self.config.packs.values() {
-            let manifest = Utf8PathBuf::from(pack.trim_start_matches("./")).join("manifest.json");
+            let manifest = project_child(
+                Utf8Path::new(pack.trim_start_matches("./")),
+                "manifest.json",
+            );
             self.targets
                 .for_each_destination_path(&self.config, &manifest, |destination, path| {
                     if !matches!(
@@ -973,7 +977,7 @@ pub(crate) async fn validate_pack_ownership(
 ) -> Result<(), BuildError> {
     let mut manifests = Vec::new();
     for (pack, root) in &config.packs {
-        let source = Utf8PathBuf::from(root).join("manifest.json");
+        let source = project_path(Utf8PathBuf::from(root).join("manifest.json"));
         targets.for_each_destination_path(config, &source, |destination, manifest| {
             let development = matches!(
                 destination.layout,
@@ -998,7 +1002,7 @@ pub(crate) async fn validate_pack_ownership(
             let Some(folder) = targets.project_pack_folder(pack) else {
                 continue;
             };
-            let manifest = root.join(folder).join("manifest.json");
+            let manifest = project_path(root.join(folder).join("manifest.json"));
             if cache.entries_under(&manifest).next().is_some()
                 && !manifests.iter().any(|(_, _, _, known)| *known == manifest)
             {
@@ -1033,7 +1037,7 @@ pub(crate) async fn validate_pack_ownership(
                 {
                     break;
                 }
-                if !previous.insert(dir.join("manifest.json")) {
+                if !previous.insert(project_path(dir.join("manifest.json"))) {
                     // This directory and its ancestors are already covered.
                     break;
                 }

@@ -175,7 +175,8 @@ mod tests {
             let start = Instant::now();
             while !std::fs::read_dir(dir.path())
                 .unwrap()
-                .any(|entry| entry.unwrap().metadata().unwrap().len() == 1)
+                // Windows updates the size in the folder only once the file is closed.
+                .any(|entry| std::fs::metadata(entry.unwrap().path()).is_ok_and(|it| it.len() == 1))
             {
                 assert!(start.elapsed() < Duration::from_secs(5));
                 std::thread::yield_now();

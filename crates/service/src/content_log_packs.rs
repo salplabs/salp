@@ -119,7 +119,9 @@ fn expand(folder: &str) -> PathBuf {
 fn installed_header(folder: &Path, roots: &[PathBuf]) -> Option<String> {
     // Check the lexical prefix before any filesystem operation, then confine
     // the manifest itself so a link in the pack cannot escape the install.
-    let root = roots.iter().find(|root| folder.starts_with(root))?;
+    let root = roots
+        .iter()
+        .find(|root| Path::new(&key(folder)).starts_with(key(root)))?;
     let path = folder.join("manifest.json").canonicalize().ok()?;
     if !path.starts_with(root.canonicalize().ok()?)
         || !path.is_file()

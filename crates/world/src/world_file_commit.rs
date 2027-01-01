@@ -3,7 +3,9 @@
 //! keep the source world closed; ProjectFs has no cross-process compare-and-swap.
 
 use camino::Utf8Path;
-use salp_fs::{normalize_slashes, FileMutation, FileMutationBatch, FileMutationError, ProjectFs};
+use salp_fs::{
+    normalize_slashes, project_child, FileMutation, FileMutationBatch, FileMutationError, ProjectFs,
+};
 use salp_protocol::{ErrorCode, HostError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,7 +77,7 @@ pub async fn commit_world_files(
     }
     let mut backups = BTreeMap::new();
     for name in &expected {
-        let path = db_dir.join(name);
+        let path = project_child(db_dir, name);
         let metadata = fs.metadata(&path).await.map_err(HostError::from)?;
         if metadata.len > MAX_DB_FILE_BYTES {
             return Err(HostError::new(
@@ -99,7 +101,7 @@ pub async fn commit_world_files(
     let mutations = changes
         .iter()
         .map(|(name, bytes)| FileMutation::Write {
-            path: db_dir.join(name),
+            path: project_child(db_dir, name),
             bytes,
         })
         .collect();

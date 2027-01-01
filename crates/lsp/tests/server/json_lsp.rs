@@ -1090,8 +1090,8 @@ fn generated_schema_refs_supply_project_values_without_heuristic_duplicates() {
         r#"{"name":"test","targetVersion":"1.21.120","packs":{"bp":"BP","rp":"RP"},"salp":{}}"#,
     )
     .unwrap();
-    let script_uri = format!("file://{}", root.join("BP/scripts/components.js").display());
-    let block_uri = format!("file://{}", root.join("BP/blocks/example.json").display());
+    let script_uri = salp_lsp::file_uri(&root.join("BP/scripts/components.js"));
+    let block_uri = salp_lsp::file_uri(&root.join("BP/blocks/example.json"));
     std::fs::write(
         root.join("RP/models/entity/astro.json"),
         r#"{"minecraft:geometry":[{"description":{"identifier":"geometry.demo.astro"}}]}"#,
@@ -2244,7 +2244,7 @@ fn project_geometry_and_terrain_texture_references_validate_through_lsp() {
   }
 }"#;
     let path = root.join("BP/blocks/astro.json");
-    let uri = format!("file://{}", path.display());
+    let uri = salp_lsp::file_uri(&path);
     let mut server = native_server(&root);
     let opened = server.handle(notification(
         "textDocument/didOpen",
@@ -2265,8 +2265,8 @@ fn unsaved_custom_components_are_available_in_block_completion() {
         r#"{"name":"test","targetVersion":"1.21.120","packs":{"bp":"BP"},"salp":{}}"#,
     )
     .unwrap();
-    let script_uri = format!("file://{}", root.join("BP/scripts/components.js").display());
-    let block_uri = format!("file://{}", root.join("BP/blocks/example.json").display());
+    let script_uri = salp_lsp::file_uri(&root.join("BP/scripts/components.js"));
+    let block_uri = salp_lsp::file_uri(&root.join("BP/blocks/example.json"));
     let mut server = native_server(&root);
     server.handle(notification(
         "textDocument/didOpen",

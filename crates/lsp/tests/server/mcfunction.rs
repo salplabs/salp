@@ -10,7 +10,7 @@ fn mcfunction_uses_legacy_execute_for_the_nearest_project_target() {
     )
     .unwrap();
     let document = root.join("BP/functions/example.mcfunction");
-    let uri = format!("file://{}", document.display());
+    let uri = salp_lsp::file_uri(&document);
     let mut server = native_server(&root);
     let source = "execute @s ~ ~ ~ say hello";
     let opened = server.handle(notification(
@@ -51,7 +51,7 @@ fn commands_are_known_without_a_target_version() {
     .unwrap();
     let mut server = native_server(&root);
     let mut findings = |file: &str, language: &str, text: &str| {
-        let uri = format!("file://{}", root.join(file).display());
+        let uri = salp_lsp::file_uri(&root.join(file));
         let opened = server.handle(notification(
             "textDocument/didOpen",
             json!({ "textDocument": { "uri": uri, "languageId": language, "version": 1, "text": text } }),
@@ -948,7 +948,7 @@ fn host_file_changes_reach_a_seeded_native_project() {
     .unwrap();
     let main = functions.join("main.mcfunction");
     std::fs::write(&main, "function added").unwrap();
-    let uri = format!("file://{}", main.display());
+    let uri = salp_lsp::file_uri(&main);
     let mut server = native_server(&root);
     server.handle(notification(
         "textDocument/didOpen",
@@ -967,10 +967,7 @@ fn host_file_changes_reach_a_seeded_native_project() {
     let added = functions.join("added.mcfunction");
     std::fs::write(&added, "say added").unwrap();
     server.apply_workspace_file_change("BP/functions/added.mcfunction", Some("say added"), None);
-    assert_eq!(
-        definition(&mut server)["uri"],
-        format!("file://{}", added.display())
-    );
+    assert_eq!(definition(&mut server)["uri"], salp_lsp::file_uri(&added));
     std::fs::remove_dir_all(root).unwrap();
 }
 

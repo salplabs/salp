@@ -513,15 +513,10 @@ fn common_dir_prefix(dirs: &[&Utf8Path]) -> Option<Utf8PathBuf> {
             return None;
         }
     }
-    let mut out = Utf8PathBuf::new();
-    for component in prefix {
-        out.push(component.as_str());
-    }
-    if out.as_str().is_empty() || out.as_str() == "/" {
-        None
-    } else {
-        Some(out)
-    }
+    prefix
+        .iter()
+        .any(|part| matches!(part, camino::Utf8Component::Normal(_)))
+        .then(|| prefix.iter().collect())
 }
 
 #[cfg(test)]

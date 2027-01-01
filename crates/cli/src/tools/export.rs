@@ -777,8 +777,10 @@ impl Setup {
 
 /// `path` relative to the project when it's inside, as `--output` takes it.
 fn shown(project: &ProjectRoot, path: &Path) -> Utf8PathBuf {
-    let path = path.strip_prefix(project.fs.root()).unwrap_or(path);
-    Utf8PathBuf::from(path.to_string_lossy().as_ref())
+    match path.strip_prefix(project.fs.root()) {
+        Ok(inside) => salp_fs::project_path(inside.to_string_lossy().into_owned().into()),
+        Err(_) => path.to_string_lossy().into_owned().into(),
+    }
 }
 
 /// Write an archive beside its destination, then move it into place, so a
