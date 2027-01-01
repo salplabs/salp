@@ -53,6 +53,7 @@ export class RowElement {
   private isVector = false
   private isOpen: boolean | null = null
   private checked: string | null = null
+  private wrong: string | null = null
   private readonly nameText: Text
   private readonly valueText: Text
   private y = -1
@@ -194,6 +195,11 @@ export class RowElement {
       mark(element, 'aria-checked', checked)
     }
     if (label !== this.label) this.nameText.data = this.label = label
+    const wrong = severity && form.messagesOf(row)
+    if (wrong !== this.wrong) {
+      this.wrong = wrong
+      mark(element, 'aria-description', wrong)
+    }
     if (isVector) this.drawParts(form, row)
     else if (this.isVector || text !== this.text || code !== this.code) {
       if (code) this.value.replaceChildren(host.paintCode!(text, code))

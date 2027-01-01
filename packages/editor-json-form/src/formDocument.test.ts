@@ -446,7 +446,7 @@ describe('edits', () => {
     const issue = (message: string) => [{ message, severity: 'error' as const }]
     view.setIssues(
       new Map([
-        ['', issue('A')],
+        ['', [...issue('A'), ...issue('A2')]],
         ['/b', issue('B')]
       ])
     )

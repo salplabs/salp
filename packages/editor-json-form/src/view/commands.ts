@@ -244,16 +244,16 @@ export function menuOf(view: FormView): FormMenuItem[][] {
   const kind = rows.kind[active]
   const isField = kind === FIELD
   const entry = rows.entry[active]!
-  const fixes = form.problemsOf(active).flatMap(problem =>
-    form.fixesOf(problem).map(({ title }, index) =>
-      item(`fix-${problem}-${index}`, title.replaceAll('`', ''), 'wand-sparkles', () => {
-        for (const now of form.problemsOf(form.rowAt(place))) {
-          const fix = form.fixesOf(now).find(fix => fix.title === title)
-          if (fix) return void form.fix(now, fix)
-        }
-      })
-    )
-  )
+  const fixes = form.problemsOf(active).flatMap(problem => {
+    const part = form.partOf(active, problem)
+    return form
+      .fixesOf(problem)
+      .map(({ title }, index) =>
+        item(`fix-${problem}-${index}`, part + title.replaceAll('`', ''), 'wand-sparkles', () =>
+          form.fixPart(form.rowAt(place), part, title)
+        )
+      )
+  })
   const groups: FormMenuItem[][] =
     kind === COMMENT
       ? [

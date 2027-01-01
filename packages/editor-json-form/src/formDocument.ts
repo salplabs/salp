@@ -148,7 +148,7 @@ export class FormDocument {
   /** The values with problems in the order of the file, and the number of each. */
   private problemEntries = new Int32Array(0)
   private problemHandles: number[] = []
-  private problemPointers: string[] = []
+  private found: Problem[] = []
   /** The problems came while the text was broken. */
   private isUnplaced = false
 
@@ -610,13 +610,15 @@ export class FormDocument {
     this.issues = issues
     const { problems, problemEntries, listedProblems } = this
     this.findProblems()
-    if (listedProblems !== this.listedProblems) this.relist()
-    else if (
-      problems.length !== this.problems.length ||
-      !problemEntries.every((entry, at) => entry === this.problemEntries[at]) ||
-      problems.some((issue, at) => !isSameIssue(issue, this.problems[at]!))
+    if (
+      problems.length === this.problems.length &&
+      problemEntries.every((entry, at) => entry === this.problemEntries[at]) &&
+      problems.every((issue, at) => isSameIssue(issue, this.problems[at]!))
     )
-      this.changed(false)
+      return
+    // Rows of problems know them by their numbers, which can be others now.
+    if (listedProblems || this.listedProblems) this.relist()
+    else this.changed(false)
   }
 
   /**
@@ -637,13 +639,9 @@ export class FormDocument {
       last = problemEntries[at] = entry
     }
     if (isSame) return true
-    const { problems, problemPointers } = this
-    const found: Problem[] = []
-    problems.forEach((issue, at) => {
-      const entry = problemEntries[at]!
-      if (entry !== NONE) found.push({ entry, issue, pointer: problemPointers[at]! })
-    })
-    this.placeProblems(found)
+    const { found } = this
+    found.forEach((problem, at) => (problem.entry = problemEntries[at]!))
+    this.placeProblems(found.filter(({ entry }) => entry !== NONE))
     return false
   }
 
@@ -660,8 +658,8 @@ export class FormDocument {
 
   private placeProblems(found: Problem[]): void {
     found.sort((a, b) => a.entry - b.entry)
+    this.found = found
     this.problems = found.map(({ issue }) => issue)
-    this.problemPointers = found.map(({ pointer }) => pointer)
     this.problemEntries = Int32Array.from(found, ({ entry }) => entry)
     this.problemHandles = found.map(({ entry }) => this.handleOf(entry))
   }
@@ -679,13 +677,29 @@ export class FormDocument {
    */
   problemsOf(row: number): number[] {
     const { rows } = this
-    if (!this.problems.length) return []
     if (rows.kind[row] === PROBLEM) return [rows.detail[row]!]
     if (rows.kind[row] !== FIELD) return []
     const entry = rows.entry[row]!
     const end = this.isVector(entry, rows.shape[row]!) ? this.tape.after(entry) : entry + 1
     const first = this.firstProblem(entry)
     return Array.from({ length: this.firstProblem(end) - first }, (_, at) => first + at)
+  }
+
+  /** Says which number a problem is about, if the row has several. */
+  partOf(row: number, problem: number): string {
+    const part = this.problemEntries[problem]! - this.rows.entry[row]!
+    return part ? `Number ${part}: ` : ''
+  }
+
+  messageOf(row: number, problem: number): string {
+    return this.partOf(row, problem) + this.problems[problem]!.message
+  }
+
+  /** Everything that is wrong in a row, for who can't see the lines under it. */
+  messagesOf(row: number): string {
+    return this.problemsOf(row)
+      .map(problem => this.messageOf(row, problem))
+      .join(' ')
   }
 
   /** How bad the worst problem of a row is, or null if it has none. */
@@ -700,11 +714,19 @@ export class FormDocument {
     return (this.canEdit && this.problems[problem]?.fixes) || []
   }
 
+  /** Uses a fix that was offered for a part of a row, if it is still offered. */
+  fixPart(row: number, part: string, title: string): void {
+    for (const problem of this.problemsOf(row)) {
+      const fix = this.fixesOf(problem).find(fix => fix.title === title)
+      if (fix && this.partOf(row, problem) === part) return void this.fix(problem, fix)
+    }
+  }
+
   /** Uses a fix for a problem. Its value may have moved since the server looked. */
   fix(problem: number, { edit }: FormFix): boolean {
     const { tape } = this
     let entry = this.problemEntries[problem]!
-    const known = this.problemPointers[problem]!.split('/')
+    const known = this.found[problem]!.pointer.split('/')
     const path = edit.pointer.split('/')
     let depth = 0
     for (let at = entry; at > 0; at = tape.parent(at)) depth++
@@ -739,12 +761,14 @@ export class FormDocument {
 
   /** The value with the next problem behind a row, starting again at the top. */
   nextProblem(): number {
-    const { problemEntries, active } = this
-    if (!problemEntries.length) return NONE
-    const last = active === NONE ? -1 : (this.problemsOf(active).at(-1) ?? NONE)
-    const next =
-      last === NONE && active !== NONE ? this.firstProblem(this.rows.entry[active]! + 1) : last + 1
-    return problemEntries[next] ?? problemEntries[0]!
+    const { active } = this
+    let last = NONE
+    if (active !== NONE) {
+      const own = this.problemsOf(active).at(-1) ?? NONE
+      last = Math.max(this.rows.entry[active]!, this.problemEntry(own))
+    }
+    const next = this.problemEntry(this.firstProblem(last + 1))
+    return next === NONE ? this.problemEntry(0) : next
   }
 
   // Search
@@ -1917,7 +1941,7 @@ export class FormDocument {
 const SEVERITIES = ['error', 'warning', 'info'] as const
 
 interface Problem {
-  readonly entry: number
+  entry: number
   readonly issue: FormIssue
   /** Where it was reported. */
   readonly pointer: string
