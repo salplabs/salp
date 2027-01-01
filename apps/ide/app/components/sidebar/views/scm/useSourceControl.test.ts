@@ -725,7 +725,7 @@ it.each(['stage', 'checkout'] as const)(
         }
       )
       expect(f.git[action]).toHaveBeenCalledOnce()
-      f.controller.reset()
+      f.controller.end()
       f.replaceProject()
       await settle()
       expect(finished).toBe(false)
@@ -758,7 +758,7 @@ it('waits for an admitted commit to finish after retirement without dispatching 
       finished = true
     })
     expect(f.git.commit).toHaveBeenCalledWith('Accepted commit')
-    f.controller.reset()
+    f.controller.end()
     f.replaceProject()
     await settle()
     expect(finished).toBe(false)

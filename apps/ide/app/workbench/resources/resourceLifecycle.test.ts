@@ -19,7 +19,7 @@ function resourceFor(
     })
     return {
       resource,
-      load: (value: number) => resource.load(String(value), true),
+      load: (value: number) => resource.load(String(value)),
       edit: (value: number) => resource.commit(String(value))
     }
   }

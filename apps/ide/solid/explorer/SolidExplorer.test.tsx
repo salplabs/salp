@@ -1,5 +1,5 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE, type Setter } from 'solid-js'
+import { createSignal, flush, type Setter } from 'solid-js'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
@@ -938,89 +938,65 @@ describe('Explorer session selection and editor groups', () => {
 
 describe('Explorer Solid v2 boundaries', () => {
   it('mounts and applies reveal requests without untracked reactive reads', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
-    try {
-      const state = initialState(100)
-      state.revealRequest = { key: 'file-0080.json', focus: true, align: 'center' }
-      const view = setup(state)
-      await settled()
-      view.getByRole('tree', { name: 'Project files' })
-      expect(document.activeElement?.textContent).toContain('file-0080.json')
-      view.setState(previous => ({
-        ...previous,
-        revealRequest: { key: 'file-0005.json', focus: true, align: 'auto' }
-      }))
-      await settled()
-      expect(document.activeElement?.textContent).toContain('file-0005.json')
-      expect(
-        capture.events.filter(
-          event =>
-            event.code === 'STRICT_READ_UNTRACKED' || event.code === 'REACTIVE_WRITE_IN_OWNED_SCOPE'
-        )
-      ).toEqual([])
-    } finally {
-      capture.stop()
-    }
+    const state = initialState(100)
+    state.revealRequest = { key: 'file-0080.json', focus: true, align: 'center' }
+    const view = setup(state)
+    await settled()
+    view.getByRole('tree', { name: 'Project files' })
+    expect(document.activeElement?.textContent).toContain('file-0080.json')
+    view.setState(previous => ({
+      ...previous,
+      revealRequest: { key: 'file-0005.json', focus: true, align: 'auto' }
+    }))
+    await settled()
+    expect(document.activeElement?.textContent).toContain('file-0005.json')
   })
 })
 
 describe('Explorer create input lifecycle', () => {
   it('creates, validates and commits a newly mounted inline input without effect-phase primitive creation', () => {
-    const capture = OBSERVE!.diagnostics.capture()
-    try {
-      const view = setup(initialState())
-      vi.mocked(view.actions.create).mockImplementation(() => {
-        view.setState(previous => ({
-          ...previous,
-          rows: [
-            { type: 'input', key: '\u0000create', parent: '', kind: 'file', depth: 0 },
-            ...previous.rows!
-          ],
-          input: {
-            creating: { parent: '', kind: 'file' },
-            renaming: null,
-            value: '',
-            message: null
-          }
-        }))
-      })
-      vi.mocked(view.actions.input.setValue).mockImplementation(value => {
-        view.setState(previous => ({
-          ...previous,
-          input: {
-            ...previous.input!,
-            value,
-            message:
-              value === 'invalid' ? { text: 'That name already exists', severity: 'error' } : null
-          }
-        }))
-      })
-      fireEvent.click(view.getByRole('button', { name: 'New File…' }))
-      flush()
-      const input = view.getByRole('textbox', { name: 'New file name' }) as HTMLInputElement
-      expect(input.closest('[aria-disabled="true"]')).toBeNull()
-      expect(document.activeElement).toBe(input)
-      fireEvent.input(input, { target: { value: 'invalid' } })
-      flush()
-      expect(view.getByRole('textbox', { name: 'New file name' })).toBe(input)
-      expect(view.getByRole('alert').textContent).toBe('That name already exists')
-      fireEvent.keyDown(input, { key: 'Enter' })
-      expect(view.actions.input.commit).not.toHaveBeenCalled()
-      fireEvent.input(input, { target: { value: 'created.json' } })
-      flush()
-      fireEvent.keyDown(input, { key: 'Enter' })
-      expect(view.actions.input.commit).toHaveBeenCalledTimes(1)
-      expect(
-        capture.events.filter(
-          event =>
-            event.code === 'PRIMITIVE_IN_EFFECT_CALLBACK' ||
-            event.code === 'STRICT_READ_UNTRACKED' ||
-            event.code === 'REACTIVE_WRITE_IN_OWNED_SCOPE'
-        )
-      ).toEqual([])
-    } finally {
-      capture.stop()
-    }
+    const view = setup(initialState())
+    vi.mocked(view.actions.create).mockImplementation(() => {
+      view.setState(previous => ({
+        ...previous,
+        rows: [
+          { type: 'input', key: '\u0000create', parent: '', kind: 'file', depth: 0 },
+          ...previous.rows!
+        ],
+        input: {
+          creating: { parent: '', kind: 'file' },
+          renaming: null,
+          value: '',
+          message: null
+        }
+      }))
+    })
+    vi.mocked(view.actions.input.setValue).mockImplementation(value => {
+      view.setState(previous => ({
+        ...previous,
+        input: {
+          ...previous.input!,
+          value,
+          message:
+            value === 'invalid' ? { text: 'That name already exists', severity: 'error' } : null
+        }
+      }))
+    })
+    fireEvent.click(view.getByRole('button', { name: 'New File…' }))
+    flush()
+    const input = view.getByRole('textbox', { name: 'New file name' }) as HTMLInputElement
+    expect(input.closest('[aria-disabled="true"]')).toBeNull()
+    expect(document.activeElement).toBe(input)
+    fireEvent.input(input, { target: { value: 'invalid' } })
+    flush()
+    expect(view.getByRole('textbox', { name: 'New file name' })).toBe(input)
+    expect(view.getByRole('alert').textContent).toBe('That name already exists')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(view.actions.input.commit).not.toHaveBeenCalled()
+    fireEvent.input(input, { target: { value: 'created.json' } })
+    flush()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(view.actions.input.commit).toHaveBeenCalledTimes(1)
   })
 })
 

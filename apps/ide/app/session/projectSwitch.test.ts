@@ -19,6 +19,7 @@ vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
 vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
   scheduleIdleBuildWasmPrefetch: vi.fn(),
+  renameCatalogProject: async () => {},
   listWebCatalog: async () => ({ projects: [opfsEntry('one'), opfsEntry('two')], libraries: [] }),
   checkWebCatalogProject: async (entry: object) => ({ entry, handle: {}, checkedAt: Date.now() }),
   openCatalogProject: async (id: string) => projects.get(id)
@@ -112,12 +113,12 @@ async function openFirst() {
   await vi.waitFor(() => expect(session.library.visible()).toBe(true))
   await workspace.openProject('one')
   await opens('one')
-  const openNotes = async () => {
+  const openNotes = async (from = one) => {
     documents.resources.bindServices({
       saveText: session.editor.saveText,
       publishOverlay: (path, source, dirty) => session.editor.onOverlay({ path, source, dirty })
     })
-    documents.open({ path: PATH, content: one.files.get(PATH)! })
+    documents.open({ path: PATH, content: from.files.get(PATH)! })
     await whenSettled()
     return documents.getResource(PATH)!
   }
@@ -203,6 +204,67 @@ it.each(['save', 'discard'] as const)(
     expect(f.two.writing).not.toHaveBeenCalled()
   }
 )
+
+it('keeps unsaved text and a running save when the project gets another name', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  const { controller } = f.documents
+  await notes.commit('saving')
+  const write = Promise.withResolvers<void>()
+  f.one.held.write = write.promise
+  const saving = notes.save()
+  await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+  await f.workspace.renameInCatalog('one', 'Renamed')
+  await vi.waitFor(() => expect(f.workspace.project()?.name).toBe('Renamed'))
+  await notes.commit('typed')
+  write.resolve()
+  await saving.catch(() => {})
+  expect(f.one.files.get(PATH)).toBe('saving')
+  expect(f.documents.controller).toBe(controller)
+  expect(f.documents.getResource(PATH)).toBe(notes)
+  expect(notes.snapshot()).toMatchObject({ source: 'typed', dirty: true })
+  expect(await notes.save()).toBe(true)
+  expect(f.one.files.get(PATH)).toBe('typed')
+  expect(f.one.dispose).not.toHaveBeenCalled()
+})
+
+it('finishes a running save before it closes the project', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  await notes.commit('typed')
+  const write = Promise.withResolvers<void>()
+  f.one.held.write = write.promise
+  const saving = notes.save()
+  await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+  const closing = f.workspace.clear()
+  expect(f.workspace.projectNow()).toBeNull()
+  await whenSettled()
+  expect(f.one.dispose).not.toHaveBeenCalled()
+  write.resolve()
+  // The file is written. Who asked for the save learns that its project is closed.
+  await Promise.allSettled([saving, closing])
+  expect(f.one.files.get(PATH)).toBe('typed')
+  expect(f.one.dispose).toHaveBeenCalledOnce()
+  expect(f.documents.tabs()).toEqual([])
+  expect(f.documents.resources.list()).toEqual([])
+})
+
+it('keeps a document of the previous project from writing into the next one', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  await f.workspace.openProject('two')
+  await f.opens('two')
+  await notes.commit('late').catch(() => {})
+  await notes.save().catch(() => {})
+  expect(f.two.files.get(PATH)).toBe('two')
+  expect(f.one.files.get(PATH)).toBe('one')
+  const next = await f.openNotes(f.two)
+  expect(next).not.toBe(notes)
+  await next.commit('typed')
+  expect(await next.save()).toBe(true)
+  expect(f.two.files.get(PATH)).toBe('typed')
+  expect(f.one.files.get(PATH)).toBe('one')
+})
 
 it('drops a change of the settings that is ready after the switch', async () => {
   const f = await openFirst()

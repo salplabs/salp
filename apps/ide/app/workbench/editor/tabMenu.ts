@@ -10,10 +10,10 @@ import type { FeatureTabMenuMember } from './featureTabMenuTypes'
 import { createFileSearch } from '~/components/fileSearch'
 import type { IdeTab } from './ideTabs'
 import type { TabLabels } from './tabLabels'
-import type { EditorGroupActions, SalpEditorGroupInput } from './useSalpEditorGroup'
+import type { EditorGroupActions, EditorGroupInput } from './groupInput'
 
 export function createTabMenu(
-  props: SalpEditorGroupInput,
+  props: EditorGroupInput,
   labels: TabLabels,
   actions: EditorGroupActions,
   {
@@ -300,7 +300,7 @@ export function createTabMenu(
         run: () => void featureNavigation.state?.().detach(id)
       })
     const layout: IdeAction[] = []
-    if (props.canSplitTab?.(id) ?? props.canSplit)
+    if (props.canSplitTab(id))
       layout.push(
         {
           id: 'tab.splitLeft',
@@ -368,3 +368,5 @@ export function createTabMenu(
     requestClose
   }
 }
+
+export type TabMenu = ReturnType<typeof createTabMenu>

@@ -11,7 +11,7 @@ import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
 import type { DiscardedEdits } from './discardedEdits'
-import type { DiskRead } from './diskState'
+import type { DiskRead } from './fileSync'
 import type { SavedBinary, SavedDocument, SaveResult } from '~/utils/documentWriter'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
@@ -33,8 +33,9 @@ export type EditorResourceKind =
 /** Project-facing persistence and parsing hooks shared by every resource adapter. */
 export type ProjectResourceServices = {
   importExternalFile?: (path: string) => Promise<void>
-  /** Authored identity survives a build-mode session replacement, never a foreign project. */
+  /** The project that these services read and write. */
   authoredProject?: WorkspaceProjectIdentity
+  /** Reports what a file holds after it changed on disk, but not what editors publish. */
   subscribeBytes?: (path: string, listener: (bytes: Uint8Array) => void) => () => void
   /** Subscribe to project file changes, including live text overlays. */
   subscribeProjectChanges?: (listener: (path: string) => void) => () => void
@@ -235,7 +236,8 @@ export type DocumentResource = Omit<
     /** Settle accepted edits and parses; unlike `flush`, never waits for saves. */
     flushEdits(): Promise<void>
     flush(): Promise<void>
-    load(source: string, resetHistory?: boolean): Promise<boolean>
+    /** Shows `source` as what the file holds, without undo steps or unsaved changes. */
+    load(source: string): Promise<boolean>
     applyExternal(
       source: string,
       isCurrent?: () => boolean
@@ -268,7 +270,9 @@ export type DocumentResource = Omit<
     markClean(disk?: string | null): void
     observedDisk(): string | null
     /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
-    diskBaseline(): DiskRead
+    diskBaseline(): DiskRead<string>
+    /** Whether a save may replace this text of the file. Null if the file doesn't exist. */
+    isExpected(disk: string | null): boolean
     /**
      * Restore a working copy without writing to project storage. `baseline` is
      * the disk text the draft was based on (`null`: the file did not exist);
@@ -387,9 +391,9 @@ export type DocumentResourceOptions = DocumentStart & {
     isCurrent?: () => boolean
   ) => void | Promise<void>
   /** Optional initial project read, owned and cancelled with the document graph. */
-  initialRead?: (signal: AbortSignal) => Promise<DiskRead>
+  initialRead?: (signal: AbortSignal) => Promise<DiskRead<string>>
   save?: (text: string) => Promise<SaveResult>
-  revert?: () => Promise<DiskRead>
+  revert?: () => Promise<DiskRead<string>>
 }
 
 export type ProjectDocumentResourceOptions = DocumentStart & {

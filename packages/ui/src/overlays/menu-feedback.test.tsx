@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vite-plus/test'
 import { ActionList } from '../action-list'
 import { Menu } from './menu'
@@ -68,7 +68,6 @@ it('keeps a command name, focus and badge owner stable when its diagnostic feedb
 })
 
 it('carries count descriptions and semantic tone through popup submenus without losing checkbox state', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => (
     <Menu
       open
@@ -89,28 +88,17 @@ it('carries count descriptions and semantic tone through popup submenus without 
       ]}
     />
   ))
-  try {
-    flush()
-    const parent = await screen.findByRole('menuitem', { name: 'Panels', description: '0' })
-    expect(parent.getAttribute('data-tone')).toBe('info')
-    parent.focus()
-    fireEvent.keyDown(parent, { key: 'ArrowRight' })
-    flush()
-    const child = await screen.findByRole('menuitemcheckbox', { name: 'Issues', description: '2' })
-    expect(child.getAttribute('aria-checked')).toBe('true')
-    expect(child.querySelector('.salp-badge')?.getAttribute('data-tone')).toBe('danger')
-    await waitFor(() => expect(child.isConnected).toBe(true))
-    view.unmount()
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|REACTIVE_WRITE_IN_OWNED_SCOPE/.test(
-          event.code
-        )
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  flush()
+  const parent = await screen.findByRole('menuitem', { name: 'Panels', description: '0' })
+  expect(parent.getAttribute('data-tone')).toBe('info')
+  parent.focus()
+  fireEvent.keyDown(parent, { key: 'ArrowRight' })
+  flush()
+  const child = await screen.findByRole('menuitemcheckbox', { name: 'Issues', description: '2' })
+  expect(child.getAttribute('aria-checked')).toBe('true')
+  expect(child.querySelector('.salp-badge')?.getAttribute('data-tone')).toBe('danger')
+  await waitFor(() => expect(child.isConnected).toBe(true))
+  view.unmount()
 })
 
 it('shows a disabled empty submenu as a submenu, with its description', async () => {

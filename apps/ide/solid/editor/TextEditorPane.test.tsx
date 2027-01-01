@@ -91,7 +91,7 @@ describe('Solid text editor lifetime', () => {
       expect(resource.source.value).toBe('before')
     } finally {
       view.unmount()
-      documents.clear()
+      documents.disposeActivation()
       target.remove()
     }
   })
@@ -346,7 +346,7 @@ describe('Solid text editor lifetime', () => {
       expect(b.history.canUndo).toBe(false)
     } finally {
       view.unmount()
-      await documents.clear()
+      await documents.disposeActivation()
       target.remove()
     }
   })

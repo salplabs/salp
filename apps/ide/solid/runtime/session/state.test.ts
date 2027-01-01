@@ -271,3 +271,15 @@ it('saves the settled layout once the restore is done, never the placeholder', a
     'c.json'
   ])
 })
+
+it('shows the new name of a project that stays open', async () => {
+  const current = { id: 'current', name: 'Current' }
+  const [project, setProject] = createSignal(current, { equals: false })
+  const f = fixture({ project })
+  await whenSettled()
+  expect(f.host.state.project?.name).toBe('Current')
+  current.name = 'Renamed'
+  setProject(() => current)
+  await whenSettled()
+  expect(f.host.state.project?.name).toBe('Renamed')
+})

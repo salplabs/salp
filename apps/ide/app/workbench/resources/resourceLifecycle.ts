@@ -10,6 +10,8 @@ type ResourceLifecycleState = Readonly<{
   failed: boolean
 }>
 
+export type ResourceLifecycle = ReturnType<typeof createResourceLifecycle>
+
 /** Shared admission and lifetime for editable resources; adapters own their content policy. */
 export function createResourceLifecycle(options: {
   readonly?(): boolean
@@ -215,6 +217,7 @@ export function createResourceLifecycle(options: {
     isOpen: () => phase === 'open',
     isDisposed: () => phase === 'disposed',
     canAdmit: () => phase === 'open',
+    isReadonly: () => options.readonly?.() === true,
     enqueue,
     enqueueSave,
     holdSaves,

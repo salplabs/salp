@@ -21,7 +21,7 @@ describe('DocumentResource', () => {
       }
     })
 
-    expect(await session.load('0', true)).toBe(true)
+    expect(await session.load('0')).toBe(true)
     expect(await session.commit('1')).toBe(true)
     expect(await session.commit('2')).toBe(true)
     expect(await session.commit('3')).toBe(true)
@@ -34,7 +34,7 @@ describe('DocumentResource', () => {
   it('rejects invalid commits without changing the parsed document', async () => {
     const session = createTestDocumentResource({ path: 'BP/value.json' })
     session.readJson()
-    await session.load('1', true)
+    await session.load('1')
     expect(await session.commit('x')).toBe(false)
     expect(session.source.value).toBe('1')
     expect(session.value.value).toBe(1)
@@ -43,7 +43,7 @@ describe('DocumentResource', () => {
 
   it('does not apply stale commits', async () => {
     const session = createTestDocumentResource()
-    await session.load('1', true)
+    await session.load('1')
     const reservation = session.reserveTransaction()
     await reservation.ready
     let current = true
@@ -69,7 +69,7 @@ describe('DocumentResource', () => {
 
   it('serializes rapid edits so history follows editor order', async () => {
     const session = createTestDocumentResource()
-    await session.load('0', true)
+    await session.load('0')
 
     const first = session.commit('1')
     const second = session.commit('2')
@@ -83,7 +83,7 @@ describe('DocumentResource', () => {
 
   it('coalesces adjacent editor input groups into one undo step', async () => {
     const session = createTestDocumentResource()
-    await session.load('', true)
+    await session.load('')
 
     await session.commit('a', { historyGroup: 'typing' })
     await session.commit('ab', { historyGroup: 'typing' })
@@ -99,7 +99,7 @@ describe('DocumentResource', () => {
   it('keeps raw editor text while its parsed projection is invalid', async () => {
     const session = createTestDocumentResource()
     session.readJson()
-    await session.load('{"value":1}', true)
+    await session.load('{"value":1}')
 
     expect(await session.commit('{', { allowInvalid: true, historyGroup: 'typing' })).toBe(true)
     expect(session.source.value).toBe('{')
@@ -129,7 +129,7 @@ describe('DocumentResource', () => {
 
   it('starts a new group after saving', async () => {
     const session = createTestDocumentResource()
-    await session.load('', true)
+    await session.load('')
 
     await session.commit('a', { historyGroup: 'typing' })
     session.markClean()
@@ -144,7 +144,7 @@ describe('DocumentResource', () => {
 
   it('does not move history when an undo becomes stale', async () => {
     const session = createTestDocumentResource()
-    await session.load('0', true)
+    await session.load('0')
     await session.commit('1')
     await session.commit('2')
 
@@ -157,11 +157,11 @@ describe('DocumentResource', () => {
 
   it('resets history and the clean baseline for an authoritative reload', async () => {
     const session = createTestDocumentResource()
-    await session.load('0', true)
+    await session.load('0')
     await session.commit('1')
     session.markClean()
 
-    expect(await session.load('3', true)).toBe(true)
+    expect(await session.load('3')).toBe(true)
     expect(session.source.value).toBe('3')
     expect(session.dirty.value).toBe(false)
   })
@@ -169,7 +169,7 @@ describe('DocumentResource', () => {
   it('centralizes external document updates and conflict resolution', async () => {
     const session = createTestDocumentResource()
     session.readJson()
-    await session.load('1', true)
+    await session.load('1')
 
     expect(await session.applyExternal('2')).toBe('applied')
     expect(session.value.value).toBe(2)
@@ -178,9 +178,11 @@ describe('DocumentResource', () => {
     expect(session.externalSourceText.value).toBe('4')
     expect(await session.resolveConflict(false)).toBe(true)
     expect(session.source.value).toBe('3')
-    await session.applyExternal('4')
+    // The user has decided about this version.
+    expect(await session.applyExternal('4')).toBe('ignored')
+    expect(await session.applyExternal('5')).toBe('conflict')
     expect(await session.resolveConflict(true)).toBe(true)
-    expect(session.source.value).toBe('4')
+    expect(session.source.value).toBe('5')
     expect(session.dirty.value).toBe(false)
   })
 })

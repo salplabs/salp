@@ -528,7 +528,7 @@ describe('feature planner', () => {
     const generator: FeatureGenerator = { ...boxTemplate(), generate: vi.fn() }
     const test = harness({}, { generators: [generator] })
     generator.list = async () => {
-      test.documents.controller.reset()
+      test.documents.startProject(null)
       return boxTemplate().list()
     }
     const input = request({ kind: 'box', source: 'template', path: 'templates/box' })

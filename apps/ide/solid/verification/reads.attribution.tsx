@@ -34,15 +34,18 @@ function gate<T>() {
 }
 
 function projectOperations() {
-  const controller = new WorkspaceController({
-    resources: () => [],
-    getDocument: () => undefined,
-    retainDocument: () => {
-      throw new Error('Unexpected document retention')
-    },
-    readText: async () => ''
-  })
   const project = { id: 'attribution-project', fs: {} } as OpenedProject
+  const controller = new WorkspaceController(
+    {
+      resources: () => [],
+      getDocument: () => undefined,
+      retainDocument: () => {
+        throw new Error('Unexpected document retention')
+      },
+      readText: async () => ''
+    },
+    project
+  )
   const documents = {
     controller,
     getResource: () => undefined,

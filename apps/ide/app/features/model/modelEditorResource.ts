@@ -616,7 +616,7 @@ export function acquireModelResource(
             !document.snapshot().source &&
             !document.snapshot().dirty
           )
-            await document.load(source, true)
+            await document.load(source)
           if (!acceptsWork()) return false
         }
         isGeometryMissing = false

@@ -1,8 +1,7 @@
 import { createSignal, onCleanup } from '@solidjs/signals'
 import type {
   NativeTerminalEvent,
-  NativeTerminalSession,
-  OpenedProject
+  NativeTerminalSession
 } from '@salplabs/ide-runtime/browser/shell'
 import {
   assertPhase,
@@ -89,22 +88,6 @@ function transitionSessionState(
       break
   }
   return next
-}
-
-/** Names may change without replacing the project that owns the native shell. */
-function sameProjectOwner(previous: OpenedProject | null, next: OpenedProject | null): boolean {
-  return (
-    previous === next ||
-    Boolean(
-      previous &&
-      next &&
-      previous.id === next.id &&
-      previous.fs === next.fs &&
-      previous.session === next.session &&
-      previous.origin === next.origin &&
-      previous.locationKey === next.locationKey
-    )
-  )
 }
 
 /** Terminal commands own immediate session membership; Solid publishes immutable rows. */
@@ -331,11 +314,7 @@ export function useTerminalSessions({ projectNow, subscribeProjectChange }: Proj
     setCreating(false)
     await Promise.all(open.map(session => session.close().catch(() => undefined)))
   }
-  function onProjectChange(previous: OpenedProject | null, next: OpenedProject | null) {
-    if (sameProjectOwner(previous, next)) return
-    void disposeSessions()
-  }
-  onCleanup(subscribeProjectChange(onProjectChange))
+  onCleanup(subscribeProjectChange(() => void disposeSessions()))
   onCleanup(() => void disposeSessions(true))
   return {
     sessions,

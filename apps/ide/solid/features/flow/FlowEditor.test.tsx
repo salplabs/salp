@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COLLAPSED, NONE } from '@salplabs/catena/graph'
 import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { singleSelection } from '@salplabs/pegea/document'
-import { buttonOf, type FlowPane } from '../../../app/features/flow/flowPane'
+import { keyOf, titleOf } from '../../../app/features/flow/flowCards'
+import { buttonOf } from '../../../app/features/flow/flowHeaderButtons'
+import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { closeFlowPanes, ENTITY, openFlowPane } from '../../../app/features/flow/flowPaneFixture'
 import { jsonRowCommandForKey } from '../json-form/rowCommands'
 import type { FlowServices } from './contracts'
@@ -40,7 +42,7 @@ const press = (field: HTMLElement, key: string, options = {}) => {
   flush()
 }
 const edit = (pane: FlowPane, row: number) => {
-  pane.edit(row)
+  pane.editing.edit(row)
   flush()
 }
 
@@ -108,7 +110,7 @@ describe('buttons in headers', () => {
     } as typeof pane.catalogs.catalog.now)
     draw(pane)
     expect(getAllByRole('button', { name: /^Add component to/ })).toHaveLength(2)
-    const at = pane.buttons.now.indexOf(buttonOf(card('demo:baby', GROUP), false))
+    const at = pane.buttons.current.now.indexOf(buttonOf(card('demo:baby', GROUP), false))
     fireEvent.click(getAllByRole('button', { name: /^Add component to/ })[at]!)
     flush()
     const dialog = await findByRole('dialog')
@@ -144,9 +146,7 @@ describe('buttons in headers', () => {
       const { pane, card, unmount } = await show(
         ENTITY.replace('{ "value": 10, "max": 20 }', JSON.stringify(value))
       )
-      // The view reads its texts through the pane.
-      const { detail } = pane as unknown as { detail(row: number): string }
-      const text = detail.call(pane, pane.flow.graph.firstRow[card('health')]!)
+      const text = pane.buttons.detail(pane.flow.graph.firstRow[card('health')]!)
       unmount()
       return text
     }
@@ -187,15 +187,15 @@ describe('buttons in headers', () => {
   it('open a collapsed group to show what they have added, as one step for undo', async () => {
     const { pane, card, json } = await show()
     const frame = card('demo:baby', GROUP)
-    pane.toggleCollapsed([frame])
-    pane.addComponent('minecraft:scale', {}, { x: 0, y: 0 }, frame)
+    pane.arranging.toggleCollapsed([frame])
+    pane.adding.addComponent('minecraft:scale', {}, { x: 0, y: 0 }, frame)
     expect(pane.flow.graph.hasFlag(frame, COLLAPSED)).toBe(false)
-    expect(pane.selection.now.node).toBe(card('scale'))
+    expect(pane.selection.current.now.node).toBe(card('scale'))
     await pane.handle.undo!()
     expect(json().component_groups['demo:baby']).not.toHaveProperty('minecraft:scale')
 
-    pane.toggleCollapsed([card('demo:baby', GROUP)])
-    pane.addComponent('minecraft:ageable', {}, { x: 0, y: 0 }, card('demo:baby', GROUP))
+    pane.arranging.toggleCollapsed([card('demo:baby', GROUP)])
+    pane.adding.addComponent('minecraft:ageable', {}, { x: 0, y: 0 }, card('demo:baby', GROUP))
     expect(pane.flow.graph.hasFlag(card('demo:baby', GROUP), COLLAPSED)).toBe(true)
   })
 
@@ -228,11 +228,11 @@ describe('a form next to its card', () => {
     const { pane, tree, header, findByRole } = await open()
     expect(document.activeElement).toBe(tree)
     expect(tree.querySelector('[aria-selected=true]')?.textContent).toContain('Health')
-    pane.close()
+    pane.overlays.close()
     flush()
     expect(document.activeElement).toBe(pane.view.element)
 
-    pane.edit(header('health') + 1, true)
+    pane.editing.edit(header('health') + 1, true)
     flush()
     const next = (await findByRole('dialog')).querySelector('[role=tree]')!
     expect(document.activeElement).toBe(next)
@@ -241,7 +241,7 @@ describe('a form next to its card', () => {
 
   it('keeps the keyboard when the menu that opened it closes', async () => {
     const { pane, card, findByRole } = await show()
-    pane.select([card('health')])
+    pane.selection.select([card('health')])
     pane.view.element.focus()
     const { box } = pane.flow.graph
     const at = card('health') * 4
@@ -263,7 +263,7 @@ describe('a form next to its card', () => {
   it('starts with the list of what can be added for a card or a row', async () => {
     const { pane, card, json, findByRole, header } = await show()
     const addTo = async (name: string, node: number, row = NONE) => {
-      pane.select([node], row)
+      pane.selection.select([node], row)
       pane.capabilities.addInside()
       flush()
       const dialog = await findByRole('dialog')
@@ -275,7 +275,7 @@ describe('a form next to its card', () => {
       expect(dialog.contains(field)).toBe(true)
       type(field, name)
       press(field, 'Enter')
-      pane.close()
+      pane.overlays.close()
       flush()
     }
     await addTo('first', card('health'))
@@ -285,7 +285,7 @@ describe('a form next to its card', () => {
     expect(json().components['minecraft:health']).toHaveProperty('second')
     pane.setReadonly(true)
     pane.capabilities.addInside()
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
   })
 
   it('goes on to the groups around the component', async () => {
@@ -335,7 +335,7 @@ describe('a form next to its card', () => {
       changes: [{ from, to: from + 18, insert: entity.document.text.create('"minecraft:other"') }]
     })
     flush()
-    expect(pane.overlay.now).toBeNull()
+    expect(pane.overlays.current.now).toBeNull()
     expect(queryByRole('dialog')).toBeNull()
   })
 })
@@ -349,12 +349,12 @@ describe('the list', () => {
       responses: [{ name: 'randomize', label: 'randomize', description: '', value: [{}] }]
     } as typeof pane.catalogs.catalog.now)
     const addTo = async (node: number, name: string) => {
-      pane.select([node])
+      pane.selection.select([node])
       pane.view.element.focus()
       pane.capabilities.addInside()
       flush()
       const dialog = await findByRole('dialog')
-      expect(dialog.ariaLabel).toBe(`Add to ${pane.title(node)}`)
+      expect(dialog.ariaLabel).toBe(`Add to ${titleOf(pane.flow, node)}`)
       const field = await findByRole('combobox')
       await vi.waitFor(() => expect(document.activeElement).toBe(field))
       type(field, name)
@@ -365,14 +365,14 @@ describe('the list', () => {
     await addTo(card('demo:baby', GROUP), 'scale')
     expect(json().component_groups['demo:baby']).toHaveProperty('minecraft:scale')
     // The new card is selected, so the next key is for it.
-    expect(pane.flow.selected().map(node => pane.keyOf(node))).toEqual(['minecraft:scale'])
+    expect(pane.flow.selected().map(node => keyOf(pane.flow, node))).toEqual(['minecraft:scale'])
     await addTo(card('demo:grown', EVENT), 'randomize')
     expect(json().events['demo:grown']).toHaveProperty('randomize')
   })
 
   it('adds what Enter chooses', async () => {
     const { pane, json, findByRole, queryByRole, container } = await show()
-    pane.add(NONE, 900, 0)
+    pane.adding.add(NONE, 900, 0)
     flush()
     const field = await findByRole('combobox')
     type(field, 'demo:fresh')
@@ -390,7 +390,7 @@ describe('around the canvas', () => {
     expect(alert.textContent).toContain('Moved cards are not saved.')
     fireEvent.click(alert.querySelector('button')!)
     flush()
-    expect(pane.layoutError.now).toBeNull()
+    expect(pane.files.layoutError.now).toBeNull()
     expect(queryByRole('alert')).toBeNull()
     expect(JSON.parse(places())).toMatchObject({ version: 3 })
   })

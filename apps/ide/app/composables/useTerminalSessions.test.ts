@@ -90,7 +90,7 @@ describe('useTerminalSessions', () => {
     })
     await whenSettled()
 
-    opened.select(previous => ({ ...previous, name: 'Renamed project' }))
+    opened.select(previous => Object.assign(previous, { name: 'Renamed project' }))
     await whenSettled()
     onEvent({
       sessionId: native.sessionId,
@@ -107,7 +107,7 @@ describe('useTerminalSessions', () => {
     expect(state.sessions()[0]?.output).toContain('before rename\nafter rename\n')
     expect(native.write).toHaveBeenCalledWith('pwd\nprintf CWD\n')
 
-    // A new authored owner still retires terminals even if its catalog ID matches.
+    // The same project can open again. Its terminals still end with the previous one.
     opened.select(previous => ({
       ...previous,
       fs: {} as OpenedProject['fs'],
@@ -125,7 +125,7 @@ describe('useTerminalSessions', () => {
       const native = nativeSession('pending', '')
       const { state, finish, pending } = pendingSession(opened)
       if (stage === 'native') await vi.waitFor(() => expect(openTerminal).toHaveBeenCalledOnce())
-      opened.select(previous => ({ ...previous, name: 'Renamed project' }))
+      opened.select(previous => Object.assign(previous, { name: 'Renamed project' }))
       finish(native)
 
       expect(await pending).toMatchObject({ id: native.sessionId })

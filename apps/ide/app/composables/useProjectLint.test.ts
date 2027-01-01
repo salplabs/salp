@@ -262,7 +262,7 @@ describe('lint fixes', () => {
 })
 
 function openProject(project: OpenedProject | null, documents = createIdeDocuments()) {
-  const workspace = createTestProjectWorkspace(project)
+  const workspace = createTestProjectWorkspace(project, documents)
   return { workspace, lifetime: createProjectLifetime(workspace, documents) }
 }
 
@@ -418,7 +418,7 @@ describe('useProjectLint', () => {
         expect(resource.source.value).toBe('KEEP')
       } finally {
         scope.dispose()
-        await documents.clear()
+        await documents.disposeActivation()
       }
     }
   )
@@ -538,7 +538,7 @@ it('does not read replacement overlays or start lint after a same-project docume
   )!
   try {
     const pending = state.run()
-    await documents.clear()
+    await documents.disposeActivation()
     finish()
     expect(await pending).toBeNull()
     expect(lint).not.toHaveBeenCalled()
@@ -576,13 +576,13 @@ it('does not apply a report resolved by a retired controller owner', async () =>
     await vi.waitFor(() => expect(lint).toHaveBeenCalledOnce())
     finish(report([diagnostic({ fixes: [todoFix(2, 6)] })]))
     // Retire in the same command stack; no UI publication is needed to revoke it.
-    documents.controller.reset()
+    documents.startProject(null)
     expect(await fixing).toBe(0)
     expect(applyPlan).not.toHaveBeenCalled()
     expect(project.id).toBe('same')
     expect(state.error()).toBeNull()
   } finally {
     scope.dispose()
-    await documents.clear()
+    await documents.disposeActivation()
   }
 })

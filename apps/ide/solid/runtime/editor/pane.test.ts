@@ -5,7 +5,7 @@ import { whenSettled } from '~/runtime/settled'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
-import { showSession } from './sessionPane.fixture'
+import { showSession } from './pane.fixture'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {

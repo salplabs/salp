@@ -2,6 +2,7 @@ import { COLLAPSED, FRAME, isRight, kindOf, NONE } from '@salplabs/catena/graph'
 import { ADDS, COMPONENT, DEFAULTS, EVENT, GROUP, REMOVES, STEPS } from '@salplabs/editor-flow'
 import type { MenuItem } from '@salplabs/ui'
 import { showMessage } from '~/utils/showMessage'
+import { titleOf } from './flowCards'
 import type { FlowPane } from './flowPane'
 
 export type FlowMenuItem = MenuItem
@@ -35,7 +36,7 @@ export function flowMenu(pane: FlowPane, target: FlowMenuTarget): FlowMenuItem[]
 }
 
 function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] {
-  const disabled = !pane.canEdit
+  const disabled = !pane.files.canEdit
   return [
     [
       {
@@ -44,21 +45,21 @@ function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] 
         iconName: 'plus',
         shortcuts: ['Space'],
         disabled,
-        onSelect: () => pane.add(NONE, x, y)
+        onSelect: () => pane.adding.add(NONE, x, y)
       },
       {
         id: 'event',
         label: 'New event',
         iconName: 'zap',
         disabled,
-        onSelect: () => pane.addNamed('events', null, { x, y })
+        onSelect: () => pane.adding.addNamed('events', null, { x, y })
       },
       {
         id: 'group',
         label: 'New component group',
         iconName: 'folder-plus',
         disabled,
-        onSelect: () => pane.addNamed('component_groups', null, { x, y })
+        onSelect: () => pane.adding.addNamed('component_groups', null, { x, y })
       }
     ],
     [
@@ -68,14 +69,14 @@ function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] 
         iconName: 'clipboard-paste',
         shortcuts: ['Mod', 'V'],
         disabled,
-        onSelect: () => pane.paste(undefined, { x, y })
+        onSelect: () => pane.clipboard.paste(undefined, { x, y })
       },
       {
         id: 'find',
         label: 'Find a card…',
         iconName: 'search',
         shortcuts: ['Mod', 'F'],
-        onSelect: () => pane.find()
+        onSelect: () => pane.search.find()
       },
       {
         id: 'fit',
@@ -91,14 +92,14 @@ function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] 
         label: 'Arrange all cards',
         iconName: 'layout-dashboard',
         disabled,
-        onSelect: () => pane.arrange()
+        onSelect: () => pane.arranging.arrange()
       },
       {
         id: 'expand',
         label: 'Expand all groups',
         iconName: 'expand',
         disabled,
-        onSelect: () => pane.expandAll()
+        onSelect: () => pane.arranging.expandAll()
       }
     ]
   ]
@@ -107,7 +108,7 @@ function canvasMenu(pane: FlowPane, { x, y }: FlowMenuTarget): FlowMenuItem[][] 
 function wireMenu(pane: FlowPane, wire: number): FlowMenuItem[][] {
   const { graph } = pane.flow
   const style = graph.wireStyle(wire)
-  const disabled = !pane.canEdit
+  const disabled = !pane.files.canEdit
   const isChange = style === ADDS || style === REMOVES
   const ends = [graph.wireFrom(wire), graph.wireTo(wire)].map(pin => graph.nodeOfRow(pin >> 1))
   return [
@@ -124,9 +125,9 @@ function wireMenu(pane: FlowPane, wire: number): FlowMenuItem[][] {
       : [],
     ends.map((end, index) => ({
       id: `end-${index}`,
-      label: `Go to ${pane.title(end)}`,
+      label: `Go to ${titleOf(pane.flow, end)}`,
       iconName: index ? 'arrow-right' : 'arrow-left',
-      onSelect: () => pane.show(end)
+      onSelect: () => pane.selection.show(end)
     })),
     [
       {
@@ -150,7 +151,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
   const first = graph.firstRow[node]!
   const row = selectedRow === NONE ? first : selectedRow
   const { length: count } = flow.selected()
-  const disabled = !pane.canEdit
+  const disabled = !pane.files.canEdit
   const isFrame = graph.hasFlag(node, FRAME)
   const hasName = kind === EVENT || kind === GROUP
   const edit: FlowMenuItem[] = []
@@ -161,7 +162,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'pencil',
       shortcuts: ['F2'],
       disabled,
-      onSelect: () => pane.edit(first)
+      onSelect: () => pane.editing.edit(first)
     })
   if (row !== first && actions.valueOf(row))
     edit.push({
@@ -170,14 +171,14 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'pencil',
       shortcuts: ['Enter'],
       disabled,
-      onSelect: () => pane.edit(row)
+      onSelect: () => pane.editing.edit(row)
     })
   if (kind !== DEFAULTS)
     edit.push({
       id: 'form',
       label: kind === COMPONENT && row === first ? 'Edit all properties…' : 'Edit details…',
       iconName: 'sliders-horizontal',
-      onSelect: () => pane.edit(row, true)
+      onSelect: () => pane.editing.edit(row, true)
     })
   // Groups and events have lists of their own for what is new.
   if (kind === COMPONENT)
@@ -187,7 +188,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'list-plus',
       shortcuts: ['Mod', 'Enter'],
       disabled,
-      onSelect: () => pane.addInside()
+      onSelect: () => pane.adding.addInside()
     })
   const add: FlowMenuItem[] = []
   if (actions.blockRow(row) !== NONE)
@@ -196,7 +197,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       label: 'Add response…',
       iconName: 'plus',
       disabled,
-      onSelect: () => pane.addToBlock(row, { x, y })
+      onSelect: () => pane.adding.addToBlock(row, { x, y })
     })
   if (kind === STEPS)
     add.push({
@@ -204,7 +205,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       label: 'Add step',
       iconName: 'list-plus',
       disabled,
-      onSelect: () => pane.addStep(node)
+      onSelect: () => pane.adding.addStep(node)
     })
   if (isFrame) {
     add.push({
@@ -213,14 +214,14 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
       iconName: 'plus',
       shortcuts: ['Mod', 'Enter'],
       disabled,
-      onSelect: () => pane.addToFrame(node, { x, y })
+      onSelect: () => pane.adding.addToFrame(node, { x, y })
     })
     add.push({
       id: 'collapse',
       label: graph.hasFlag(node, COLLAPSED) ? 'Expand' : 'Collapse',
       iconName: graph.hasFlag(node, COLLAPSED) ? 'unfold-vertical' : 'fold-vertical',
       disabled,
-      onSelect: () => pane.toggleCollapsed([node])
+      onSelect: () => pane.arranging.toggleCollapsed([node])
     })
   }
   if (pin !== NONE && graph.firstWire[pin] !== NONE)
@@ -241,7 +242,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
         iconName: 'copy',
         shortcuts: ['Mod', 'C'],
         quick: true,
-        onSelect: () => void pane.copy()
+        onSelect: () => void pane.clipboard.copy()
       },
       {
         id: 'duplicate',
@@ -250,7 +251,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
         shortcuts: ['Mod', 'D'],
         quick: true,
         disabled,
-        onSelect: () => pane.duplicate()
+        onSelect: () => pane.clipboard.duplicate()
       },
       {
         id: 'focus',
@@ -280,7 +281,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
           label,
           iconName,
           disabled: disabled || isTooFew || (id.startsWith('distribute') && count < 3),
-          onSelect: () => pane.align(id)
+          onSelect: () => pane.arranging.align(id)
         }))
       : [],
     kind === DEFAULTS && count === 1
@@ -293,7 +294,7 @@ function cardMenu(pane: FlowPane, { node, pin, x, y }: FlowMenuTarget): FlowMenu
             shortcuts: ['Delete'],
             danger: true,
             disabled,
-            onSelect: () => pane.deleteSelection()
+            onSelect: () => pane.editing.deleteSelection()
           }
         ]
   ]

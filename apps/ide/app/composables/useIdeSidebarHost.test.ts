@@ -84,7 +84,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
   try {
     await settled()
     expect(explorer.rows()).toEqual([])
-    const activation = documents.controller.revision
+    const { controller } = documents
     workspace.select({
       id: 'new-project',
       name: 'Created project',
@@ -95,7 +95,7 @@ it('initializes Explorer when a new project publishes without replacing the docu
     )
     expect(list).toHaveBeenCalledOnce()
     expect(list).toHaveBeenCalledWith('')
-    expect(documents.controller.revision).toBe(activation)
+    expect(documents.controller).toBe(controller)
   } finally {
     owner.dispose()
     await documents.dispose()

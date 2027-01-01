@@ -18,7 +18,8 @@ import type {
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
 import { valueOf } from '@salplabs/json-source/tape'
-import { createProjectBinaryResource, sameBytes } from '~/workbench/resources/binaryResource'
+import { sameBytes } from '~/utils/sameBytes'
+import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
@@ -204,8 +205,8 @@ export function acquireStructureResource(
     let unsubscribePreview: (() => void) | undefined
     const resource = createProjectBinaryResource<StructureResourceState>({
       identity,
-      path: () => path,
-      services: { ...services, subscribeBytes: undefined },
+      path,
+      services,
       publishBinaryOverlay: false,
       encodeOnCommit: false,
       decode: async bytes => {
@@ -237,10 +238,8 @@ export function acquireStructureResource(
       },
       clone: cloneState,
       equals: equalState
-      // Retained sessions need external changes to pass through the wrapper
-      // below so a clean reload also replaces the Rust-owned session. The
-      // generic binary resource cannot see that session closure.
     }) as StructureResource
+    const currentPath = () => resource.sourcePaths![0]!
     let editTail: Promise<unknown> = Promise.resolve()
     const editGate = createGenerationGate()
     let ownership = initialOwnership()
@@ -253,7 +252,7 @@ export function acquireStructureResource(
       new HostFailure({
         code: 'closed',
         message: 'Structure resource is closed',
-        paths: [path],
+        paths: [currentPath()],
         causes: []
       })
     const isClosing = () => !ownershipAcceptsWork(ownership)
@@ -275,18 +274,16 @@ export function acquireStructureResource(
       await staged?.session.close()
     }
     const commit = resource.commit
-    const installSession = async (bytes: Uint8Array, epoch: number) => {
-      await closeSession()
+    /** Takes over the session that the last load opened, unless that load was given up. */
+    const installSession = async (epoch: number) => {
       const staged = stagedSession
+      if (!staged || resource.snapshot().value?.bytes !== staged.bytes) return
       stagedSession = null
-      if (staged && !sameBytes(staged.bytes, bytes)) await staged.session.close()
-      const next =
-        staged && sameBytes(staged.bytes, bytes)
-          ? staged.session
-          : await services.openMcstructureSession!(new Uint8Array(bytes))
+      const next = staged.session
       let adopted = false
       let released = false
       try {
+        await closeSession()
         const retainedPreview = await next.preview()
         if (isClosing() || !editGate.isCurrent(epoch)) {
           released = true
@@ -354,13 +351,11 @@ export function acquireStructureResource(
     // the file is saved, and withdraw the overlay when the edits are dropped.
     let overlayTimer: ReturnType<typeof setTimeout> | null = null
     let deferredOverlay = false
-    let publishedOverlay: Uint8Array | null = null
     let overlayDirty = false
     const publishOverlay = async (dirty: boolean, bytes: Uint8Array) => {
-      publishedOverlay = new Uint8Array(bytes)
       overlayDirty = dirty
       try {
-        await services.publishBinaryOverlay?.(path, new Uint8Array(bytes), dirty)
+        await services.publishBinaryOverlay?.(currentPath(), new Uint8Array(bytes), dirty)
       } catch {
         // Overlays only feed previews; the editor state stays authoritative.
       }
@@ -389,6 +384,10 @@ export function acquireStructureResource(
         if (!isClosing()) void enqueue(publishSessionOverlay).catch(() => undefined)
       }, OVERLAY_DELAY_MS)
     }
+    function keepSavedBytes(): void {
+      const { bytes, value } = resource.snapshot()
+      if (bytes && value) value.bytes = new Uint8Array(bytes)
+    }
     const cancelOverlay = () => {
       if (overlayTimer) clearTimeout(overlayTimer)
       overlayTimer = null
@@ -402,7 +401,7 @@ export function acquireStructureResource(
         await closeSession()
         const loaded = await load(bytes)
         if (!loaded && sessionFailure) throw sessionFailure
-        if (loaded && editGate.isCurrent(epoch)) await installSession(bytes, epoch)
+        if (loaded && editGate.isCurrent(epoch)) await installSession(epoch)
         return loaded && !isClosing()
       })
     }
@@ -414,7 +413,7 @@ export function acquireStructureResource(
         cancelOverlay()
         const restored = await restoreDraft(bytes, baseline, disk)
         if (restored && editGate.isCurrent(epoch)) {
-          await installSession(bytes, epoch)
+          await installSession(epoch)
           await publishOverlay(true, bytes)
         }
         return restored && !isClosing() && editGate.isCurrent(epoch)
@@ -423,9 +422,14 @@ export function acquireStructureResource(
     const applyExternal = resource.applyExternal
     resource.applyExternal = bytes =>
       enqueue(async () => {
+        const wasDirty = resource.snapshot().dirty
         const result = await applyExternal(bytes)
-        const applied = resource.snapshot().bytes
-        if (result === 'applied' && applied) await installSession(applied, editGate.generation)
+        await installSession(editGate.generation)
+        // The file holds these edits now.
+        if (wasDirty && !resource.snapshot().dirty) {
+          keepSavedBytes()
+          await withdrawOverlay()
+        }
         return result
       })
     const revert = resource.revert
@@ -440,8 +444,7 @@ export function acquireStructureResource(
         cancelOverlay()
         await closeSession()
         const reverted = await revert()
-        const bytes = resource.snapshot().bytes
-        if (reverted && bytes && editGate.isCurrent(epoch)) await installSession(bytes, epoch)
+        if (reverted && editGate.isCurrent(epoch)) await installSession(epoch)
         if (reverted) await withdrawOverlay()
         return reverted
       })
@@ -450,14 +453,13 @@ export function acquireStructureResource(
     resource.resolveConflict = (useExternal, expectedRevision) =>
       enqueue(async () => {
         const resolved = await resolveConflict(useExternal, expectedRevision)
-        const bytes = resource.snapshot().bytes
-        if (resolved && useExternal && bytes) await installSession(bytes, editGate.generation)
+        if (resolved) await installSession(editGate.generation)
         return resolved
       })
     resource.applyEdits = edits => {
       const epoch = editGate.generation
       return enqueue(async () => {
-        if (isReadonlyResourcePath(path)) return false
+        if (isReadonlyResourcePath(currentPath())) return false
         if (!resource.snapshot().value && sessionFailure) throw sessionFailure
         if (!editGate.isCurrent(epoch) || !resource.snapshot().value) return false
         const preview = await requireSession().applyEdits(edits)
@@ -481,7 +483,7 @@ export function acquireStructureResource(
     resource.resize = size => {
       const epoch = editGate.generation
       return enqueue(async () => {
-        if (isReadonlyResourcePath(path)) return false
+        if (isReadonlyResourcePath(currentPath())) return false
         if (!editGate.isCurrent(epoch) || !resource.snapshot().value) return false
         const preview = await requireSession().resize(size)
         if (!editGate.isCurrent(epoch)) return false
@@ -498,7 +500,7 @@ export function acquireStructureResource(
     const undo = resource.undo
     resource.undo = () =>
       enqueue(async () => {
-        if (isReadonlyResourcePath(path)) return false
+        if (isReadonlyResourcePath(currentPath())) return false
         const retained = requireSession()
         const preview = await retained.undo()
         if (!preview) return false
@@ -512,7 +514,7 @@ export function acquireStructureResource(
     const redo = resource.redo
     resource.redo = () =>
       enqueue(async () => {
-        if (isReadonlyResourcePath(path)) return false
+        if (isReadonlyResourcePath(currentPath())) return false
         const retained = requireSession()
         const preview = await retained.redo()
         if (!preview) return false
@@ -531,18 +533,17 @@ export function acquireStructureResource(
         )
       return enqueue(async () => {
         const saved = await save()
-        const { bytes, value } = resource.snapshot()
-        if (saved && bytes && value) value.bytes = new Uint8Array(bytes)
-        if (saved && bytes) {
+        if (saved) {
+          keepSavedBytes()
           // Saving publishes the file itself; the overlay is now the file.
           cancelOverlay()
-          publishedOverlay = new Uint8Array(bytes)
           overlayDirty = false
         }
         return saved
       })
     }
     resource.prepareRename = (from, to) => {
+      const path = currentPath()
       const touchesSource = (candidate: string) =>
         documentPathSuffix(path, candidate) !== null || documentPathSuffix(candidate, path) !== null
       if (!touchesSource(from) && !touchesSource(to)) return undefined
@@ -603,34 +604,10 @@ export function acquireStructureResource(
     }
     resource.hasPendingWork = () => pending > 0
     const close = resource.close!
-    const subscribeExternal = () => {
-      // A rename can finish while close waits for its path reservation. The
-      // closed owner must not acquire another asset subscription at the new path.
-      if (isClosing()) return undefined
-      return services.subscribeBytes?.(path, bytes => {
-        // Our own overlay comes back through the asset bus; it is not external.
-        if (publishedOverlay && sameBytes(publishedOverlay, bytes)) return
-        void resource.applyExternal(new Uint8Array(bytes)).catch(() => undefined)
-      })
-    }
-    let unsubscribeExternal = subscribeExternal()
-    resource.remapPath = (from, to) => {
-      const suffix = documentPathSuffix(path, from)
-      if (suffix === null) return
-      unsubscribeExternal?.()
-      path = `${to}${suffix}`
-      unsubscribeExternal = subscribeExternal()
-    }
     resource.close = () => {
       if (closeTail) return closeTail
       ownership = beginOwnershipClose(ownership)
       const errors: unknown[] = []
-      try {
-        unsubscribeExternal?.()
-      } catch (error) {
-        errors.push(error)
-      }
-      unsubscribeExternal = undefined
       const precedingRename = renameCompletion
       closeTail = (async () => {
         if (precedingRename) await precedingRename

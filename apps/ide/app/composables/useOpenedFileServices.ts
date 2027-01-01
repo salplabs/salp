@@ -145,9 +145,10 @@ export function useOpenedFileServices(
     const controller = documents.controller
     const operation = controller.captureOperation(
       () =>
-        documents.controller === controller &&
         project.resources() === context &&
-        (!context?.authoredProject || controller.ownsAuthoredProject(context.authoredProject))
+        (!controller.project ||
+          !context?.authoredProject ||
+          controller.project === context.authoredProject)
     )
     const fs = context?.authoredProject?.fs as
       | Partial<Pick<ProjectFileSystem, 'readText' | 'readBytes'>>
@@ -159,10 +160,9 @@ export function useOpenedFileServices(
       assetStore: assetStore(),
       parseTextureSet,
       authoredProject: context?.authoredProject ?? { id: 'opened-files', fs: files.owner.fs },
+      // Nobody reports when a file that was opened by itself changes on disk.
       subscribeBytes: (path, listener) =>
-        isOpenedPath(path) || !context
-          ? local.subscribeBytes(path, listener)
-          : (context.subscribeBytes?.(path, listener) ?? (() => undefined)),
+        (!isOpenedPath(path) && context?.subscribeBytes?.(path, listener)) || (() => undefined),
       readExternalText: path => {
         if (isOpenedPath(path) || !context) return local.readExternalText(path)
         return operation.run(() =>

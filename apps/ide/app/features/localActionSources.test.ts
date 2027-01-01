@@ -67,7 +67,7 @@ describe('local editor action sources', () => {
       modelActionAdapter.createGroups(
         {
           activeTab: createModelEditTab({ path: 'models/example.geo.json' }),
-          pane: {}
+          pane: () => ({})
         } as never,
         modelActionAdapter.getState({})
       )
@@ -83,7 +83,7 @@ describe('local editor action sources', () => {
         objectUrl: 'blob:example',
         mime: 'image/png'
       }),
-      pane: {}
+      pane: () => ({})
     })
     expect(flattenActionGroups(groups).some(entry => entry.id === 'texture.selectAll')).toBe(false)
   })

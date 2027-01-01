@@ -85,6 +85,18 @@ describe('dedicated server settings', () => {
     expect(view.getByRole('combobox', { name: 'Edition' }).textContent).toContain('Preview')
   })
 
+  it('loads the versions again when those of another edition arrive late', () => {
+    const server = commands()
+    const [state, publish] = createSignal(snapshot())
+    show(server, state)
+    flush()
+    expect(server.loadVersions).not.toHaveBeenCalled()
+    // Asked for before the edition changed back.
+    publish({ ...snapshot(), versions: { edition: 'preview', installed: [] } })
+    flush()
+    expect(server.loadVersions.mock.calls).toEqual([['stable']])
+  })
+
   it('shows the Local Network notice with a settings shortcut', () => {
     const server = commands()
     const blocked = snapshot()

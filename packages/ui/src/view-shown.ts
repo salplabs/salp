@@ -67,7 +67,7 @@ export function collectWhileHidden<T>(
     if (!shown) return
     const changes = [...waiting.values()]
     waiting.clear()
-    for (const change of changes) run(change)
+    for (const change of changes) untrack(() => run(change))
   })
   return change => {
     if (untrack(shown)) run(change)
@@ -78,9 +78,10 @@ export function collectWhileHidden<T>(
 /**
  * Runs when the view hides, and at once if it already is. Popups close themselves with their view,
  * so this is for what else must not reach the next one, such as a question that is still open.
+ * Like an event handler, `run` reads the current values and isn't called again when they change.
  */
 export function onViewHidden(run: () => void): void {
   createEffect(useContext(ViewShown), shown => {
-    if (!shown) run()
+    if (!shown) untrack(run)
   })
 }

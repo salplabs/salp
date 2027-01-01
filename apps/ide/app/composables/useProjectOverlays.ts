@@ -109,7 +109,7 @@ export function useProjectOverlays(options: ProjectOverlaysOptions) {
   }, report)
 
   function showBytes({ path, bytes, dirty }: Overlay & { bytes: Uint8Array }): void {
-    options.emitAssetChange({ path, kind: assetKindOf(path), content: bytes })
+    options.emitAssetChange({ path, kind: assetKindOf(path), content: bytes, isOverlay: true })
     if (!dirty) return
     const tab = documents.groupStore
       .listTabs()

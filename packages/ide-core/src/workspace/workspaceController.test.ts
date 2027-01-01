@@ -41,24 +41,39 @@ it('denies readonly storage effects on admission and again after queued writes',
   await expect(workspace.write('preview.json', write)).rejects.toThrow('read only')
 })
 
-it('owns authored storage across session replacements and rejects a foreign filesystem', () => {
-  const workspace = controller(() => [])
-  const fs = {}
-  const first = { id: 'same', fs }
-  expect(workspace.bindAuthoredProject(first)).toBe(true)
-  expect(workspace.bindAuthoredProject({ ...first })).toBe(true)
-  expect(workspace.authoredProject).toEqual(first)
-  expect(workspace.bindAuthoredProject({ id: 'same', fs: {} })).toBe(false)
-  expect(workspace.bindAuthoredProject({ id: 'other', fs })).toBe(false)
-  expect(workspace.ownsAuthoredProject(first)).toBe(true)
-  workspace.reset()
-  expect(workspace.authoredProject).toBeNull()
-  expect(workspace.bindAuthoredProject({ id: 'other', fs })).toBe(true)
+it('retires operations when it ends, and lets documents finish until it closes', async () => {
+  const project = { id: 'project', fs: {} }
+  const resource = { flush: vi.fn(async () => {}) }
+  const workspace = new WorkspaceController(
+    {
+      resources: () => [resource],
+      getDocument: () => undefined,
+      retainDocument: () => {
+        throw new Error('unexpected retention')
+      },
+      readText: async () => ''
+    },
+    project
+  )
+  const operation = workspace.captureOperation()
+  workspace.end()
+  expect(workspace.signal.aborted).toBe(true)
+  expect(operation.retirement).toBe('superseded')
+  expect(workspace.captureOperation().isCurrent()).toBe(false)
+  const write = vi.fn(async () => {})
+  await workspace.write('a', write)
+  await workspace.flush()
+  expect(write).toHaveBeenCalledOnce()
+  expect(resource.flush).toHaveBeenCalledOnce()
   workspace.close()
-  expect(workspace.bindAuthoredProject(first)).toBe(false)
+  expect(workspace.project).toBe(project)
+  expect(operation.sources.active).toBe(false)
+  await expect(workspace.write('a', write)).rejects.toThrow('stale')
+  await expect(workspace.flush()).rejects.toThrow('stale')
+  expect(write).toHaveBeenCalledOnce()
 })
 
-it('revokes pending captured operations and their sources when the activation resets', async () => {
+it('revokes pending captured operations and their sources when it closes', async () => {
   const workspace = controller(() => [])
   const operation = workspace.captureOperation()
   const sources = operation.sources
@@ -70,16 +85,16 @@ it('revokes pending captured operations and their sources when the activation re
       })
   )
   const stale = expect(pending).rejects.toThrow('Workspace operation is stale')
-  workspace.reset()
+  workspace.close()
   finish(42)
   await stale
   expect(operation.isCurrent()).toBe(false)
   expect(operation.sources).toBe(sources)
-  expect(workspace.sources).not.toBe(sources)
+  expect(sources.active).toBe(false)
   const forbidden = vi.fn()
   await expect(operation.run(forbidden)).rejects.toThrow('stale')
   expect(forbidden).not.toHaveBeenCalled()
-  expect(workspace.captureOperation().isCurrent()).toBe(true)
+  expect(workspace.captureOperation().isCurrent()).toBe(false)
 })
 
 it('keeps current failures and replaces late failures with the captured host stale error', async () => {
@@ -131,7 +146,7 @@ it('flushes resources acquired while the barrier is in flight', async () => {
   expect(added.flush).toHaveBeenCalledOnce()
 })
 
-it('rejects a flush belonging to a reset workspace', async () => {
+it('rejects a flush of a closed workspace', async () => {
   let finish!: () => void
   const resource = {
     flush: () =>
@@ -141,7 +156,7 @@ it('rejects a flush belonging to a reset workspace', async () => {
   }
   const workspace = controller(() => [resource])
   const pending = workspace.flush()
-  workspace.reset()
+  workspace.close()
   finish()
   await expect(pending).rejects.toThrow('stale')
 })
@@ -255,7 +270,7 @@ it('waits for every replacement publication and reports all failures', async () 
   expect([...documents.values()].map(document => document.source.value)).toEqual(['after', 'after'])
 })
 
-it('serializes writes by normalized path and rejects queued writes after reset', async () => {
+it('serializes writes by normalized path and rejects queued writes after closing', async () => {
   const workspace = controller(() => [])
   let finish!: () => void
   const first = workspace.write(
@@ -271,35 +286,29 @@ it('serializes writes by normalized path and rejects queued writes after reset',
   const secondResult = expect(second).rejects.toSatisfy(isOperationRetired)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
   expect(secondWrite).not.toHaveBeenCalled()
-  workspace.reset()
+  workspace.close()
   finish()
   await Promise.all([firstResult, secondResult])
   expect(secondWrite).not.toHaveBeenCalled()
 })
 
-it.each(['reset', 'close'] as const)(
-  'preserves an admitted storage failure after %s without affecting the next activation',
-  async retire => {
-    const workspace = controller(() => [])
-    let reject!: (error: Error) => void
-    const failure = new Error('Disk write failed')
-    const write = workspace.write(
-      'a',
-      () =>
-        new Promise<void>((_resolve, fail) => {
-          reject = fail
-        })
-    )
-    const result = expect(write).rejects.toBe(failure)
-    await vi.waitFor(() => expect(reject).toBeTypeOf('function'))
-    workspace[retire]()
-    const revision = workspace.storageRevision
-    reject(failure)
-    await result
-    expect(workspace.storageRevision).toBe(revision)
-    if (retire === 'reset') await expect(workspace.waitForWrites()).resolves.toBeUndefined()
-  }
-)
+it('preserves an admitted storage failure after closing', async () => {
+  const workspace = controller(() => [])
+  let reject!: (error: Error) => void
+  const failure = new Error('Disk write failed')
+  const write = workspace.write(
+    'a',
+    () =>
+      new Promise<void>((_resolve, fail) => {
+        reject = fail
+      })
+  )
+  const result = expect(write).rejects.toBe(failure)
+  await vi.waitFor(() => expect(reject).toBeTypeOf('function'))
+  workspace.close()
+  reject(failure)
+  await result
+})
 
 it('allows another write after failure and keeps case-distinct paths independent', async () => {
   const workspace = controller(() => [])
@@ -481,7 +490,7 @@ it('flushes new editor work admitted by a follow-up write before persisting', as
   expect(saved).toBe('new')
 })
 
-it('rejects a saved-storage barrier after reset without advancing the new storage revision on old completion', async () => {
+it('rejects a saved-storage barrier after closing', async () => {
   const workspace = controller(() => [])
   let finish!: () => void
   const write = workspace.write(
@@ -495,11 +504,9 @@ it('rejects a saved-storage barrier after reset without advancing the new storag
   const barrier = workspace.waitForWrites()
   const barrierResult = expect(barrier).rejects.toThrow('stale')
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  workspace.reset()
-  const revision = workspace.storageRevision
+  workspace.close()
   finish()
   await Promise.all([writeResult, barrierResult])
-  expect(workspace.storageRevision).toBe(revision)
 })
 
 it.each(['rename', 'delete', 'rescan'] as const)(
@@ -675,7 +682,7 @@ it('flushes then persists through saveAll under one activation', async () => {
   expect(flush.mock.invocationCallOrder[0]!).toBeLessThan(persist.mock.invocationCallOrder[0]!)
 })
 
-it('rejects saveAll after reset', async () => {
+it('rejects saveAll after closing', async () => {
   const workspace = controller(() => [])
   let finish!: () => void
   const pending = workspace.saveAll({
@@ -685,7 +692,7 @@ it('rejects saveAll after reset', async () => {
       }),
     persist: async () => {}
   })
-  workspace.reset()
+  workspace.close()
   finish()
   await expect(pending).rejects.toThrow('stale')
 })
@@ -701,18 +708,11 @@ it('flushes then reverts through discardDirty', async () => {
   expect(flush.mock.invocationCallOrder[0]!).toBeLessThan(revert.mock.invocationCallOrder[0]!)
 })
 
-it('publishes rescan under the current activation', async () => {
+it('publishes a rescan', async () => {
   const workspace = controller(() => [])
   const publishMutation = vi.fn(async () => {})
   await workspace.rescan('BP', { publishMutation })
   expect(publishMutation).toHaveBeenCalledWith('BP')
-})
-
-it('exposes a revision that advances on reset', () => {
-  const workspace = controller(() => [])
-  const first = workspace.revision
-  workspace.reset()
-  expect(workspace.revision).toBe(first + 1)
 })
 
 it('remaps dirty assets and invalidates clean caches across rename, rescan, and delete', async () => {
@@ -787,7 +787,7 @@ it.each(['owner', 'disk', 'publication', 'remap', 'stale'] as const)(
       workspace.renamePath('a', 'b', {
         renameOnDisk: async () => {
           if (stage === 'disk') throw new Error('disk failed')
-          if (stage === 'stale') workspace.reset()
+          if (stage === 'stale') workspace.close()
         },
         publishMutation: async () => {
           if (stage === 'publication') throw new Error('publication failed')

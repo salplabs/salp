@@ -290,7 +290,7 @@ describe('Model feature file openers', () => {
           await vi.waitFor(() => expect(f.documents.readResourceSource).toHaveBeenCalled())
         else await vi.waitFor(() => expect(f.readText).toHaveBeenCalled())
         if (change === 'project switch') f.switchProject()
-        else f.documents.controller.reset()
+        else f.documents.startProject(null)
         gate.resolve(stage === 'owner discovery' ? assets : source)
         await pending
         expect(opened, `${stage}: ${change}`).not.toHaveBeenCalled()
@@ -323,7 +323,7 @@ describe('Model feature file openers', () => {
     const classification = Promise.withResolvers<string | null>()
     vi.mocked(resolveBedrockFileType).mockReturnValueOnce(classification.promise)
     const pending = open(f, 'model-edit')
-    f.documents.controller.reset()
+    f.documents.startProject(null)
     classification.reject(new Error('old activation'))
     await pending
     expect(f.actions.fail).not.toHaveBeenCalled()

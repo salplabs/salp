@@ -1,5 +1,5 @@
 import { fireEvent, render, within } from '@solidjs/testing-library'
-import { createSignal, OBSERVE, flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -158,8 +158,6 @@ async function openSection(view: View, f: Fixture, name: string) {
 }
 
 it('mounts the Recipe and Timeline and keeps the canvas stable through edits', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  cleanups.push(() => capture.stop())
   counts.renderer = counts.dispose = 0
   const f = await fixture()
   const view = render(() => <ParticleEditor model={f.model()} />)
@@ -195,11 +193,6 @@ it('mounts the Recipe and Timeline and keeps the canvas stable through edits', a
   expect(f.resource.history.undoSize).toBe(1)
   expect(view.container.querySelector('canvas')).toBe(canvas)
   expect(counts.renderer).toBe(1)
-  expect(
-    capture.events.filter(event =>
-      /STRICT_READ_UNTRACKED|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code)
-    )
-  ).toEqual([])
   await f.adapter.handle()!.undo!()
   await settle(f)
   expect(f.resource.source.value).toBe(source)
@@ -422,7 +415,7 @@ it('enables Edit Texture from the actual preview resolution before texture index
     )
   })
   const state = onStateChange.mock.calls.at(-1)![0]
-  const groups = createParticleEditorActions(state, f.adapter.handle()!)
+  const groups = createParticleEditorActions(state, () => f.adapter.handle())
   const action = groups
     .flatMap(group => group.actions ?? [])
     .find(action => action.id === 'particle.texture.edit')!

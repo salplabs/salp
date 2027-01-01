@@ -1,5 +1,5 @@
 import { render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE, onSettled } from 'solid-js'
+import { createSignal, flush, onSettled } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { LoadingState, SkeletonRows } from './loading'
 
@@ -33,7 +33,6 @@ describe('shared loading presentation', () => {
       })
       return <span>Placeholder</span>
     }
-    const capture = OBSERVE!.diagnostics.capture()
     const view = render(() => {
       const [label, setLabel] = createSignal('Starting')
       update = setLabel
@@ -52,11 +51,5 @@ describe('shared loading presentation', () => {
     expect(mounted).toHaveBeenCalledOnce()
     view.unmount()
     expect(disposed).toHaveBeenCalledOnce()
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK/.test(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
   })
 })

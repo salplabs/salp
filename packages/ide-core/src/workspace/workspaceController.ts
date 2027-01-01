@@ -70,130 +70,91 @@ type ReplacementPlanner<Query> = (
   documents: WorkspaceSourceDocument[]
 ) => Promise<WorkspaceSourceReplacement[]>
 
-/** Authored storage identity survives replacement of its build/language sessions. */
+/** The same project has the same files, also after it got another name. */
 export type WorkspaceProjectIdentity = { readonly id: string; readonly fs: object }
 
 export type WorkspaceOperation = CapturedOperation & { readonly sources: WorkspaceSources }
 
-/** Project-scoped command owner. Resource mutations are staged atomically before publication. */
-export class WorkspaceController {
-  private sourceOwner = new WorkspaceSources()
-  get sources(): WorkspaceSources {
-    return this.sourceOwner
-  }
+/**
+ * The open project, or the files that are open without one: unsaved sources, writes, and the undo
+ * history of edits in several files. Opening or closing a project replaces it. `end` and then
+ * `close` finish it, and everything that was started with it fails from then on.
+ */
+export class WorkspaceController<
+  Project extends WorkspaceProjectIdentity = WorkspaceProjectIdentity
+> {
+  readonly sources = new WorkspaceSources()
+  private readonly ending = new AbortController()
   private readonly writes = new Map<string, Promise<unknown>>()
   private readonly storageEffects = new Set<Promise<unknown>>()
   private readonly storageWaiters = new Map<unknown[], 'storage' | 'flush'>()
-  private storageGeneration = 0
-  private generation = 0
-  private activation = new AbortController()
+  private storageChanges = 0
   /** The registry owns the documents, including any peers still needed for undo. */
-  private historyScope = new WeakSet<object>()
+  private readonly historyScope = new WeakSet<object>()
   private readonly historyDocuments = () =>
     this.ports
       .resources()
       .filter((resource): resource is WorkspaceDocument => this.historyScope.has(resource))
 
+  constructor(
+    private readonly ports: WorkspaceControllerPorts,
+    readonly project: Project | null = null
+  ) {}
+
   private get history() {
     return resourceHistory(this.historyDocuments, this.historyScope)
   }
-  private closed = false
-  private projectOwner: WorkspaceProjectIdentity | null = null
 
-  constructor(private readonly ports: WorkspaceControllerPorts) {}
-
-  get authoredProject(): WorkspaceProjectIdentity | null {
-    return this.projectOwner
+  /** Aborts when the project ends. */
+  get signal(): AbortSignal {
+    return this.ending.signal
   }
 
-  /** Bind once per activation. A foreign filesystem must retire the controller first. */
-  bindAuthoredProject(project: WorkspaceProjectIdentity): boolean {
-    if (this.closed || !this.sourceOwner.active) return false
-    this.projectOwner ??= Object.freeze({ id: project.id, fs: project.fs })
-    return this.ownsAuthoredProject(project)
+  private get closed(): boolean {
+    return !this.sources.active
   }
 
-  ownsAuthoredProject(project: WorkspaceProjectIdentity): boolean {
-    return (
-      !this.closed && this.projectOwner?.id === project.id && this.projectOwner.fs === project.fs
-    )
+  /** Retires all operations. The documents can still finish and be written until `close`. */
+  end(reason: 'superseded' | 'disposed' = 'superseded'): void {
+    this.ending.abort(new OperationRetiredError(reason, 'Workspace operation is stale'))
   }
 
-  /** Every adapter captures the same generation and source-lifetime admission. */
+  close(): void {
+    this.end('disposed')
+    this.sources.dispose()
+  }
+
+  /** The operation is current until the project ends or `ownsRequest` returns false. */
   captureOperation(
     ownsRequest: () => boolean = () => true,
     staleError: (retirement: OperationRetirement) => Error = retirement =>
       new OperationRetiredError(retirement, 'Workspace operation is stale'),
     options: { signal?: AbortSignal } = {}
   ): WorkspaceOperation {
-    const generation = this.generation
     const operation = captureOwnedOperation({
-      owner: this,
-      generation,
-      isCurrent: () => this.isGenerationCurrent(generation) && ownsRequest(),
-      signal: options.signal
-        ? AbortSignal.any([this.activation.signal, options.signal])
-        : this.activation.signal,
+      isCurrent: () => !this.signal.aborted && !this.closed && ownsRequest(),
+      signal: options.signal ? AbortSignal.any([this.signal, options.signal]) : this.signal,
       staleError
     })
-    return Object.assign(operation, { sources: this.sourceOwner })
-  }
-
-  /**
-   * Monotonic activation generation. Search and other observers must treat a
-   * changed revision as stale for any in-flight work started under the prior value.
-   */
-  get revision(): number {
-    return this.generation
+    return Object.assign(operation, { sources: this.sources })
   }
 
   /** Admission and completion of saved-file effects invalidate saved-content builds. */
   get storageRevision(): number {
-    return this.storageGeneration
+    return this.storageChanges
   }
 
-  /** Reset releases command history and invalidates work belonging to the old project. */
-  reset(reason: 'superseded' | 'disposed' = 'superseded'): void {
-    this.activation.abort(new OperationRetiredError(reason, 'Workspace operation is stale'))
-    this.activation = new AbortController()
-    this.generation++
-    this.storageGeneration++
-    this.projectOwner = null
-    this.sourceOwner.dispose()
-    this.sourceOwner = new WorkspaceSources()
-    this.writes.clear()
-    this.storageEffects.clear()
-    this.historyScope = new WeakSet<object>()
-    this.ports.historyChanged?.()
+  private assertOpen(): void {
+    if (this.closed) throw new OperationRetiredError('disposed', 'Workspace operation is stale')
   }
 
-  close(): void {
-    this.reset('disposed')
-    this.closed = true
-    this.activation.abort(new OperationRetiredError('disposed', 'Workspace operation is stale'))
-    this.sourceOwner.dispose()
-  }
-
-  private isGenerationCurrent(generation: number): boolean {
-    return !this.closed && generation === this.generation && this.sourceOwner.active
-  }
-
-  private assertCurrent(generation: number): void {
-    if (!this.isGenerationCurrent(generation))
-      throw new OperationRetiredError(
-        this.closed ? 'disposed' : 'superseded',
-        'Workspace operation is stale'
-      )
-  }
-
-  /** Read canonical live text through the activation that started the operation. */
+  /** Reads the text of the open document, or the file if it isn't open. */
   async readText(path: string, readDisk: (path: string) => Promise<string>): Promise<string> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     const document = this.ports.getDocument(path)
     await document?.flush()
     const source = document?.source.value ?? (await readDisk(path))
-    this.assertCurrent(generation)
+    this.assertOpen()
     return this.ports.getDocument(path)?.source.value ?? source
   }
 
@@ -210,28 +171,20 @@ export class WorkspaceController {
       if (readonly !== undefined) throw new Error(`Resource is read only: ${readonly}`)
     }
     try {
+      this.assertOpen()
       assertWritable()
     } catch (cause) {
       return Promise.reject(cause)
     }
-    const generation = this.generation
-    if (!this.isGenerationCurrent(generation))
-      return Promise.reject(
-        new OperationRetiredError(
-          this.closed ? 'disposed' : 'superseded',
-          'Workspace operation is stale'
-        )
-      )
     const previous = keys.flatMap(key => (this.writes.has(key) ? [this.writes.get(key)!] : []))
     const result = this.trackStorageEffect(
       Promise.allSettled(previous).then(async () => {
-        this.assertCurrent(generation)
+        this.assertOpen()
         assertWritable()
         // Retirement revokes queued admission, not an accepted storage effect.
         // Its caller still needs the real completion or failure for recovery.
         return operation()
       }),
-      generation,
       'write'
     )
     for (const key of keys) this.writes.set(key, result)
@@ -243,23 +196,16 @@ export class WorkspaceController {
     return result
   }
 
-  private trackStorageEffect<T>(
-    effect: Promise<T>,
-    generation: number,
-    kind: 'write' | 'mutation'
-  ): Promise<T> {
-    this.storageGeneration++
+  private trackStorageEffect<T>(effect: Promise<T>, kind: 'write' | 'mutation'): Promise<T> {
+    this.storageChanges++
     this.storageEffects.add(effect)
     const finish = () => {
       this.storageEffects.delete(effect)
-      // A retired operation cannot alter the saved revision of a later activation.
-      if (generation === this.generation) this.storageGeneration++
+      this.storageChanges++
     }
     void effect.then(finish, error => {
-      if (generation === this.generation) {
-        for (const [errors, scope] of this.storageWaiters) {
-          if (scope === 'storage' || kind === 'write') errors.push(error)
-        }
+      for (const [errors, scope] of this.storageWaiters) {
+        if (scope === 'storage' || kind === 'write') errors.push(error)
       }
       finish()
     })
@@ -268,20 +214,11 @@ export class WorkspaceController {
 
   /** Track filesystem effects without acquiring another path reservation. */
   private storageEffect<T>(operation: () => Promise<T>): Promise<T> {
-    const generation = this.generation
-    if (!this.isGenerationCurrent(generation))
-      return Promise.reject(
-        new OperationRetiredError(
-          this.closed ? 'disposed' : 'superseded',
-          'Workspace operation is stale'
-        )
-      )
     return this.trackStorageEffect(
       Promise.resolve().then(() => {
-        this.assertCurrent(generation)
+        this.assertOpen()
         return operation()
       }),
-      generation,
       'mutation'
     )
   }
@@ -315,14 +252,13 @@ export class WorkspaceController {
 
   /** Drain admitted physical effects without flushing or saving draft resources. */
   async waitForWrites(): Promise<void> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     const errors: unknown[] = []
     this.storageWaiters.set(errors, 'storage')
     try {
       do {
         await Promise.allSettled([...this.storageEffects])
-        this.assertCurrent(generation)
+        this.assertOpen()
       } while (this.storageEffects.size)
       if (errors.length) throw new AggregateError(errors, 'Could not finish workspace writes')
     } finally {
@@ -332,8 +268,7 @@ export class WorkspaceController {
 
   /** Wait for a stable resource inventory, including resources acquired by a flush. */
   async flush(): Promise<void> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     // A path reservation points only to the last queued write. Observe
     // failures throughout the barrier, including writes started by a resource.
     const errors: unknown[] = []
@@ -348,11 +283,11 @@ export class WorkspaceController {
             else await resource.flush?.()
           })
         ])
-        this.assertCurrent(generation)
+        this.assertOpen()
         // Follow-up writes can queue more work on an existing resource.
         // Return to the resource pass if the next snapshot is still busy.
         await Promise.allSettled(this.writes.values())
-        this.assertCurrent(generation)
+        this.assertOpen()
         for (const result of pending) {
           if (result.status === 'rejected' && !errors.includes(result.reason))
             errors.push(result.reason)
@@ -395,21 +330,20 @@ export class WorkspaceController {
     ) => Promise<WorkspaceSourceReplacement[]> | WorkspaceSourceReplacement[],
     onProgress?: (progress: WorkspacePlanProgress) => void
   ): Promise<number> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     const targets = [...new Set(paths)]
     let completed = 0
     onProgress?.({ phase: 'read', completed: 0, total: targets.length })
     const entries = await mapConcurrent(targets, PLAN_READ_CONCURRENCY, async path => {
-      this.assertCurrent(generation)
+      this.assertOpen()
       let document = this.ports.getDocument(path)
       if (!document) {
         const source = await this.ports.readText(path)
-        this.assertCurrent(generation)
+        this.assertOpen()
         document = this.ports.getDocument(path) ?? this.ports.retainDocument(path, source)
       }
       await document.flush()
-      this.assertCurrent(generation)
+      this.assertOpen()
       const snapshot = {
         document,
         source: document.source.value,
@@ -418,11 +352,11 @@ export class WorkspaceController {
       onProgress?.({ phase: 'read', completed: ++completed, total: targets.length, path })
       return [path, snapshot] as const
     })
-    this.assertCurrent(generation)
+    this.assertOpen()
     const snapshots = new Map(entries)
     onProgress?.({ phase: 'plan', completed: 0, total: targets.length })
     const proposed = await plan([...snapshots].map(([path, { source }]) => ({ path, source })))
-    this.assertCurrent(generation)
+    this.assertOpen()
     const seen = new Set<WorkspaceDocument>()
     const edits = proposed.map(edit => {
       const snapshot = snapshots.get(edit.path)
@@ -524,32 +458,30 @@ export class WorkspaceController {
     prepare?: () => Promise<void>
     persist: () => Promise<void>
   }): Promise<void> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     await ops.prepare?.()
-    this.assertCurrent(generation)
+    this.assertOpen()
     await this.flush()
-    this.assertCurrent(generation)
+    this.assertOpen()
     await ops.persist()
-    this.assertCurrent(generation)
+    this.assertOpen()
   }
 
   /**
-   * Revert dirty resources under the current activation. Host owns which
-   * resources revert and how overlays are cleared.
+   * Reverts unsaved resources after their running work. The host decides which ones, and clears
+   * their overlays.
    */
   async discardDirty(ops: { revert: () => Promise<void> }): Promise<void> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     await this.flush()
-    this.assertCurrent(generation)
+    this.assertOpen()
     await ops.revert()
-    this.assertCurrent(generation)
+    this.assertOpen()
   }
 
   /**
-   * Publish a workspace rescan under the current activation. Used after
-   * external worktree changes or bulk filesystem copies.
+   * Publishes that the files below `path` changed on disk, for example after a Git command or after
+   * copying many files.
    */
   async rescan(
     path: string,
@@ -557,11 +489,10 @@ export class WorkspaceController {
       publishMutation: (path: string) => Promise<void>
     }
   ): Promise<void> {
-    const generation = this.generation
     return this.storageEffect(async () => {
       this.sources.invalidate(path)
       await ops.publishMutation(path)
-      this.assertCurrent(generation)
+      this.assertOpen()
     })
   }
 
@@ -581,7 +512,6 @@ export class WorkspaceController {
       remap: (from: string, to: string) => void
     }
   ): Promise<void> {
-    const generation = this.generation
     return this.storageEffect(async () => {
       const reservations: Array<() => void> = []
       const failures: unknown[] = []
@@ -594,9 +524,9 @@ export class WorkspaceController {
           if (release) reservations.push(release)
         }
         reservations.push(await this.holdSaves(from, to, ...(ops.studioPaths ?? [])))
-        this.assertCurrent(generation)
+        this.assertOpen()
         await ops.renameOnDisk()
-        this.assertCurrent(generation)
+        this.assertOpen()
         this.sources.invalidate(from)
         this.sources.invalidate(to)
         // First, so that edits made while the workspace updates belong to the new path.
@@ -604,7 +534,7 @@ export class WorkspaceController {
         this.sources.remap(from, to)
         try {
           await ops.publishMutation()
-          this.assertCurrent(generation)
+          this.assertOpen()
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
           throw new Error(
@@ -628,10 +558,8 @@ export class WorkspaceController {
   }
 
   /**
-   * Run a filesystem delete under the current activation. Open resources are
-   * closed only after disk removal and session mutation succeed. When disk
-   * succeeds and mutation fails, open resources stay bound and the error
-   * surfaces rather than silently closing them.
+   * Deletes on disk, updates the project session and then closes the open resources. If the update
+   * fails, they stay open and the error tells so.
    */
   async deletePath(
     path: string,
@@ -641,17 +569,16 @@ export class WorkspaceController {
       closeOpen: (path: string) => void
     }
   ): Promise<void> {
-    const generation = this.generation
     return this.storageEffect(async () => {
       const releaseSaves = await this.holdSaves(path)
       try {
-        this.assertCurrent(generation)
+        this.assertOpen()
         await ops.removeOnDisk()
-        this.assertCurrent(generation)
+        this.assertOpen()
         this.sources.invalidate(path)
         try {
           await ops.publishMutation()
-          this.assertCurrent(generation)
+          this.assertOpen()
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
           throw new Error(
@@ -668,17 +595,12 @@ export class WorkspaceController {
   }
 
   private async move(direction: 'undo' | 'redo'): Promise<void> {
-    const generation = this.generation
-    this.assertCurrent(generation)
+    this.assertOpen()
     await Promise.all(this.historyDocuments().map(document => document.flush()))
-    this.assertCurrent(generation)
+    this.assertOpen()
     const transaction = this.history.peek(direction)
     if (!transaction) return
-    if (
-      !(await transaction.owner.move(transaction, direction, () =>
-        this.isGenerationCurrent(generation)
-      ))
-    ) {
+    if (!(await transaction.owner.move(transaction, direction, () => !this.closed))) {
       throw new Error('Document changed during workspace operation')
     }
     this.ports.historyChanged?.()

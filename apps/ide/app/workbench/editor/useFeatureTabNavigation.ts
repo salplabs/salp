@@ -27,7 +27,7 @@ import type {
 } from './featureTabMenuTypes'
 /** Picker navigation owns views locally; focusing an existing foreign view is explicit. */
 export function useFeatureTabNavigation(options: {
-  tabs(): IdeTab[]
+  tabs(): readonly IdeTab[]
   tabsNow?(): readonly IdeTab[]
   groupId(): string
   activeTabId?(): string | null

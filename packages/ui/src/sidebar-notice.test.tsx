@@ -1,10 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { SidebarNotice } from './sidebar-notice'
 
 it('retains its message/action owners while feedback changes and keeps the action usable', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const mount = vi.fn(),
     retry = vi.fn()
   let update!: (message: string) => unknown
@@ -36,12 +35,4 @@ it('retains its message/action owners while feedback changes and keeps the actio
   expect(retry).toHaveBeenCalledOnce()
   expect(mount.mock.calls.map(call => call[0])).toEqual(['message', 'action'])
   view.unmount()
-  expect(
-    capture.events.filter(event =>
-      ['STRICT_READ_UNTRACKED', 'NO_OWNER_EFFECT', 'REACTIVE_WRITE_IN_OWNED_SCOPE'].includes(
-        event.code
-      )
-    )
-  ).toEqual([])
-  capture.stop()
 })

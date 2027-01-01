@@ -1,6 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { isOwnershipError } from '../test/diagnostics'
-import { createSignal, createStore, flush, OBSERVE } from 'solid-js'
+import { createSignal, createStore, flush } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import { Dialog } from './overlays'
@@ -32,50 +31,44 @@ it('retains controlled notification and action identity through live updates and
   ])
   const action = vi.fn(),
     dismiss = vi.fn()
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <ToastViewport items={items()} onAction={action} onDismiss={dismiss} />)
-  try {
-    await settled()
-    expect(view.getByRole('region', { name: 'Notifications' })).toBeTruthy()
-    const toast = toastOf('Saving')!
-    const open = view.getByRole('button', { name: 'Open resource' })
-    open.focus()
-    setItems([
-      {
-        id: 'save',
-        title: 'Save failed',
-        description: 'Retry the write',
-        tone: 'danger',
-        progress: 200,
-        actions: [{ id: 'open', label: 'Retry resource', disabled: true }]
-      }
-    ])
-    await settled()
-    expect(toastOf('Save failed')).toBe(toast)
-    expect(toast.dataset.type).toBe('error')
-    expect(view.getByRole('button', { name: 'Retry resource' })).toBe(open)
-    expect(view.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100')
-    fireEvent.click(open)
-    expect(action).not.toHaveBeenCalled()
-    setItems([
-      { id: 'save', title: 'Save failed', actions: [{ id: 'open', label: 'Retry resource' }] }
-    ])
-    await settled()
-    fireEvent.click(open)
-    expect(action).toHaveBeenCalledExactlyOnceWith('save', 'open')
-    fireEvent.click(view.getByRole('button', { name: 'Dismiss Save failed' }))
-    expect(dismiss).toHaveBeenCalledExactlyOnceWith('save')
-    // Escape asks the owner too; the toast stays until the owner removes it.
-    fireEvent.keyDown(toast, { key: 'Escape' })
-    await settled()
-    expect(dismiss.mock.calls).toEqual([['save'], ['save']])
-    expect(toastOf('Save failed')).toBe(toast)
-    setItems([])
-    await vi.waitFor(() => expect(toastOf('Save failed')).toBeNull())
-    expect(capture.events.filter(isOwnershipError)).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  await settled()
+  expect(view.getByRole('region', { name: 'Notifications' })).toBeTruthy()
+  const toast = toastOf('Saving')!
+  const open = view.getByRole('button', { name: 'Open resource' })
+  open.focus()
+  setItems([
+    {
+      id: 'save',
+      title: 'Save failed',
+      description: 'Retry the write',
+      tone: 'danger',
+      progress: 200,
+      actions: [{ id: 'open', label: 'Retry resource', disabled: true }]
+    }
+  ])
+  await settled()
+  expect(toastOf('Save failed')).toBe(toast)
+  expect(toast.dataset.type).toBe('error')
+  expect(view.getByRole('button', { name: 'Retry resource' })).toBe(open)
+  expect(view.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100')
+  fireEvent.click(open)
+  expect(action).not.toHaveBeenCalled()
+  setItems([
+    { id: 'save', title: 'Save failed', actions: [{ id: 'open', label: 'Retry resource' }] }
+  ])
+  await settled()
+  fireEvent.click(open)
+  expect(action).toHaveBeenCalledExactlyOnceWith('save', 'open')
+  fireEvent.click(view.getByRole('button', { name: 'Dismiss Save failed' }))
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith('save')
+  // Escape asks the owner too; the toast stays until the owner removes it.
+  fireEvent.keyDown(toast, { key: 'Escape' })
+  await settled()
+  expect(dismiss.mock.calls).toEqual([['save'], ['save']])
+  expect(toastOf('Save failed')).toBe(toast)
+  setItems([])
+  await vi.waitFor(() => expect(toastOf('Save failed')).toBeNull())
 })
 
 it('gives the focus back when a toast is dismissed', async () => {

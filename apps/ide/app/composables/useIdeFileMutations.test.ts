@@ -10,7 +10,7 @@ import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import { documentPathSuffix } from '~/workbench/editor/documentIdentity'
 import { useIdeFileMutations } from './useIdeFileMutations'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
-import type { useIdeDocuments } from './useIdeDocuments'
+import type { IdeDocuments } from './useIdeDocuments'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async original => ({
   ...(await original<typeof import('@salplabs/ide-runtime/browser/shell')>()),
@@ -81,7 +81,7 @@ function fixture() {
     readResourceSource: vi.fn(async (path: string) =>
       path.endsWith('live.json') ? 'unsaved source' : undefined
     )
-  } as unknown as ReturnType<typeof useIdeDocuments>
+  } as unknown as IdeDocuments
   const notifyWorkspaceFileChange = vi.fn(async (_path: string, _source: string | null) => {})
   const markProjectIndexDirty = vi.fn()
   const updateReferences = vi.fn(async () => true)
@@ -380,7 +380,7 @@ it('publishes the text already supplied by a create without reading it back', as
 it('rejects a move across activations of the same project while checking references', async () => {
   const f = fixture()
   f.updateFileReferences.mockImplementationOnce(async () => {
-    f.documents.controller.reset()
+    f.documents.controller.close()
     return f.updateReferences
   })
   await expect(f.applyUserMutation({ kind: 'rename', path: 'a', to: 'b' })).rejects.toThrow(/stale/)

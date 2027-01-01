@@ -59,7 +59,7 @@ it.each([false, true])(
       id: 'new',
       session: { applyChanges: vi.fn(async () => {}) }
     }))
-    documents.controller.reset()
+    documents.startProject(null)
     releases.splice(0).forEach(release => release())
     await expect(saving).rejects.toThrow('Workspace operation is stale')
     expect(writeText).toHaveBeenCalledTimes(8)
@@ -106,7 +106,7 @@ it.each([false, true])(
         settled = true
       })
       await vi.waitFor(() => expect(writeBytes).toHaveBeenCalledOnce())
-      documents.controller.reset()
+      documents.startProject(null)
       documents.controller.sources.set('a.png', new Uint8Array([2]))
       await Promise.resolve()
       expect(settled).toBe(false)
@@ -127,7 +127,7 @@ it.each([false, true])(
       else expect(report).not.toHaveBeenCalled()
     } finally {
       report.mockRestore()
-      await documents.clear()
+      await documents.disposeActivation()
     }
   }
 )
@@ -171,7 +171,7 @@ it('protects Undo after a physical write overtaken by an edit', async () => {
   expect(document.source.value).toBe('initial')
   expect(document.dirty.value).toBe(true)
   expect(await document.applyExternal('later')).toBe('conflict')
-  await documents.clear()
+  await documents.disposeActivation()
 })
 
 it.each(['project', 'project closed', 'closed', 'revision', 'conflict'] as const)(
@@ -217,7 +217,7 @@ it.each(['project', 'project closed', 'closed', 'revision', 'conflict'] as const
       expect(applyChanges).not.toHaveBeenCalled()
       expect(notifyWorkspaceFileChange).not.toHaveBeenCalled()
     }
-    await documents.clear()
+    await documents.disposeActivation()
   }
 )
 
@@ -271,7 +271,7 @@ it('saves a binary transaction admitted before its native publication settles', 
   expect(applyChanges).toHaveBeenCalledWith([{ path, kind: 'upsert' }])
   studio.release()
   handle.release()
-  await documents.clear()
+  await documents.disposeActivation()
 })
 
 it.each([false, true])(
@@ -364,7 +364,7 @@ it.each([
     })
     const document = {
       path: 'file.json',
-      diskBaseline: () => observed,
+      isExpected: (disk: string | null) => disk === (observed ?? null),
       snapshot: () => ({ source: 'new' })
     }
     const saved = await services.saves.saveText(document, 'new').catch((cause: unknown) => cause)

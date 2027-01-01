@@ -98,9 +98,7 @@ it('revokes each filesystem effect within composite world creation', async () =>
   vi.mocked(f.first.fs.createDirectory).mockReturnValueOnce(directory.promise)
   const pending = f.createWorld({ directory: 'worlds', name: 'test', generator: 'void' })
   await vi.waitFor(() => expect(f.first.fs.createDirectory).toHaveBeenCalledWith('worlds/test'))
-  // `clear` makes the operation stale while `createDirectory` is pending. Disposing would wait for
-  // the write.
-  await f.documents.clear()
+  f.documents.endProject()
   directory.resolve()
   await expect(pending).rejects.toThrow(StaleProjectOperation)
   expect(f.first.fs.writeText).not.toHaveBeenCalled()

@@ -1,12 +1,11 @@
 import { savesBytes, savesText } from './savedFiles'
-import type { IdeActionGroup } from '~/utils/actions'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
-import { createSignal } from 'solid-js'
+import type { MountedGroup } from '~/workbench/editor/groupInput'
+import { createHistoryController } from '~/workbench/editor/history'
 import { vi } from 'vitest'
 
 export function workspaceDefaults() {
   return {
-    readonly: false,
     lspClient: null,
     lspConnection: null,
     toFileUri: null,
@@ -46,22 +45,34 @@ export function groupActions() {
     splitTab: vi.fn(),
     openSource: vi.fn(),
     openWith: vi.fn(),
-    revealPath: vi.fn()
+    revealPath: vi.fn(),
+    selectTab: vi.fn((select: () => void) => select())
   }
 }
 
-export function mountedGroup(handle: EditorPaneHandle) {
-  const [pane] = createSignal<EditorPaneHandle | null>(handle)
+/** A group that shows this editor and keeps others built, by their tab. */
+export function mountedGroup(
+  handle: EditorPaneHandle,
+  hidden: ReadonlyMap<string, EditorPaneHandle> = new Map()
+): MountedGroup {
   return {
-    pane,
+    handle: () => handle,
+    handleNow: () => handle,
+    isReadonly: () => false,
+    focusEditor: () => handle.focusEditor?.(),
+    revealPosition: (line, column) => handle.revealPosition?.(line, column),
     openTabMenu: () => false,
     canOpenTabMenu: () => false,
     runTabCommand: () => false,
     canRunTabCommand: () => false,
-    localActionGroups: createSignal<IdeActionGroup[]>([])[0],
-    runEditorAction: () => false,
-    canRunEditorAction: () => false,
-    getHistoryController: vi.fn(),
-    getFooterHints: () => []
+    hiddenNow: () => hidden,
+    toolbar: () => [],
+    history: createHistoryController({
+      canUndo: () => false,
+      canRedo: () => false,
+      undo() {},
+      redo() {}
+    }),
+    footerHints: () => []
   }
 }

@@ -1,5 +1,5 @@
 import { hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
-import { isReadonlyResourcePath, retainReadonlyResourcePath } from '../resources/resourceAccess'
+import { isReadonlyTab, retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { createEffect, createSignal, runWithOwner, onCleanup } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
@@ -41,7 +41,7 @@ function tabIdentity(tab: IdeTab): string {
 }
 
 export function isEditableTab(tab: IdeTab): boolean {
-  if (tab.readonly || isReadonlyResourcePath(tab.path)) return false
+  if (isReadonlyTab(tab)) return false
   return isSourceDocumentTab(tab) || tab.lifecycle?.editable === true
 }
 
@@ -357,7 +357,7 @@ export class TabHost {
     // identity is therefore not a safe lifetime boundary. Conversely, the
     // same id can be reused for a different document or editor kind, which
     // must dispose the old controller and reset its view state.
-    if (existing && (existing.identity === identity || this.retainsDuringRename(tab))) {
+    if (existing && this.isFor(existing, tab)) {
       existing.tab = tab
       if (this.isDirtyNow(tab.id)) tab.preview = false
       return existing
@@ -584,23 +584,22 @@ export class TabHost {
     return discarded
   }
 
+  private isFor(instance: TabInstance, tab: IdeTab): boolean {
+    return instance.identity === tabIdentity(tab) || this.retainsDuringRename(tab)
+  }
+
+  /** The session of a tab. With `tab`, only if it belongs to what that shows now. */
   get(tabId: string, tab?: IdeTab): TabInstance | undefined {
     const instance = this.sessionOf(tabId)
-    if (
-      !instance ||
-      !tab ||
-      instance.identity === tabIdentity(tab) ||
-      this.retainsDuringRename(tab)
-    )
-      return instance
+    return instance && (!tab || this.isFor(instance, tab)) ? instance : undefined
+  }
 
-    // A tab id is a UI slot, not a document identity. Workspace operations can
-    // observe the replacement before the pane host gets a chance to call
-    // acquire(), so invalidate the old session here as well. Route through
-    // close() so a last-ref dirty resource still flushes before dispose.
+  /** Closes the session of what the tab showed before. A tab keeps its id when that changes. */
+  closeReplaced(tab: IdeTab): void {
+    const instance = this.sessionOf(tab.id)
+    if (!instance || this.isFor(instance, tab)) return
     this.dropState(instance, tab)
-    void this.close(tabId)
-    return undefined
+    void this.close(tab.id)
   }
 
   release(tabId: string) {

@@ -7,7 +7,7 @@ import { createFeatureCompositeProbe, reuseFeatureCompositeProbe } from './featu
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
 afterEach(async () => {
-  for (const workspace of workspaces.splice(0)) await workspace.clear()
+  for (const workspace of workspaces.splice(0)) await workspace.disposeActivation()
   vi.restoreAllMocks()
 })
 function setup() {
@@ -251,7 +251,7 @@ describe('feature tab slots', () => {
         if (mutation === 'move-back') workspace.moveTab(first.id, home)
       }
       if (mutation === 'context') slots.selectGroup(first.id, 'another-feature')
-      if (mutation === 'reset') await workspace.clear()
+      if (mutation === 'reset') await workspace.disposeActivation()
       finish(child)
       expect(await pending).toBe(false)
       expect(slots.memberTabIds(first.id)).not.toContain(child)

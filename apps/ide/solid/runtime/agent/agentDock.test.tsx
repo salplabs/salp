@@ -4,7 +4,7 @@ import { createLifetime } from '~/runtime/owner'
 import { createSignal, setContext } from '@solidjs/signals'
 import { render, fireEvent } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
-import { flush, OBSERVE } from 'solid-js'
+import { flush } from 'solid-js'
 import { whenSettled } from '~/runtime/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -22,7 +22,7 @@ import { createAgentView, type AgentView } from './agentView'
 import { AgentViewKey } from './agentViewKey'
 import { agentPane } from './panes'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
-import { showSession } from '../editor/sessionPane.fixture'
+import { showSession } from '../editor/pane.fixture'
 import { AgentThreadEditor } from '../../agent/AgentThreadEditor'
 import { AgentReviewEditor } from '../../agent/AgentReviewEditor'
 import { AgentDock } from '../../agent/AgentDock'
@@ -127,25 +127,8 @@ function mountThread(f: ReturnType<typeof fixture>) {
   return view
 }
 
-function checkDiagnostics(
-  capture: ReturnType<NonNullable<typeof OBSERVE>['diagnostics']['capture']>
-) {
-  expect(
-    capture.events.filter(event =>
-      [
-        'STRICT_READ_UNTRACKED',
-        'NO_OWNER_EFFECT',
-        'REACTIVE_WRITE_IN_OWNED_SCOPE',
-        'PRIMITIVE_IN_EFFECT_CALLBACK'
-      ].includes(event.code)
-    )
-  ).toEqual([])
-  capture.stop()
-}
-
 describe('native Agent over the real canonical controller', () => {
   it('streams reasoning, grouped tools and markdown without remounting the focused composer', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -195,7 +178,6 @@ describe('native Agent over the real canonical controller', () => {
     expect(
       f.agent.threads.list.now[0]!.messages.some(message => message.text.includes('Cows spawn'))
     ).toBe(true)
-    checkDiagnostics(capture)
   })
   it('retries an early provider failure without showing an empty Copy action', async () => {
     const fetch = vi
@@ -515,7 +497,6 @@ describe('native Agent over the real canonical controller', () => {
   )
 
   it('summons/minimizes with the canonical request and releases its global shortcut on disposal', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const f = fixture()
     const view = render(() => <AgentDock model={f.model} />)
     cleanups.push(() => view.unmount())
@@ -534,7 +515,6 @@ describe('native Agent over the real canonical controller', () => {
     const event = new KeyboardEvent('keydown', { key: 'i', ctrlKey: true, cancelable: true })
     document.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(false)
-    checkDiagnostics(capture)
   })
 })
 

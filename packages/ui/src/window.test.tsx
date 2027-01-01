@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { Window, type WindowHandle } from './window'
 import { SidebarWindow } from './sidebar-window'
@@ -35,7 +35,6 @@ describe('application windows', () => {
   })
   it('filters navigation, requests selection and dismisses a nested picker inside the dialog', async () => {
     const selected = vi.fn()
-    const capture = OBSERVE!.diagnostics.capture()
     const view = render(() => {
       const [value, setValue] = createSignal<string | null>('light')
       return (
@@ -92,17 +91,6 @@ describe('application windows', () => {
     expect(dialog.isConnected).toBe(true)
     view.unmount()
     flush()
-    expect(
-      capture.events.filter(event =>
-        [
-          'NO_OWNER_CLEANUP',
-          'NO_OWNER_EFFECT',
-          'STRICT_READ_UNTRACKED',
-          'PRIMITIVE_IN_EFFECT_CALLBACK'
-        ].includes(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
   })
 })
 

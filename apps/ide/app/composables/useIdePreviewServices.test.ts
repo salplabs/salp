@@ -1,7 +1,7 @@
 import { createProjectLifetime } from '~/utils/projectOperation'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createSignal } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createIdeDocuments } from './useIdeDocuments'
 import { captureProjectOperation, type FileChangeNotifications } from '~/utils/projectOperation'
@@ -312,7 +312,7 @@ it.each([false, true])(
       ? expect(writing).rejects.toBe(failure)
       : expect(writing).resolves.toBeUndefined()
     await vi.waitFor(() => expect(opened.fs.writeBytes).toHaveBeenCalledOnce())
-    documents.controller.reset()
+    documents.startProject(null)
     documents.controller.sources.set('a.png', new Uint8Array([2]))
     if (fails) reject(failure)
     else resolve()
@@ -429,7 +429,7 @@ it('rejects a preview save retired before physical write admission', async () =>
   })
   const writing = services.particlePreviewContext()!.writeBytes!('a.png', new Uint8Array([1]))
   const result = expect(writing).rejects.toThrow('stale')
-  documents.controller.reset()
+  documents.startProject(null)
   await result
   expect(opened.fs.writeBytes).not.toHaveBeenCalled()
   await documents.dispose()
@@ -574,7 +574,7 @@ it.each(['project switch', 'same project source reset'])(
     // The request asks for the vanilla release before it reaches the index.
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     if (change === 'project switch') workspace.select(() => project('next'))
-    else await documents.clear()
+    else await documents.disposeActivation()
     finish({ identifier: ['stale'] })
     await expect(pending).rejects.toThrow('stale')
     await documents.dispose()
@@ -659,7 +659,8 @@ it.each([false, true])(
       ? expect(writing).rejects.toBe(failure)
       : expect(writing).resolves.toMatchObject({ name: 'Saved palette' })
     await vi.waitFor(() => expect(opened.fs.writeText).toHaveBeenCalledOnce())
-    await documents.clear()
+    documents.startProject(null)
+    flush()
     const next = services.imageEditContext()!.paletteStore!
     expect(next).not.toBe(palette)
     if (fails) reject(failure)
@@ -720,7 +721,7 @@ it.each([
   )
   const pending = services.requestFeatureGroups()
   if (replacement === 'project') workspace.select(() => ({ ...opened }))
-  else if (replacement === 'activation') documents.controller.reset()
+  else if (replacement === 'activation') documents.startProject(null)
   else if (replacement === 'connection') languageService.setConnection(() => ({}))
   else if (replacement === 'revision') languageService.setIndexRevision(previous => previous + 1)
   else if (replacement === 'session') opened.session = {}
@@ -759,7 +760,7 @@ it('joins only current saved-build imports and updates their availability withou
   snapshot.mockResolvedValue({ built: true, current: false, nodes: [] })
   expect(await services.requestFeatureGroups()).toEqual(groups)
   expect(services.featureImportsState()).toBe('stale')
-  await documents.clear()
+  await documents.disposeActivation()
   expect(services.featureImportsState()).toBe('not-built')
   await documents.dispose()
 })
@@ -898,7 +899,7 @@ describe('project resource createText', () => {
 
   it('retires old create commands even when the same project opens again', async () => {
     const test = harness()
-    test.documents.controller.reset()
+    test.documents.startProject(null)
     await expect(test.resources.createText!(path, '{}')).rejects.toThrow(/stale/)
     expect(test.fs.writeBytes).not.toHaveBeenCalled()
     await test.documents.dispose()

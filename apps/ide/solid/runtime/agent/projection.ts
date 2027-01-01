@@ -1,4 +1,4 @@
-import { createMemo, createProjection, getOwner, runWithOwner } from '@solidjs/signals'
+import { createMemo, createProjection, getOwner, runWithOwner, untrack } from '@solidjs/signals'
 
 import {
   changeAction,
@@ -95,9 +95,12 @@ export function createTranscript(rows: () => Rows, growing: () => Rows): () => A
     list: []
   })
   return createMemo(() => {
+    // One dependency for the whole list, which can be thousands of messages long.
+    settled()
+    const messages = untrack(() => [...before.list])
     const [first, ...later] = added.list
-    const reply = before.list.at(-1)
-    if (!first || reply?.role !== 'assistant') return [...before.list, ...added.list]
+    const reply = messages.at(-1)
+    if (!first || reply?.role !== 'assistant') return [...messages, ...added.list]
     // The end goes on with this reply.
     const parts = createMemo(() => [...reply.parts, ...first.parts])
     const whole: AgentMessageView = {
@@ -108,7 +111,7 @@ export function createTranscript(rows: () => Rows, growing: () => Rows): () => A
         return parts()
       }
     }
-    return [...before.list.slice(0, -1), whole, ...later]
+    return [...messages.slice(0, -1), whole, ...later]
   })
 }
 

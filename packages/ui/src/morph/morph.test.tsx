@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/dom'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, OBSERVE } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { advance, settle, mockMorphLayout } from '../../test/morph'
 import { MorphSurface, useMorphFit, useMorphSurface } from './surface'
@@ -19,7 +19,6 @@ vi.mock('../animate', () => ({ animate }))
 const layout = mockMorphLayout(animate)
 
 it('opens the main bounds before the companion and folds the companion before releasing panel owners', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   let expand!: (value: boolean) => unknown
   let headerMounts = 0
   function Header() {
@@ -87,17 +86,6 @@ it('opens the main bounds before the companion and folds the companion before re
   expect(view.getByRole('button', { name: 'Pill action' })).toBeDefined()
   expect(collapsed).toHaveBeenCalledOnce()
   view.unmount()
-  expect(
-    capture.events.filter(event =>
-      [
-        'STRICT_READ_UNTRACKED',
-        'NO_OWNER_EFFECT',
-        'REACTIVE_WRITE_IN_OWNED_SCOPE',
-        'PRIMITIVE_IN_EFFECT_CALLBACK'
-      ].includes(event.code)
-    )
-  ).toEqual([])
-  capture.stop()
 })
 
 it('runs registered fits before measuring the opening target, so it never springs from unfitted content', async () => {

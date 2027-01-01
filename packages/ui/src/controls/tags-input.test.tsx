@@ -1,11 +1,10 @@
 import { screen } from '@testing-library/dom'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { TagsInput } from './tags-input'
 
 it('resolves prepended content once and pastes separate tags while retaining invalid or over-limit drafts', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const mounted = vi.fn()
   const changes = vi.fn()
   function Leading() {
@@ -46,14 +45,6 @@ it('resolves prepended content once and pastes separate tags while retaining inv
   expect(view.getByRole('button', { name: 'Remove three' })).toBeDefined()
   expect(mounted).toHaveBeenCalledOnce()
   view.unmount()
-  expect(
-    capture.events.filter(event =>
-      ['STRICT_READ_UNTRACKED', 'NO_OWNER_EFFECT', 'REACTIVE_WRITE_IN_OWNED_SCOPE'].includes(
-        event.code
-      )
-    )
-  ).toEqual([])
-  capture.stop()
 })
 
 it('names truncated chip text by its tooltip without a browser title', () => {

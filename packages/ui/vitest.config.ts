@@ -4,7 +4,7 @@ import solid from '@solidjs/vite-plugin'
 const dedupe = ['solid-js', '@solidjs/web', '@solidjs/signals']
 const test = {
   environment: 'jsdom',
-  setupFiles: ['./test/setup.ts'],
+  setupFiles: ['./test/setup.ts', './test/solidWarnings.ts'],
   server: { deps: { inline: [/@ui-sdk/, /@solid-primitives/, /solid-js/, /@solidjs/] } }
 }
 const PRODUCTION = 'src/**/*.production.test.tsx'

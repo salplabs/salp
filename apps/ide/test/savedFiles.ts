@@ -42,6 +42,6 @@ export const savesInto =
 /** A file that doesn't exist yet, for a service that is called directly. */
 export const unsaved = (path: string, source = ''): SavedDocument => ({
   path,
-  diskBaseline: () => null,
+  isExpected: disk => disk === null,
   snapshot: () => ({ source })
 })

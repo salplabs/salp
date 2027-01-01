@@ -23,8 +23,7 @@ it('retains a native search session while sending fresh overlay snapshots per qu
   const search = await createProjectSearch({
     rootPath: '/project',
     overlayPaths: () => ['BP/a.json'],
-    readSource: async () => source,
-    revision: () => 4
+    readSource: async () => source
   })
   await search.find({ pattern: 'one' })
   source = 'two'

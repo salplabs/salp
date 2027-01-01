@@ -8,7 +8,7 @@ import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
-it('rebinds project services after an activation reset while retired resources retain revoked ports', async () => {
+it('binds the services of the next project, and the ones of the previous project fail', async () => {
   const documents = useIdeWorkspace()
   const firstRead = vi.fn(async () => 'first')
   const nextRead = vi.fn(async () => 'next')
@@ -29,7 +29,7 @@ it('rebinds project services after an activation reset while retired resources r
     expect(await view.parseSourceJsonc('{}')).toEqual({ source: '{}', owner: 'first' })
     await documents.disposeActivation()
     props.projectResourceServices = { readText: nextRead, parseJsonc: nextParse }
-    view.configureActivation()
+    documents.startProject(null)
     const current = documents.resources.services
     expect(current).not.toBe(retired)
     await expect(retired.readText!('same.json')).rejects.toThrow('closed')
@@ -197,8 +197,7 @@ it('saves and closes the pending input of a studio that is hidden behind another
   }
   const unbind = view.bindGroup(
     documents.groupStore.getFocusedGroupId(),
-    mountedGroup({ flush: async () => {} }),
-    () => new Map([[hidden.id, studio]])
+    mountedGroup({ flush: async () => {} }, new Map([[hidden.id, studio]]))
   )
   try {
     expect(view.commands.hasPendingEdits()).toBe(true)

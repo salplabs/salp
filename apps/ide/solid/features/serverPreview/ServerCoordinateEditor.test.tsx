@@ -1,10 +1,10 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { OBSERVE, flush } from 'solid-js'
+import { flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { extractServerBlockOverlays } from '../../../app/features/serverPreview/serverBlockPreview'
 import { extractServerEntityOverlays } from '../../../app/features/serverPreview/serverEntityPreview'
-import type { ViewerHandle } from '../../../app/features/model/runtime/useModelPreviewPanel'
+import type { ViewerHandle } from '../../../app/features/model/runtime/preview/types'
 import type { ServerCoordinatePreviewData } from '../../../app/features/serverPreview/types'
 import { resolveGroupedPreviewAssets } from '../../../app/features/model/previewAssets'
 import { vanillaPacks } from '../../../app/shared/vanillaPacks'
@@ -76,8 +76,6 @@ it.each([
   async (kind, extractor, root, component, value) => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
     vi.stubGlobal('cancelAnimationFrame', () => {})
-    const capture = OBSERVE!.diagnostics.capture()
-    cleanups.push(() => capture.stop())
     const source = JSON.stringify({ [root]: { components: { [component]: value } } })
     const data = createPreviewResource<ServerCoordinatePreviewData>('server:data', () => {})
     const viewer = createPreviewResource<ViewerHandle>('server:viewer', view => view.dispose())
@@ -135,11 +133,6 @@ it.each([
     expect(views.length).toBe(1)
     expect(view.container.querySelector('canvas')).toBe(canvas)
     expect(published.mock.calls.length).toBeLessThan(15)
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code)
-      )
-    ).toEqual([])
     view.unmount()
     expect(views[0]!.dispose).toHaveBeenCalledTimes(1)
   }

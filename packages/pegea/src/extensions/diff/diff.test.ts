@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
+import { SLOWER } from '../../testSpeed'
 import { Text } from '../../text/text'
 import { compareLines, diffLines } from './lines'
 import { FIELDS, Hunks, SequenceDiff } from './sequences'
@@ -89,7 +90,7 @@ it('is fast for large files', () => {
     )
   const [old, next] = [make(1000), make(1e9)]
   diffLines(old, next)
-  // The best of a few runs, because other programs can only slow it down. CI is slower, too.
+  // The best of a few runs, because other programs can only slow it down.
   let time = Infinity
   for (let run = 0; run < 5; run++) {
     const start = performance.now()
@@ -97,7 +98,7 @@ it('is fast for large files', () => {
     time = Math.min(time, performance.now() - start)
   }
   console.log(`Compare 200,000 lines: ${time.toFixed(1)} ms`)
-  expect(time).toBeLessThan(process.env.CI ? 750 : 250)
+  expect(time).toBeLessThan(250 * SLOWER)
 })
 
 it('finds the words that changed', () => {

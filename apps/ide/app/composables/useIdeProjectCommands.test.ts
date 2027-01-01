@@ -3,7 +3,7 @@ import { taskProgress } from '~/shared/taskProgress'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createLifetime } from '~/runtime/owner'
-import { createSignal, flush, OBSERVE } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
 
 import { describe, expect, it, vi } from 'vite-plus/test'
 import {
@@ -81,14 +81,17 @@ function setup() {
   const writeText = vi.fn(async () => {})
   const publishOverlay = vi.fn()
   documents.resources.bindServices({ readExternalText: readText, publishOverlay })
-  const opened = createTestProjectWorkspace({
-    id: 'project',
-    name: 'demo',
-    origin: 'native',
-    locationKey: '/tmp/demo',
-    fs: { readText, writeText },
-    session: { applyChanges: vi.fn(async () => {}) }
-  })
+  const opened = createTestProjectWorkspace(
+    {
+      id: 'project',
+      name: 'demo',
+      origin: 'native',
+      locationKey: '/tmp/demo',
+      fs: { readText, writeText },
+      session: { applyChanges: vi.fn(async () => {}) }
+    },
+    documents
+  )
   const search = {
     planReplace: vi.fn(async (_query: unknown, replacement: string, docs: SearchDocument[]) =>
       docs.map(doc => ({
@@ -727,7 +730,7 @@ describe('saved-content project export', () => {
           settled = true
         })
         await vi.waitFor(() => expect(resolve).toBeTypeOf('function'))
-        await f.documents.clear()
+        f.documents.startProject(null)
         expect(settled).toBe(false)
         if (fails) reject(failure)
         else resolve()
@@ -985,7 +988,7 @@ describe('project replacement', () => {
     await expect(documents.controller.undo()).rejects.toThrow('Document changed')
     expect(documents.getResource('RP/a.json')!.source.value).toBe('{"new":true}')
     expect(documents.getResource('RP/b.json')!.source.value).toBe('{"intervening":true}')
-    documents.clear()
+    documents.disposeActivation()
     scope.dispose()
   })
   it('preserves unsaved content and provides grouped undo/redo without writing disk', async () => {
@@ -1008,7 +1011,7 @@ describe('project replacement', () => {
     expect(documents.getResource('RP/b.json')!.dirty.value).toBe(false)
     await documents.controller.redo()
     expect(documents.getResource('RP/a.json')!.source.value).toBe('{"new":true,"unsaved":123}')
-    documents.clear()
+    documents.disposeActivation()
     scope.dispose()
   })
 
@@ -1026,7 +1029,7 @@ describe('project replacement', () => {
     expect(documents.getResource('RP/b.json')!.source.value).toBe('{"newerEdit":true}')
     expect(documents.controller.canUndo).toBe(false)
     expect(writeText).not.toHaveBeenCalled()
-    documents.clear()
+    documents.disposeActivation()
     scope.dispose()
   })
 
@@ -1036,7 +1039,7 @@ describe('project replacement', () => {
     let clearing: Promise<void> | undefined
     search.planReplace.mockImplementationOnce(async (...args) => {
       const plan = await original(...args)
-      clearing = documents.clear()
+      clearing = documents.disposeActivation()
       return plan
     })
     await commands.onProjectReplace(query, 'new', ['RP/a.json'])
@@ -1095,7 +1098,7 @@ it('discards a delayed project search after the same project resets its document
   )
   const pending = f.commands.onProjectSearch(query)
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  f.documents.clear()
+  f.documents.disposeActivation()
   await whenSettled()
   expect(f.commands.searchLoading()).toBe(false)
   finish([{ path: 'RP/retired.json' }] as never[])
@@ -1271,7 +1274,6 @@ it('clears publication without rolling back an admitted replacement or showing s
 })
 
 it('keeps accepted results and responsive controls while the next native Search read is pending, then exposes failure and retry', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const f = setup()
   const accepted = [
     { path: 'RP/old.json', line: 1, column: 1, endColumn: 4, preview: 'old content' }
@@ -1313,19 +1315,9 @@ it('keeps accepted results and responsive controls while the next native Search 
     panel.search()
     await vi.waitFor(() => expect(f.commands.searchMatches()).toBe(recovered))
     expect(shown(panel)).toMatchObject({ loading: false, error: null, query: 'next' })
-    expect(
-      capture.events.filter(event =>
-        [
-          'STRICT_READ_UNTRACKED',
-          'REACTIVE_WRITE_IN_OWNED_SCOPE',
-          'PRIMITIVE_IN_FORBIDDEN_SCOPE'
-        ].includes(event.code)
-      )
-    ).toEqual([])
   } finally {
     f.scope.dispose()
     await f.documents.dispose()
-    capture.stop()
   }
 })
 
@@ -1400,7 +1392,7 @@ it('does not start an Agent search after its delayed handle belongs to a retired
   const finding = commands.findProjectMatches(query)
   const rejected = expect(finding).rejects.toThrow('stale')
   await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-  documents.controller.reset()
+  documents.startProject(null)
   finish(search)
   await rejected
   expect(search.find).not.toHaveBeenCalled()

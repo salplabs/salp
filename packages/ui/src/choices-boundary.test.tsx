@@ -1,11 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { isControlError } from '../test/diagnostics'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { Checkbox, Switch } from './controls/choices'
 
 it('synchronizes controlled choices without reactive reads in native change-effect callbacks', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const changed = vi.fn()
   let publish!: (value: { checked: boolean; disabled: boolean; readOnly: boolean }) => unknown
   const view = render(() => {
@@ -50,6 +48,4 @@ it('synchronizes controlled choices without reactive reads in native change-effe
     true
   )
   view.unmount()
-  expect(capture.events.filter(isControlError)).toEqual([])
-  capture.stop()
 })

@@ -1,4 +1,4 @@
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import { STUDIO_KEYBINDS } from './studioKeybinds'
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
 import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
@@ -31,10 +31,10 @@ const VIEWS: Array<{ id: CameraView; title: string; icon: string }> = [
 export function createVoxelStudioActions(
   namespace: 'world' | 'structure',
   state: VoxelStudioActionState | null,
-  pane: EditorPaneHandle | null
+  pane: PaneCommands | null
 ): EditorActionGroup[] {
   const category = namespace === 'world' ? 'World' : 'Structure'
-  const voxel = () => pane?.capabilities?.voxel
+  const voxel = () => pane?.()?.capabilities?.voxel
   const run = (invoke: () => void) => (pane ? () => invoke() : undefined)
   // Live state comes from the pane so the bar updates without new actions.
   const activeTool = () => voxel()?.tool?.() ?? state?.tool

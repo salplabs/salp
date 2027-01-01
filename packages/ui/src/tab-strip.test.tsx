@@ -1,7 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { isOwnershipError } from '../test/diagnostics'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, For, OBSERVE, onSettled } from 'solid-js'
+import { createSignal, flush, For, onSettled } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import {
   Icon,
@@ -196,7 +195,6 @@ describe('tab strip composition', () => {
   )
 
   it('renders icon-only labels accessibly and custom layered adornments once without selecting their tab', () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const selected = vi.fn(),
       opened = vi.fn(),
       mounted = vi.fn()
@@ -210,49 +208,44 @@ describe('tab strip composition', () => {
         </span>
       )
     }
-    try {
-      const view = render(() => {
-        const [focused, update] = createSignal(false)
-        setFocused = update
-        return (
-          <TabsRoot value="first" onValueChange={selected}>
-            <TabStrip
-              focused={focused()}
-              actions={<TabAction icon="columns-2" label="Split editor" />}
-            >
-              <TabList ariaLabel="Editor files" variant="strip">
-                <TabTrigger value="first">
-                  <TabAction label="Connected files" onClick={opened}>
-                    <Layers />
-                  </TabAction>
-                  <TabLabel>entity.json</TabLabel>
-                  <TabAction icon="x" label="Close entity" />
-                </TabTrigger>
-              </TabList>
-            </TabStrip>
-          </TabsRoot>
-        )
-      })
-      flush()
-      const icon = view.getByRole('button', { name: 'Connected files' })
-      const close = view.getByRole('button', { name: 'Close entity' })
-      const layers = icon.querySelector('[data-test-layers]')
-      expect(icon.textContent).toBe('')
-      expect(close.textContent).toBe('')
-      expect(icon.querySelectorAll('svg')).toHaveLength(2)
-      fireEvent.pointerDown(icon)
-      fireEvent.click(icon)
-      setFocused(true)
-      flush()
-      expect(opened).toHaveBeenCalledOnce()
-      expect(selected).not.toHaveBeenCalled()
-      expect(view.getByRole('button', { name: 'Connected files' })).toBe(icon)
-      expect(icon.querySelector('[data-test-layers]')).toBe(layers)
-      expect(mounted).toHaveBeenCalledOnce()
-      expect(capture.events.filter(isOwnershipError)).toEqual([])
-    } finally {
-      capture.stop()
-    }
+    const view = render(() => {
+      const [focused, update] = createSignal(false)
+      setFocused = update
+      return (
+        <TabsRoot value="first" onValueChange={selected}>
+          <TabStrip
+            focused={focused()}
+            actions={<TabAction icon="columns-2" label="Split editor" />}
+          >
+            <TabList ariaLabel="Editor files" variant="strip">
+              <TabTrigger value="first">
+                <TabAction label="Connected files" onClick={opened}>
+                  <Layers />
+                </TabAction>
+                <TabLabel>entity.json</TabLabel>
+                <TabAction icon="x" label="Close entity" />
+              </TabTrigger>
+            </TabList>
+          </TabStrip>
+        </TabsRoot>
+      )
+    })
+    flush()
+    const icon = view.getByRole('button', { name: 'Connected files' })
+    const close = view.getByRole('button', { name: 'Close entity' })
+    const layers = icon.querySelector('[data-test-layers]')
+    expect(icon.textContent).toBe('')
+    expect(close.textContent).toBe('')
+    expect(icon.querySelectorAll('svg')).toHaveLength(2)
+    fireEvent.pointerDown(icon)
+    fireEvent.click(icon)
+    setFocused(true)
+    flush()
+    expect(opened).toHaveBeenCalledOnce()
+    expect(selected).not.toHaveBeenCalled()
+    expect(view.getByRole('button', { name: 'Connected files' })).toBe(icon)
+    expect(icon.querySelector('[data-test-layers]')).toBe(layers)
+    expect(mounted).toHaveBeenCalledOnce()
   })
 
   it('honors disabled group toggles and caller keyboard cancellation', () => {

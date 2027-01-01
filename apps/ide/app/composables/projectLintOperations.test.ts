@@ -66,7 +66,7 @@ it('does not create missing fix targets after a project switch during preflight'
   expect(created).not.toHaveBeenCalled()
   expect(plan).not.toHaveBeenCalled()
   expect(documents.resources.documents()).toEqual([])
-  await documents.clear()
+  await documents.disposeActivation()
 })
 
 it('does not publish or apply a fix after an accepted target write completes in an old project', async () => {
@@ -87,7 +87,7 @@ it('does not publish or apply a fix after an accepted target write completes in 
   expect(created).not.toHaveBeenCalled()
   expect(plan).not.toHaveBeenCalled()
   expect(documents.resources.documents()).toEqual([])
-  await documents.clear()
+  await documents.disposeActivation()
 })
 
 it('creates a missing target and stages its fix as one dirty undoable edit in the captured controller', async () => {
@@ -106,7 +106,7 @@ it('creates a missing target and stages its fix as one dirty undoable edit in th
   await documents.controller.undo()
   expect(resource.source.value).toBe('')
   expect(resource.dirty.value).toBe(false)
-  await documents.clear()
+  await documents.disposeActivation()
 })
 
 it('preserves a file created while another lint target is being checked', async () => {
@@ -128,6 +128,6 @@ it('preserves a file created while another lint target is being checked', async 
     await applying
     expect(files.get(path)).toBe('KEEP')
   } finally {
-    await documents.clear()
+    await documents.disposeActivation()
   }
 })

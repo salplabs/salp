@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import type { IdeAction, IdeActionGroup } from '../../app/utils/actions'
 import { testEditorGroup } from '../../test/editorGroup'
@@ -26,7 +26,6 @@ function toolbar(groups: IdeActionGroup[]) {
 
 describe('editor action presentation contract', () => {
   it('separates ordinary visual emphasis from toggles and invokes each canonical action once', () => {
-    const capture = OBSERVE!.diagnostics.capture()
     let pressed = false
     let disabled = false
     const ordinaryRun = vi.fn()
@@ -68,14 +67,8 @@ describe('editor action presentation contract', () => {
       refresh()
       fireEvent.click(grid)
       expect(toggleRun).toHaveBeenCalledOnce()
-      expect(
-        capture.events.filter(event =>
-          /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)
-        )
-      ).toEqual([])
     } finally {
       view.unmount()
-      capture.stop()
     }
   })
 

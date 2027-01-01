@@ -3,16 +3,14 @@ import { createLifetime } from '~/runtime/owner'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { PaneModel } from '~/workbench/editor/editorPane'
 import type { EditorPaneActionBridge, EditorPaneServices } from '~/workbench/editor/editorRegistry'
-import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 import type { TabSession } from '~/workbench/editor/useTabSession'
 import { replacePane } from '../../../test/editors'
-import { createSessionPane } from './sessionPane'
+import { createEditorPane } from './pane'
 
 type Options = {
   services?(): Partial<EditorPaneServices>
   isShown?(): boolean
   emit?: EditorPaneActionBridge['emit']
-  showCode?: EditorPaneBinding['showCode']
   /** What the group says while it has no session. */
   waiting?: Partial<Omit<TabSession, 'session'>>
   /** Runs in the owner of the pane, for what the workbench lends it. */
@@ -23,7 +21,7 @@ type Options = {
 export function showSession(
   parts: Parameters<typeof replacePane>[1],
   first: EditorSession | null,
-  { services = () => ({}), isShown, emit, showCode, waiting, provide }: Options = {}
+  { services = () => ({}), isShown, emit, waiting, provide }: Options = {}
 ) {
   const restores = new Map<string, () => void>()
   const prepare = (session: EditorSession | null) => {
@@ -36,7 +34,7 @@ export function showSession(
   let current = first
   const [session, publish] = createSignal(first)
   const scope = createLifetime()
-  const { pane, active } = scope.run(() => {
+  const { pane, code, handle } = scope.run(() => {
     provide?.()
     const allServices = createMemo<EditorPaneServices>(() => ({
       readonly: false,
@@ -45,7 +43,7 @@ export function showSession(
       onCursor() {},
       ...services()
     }))
-    return createSessionPane({
+    return createEditorPane({
       get tab() {
         return session()?.tab ?? null
       },
@@ -59,8 +57,7 @@ export function showSession(
         identity: tab => tab.path
       },
       isCurrentTab: tab => current?.tab === tab,
-      isShown,
-      binding: { showCode: showCode ?? (() => {}) }
+      isShown
     })
   })
   flush()
@@ -68,7 +65,8 @@ export function showSession(
     session,
     pane,
     /** The commands that the editor has connected. */
-    handle: () => active()?.handle() ?? null,
+    handle,
+    code,
     model<Model extends PaneModel>() {
       const shown = pane()
       if (shown?.type !== 'feature') throw new Error('The editor is not open.')

@@ -2,7 +2,7 @@ import type { Accessor } from '@solidjs/signals'
 import type { EditorPaneEvent, EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
 import type { IdeTab } from './ideTabs'
 import type { EditorSession } from './editorDefinitions'
-import type { EditorPane, PaneModel, PaneStatus } from './editorPane'
+import type { PaneModel, PaneStatus } from './editorPane'
 import type { MenuItem } from '@salplabs/ui'
 import type { CodeEditorSnapshot } from '../codeEditor/types'
 
@@ -21,7 +21,8 @@ export type SessionPane<Tab extends IdeTab = IdeTab> = {
   updateViewState(edit: (draft: Record<string, unknown>) => void): void
   /** Gives the workbench the commands of the component. Returns what takes them back. */
   connect(handle: EditorPaneHandle, panels?: EditorSession['panels']): () => void
-  showCode: EditorPaneBinding['showCode']
+  /** What the text editor shows around the text, or null when it leaves. */
+  showCode(code: EditorCode | null): void
 }
 
 /** What an editor shows for a session. */
@@ -46,10 +47,4 @@ export type EditorCode = CodeEditorSnapshot & {
   menu(): MenuItem[][]
   /** The caret position or the size of the selection. */
   detail(): string | undefined
-}
-/** What a pane can read from its editor group and report to it. */
-export type EditorPaneBinding = {
-  elements(): EditorGroupElements | null
-  showPane(pane: EditorPane | null): void
-  showCode(code: EditorCode | null): void
 }

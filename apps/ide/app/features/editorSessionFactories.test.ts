@@ -373,7 +373,7 @@ describe('editor session factories', () => {
       resources
     })
     const resource = setup.resources[0]!.resource as DocumentResource
-    await resource.load('{}', true)
+    await resource.load('{}')
     await resource.commit('{"edited":true}')
 
     await expect(resource.save()).rejects.toThrow('The disk is full.')
@@ -390,7 +390,7 @@ describe('editor session factories', () => {
       resources
     })
     const resource = setup.resources[0]!.resource as DocumentResource
-    await resource.load('{"live":true}', true)
+    await resource.load('{"live":true}')
     await resource.commit('{"edited":true}')
     expect(resource.dirty.value).toBe(true)
 

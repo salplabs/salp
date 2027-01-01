@@ -2,6 +2,9 @@ import { createSignal, flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createFeatureDuplicate } from './featureDuplicate'
+import { trackLifetimes } from '../../../test/lifetimes'
+
+const createLifetime = trackLifetimes()
 
 function fixture(
   duplicate = vi.fn(async () => ({
@@ -19,32 +22,34 @@ function fixture(
   }))
   const openFile = vi.fn()
   const toast = { add: vi.fn() }
-  const state = createFeatureDuplicate({
-    project,
-    capture: () => {
-      const captured = project()
-      return {
-        project: captured,
-        isCurrent: () => project() === captured,
-        assertCurrent() {},
-        run: (work: () => unknown) => work()
-      } as never
-    },
-    openFile,
-    toast,
-    created: vi.fn(),
-    // The language service's classification; only some kinds can be duplicated.
-    fileType: (path: string) =>
-      path.startsWith('packs/BP/entities/')
-        ? 'entity'
-        : path.startsWith('packs/BP/blocks/')
-          ? 'block'
-          : path.startsWith('packs/BP/recipes/')
-            ? 'recipe'
-            : null,
-    planner: { inspect } as never,
-    duplicate: duplicate as never
-  })
+  const state = createLifetime().run(() =>
+    createFeatureDuplicate({
+      project,
+      capture: () => {
+        const captured = project()
+        return {
+          project: captured,
+          isCurrent: () => project() === captured,
+          assertCurrent() {},
+          run: (work: () => unknown) => work()
+        } as never
+      },
+      openFile,
+      toast,
+      created: vi.fn(),
+      // The language service's classification; only some kinds can be duplicated.
+      fileType: (path: string) =>
+        path.startsWith('packs/BP/entities/')
+          ? 'entity'
+          : path.startsWith('packs/BP/blocks/')
+            ? 'block'
+            : path.startsWith('packs/BP/recipes/')
+              ? 'recipe'
+              : null,
+      planner: { inspect } as never,
+      duplicate: duplicate as never
+    })
+  )
   return { setProject, inspect, openFile, toast, duplicate, state }
 }
 const input = { identifier: 'demo:pig_2', name: 'Pig', copyLinkedFiles: true }

@@ -10,7 +10,8 @@ import {
   ViewportSlot,
   ViewportStatus
 } from '@salplabs/ui'
-import type { FlowOverlay, FlowPane } from '../../../app/features/flow/flowPane'
+import type { FlowOverlay } from '../../../app/features/flow/flowOverlays'
+import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { FlowCardButtons } from './FlowCardButtons'
 import { FlowCardEditor } from './FlowCardEditor'
 import { FlowPalette } from './FlowPalette'
@@ -28,7 +29,7 @@ export function FlowEditor(props: { model: FlowPaneModel }) {
     pane.view.measure()
   })
   const overlayOf = <K extends FlowOverlay['kind']>(kind: K) => {
-    const overlay = pane.overlay.value
+    const overlay = pane.overlays.current.value
     return overlay?.kind === kind ? (overlay as Extract<FlowOverlay, { kind: K }>) : null
   }
   return (
@@ -36,14 +37,18 @@ export function FlowEditor(props: { model: FlowPaneModel }) {
       class="flex h-full min-h-0 min-w-0 flex-col bg-[var(--salp-surface)] text-[var(--salp-text)]"
       data-native-flow-editor
     >
-      <Show when={pane.layoutError.value}>
+      <Show when={pane.files.layoutError.value}>
         {error => (
           <div
             class="flex items-center gap-2 border-b border-[var(--salp-border)] px-3 py-1 text-xs text-[var(--salp-danger)]"
             role="alert"
           >
             <span class="min-w-0 flex-1">{`${error()} Moved cards are not saved.`}</span>
-            <Button size="xs" disabled={pane.isReadonly.value} onClick={() => pane.repairLayout()}>
+            <Button
+              size="xs"
+              disabled={pane.files.isReadonly.value}
+              onClick={() => pane.files.repairLayout()}
+            >
               Start a new layout file
             </Button>
           </div>
@@ -85,7 +90,10 @@ export function FlowEditor(props: { model: FlowPaneModel }) {
             class="absolute right-2 bottom-8 z-20 rounded-lg border border-[var(--salp-border)] bg-[var(--salp-surface)]/88"
             hidden={!pane.state.value.hasMinimap || !!pane.emptiness.value}
           />
-          <ViewportStatus selection={pane.selection.value.summary} stats={pane.stats.value} />
+          <ViewportStatus
+            selection={pane.selection.current.value.summary}
+            stats={pane.stats.value}
+          />
           <Show when={pane.emptiness.value === 'file' && !pane.isBroken.value}>
             <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center [&_button]:pointer-events-auto">
               <Empty
@@ -96,7 +104,7 @@ export function FlowEditor(props: { model: FlowPaneModel }) {
               />
             </div>
           </Show>
-          <Show when={pane.emptiness.value === 'entity' && !pane.overlay.value}>
+          <Show when={pane.emptiness.value === 'entity' && !pane.overlays.current.value}>
             <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center [&_button]:pointer-events-auto">
               <Empty
                 icon="workflow"
@@ -107,8 +115,8 @@ export function FlowEditor(props: { model: FlowPaneModel }) {
                     icon="plus"
                     tone="primary"
                     variant="solid"
-                    disabled={pane.isReadonly.value}
-                    onClick={() => pane.add()}
+                    disabled={pane.files.isReadonly.value}
+                    onClick={() => pane.adding.add()}
                   >
                     Add
                   </Button>
@@ -140,15 +148,15 @@ function CanvasBar(props: { pane: FlowPane }) {
         icon="plus"
         label="Add"
         shortcuts={['Space']}
-        disabled={pane.isReadonly.value}
-        onClick={() => pane.add()}
+        disabled={pane.files.isReadonly.value}
+        onClick={() => pane.adding.add()}
       />
       <ToolbarButton
         size="xs"
         icon="search"
         label="Find card"
         shortcuts={['Mod', 'F']}
-        onClick={() => pane.find()}
+        onClick={() => pane.search.find()}
       />
       <ViewportBarDivider />
       <Button
@@ -171,8 +179,8 @@ function CanvasBar(props: { pane: FlowPane }) {
         size="xs"
         icon="layout-dashboard"
         label="Arrange cards"
-        disabled={pane.isReadonly.value}
-        onClick={() => pane.arrange()}
+        disabled={pane.files.isReadonly.value}
+        onClick={() => pane.arranging.arrange()}
       />
       <ToolbarToggleButton
         size="xs"

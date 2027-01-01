@@ -182,7 +182,7 @@ it('opens an animation even if the retained curve file is from another version',
   try {
     await f.model.flush()
     const sidecar = f.model.sourceDocument(animationEditorDataPath(animationPath))!
-    await sidecar.load('{"version":1,"curves":{}}', true)
+    await sidecar.load('{"version":1,"curves":{}}')
     await whenSettled()
     const read = canonicalReader(f.resources, f.disk)
     expect(await readAnimationEditorData(f.animation, animationPath, read)).toBe(f.animation)
@@ -199,7 +199,7 @@ it.each(['{broken', ' ', '{}', '{"version":2}'])(
     try {
       await f.model.flush()
       const sidecar = f.model.sourceDocument(animationEditorDataPath(animationPath))!
-      await sidecar.load(source, true)
+      await sidecar.load(source)
       await whenSettled()
       expect(
         await canonicalReader(f.resources, f.disk)(animationEditorDataPath(animationPath))

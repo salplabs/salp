@@ -3,7 +3,6 @@ import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 import { resetPreference, updatePreference } from '~/utils/idePreferences'
-import { OBSERVE } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
@@ -24,7 +23,6 @@ vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
 
 it('constructs the empty IDE session before publishing its eager diagnostics and library projections', async () => {
   localStorage.clear()
-  const diagnostics = OBSERVE!.diagnostics.capture()
   const scope = createLifetime()
   const session = scope.run(createSession)
   try {
@@ -32,17 +30,9 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
     expect(session.shell.hasProject()).toBe(false)
     expect(session.projectDiagnostics.counts()).toEqual({ errors: 0, warnings: 0, infos: 0 })
     expect(session.editor.documents.groupStore.listTabs()).toEqual([])
-    expect(
-      diagnostics.events.filter(
-        event =>
-          event.severity === 'error' ||
-          /STRICT_READ|PRIMITIVE_IN|REACTIVE_WRITE|UNTRACKED_READ/.test(event.code)
-      )
-    ).toEqual([])
   } finally {
     scope.dispose()
     await session.editor.documents.dispose()
-    diagnostics.stop()
   }
 })
 

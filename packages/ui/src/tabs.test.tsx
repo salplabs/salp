@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { isOwnershipError } from '../test/diagnostics'
 import { waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, Repeat } from 'solid-js'
+import { createSignal, flush, Repeat } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { TabAction, TabLabel, TabList, TabPanel, TabStatus, TabTrigger, TabsRoot } from './tabs'
@@ -83,52 +82,46 @@ describe('composable tab surfaces', () => {
   })
 
   it('keeps close actions native without selecting the parent or reconstructing its label owners', () => {
-    const capture = OBSERVE!.diagnostics.capture()
-    try {
-      const mounted = vi.fn(),
-        closed = vi.fn()
-      let disable!: (value: boolean) => unknown
-      function Label() {
-        mounted()
-        return <TabLabel preview>Draft.json</TabLabel>
-      }
-      const view = render(() => {
-        const [value, setValue] = createSignal('other')
-        const [disabled, setDisabled] = createSignal(false)
-        disable = setDisabled
-        return (
-          <TabsRoot value={value()} onValueChange={setValue}>
-            <TabList ariaLabel="Documents" variant="strip">
-              <TabTrigger value="other">Other.json</TabTrigger>
-              <TabTrigger value="draft" disabled={disabled()}>
-                <Label />
-                <TabStatus dirty />
-                <TabAction icon="x" label="Close draft" onClick={closed} />
-              </TabTrigger>
-            </TabList>
-          </TabsRoot>
-        )
-      })
-      flush()
-      const label = view.getByText('Draft.json'),
-        tab = view.getByRole('tab', { name: /Draft.json/ })
-      const close = view.getByRole('button', { name: 'Close draft' }) as HTMLButtonElement
-      close.focus()
-      fireEvent.pointerDown(close)
-      fireEvent.click(close)
-      flush()
-      expect(closed).toHaveBeenCalledOnce()
-      expect(tab.getAttribute('aria-selected')).toBe('false')
-      expect(document.activeElement).toBe(close)
-      disable(true)
-      flush()
-      expect(close.getAttribute('aria-disabled')).toBe('true')
-      expect(view.getByText('Draft.json')).toBe(label)
-      expect(mounted).toHaveBeenCalledOnce()
-      expect(capture.events.filter(isOwnershipError)).toEqual([])
-    } finally {
-      capture.stop()
+    const mounted = vi.fn(),
+      closed = vi.fn()
+    let disable!: (value: boolean) => unknown
+    function Label() {
+      mounted()
+      return <TabLabel preview>Draft.json</TabLabel>
     }
+    const view = render(() => {
+      const [value, setValue] = createSignal('other')
+      const [disabled, setDisabled] = createSignal(false)
+      disable = setDisabled
+      return (
+        <TabsRoot value={value()} onValueChange={setValue}>
+          <TabList ariaLabel="Documents" variant="strip">
+            <TabTrigger value="other">Other.json</TabTrigger>
+            <TabTrigger value="draft" disabled={disabled()}>
+              <Label />
+              <TabStatus dirty />
+              <TabAction icon="x" label="Close draft" onClick={closed} />
+            </TabTrigger>
+          </TabList>
+        </TabsRoot>
+      )
+    })
+    flush()
+    const label = view.getByText('Draft.json'),
+      tab = view.getByRole('tab', { name: /Draft.json/ })
+    const close = view.getByRole('button', { name: 'Close draft' }) as HTMLButtonElement
+    close.focus()
+    fireEvent.pointerDown(close)
+    fireEvent.click(close)
+    flush()
+    expect(closed).toHaveBeenCalledOnce()
+    expect(tab.getAttribute('aria-selected')).toBe('false')
+    expect(document.activeElement).toBe(close)
+    disable(true)
+    flush()
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    expect(view.getByText('Draft.json')).toBe(label)
+    expect(mounted).toHaveBeenCalledOnce()
   })
 
   it('ignores events that bubble from a portaled popover back through its tab', () => {

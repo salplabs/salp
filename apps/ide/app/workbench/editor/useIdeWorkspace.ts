@@ -1,10 +1,7 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
 import { isReadonlyResourcePath } from '../resources/resourceAccess'
-import {
-  WorkspaceController,
-  hasUnsavedResourceChangesNow,
-  type WorkspaceProjectIdentity
-} from '@salplabs/ide-core/workspace'
+import { WorkspaceController, hasUnsavedResourceChangesNow } from '@salplabs/ide-core/workspace'
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
 import type { DiscardedEdits } from '../resources/discardedEdits'
 import { EditorGroupStore, type EditorDocumentInput, type EditorTabOpenOptions } from './ideGroups'
@@ -18,7 +15,6 @@ import {
   hasPendingResourceWork,
   hasTrackedResourceWork
 } from '../resources/resourcePendingWork'
-import { createGenerationGate } from '@salplabs/task-queue'
 
 export type IdeWorkspaceOptions = {
   tabState?: TabStateStore
@@ -44,36 +40,33 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   const tabState = tabHost.state
   const resources = tabHost.resources
   let historyVersion = 0
-  const activationGate = createGenerationGate()
   const [historyRevision, setHistoryRevision] = createSignal(0)
   const [activationRevision, setActivationRevision] = createSignal(0)
   const changedHistory = () => {
     historyVersion++
     runWithOwner(null, () => setHistoryRevision(historyVersion))
   }
-  type ActivationSnapshot = { controller: WorkspaceController; generation: number }
-  type ActivationChange = { previous: ActivationSnapshot; current: ActivationSnapshot }
-  const activationListeners = new Set<(event: ActivationChange) => void>()
-  /** Canonical activation commands notify services before returning to callers. */
-  function subscribeActivation(listener: (event: ActivationChange) => void): () => void {
+  const activationListeners = new Set<() => void>()
+  /**
+   * Calls `listener` when the open project ends, before its documents close, and when another one or
+   * none takes its place.
+   */
+  function subscribeActivation(listener: () => void): () => void {
     activationListeners.add(listener)
     return () => {
       activationListeners.delete(listener)
     }
   }
-  function publishActivation(previous: ActivationSnapshot): void {
-    const activationVersion = activationGate.bump()
-    runWithOwner(null, () => setActivationRevision(activationVersion))
-    const event = { previous, current: { controller, generation: controller.revision } }
+  function notifyActivation(): void {
     const errors: unknown[] = []
     for (const listener of [...activationListeners]) {
       try {
-        listener(event)
+        listener()
       } catch (error) {
         errors.push(error)
       }
     }
-    if (errors.length) throw new AggregateError(errors, 'Could not publish document activation')
+    if (errors.length) throw new AggregateError(errors, 'Could not change the open project')
   }
   const controllerPorts = {
     isReadonly: isReadonlyResourcePath,
@@ -91,11 +84,11 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       return source
     }
   }
-  let controller = new WorkspaceController(controllerPorts)
+  let controller = new WorkspaceController<OpenedProject>(controllerPorts)
 
   async function saveAll(prepare?: () => Promise<void>): Promise<void> {
     const owner = controller
-    const operation = owner.captureOperation(() => controller === owner)
+    const operation = owner.captureOperation()
     await owner.saveAll({
       prepare,
       persist: () => resources.saveAll(operation.assertCurrent)
@@ -146,7 +139,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     ) {
       // A studio can have the file already, and still be reading it.
       const disk = existing.diskBaseline()
-      if (!dirty) void existing.load(content, true)
+      if (!dirty) void existing.load(content)
       else if (baseline === undefined || baseline === disk)
         void existing.commit(content, { allowInvalid: true })
       // The save compares the file with the version that the draft was made from.
@@ -378,56 +371,43 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return shown
   }
 
-  async function clear() {
-    const previous = { controller, generation: controller.revision }
-    controller.reset()
-    resources.retireServices()
-    // Retire departing metadata before new services can configure documents.
-    groups.clear()
-    let activationError: unknown
-    try {
-      publishActivation(previous)
-    } catch (error) {
-      activationError = error
-    }
-    try {
-      await tabHost.clear()
-    } finally {
-      tabState.clear()
-    }
-    if (activationError) throw activationError
+  /** `disposeActivation` has closed the previous project. Files opened since then stay open. */
+  function startProject(project: OpenedProject | null): void {
+    controller.close()
+    controller = new WorkspaceController(controllerPorts, project)
+    runWithOwner(null, () => setActivationRevision(previous => previous + 1))
+    changedHistory()
+    notifyActivation()
+  }
+
+  /** Stops all work of the open project, or of the files without one. They are still open. */
+  function endProject(): void {
+    if (controller.signal.aborted) return
+    controller.end()
+    notifyActivation()
   }
 
   /**
-   * End this project activation: flush resources, close the controller, clear
-   * registries, and install a fresh controller for the next project.
+   * Ends the open project and closes its documents and tabs, once they have finished. Afterwards no
+   * project is open, even if this fails.
    */
-  async function disposeActivation(nextProject?: WorkspaceProjectIdentity): Promise<void> {
-    const previous = { controller, generation: controller.revision }
+  async function disposeActivation(): Promise<void> {
     const failures: unknown[] = []
-    try {
-      await controller.flush()
-    } catch (error) {
-      failures.push(error)
+    const attempt = async (step: () => void | Promise<void>) => {
+      try {
+        await step()
+      } catch (error) {
+        failures.push(error)
+      }
     }
+    await attempt(endProject)
+    await attempt(() => controller.flush())
     controller.close()
     groups.clear()
-    try {
-      await tabHost.clear()
-    } catch (error) {
-      failures.push(error)
-    }
+    await attempt(() => tabHost.clear())
     tabState.clear()
-    controller = new WorkspaceController(controllerPorts)
-    // Reserve the new authored owner before activation listeners bind services.
-    if (nextProject && failures.length === 0) controller.bindAuthoredProject(nextProject)
     resources.retireServices()
-    try {
-      publishActivation(previous)
-    } catch (error) {
-      failures.push(error)
-    }
-    changedHistory()
+    await attempt(() => startProject(null))
     if (failures.length === 1) throw failures[0]
     if (failures.length)
       throw new AggregateError(failures, 'Could not dispose workspace activation')
@@ -445,6 +425,8 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     activationRevision,
     subscribeActivation,
     saveAll,
+    startProject,
+    endProject,
     disposeActivation,
     /** General-purpose state API for UI associated with a tab. */
     tabState,
@@ -486,7 +468,6 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     moveTab: groups.moveTab.bind(groups),
     remapPath,
     adoptExternalPath,
-    clear,
     tabGroups: groups.tabGroups,
     snapshot: () => groups.snapshot(),
     groupStore: groups,
