@@ -12,6 +12,7 @@ import {
 } from '@salplabs/task-queue'
 import type {
   LanguageServerConnection,
+  OutsideChanges,
   WorkspaceFileChange,
   WorkspaceSnapshot
 } from './languageServer'
@@ -27,6 +28,8 @@ type LanguageSessionOptions = {
   rootUri?: string
   /** Report a transport failure that requires opening a fresh connection. */
   onConnectionError?: (error: Error) => void
+  /** Follow what other programs do to the files, on hosts that can. */
+  onOutsideChanges?: (changes: OutsideChanges) => void
   /** Skip the redundant `project/protocolInfo` call when already verified by the host. */
   skipProtocolCheck?: boolean
   /** Attach directly to a host-prewarmed session instead of calling `language/openSession`. */
@@ -148,6 +151,24 @@ export async function openLanguageSession(
     void link.listen()
   })
   void ready.catch(fail)
+
+  async function followFiles(report: (changes: OutsideChanges) => void): Promise<void> {
+    while (acceptsWork(life) && !failure) {
+      const { batch, paths, everything } = await language({ type: 'nextOutsideChanges', sessionId })
+      if (!acceptsWork(life) || failure) return
+      transport.applyBatch(decodeBatch(batch))
+      report({ paths, everything })
+    }
+  }
+  const { onOutsideChanges } = options
+  if (onOutsideChanges)
+    void ready
+      .then(() => followFiles(onOutsideChanges))
+      .catch(cause => {
+        // Waiting also ends when the session closes.
+        if (acceptsWork(life) && !failure)
+          console.warn('[salp] Stopped following project files.', cause)
+      })
 
   const connection: LanguageServerConnection = {
     rootUri: opened.rootUri,

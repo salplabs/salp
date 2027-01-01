@@ -3,6 +3,7 @@ import { detectRuntimeKind } from './runtimeKind'
 import type { LanguageServerConnection, OpenLanguageServerOptions } from './languageServer'
 
 export type {
+  OutsideChanges,
   WorkspaceFileChange,
   WorkspaceSnapshot,
   LanguageServerConnection,

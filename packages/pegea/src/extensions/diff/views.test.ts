@@ -61,6 +61,14 @@ it('goes from change to change', () => {
   expect(line()).toBe(1)
 })
 
+it('updates an open change when the same lines have a new base', () => {
+  const { changes, markers, card } = mark('old', 'current')
+  markers.toggle()
+  expect(card()?.textContent).toContain('old')
+  changes.base = Text.of('other')
+  expect(card()?.textContent).toContain('other')
+})
+
 it('shows what a change replaced, and takes it back', () => {
   const { model, view, markers, card } = mark(
     '{\n  "a": 10,\n  "b": 2\n}',

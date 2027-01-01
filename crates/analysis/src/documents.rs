@@ -1982,11 +1982,7 @@ pub(crate) fn file_uri_components(path: &str) -> (bool, &str) {
             None => (false, local),
         };
     }
-    // Older native Salp hosts put the drive letter in the authority.
-    let drive = authority.len() == 2
-        && authority.as_bytes()[0].is_ascii_alphabetic()
-        && authority.as_bytes()[1] == b':';
-    (!drive, path)
+    (true, path)
 }
 
 pub(crate) fn uri_path_string(uri: &str) -> String {
@@ -2315,7 +2311,7 @@ mod document_cache_tests {
             uri_path_string("salp://workspace/a%20b.json"),
             "salp://workspace/a b.json"
         );
-        assert_eq!(uri_path_string("file://C:/pack/a.json"), "C:/pack/a.json");
+        assert_eq!(uri_path_string("file://C:/pack/a.json"), "//C:/pack/a.json");
     }
 
     #[test]

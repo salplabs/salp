@@ -102,7 +102,7 @@ impl Languages {
     /// The bundled languages and those of the project's extensions. Guests
     /// compile through the user cache; a language that fails to load is
     /// recorded in [`Languages::errors`] and left out.
-    pub async fn load(fs: &(impl ProjectFs + ?Sized)) -> Self {
+    pub async fn load(fs: &dyn ProjectFs) -> Self {
         Self::load_reporting(fs, &mut |extension| {
             salp_extension_host::notify_compiling(extension)
         })
@@ -112,7 +112,7 @@ impl Languages {
     /// [`Languages::load`], calling `compiling` with an extension's id before
     /// its guest compiles instead of the process-wide observer.
     pub(crate) async fn load_reporting(
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         compiling: &mut (dyn FnMut(&str) + Send),
     ) -> Self {
         let manifests = ExtensionManifests::load(fs).await;
@@ -215,5 +215,29 @@ mod tests {
         assert!(loaded.same_languages(&Languages::bundled()));
         assert!(loaded.installed().unwrap().contains(&"yaml".to_owned()));
         assert_eq!(loaded, Languages::load(&fs).await);
+    }
+
+    /// Findings cached under the old fingerprint are the old guest's.
+    #[test]
+    fn a_rebuilt_guest_changes_the_fingerprint_of_findings() {
+        let mut analysis = crate::Analysis::try_new().unwrap();
+        analysis
+            .install_project(crate::WorkspaceSnapshot {
+                root_uri: "file:///salp/project".into(),
+                config_source: "{}".into(),
+                files: Vec::new(),
+                revision: 0,
+            })
+            .unwrap();
+        let mut fingerprint = |guest| {
+            analysis.set_languages(Languages {
+                fingerprint: guest,
+                ..Languages::bundled()
+            });
+            analysis.project_sweep_fingerprint().unwrap()
+        };
+        let old = fingerprint(1);
+        assert_ne!(old, fingerprint(2));
+        assert_eq!(old, fingerprint(1));
     }
 }

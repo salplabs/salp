@@ -59,6 +59,44 @@ function emptyMesh() {
 }
 
 describe('mcstructure resource', () => {
+  it('shares the owned 5 MiB file through edit, resize and history until the next save', async () => {
+    const registry = new EditorResourceRegistry()
+    const handle = acquireStructureResource('BP/structures/large.mcstructure', registry, {
+      openMcstructureSession: async () => sessionFor(preview(0), [], []),
+      saveBytes: async () => {}
+    })
+    const { resource } = handle
+    try {
+      const file = new Uint8Array(5 * 1024 * 1024)
+      file[0] = 17
+      await resource.load(file)
+      const owned = resource.snapshot().value!.bytes
+      file[0] = 42
+      expect(owned[0]).toBe(17)
+      await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
+      const edit = resource.history.peekUndo()!
+      await resource.resize({ x: 2, y: 1, z: 1 })
+      const resize = resource.history.peekUndo()!
+      expect(resource.history.undoSize).toBe(2)
+      const buffers = [
+        edit.before,
+        edit.after,
+        resize.before,
+        resize.after,
+        resource.snapshot().value!
+      ]
+      expect(buffers.every(state => state.bytes === owned)).toBe(true)
+      await resource.save()
+      expect(resource.snapshot().value!.bytes).toEqual(new Uint8Array([1]))
+      expect(owned[0]).toBe(17)
+      expect(resource.history.peekUndo()!.after.bytes === owned).toBe(true)
+    } finally {
+      await resource.close!()
+      handle.release()
+      registry.clear()
+    }
+  })
+
   it('previews readonly structures without admitting edits into the retained Rust session', async () => {
     const registry = new EditorResourceRegistry(),
       applied: McStructureEdit[] = []

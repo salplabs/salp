@@ -106,6 +106,7 @@ export type {
   SearchDocument,
   OpenedProject,
   LanguageServerConnection,
+  OutsideChanges,
   JsonEditorModel,
   JsonEditorProperty
 } from './protocolEntry'

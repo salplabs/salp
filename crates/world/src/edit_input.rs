@@ -1,5 +1,6 @@
 //! Shared conversion for native and browser voxel-edit transport.
 
+use crate::world_edit::WorldPaletteEntry;
 use crate::WorldBlockEdit;
 use salp_bedrock_formats::McStructureBlock;
 use salp_bedrock_formats::NbtStateJsonError;
@@ -14,7 +15,7 @@ impl TryFrom<&WorldBlockEditInput> for WorldBlockEdit {
         let block = input
             .block
             .as_ref()
-            .map(McStructureBlock::try_from)
+            .map(WorldPaletteEntry::try_from)
             .transpose()?;
         let mut edit = Self::new(input.x, input.y, input.z);
         edit.voxel_data = input.voxel_data.clone();
@@ -22,10 +23,42 @@ impl TryFrom<&WorldBlockEditInput> for WorldBlockEdit {
             return Ok(edit.erase());
         }
         Ok(match (block, input.palette_index) {
-            (Some(block), _) => edit.with_block(&block.name, block.version, block.states),
+            (Some(block), _) => {
+                edit.block = Some(block);
+                edit
+            }
             (None, Some(index)) => edit.with_index(index),
             (None, None) => edit,
         })
+    }
+}
+
+impl TryFrom<&salp_protocol::BlockDefinition> for WorldPaletteEntry {
+    type Error = NbtStateJsonError;
+
+    fn try_from(input: &salp_protocol::BlockDefinition) -> Result<Self, Self::Error> {
+        let block = McStructureBlock::try_from(input)?;
+        if let Some(bytes) = &input.palette_nbt {
+            use salp_bedrock_formats::{read_nbt, NbtTag, PaletteDecodeMode};
+            let mut compound =
+                read_nbt(bytes).map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            let original =
+                McStructureBlock::from_palette_compound(&compound, PaletteDecodeMode::Lenient)
+                    .map_err(|error| NbtStateJsonError::Json(error.to_string()))?;
+            if original.name != block.name || original.version != block.version {
+                return Err(NbtStateJsonError::Json(
+                    "world palette entry does not match the block".into(),
+                ));
+            }
+            // Rotations can change states without changing the rest of the entry.
+            if salp_bedrock_formats::nbt_state_json::compound_to_json(&original.states)
+                != salp_bedrock_formats::nbt_state_json::compound_to_json(&block.states)
+            {
+                compound.insert("states".into(), NbtTag::Compound(block.states));
+            }
+            return Ok(Self { compound });
+        }
+        Ok(Self::new(&block.name, block.version, block.states))
     }
 }
 

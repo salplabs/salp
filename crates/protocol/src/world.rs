@@ -13,6 +13,7 @@ pub const MAX_WORLD_EDITS_PER_REQUEST: usize = 65_536;
 /// Plain JSON block payload. Conversion into lossless NBT belongs to world services.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BlockDefinition {
     pub name: String,
     #[serde(default)]
@@ -21,6 +22,10 @@ pub struct BlockDefinition {
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional = nullable))]
     pub version: i32,
+    /// Original Bedrock entry when the JSON fields cannot reproduce its NBT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub palette_nbt: Option<Vec<u8>>,
 }
 
 /// One world-space voxel edit. Numeric bounds are enforced by deserialization.
@@ -52,6 +57,10 @@ pub struct WorldBlockEditInput {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoxelCellData {
+    /// World clipboard edits replace both layers. An absent second block means air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub secondary_block: Option<Box<BlockDefinition>>,
     /// The complete mcstructure block_position_data entry, including its
     /// block_entity_data compound and any future per-position tags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +109,10 @@ pub struct WorldMetadata {
 pub struct WorldBlockReadResult {
     pub palette: Vec<BlockDefinition>,
     pub indices: Vec<u32>,
+    /// Same palette and order as indices. Omitted for single-layer boxes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(as = "Option<Vec<u32>>", optional))]
+    pub secondary_indices: Vec<u32>,
     /// Sparse attachments keyed by the corresponding index in `indices`.
     #[serde(
         default,
@@ -1163,6 +1176,7 @@ mod tests {
         let result = WorldBlockReadResult {
             palette: Vec::new(),
             indices: vec![0; 200],
+            secondary_indices: Vec::new(),
             voxel_data: [
                 (136, VoxelCellData::default()),
                 (7, VoxelCellData::default()),

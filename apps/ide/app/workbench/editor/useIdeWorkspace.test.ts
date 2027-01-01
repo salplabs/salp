@@ -667,6 +667,49 @@ describe('useIdeWorkspace', () => {
     expect(workspace.resources.forPath('lib/a.ts')).toContain(workspace.getResource('lib/a.ts'))
   })
 
+  it.each([
+    ['RP/particles/a.txt', 'RP/particles/a.json', '{"b":1}', { b: 1 }],
+    ['RP/particles/a.json', 'RP/particles/a.txt', '{"b":1}', '{"b":1}']
+  ])(
+    'keeps one document when %s becomes %s, and reads it as the new type',
+    async (from, to, text, value) => {
+      const workspace = useIdeWorkspace()
+      workspace.open({ path: from, content: '{}', preview: false })
+      const document = workspace.getResource(from)!
+      await document.flush()
+      await document.commit(text)
+      workspace.remapPath(from, to)
+
+      const kind = to.endsWith('.json') ? 'json' : 'text'
+      const studio = workspace.resources.acquire(
+        `document:${kind}:${to}`,
+        (): DocumentResource<unknown> => {
+          throw new Error('The file has a document already.')
+        }
+      )
+      await document.flush()
+      expect(studio.resource).toBe(document)
+      expect(workspace.resources.forPath(to)).toEqual([document])
+      expect(document.snapshot()).toMatchObject({ parsed: value, source: text, dirty: true })
+      await document.undo()
+      expect(document.snapshot()).toMatchObject({ source: '{}', dirty: false })
+      studio.release()
+    }
+  )
+
+  it('reads a document again that a studio still shows when its type changes', async () => {
+    const workspace = useIdeWorkspace()
+    workspace.open({ path: 'a.txt', content: '{"b":1}', preview: false })
+    const document = workspace.getResource('a.txt')!
+    const studio = workspace.resources.acquire(document.identity, () => document)
+    await document.flush()
+    expect(document.snapshot().parsed).toBe('{"b":1}')
+    workspace.remapPath('a.txt', 'a.json')
+    await document.flush()
+    expect(document.snapshot().parsed).toEqual({ b: 1 })
+    studio.release()
+  })
+
   it('parses JSONC comments on a shared resource immediately via the shared tape', async () => {
     const workspace = useIdeWorkspace([
       { path: 'BP/demo.jsonc', content: '{ /* comment */ "value": 1 }' }

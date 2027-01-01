@@ -11,6 +11,10 @@ const isWide = (code: number) =>
 /** How many columns a character other than a tab takes up. */
 export const characterColumns = (code: number): number => (isWide(code) ? 2 : 1)
 
+/** Whether a character is the first half of one that takes two units. */
+export const startsPair = (line: string, at = 0): boolean =>
+  (line.charCodeAt(at) & 0xfc00) === 0xd800
+
 /**
  * The column of an offset in a line. The characters before `from` are known to take up `column`
  * columns.

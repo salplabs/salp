@@ -956,6 +956,7 @@ impl Analysis {
         }
         inputs.rules.cache_key().hash(&mut hasher);
         inputs.installed.hash(&mut hasher);
+        self.languages.fingerprint().hash(&mut hasher);
         let bedrock = hasher.finish();
         if let Some(scripts) = &inputs.scripts {
             salp_typescript::ENGINE_VERSION.hash(&mut hasher);

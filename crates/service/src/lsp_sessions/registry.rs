@@ -3,6 +3,7 @@
 //! Open is config-only; pack indexing runs on a background host worker and
 //! installs through the mutation Actor so initialize/completions stay responsive.
 
+use std::fmt::Write;
 use std::sync::Arc;
 #[cfg(feature = "build")]
 use std::sync::Mutex;
@@ -46,7 +47,7 @@ pub(super) async fn seed_stamps(
             stamps.push(SnapshotFileStamp {
                 path: file.path.clone(),
                 length: meta.len,
-                modified_ns: meta.modified_ns,
+                version: meta.version(),
             });
         } else if file.source.is_empty()
             && salp_workspace::classify_workspace_path_in(path, extension_files)
@@ -65,34 +66,15 @@ pub(super) async fn seed_stamps(
     (stamps.len() == files.len()).then_some(stamps)
 }
 
-/// The part of the startup snapshot's key for the project's extensions: their
-/// manifests, and the size and time of the language guests, which can be
-/// rebuilt without a new manifest. Take it before the guests are loaded, so
-/// that one replaced in between gives the next start another key.
-pub(super) async fn extensions_key(
-    fs: &dyn salp_fs::ProjectFs,
-    manifests: &ExtensionManifests,
-) -> String {
-    use std::fmt::Write;
-
-    let mut key = manifests.fingerprint();
-    let guests = (manifests.entries.iter())
-        .flat_map(|manifest| manifest.languages())
-        .map(|(_, path)| path)
-        .collect::<Vec<_>>();
-    if !guests.is_empty() {
-        let stamps = WorkspaceStartupSnapshot::collect_stamps(fs, &guests).await;
-        let _ = write!(key, "{stamps:?}");
-    }
-    key
-}
-
-struct SessionHandles {
-    actor: Actor<LspSessionState>,
+pub(super) struct SessionHandles {
+    pub(super) actor: Actor<LspSessionState>,
     /// The project files, for loading extension languages again.
-    fs: Arc<dyn salp_fs::ProjectFs>,
+    pub(super) fs: Arc<dyn salp_fs::ProjectFs>,
     /// Sources to recapture when the language extension files change.
-    sources: Arc<salp_workspace::WorkspaceSources>,
+    pub(super) sources: Arc<salp_workspace::WorkspaceSources>,
+    /// What other programs change, on hosts that can watch the project.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) outside: Arc<super::outside::Outside>,
     seed: Option<Shared<oneshot::Receiver<Result<(), HostError>>>>,
     seed_abort: AbortHandle,
     /// Different registered projects may share one language server root URI.
@@ -100,17 +82,17 @@ struct SessionHandles {
     source_id: String,
     /// What the root's speculative host opens from, and the host once open.
     #[cfg(feature = "build")]
-    speculation: Option<SpeculationSeed>,
+    pub(super) speculation: Option<SpeculationSeed>,
 }
 
 #[cfg(feature = "build")]
-struct SpeculationSeed {
+pub(super) struct SpeculationSeed {
     /// The session, which names its editor lane.
     editor: String,
     path: String,
     source_id: String,
     sources: Arc<salp_workspace::WorkspaceSources>,
-    artifacts: Arc<salp_source::ArtifactStore>,
+    pub(super) artifacts: Arc<salp_source::ArtifactStore>,
     opened: Mutex<Option<Arc<crate::speculation::Speculation>>>,
 }
 
@@ -135,11 +117,56 @@ impl Drop for SessionHandles {
 /// Open language sessions, owned by one [`crate::Service`].
 #[derive(Default)]
 pub(crate) struct LanguageSessions {
-    sessions: SessionRegistry<String, SessionHandles>,
+    pub(super) sessions: SessionRegistry<String, SessionHandles>,
     sources: Arc<crate::workspace_sources::WorkspaceRoots>,
     artifacts: Arc<crate::workspace_sources::ArtifactRoots>,
     #[cfg(feature = "build")]
     speculations: crate::speculation::Speculations,
+}
+
+/// A host may accept a task but drop it before its runtime starts. Keep
+/// cleanup armed until the actor itself finishes the reservation.
+struct WorkerReservation {
+    actor: Actor<LspSessionState>,
+    cleanup: Option<fn(&mut LspSessionState)>,
+}
+
+impl Drop for WorkerReservation {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.cleanup {
+            let _ = self
+                .actor
+                .detach(move |state| Box::pin(async move { cleanup(state) }));
+        }
+    }
+}
+
+impl WorkerReservation {
+    fn reserve_types(actor: Actor<LspSessionState>, state: &mut LspSessionState) -> Option<Self> {
+        if !state.reserve_type_acquisition() {
+            return None;
+        }
+        Some(Self {
+            actor,
+            cleanup: Some(LspSessionState::abandon_type_acquisition),
+        })
+    }
+
+    fn complete(mut self) {
+        self.cleanup = None;
+    }
+
+    fn capture_types(
+        self,
+        state: &mut LspSessionState,
+    ) -> Option<(Self, u64, Arc<salp_typescript::Sources>)> {
+        if let Some((generation, sources)) = state.capture_type_sources() {
+            return Some((self, generation, sources));
+        }
+        state.finish_type_acquisition();
+        self.complete();
+        None
+    }
 }
 
 impl LanguageSessions {
@@ -168,12 +195,14 @@ impl LanguageSessions {
 
     /// Reload languages after an extension change or a potential fix to a
     /// failed capture. The client polls for progress and the new languages.
-    async fn reload_languages<H: Host + ?Sized>(
+    /// The receiver resolves once they are installed.
+    pub(super) async fn reload_languages<H: Host + ?Sized>(
         &self,
         host: &H,
         session_id: &str,
         batch: &mut LspMessageBatch,
-    ) -> Result<(), HostError> {
+        recapture: bool,
+    ) -> Result<oneshot::Receiver<()>, HostError> {
         let handles = self
             .sessions
             .lease(session_id)?
@@ -181,12 +210,27 @@ impl LanguageSessions {
         let fs = Arc::clone(&handles.fs);
         let actor = handles.actor.clone();
         let sources = Arc::clone(&handles.sources);
-        let reload = actor
-            .call(|state| Box::pin(async move { state.begin_reload() }))
+        let owner = actor.clone();
+        let (reload, reservation) = actor
+            .call(move |state| {
+                Box::pin(async move {
+                    let reload = match recapture {
+                        true => state.begin_recapture(),
+                        false => state.begin_reload(),
+                    }?;
+                    Ok::<_, HostError>((
+                        reload,
+                        WorkerReservation {
+                            actor: owner,
+                            cleanup: Some(LspSessionState::finish_reload),
+                        },
+                    ))
+                })
+            })
             .await??;
         batch.pending = true;
-        let worker_actor = actor.clone();
-        let spawned = host.spawn_worker(
+        let (installed, reloaded) = oneshot::channel();
+        host.spawn_worker(
             "salp-lsp-languages",
             Box::new(move || {
                 Box::pin(async move {
@@ -215,23 +259,19 @@ impl LanguageSessions {
                         };
                         snapshot.map(Some)
                     };
-                    let _ = worker_actor
+                    let _ = actor
                         .call(move |state| {
                             Box::pin(async move {
-                                state.install_reload(reload, languages, manifests.files, snapshot)
+                                state.install_reload(reload, languages, manifests.files, snapshot);
+                                reservation.complete();
                             })
                         })
                         .await;
+                    let _ = installed.send(());
                 })
             }),
-        );
-        if let Err(error) = spawned {
-            actor
-                .call(|state| Box::pin(async move { state.finish_reload() }))
-                .await?;
-            return Err(error);
-        }
-        Ok(())
+        )?;
+        Ok(reloaded)
     }
 
     fn lookup_actor(&self, session_id: &str) -> Result<Actor<LspSessionState>, HostError> {
@@ -255,7 +295,7 @@ impl LanguageSessions {
         }
     }
 
-    async fn call_session<R, F>(
+    pub(super) async fn call_session<R, F>(
         &self,
         session_id: &str,
         operation: &str,
@@ -371,12 +411,18 @@ impl LanguageSessions {
             })
             .await?;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let outside = Arc::<super::outside::Outside>::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (roots, watch_id) = (Arc::clone(&self.sources), source_identity.clone());
         let (seed_tx, seed_rx) = oneshot::channel();
         let (seed_abort, seed_registration) = AbortHandle::new_pair();
         let handles = SessionHandles {
             actor: actor.clone(),
             fs: Arc::clone(&fs),
             sources: Arc::clone(&sources),
+            #[cfg(not(target_arch = "wasm32"))]
+            outside: Arc::clone(&outside),
             seed: Some(seed_rx.shared()),
             seed_abort,
             #[cfg(feature = "lint")]
@@ -393,19 +439,23 @@ impl LanguageSessions {
             Box::new(move || {
                 let seed = async move {
                     let result = async {
+                        // Before anything is read, so that no change is missed.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        outside
+                            .follow(&roots, &watch_id, seed_fs.as_ref(), &config_source)
+                            .await;
                         let manifests =
                             ExtensionManifests::capture(seed_fs.as_ref(), Some(&sources)).await;
                         let bedrock_digest = salp_bedrock_data::bedrock_data()
                             .ok()
                             .and_then(|data| data.bundle_digest_hex())
                             .unwrap_or_default();
-                        let extensions_key = extensions_key(seed_fs.as_ref(), &manifests).await;
                         let snapshot_key = WorkspaceStartupSnapshot::key_for_workspace(
                             env!("CARGO_PKG_VERSION"),
                             &bedrock_digest,
                             &seed_uri,
                             &config_source,
-                            &extensions_key,
+                            &manifests.fingerprint(),
                         );
                         let mut cached_inputs = None;
                         if let Some(cached) = WorkspaceStartupSnapshot::load_from(
@@ -459,7 +509,7 @@ impl LanguageSessions {
                         )
                         .await
                         .map_err(crate::error::workspace)?;
-                        let inputs = WorkspaceStartupSnapshot::fingerprint_inputs(
+                        let mut inputs = WorkspaceStartupSnapshot::fingerprint_inputs(
                             snapshot.files.iter().map(|file| {
                                 (
                                     file.path.as_str(),
@@ -482,6 +532,8 @@ impl LanguageSessions {
                             &mut |extension| seed_progress.compiling(extension),
                         )
                         .await;
+                        // A guest can be rebuilt without a new manifest.
+                        let _ = write!(inputs, ":{:016x}", languages.fingerprint());
                         seed_actor
                             .call(move |state| {
                                 Box::pin(async move {
@@ -557,6 +609,7 @@ impl LanguageSessions {
     #[cfg(feature = "lint")]
     /// Language sources of a seeded session; `None` while its workspace scan
     /// is still running or it closed, so the caller falls back to a standalone analysis.
+    /// The last part is the project revision, for [`Self::prepare_lint`].
     pub(crate) async fn lint_sources(
         &self,
         session_id: &str,
@@ -565,6 +618,7 @@ impl LanguageSessions {
         Option<(
             Vec<(String, salp_revision::Revision)>,
             Option<SweepFingerprint>,
+            u64,
         )>,
         HostError,
     > {
@@ -585,21 +639,24 @@ impl LanguageSessions {
                         return None;
                     }
                     let sources = state.server.lint_sources();
-                    Some((sources, state.server.lint_fingerprint()))
+                    let fingerprint = state.server.lint_fingerprint();
+                    let revision = state.server.analysis().project_revision();
+                    Some((sources, fingerprint, revision))
                 }) as crate::host::LocalBoxFuture<'_, _>
             })
             .await
     }
 
     #[cfg(feature = "lint")]
-    /// Prepare lint jobs for `paths` with the session fingerprint they are
-    /// valid for. Only this preparation runs on the actor; the caller runs
+    /// Prepare lint jobs for `paths`, or `None` when the project is no longer
+    /// at `revision`. Only this preparation runs on the actor; the caller runs
     /// the jobs elsewhere, so editor requests are not queued behind them.
     pub(crate) async fn prepare_lint(
         &self,
         session_id: &str,
         paths: Vec<String>,
-    ) -> Result<(salp_analysis::LintJobs, Option<SweepFingerprint>), HostError> {
+        revision: u64,
+    ) -> Result<Option<salp_analysis::LintJobs>, HostError> {
         let lease = self
             .sessions
             .lease(session_id)?
@@ -610,7 +667,8 @@ impl LanguageSessions {
                 Box::pin(async move {
                     let _operation = lease;
                     let jobs = state.server.prepare_lint(&paths);
-                    (jobs, state.server.lint_fingerprint())
+                    // Preparing takes in pending edits.
+                    (state.server.analysis().project_revision() == revision).then_some(jobs)
                 }) as crate::host::LocalBoxFuture<'_, _>
             })
             .await
@@ -665,6 +723,7 @@ impl LanguageSessions {
         // queue the reply behind diagnostics jobs that arrived meanwhile. The
         // capture itself commits the project and walks every script, so the
         // worker runs it, outside this job's reply deadline.
+        let owner = acquire.then(|| actor.clone());
         let (mut batch, reserved) = self
             .call_actor(
                 &actor,
@@ -674,14 +733,15 @@ impl LanguageSessions {
                 move |state| {
                     Box::pin(async move {
                         let batch = state.send_editor_batch(messages)?;
-                        let reserved = acquire && state.reserve_type_acquisition();
+                        let reserved =
+                            owner.and_then(|actor| WorkerReservation::reserve_types(actor, state));
                         Ok::<_, HostError>((batch, reserved))
                     })
                 },
             )
             .await??;
-        if reserved {
-            Self::start_reserved_acquisition(host, actor, &mut batch).await;
+        if let Some(reservation) = reserved {
+            Self::start_reserved_acquisition(host, actor, reservation, &mut batch);
         }
         // Off in the browser, where a background build would run on this same
         // thread: it delays requests while typing, and an endless project
@@ -734,7 +794,11 @@ impl LanguageSessions {
     /// Tell the index, before a session takes `changes` in, that the outputs
     /// it reads miss them.
     #[cfg(feature = "build")]
-    fn outdate_outputs(&self, session_id: &str, changes: &crate::speculation::SavedChanges) {
+    pub(super) fn outdate_outputs(
+        &self,
+        session_id: &str,
+        changes: &crate::speculation::SavedChanges,
+    ) {
         if let Ok(Some(handles)) = self.sessions.lease(session_id) {
             if let Some(seed) = handles.speculation.as_ref() {
                 changes.note(&seed.artifacts);
@@ -753,7 +817,7 @@ impl LanguageSessions {
 
     /// Tell the root's speculative host, if one is open, what changed on disk.
     #[cfg(feature = "build")]
-    fn note_saved(
+    pub(super) fn note_saved(
         &self,
         session_id: &str,
         changes: crate::speculation::SavedChanges,
@@ -780,11 +844,14 @@ impl LanguageSessions {
         batch: &mut LspMessageBatch,
     ) -> Result<(), HostError> {
         let actor = self.lookup_actor(session_id)?;
+        let owner = actor.clone();
         let reserved = actor
-            .call(|state| Box::pin(async move { state.reserve_type_acquisition() }))
+            .call(move |state| {
+                Box::pin(async move { WorkerReservation::reserve_types(owner, state) })
+            })
             .await?;
-        if reserved {
-            Self::start_reserved_acquisition(host, actor, batch).await;
+        if let Some(reservation) = reserved {
+            Self::start_reserved_acquisition(host, actor, reservation, batch);
         }
         Ok(())
     }
@@ -792,12 +859,13 @@ impl LanguageSessions {
     /// Start a reserved run for `batch`'s reply. The batch's edits are
     /// applied either way, so a worker that cannot start is reported in the
     /// reply instead of failing it and dropping its responses.
-    async fn start_reserved_acquisition<H: Host + ?Sized>(
+    fn start_reserved_acquisition<H: Host + ?Sized>(
         host: &H,
         actor: Actor<LspSessionState>,
+        reservation: WorkerReservation,
         batch: &mut LspMessageBatch,
     ) {
-        match Self::spawn_type_acquisition(host, actor).await {
+        match Self::spawn_type_acquisition(host, actor, reservation) {
             Ok(()) => batch.pending = true,
             Err(error) => {
                 let message = serde_json::json!({
@@ -818,21 +886,21 @@ impl LanguageSessions {
     /// Capture and fetch declarations for a reserved run on a worker,
     /// re-capturing until the authored plan stops changing. Clears the
     /// session's running flag.
-    async fn spawn_type_acquisition<H: Host + ?Sized>(
+    fn spawn_type_acquisition<H: Host + ?Sized>(
         host: &H,
         actor: Actor<LspSessionState>,
+        reservation: WorkerReservation,
     ) -> Result<(), HostError> {
-        let worker_actor = actor.clone();
-        let result = host.spawn_worker(
+        host.spawn_worker(
             "salp-type-acquisition",
             Box::new(move || {
                 Box::pin(async move {
-                    let mut next = worker_actor
-                        .call(|state| {
-                            Box::pin(async move { state.capture_reserved_type_sources() })
+                    let mut next = actor
+                        .call(move |state| {
+                            Box::pin(async move { reservation.capture_types(state) })
                         })
                         .await;
-                    while let Ok(Some((generation, previous))) = next {
+                    while let Ok(Some((reservation, generation, previous))) = next {
                         let mut sources = previous.as_ref().clone();
                         let report = salp_typescript::acquire_default_sources(&mut sources).await;
                         let mut changes = previous
@@ -848,18 +916,15 @@ impl LanguageSessions {
                                 .filter(|(path, source)| previous.files.get(path) != Some(source))
                                 .map(|(path, source)| (path, Some(source))),
                         );
-                        next = worker_actor
+                        next = actor
                             .call(move |state| {
                                 Box::pin(async move {
-                                    if state.closed {
-                                        state.finish_type_acquisition();
-                                        return None;
-                                    }
                                     if generation != state.type_inputs_generation {
-                                        return state.capture_reserved_type_sources();
+                                        return reservation.capture_types(state);
                                     }
                                     state.install_types(generation, changes, report.diagnostics);
                                     state.finish_type_acquisition();
+                                    reservation.complete();
                                     None
                                 })
                             })
@@ -867,18 +932,7 @@ impl LanguageSessions {
                     }
                 })
             }),
-        );
-        if result.is_err() {
-            // Release the reservation; a closed actor has nothing to release.
-            let _ = actor
-                .call(|state| {
-                    Box::pin(async move {
-                        state.finish_type_acquisition();
-                    })
-                })
-                .await;
-        }
-        result
+        )
     }
 
     pub(crate) async fn poll(
@@ -1124,18 +1178,14 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.outdate_outputs(&session_id, &saved);
         let (changes, binaries) = self.load_binary_changes(&session_id, changes).await?;
-        if !binaries.is_empty() {
-            self.call_session(&session_id, "workspace binary update", move |state| {
-                Box::pin(async move { state.apply_binary_changes(binaries) })
-            })
-            .await??;
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_own_saves(&session_id, &changes).await;
         let reload = changes.iter().any(|change| is_extension_path(&change.path));
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace batch update", move |state| {
                 Box::pin(async move {
                     let retry = changes.iter().any(|change| state.needs_reload(change));
-                    let batch = state.apply_file_changes(changes)?;
+                    let batch = state.apply_workspace_changes(changes, binaries)?;
                     Ok::<_, HostError>((batch, retry))
                 })
             })
@@ -1143,7 +1193,8 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.note_saved(&session_id, saved, &mut batch);
         if reload || retry {
-            self.reload_languages(host, &session_id, &mut batch).await?;
+            let reload = self.reload_languages(host, &session_id, &mut batch, false);
+            drop(reload.await?);
         }
         Ok(batch)
     }
@@ -1163,13 +1214,16 @@ impl LanguageSessions {
             #[cfg_attr(not(feature = "build"), allow(unused_mut))]
             let mut batch = self
                 .call_session(&session_id, "workspace binary update", move |state| {
-                    Box::pin(async move { state.apply_binary_changes(binaries) })
+                    Box::pin(async move { state.apply_workspace_changes(Vec::new(), binaries) })
                 })
                 .await??;
             #[cfg(feature = "build")]
             self.note_saved(&session_id, saved, &mut batch);
             return Ok(batch);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_own_saves(&session_id, std::slice::from_ref(&change))
+            .await;
         let reload = is_extension_path(&change.path);
         let (mut batch, retry) = self
             .call_session(&session_id, "workspace update", move |state| {
@@ -1183,7 +1237,8 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.note_saved(&session_id, saved, &mut batch);
         if reload || retry {
-            self.reload_languages(host, &session_id, &mut batch).await?;
+            let reload = self.reload_languages(host, &session_id, &mut batch, false);
+            drop(reload.await?);
         }
         Ok(batch)
     }
@@ -1328,6 +1383,7 @@ impl LanguageSessions {
             actor,
             fs: Arc::new(salp_fs::MemFs::new()),
             sources: Default::default(),
+            outside: Default::default(),
             seed: None,
             seed_abort: AbortHandle::new_pair().0,
             #[cfg(feature = "lint")]

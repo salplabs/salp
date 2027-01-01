@@ -7,15 +7,10 @@ const speed = (v: number, lo: number, hi: number) =>
   Math.min(0, v - lo - 20) + Math.max(0, v - hi + 20)
 
 const editors = new WeakMap<Element, EditorView>()
-function contains(view: EditorView, position: number) {
-  const { ranges } = view.model.selection
-  for (let i = 0; i < ranges.length; i++) {
-    const r = ranges[i]!
-    if (rangeFrom(r) > position) return false
-    if (!isCaret(r) && rangeTo(r) >= position) return true
-  }
-  return false
-}
+const contains = (view: EditorView, position: number) =>
+  view.model.selection.ranges.some(
+    r => !isCaret(r) && rangeFrom(r) <= position && position <= rangeTo(r)
+  )
 
 /** One edit per affected document. For independent documents insert first:
  * losing an edit race must never lose the dragged text. */
@@ -61,7 +56,7 @@ export function drag(view: EditorView) {
       start.shiftKey ||
       start.pointerType === 'touch' ||
       !start.isPrimary ||
-      view.input.composing ||
+      view.input.composed ||
       (isMac && start.ctrlKey) ||
       view.blockLayer.contains(start.target as Node) ||
       view.gutterPartAt(start.clientX)
@@ -93,6 +88,10 @@ export function drag(view: EditorView) {
       cancel = undefined
     })
     const draw = () => track()
+    const reject = () => {
+      caret.remove()
+      if (!signal.aborted) canvas.style.cursor = 'not-allowed'
+    }
     function track(drop = false) {
       frame = 0
       if (model.selection !== selection || text !== model.text) return stop()
@@ -103,14 +102,11 @@ export function drag(view: EditorView) {
       if (
         !target ||
         target.options.readOnly ||
-        target.input.composing ||
+        target.input.composed ||
         target.blockLayer.contains(hit) ||
         target.gutterPartAt(x)
-      ) {
-        caret.remove()
-        if (!drop) canvas.style.cursor = 'not-allowed'
-        return
-      }
+      )
+        return reject()
       const box = target.dom.getBoundingClientRect()
       const dx = speed(x, box.left + target.gutterWidth, box.right),
         dy = speed(y, box.top, box.bottom)
@@ -121,16 +117,10 @@ export function drag(view: EditorView) {
       }
       const at = target.positionAt(x, y)
       const copy = !!view.options.readOnly || (isMac ? pointer.altKey : pointer.ctrlKey)
-      if (drop) {
-        dropText(view, target, at, copy)
-        return
-      }
+      if (drop) return void dropText(view, target, at, copy)
       const place = target.boxOf(at)
-      if (!place || (target.model.document === model.document && contains(view, at))) {
-        canvas.style.cursor = 'not-allowed'
-        caret.remove()
-        return
-      }
+      if (!place || (target.model.document === model.document && contains(view, at)))
+        return reject()
       canvas.style.cursor = copy ? 'copy' : 'move'
       caret.style.height = target.lineHeight + 'px'
       caret.style.left = place.left + 'px'
@@ -148,7 +138,7 @@ export function drag(view: EditorView) {
           return
         active = true
         pointer = event
-        if (!frame) frame = requestAnimationFrame(draw)
+        frame ||= requestAnimationFrame(draw)
       },
       { signal }
     )

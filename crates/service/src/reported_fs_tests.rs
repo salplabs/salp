@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use camino::Utf8Path;
+use salp_fs::{FsError, FsFuture, ProjectFs};
 use salp_protocol::{
     DraftApplyRequest, DraftEdit, DraftKeepRequest, DraftOpenRequest, DraftRequest, DraftResponse,
     Event, FsRequest, GitBranchRequest, GitOperationResult, GitRequest, GitResponse, HostError,
@@ -11,6 +13,7 @@ use salp_protocol::{
 };
 use salp_workspace::{SourceWatch, Trust, WorkspaceSources};
 
+use super::reported;
 use crate::host::{AdmittedProject, BoxFuture, Host, HostConfig, HostFs, ProjectAdmit};
 use crate::test_support::NativeHost;
 use crate::Service;
@@ -333,4 +336,27 @@ async fn writes_open_no_owner() {
     });
     service.handle(Request::Fs(write)).await.unwrap();
     assert_eq!(service.state.searches.owners(), 0);
+}
+
+/// A full disk that only tells once asked.
+struct FullDisk(salp_fs::MemFs);
+
+impl ProjectFs for FullDisk {
+    salp_fs::delegate_project_fs!(0; read, write, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
+
+    fn save<'a>(&'a self, _: &'a Utf8Path, _: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async { Err(FsError::Other("no space left".into())) })
+    }
+}
+
+#[tokio::test]
+async fn a_save_asks_the_disk_through_every_wrapper() {
+    let disk: Arc<dyn ProjectFs> = Arc::new(FullDisk(salp_fs::MemFs::default()));
+    let sources = Arc::new(WorkspaceSources::default());
+    let fs = reported(sources.filesystem(disk), Arc::default(), "project".into());
+    let path = Utf8Path::new("BP/a.json");
+    assert!(fs.save(path, b"new").await.is_err());
+    let batch = fs.save_batch(&[(path, b"new")]).await.unwrap();
+    assert!(batch[0].is_err());
+    fs.write(path, b"new").await.unwrap();
 }

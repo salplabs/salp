@@ -68,6 +68,7 @@ pub use findings::{
     FileFindings, Finding, FindingContext, FindingEdit, FindingFix, FindingRelated, Severity,
 };
 pub use formatting::{format_source, FormatError};
+pub use handlers::edit_sources::SourcedEdit;
 pub use handlers::navigation::{ProvenanceReferences, ReferenceKind};
 pub use handlers::queries::{
     SourceTransformerComment, SourceTransformerStatement, TranslationFile, TranslationMatch,

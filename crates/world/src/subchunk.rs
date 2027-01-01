@@ -21,6 +21,8 @@ const PERMITTED_BITS_PER_BLOCK: [u32; 7] = [1, 2, 3, 4, 5, 6, 8];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SubChunkError {
+    #[error("sub-chunk key Y={key} disagrees with header Y={header}")]
+    HeightMismatch { key: i8, header: i8 },
     #[error("sub-chunk payload is empty")]
     Empty,
     #[error("unknown sub-chunk format version {version}")]
@@ -95,6 +97,17 @@ pub struct SubChunk {
     pub signed_y: Option<i8>,
     /// One entry per block-storage layer (waterlogged blocks add layers).
     pub layers: Vec<BlockLayer>,
+}
+
+/// The height in a version 9 header must agree with the database key.
+pub(crate) fn check_height(bytes: &[u8], key: i8) -> Result<(), SubChunkError> {
+    if let [9, _, header, ..] = bytes {
+        let header = *header as i8;
+        if header != key {
+            return Err(SubChunkError::HeightMismatch { key, header });
+        }
+    }
+    Ok(())
 }
 
 impl SubChunk {

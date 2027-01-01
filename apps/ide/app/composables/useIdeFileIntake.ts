@@ -190,9 +190,10 @@ export function useIdeFileIntake(options: {
     const pinContext = destination !== undefined || intent === 'import'
     const projectAtClick = pinContext ? workspace.currentProject() : undefined
     const pinned = pinContext ? captureContext() : undefined
+    let entries: OpenedFile[] = []
     try {
       // Open the picker on the click's user activation; restore can finish while it is open.
-      const entries = await pickOpenedFiles()
+      entries = await pickOpenedFiles()
       await options.initialWorkspaceReady
       if (!active) return
       if (!pinContext) {
@@ -209,6 +210,8 @@ export function useIdeFileIntake(options: {
       }
     } catch (error) {
       report(error)
+    } finally {
+      files.finishIntake(entries, documents.groupStore.listTabs())
     }
   }
   // WebKit lists Files for in-page drags too, like an image or selected text, so those opt out.
@@ -339,8 +342,12 @@ export function useIdeFileIntake(options: {
   })
   // PWA launchQueue must be registered during setup, before any project loads.
   void listenFileLaunch(async entries => {
-    await options.initialWorkspaceReady
-    if (active) await accept(entries)
+    try {
+      await options.initialWorkspaceReady
+      if (active) await accept(entries)
+    } finally {
+      files.finishIntake(entries, documents.groupStore.listTabs())
+    }
   }, report)
     .then(stop => {
       if (active) stopLaunch = stop

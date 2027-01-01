@@ -134,6 +134,44 @@ fn molang_and_renaming_reach_inherited_bones() {
     }
 }
 
+/// The king's own `head` replaces the knight's. Under another name it would be
+/// a second one, and a bone that gets a name of the other model replaces that
+/// one. Only the models are in the project: a file that uses them refuses many
+/// of these names already.
+#[test]
+fn a_bone_is_not_renamed_when_that_changes_what_a_model_inherits() {
+    let redefines = KING_MODEL.replace(r#"[{"#, r#"[{"name":"head"},{"#);
+    let apart = KING_MODEL.replace(r#","parent":"head""#, "");
+    let mut wrong = Vec::new();
+    for (king, path, name, new_name, renamed) in [
+        (KING_MODEL, KNIGHT, "head", "skull", true),
+        (KING_MODEL, KING, "crown", "skull", true),
+        (KING_MODEL, KING, "crown", "head", false),
+        (KING_MODEL, KNIGHT, "head", "crown", false),
+        (&apart, KNIGHT, "head", "skull", true),
+        (&apart, KNIGHT, "head", "crown", false),
+        (&redefines, KNIGHT, "head", "skull", false),
+        (&redefines, KING, "head", "skull", false),
+        (&redefines, KING, "crown", "skull", true),
+    ] {
+        let models = [(KING, king), (KNIGHT, KNIGHT_MODEL)];
+        let mut analysis = Analysis::try_new().unwrap();
+        analysis
+            .install_project(crate::tests::test_snapshot(ROOT, &models))
+            .unwrap();
+        let uri = format!("{ROOT}/{path}");
+        let source = analysis.project_source(path).unwrap().to_string();
+        let offset = source.find(name).unwrap() + 1;
+        analysis.open_document(uri.clone(), "json".into(), 1, source, false);
+        let document = analysis.document(&uri).unwrap();
+        let edit = analysis.rename_document_symbol(document, offset, new_name, false);
+        if edit.is_some() != renamed {
+            wrong.push((king, path, name, new_name));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// `geometry.king` in one file with a model that inherits nothing, one that
 /// inherits from elsewhere, or both.
 fn files_with_neighbors() -> Vec<String> {

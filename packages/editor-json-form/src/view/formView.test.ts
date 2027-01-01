@@ -104,6 +104,15 @@ it('has an input for colors once somebody picks one, and uses it again', () => {
   expect(value()).toEqual({ first: '#112233', second: '#80010203' })
 })
 
+it('reads numbers like the fields of the studios', () => {
+  open({ count: 1 })
+  view.go(0)
+  press('Enter')
+  type('1,000')
+  press('Enter')
+  expect(value()).toEqual({ count: 1000 })
+})
+
 describe('what is around a part', () => {
   const key = (key: string, options = {}) =>
     view.element.dispatchEvent(

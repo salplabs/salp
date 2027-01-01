@@ -44,7 +44,8 @@ export type EditorDocumentInput = EditorTabOpenOptions & {
   id?: string
   path: string
   language?: EditorLanguage
-  content: string
+  /** Absent while the file cannot be read. The document then reads it itself, and can try again. */
+  content?: string
   dirty?: boolean
   preview?: boolean
   /** Explicit placement opts out of activating an existing grouped view. */

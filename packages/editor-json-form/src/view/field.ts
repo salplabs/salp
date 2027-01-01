@@ -1,4 +1,4 @@
-import { evaluateNumberExpression } from '@salplabs/editor-model/numberExpression'
+import { evaluateNumberExpression } from '@salplabs/ui/number-expression'
 import { NONE } from '@salplabs/json-source/tape'
 import {
   CHOICE,

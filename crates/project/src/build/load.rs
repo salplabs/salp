@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{normalize_slashes, FileId, PathKey, PathMapExt, ProjectFs};
+use salp_fs::{normalize_slashes, FileId, FsMetadata, PathKey, PathMapExt, ProjectFs};
 
 use crate::cache::BuildCache;
 use crate::queries::SourceCapture;
@@ -28,7 +28,7 @@ pub(crate) struct InputFile {
     /// A source the filesystem shares with other readers; `owned` is then
     /// empty.
     shared: Option<salp_fs::SharedSource>,
-    pub(crate) modified_ns: Option<u128>,
+    pub(crate) metadata: FsMetadata,
 }
 
 impl InputFile {
@@ -74,9 +74,15 @@ pub(super) async fn build_exclusions(
     fs: &dyn ProjectFs,
     config: &ProjectConfig,
     options: &BuildOptions,
-) -> salp_workspace::SourceExclusions {
-    let roots = options.targets.resolve(config, |_| None).owned_roots();
-    salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await
+) -> Result<salp_workspace::SourceExclusions, BuildError> {
+    let targets = options.targets.resolve(config, |_| None);
+    // Before discovery, which would take the project's own files for outputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !options.evaluate_only {
+        super::output_guard::check_outputs(fs, config, &targets)?;
+    }
+    let roots = targets.owned_roots();
+    Ok(salp_workspace::SourceExclusions::with_outputs(fs, Some(config), roots).await)
 }
 
 pub async fn build_project(
@@ -229,16 +235,16 @@ pub(crate) async fn capture_build_snapshot(
     };
     let read_started = web_time::Instant::now();
     let reads = read_inputs(source_fs.clone(), &disk_files).await?;
-    let mut modified = Vec::with_capacity(files.len());
+    let mut metadata = Vec::with_capacity(files.len());
     let mut disk_sources = Vec::with_capacity(files.len());
     let mut reads = reads.into_iter();
     for (path, &overlaid) in files.iter().zip(&overlaid) {
         if overlaid {
-            modified.push(None);
+            metadata.push(None);
             continue;
         }
         let input = reads.next().expect("one read per disk file");
-        modified.push(input.modified_ns);
+        metadata.push(Some(input.metadata.clone()));
         disk_sources.push((PathKey::from(path), input.into_content()));
     }
     // Capture on-disk bytes under overlays concurrently so the store keeps both lanes.
@@ -266,7 +272,7 @@ pub(crate) async fn capture_build_snapshot(
     let mut kept = files
         .iter()
         .map(PathKey::from)
-        .zip(modified)
+        .zip(metadata)
         .collect::<Vec<_>>();
     if !kept.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         kept.sort_by(|left, right| left.0.cmp(&right.0));
@@ -280,7 +286,7 @@ pub(crate) async fn capture_build_snapshot(
         .peekable();
     let mut effective = snapshot.entries().peekable();
     let mut states = Vec::with_capacity(kept.len());
-    for (path, modified_ns) in &kept {
+    for (path, metadata) in &kept {
         let Some(content) = advance_to(&mut effective, path) else {
             // A discovered path without content keeps whatever state it had.
             if let Some(file_state) = advance_to(&mut previous, path) {
@@ -292,8 +298,8 @@ pub(crate) async fn capture_build_snapshot(
         // Only attach filesystem metadata here; do not hash the same bytes twice.
         let mut file_state = advance_to(&mut previous, path)
             .cloned()
-            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, *modified_ns));
-        file_state.modified_ns = *modified_ns;
+            .unwrap_or_else(|| super::fingerprint::source_state_from_source(content, None));
+        file_state.set_times(metadata.as_ref());
         states.push((path.clone(), file_state));
     }
     drop(effective);
@@ -561,11 +567,11 @@ pub(crate) async fn read_inputs(
         return reads
             .into_iter()
             .map(|read| {
-                let (source, meta) = read?;
+                let (source, metadata) = read?;
                 Ok(InputFile {
                     owned: Vec::new(),
                     shared: Some(source),
-                    modified_ns: meta.modified_ns,
+                    metadata,
                 })
             })
             .collect();
@@ -576,11 +582,11 @@ pub(crate) async fn read_inputs(
         .await?
         .into_iter()
         .map(|read| {
-            let (bytes, meta) = read?;
+            let (bytes, metadata) = read?;
             Ok(InputFile {
                 owned: bytes,
                 shared: None,
-                modified_ns: meta.modified_ns,
+                metadata,
             })
         })
         .collect()
@@ -750,14 +756,14 @@ pub(crate) async fn process_virtual_inputs(
             continue;
         }
 
+        let mut context = PrepareContext::new().with_load(mode, loader.options.as_ref(), None);
+        let session;
+        if loader.name == "generator" {
+            session = crate::queries::ScriptSession::new(capture);
+            context = context.with_compiler(&session);
+        }
         let prepared = pipeline
-            .prepare_load(
-                source_fs,
-                &loader.name,
-                &path,
-                &work.bytes,
-                &PrepareContext::new().with_load(mode, loader.options.as_ref(), None),
-            )
+            .prepare_load(source_fs, &loader.name, &path, &work.bytes, &context)
             .await?;
         bundled_sources.extend(prepared.bundled_sources.iter().map(PathKey::from));
         if let Some(manifest) = prepared.no_script_module.clone() {
@@ -858,24 +864,19 @@ pub(crate) async fn record_script_imports(
             path: dependency.clone(),
             source: salp_workspace::SourceContent::from(bytes.clone()),
         };
-        match txn.as_deref_mut() {
+        capture.at_this_revision(|capture| match txn.as_deref_mut() {
             // The source owner hashes the effective source, overlay
             // included; rollback restores it and the prior disk source.
             Some(txn) => txn.apply_sources(capture, [change]),
-            // A captured source whose own turn comes later. Adding it again
-            // would start a revision that outdates this build's outputs.
+            // A captured source whose own turn comes later.
             None if capture.has_effective_source(dependency) => {}
             // Mid-build discoveries enter the store for later captures.
             None => {
-                let state = super::fingerprint::source_state_from_bytes(
-                    &bytes,
-                    None,
-                    capture.file_states().get(dependency),
-                );
+                let state = super::fingerprint::source_state_from_bytes(&bytes, None);
                 capture.apply_source_changes([change]);
                 capture.set_file_state(dependency.clone(), state);
             }
-        }
+        });
         graph.insert(ModuleNode::script_dependency(dependency.clone(), &bytes));
     }
     Ok(())
@@ -1192,6 +1193,7 @@ mod tests {
                     is_dir: false,
                     len: bytes.len() as u64,
                     modified_ns: Some(7),
+                    version: None,
                 };
                 Ok((bytes, metadata))
             })
@@ -1283,7 +1285,7 @@ mod tests {
         assert_eq!(inputs.len(), 3);
         for (input, bytes) in inputs.iter().zip(["a", "bb", "ccc"]) {
             assert_eq!(input.bytes(), bytes.as_bytes());
-            assert_eq!(input.modified_ns, Some(7));
+            assert_eq!(input.metadata.modified_ns, Some(7));
         }
         assert_eq!(fs.combined.load(Ordering::SeqCst), 3);
         assert_eq!(fs.separate.load(Ordering::SeqCst), 0);

@@ -2,11 +2,13 @@ import { problemsOf } from '~/utils/problemTable'
 import { whenSettled } from '~/runtime/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
-import { createSignal } from '@solidjs/signals'
+import { createSignal, flush } from '@solidjs/signals'
+import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
+  type UseLanguageServiceOptions,
   useLanguageService as createService
 } from './useLanguageService'
 import {
@@ -24,6 +26,7 @@ type ConnectionEvents = {
   signal?: AbortSignal
   onConnectionError?: (error: Error) => void
   onBusy?: (isBusy: boolean) => void
+  onOutsideChanges?: (changes: OutsideChanges) => void
 }
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   clients: [] as Array<{
     disconnect: ReturnType<typeof vi.fn>
     stored: ReturnType<typeof vi.fn>
+    storedOutside: ReturnType<typeof vi.fn>
     follows: ReturnType<typeof vi.fn>
   }>,
   clientOptions: [] as Array<Record<string, any>>,
@@ -64,7 +68,8 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
       applyWorkspaceFileChange: vi.fn(async () => undefined),
       dispose: vi.fn(),
       onConnectionError: options.onConnectionError,
-      onBusy: options.onBusy
+      onBusy: options.onBusy,
+      onOutsideChanges: options.onOutsideChanges
     }
     mocks.nextSeed = null
     mocks.connections.push(connection)
@@ -76,6 +81,7 @@ vi.mock('~/workbench/lsp/ideLanguageClient', () => ({
   IdeLanguageClient: class {
     readonly disconnect = vi.fn()
     readonly stored = vi.fn()
+    readonly storedOutside = vi.fn()
     readonly follows = vi.fn(() => false)
     private readonly initialization = mocks.nextInitialization ?? Promise.resolve(null)
 
@@ -102,13 +108,15 @@ afterEach(() => {
   mocks.nextSeed = null
 })
 
-function nativeService(id: string) {
+function nativeService(id: string, options: Partial<UseLanguageServiceOptions> = {}) {
   return useLanguageService({
     project: createSignal({ id, origin: 'native', locationKey: `/tmp/${id}` })[0] as never,
     loadFile: vi.fn(async () => null),
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
-    openLocation: vi.fn()
+    openLocation: vi.fn(),
+    ...options
   })
 }
 describe('useLanguageService connection phase', () => {
@@ -264,6 +272,7 @@ describe('useLanguageService recovery', () => {
       project: createSignal(project)[0] as never,
       loadFile: async () => null,
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -289,6 +298,7 @@ describe('useLanguageService recovery', () => {
       project: createSignal(null)[0],
       loadFile: async () => null,
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -389,6 +399,7 @@ describe('useLanguageService recovery', () => {
       subscribeProjectChange: project.subscribeProjectChange as never,
       loadFile: vi.fn(async () => null),
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -585,6 +596,27 @@ describe('useLanguageService recovery budget and diagnostics', () => {
   })
 })
 
+describe('files other programs change', () => {
+  it('raises the index revision once per update and passes the paths on', async () => {
+    const onOutsideChanges = vi.fn()
+    const lsp = nativeService('outside', { onOutsideChanges })
+    await vi.waitFor(() => expect(lsp.indexReady[0]()).toBe(true))
+    const before = lsp.indexRevision[0]()
+    const changes = { paths: ['BP/a.json', 'RP/b.png'], everything: false }
+    const connection = mocks.connections.at(-1)!
+    connection.onOutsideChanges!(changes)
+    flush()
+    expect(lsp.indexRevision[0]()).toBe(before + 1)
+    expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith(changes)
+    expect(mocks.clients.at(-1)!.storedOutside).toHaveBeenCalledExactlyOnceWith(changes)
+
+    // A connection that was given up has nothing to say about this project.
+    await lsp.disconnect()
+    connection.onOutsideChanges!(changes)
+    expect(onOutsideChanges).toHaveBeenCalledOnce()
+  })
+})
+
 describe('useLanguageService problems and indexing', () => {
   const diagnostic = (severity: number) => ({
     severity,
@@ -659,6 +691,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
         finish = resolve
       }),
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation
   })
@@ -704,6 +737,7 @@ it('keeps notifications admitted during the same connection handshake', async ()
     })[0] as never,
     loadFile: async () => null,
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn()
   })
@@ -729,6 +763,7 @@ it('ignores a notification failure belonging to a retired connection generation'
     })[0] as never,
     loadFile: async () => null,
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn()
   })

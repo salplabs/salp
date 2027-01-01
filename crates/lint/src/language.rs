@@ -22,6 +22,8 @@ use crate::{LanguageBackend, LintEnvironment, LintError, PathFilter};
 /// editor softens them: an incomplete document is expected while typing, but
 /// a saved file that does not parse is broken.
 const SYNTAX_RULE: &str = "std/json/syntax";
+/// How often an edit may interrupt the lint of a session before it gives up.
+const BACKEND_ATTEMPTS: usize = 4;
 /// Project files nothing is known to use; a hint unless configured.
 pub(crate) const UNUSED_RULE: &str = "std/asset/unreferenced";
 
@@ -292,33 +294,33 @@ impl LanguageRun<'_> {
     pub(crate) async fn with_backend(
         &mut self,
         backend: &mut dyn LanguageBackend,
-        mut originals: Option<&mut crate::fix::Originals>,
+        originals: Option<&mut crate::fix::Originals>,
     ) -> Result<Vec<LintDiagnostic>, LintError> {
-        let inventory = backend.inventory().await;
-        let (mut found, misses) = self.split(&inventory.files, inventory.fingerprint);
-        if let Some(originals) = originals.as_deref_mut() {
-            for (path, hash) in inventory.files {
-                originals.insert((LintCategory::Language, path), Some(hash));
+        // Cached and new findings of one report belong to one project state.
+        for _ in 0..BACKEND_ATTEMPTS {
+            self.profile.cache_hits = 0;
+            self.profile.cache_misses = 0;
+            let inventory = backend.inventory().await.map_err(LintError::Language)?;
+            let (mut found, misses) = self.split(&inventory.files, inventory.fingerprint);
+            if !misses.is_empty() {
+                let analyzed = backend.analyze(misses).await.map_err(LintError::Language)?;
+                let Some(analyzed) = analyzed else {
+                    continue;
+                };
+                found.extend(self.record(&analyzed, inventory.fingerprint, |_, source| {
+                    hash_revision(source)
+                }));
             }
-        }
-        if !misses.is_empty() {
-            let analyzed = backend.analyze(misses).await.map_err(LintError::Language)?;
-            // The session may have moved on since its inventory.
             if let Some(originals) = originals {
-                for file in &analyzed.files {
-                    originals.insert(
-                        (LintCategory::Language, file.path.clone()),
-                        Some(hash_revision(&file.source)),
-                    );
+                for (path, hash) in inventory.files {
+                    originals.insert((LintCategory::Language, path), Some(hash));
                 }
             }
-            found.extend(
-                self.record(&analyzed.files, analyzed.fingerprint, |_, source| {
-                    hash_revision(source)
-                }),
-            );
+            return Ok(found);
         }
-        Ok(found)
+        Err(LintError::Language(
+            "the project kept changing while it was checked; check again once edits settle".into(),
+        ))
     }
 
     pub(crate) fn standalone(

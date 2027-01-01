@@ -51,7 +51,7 @@ export function useTabSession(
           setError(cause instanceof Error ? cause.message : String(cause))
         }
       }
-      if (host.hasDefinition(tab.kind)) acquire()
+      if (host.isPrepared(tab)) acquire()
       else
         void host
           .prepare(tab)

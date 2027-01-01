@@ -200,6 +200,27 @@ fn closing_a_broken_file_and_a_change_on_disk_end_what_was_kept() {
     assert!(editor.rule_misses_the_cow());
 }
 
+/// The rules that apply to a file, such as those for its `format_version`,
+/// are the last valid ones too.
+#[test]
+fn a_broken_file_keeps_its_schema_context() {
+    let mut editor = Editor::open(COW_TEXT);
+    let context = |editor: &Editor| {
+        let project = editor.analysis.project_input(&uri(COW)).unwrap();
+        let file = editor.analysis.project_source_file(&uri(COW)).unwrap();
+        salp_bedrock::index_queries::active_schema_context(&editor.analysis.db, project, file)
+            .context
+    };
+    let valid = context(&editor);
+    editor.replace("\"components\": {}", "\"components\": {");
+    assert!(std::sync::Arc::ptr_eq(&valid, &context(&editor)));
+    // A version typed meanwhile counts once the file is valid again.
+    editor.replace("1.21.0", "1.21.10");
+    assert!(std::sync::Arc::ptr_eq(&valid, &context(&editor)));
+    editor.replace("\"components\": {", "\"components\": {}");
+    assert!(!std::sync::Arc::ptr_eq(&valid, &context(&editor)));
+}
+
 /// Previews keep the blocks too.
 #[test]
 fn the_block_library_keeps_the_last_valid_blocks() {

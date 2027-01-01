@@ -3,6 +3,7 @@ import {
   sameAuthoredBytes,
   type AuthoredFilePrecondition
 } from '@salplabs/ide-core/workspace'
+import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ProjectOperation } from './projectOperation'
@@ -126,8 +127,7 @@ export function createAuthoredPlanCapture(
     async readText(path: string): Promise<string | null> {
       const state = await capture(path)
       return (
-        state.document?.source ??
-        (state.disk === null ? null : new TextDecoder('utf-8', { fatal: true }).decode(state.disk))
+        state.document?.source ?? (state.disk === null ? null : decodeFileText(path, state.disk))
       )
     },
     async readBytes(path: string): Promise<Uint8Array | null> {

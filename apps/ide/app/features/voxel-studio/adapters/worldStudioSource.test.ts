@@ -11,6 +11,7 @@ import type {
 import type { WorldPreviewResource } from '~/features/world/worldResource'
 import { AIR, type StudioBlock, type StudioEdit } from '../engine/studioTypes'
 import type { RegionUpload } from '../engine/voxelRenderer'
+import { clipboardFromCells, placementEdits, stackEdits } from '../engine/selectionOps'
 import { createRegionUploadQueue } from '../engine/regionUploadQueue'
 import { createWorldStudioSource, sectionsForCells } from './worldStudioSourceModel'
 
@@ -764,6 +765,99 @@ describe('world edit history', () => {
     source.dispose?.()
   })
 
+  it.each([false, true])('restores structure void on undo (recovered %s)', async recovered => {
+    const { source, readBlocks, applyEdits, resource } = fixture()
+    await settledTick()
+    const block = { ...STONE, name: 'minecraft:structure_void' }
+    const after = { ...CELL, block: GOLD }
+    if (recovered) {
+      Object.assign(resource, {
+        takeRecoveredEdits: () => [{ dimension: 'overworld', before: { ...CELL, block }, after }]
+      })
+      await source.reset()
+    } else {
+      readBlocks.mockResolvedValue({ palette: [block], indices: [0] })
+      await source.apply([after])
+    }
+    await source.undo()
+    expect(applyEdits).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ ...CELL, block })],
+      'overworld'
+    )
+    source.dispose?.()
+  })
+
+  it('puts the original palette bytes back on undo before editing another block', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const wool = {
+      name: 'minecraft:wool',
+      version: 0,
+      states: {},
+      paletteNbt: [10, 0, 0, 2, 3, 0, 118, 97, 108, 14, 0, 0]
+    }
+    readBlocks.mockResolvedValue({ palette: [wool], indices: [0] })
+    await source.apply([{ ...CELL, block: GOLD }])
+    await source.undo()
+    await source.apply([{ ...CELL, x: CELL.x + 1, block: GOLD }])
+    expect(applyEdits.mock.calls[1]![0]).toEqual([{ ...CELL, block: wool }])
+    source.dispose?.()
+  })
+
+  it('skips tagged secondary air over a chest on paste and stack, but keeps it for undo', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const chest = { ...STONE, name: 'minecraft:chest' }
+    const tagged = { ...AIR, paletteNbt: [10, 0, 0, 1, 1, 0, 88, 1, 0] }
+    const empty = { palette: [AIR, tagged], indices: [0], secondaryIndices: [1] }
+    const target = { ...CELL, x: CELL.x + 1 }
+    const box = { min: CELL, max: CELL }
+    readBlocks.mockResolvedValueOnce(empty).mockResolvedValue({ palette: [chest], indices: [0] })
+    const cells = await source.readBox(box)
+    const clip = clipboardFromCells(cells, box)
+    await source.apply(placementEdits(clip, target, false))
+    await source.apply(stackEdits(cells, box, { x: 1, y: 0, z: 0 }, 1, false))
+    expect(applyEdits).not.toHaveBeenCalled()
+    expect(placementEdits(clip, target, true)).toHaveLength(1)
+    readBlocks.mockResolvedValueOnce(empty)
+    await source.apply([{ ...CELL, block: GOLD }])
+    await source.undo()
+    expect(applyEdits.mock.calls[1]![0]).toMatchObject([
+      { ...CELL, voxelData: { secondaryBlock: tagged } }
+    ])
+    source.dispose?.()
+  })
+
+  it('moves a waterlogged fence across columns and puts both layers back on undo', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const fence = { name: 'minecraft:oak_fence', states: {}, version: 1 }
+    const water = { name: 'minecraft:water', states: { liquid_depth: 0 }, version: 1 }
+    const origin = { ...CELL, x: 15 }
+    const target = { ...CELL, x: 16 }
+    const box = { min: origin, max: origin }
+    const wet = { palette: [AIR, fence, water], indices: [1], secondaryIndices: [2] }
+    readBlocks
+      .mockResolvedValueOnce(wet)
+      .mockResolvedValueOnce(wet)
+      .mockResolvedValueOnce({ palette: [AIR], indices: [0] })
+    const clip = clipboardFromCells(await source.readBox(box), box)
+    await source.apply(
+      [{ ...origin, block: null, voxelData: {} }, ...placementEdits(clip, target, false)],
+      'move'
+    )
+    expect(applyEdits.mock.calls[0]![0]).toMatchObject([
+      { ...origin, erase: true, voxelData: {} },
+      { ...target, block: fence, voxelData: { secondaryBlock: water } }
+    ])
+    await source.undo()
+    expect(applyEdits.mock.calls[1]![0]).toMatchObject([
+      { ...origin, block: fence, voxelData: { secondaryBlock: water } },
+      { ...target, erase: true, voxelData: {} }
+    ])
+    source.dispose?.()
+  })
+
   it('filters unchanged buried blocks using authoritative reads', async () => {
     const { source, applyEdits } = fixture()
     await settledTick()
@@ -842,6 +936,124 @@ describe('world edit history', () => {
     expect(applyEdits).toHaveBeenCalledOnce()
     expect(applyEdits.mock.calls[0]![0]).toHaveLength(MAX_WORLD_EDITS_PER_REQUEST)
     expect(applyEdits.mock.calls[0]![0][0]?.block).toEqual(direction === 'redo' ? STONE : GOLD)
+    source.dispose?.()
+  })
+
+  it('keeps the original cells available for undo if the move rollback also fails', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const edits = twoBatches().map((cell, index) => ({
+      ...cell,
+      block: index < MAX_WORLD_EDITS_PER_REQUEST ? null : GOLD,
+      voxelData: {}
+    }))
+    applyEdits
+      .mockResolvedValueOnce({ voxelsChanged: MAX_WORLD_EDITS_PER_REQUEST })
+      .mockRejectedValueOnce(new Error('placement failed'))
+      .mockRejectedValueOnce(new Error('restore failed'))
+    await expect(source.apply(edits, 'move')).rejects.toThrow('restore failed')
+    expect(source.canUndo()).toBe(true)
+    expect(await source.undo()).toBe(true)
+    expect(applyEdits.mock.calls[3]![0][0]?.block).toEqual(STONE)
+    source.dispose?.()
+  })
+
+  it('restores cleared chests when the placement batch of a move fails', async () => {
+    const { source, readBlocks, applyEdits } = fixture()
+    await settledTick()
+    const chest = { name: 'minecraft:chest', states: {}, version: 1 }
+    const voxelData = { positionData: [10, 0, 0] }
+    readBlocks.mockResolvedValue({
+      palette: [chest],
+      indices: [0],
+      voxelData: { 0: voxelData }
+    } as never)
+    const clears = twoBatches()
+      .slice(0, -1)
+      .map(cell => ({ ...cell, block: null, voxelData: {} }))
+    const placements = clears.map(cell => ({ ...cell, x: cell.x + 16, block: chest, voxelData }))
+    applyEdits
+      .mockResolvedValueOnce({ voxelsChanged: clears.length })
+      .mockRejectedValueOnce(new Error('placement failed'))
+    await expect(source.apply([...clears, ...placements], 'move')).rejects.toThrow(
+      'placement failed'
+    )
+    expect(applyEdits).toHaveBeenCalledTimes(3)
+    const restored = applyEdits.mock.calls[2]![0]
+    expect(restored).toHaveLength(clears.length)
+    expect(restored[0]).toEqual({ x: 0, y: 0, z: 0, block: chest, voxelData })
+    expect(source.canUndo()).toBe(false)
+    expect(source.canRedo()).toBe(false)
+    source.dispose?.()
+  })
+
+  it('allocates the leash across x=63/64 once per 65 × 32 × 32 paste and redo', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const transform = { xx: 1, xz: 0, zx: 0, zz: 1, x: 0, y: 0, z: 0 }
+    const long = (name: string, value: number) => [
+      4,
+      name.length,
+      0,
+      ...new TextEncoder().encode(name),
+      value,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+    const actorAt = (x: number) => [
+      10,
+      0,
+      0,
+      9,
+      3,
+      0,
+      ...new TextEncoder().encode('Pos'),
+      3,
+      3,
+      0,
+      0,
+      0,
+      x,
+      ...new Uint8Array(11)
+    ]
+    const holder = [...actorAt(63), ...long('UniqueID', 1), 0]
+    const leashed = [...actorAt(64), ...long('UniqueID', 2), ...long('LeasherID', 1), 0]
+    const edits = Array.from({ length: 65 * 32 * 32 }, (_, i) => {
+      const x = Math.floor(i / 1024)
+      const y = Math.floor(i / 32) % 32
+      const z = i % 32
+      const actor = x >= 63 && !y && !z ? (x === 63 ? holder : leashed) : null
+      return { x, y, z, block: GOLD, voxelData: actor ? { entities: [actor], transform } : {} }
+    })
+    await source.apply(edits)
+    for (const step of ['paste', 'redo']) {
+      if (step === 'redo') {
+        await source.undo()
+        applyEdits.mockClear()
+        await source.redo()
+      }
+      const batches = applyEdits.mock.calls.map(([batch]) => batch)
+      expect(batches.map(batch => batch.length)).toEqual([MAX_WORLD_EDITS_PER_REQUEST, 1024])
+      const actors = batches.map(batch => batch.flatMap(edit => edit.voxelData?.entities ?? []))
+      expect(actors.filter(group => group.length)).toEqual([[holder, leashed]])
+    }
+    source.dispose?.()
+  })
+
+  it('refuses a paste before writing if the actor cells alone exceed one request', async () => {
+    const { source, applyEdits } = fixture()
+    await settledTick()
+    const transform = { xx: 1, xz: 0, zx: 0, zz: 1, x: 0, y: 0, z: 0 }
+    const voxelData = { entities: [[10, 0, 0, 0]], transform }
+    const edits = twoBatches().map(cell => ({ ...cell, voxelData }))
+    await expect(source.apply(edits)).rejects.toThrow('Too many cells contain entities')
+    expect(applyEdits).not.toHaveBeenCalled()
+    expect(source.canUndo()).toBe(false)
     source.dispose?.()
   })
 

@@ -22,6 +22,8 @@ use salp_std::{BuiltinPipeline, PluginRegistry};
 use uuid::Uuid;
 
 use crate::error::{self, closed, invalid};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::follow::{excluded_roots, Follower};
 use crate::host::{AdmittedProject, Host};
 use crate::runtime::Actor;
 use crate::session_registry::{Lease, SessionRegistry};
@@ -135,9 +137,14 @@ impl BuildSession {
         }
         let owner = self.session.output_session_id().to_owned();
         #[cfg(not(target_arch = "wasm32"))]
-        let folders = changes
+        let read_again = changes
             .iter()
-            .filter(|change| matches!(change, BuildChange::Directory(_)))
+            .filter(|change| match change {
+                BuildChange::Directory(_) => true,
+                // The compiler of a bridge. project reads its files later.
+                BuildChange::Upsert(_) => self.dash.is_none(),
+                _ => false,
+            })
             .map(|change| salp_fs::PathKey::from(change.path()))
             .collect::<Vec<_>>();
         let (changes, compiled_later) = match &mut self.dash {
@@ -150,8 +157,8 @@ impl BuildSession {
             .await
             .map_err(error::build)?;
         #[cfg(not(target_arch = "wasm32"))]
-        for folder in &folders {
-            self.keep_held_reports(folder);
+        for path in &read_again {
+            self.keep_held_reports(path);
         }
         if self.dash.is_some() {
             self.sources.set_overlays(&owner, self.overlays());
@@ -163,14 +170,14 @@ impl BuildSession {
         Ok(SourceDelta::from(delta))
     }
 
-    /// Forget the reports of files in `folder` that the session, which just
-    /// read them again, holds other contents of.
+    /// Forget the reports of the file or files at `path` that the session, which
+    /// just read them again, holds other contents of: they changed in between.
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_held_reports(&mut self, folder: &salp_fs::PathKey) {
+    fn keep_held_reports(&mut self, path: &salp_fs::PathKey) {
         if let Some(reported) = &mut self.reported {
             // The packs of a bridge. project are read by its compiler instead.
             let session = self.dash.is_none().then_some(&self.session);
-            reported.keep_held(folder, |path| session?.saved_source(path));
+            reported.keep_held(path, |path| session?.saved_source(path));
         }
     }
 
@@ -251,7 +258,7 @@ impl BuildSession {
     /// Folders of the project at `root` the watcher ignores.
     #[cfg(not(target_arch = "wasm32"))]
     fn unwatched(&self, root: &str) -> Vec<camino::Utf8PathBuf> {
-        watch::excluded_roots(root, self.session.config(), self.session.output_roots())
+        excluded_roots(root, self.session.config(), self.session.output_roots())
     }
 
     /// `stats` with the warnings of every stage.
@@ -335,12 +342,12 @@ struct SessionHandles {
     options: Mutex<BuildOptionsDto>,
     saved_source: Option<SavedSessionSource>,
     #[cfg(not(target_arch = "wasm32"))]
-    watch: Mutex<Option<watch::SessionWatch>>,
+    watch: Mutex<Option<Follower>>,
 }
 
 impl SessionHandles {
     #[cfg(not(target_arch = "wasm32"))]
-    fn watch(&self) -> std::sync::MutexGuard<'_, Option<watch::SessionWatch>> {
+    fn watch(&self) -> std::sync::MutexGuard<'_, Option<Follower>> {
         self.watch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -966,6 +973,7 @@ impl BuildSessions {
             return Err(HostError::unsupported("Drafts cannot be followed"));
         }
         let actor = handles.actor.clone();
+        let roots = Arc::clone(&self.sources);
         actor
             .call(move |entry| {
                 Box::pin(async move {
@@ -974,7 +982,7 @@ impl BuildSessions {
                     if enabled {
                         let root = handles.admitted.root_path();
                         let excluded = entry.unwatched(root);
-                        let watch = watch::SessionWatch::start(root, excluded, &entry.sources)?;
+                        let watch = roots.follow(&handles.admitted.source_id, root, excluded)?;
                         *handles.watch() = Some(watch);
                         entry.reported = Some(watch::Reported::default());
                         // Whatever happened before went unseen.
@@ -995,7 +1003,7 @@ impl BuildSessions {
             .lookup(session_id)?
             .watch()
             .as_ref()
-            .map(watch::SessionWatch::next)
+            .map(Follower::next)
             .ok_or_else(|| invalid("The build session is not watched"))?;
         let paths = next.await.ok_or_else(|| closed_session(session_id))?;
         let handles = self.lookup(session_id)?;

@@ -658,8 +658,8 @@ async fn keeping_a_case_only_rename_under_a_numeric_project_preserves_the_conten
     );
 }
 
-/// A project on a volume with room for `room` more bytes. As with
-/// [`salp_fs::NativeFs`], a file whose write fails halfway is left empty.
+/// A project on a volume with room for `room` more bytes. Only a file that is saved
+/// keeps its text when the new one doesn't fit.
 struct FullFs {
     inner: MemFs,
     room: std::sync::atomic::AtomicI64,
@@ -671,16 +671,23 @@ impl ProjectFs for FullFs {
     }
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async move {
-            if is_internal(path.as_str()) {
-                return self.inner.write(path, bytes).await;
-            }
-            let before = self.inner.read(path).await.unwrap_or_default();
-            let room = self.room.fetch_add(before.len() as i64, Ordering::SeqCst);
-            if room + (before.len() as i64) < bytes.len() as i64 {
+            let saved = self.save(path, bytes).await;
+            if saved.is_err() {
                 self.inner.write(path, b"").await?;
-                return Err(FsError::Other("no space left on device".into()));
             }
-            self.room.fetch_sub(bytes.len() as i64, Ordering::SeqCst);
+            saved
+        })
+    }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            if !is_internal(path.as_str()) {
+                let before = self.inner.read(path).await.unwrap_or_default();
+                let needed = bytes.len() as i64 - before.len() as i64;
+                if self.room.fetch_sub(needed, Ordering::SeqCst) < needed {
+                    self.room.fetch_add(needed, Ordering::SeqCst);
+                    return Err(FsError::Other("no space left on device".into()));
+                }
+            }
             self.inner.write(path, bytes).await
         })
     }
@@ -980,7 +987,90 @@ async fn a_file_that_is_edited_and_respelled_stays_in_the_project() {
     }
 }
 
-/// A disk that ignores case and can't write some files' new content.
+/// The draft edits `new` while the project has "one", and removes `old` when it
+/// has `theirs`. `third` is one more spelling that the draft had before.
+#[cfg(feature = "native")]
+async fn edit_two_versions(base: &dyn ProjectFs, theirs: &str, draft: &DraftFs, names: [&str; 3]) {
+    let [old, new, third] = names.map(Utf8Path::new);
+    draft.write(new, b"mine").await.unwrap();
+    draft.write(third, b"temporary").await.unwrap();
+    base.write(old, theirs.as_bytes()).await.unwrap();
+    draft.remove_file(old).await.unwrap();
+    if third != new {
+        draft.remove_file(third).await.unwrap();
+    } else {
+        draft.write(new, b"mine").await.unwrap();
+    }
+}
+
+#[cfg(feature = "native")]
+#[tokio::test]
+async fn two_spellings_from_different_versions_of_a_file_are_a_conflict() {
+    for names in [
+        ["BP/pig.json", "BP/Pig.json", "BP/Pig.json"],
+        ["BP/pig.json", "BP/Pig.json", "BP/PIG.json"],
+        [
+            "Gr\u{f6}\u{df}e/pig.json",
+            "Gr\u{f6}\u{df}e/Pig.json",
+            "Gr\u{f6}\u{df}e/PIG.json",
+        ],
+        ["\u{e9}.json", "e\u{301}.json", "\u{c9}.json"],
+        ["\u{c9}.json", "\u{e9}.json", "\u{e9}.json"],
+    ] {
+        for (prefer, in_child, theirs) in [
+            (DraftSide::Draft, false, "two"),
+            (DraftSide::Project, false, "two"),
+            (DraftSide::Draft, true, "two"),
+            (DraftSide::Project, true, "two"),
+            // The project got the same text in another way.
+            (DraftSide::Draft, false, "mine"),
+            (DraftSide::Draft, true, "mine"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let base: Arc<dyn ProjectFs> = Arc::new(salp_fs::NativeFs::new(dir.path()));
+            let [old, new, _] = names;
+            base.write(Utf8Path::new(old), b"one").await.unwrap();
+            if !base.exists(Utf8Path::new(new)).await.unwrap() {
+                continue;
+            }
+            let outer = Arc::new(draft(&base, "a").await);
+            let inner = DraftFs::new(outer.clone(), "child");
+            let edited = if in_child {
+                inner.create("Child", Some("a")).await.unwrap();
+                &inner
+            } else {
+                &*outer
+            };
+            edit_two_versions(&*base, theirs, edited, names).await;
+
+            let kept = edited.keep(None, None).await.unwrap();
+            assert_eq!(kept.conflicts.len(), 1, "{names:?}: {:?}", kept.conflicts);
+            assert_eq!(kept.conflicts[0].path, new);
+            assert!(kept.deleted.is_empty() && kept.written.is_empty());
+            assert_eq!(text(&*base, old).await.as_deref(), Some(theirs));
+            assert_eq!(text(edited, new).await.as_deref(), Some("mine"));
+
+            edited.keep(None, Some(prefer)).await.unwrap();
+            assert!(edited.changes().await.unwrap().is_empty());
+            if in_child {
+                outer.keep(None, None).await.unwrap();
+                assert!(outer.changes().await.unwrap().is_empty());
+            }
+            let chosen = match prefer {
+                DraftSide::Draft => "mine",
+                DraftSide::Project => theirs,
+            };
+            let found = text(&*base, new).await;
+            assert_eq!(
+                found.as_deref(),
+                Some(chosen),
+                "{names:?}, {in_child}, {theirs}"
+            );
+        }
+    }
+}
+
+/// A disk that ignores case and has no space for the new content of a file.
 struct StuckFs(CaselessFs, &'static str);
 
 impl ProjectFs for StuckFs {
@@ -994,6 +1084,31 @@ impl ProjectFs for StuckFs {
             }
             self.0.write(path, bytes).await
         })
+    }
+}
+
+/// [`StuckFs`] on a disk that can rename. A file that went missing would stay so.
+struct MovingFs(StuckFs);
+
+impl ProjectFs for MovingFs {
+    salp_fs::delegate_project_fs!(
+        0; read, write, create_dir_all, remove_dir_all, exists, is_dir, read_dir
+    );
+    fn case_insensitive(&self) -> FsFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+    fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            assert!(is_internal(path.as_str()), "{path} was removed");
+            self.0.remove_file(path).await
+        })
+    }
+    /// Both spellings of a project file are one name here, so there is nothing to do.
+    fn rename<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
+        if is_internal(from.as_str()) {
+            return self.0.rename(from, to);
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -1013,6 +1128,29 @@ async fn a_respelled_file_stays_in_the_project_when_a_write_fails() {
             let expected = if waits { "old" } else { "new" };
             assert_eq!(text(&*base, new).await.as_deref(), Some(expected), "{new}");
             assert_eq!(text(&draft, new).await.as_deref(), Some("new"), "{new}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_renamed_file_is_never_missing_when_its_write_fails() {
+    for (old, new) in &RESPELLED[..2] {
+        for in_one_step in [true, false] {
+            let disk = StuckFs(CaselessFs::default(), new);
+            let base: Arc<dyn ProjectFs> = Arc::new(MovingFs(disk));
+            let (old, name) = (Utf8Path::new(old), Utf8Path::new(new));
+            base.write(old, b"old").await.unwrap();
+            let draft = draft(&base, "a").await;
+            if in_one_step {
+                draft.rename(old, name).await.unwrap();
+            }
+            draft.write(name, b"new").await.unwrap();
+            if !in_one_step {
+                draft.remove_file(old).await.unwrap();
+            }
+            assert!(draft.keep(None, None).await.is_err());
+            assert_eq!(text(&*base, new).await.as_deref(), Some("old"));
+            assert_eq!(draft.changes().await.unwrap().len(), 2, "both halves wait");
         }
     }
 }

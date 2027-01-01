@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use salp_fs::rename_exclusive;
 use salp_project_config::ProjectConfig;
 
-use crate::copy_directory::{copy_directory, CopyError, SymbolicLinks};
+use crate::copy_directory::{copy_world, CopyError};
 use crate::discover::{project_world_roots, read_project_config, select_minecraft_root};
 use crate::error::{Result, WorldError};
 
@@ -256,9 +257,26 @@ pub(crate) fn replace_world_directory(
         .canonicalize()
         .map_err(|error| WorldError::from_io(parent, error))?;
     let destination = parent.join(name);
+    let replace = force && destination.symlink_metadata().is_ok();
+    if replace && (!destination.is_dir() || destination.is_symlink()) {
+        return Err(WorldError::PathConfinement { path: destination });
+    }
+    let lock = |world: &Path| {
+        let db = world.join("db");
+        if db
+            .try_exists()
+            .map_err(|error| WorldError::from_io(&db, error))?
+        {
+            crate::world_db::WorldLock::acquire(&db).map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let _source_lock = lock(source)?;
+    let _destination_lock = lock(&destination)?;
     let work = work_directory(&parent)?;
     let staging = work.path().join("new");
-    copy_directory(source, &staging, SymbolicLinks::Follow).map_err(|error| match error {
+    copy_world(source, &staging).map_err(|error| match error {
         CopyError::Io { path, source } => WorldError::from_io(path, source),
         CopyError::Link(path) => WorldError::Io {
             path,
@@ -268,10 +286,7 @@ pub(crate) fn replace_world_directory(
 
     // Keep recovery data outside the temporary directory. Even a failed
     // restore must never put the only copy under automatic cleanup.
-    let previous = if force && destination.symlink_metadata().is_ok() {
-        if !destination.is_dir() || destination.is_symlink() {
-            return Err(WorldError::PathConfinement { path: destination });
-        }
+    let previous = if replace {
         let work_name = work.path().file_name().unwrap().to_string_lossy();
         let name = name.to_string_lossy();
         let previous = parent.join(if backup {
@@ -283,6 +298,10 @@ pub(crate) fn replace_world_directory(
         } else {
             format!("{work_name}-previous-{name}")
         });
+        // MoveFileW cannot rename a directory while we have db/LOCK open.
+        // On other systems keep both locks through installation and cleanup.
+        #[cfg(windows)]
+        drop(_destination_lock);
         rename_exclusive(&destination, &previous).map_err(|error| WorldError::Io {
             path: destination.clone(),
             message: format!("failed to stage existing world: {error}"),
@@ -331,71 +350,6 @@ fn install_staged(
         })?;
     }
     Ok(())
-}
-
-// The existence check and rename must be one operation, even for an empty
-// destination directory. std::fs::rename_noreplace is still unstable.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
-    use nix::libc;
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both paths are NUL-terminated and live through the call.
-    let result = unsafe {
-        #[cfg(target_os = "macos")]
-        {
-            libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                from.as_ptr(),
-                libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        }
-    };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(windows)]
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
-    }
-
-    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
-        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
-        if units.contains(&0) {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        units.push(0);
-        Ok(units)
-    };
-    let from = wide(from)?;
-    let to = wide(to)?;
-    // SAFETY: both UTF-16 paths are terminated and live through the call.
-    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn rename_exclusive(_from: &Path, _to: &Path) -> std::io::Result<()> {
-    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -557,6 +511,50 @@ mod tests {
             fs::create_dir_all(root.join("one")).unwrap();
             fs::create_dir_all(root.join("two/demo")).unwrap();
             check(root);
+        });
+    }
+
+    #[test]
+    fn sync_leaves_the_database_lock_with_its_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        for world in [&source, &target] {
+            fs::create_dir_all(world.join("db")).unwrap();
+            fs::write(world.join("db/LOCK"), b"private").unwrap();
+        }
+        fs::write(source.join("LOCK"), b"unrelated").unwrap();
+        fs::write(source.join("db/CURRENT"), b"manifest").unwrap();
+        replace_world_directory(&source, &target, true, false).unwrap();
+        assert_eq!(fs::read(source.join("db/LOCK")).unwrap(), b"private");
+        assert!(!target.join("db/LOCK").exists());
+        assert_eq!(fs::read(target.join("LOCK")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(target.join("db/CURRENT")).unwrap(), b"manifest");
+        crate::world_db::WorldLock::acquire(&target.join("db")).unwrap();
+    }
+
+    #[test]
+    fn confirmed_sync_without_backup_refuses_an_open_world_in_either_direction() {
+        with_project_worlds(|root| {
+            let project = root.join("one/map/db");
+            let installed = select_minecraft_root().unwrap().join("map/db");
+            for (db, data) in [(&project, "project"), (&installed, "installed")] {
+                fs::create_dir_all(db).unwrap();
+                fs::write(db.join("chunk"), data).unwrap();
+            }
+            let lock = crate::world_db::WorldLock::acquire(&installed).unwrap();
+            for direction in [SyncDirection::Push, SyncDirection::Pull] {
+                let plan = plan_sync(root, None, direction, Some("map"), false).unwrap();
+                assert!(plan.destination_exists);
+                let error = execute_sync(root, &plan).unwrap_err();
+                assert!(error.to_string().contains("open in another program"));
+                assert_eq!(fs::read(project.join("chunk")).unwrap(), b"project");
+                assert_eq!(fs::read(installed.join("chunk")).unwrap(), b"installed");
+            }
+            drop(lock);
+            let push = plan_sync(root, None, SyncDirection::Push, Some("map"), false).unwrap();
+            execute_sync(root, &push).unwrap();
+            assert_eq!(fs::read(installed.join("chunk")).unwrap(), b"project");
         });
     }
 

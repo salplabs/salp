@@ -4,6 +4,11 @@ import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
+import type { TextEdit } from 'vscode-languageserver-protocol'
+import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
+import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
+import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
+import { useDirtyWorkspaceGuard, type DirtyGuardRequest } from './useDirtyWorkspaceGuard'
 import { createIdeDocuments } from './useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
@@ -44,6 +49,204 @@ function openSlowly(f: ReturnType<typeof harness>) {
   const pending = f.callbacks.openDocument('BP/a.json', '{"old":true}', f.owner)
   return { pending, finish: read.resolve }
 }
+
+async function afterRename() {
+  const { documents, callbacks, owner } = harness()
+  const { client, project } = await connectProject()
+  const saveText = vi.fn(async (_path: string, _source: string) => true)
+  try {
+    const host = documents.activation.tabHost
+    host.configureRegistry(createEditorDefinitionRegistry())
+    documents.configureDocuments({ saveText })
+    const paths = ['en_US.lang', 'de_DE.lang'] as const
+    for (const path of paths) {
+      const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
+      host.acquire(tab)
+      client.hold(uriOf(path), 'lang', callbacks.documentOf(path)!)
+    }
+    Object.assign(project, {
+      documentOf: callbacks.documentOf,
+      workspaceDocuments: callbacks.workspaceDocuments,
+      applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
+    } satisfies Partial<WorkspaceFiles>)
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+    const changes = Object.fromEntries(
+      paths.map(path => [uriOf(path), [{ range, newText: 'new' }]])
+    )
+    const sources = () => paths.map(path => documents.getResource(path)!.snapshot().source)
+    expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
+    expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+    await documents.saveAll()
+    const second = documents.groupStore.findTabByPath(paths[1])!.tab
+    documents.closeTab(second.id)
+    await host.close(second.id)
+    client.dropFile(uriOf(paths[1]))
+    return { documents, callbacks, host, client, paths, sources, changes, saveText, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+  async function dispose() {
+    closeEditors()
+    await documents.dispose()
+  }
+}
+
+it('renames again after closing a shared target', async () => {
+  const { client, changes, sources, dispose } = await afterRename()
+  try {
+    for (const [edit] of Object.values(changes)) edit!.newText = 'two'
+    expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
+    expect(sources()).toEqual(['two=value\r\n', 'two=value\r\n'])
+  } finally {
+    await dispose()
+  }
+})
+
+it('undoes and saves at the new path after moving a closed target', async () => {
+  const { documents, paths, saveText, dispose } = await afterRename()
+  try {
+    const moved = 'fr_FR.lang'
+    documents.remapPath(paths[1], moved)
+    await documents.controller.undo()
+    await documents.saveAll()
+    expect(documents.getResource(paths[1])).toBeUndefined()
+    expect(saveText).toHaveBeenCalledWith(moved, 'old=value\r\n')
+  } finally {
+    await dispose()
+  }
+})
+
+async function branchAfterUndo({ documents, paths }: Awaited<ReturnType<typeof afterRename>>) {
+  await documents.controller.undo()
+  const file = documents.getResource(paths[0])!.document
+  file.edit({ changes: [{ from: 0, to: 0, insert: Text.of('x') }] })
+  await documents.controller.flush()
+}
+
+it('saves a closed file after typing in its peer drops their shared redo step', async () => {
+  const f = await afterRename()
+  const { documents, paths, saveText } = f
+  try {
+    await branchAfterUndo(f)
+    await documents.saveAll()
+    expect(saveText).toHaveBeenCalledWith(paths[1], 'old=value\r\n')
+    expect(documents.getResource(paths[1])).toBeUndefined()
+    expect(documents.hasUnsavedChanges()).toBe(false)
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('asks before quitting with a closed draft, then releases it on project switch', async () => {
+  const f = await afterRename()
+  const { documents, paths, host } = f
+  try {
+    const peer = documents.getResource(paths[1])!
+    const dispose = vi.spyOn(peer, 'dispose')
+    await branchAfterUndo(f)
+    const tab = documents.groupStore.findTabByPath(paths[0])!.tab
+    await host.save(tab.id)
+    const guard = useDirtyWorkspaceGuard({
+      dirtyCount: documents.dirtyCount,
+      hasUnsavedChanges: documents.hasUnsavedChanges,
+      request: createSignal<DirtyGuardRequest | null>(null)
+    })
+    const quitting = guard.confirmLeave('Quit Salp IDE')
+    expect(guard.currentRequest()?.title).toBe('Quit Salp IDE')
+    guard.currentRequest()!.resolve('cancel')
+    expect(await quitting).toBe(false)
+    expect(dispose).not.toHaveBeenCalled()
+    await documents.disposeActivation({ id: 'next', fs: {} })
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(documents.resources.list()).toEqual([])
+    expect(documents.hasUnsavedChanges()).toBe(false)
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('frees a reopened draft when its last tab closes with Don’t save', async () => {
+  const f = await afterRename()
+  const { documents, paths, host } = f
+  try {
+    documents.configureDocuments({ readExternalText: async () => 'new=value\r\n' })
+    await branchAfterUndo(f)
+    const { tab } = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
+    host.acquire(tab)
+    expect(host.dirtyCloseFiles([tab.id])).toEqual([paths[1]])
+    expect(await host.discard(tab.id)).toBe(true)
+    documents.closeTab(tab.id)
+    await host.close(tab.id)
+    expect(documents.getResource(paths[1])).toBeUndefined()
+  } finally {
+    await f.dispose()
+  }
+})
+
+it('undoes and redoes a language server rename in all its files together', async () => {
+  const { documents, callbacks, host, paths, sources, dispose } = await afterRename()
+  try {
+    expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
+    await documents.controller.undo()
+    expect(sources()).toEqual(['old=value\r\n', 'old=value\r\n'])
+    const reopened = documents.open({ path: paths[1], content: 'new=value\r\n', preview: false })
+    host.acquire(reopened.tab)
+    expect(callbacks.documentOf(paths[1])!.canEdit()).toBe(true)
+    await documents.controller.redo()
+    expect(sources()).toEqual(['new=value\r\n', 'new=value\r\n'])
+    for (const { id } of documents.groupStore.listTabs()) {
+      documents.closeTab(id)
+      await host.close(id)
+    }
+    expect(documents.resources.list()).toEqual([])
+  } finally {
+    await dispose()
+  }
+})
+
+it.each([true, false])(
+  'updates imports after moving a script (also imported: %s)',
+  async imported => {
+    const { documents, callbacks, owner } = harness()
+    const { client, project, server } = await connectProject()
+    const from = 'BP/scripts/lib/grow.ts'
+    const to = 'BP/scripts/grow.ts'
+    const main = 'BP/scripts/main.ts'
+    try {
+      Object.assign(project, {
+        documentOf: callbacks.documentOf,
+        applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
+      } satisfies Partial<WorkspaceFiles>)
+      const changes: Record<string, TextEdit[]> = {}
+      function addImport(path: string, name: string, newText: string) {
+        documents.open({ path, content: `import "${name}"`, preview: false })
+        client.hold(uriOf(path), 'typescript', callbacks.documentOf(path)!)
+        const range = {
+          start: { line: 0, character: 8 },
+          end: { line: 0, character: 8 + name.length }
+        }
+        changes[uriOf(path)] = [{ range, newText }]
+      }
+      addImport(from, './size.js', './lib/size.js')
+      if (imported) addImport(main, './lib/grow.js', './grow.js')
+      const update = client.edits.updateFileReferences(uriOf(from), uriOf(to))
+      server.answer('workspace/willRenameFiles', { changes })
+      const apply = await update
+      documents.remapPath(from, to)
+      client.dropFile(uriOf(from))
+      documents.open({ path: from, content: 'replacement', preview: false })
+      expect(await apply()).toBe(true)
+      const source = (path: string) => documents.getResource(path)!.snapshot().source
+      expect(source(from)).toBe('replacement')
+      expect(source(to)).toBe('import "./lib/size.js"')
+      if (imported) expect(source(main)).toBe('import "./grow.js"')
+    } finally {
+      closeEditors()
+      await documents.dispose()
+    }
+  }
+)
 
 it('does not open a file for an edit in a replacement project with the same id', async () => {
   const f = harness()
@@ -131,20 +334,33 @@ it('does not publish a create response through replacement language or document 
   expect(f.notify).not.toHaveBeenCalled()
 })
 
-it.each([
-  ['the text it edited', 'one\r\n', false],
-  ['newer text', 'outside\r\n', true]
-])('opens a closed file on %s when a server edit changes it', async (_name, disk, conflict) => {
+it('refuses a disk replacement while opening a closed rename target', async () => {
   const f = harness()
-  vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
-  const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
-  expect(document!.text.toString()).toBe('one\n')
-  document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
-  const resource = f.documents.getResource('BP/a.json')!
-  await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
-  expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
-  // Saving compares the file on disk with this baseline.
-  expect(resource.diskBaseline() === disk).toBe(!conflict)
+  try {
+    const { pending, finish } = openSlowly(f)
+    finish('{"outside":true}')
+    expect(await pending).toBeNull()
+    expect(f.documents.getResource('BP/a.json')).toBeUndefined()
+  } finally {
+    await f.documents.dispose()
+  }
+})
+
+it('preserves line endings when opening a closed file for a server edit', async () => {
+  const f = harness()
+  const disk = 'one\r\n'
+  try {
+    vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
+    const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
+    expect(document!.text.toString()).toBe('one\n')
+    document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
+    const resource = f.documents.getResource('BP/a.json')!
+    await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
+    expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
+    expect(resource.diskBaseline()).toBe(disk)
+  } finally {
+    await f.documents.dispose()
+  }
 })
 
 it('releases clean peek resources and retains a dirty one with its history before release', async () => {

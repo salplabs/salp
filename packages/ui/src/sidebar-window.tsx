@@ -55,8 +55,8 @@ export function SidebarWindow(props: SidebarWindowProps) {
   let search: HTMLInputElement | undefined
   createEffect(
     () => props.open,
-    open => {
-      if (open) {
+    (open, wasOpen) => {
+      if (open && !wasOpen) {
         setLocalQuery('')
         setCollapsed(false)
         setClosed(untrack(closedAtStart))

@@ -883,6 +883,23 @@ it('explains with the text of the application if the server says nothing', async
   expect(document.querySelector('.salp-hover')!.textContent).toContain('From the app')
 })
 
+it('keeps the selected suggestion available to a screen reader when scrolled away', async () => {
+  const { type, answer, press, model, view } = await open('{ "": 1 }', { caret: 3 })
+  type('a')
+  await answer(Array.from({ length: 30 }, (_, index) => ({ label: `a${index + 10}` })))
+  const list = document.querySelector<HTMLElement>('.salp-list')!
+  const active = () => document.getElementById(view.textbox.getAttribute('aria-activedescendant')!)!
+  const selected = active()
+  list.scrollTop = 288
+  list.dispatchEvent(new Event('scroll'))
+  expect(active()).toBe(selected)
+  expect(selected.querySelector('.salp-list-label')!.textContent).toBe('a10')
+  expect(selected.getAttribute('aria-selected')).toBe('true')
+  expect(selected.hidden).toBe(false)
+  expect(press('Enter')).toBe(true)
+  expect(model.text.toString()).toBe('{ "a10": 1 }')
+})
+
 it('keeps its rows while the browser scrolls beyond the ends', async () => {
   const { type, answer, shown } = await open('{ "": 1 }', { caret: 3 })
   type('a')

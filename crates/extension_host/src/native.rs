@@ -114,8 +114,9 @@ pub(crate) fn compile(bytes: &[u8]) -> Result<Module, ExtensionError> {
 /// compiled by another engine configuration.
 pub(crate) fn deserialize(bytes: &[u8]) -> Option<Module> {
     // SAFETY: the bytes come from `Module::serialize` on this engine
-    // configuration, kept in the user's own cache directory; wasmtime
-    // rejects artifacts from another version or configuration.
+    // configuration, kept in the user's own cache directory, whose checksum
+    // the caller compared; wasmtime rejects artifacts from another version or
+    // configuration.
     unsafe { Module::deserialize(engine(), bytes) }.ok()
 }
 

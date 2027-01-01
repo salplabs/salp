@@ -47,6 +47,27 @@ it('applies several changes at once and undoes them together', () => {
   expect(model.text.toString()).toBe('one two three')
 })
 
+it('keeps outside edits when undo and redo move past them', () => {
+  const model = new EditorModel(new EditorDocument('ab'))
+  insert(model, 1, 'X')
+  insert(model, 2, 'Y')
+  model.undo()
+  model.edit({ history: false, changes: [{ from: 0, to: 0, insert: Text.of('>') }] })
+  model.redo()
+  expect(model.text.toString()).toBe('>aXYb')
+  model.undo()
+  model.undo()
+  expect(model.text.toString()).toBe('>ab')
+})
+
+it('does not undo over text replaced from outside', () => {
+  const model = new EditorModel(new EditorDocument('ab'))
+  insert(model, 1, 'X')
+  model.edit({ history: false, changes: [{ from: 1, to: 2, insert: Text.of('new') }] })
+  expect(model.undo()).toBe(false)
+  expect(model.text.toString()).toBe('anewb')
+})
+
 it('keeps undo correct while a file is still loading', () => {
   const model = new EditorModel(new EditorDocument('head\n'))
   insert(model, 0, '> ')

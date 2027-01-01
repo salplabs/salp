@@ -13,11 +13,13 @@ import type { Diagnostic as LspDiagnostic } from 'vscode-languageserver-protocol
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import type { IdeLanguageClient, LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
+import type { WorkspaceFiles, WorkspaceTextEdits } from '~/workbench/lsp/workspaceEdits'
 import { isLspScratchUri } from '~/workbench/lsp/lspScratch'
 import {
   LanguageServerReleaseError,
   openLanguageServer,
   type LanguageServerConnection,
+  type OutsideChanges,
   type OpenedProject
 } from '@salplabs/ide-runtime/browser'
 import { assertPhase, createGenerationGate, phaseAllows, untilAborted } from '@salplabs/task-queue'
@@ -116,12 +118,15 @@ export type UseLanguageServiceOptions = {
   subscribeProjectChange?: (
     listener: (previous: OpenedProject | null, next: OpenedProject | null) => void
   ) => () => void
+  /** Other programs changed files of the current project, and the index knows. */
+  onOutsideChanges?: (changes: OutsideChanges) => void
   loadFile: (
     path: string,
     owner: LanguageOperationOwner
   ) => Promise<{ path: string; content: string } | null>
   /** The text of a file that is open in the IDE. */
-  documentOf: (path: string) => EditorDocument | undefined
+  documentOf: WorkspaceFiles['documentOf']
+  workspaceDocuments: WorkspaceFiles['workspaceDocuments']
   acquirePeek?(
     path: string,
     content: string | undefined,
@@ -133,6 +138,7 @@ export type UseLanguageServiceOptions = {
     text: string,
     owner: LanguageOperationOwner
   ) => Promise<EditorDocument | null>
+  applyTextEdits?(edits: WorkspaceTextEdits, owner: LanguageOperationOwner): Promise<boolean>
   /** Shows a file through the shell's file openers. */
   openLocation: (
     path: string,
@@ -453,6 +459,12 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         directoryHandle: project.directoryHandle,
         signal,
         onConnectionError: cause => scheduleRecovery(project, generation, cause),
+        onOutsideChanges: changes => {
+          if (!connectGate.isCurrent(generation)) return
+          ownedClient?.storedOutside(changes)
+          indexRevision[1](++indexVersion)
+          options.onOutsideChanges?.(changes)
+        },
         onBusy: isBusy => {
           if (connectGate.isCurrent(generation)) busy[1](isBusy)
         }
@@ -560,12 +572,14 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
           return owner.isCurrent() ? result : null
         },
         documentOf: path => (owner.isCurrent() ? options.documentOf(path) : undefined),
+        workspaceDocuments: () => (owner.isCurrent() ? options.workspaceDocuments() : []),
         acquirePeek: (path, content) =>
           owner.isCurrent() ? (options.acquirePeek?.(path, content, owner) ?? null) : null,
         openDocument: async (path, text) => {
           const document = owner.isCurrent() ? await options.openDocument(path, text, owner) : null
           return owner.isCurrent() ? document : null
         },
+        applyTextEdits: options.applyTextEdits && (edits => options.applyTextEdits!(edits, owner)),
         openLocation: (path, position, inTab) => {
           if (owner.isCurrent()) return options.openLocation(path, position, owner, inTab)
         },
@@ -773,13 +787,13 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
     return connected.connection
   }
 
-  /** Edit the files that name `from` by path to name `to`, before it moves there. */
+  /** Find what names `from` by path, before it moves. Returns what makes that name `to`. */
   async function updateFileReferences(from: string, to: string) {
     const lsp = await waitForIndex()
     const owned = currentReady
     if (!owned || owned.connection !== lsp || currentReady !== owned)
       throw new Error('Workspace operation is stale')
-    await owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
+    return owned.client.edits.updateFileReferences(lsp.toFileUri(from), lsp.toFileUri(to))
   }
 
   type FileChange = { path: string; source: DraftSource | null; revision?: number }

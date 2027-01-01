@@ -98,12 +98,20 @@ export function boundsOfCells(cells: Iterable<Cell>): Box | null {
   return box
 }
 
-export function isAirBlock(block: StudioBlock | null | undefined): boolean {
+export function isAirBlock(block: Pick<StudioBlock, 'name'> | null | undefined): boolean {
   return (
     !block ||
     block.name === 'minecraft:air' ||
     block.name.endsWith(':air') ||
     block.name === 'minecraft:structure_void'
+  )
+}
+
+export function hasVoxelContent(data: VoxelCellData | undefined): boolean {
+  return !!(
+    data?.positionData?.length ||
+    data?.entities?.length ||
+    !isAirBlock(data?.secondaryBlock)
   )
 }
 
@@ -115,7 +123,12 @@ export function cloneBlock(block: StudioBlock): StudioBlock {
       value !== null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value
     ])
   )
-  return { name: block.name, states, version: block.version }
+  return {
+    name: block.name,
+    states,
+    version: block.version,
+    ...(block.paletteNbt ? { paletteNbt: [...block.paletteNbt] } : {})
+  }
 }
 
 export function sameBlock(

@@ -18,12 +18,8 @@ import type {
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
 import { valueOf } from '@salplabs/json-source/tape'
-import {
-  createProjectBinaryResource,
-  type BinaryResource,
-  type DocumentResource
-} from '~/workbench/resources/editorResources'
-import { sameBytes } from '~/workbench/resources/binaryResource'
+import { createProjectBinaryResource, sameBytes } from '~/workbench/resources/binaryResource'
+import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type { EditorServices } from '~/workbench/editor/editorDefinitions'
 import type {
   EditorResourceRegistry,
@@ -107,7 +103,8 @@ function clonePreview(preview: McStructurePreview): McStructurePreview {
 
 function cloneState(state: StructureResourceState): StructureResourceState {
   return {
-    bytes: new Uint8Array(state.bytes),
+    // The retained session owns edits. A save replaces this buffer in the current state.
+    bytes: state.bytes,
     preview: clonePreview(state.preview),
     contentRevision: state.contentRevision,
     diagnostics: state.diagnostics?.map(diagnostic => ({ ...diagnostic })),
@@ -218,8 +215,8 @@ export function acquireStructureResource(
           const next = await services.openMcstructureSession!(new Uint8Array(bytes))
           try {
             const preview = await next.preview()
-            stagedSession = { bytes: new Uint8Array(bytes), session: next }
-            return { bytes: new Uint8Array(bytes), preview, contentRevision: 0 }
+            stagedSession = { bytes, session: next }
+            return { bytes, preview, contentRevision: 0 }
           } catch (error) {
             try {
               await next.close()
@@ -467,7 +464,7 @@ export function acquireStructureResource(
         if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
-          bytes: new Uint8Array(current.bytes),
+          bytes: current.bytes,
           preview,
           contentRevision: current.contentRevision + 1
         })
@@ -490,7 +487,7 @@ export function acquireStructureResource(
         if (!editGate.isCurrent(epoch)) return false
         const current = resource.snapshot().value!
         const committed = await commit({
-          bytes: new Uint8Array(current.bytes),
+          bytes: current.bytes,
           preview,
           contentRevision: current.contentRevision + 1
         })

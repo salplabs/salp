@@ -45,7 +45,7 @@ export function linkedEditing(starts: Int32Array, length: number, blocked: () =>
       if (
         outside() ||
         view.options.readOnly ||
-        view.input.composing ||
+        view.input.composed ||
         blocked() ||
         edit.changes.length !== 1 ||
         from < 0 ||

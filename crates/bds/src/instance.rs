@@ -56,7 +56,7 @@ impl Instance {
     }
 
     pub fn installed_version(&self) -> Option<String> {
-        // Older versions could write both markers for a missing download.
+        // Without its executable, a server has to be installed again.
         if !self.root.join("bedrock_server").is_file()
             && !self.root.join("bedrock_server.exe").is_file()
         {
@@ -71,9 +71,7 @@ impl Instance {
     /// Install `version_dir`'s files into the instance when the version changed,
     /// keeping worlds, permissions, development packs and Salp state.
     pub(crate) fn install_version(&self, version: &str, version_dir: &Path) -> Result<bool> {
-        // The second line sets apart what older releases installed: hard links
-        // to the download, which a server that writes to its files changes.
-        let marker = format!("{}\ncopies\n", version_dir.display());
+        let marker = version_dir.display().to_string();
         let current = std::fs::read_to_string(self.state_dir().join("version_source")).ok();
         if self.installed_version().as_deref() == Some(version)
             && current.as_deref() == Some(&marker)
@@ -355,12 +353,12 @@ mod tests {
             std::fs::read(instance.root.join("bedrock_server")).unwrap(),
             b"a"
         );
-        // The previous release left matching markers but no executable.
+        // Markers that match count for nothing without the executable.
         std::fs::remove_file(instance.root.join("bedrock_server")).unwrap();
         std::fs::write(instance.state_dir().join("version"), "2.0.0\n").unwrap();
         std::fs::write(
             instance.state_dir().join("version_source"),
-            format!("{}\ncopies\n", next.display()),
+            next.display().to_string(),
         )
         .unwrap();
         assert!(instance.install_version("2.0.0", &next).is_err());
@@ -400,24 +398,6 @@ mod tests {
         let file = "behavior_packs/vanilla/manifest.json";
         std::fs::write(instance.root.join(file), "changed").unwrap();
         assert_eq!(std::fs::read_to_string(version.join(file)).unwrap(), "a");
-    }
-
-    #[test]
-    fn hard_links_of_older_releases_are_replaced_by_copies() {
-        let dir = tempfile::tempdir().unwrap();
-        let instance = Instance::new(dir.path().join("instance"));
-        let version = fake_version(dir.path(), "a");
-        instance.install_version("1.0.0", &version).unwrap();
-        let file = "behavior_packs/vanilla/manifest.json";
-        std::fs::remove_file(instance.root.join(file)).unwrap();
-        std::fs::hard_link(version.join(file), instance.root.join(file)).unwrap();
-        let marker = instance.state_dir().join("version_source");
-        std::fs::write(&marker, format!("{}\n", version.display())).unwrap();
-
-        assert!(instance.install_version("1.0.0", &version).unwrap());
-        std::fs::write(instance.root.join(file), "changed").unwrap();
-        assert_eq!(std::fs::read_to_string(version.join(file)).unwrap(), "a");
-        assert!(!instance.install_version("1.0.0", &version).unwrap());
     }
 
     #[test]

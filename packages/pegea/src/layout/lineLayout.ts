@@ -264,8 +264,9 @@ export class LineLayout {
       if (this.#get(index, FOLD)) this.unfold(this.#get(index--, LINE))
   }
 
-  /** Moves everything along with the lines of the text. */
-  apply({ before, changes }: Update): void {
+  /** Moves everything along with the lines of the text. Returns where `line` is after that. */
+  apply({ before, changes }: Update, line = 0): number {
+    let moved = line
     for (let index = changes.length - 1; index >= 0; index--) {
       const { from, to, insert } = changes[index]!
       const inserted = insert.lines - 1
@@ -281,19 +282,22 @@ export class LineLayout {
       // From here on, all entries below count from the end.
       this.#moveGap(this.#indexOf(first + 1))
       this.#count -= next - this.#gap
-      this.lineCount += inserted - (last - first)
+      const added = inserted - (last - first)
+      if (first < line) moved += added
+      this.lineCount += added
       this.height += inserted * this.lineHeight - (bottom - top)
       this.version++
       const { blocks } = this
       for (let at = this.blockFrom(first + 1); at < blocks.length; at++) {
         const block = blocks[at]!
-        if (block.line > last) block.line += inserted - (last - first)
+        if (block.line > last) block.line += added
         else {
           block.line = first
           this.#place(block)
         }
       }
     }
+    return Math.max(0, moved)
   }
 
   /** Where the text of a line starts. A hidden line is where the line is that hides it. */

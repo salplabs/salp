@@ -15,6 +15,8 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+#[cfg(not(target_arch = "wasm32"))]
+mod rename;
 mod shared_source;
 pub use shared_source::SharedSource;
 mod subtree;
@@ -26,13 +28,15 @@ pub use file_mutation::{caseless, FileMutation, FileMutationBatch, FileMutationE
 pub use host_error::{host_error_from_fs, io_error_code};
 pub use mem::MemFs;
 #[cfg(feature = "native")]
-pub use native::NativeFs;
+pub use native::{path_metadata, save_open_file, NativeFs};
 pub use path_key::{canonical_path_str, PathKey, PathMapExt, PathSetExt, PathStr};
 pub use path_table::{FileId, PathTable};
 pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use rename::rename_exclusive;
 pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
@@ -253,6 +257,12 @@ pub trait ProjectFs: Send + Sync {
     /// Write bytes, creating parent directories as needed.
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()>;
 
+    /// [`Self::write`] for what the user saves: once it returns, the system has
+    /// the new text on the disk, or the file still has the old one.
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.write(path, bytes)
+    }
+
     /// Publish a new file or append to an existing one without truncating
     /// its original contents on failure. When present, `original_len` is
     /// the length of the original prefix of `bytes`. The caller supplies
@@ -303,6 +313,20 @@ pub trait ProjectFs: Send + Sync {
                 .map(|(path, bytes)| self.write(path, bytes))
                 .collect::<Vec<_>>();
             Ok(in_flight(writes).await)
+        })
+    }
+
+    /// [`Self::save`] for each pair, with the rules of [`Self::write_batch`].
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        Box::pin(async move {
+            let saves = files
+                .iter()
+                .map(|(path, bytes)| self.save(path, bytes))
+                .collect();
+            Ok(in_flight(saves).await)
         })
     }
 
@@ -376,11 +400,13 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
-    /// Publish a staged file only if no other writer has created the destination.
+    /// Move a file, or a folder where the backend can, but never onto anything:
+    /// an `AlreadyExists` error says that the new name is taken. Changing only
+    /// upper and lower case works on disks that ignore it, too.
     fn publish_new<'a>(&'a self, _from: &'a Utf8Path, _to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async {
             Err(FsError::Unsupported {
-                operation: "publish without replacing",
+                operation: "rename without replacing",
             })
         })
     }
@@ -434,7 +460,7 @@ pub trait ProjectFs: Send + Sync {
             Ok(FsMetadata {
                 is_dir,
                 len,
-                modified_ns: None,
+                ..FsMetadata::default()
             })
         })
     }
@@ -558,6 +584,50 @@ pub struct FsMetadata {
     pub is_dir: bool,
     pub len: u64,
     pub modified_ns: Option<u128>,
+    /// Where the system tells when anything about the file last changed. No
+    /// program can set that, so a copy that keeps its modification time shows here.
+    pub version: Option<FileVersion>,
+}
+
+/// Tells a file from what was or will be at its path: when it last changed, and
+/// its number on the disk, as many files can change in one tick of the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileVersion(pub u128);
+
+impl FileVersion {
+    /// `number` is 0 where the system tells none.
+    pub fn new(time_ns: u128, number: u64) -> Self {
+        let time_ns = time_ns.min(u64::MAX.into());
+        Self(time_ns << 64 | u128::from(number))
+    }
+
+    pub fn time_ns(self) -> u128 {
+        self.0 >> 64
+    }
+
+    pub fn number(self) -> u64 {
+        self.0 as u64
+    }
+
+    /// Half the size, for comparing alone. Two versions that differ only in
+    /// their time or only in their number still differ.
+    pub fn short(self) -> u64 {
+        self.time_ns() as u64 ^ self.number().rotate_right(24)
+    }
+}
+
+impl FsMetadata {
+    /// What tells whether a file changed. Programs can set a modification time
+    /// back, so it only counts where the system keeps no other.
+    pub fn version(&self) -> Option<FileVersion> {
+        let modified = || Some(FileVersion::new(self.modified_ns?, 0));
+        self.version.or_else(modified)
+    }
+
+    /// Whether both describe the same contents.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        (self.is_dir, self.len, self.version()) == (other.is_dir, other.len, other.version())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

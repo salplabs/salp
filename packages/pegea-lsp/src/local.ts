@@ -58,7 +58,7 @@ export class Local {
     let problem = -1
     const check = pause(signal => {
       const { selection, text } = model
-      if (selection.ranges.length !== 1 || view.input.composing) return
+      if (selection.ranges.length !== 1 || view.input.composed) return
       const { head, anchor } = mainRange(selection)
       const position = positionOf(text, head)
       const at = { textDocument, position }

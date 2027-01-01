@@ -29,6 +29,11 @@ mod debugger;
 mod device;
 mod drafts;
 mod error;
+#[cfg(all(
+    any(feature = "build", feature = "language"),
+    not(target_arch = "wasm32")
+))]
+mod follow;
 mod fs;
 mod host;
 mod http;

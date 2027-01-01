@@ -68,7 +68,7 @@ function mountStudio(
     historyGeneration,
     historyEpoch: () => epoch,
     blockAt: () => null,
-    canEdit: () => true,
+    canEdit: (_cell: { x: number }): boolean => true,
     apply: vi.fn(async (_edits: StudioEdit[]) => 1),
     canUndo: (): boolean => false,
     canRedo: (): boolean => false,
@@ -78,7 +78,7 @@ function mountStudio(
     contentBounds: () => null,
     planeY: () => 0,
     isSolid: () => false,
-    readBox: async () => [],
+    readBox: async (): ReturnType<VoxelStudioSource['readBox']> => [],
     attach: () => () => {},
     usedBlocks: () => []
   } satisfies VoxelStudioSource
@@ -221,6 +221,27 @@ describe('world studio commits', () => {
       [2, 3, 4],
       [9]
     ])
+  })
+
+  it('keeps a chest at the right edge when ArrowRight and Enter would move it outside', async () => {
+    const { studio, source } = mountStudio()
+    const cell = { x: source.limits().max.x, y: 1, z: 1 }
+    const chest = { name: 'minecraft:chest', states: {}, version: 1 }
+    source.canEdit = ({ x }) => x <= cell.x
+    source.readBox = async () => [
+      { ...cell, block: chest, voxelData: { positionData: [10, 0, 0] } }
+    ]
+    studio.setSelection({ min: cell, max: cell })
+    await studio.moveSelection()
+    for (const key of ['ArrowRight', 'Enter']) {
+      await whenSettled()
+      studio.onKeyDown(new KeyboardEvent('keydown', { key }))
+    }
+    await flushPromises()
+    expect(source.apply).not.toHaveBeenCalled()
+    expect(studio.persistTransientState().selection).toEqual({ min: cell, max: cell })
+    expect(studio.placement[0]()?.anchor.x).toBe(cell.x + 1)
+    expect(message()?.title).toContain('editable area')
   })
 
   it('moves a disjoint selection without shifting earlier edits for every cleared cell', async () => {

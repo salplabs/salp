@@ -3,7 +3,7 @@
 //! lists.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::{IntoDiagnostic, Result};
@@ -14,7 +14,7 @@ use salp_protocol::{ExportChannel, ExportRequest};
 use salp_service::ci::size;
 use salp_service::{ExportBuild, ExportFiles};
 
-use super::archive_reuse::{self, ArchiveKey, Previous, Records, Written};
+use super::archive_reuse::{self, Archive, Previous, Records, Seen};
 use super::watch::{source_exclusions, ProjectWatcher};
 use super::{print_build_stats, project_root, ui, ProjectRoot};
 use crate::cli::ArchiveFormat;
@@ -156,7 +156,7 @@ pub async fn run(mut args: ExportArgs) -> Result<()> {
             .filter(|path| path.is_dir())
             .chain(new_lock.map(PathBuf::as_path))
             .filter_map(|path| path.canonicalize().ok())
-            .filter_map(|path| Written::read(&path))
+            .filter_map(Seen::read)
             .collect::<Vec<_>>();
         if std::mem::take(&mut first) {
             eprintln!("{} for changes (Ctrl+C to stop)", ui::heading("Watching"));
@@ -335,30 +335,22 @@ impl Setup {
         })
     }
 
-    /// The key under which unchanged archives are kept.
+    /// The key under which unchanged archives are kept: everything besides the
+    /// sources that decides what is in them.
     async fn reuse_key(
         &self,
         plan: &Plan,
         args: &ExportArgs,
         project: &ProjectRoot,
-    ) -> Option<ArchiveKey> {
-        let settings = &plan.settings;
+    ) -> Option<String> {
         args.versions.history()?;
-        Some(ArchiveKey {
-            salp: salp_build(),
-            config: self.config_source.clone(),
-            profile: settings.profile.clone(),
-            mode: settings.mode.as_str().to_owned(),
-            strict: settings.strict,
-            format: settings.format.extension().to_owned(),
-            versioned: plan.versioned,
-            packs: settings.packs.clone(),
-            world: plan.world.clone(),
-            channel: settings.channel.clone(),
-            minimum: settings.min_version,
-            label: settings.label.clone(),
-            pipeline: archive_reuse::pipeline_key(project).await?,
-        })
+        let pipeline = archive_reuse::pipeline_key(project).await?;
+        Some(salp_cache::fingerprint([
+            salp_build().as_str(),
+            &self.config_source,
+            &format!("{:?} {}", plan.settings, plan.versioned),
+            &pipeline,
+        ]))
     }
 }
 
@@ -410,16 +402,16 @@ pub(super) async fn make(args: &ExportArgs, project: &ProjectRoot) -> Result<Run
 
 /// What a run needs to keep an export's archives next time.
 struct Reuse {
-    key: ArchiveKey,
+    key: String,
     /// The packaged world's files before the build read them; empty for pack
     /// archives, `None` when they can't be trusted by metadata.
-    world: Option<Vec<Written>>,
+    world: Option<Vec<Seen>>,
     previous: Option<Previous>,
 }
 
 impl Setup {
     async fn make(&self, args: &ExportArgs, project: &ProjectRoot, run: &mut Run) -> Result<()> {
-        let started = SystemTime::now();
+        let started = salp_project::now_ns();
         let mut records = Records::load(project, &self.config);
         let mut reuse = Vec::new();
         for plan in &self.plans {
@@ -744,15 +736,14 @@ impl Setup {
             written.push(path);
         }
         let export_report = salp_service::export_report(contents, &archives);
+        let mut recorded = Vec::new();
         for (path, (_, bytes)) in written.iter().zip(archives) {
+            let hash = salp_cache::hash(&bytes);
             write_archive(path, bytes, changed)?;
+            recorded.extend(Archive::written(path, hash));
         }
         if let (Some(reuse), Some(manifests)) = (reuse, manifests) {
-            let archives = written
-                .iter()
-                .map(|path| Written::read(path))
-                .collect::<Option<Vec<_>>>();
-            if let Some(archives) = archives {
+            if recorded.len() == written.len() {
                 archive_reuse::record(
                     project.fs.root(),
                     &plan.destination,
@@ -766,25 +757,22 @@ impl Setup {
                     world.clone(),
                     version,
                     allocation.as_ref(),
-                    archives,
+                    recorded.clone(),
                 );
             }
         }
         // Each version gets a new name; drop the archives the last export here
         // wrote, unless something changed them since.
         if plan.versioned {
-            let archives = written
-                .iter()
-                .filter_map(|path| Written::read(path))
-                .collect();
             let replaced =
-                archive_reuse::replace_written(project.fs.root(), &plan.destination, archives);
+                archive_reuse::replace_written(project.fs.root(), &plan.destination, recorded);
             for archive in replaced {
-                if !written.contains(&archive.path)
-                    && archive.unchanged()
-                    && std::fs::remove_file(&archive.path).is_ok()
+                let path = &archive.file.path;
+                if !written.contains(path)
+                    && archive.holds_ours()
+                    && std::fs::remove_file(path).is_ok()
                 {
-                    changed.push(archive.path);
+                    changed.push(archive.file.path);
                 }
             }
         }

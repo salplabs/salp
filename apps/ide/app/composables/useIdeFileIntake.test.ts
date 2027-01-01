@@ -114,6 +114,41 @@ const file = (name: string, content = '{"minecraft:entity": {}}'): OpenedFile =>
   write: vi.fn(async () => {})
 })
 
+it('releases native grants after intake unless a tab still needs them', async () => {
+  const f = setup()
+  const original = { ...file('loose.txt'), release: vi.fn() }
+  const duplicate = { ...original, release: vi.fn() }
+  const project = { ...file('cow.json'), path: '/projects/demo/cow.json', release: vi.fn() }
+  const failed = { ...file('failed.txt'), release: vi.fn() }
+  const archive = { ...file('demo.zip'), release: vi.fn() }
+  f.open.mockImplementation(async path => {
+    if (path.endsWith('loose.txt')) f.documents.open({ path, content: 'text', preview: false })
+  })
+  vi.mocked(pickOpenedFiles).mockResolvedValueOnce([original, project, failed, archive])
+  await f.intake.pick()
+  const path = f.open.mock.calls[0]![0]
+  expect(f.files.list()).toEqual([path])
+  for (const entry of [project, failed, archive]) expect(entry.release).toHaveBeenCalledOnce()
+  await vi.mocked(listenFileLaunch).mock.calls[0]![0]([duplicate])
+  expect(duplicate.release).toHaveBeenCalledOnce()
+  expect(original.release).not.toHaveBeenCalled()
+  f.files.retainShown(new Set([path]))
+  f.files.retainShown(new Set())
+  expect(original.release).toHaveBeenCalledOnce()
+})
+
+it('releases picks abandoned while waiting for the workspace', async () => {
+  const ready = Promise.withResolvers<void>()
+  const f = setup(true, ready.promise)
+  const picked = { ...file('pick.json'), release: vi.fn() }
+  vi.mocked(pickOpenedFiles).mockResolvedValueOnce([picked])
+  const picking = f.intake.pick()
+  f.wrapper.unmount()
+  ready.resolve()
+  await picking
+  expect(picked.release).toHaveBeenCalledOnce()
+})
+
 it('opens loose files without creating a project and keeps their save destination', async () => {
   const f = setup(false)
   const input = file('arbitrary.json')

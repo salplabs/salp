@@ -4,6 +4,7 @@ import { StickyLines } from '../extensions/stickyLines'
 import { pasteFromClipboard } from '../features/clipboard'
 import { json } from '../language/json'
 import { MarkSet } from '../marks/markSet'
+import { insertText } from '../model/commands'
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { insertNewline } from '../model/newline'
@@ -92,7 +93,7 @@ describe('another document in the same view', () => {
     const next = modelOf('two')
     view.open(next)
     expect(field.value).toBe('')
-    expect(view.input.composing).toBe(false)
+    expect(view.input.composed).toBeUndefined()
     field.dispatchEvent(new Event('compositionend', { bubbles: true }))
     expect([model.text.toString(), next.text.toString()]).toEqual(['one', 'two'])
     view.dispose()
@@ -196,6 +197,32 @@ it('wraps lines and moves through their rows', () => {
   expect(model.text.lineAt(mainRange(model.selection).head)).toBe(0)
   moveByRows(view, -99, false, goals)
   expect(mainRange(model.selection).head).toBe(0)
+  view.dispose()
+})
+
+it('keeps the column beyond an emoji at the edge of a long line slice', () => {
+  const first = 'a'.repeat(5000)
+  const second = 'b'.repeat(3999) + '😀' + 'c'.repeat(2000)
+  const { model, view } = create(first + '\n' + second, { wraps: false })
+  model.select(singleSelection(first.length))
+  moveByRows(view, 1, false)
+  expect(mainRange(model.selection).head).toBe(first.length + 1 + 5000)
+  insertText(model, 'x')
+  expect(model.text.toString()).toBe(
+    first + '\n' + second.slice(0, 5000) + 'x' + second.slice(5000)
+  )
+  view.dispose()
+})
+
+it('counts tabs and wide characters across long row slices in both directions', () => {
+  const first = 'a'.repeat(3999) + '界\t' + 'a'.repeat(1000)
+  const second = 'b'.repeat(3999) + '😀\t' + 'c'.repeat(2000)
+  const { model, view } = create(first + '\n' + second, { wraps: false, tabSize: 4 })
+  model.select(singleSelection(first.length))
+  expect(moveByRows(view, 1, false)).toEqual([5004])
+  expect(mainRange(model.selection).head).toBe(first.length + 1 + 5002)
+  moveByRows(view, -1, false)
+  expect(mainRange(model.selection).head).toBe(first.length)
   view.dispose()
 })
 
@@ -590,6 +617,27 @@ it('adds rows in batches while it scrolls, and always has those on the screen', 
     }
   }
   expect(changes).toBeLessThan(scrolls / 2)
+  view.dispose()
+})
+
+it('keeps the lines on the screen when others change above and below them', () => {
+  const { view, model } = create(
+    Array.from({ length: 200 }, (_, line) => `line ${line}`).join('\n')
+  )
+  view.dom.scrollTop = 1000
+  view.dom.dispatchEvent(new Event('scroll'))
+  view.flush()
+  expect(rowOf(view, 50)).toBe('line 50')
+  const added = (line: number, insert: string) => {
+    const at = model.text.lineStart(line)
+    return { from: at, to: at, insert: model.text.create(insert) }
+  }
+  const start = model.text.lineStart(20)
+  const removed = { from: start, to: model.text.lineStart(21), insert: model.text.create('') }
+  model.edit({ changes: [added(10, 'a\nb\nc\n'), removed, added(150, 'd\ne\nf\ng\n')] })
+  view.flush()
+  expect(view.scrollTop).toBe(1040)
+  expect(rowOf(view, 52)).toBe('line 50')
   view.dispose()
 })
 

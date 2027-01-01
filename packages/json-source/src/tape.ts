@@ -838,7 +838,9 @@ export class Tape<T extends Source = Text> {
     let named = container
     while (named !== NONE && entries.key[named]! < 0) named = entries.parent[named]!
     const around = named === NONE ? NONE : entries.key[named]!
-    const stop = this.readBody(isObject, position, isFirst, 0, around, isResync)
+    let level = 0
+    for (let at = entries.parent[container]!; at !== NONE; at = entries.parent[at]!) level++
+    const stop = this.readBody(isObject, position, isFirst, level, around, isResync)
     if (stop < 0 || (this.stoppedAtClose && stop !== close + 1)) return false
     if (this.stoppedAtClose) next = end
     const { count } = this.comments

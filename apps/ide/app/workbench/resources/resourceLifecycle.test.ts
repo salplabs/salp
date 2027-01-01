@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createBinaryResource, createDocumentResource } from './editorResources'
+import { createBinaryResource } from './binaryResource'
+import { createDocumentResource } from './editorResources'
 
 type Kind = 'document' | 'binary'
 function resourceFor(

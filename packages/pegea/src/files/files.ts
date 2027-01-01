@@ -1,4 +1,5 @@
 import type { EditorDocument } from '../model/document'
+import { startsPair } from '../text/columns'
 import type { Text } from '../text/text'
 
 /** Small enough that taking in one part never delays a frame. */
@@ -60,7 +61,13 @@ export function appendText(document: EditorDocument, part: string): void {
 /** The document as a file, without joining it into one string. */
 export function toBlob(text: Text, ending: LineEnding = '\n'): Blob {
   const parts: string[] = []
-  for (const chunk of text.chunks())
-    parts.push(ending === '\n' ? chunk : chunk.replaceAll('\n', ending))
+  let high = ''
+  for (const chunk of text.chunks()) {
+    // Blob encodes each part separately, even when a character spans two chunks.
+    const part = high + (ending === '\n' ? chunk : chunk.replaceAll('\n', ending))
+    high = startsPair(part, part.length - 1) ? part.slice(-1) : ''
+    parts.push(high ? part.slice(0, -1) : part)
+  }
+  if (high) parts.push(high)
   return new Blob(parts, { type: 'text/plain' })
 }

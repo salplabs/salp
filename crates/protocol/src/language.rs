@@ -13,6 +13,17 @@ pub struct LspMessageBatch {
     pub pending: bool,
 }
 
+/// What other programs changed in the project, once the session has taken it in.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspOutsideChanges {
+    pub batch: LspMessageBatch,
+    pub paths: Vec<String>,
+    /// Any other file may have changed too: the session read them all again.
+    pub everything: bool,
+}
+
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

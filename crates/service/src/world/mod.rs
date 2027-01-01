@@ -241,25 +241,11 @@ impl WorldStores {
     }
 }
 
-/// Convert a world block read into the protocol's JSON block representation.
-pub(crate) fn block_read_wire(
-    read: salp_world::WorldBlockRead,
-) -> Result<salp_protocol::WorldBlockReadResult, HostError> {
-    block_read_parts_wire(read.palette, read.indices, read.voxel_data)
-}
-
 fn structure_block_read_wire(
     read: salp_bedrock_formats::StructureBlockRead,
 ) -> Result<salp_protocol::WorldBlockReadResult, HostError> {
-    block_read_parts_wire(read.palette, read.indices, read.voxel_data)
-}
-
-fn block_read_parts_wire(
-    palette: Vec<salp_bedrock_formats::McStructureBlock>,
-    indices: Vec<u32>,
-    voxel_data: std::collections::BTreeMap<u32, salp_bedrock_formats::VoxelCellData>,
-) -> Result<salp_protocol::WorldBlockReadResult, HostError> {
-    let palette = palette
+    let palette = read
+        .palette
         .into_iter()
         .map(|block| {
             serde_json::to_value(block)
@@ -269,8 +255,9 @@ fn block_read_parts_wire(
         .collect::<Result<_, _>>()?;
     Ok(salp_protocol::WorldBlockReadResult {
         palette,
-        indices,
-        voxel_data,
+        indices: read.indices,
+        secondary_indices: Vec::new(),
+        voxel_data: read.voxel_data,
     })
 }
 
@@ -397,9 +384,9 @@ pub(crate) async fn handle<H: Host>(
         WorldRequest::ApplyEdits(req) => {
             WorldResponse::EditSummary(preview::apply_world_edits(state, req).await?.into())
         }
-        WorldRequest::ReadBlocks(req) => WorldResponse::BlockRead(block_read_wire(
-            preview::read_world_blocks(state, req).await?,
-        )?),
+        WorldRequest::ReadBlocks(req) => {
+            WorldResponse::BlockRead(preview::read_world_blocks(state, req).await?)
+        }
         WorldRequest::SaveSession(req) => WorldResponse::Saved {
             revision: preview::save_world_session(state, req).await?,
         },

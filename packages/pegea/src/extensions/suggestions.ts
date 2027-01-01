@@ -21,7 +21,7 @@ export function suggestions(
   const selection = () => mainRange(model.selection)
   const allowed = () =>
     !view.options.readOnly &&
-    !view.input.composing &&
+    !view.input.composed &&
     model.selection.ranges.length === 1 &&
     isCaret(selection()) &&
     !blocked()

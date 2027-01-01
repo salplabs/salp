@@ -1,7 +1,7 @@
 import { OBJECT, NONE, Edits, type Tape } from '@salplabs/json-source/tape'
-import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { Changes } from '@salplabs/pegea/document'
 import {
+  ANIMATION_CURVES_VERSION,
   animationDocumentValue,
   animationEditorDataValue,
   boneToValue,
@@ -122,7 +122,7 @@ export function animationEdits(
   return edits.finish()
 }
 
-/** Version 2 mirrors just the authored bones with handles. A partial clip
+/** The sidecar mirrors just the authored bones with handles. A partial clip
  * must keep its parent when another curved bone still lives there. */
 export function curveEdits(
   tape: Tape,
@@ -135,7 +135,7 @@ export function curveEdits(
   if (
     before?.editorDataPresent &&
     after?.editorDataPresent &&
-    jsonEquals(tape.value(tape.named(0, 'version')), 2)
+    tape.value(tape.named(0, 'version')) === ANIMATION_CURVES_VERSION
   ) {
     const left = animationEditorDataValue(changedAnimations(before, after))!
     const right = animationEditorDataValue(changedAnimations(after, before))!

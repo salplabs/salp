@@ -112,29 +112,34 @@ export interface ScrollPlace {
 /** Shows an {@link EditorModel}. Its work depends on the visible lines, never on the document's. */
 export class EditorView {
   readonly dom = document.createElement('div')
-  readonly canvas: HTMLElement
-  readonly content: HTMLElement
+  readonly canvas: HTMLElement = part('canvas', this.dom)
+  readonly #underLayer = part('layer', this.canvas)
+  readonly #gutter = part('gutter', this.canvas)
+  readonly content: HTMLElement = part('content', this.canvas)
+  readonly #overLayer = part('layer', this.canvas)
+  readonly #caretLayer = part('layer', this.canvas)
   /** Holds what is between the lines, above the text. */
-  readonly blockLayer: HTMLElement
-  tabSize: number
-  indentUnit: string
+  readonly blockLayer: HTMLElement = part('blocks', this.canvas)
+  readonly #layers = [
+    this.content,
+    this.#underLayer,
+    this.#overLayer,
+    this.#caretLayer,
+    this.blockLayer
+  ]
+  declare tabSize: number
+  declare indentUnit: string
   /** The columns that carets aim for while they move up and down. */
   columnGoals: readonly number[] | undefined
   /** Touch devices select text and draw the caret themselves. */
   readonly nativeSelection = matchMedia('(pointer: coarse)').matches
-  readonly layout: LineLayout
-
-  readonly #gutter: HTMLElement
+  declare readonly layout: LineLayout
   #numbers?: LineNumbers
-  readonly #underLayer: HTMLElement
-  readonly #overLayer: HTMLElement
-  readonly #caretLayer: HTMLElement
-  readonly #layers: HTMLElement[] = []
   /** @internal */
-  readonly rows: Rows
+  declare readonly rows: Rows
   readonly #domPainter: Painter
   /** @internal */
-  readonly input: InputHandler
+  declare readonly input: InputHandler
   /** @internal */
   readonly vertical = new ScrollAxis()
   /** @internal */
@@ -174,13 +179,13 @@ export class EditorView {
   #knownColors = 0
   /** Below the text, above it, and in the gutter. */
   /** @internal */
-  under!: Boxes
+  declare under: Boxes
   /** @internal */
-  over!: Boxes
+  declare over: Boxes
   /** @internal */
-  carets!: Boxes
+  declare carets: Boxes
   /** @internal */
-  icons!: Boxes
+  declare icons: Boxes
   /** Marks that are shown as boxes. */
   readonly #markSets: MarkSet[] = []
   get shownMarks(): readonly MarkSet[] {
@@ -232,14 +237,7 @@ export class EditorView {
     installStyle()
     this.dom.className = `salp-code${this.nativeSelection ? ' salp-code-native' : ''}`
     this.dom.style.tabSize = String(this.tabSize)
-    this.canvas = part('canvas', this.dom)
-    this.#underLayer = this.#createLayer()
-    this.#gutter = part('gutter', this.canvas)
     this.#gutter.setAttribute('aria-hidden', 'true')
-    this.content = part('content', this.canvas)
-    this.#overLayer = this.#createLayer()
-    this.#caretLayer = this.#createLayer()
-    this.blockLayer = this.#createLayer('blocks')
     this.#blocks = new Blocks(this.blockLayer, this.layout, isUrgent => {
       this.requestRender()
       if (isUrgent) this.flush()
@@ -299,7 +297,7 @@ export class EditorView {
     this.#lineCount = this.#columns = this.#anchorLine = this.#anchorTop = 0
     this.#hoveredLine = this.#revealed = -1
     this.#brokenLine = this.#pairedAt = -1
-    this.#brokenText = this.#pairedText = this.pair = undefined
+    this.#brokenText = this.#pairedText = this.#pair = undefined
     this.#breaks = null
     this.columnGoals = undefined
     this.#revealCaret = this.#isDepthKnown = this.#isTyping = false
@@ -314,12 +312,6 @@ export class EditorView {
     if (line === hoveredLine) return
     this.#hoveredLine = line
     if (this.gutterHint || line < 0 !== hoveredLine < 0) this.requestRender()
-  }
-
-  #createLayer(name = 'layer'): HTMLElement {
-    const layer = part(name, this.canvas)
-    this.#layers.push(layer)
-    return layer
   }
 
   get indentation(): Indentation {
@@ -365,7 +357,6 @@ export class EditorView {
     this.#createBoxes()
     this.rows.setPainter(surface?.createPainter(this.#domPainter) ?? this.#domPainter)
     clearTimeout(this.#blinkTimer)
-    for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
     // Waiting for the next frame would show an empty one, unless there was none yet.
     if (this.rows.all.length) this.#render()
@@ -373,6 +364,7 @@ export class EditorView {
   }
 
   #configureSurface(): void {
+    for (const row of this.rows.all) row.gap = row.left = NaN
     // It is measured again once it can be seen.
     if (!this.height) return
     this.#knownColors = PALETTE.length
@@ -451,11 +443,11 @@ export class EditorView {
   /** What happens before typed text is inserted. Returning true means that it is done. */
   readonly textHandlers: ((text: string) => boolean)[] = []
   /** Called after text was typed, by whichever keyboard. */
-  onTyped: ((text: string) => void) | undefined
+  declare onTyped: ((text: string) => void) | undefined
   /** What happens on a click in the gutter. Returning true means that it is done. */
   readonly gutterHandlers: ((line: number, part: GutterPart, event: MouseEvent) => boolean)[] = []
   /** What a click on an icon would add, shown while the pointer is there. */
-  gutterHint: { readonly paint: number; readonly icon: string } | undefined
+  declare gutterHint: { readonly paint: number; readonly icon: string } | undefined
 
   /** Shows marks as boxes and icons. Their values come from `markValue`. */
   showMarks(marks: MarkSet): () => void {
@@ -537,7 +529,6 @@ export class EditorView {
     }
     // The gutter depends on the font as well.
     this.#lineCount = 0
-    for (const row of this.rows.all) row.gap = row.left = NaN
     this.#configureSurface()
     this.#showSize()
   }
@@ -676,7 +667,7 @@ export class EditorView {
       : this.#closestOffset(row, clientX, clientY)
     // The end of a wrapped row is the start of the next one.
     if (row.isWrapped && !row.endsLine && offset === row.text.length)
-      return row.from + characterAt(row.text, offset - 1)[0]
+      return moveByCharacter(text, row.from + offset, -1)
     return row.from + offset
   }
 
@@ -717,8 +708,8 @@ export class EditorView {
     const place = this.placeOf(position)
     if (!place) return null
     const box = this.dom.getBoundingClientRect()
-    const left = place.left + this.horizontal.base - this.horizontal.offset
-    const top = box.top + place.top + this.vertical.base - this.vertical.offset
+    const left = place.left - this.horizontal.position
+    const top = box.top + place.top - this.vertical.position
     return { left: box.left + this.gutterWidth + left, top, bottom: top + this.lineHeight }
   }
 
@@ -844,7 +835,7 @@ export class EditorView {
     this.requestRender()
   }
 
-  foldSource?: (line: number) => number
+  declare foldSource?: (line: number) => number
   /** How many lines below a line belong to it: up to the bracket that closes, or by indentation. */
   foldableBelow(line: number, reader = new LineReader(this.model.text)): number {
     const supplied = this.foldSource?.(line)
@@ -935,17 +926,10 @@ export class EditorView {
   readonly #updated = (update: Update): void => {
     const { before, after, changes } = update
     if (changes.length) {
-      const [first] = changes
-      const isAbove = before.lineAt(first!.from) < this.#anchorLine
       this.input.follow(changes)
-      this.layout.apply(update)
-      this.rows.apply(update)
       // Edits above the screen, for example from another editor, must not move what is on it.
-      if (isAbove)
-        this.#anchorLine = Math.max(
-          0,
-          Math.min(this.#anchorLine + after.lines - before.lines, after.lines - 1)
-        )
+      this.#anchorLine = this.layout.apply(update, this.#anchorLine)
+      this.rows.apply(update)
     } else if (before !== after) this.rows.isOutdated = true
     if (before !== after) {
       this.#textChanged = true
@@ -1213,7 +1197,7 @@ export class EditorView {
     this.#readBrackets()
     const { widestColumn } = rows
     // The browser owns the row that it edits until the composition ends.
-    if (!this.input.composing || !this.nativeSelection)
+    if (!this.input.composed || !this.nativeSelection)
       rows.update(text, this.plan, this.#textChanged)
     this.#textChanged = false
     if (rows.widestColumn !== widestColumn && !this.#columns) {
@@ -1328,7 +1312,7 @@ export class EditorView {
       if (gutterWidth !== this.gutterWidth) {
         this.gutterWidth = gutterWidth
         const left = `${gutterWidth}px`
-        this.#gutter.style.width = this.content.style.left = left
+        this.#gutter.style.width = left
         for (const layer of this.#layers) layer.style.left = left
       }
     }
@@ -1460,12 +1444,17 @@ export class EditorView {
     over.start()
     carets.start()
     icons.start()
-    if (this.plan.lastVisible >= this.plan.firstVisible) {
+    const { firstVisible, lastVisible } = this.plan
+    if (lastVisible >= firstVisible) {
+      const { all } = this.rows
+      const from = all[firstVisible]!.from
+      const last = all[lastVisible]!
+      const to = last.from + last.text.length
       this.#placeActiveLine()
-      this.#placeMarks()
+      this.#placeMarks(from, to)
       for (let i = 0; i < this.boxPainters.length; i++) this.boxPainters[i]!()
-      this.#placeSelection()
-      this.#placeBracketPair()
+      this.#placeSelection(from, to)
+      this.#placeBracketPair(from, to)
       this.#placeUnusual()
       this.#placeFolds()
       const hinted = this.gutterHint && this.rows.get(this.#hoveredLine)
@@ -1492,11 +1481,9 @@ export class EditorView {
     boxes.place(paint, -this.gutterWidth, row.top, width, this.lineHeight)
   }
 
-  #placeMarks(): void {
+  #placeMarks(visibleFrom: number, visibleTo: number): void {
     const { marks, rows, plan, lineHeight, under, over, icons } = this
     const { all } = rows
-    const visibleFrom = all[plan.firstVisible]!.from
-    const visibleTo = all[plan.lastVisible]!.from + all[plan.lastVisible]!.text.length
     for (let at = 0; at < this.#markSets.length; at++) {
       const set = this.#markSets[at]!
       if (!set.length) continue
@@ -1595,12 +1582,9 @@ export class EditorView {
     }
   }
 
-  #placeSelection(): void {
-    const { rows, plan, carets, lineHeight } = this
+  #placeSelection(visibleFrom: number, visibleTo: number): void {
+    const { carets, lineHeight } = this
     const { ranges } = this.model.selection
-    const visibleFrom = rows.all[plan.firstVisible]!.from
-    const last = rows.all[plan.lastVisible]!
-    const visibleTo = last.from + last.text.length
     // Ranges are sorted, so the first visible one can be found without looking at all of them.
     let index = 0
     for (let high = ranges.length; index < high;) {
@@ -1625,25 +1609,26 @@ export class EditorView {
   }
 
   /** Frames the bracket next to the caret and the one that it belongs to. */
-  #placeBracketPair(): void {
+  #placeBracketPair(from: number, to: number): void {
     const { text, selection } = this.model
     const range = mainRange(selection)
     if (!this.model.language.findBrackets || !isCaret(range) || !this.input.focused) return
-    const { pair } = this
+    let pair = this.#pair
     const seen = Math.max(range.head, this.endOfView)
     // The other one may have come into view.
     const isUnknown = pair && pair.to < 0 && seen > this.#pairSoughtTo
     const hasMoved = range.head !== this.#pairedAt || text !== this.#pairedText
-    if (hasMoved) this.pair = undefined
+    if (hasMoved) pair = undefined
     if ((hasMoved || isUnknown) && this.knowsBrackets(seen)) {
       this.#pairedAt = range.head
       this.#pairedText = text
       this.#pairSoughtTo = Math.min(text.length, seen + SOUGHT_AHEAD)
-      this.pair = bracketPair(text, range.head, this.#pairSoughtTo)
+      pair = bracketPair(text, range.head, this.#pairSoughtTo)
     }
-    if (!this.pair) return
-    this.#placeFrame(this.pair.from)
-    if (this.pair.to >= 0) this.#placeFrame(this.pair.to)
+    this.#pair = pair
+    if (!pair) return
+    this.#placeFrame(pair.from, from, to)
+    this.#placeFrame(pair.to, from, to)
   }
 
   /** What is much farther away than this is not looked for, because that could be a lot to read. */
@@ -1655,13 +1640,10 @@ export class EditorView {
   #pairedAt = -1
   #pairedText: Text | undefined
   #pairSoughtTo = 0
-  private pair: { readonly from: number; readonly to: number } | undefined
+  #pair: { readonly from: number; readonly to: number } | undefined
 
-  #placeFrame(position: number): void {
-    const { all } = this.rows
-    const { firstVisible, lastVisible } = this.plan
-    const last = all[lastVisible]!
-    if (position < all[firstVisible]!.from || position >= last.from + last.text.length) return
+  #placeFrame(position: number, from: number, to: number): void {
+    if (position < from || position >= to) return
     const paint = paintOf(BRACKET_PAIR, OUTLINE)
     this.#placeRange(position, position + 1, this.under, paint, 1, this.lineHeight - 2, false)
   }

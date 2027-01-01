@@ -4,7 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use tokio::fs;
 
 use crate::path_util::{project_child, project_path};
-use crate::{DirEntry, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
+use crate::{DirEntry, FileVersion, FsError, FsFuture, FsMetadata, ProjectFs, Walk, WalkFile};
 
 /// Native filesystem rooted at `root`. Relative paths are resolved under it.
 ///
@@ -333,7 +333,7 @@ impl NativeFs {
                         let result = if full_disk.load(Ordering::Relaxed) {
                             Err(std::io::ErrorKind::StorageFull.into())
                         } else {
-                            write_file(&full, bytes.bytes())
+                            write_file(&full, bytes.bytes()).map(drop)
                         };
                         if let Err(error) = &result {
                             if error.kind() == std::io::ErrorKind::StorageFull {
@@ -670,7 +670,7 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> 
 ///
 /// An existing file isn't emptied first: cutting off what is too long and writing
 /// over the rest takes half the time, as the blocks are not freed in between.
-fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -691,7 +691,134 @@ fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         return Err(error);
     }
-    Ok(())
+    Ok(file)
+}
+
+/// [`write_file`] for what can't be built again: a full disk leaves the old text.
+///
+/// The end of a longer text needs space for sure, so it comes first. The rest can
+/// need some too, as a file may share its blocks with a copy or a snapshot. A file
+/// that is replaced instead would lose its links and tags, and give its folder a
+/// new time, after which discovery walks the project again.
+///
+/// `sync` is [`on_disk`] for what the user saves. On a full disk, APFS accepts new
+/// text for a file that shares its blocks and drops it later; only `fsync` tells.
+/// Tests pass an error here, as that takes a full volume with a cloned file.
+fn save_over(
+    file: &mut std::fs::File,
+    bytes: &[u8],
+    mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut old = Vec::new();
+    file.read_to_end(&mut old)?;
+    if old.is_empty() && bytes.is_empty() {
+        return file.set_modified(std::time::SystemTime::now());
+    }
+    let (start, end) = bytes.split_at(bytes.len().min(old.len()));
+    let save = || {
+        if !end.is_empty() {
+            write(file, end)?;
+        }
+        file.rewind()?;
+        write(file, start)?;
+        if bytes.len() < old.len() {
+            file.set_len(bytes.len() as u64)?;
+        }
+        sync(file)
+    };
+    save().inspect_err(|_| {
+        // What was written over has blocks of its own by now. Where that ended,
+        // this can fail as well, but from there on the old text is still there.
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.write_all(&old);
+        let _ = file.set_len(old.len() as u64);
+    })
+}
+
+/// [`save_over`] for the file at `path`. A new one that fails is gone again.
+fn save_file(
+    path: &Path,
+    bytes: &[u8],
+    write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind::{AlreadyExists, NotFound};
+    let mut existing = std::fs::OpenOptions::new();
+    existing.read(true).write(true);
+    let mut file = match existing.open(path) {
+        Err(error) if error.kind() == NotFound => {
+            match existing.clone().create_new(true).open(path) {
+                Ok(mut file) => {
+                    return save_over(&mut file, bytes, write, sync)
+                        .inspect_err(|_| remove_created(&file, path));
+                }
+                // Another program was faster.
+                Err(error) if error.kind() == AlreadyExists => existing.open(path)?,
+                Err(error) => return Err(error),
+            }
+        }
+        file => file?,
+    };
+    save_over(&mut file, bytes, write, sync)
+}
+
+/// [`ProjectFs::save`] for a file that is already open, for reading and writing.
+pub fn save_open_file(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    std::io::Seek::rewind(file)?;
+    save_over(file, bytes, std::io::Write::write_all, on_disk)
+}
+
+/// Wait until the system has given a file's contents to the disk. On macOS,
+/// `sync_data` would also wait for the disk to empty its own cache.
+fn on_disk(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let synced = {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn fsync(file: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: the file is open.
+        match unsafe { fsync(file.as_raw_fd()) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let synced = file.sync_data();
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    // Some network volumes can't tell.
+    synced.or_else(|error| match error.kind() {
+        InvalidInput | Unsupported => Ok(()),
+        _ => Err(error),
+    })
+}
+
+impl NativeFs {
+    fn save_synced<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+        bytes: &'a [u8],
+        sync: fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let full = self.resolve_mut(path)?;
+            if let Some(parent) = full.parent() {
+                self.prepare_internal(parent).await;
+                fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
+            }
+            let bytes = bytes.to_vec();
+            tokio::task::spawn_blocking(move || {
+                save_file(&full, &bytes, std::io::Write::write_all, sync)
+            })
+            .await
+            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+            .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
+        })
+    }
 }
 
 impl ProjectFs for NativeFs {
@@ -902,20 +1029,11 @@ impl ProjectFs for NativeFs {
     }
 
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            let full = self.resolve_mut(path)?;
-            if let Some(parent) = full.parent() {
-                self.prepare_internal(parent).await;
-                fs::create_dir_all(parent)
-                    .await
-                    .map_err(|e| FsError::from_io(path.to_owned(), "create directory", e))?;
-            }
-            let bytes = bytes.to_vec();
-            tokio::task::spawn_blocking(move || write_file(&full, &bytes))
-                .await
-                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-                .map_err(|e| FsError::from_io(path.to_owned(), "write", e))
-        })
+        self.save_synced(path, bytes, |_| Ok(()))
+    }
+
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.save_synced(path, bytes, on_disk)
     }
 
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
@@ -1068,28 +1186,18 @@ impl ProjectFs for NativeFs {
         Box::pin(async move {
             fs::rename(self.resolve_mut(from)?, self.resolve_mut(to)?)
                 .await
-                .map_err(|error| FsError::Io {
-                    path: from.to_owned(),
-                    operation: "rename",
-                    kind: error.kind(),
-                    message: format!("to `{to}`: {error}"),
-                })
+                .map_err(|error| rename_error(from, to, error))
         })
     }
 
     fn publish_new<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async move {
-            // Linking a private staged copy fails atomically if another
-            // program has put a file back. No project file is linked.
             let source = self.resolve_mut(from)?;
             let target = self.resolve_mut(to)?;
-            tokio::task::spawn_blocking(move || {
-                publish_file(&source, &target, |a, b| std::fs::hard_link(a, b))
-            })
-            .await
-            .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
-            .map_err(|error| FsError::from_io(to.to_owned(), "publish", error))?;
-            self.remove_file(from).await
+            tokio::task::spawn_blocking(move || rename_new(&source, &target))
+                .await
+                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+                .map_err(|error| rename_error(from, to, error))
         })
     }
 
@@ -1171,10 +1279,11 @@ impl ProjectFs for NativeFs {
 
     fn metadata<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, FsMetadata> {
         Box::pin(async move {
-            let metadata = fs::metadata(self.resolve(path)?)
+            let full = self.resolve(path)?;
+            tokio::task::spawn_blocking(move || path_metadata(&full))
                 .await
-                .map_err(|e| FsError::from_io(path.to_owned(), "read", e))?;
-            Ok(fs_metadata(&metadata))
+                .map_err(|error| FsError::Other(format!("filesystem task failed: {error}")))?
+                .map_err(|e| FsError::from_io(path.to_owned(), "read", e))
         })
     }
 
@@ -1185,10 +1294,7 @@ impl ProjectFs for NativeFs {
     ) -> FsFuture<'a, Vec<Option<FsMetadata>>> {
         Box::pin(async move {
             let full = paths.iter().map(|path| self.resolve(path).ok()).collect();
-            in_blocking_tasks(full, |path| {
-                Some(fs_metadata(&std::fs::metadata(path.as_ref()?).ok()?))
-            })
-            .await
+            in_blocking_tasks(full, |path| path_metadata(path.as_ref()?).ok()).await
         })
     }
 
@@ -1295,13 +1401,13 @@ impl ProjectFs for NativeFs {
 fn read_file_with_metadata(full: &Path) -> std::io::Result<(Vec<u8>, FsMetadata)> {
     use std::io::Read;
     let file = std::fs::File::open(full)?;
-    let metadata = file.metadata()?;
+    let metadata = file_metadata(&file)?;
     let mut bytes = Vec::new();
     // Reserve one extra byte so `read_to_end`'s trailing EOF probe never
     // reallocates and copies the entire buffer at `len == capacity`.
-    bytes.try_reserve_exact((metadata.len().min(8 * 1024 * 1024) as usize).saturating_add(1))?;
+    bytes.try_reserve_exact((metadata.len.min(8 * 1024 * 1024) as usize).saturating_add(1))?;
     file.take(u64::MAX).read_to_end(&mut bytes)?;
-    Ok((bytes, fs_metadata(&metadata)))
+    Ok((bytes, metadata))
 }
 
 /// [`std::fs::remove_dir_all`], with the folders below `path` removed on several
@@ -1376,6 +1482,75 @@ fn respell_folder(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn rename_error(from: &Utf8Path, to: &Utf8Path, error: std::io::Error) -> FsError {
+    FsError::Io {
+        path: from.to_owned(),
+        operation: "rename",
+        kind: error.kind(),
+        message: format!("to `{to}`: {error}"),
+    }
+}
+
+/// See [`ProjectFs::publish_new`].
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let renamed = match crate::rename_exclusive(from, to) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::InvalidInput
+            ) =>
+        {
+            rename_new_in_steps(from, to)
+        }
+        result => result,
+    };
+    // A disk that ignores case may call the new spelling taken, by the file
+    // itself. Windows just renames it.
+    #[cfg(unix)]
+    if renamed
+        .as_ref()
+        .is_err_and(|error| error.kind() == ErrorKind::AlreadyExists)
+        && same_file(
+            &std::fs::symlink_metadata(from)?,
+            &std::fs::symlink_metadata(to)?,
+        )
+        && !is_listed(to)?
+    {
+        return std::fs::rename(from, to);
+    }
+    renamed
+}
+
+/// Whether the folder of `path` has an entry with exactly this name. One that is
+/// only found has another spelling. Hard links have a name each.
+#[cfg(unix)]
+fn is_listed(path: &Path) -> std::io::Result<bool> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(true);
+    };
+    for entry in std::fs::read_dir(folder)? {
+        if entry?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// [`rename_new`] for FAT and network volumes that can't do it at once. A name
+/// is claimed by creating it, so nothing is replaced here either.
+fn rename_new_in_steps(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(from)?.is_dir() {
+        publish_file(from, to, |a, b| std::fs::hard_link(a, b))?;
+        return std::fs::remove_file(from);
+    }
+    std::fs::create_dir(to)?;
+    // This fails once the new folder isn't empty any more.
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_dir(to);
+    })
+}
+
 fn publish_file(
     source: &Path,
     target: &Path,
@@ -1392,15 +1567,17 @@ fn publish_file(
     let mut input = std::fs::File::open(source)?;
     let mut output = std::fs::File::create_new(target)?;
     let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
-    if result.is_err() {
-        // A rename by a different writer may have replaced our partial file.
-        if let (Ok(ours), Ok(visible)) = (output.metadata(), std::fs::symlink_metadata(target)) {
-            if same_file(&ours, &visible) {
-                let _ = std::fs::remove_file(target);
-            }
+    result.inspect_err(|_| remove_created(&output, target))
+}
+
+/// Remove a file we created and couldn't finish, unless another program has
+/// put its own in that place.
+fn remove_created(file: &std::fs::File, path: &Path) {
+    if let (Ok(ours), Ok(visible)) = (file.metadata(), std::fs::symlink_metadata(path)) {
+        if same_file(&ours, &visible) {
+            let _ = std::fs::remove_file(path);
         }
     }
-    result
 }
 
 /// Copy `source` to `target`, whose folder exists. Errors name `to`.
@@ -1470,7 +1647,85 @@ fn fs_metadata(metadata: &std::fs::Metadata) -> FsMetadata {
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_nanos()),
+        #[cfg(unix)]
+        version: {
+            use std::os::unix::fs::MetadataExt;
+            let seconds = u128::try_from(metadata.ctime()).ok();
+            seconds.map(|seconds| {
+                let time_ns = seconds * 1_000_000_000 + metadata.ctime_nsec() as u128;
+                FileVersion::new(time_ns, metadata.ino())
+            })
+        },
+        #[cfg(not(unix))]
+        version: None,
     }
+}
+
+/// What a [`NativeFs`] tells about a file, for any path of this computer.
+#[cfg(not(windows))]
+pub fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+    std::fs::metadata(path).map(|metadata| fs_metadata(&metadata))
+}
+
+#[cfg(not(windows))]
+fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
+    file.metadata().map(|metadata| fs_metadata(&metadata))
+}
+
+/// What a [`NativeFs`] tells about a file, for any path of this computer. Opens
+/// it as `std::fs::metadata` does, which can't tell the `version`.
+#[cfg(windows)]
+pub fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.access_mode(0);
+    file_metadata(
+        &options
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?,
+    )
+}
+
+#[cfg(windows)]
+fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
+    use std::os::windows::io::AsRawHandle;
+
+    /// `FILE_BASIC_INFO`: times in 100 ns since 1601.
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicInfo {
+        created: i64,
+        accessed: i64,
+        written: i64,
+        changed: i64,
+        attributes: u32,
+    }
+    const FILE_BASIC_INFO_CLASS: i32 = 0;
+    const UNIX_EPOCH: i64 = 116_444_736_000_000_000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            class: i32,
+            info: *mut BasicInfo,
+            size: u32,
+        ) -> i32;
+    }
+
+    let mut info = BasicInfo::default();
+    let size = std::mem::size_of::<BasicInfo>() as u32;
+    // SAFETY: the handle is open, and `info` has the layout and size of its class.
+    let found = unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), FILE_BASIC_INFO_CLASS, &mut info, size)
+    };
+    // FAT keeps no such time.
+    let changed = (found != 0 && info.changed > UNIX_EPOCH).then(|| info.changed - UNIX_EPOCH);
+    Ok(FsMetadata {
+        version: changed.map(|time| FileVersion::new(time as u128 * 100, 0)),
+        ..fs_metadata(&file.metadata()?)
+    })
 }
 
 #[cfg(unix)]
@@ -1563,6 +1818,129 @@ mod tests {
         assert_eq!(copied.unwrap(), b"complete");
         assert_eq!(collision.unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(retained, b"someone else");
+    }
+
+    #[test]
+    fn a_save_on_a_full_disk_keeps_the_old_text() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("salp-fs-full-{}", std::process::id()));
+        let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let mut results = Vec::new();
+        for (new, writes) in [("new text", 1), ("new", 1), ("a longer new text", 2)] {
+            // The last round has enough space.
+            for space in 0..=writes + 1 {
+                let enough = space > writes;
+                std::fs::write(&path, b"old text").unwrap();
+                let mut done = 0;
+                let write = |file: &mut std::fs::File, part: &[u8]| {
+                    done += 1;
+                    if done > space {
+                        file.write_all(&part[..2])?;
+                        return Err(full());
+                    }
+                    file.write_all(part)
+                };
+                // The round before the last only finds out at the end.
+                let sync = |_: &std::fs::File| if enough { Ok(()) } else { Err(full()) };
+                let saved = save_file(&path, new.as_bytes(), write, sync);
+                let text = std::fs::read_to_string(&path).unwrap();
+                results.push((saved.is_ok(), text, enough, new));
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+        for (saved, text, enough, new) in results {
+            let expected = if enough { new } else { "old text" };
+            assert_eq!((saved, text.as_str()), (enough, expected), "{new}");
+        }
+    }
+
+    #[test]
+    fn a_new_file_that_fails_is_gone() {
+        let path = std::env::temp_dir().join(format!("salp-fs-new-{}", std::process::id()));
+        let half = |file: &mut std::fs::File, part: &[u8]| {
+            std::io::Write::write_all(file, &part[..2])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let saved = save_file(&path, b"new text", half, on_disk);
+        assert!(saved.is_err());
+        assert!(!path.exists());
+    }
+
+    /// Unless another program has put its own there.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_that_fails_leaves_what_replaced_it() {
+        let path = std::env::temp_dir().join(format!("salp-fs-taken-{}", std::process::id()));
+        let replaced = |_: &std::fs::File| {
+            std::fs::remove_file(&path)?;
+            std::fs::write(&path, b"theirs")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let saved = save_file(&path, b"ours", std::io::Write::write_all, replaced);
+        let text = std::fs::read(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(saved.is_err());
+        assert_eq!(text.unwrap(), b"theirs");
+    }
+
+    /// Without the old text, a save that fails could not bring it back.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("salp-fs-blind-{}", std::process::id()));
+        std::fs::write(&path, b"old text").unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o200);
+        let saved = save_file(&path, b"new", std::io::Write::write_all, on_disk);
+        mode(0o600);
+        let text = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(saved.is_err());
+        assert_eq!(text, b"old text");
+    }
+
+    #[test]
+    fn renaming_to_a_new_name_never_replaces_anything() {
+        type Rename = fn(&Path, &Path) -> std::io::Result<()>;
+        for (name, rename) in [
+            ("once", rename_new as Rename),
+            ("steps", rename_new_in_steps as Rename),
+        ] {
+            let root =
+                std::env::temp_dir().join(format!("salp-fs-rename-{name}-{}", std::process::id()));
+            let at = |path: &str| root.join(path);
+            std::fs::create_dir_all(at("folder")).unwrap();
+            std::fs::create_dir(at("empty")).unwrap();
+            std::fs::write(at("a"), b"a").unwrap();
+            std::fs::write(at("folder/b"), b"b").unwrap();
+            std::fs::hard_link(at("a"), at("folder/link")).unwrap();
+            let refused = [
+                ("a", "folder/b"),
+                ("a", "empty"),
+                ("folder", "a"),
+                ("folder", "empty"),
+                ("a", "folder/link"),
+            ]
+            .map(|(from, to)| rename(&at(from), &at(to)).map_err(|error| error.kind()));
+            let kept = [std::fs::read(at("a")), std::fs::read(at("folder/b"))];
+            let moved =
+                [("a", "c"), ("folder", "new")].map(|(from, to)| rename(&at(from), &at(to)));
+            let found = [std::fs::read(at("c")), std::fs::read(at("new/b"))];
+            let left = at("a").exists() || at("folder").exists();
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(
+                refused,
+                [Err(std::io::ErrorKind::AlreadyExists); 5],
+                "{name}"
+            );
+            assert_eq!(kept.map(Result::unwrap), [b"a", b"b"], "{name}");
+            assert!(moved.iter().all(Result::is_ok), "{name}: {moved:?}");
+            assert_eq!(found.map(Result::unwrap), [b"a", b"b"], "{name}");
+            assert!(!left, "{name}");
+        }
     }
 
     #[tokio::test]

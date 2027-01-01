@@ -15,6 +15,7 @@ use salp_fs::{PathKey, ProjectFs};
 use salp_pipeline::BuildPipeline;
 use salp_workspace::{ProjectChange as SharedProjectChange, SourceContent, WorkspaceSources};
 
+use crate::build::fingerprint::source_state_from_bytes;
 use crate::build::{BuildHost, OutputCommitPermit};
 use crate::{BuildError, BuildOptions, BuildStats, RebuildResult};
 use salp_project_config::{BuildMode, ProjectConfig};
@@ -247,6 +248,17 @@ impl ProjectBuildHost {
                             self.inner.directory_changes(path).await?
                         }
                     } else {
+                        // Watchers report a vanished file as a directory too.
+                        // Outside the packs only revisit imports we captured.
+                        for (file, _) in self
+                            .inventory()
+                            .range(PathKey::from(path)..)
+                            .take_while(|(file, _)| file.starts_with(path))
+                        {
+                            if self.inner.graph.imported_by(file).next().is_some() {
+                                changed.insert(file.clone().into_path_buf());
+                            }
+                        }
                         Vec::new()
                     };
                     // Keep the directory event even when pack discovery finds no
@@ -370,19 +382,10 @@ impl ProjectBuildHost {
                         workspace_changes.push(SharedProjectChange::EditorOverlayRemoval(
                             path.clone().into_path_buf(),
                         ));
-                        match self.inner.source_fs.read(&path).await {
-                            Ok(bytes) => {
-                                let file_state = ProjectFileState {
-                                    length: bytes.len() as u64,
-                                    fingerprint: salp_cache::fingerprint([&bytes]),
-                                    modified_ns: self
-                                        .inner
-                                        .source_fs
-                                        .metadata(&path)
-                                        .await
-                                        .ok()
-                                        .and_then(|meta| meta.modified_ns),
-                                };
+                        // The time from before the read: a later save must show.
+                        match self.inner.source_fs.read_with_metadata(&path).await {
+                            Ok((bytes, metadata)) => {
+                                let file_state = source_state_from_bytes(&bytes, Some(&metadata));
                                 workspace_changes.push(SharedProjectChange::Upsert {
                                     path: path.clone().into_path_buf(),
                                     source: SourceContent::from(bytes),
@@ -797,7 +800,9 @@ impl ProjectBuildHost {
         }
     }
 
-    /// Authorize then publish a pending prepare. `permit` must match the prepare identity.
+    /// Authorize then publish a pending prepare. `permit` must match the prepare
+    /// identity, and stands for the sources as they were then: after an edit,
+    /// prepare again.
     ///
     /// Prefer [`Self::build`] when the permit decision can run in-process.
     /// Remains public for browser/service Publication.
@@ -806,6 +811,12 @@ impl ProjectBuildHost {
         permit: salp_protocol::CommitPermit,
         pipeline: &dyn BuildPipeline,
     ) -> Result<BuildStats, BuildError> {
+        if !self.pending_changes.is_empty() {
+            return Err(BuildError::StaleRevision {
+                session: permit.session,
+                revision: permit.revision,
+            });
+        }
         let gate = OutputCommitPermit::new(permit, || {
             pipeline
                 .registry()
@@ -967,9 +978,11 @@ impl ProjectBuildHost {
         }
         for change in changes {
             match change {
-                BuildChange::Upsert(path)
-                | BuildChange::Remove(path)
-                | BuildChange::Directory(path) => sources.invalidate(path),
+                BuildChange::Upsert(path) | BuildChange::Directory(path) => {
+                    sources.invalidate(path)
+                }
+                // Reading a file that is there again brings it back.
+                BuildChange::Remove(path) => sources.forget(path),
                 _ => {}
             }
         }
@@ -989,11 +1002,6 @@ impl ProjectBuildHost {
             })
             .collect::<Vec<_>>();
         let delta = self.apply_changes(&shared).await?;
-        for change in changes {
-            if let BuildChange::Remove(path) = change {
-                sources.forget(path);
-            }
-        }
         let edited = delta.changed.iter().map(|path| {
             let path = PathKey::from(path);
             let overlay = self.inner.capture.overlay(&path);
@@ -1871,6 +1879,69 @@ mod mutation_order_tests {
             .unwrap();
         assert_eq!(session.source(path), Some("{\"disk\":true}"));
         assert!(!session.has_overlay(path));
+    }
+
+    #[tokio::test]
+    async fn the_shared_sources_keep_a_file_that_is_removed_and_written_again() {
+        let disk = Arc::new(MemFs::with_files([("BP/a.json", "[1]")]));
+        let sources = Arc::new(WorkspaceSources::default());
+        let path = Utf8Path::new("BP/a.json");
+        let (_, mut session) = ProjectBuildHost::start(
+            sources.filesystem(disk.clone()),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+            &salp_std::BuiltinPipeline::new(),
+        )
+        .await
+        .unwrap();
+        let (remove, upsert) = (
+            BuildChange::Remove(path.into()),
+            BuildChange::Upsert(path.into()),
+        );
+        disk.write(path, b"[2]").await.unwrap();
+        session
+            .apply_workspace_changes(&[remove.clone(), upsert.clone()], &sources, "build")
+            .await
+            .unwrap();
+        assert_eq!(session.source(path), Some("[2]"));
+        assert_eq!(sources.saved_text(path).as_deref(), Some("[2]"));
+
+        disk.remove_file(path).await.unwrap();
+        session
+            .apply_workspace_changes(&[upsert, remove], &sources, "build")
+            .await
+            .unwrap();
+        assert_eq!(session.source(path), None);
+        assert_eq!(sources.saved_text(path), None);
+    }
+
+    #[tokio::test]
+    async fn a_permit_from_before_an_edit_does_not_commit() {
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let mut session = ProjectBuildHost::open(
+            Arc::new(MemFs::with_files([("BP/a.json", "[1]")])),
+            Arc::new(MemFs::new()),
+            &test_config(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        let (_, old) = session.prepare_build(&pipeline).await.unwrap();
+        session
+            .apply_changes(&[BuildChange::EditorOverlay {
+                path: "BP/a.json".into(),
+                source: "[2]".into(),
+            }])
+            .await
+            .unwrap();
+        let error = session.commit_build(old, &pipeline).await.unwrap_err();
+        assert!(matches!(error, BuildError::StaleRevision { .. }), "{error}");
+
+        let (_, new) = session.prepare_build(&pipeline).await.unwrap();
+        session.commit_build(new, &pipeline).await.unwrap();
+        let built = session.built_files().unwrap();
+        assert!(built["BP/a.json"].bytes().contains(&b'2'));
     }
 
     #[tokio::test]

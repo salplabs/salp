@@ -51,6 +51,7 @@ async function openSession(
     path: options.projectPath,
     rootUri: options.rootUri ?? createNativeWorkspaceRootUri(options.projectPath),
     onConnectionError: options.onConnectionError,
+    onOutsideChanges: options.onOutsideChanges,
     skipProtocolCheck: useDefaultClient,
     existingSession
   })

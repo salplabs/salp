@@ -34,7 +34,7 @@ pub struct Owned {
     pub length: u64,
     /// See [`crate::hash128`].
     pub hash: u128,
-    /// Its modification time when it was last seen holding these bytes.
+    /// [`salp_fs::FileVersion::short`] as it was last seen holding these bytes.
     pub time: Option<u64>,
 }
 

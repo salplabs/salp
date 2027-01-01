@@ -318,8 +318,6 @@ function createOwnedBinaryResource<T>(
       draft.revision++
       encodedRevision = draft.revision
       history.reset()
-      transactionOwner.changed()
-      history.markClean()
       draft.conflict = false
       draft.externalBytes = null
       return true
@@ -413,7 +411,6 @@ function createOwnedBinaryResource<T>(
     const previous = draft.value
     if (previous !== null && history.push({ before: previous, after: next, transaction })) {
       transaction.members.add(resource)
-      transactionOwner.changed()
     }
     writeOwnedValue(options.clone(next))
     return true
@@ -436,7 +433,7 @@ function createOwnedBinaryResource<T>(
       .publish(async () => {
         const encoded =
           options.encodeOnCommit === false
-            ? new Uint8Array(draft.bytes ?? [])
+            ? (draft.bytes ?? new Uint8Array())
             : new Uint8Array(await options.encode(snapshot))
         if (!isCurrent()) return
         draft.bytes = encoded
@@ -510,7 +507,6 @@ function createOwnedBinaryResource<T>(
       const transaction = transactionOwner.create()
       if (history.push({ before: previous, after: nextValue, transaction }))
         transaction.members.add(resource)
-      transactionOwner.changed()
     }
     // The commit already owns this clone. History snapshots its own transition.
     writeOwnedValue(nextValue)
@@ -819,6 +815,7 @@ function createOwnedBinaryResource<T>(
 }
 
 export function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left === right) return true
   if (left.byteLength !== right.byteLength) return false
   for (let index = 0; index < left.byteLength; index++) {
     if (left[index] !== right[index]) return false

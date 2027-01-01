@@ -200,7 +200,7 @@ export function createWorkbenchWorkspace(page: EditorWorkspaceDependencies): Edi
     } = {
       focus: () => {
         const focus = () => api.onGroupFocus(id)
-        if (editor.selectTab) editor.selectTab(focus)
+        if (editor.selectTab) editor.selectTab(focus, 'focus')
         else focus()
       },
       select: tabId => {

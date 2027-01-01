@@ -159,11 +159,11 @@ export function createModelControllerState(bindings: Context) {
   } = selection
 
   const modelPanelLayout = bindings.runtime.panels(MODEL_PANEL_DESCRIPTORS, {
-    // The dock comes back with what it shows: the keys of a clip.
-    restore: saved => ({
-      ...saved,
-      open: { ...saved.open, dock: restoredSidePanel === 'animate' }
-    }),
+    // The dock comes back with what it shows, the keys of a clip, unless it was closed.
+    restore: saved => {
+      const dock = restoredSidePanel === 'animate' && saved.open?.dock !== false
+      return { ...saved, open: { ...saved.open, dock } }
+    },
     // A clip's keys and a controller's states belong to what the inspector is on:
     // the dock closes and comes back with it.
     onTransition: ({ id, visible }) => {

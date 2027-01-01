@@ -859,6 +859,43 @@ it('retires a gesture when the code editor changes the file', async () => {
   expect(h.resource.history.undoSize).toBe(1)
 })
 
+it.each(['{"minecraft:geometry":[]}', '{ /* gone */ }', '', '{"minecraft:geometry":'])(
+  'does not write a model back that its file no longer has: %s',
+  async source => {
+    const h = await setup()
+    const geometry = h.resource.sourceDocument(geometryPath)!
+    await geometry.commitSource(source)
+    await h.resource.flush()
+    h.setSize(5)
+    await h.session.flush()
+    expect(geometry.snapshot().source).toBe(source)
+    expect(h.size()).toBe(1)
+    expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
+    await geometry.undo()
+    await h.resource.flush()
+    h.setSize(6)
+    await h.session.flush()
+    expect(geometry.snapshot().source).toBe(authored.replace(/("size": \[\s*)1/, '$16'))
+  }
+)
+
+it('still has no model in its file after an animation was connected', async () => {
+  const h = await setup()
+  const geometry = h.resource.sourceDocument(geometryPath)!
+  await geometry.commitSource('{}')
+  await h.resource.flush()
+  const animation = await parseAnimationDocument(animationSource)
+  await h.session.bindAnimationSource(animation, 'RP/animations/b.json', animationSource)
+  h.setSize(5)
+  await h.session.flush()
+  expect(geometry.snapshot().source).toBe('{}')
+  expect(h.emitError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no model'))
+  h.resource.remapPath(geometryPath, 'RP/models/moved.geo.json')
+  h.setSize(6)
+  await h.session.flush()
+  expect(geometry.snapshot().source).toBe('{}')
+})
+
 it('recovers the canonical projection after admission was refused', async () => {
   let locked = true
   const h = await setup({ readonly: () => locked })
@@ -991,7 +1028,7 @@ it('stages baked keys and authored curves together without touching neighboring 
     setGraphInterpolation,
     restoreAnimationEditorData,
     animationEditorDataPath,
-    serializeAnimationDocument
+    animationDocumentValue
   } = await import('@salplabs/editor-model')
   const source =
     '{"animations":{"walk":{"bones":{"arm":{"position":{"0":[0,0,0],"1":[1,1,1]}},"leg":{"position":{"0":[1,2,3],"1":[4,5,6]}},"opaque": 1.00}}}}'
@@ -1018,9 +1055,9 @@ it('stages baked keys and authored curves together without touching neighboring 
     await h.session.flush()
     expect(file.snapshot().source).toContain('"opaque": 1.00')
     const native = await parseAnimationDocument(file.snapshot().source)
-    const restored = await restoreAnimationEditorData(native, sidecar.snapshot().source)
-    expect(JSON.parse(serializeAnimationDocument(restored, { bake: false }))).toEqual(
-      JSON.parse(serializeAnimationDocument(next, { bake: false }))
+    const restored = restoreAnimationEditorData(native, sidecar.snapshot().source)
+    expect(animationDocumentValue(restored, { bake: false })).toEqual(
+      animationDocumentValue(next, { bake: false })
     )
     expect(restored.animations.walk!.bones.leg!.editorBezier).toEqual(walk.bones.leg!.editorBezier)
   }

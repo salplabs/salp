@@ -214,7 +214,13 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     void task.then(
       accepted => {
         settled()
-        if (accepted === false) restoreUnacceptedState(false)
+        if (accepted === false) {
+          restoreUnacceptedState(false)
+          if (resource.isGeometryMissing())
+            options.emitError(
+              'The file has no model right now. Fix or undo the change in its text.'
+            )
+        }
         settlePublication(sequence, resource, null)
       },
       cause => {

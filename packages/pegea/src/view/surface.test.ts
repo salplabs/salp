@@ -127,6 +127,42 @@ it('edits the rows of touch devices, where WebKit may drop the one that an IME w
   view.dispose()
 })
 
+it('ends composition in a row when another editor replaces its text', () => {
+  stubPage(400, 200, true)
+  onTestFinished(() => stubPage())
+  const { view, model } = createEditor('{"a":""}')
+  view.focus()
+  model.select(singleSelection(6))
+  view.flush()
+  const compose = (type: string, data = '') =>
+    view.content.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }))
+  const write = (data: string) => {
+    compose('compositionupdate', data)
+    const row = view.content.firstElementChild!
+    row.textContent = `{"a":"${data}"}`
+    getSelection()!.setPosition(row.firstChild, 6 + data.length)
+    view.content.dispatchEvent(new InputEvent('input', { isComposing: true, bubbles: true }))
+  }
+  compose('compositionstart')
+  write('k')
+  expect(model.text.toString()).toBe('{"a":"k"}')
+  model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
+  expect(view.input.composed).toBeUndefined()
+  write('か')
+  compose('compositionend', 'か')
+  expect(model.text.toString()).toBe('{"a":"b"}')
+  expect(view.content.firstElementChild!.textContent).toBe('{"a":"b"}')
+  compose('compositionstart')
+  write('い')
+  model.document.edit({ changes: [{ from: 0, to: 0, insert: model.text.create('\n ') }] })
+  expect(view.input.composed).toEqual({ from: 8, to: 9 })
+  write('う')
+  compose('compositionend', 'う')
+  expect(model.text.toString()).toBe('\n {"a":"う"}')
+  expect(mainRange(model.selection).head).toBe(9)
+  view.dispose()
+})
+
 it.each([
   ['behind several tokens', '{ "a": 1 }', '{ "a": 1 }مرحبا'],
   ['in an empty row', '', 'مرحبا'],
@@ -295,6 +331,27 @@ describe.each(['WebGPU', 'DOM'])('the field that has the keyboard with %s', rend
     compose('compositionend', 'か')
     expect(text()).toBe('aאבか😀z')
     expect(mainRange(model.selection).head).toBe(4)
+    view.dispose()
+  })
+
+  it('ends composition when another editor replaces its text', () => {
+    const { view, field, model, change, compose, text } = open('{"a":""}', singleSelection(6))
+    compose('compositionstart')
+    compose('compositionupdate', 'k')
+    change(6, 6, 'k', 'insertCompositionText')
+    model.document.edit({ changes: [{ from: 6, to: 7, insert: model.text.create('b') }] })
+    expect.soft(view.input.composed).toBeUndefined()
+    expect.soft(field.value).toBe('{"a":"b"}')
+    compose('compositionupdate', 'か')
+    change(6, 7, 'か', 'insertCompositionText')
+    compose('compositionend', 'か')
+    expect(text()).toBe('{"a":"b"}')
+    expect(field.value).toBe(text())
+    compose('compositionstart')
+    compose('compositionupdate', 'い')
+    change(7, 7, 'い', 'insertCompositionText')
+    compose('compositionend', 'い')
+    expect(text()).toBe('{"a":"bい"}')
     view.dispose()
   })
 

@@ -16,7 +16,7 @@ import { featureStudioEditorDefinition } from '~/featureStudio/featureStudioEdit
 import { editorSessionContext } from './editorDefinitions'
 import type { GitEditorContext } from './gitDiffSelection'
 import { createFileTab, createMediaTab } from './ideTabs'
-import { recoveryTabInput } from './editorTabRecovery'
+import { recoveryTabInput, restoreWithBytes } from './editorTabRecovery'
 import { mimeForPath } from './mediaKinds'
 import { extensionTabDefinition } from '../../extensions/uiExtensionTabs'
 import type { ReadonlyResource } from '../resources/editorResources'
@@ -67,13 +67,13 @@ export const workbenchEditorDefinitions: EditorPaneDefinition[] = [
       restoreTab: async (stored, context) => {
         const input = recoveryTabInput(stored)
         if (!input || !context.isCurrent()) return null
-        const bytes = await context.readBytes(input.path)
-        if (!bytes || !context.isCurrent()) return null
         const mime = mimeForPath(input.path)
-        const objectUrl = URL.createObjectURL(
-          new Blob([new Uint8Array(bytes).buffer], { type: mime })
-        )
-        return createMediaTab({ ...input, kind: 'audio', objectUrl, mime })
+        const empty = createMediaTab({ ...input, kind: 'audio', objectUrl: '', mime })
+        return restoreWithBytes(empty, context, (tab, bytes) => {
+          tab.objectUrl = URL.createObjectURL(
+            new Blob([new Uint8Array(bytes).buffer], { type: mime })
+          )
+        })
       },
       releaseTab: tab => {
         if (tab.kind === 'audio' && tab.objectUrl.startsWith('blob:'))

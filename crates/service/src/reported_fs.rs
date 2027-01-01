@@ -82,6 +82,9 @@ impl ProjectFs for ReportedFs {
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.report([path].into_iter(), self.inner.write(path, bytes))
     }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.report([path].into_iter(), self.inner.save(path, bytes))
+    }
     fn write_extended<'a>(
         &'a self,
         path: &'a Utf8Path,
@@ -100,6 +103,13 @@ impl ProjectFs for ReportedFs {
     ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
         let paths = files.iter().map(|(path, _)| *path);
         self.report(paths, self.inner.write_batch(files))
+    }
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        let paths = files.iter().map(|(path, _)| *path);
+        self.report(paths, self.inner.save_batch(files))
     }
     fn write_batch_shared<'a>(
         &'a self,

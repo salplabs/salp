@@ -1,8 +1,8 @@
-/** Strip line and block comments and trailing commas so JSONC project files parse. */
+/** Strip a byte order mark, comments and trailing commas so JSONC project files parse. */
 export function parseJsonc(text: string): unknown {
   let out = ''
   let inString = false
-  for (let index = 0; index < text.length; index++) {
+  for (let index = text.startsWith('\uFEFF') ? 1 : 0; index < text.length; index++) {
     const char = text[index]!
     if (inString) {
       out += char

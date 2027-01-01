@@ -1,4 +1,6 @@
 import type { Accessor } from '@solidjs/signals'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import { SourceText } from '~/workbench/editor/sourceText'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import {
@@ -14,7 +16,9 @@ type LanguageCallbacks = Pick<
   | 'loadFile'
   | 'acquirePeek'
   | 'documentOf'
+  | 'workspaceDocuments'
   | 'openDocument'
+  | 'applyTextEdits'
   | 'renameFile'
   | 'createFile'
   | 'deleteFile'
@@ -43,6 +47,13 @@ export function createProjectLanguageOperations(options: {
       }
     },
     documentOf: path => documents.getResource(path)?.document,
+    *workspaceDocuments() {
+      for (const resource of documents.resources.list()) {
+        if (resource.kind !== 'document') continue
+        const path = resource.sourcePaths?.[0]
+        if (path) yield [path, (resource as DocumentResource<unknown>).document] as const
+      }
+    },
     acquirePeek(path, content, owner) {
       if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
       const existing = documents.getByPath(path)
@@ -94,17 +105,12 @@ export function createProjectLanguageOperations(options: {
       if (!operation?.isCurrent()) return null
       try {
         if (!documents.getByPath(path) || !documents.getResource(path)) {
-          // A closed file opens as the edit found it, so the edit is an unsaved
-          // change and saving it compares against the right version on disk.
           const disk = await operation.readText(path)
           operation.assertCurrent()
-          if (!documents.getResource(path))
-            documents.open({
-              path,
-              content: normalizeLineEndings(disk) === text ? disk : text,
-              preview: false,
-              activate: false
-            })
+          if (!documents.getResource(path)) {
+            if (normalizeLineEndings(disk) !== text) return null
+            documents.open({ path, content: disk, preview: false, activate: false })
+          }
         }
         const opened = documents.getByPath(path)
         if (opened) documents.pin(opened.id)
@@ -113,6 +119,26 @@ export function createProjectLanguageOperations(options: {
         // The file or its project closed in the meantime.
         return null
       }
+    },
+    async applyTextEdits(edits, owner) {
+      const operation = capture(owner)
+      if (!operation?.isCurrent()) return false
+      const count = await operation.controller.applyPlan([...edits.keys()], files => {
+        if (!operation.isCurrent()) return []
+        const plan = []
+        for (const { path, source } of files) {
+          const { document, version, changes } = edits.get(path)!
+          if (documents.getResource(path)?.document !== document || document.version !== version)
+            return []
+          const after = new SourceText(
+            document.text.edit(changes),
+            source.includes('\r\n') ? '\r\n' : '\n'
+          )
+          plan.push({ path, before: source, after: after.toString(), replacements: changes.length })
+        }
+        return plan
+      })
+      return operation.isCurrent() && count === edits.size
     },
     async renameFile(oldPath, newPath, content, owner) {
       if (isReadonlyResourcePath(oldPath) || isReadonlyResourcePath(newPath)) return false

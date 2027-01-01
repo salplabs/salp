@@ -658,6 +658,15 @@ export function createAgentSession(
     if (key) return threadPersistence.save(key, threads, threadsLoaded)
   }
 
+  function expireDeadlines(thread: AgentThread, now: number): AgentThread {
+    const late = now - RESUME_LATE_MS
+    if (thread.resumeAt && thread.resumeAt < late)
+      return { ...thread, resumeAt: undefined, wokenAt: now }
+    if (thread.waits?.at && thread.waits.at < late)
+      return { ...thread, waits: { ...thread.waits, at: null } }
+    return thread
+  }
+
   /** Add the project's stored threads to the ones started while they loaded. */
   async function restoreThreads(key: string, generation: number, retry: boolean) {
     if (threadsLoaded) return
@@ -665,18 +674,12 @@ export function createAgentSession(
     if (generation !== projectGeneration) return
     threadsLoaded = true
     const started = new Set(threads.map(thread => thread.id))
-    const late = Date.now() - RESUME_LATE_MS
+    const now = Date.now()
     threads = [
       ...threads,
       ...stored
         .filter(thread => !started.has(thread.id))
-        .map(thread => {
-          if (thread.resumeAt && thread.resumeAt < late)
-            return { ...thread, resumeAt: undefined, wokenAt: Date.now() }
-          if (thread.waits?.at && thread.waits.at < late)
-            return { ...thread, waits: { ...thread.waits, at: null } }
-          return thread
-        })
+        .map(thread => expireDeadlines(thread, now))
     ]
     // One Desk per project: a conversation begun meanwhile goes on, an unused one gives way, and
     // any other conversation stays as a thread of its own.
@@ -764,8 +767,7 @@ export function createAgentSession(
           await threadPersistence.load(key, threads, 'verify')
       }
       if (generation !== projectGeneration) return
-      const recovery = persistThreads()
-      if (recovery) await recovery
+      await persistThreads()
       if (generation !== projectGeneration) return
       for (const id of Object.keys(visiblePanes)) checkShown(id)
     } catch (error) {
@@ -1256,11 +1258,13 @@ export function createAgentSession(
 
   function passDeadlines() {
     const now = Date.now()
-    const due = threads.filter(thread => (thread.resumeAt ?? Infinity) <= now)
-    threads = threads.map(thread => {
+    const due: AgentThread[] = []
+    threads = threads.map(original => {
+      const thread = expireDeadlines(original, now)
       const snoozed = (thread.snooze?.until ?? Infinity) <= now
       const resumes = (thread.resumeAt ?? Infinity) <= now
       if (!snoozed && !resumes) return thread
+      if (resumes) due.push(thread)
       return {
         ...thread,
         ...(snoozed ? { snooze: undefined, wokenAt: now } : {}),
@@ -2485,8 +2489,7 @@ export function createAgentSession(
       if (withPrompt.title !== thread.title) bridge.retitleThreadTab(threadId, withPrompt.title)
       if (!options.hidden && !options.context)
         consumeSubmission(threadId, typed, submittedContext, clearDraft)
-      const recovery = persistThreads()
-      if (recovery) await recovery
+      await persistThreads()
       if (!current()) return
       const capabilities = tools.capabilities ? await tools.capabilities() : undefined
       if (!current()) return

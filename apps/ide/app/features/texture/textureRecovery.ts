@@ -3,6 +3,7 @@ import { mediaKindForPath, mimeForPath } from '~/workbench/editor/mediaKinds'
 import {
   isRecoveryPath,
   recoveryTabInput,
+  restoreWithBytes,
   type EditorTabRecovery,
   type EditorTabRecoveryContext
 } from '~/workbench/editor/editorTabRecovery'
@@ -28,16 +29,15 @@ export const textureRecovery: EditorTabRecovery = {
   async restoreTab(stored, context) {
     const input = recoveryTabInput(stored)
     if (!input || mediaKindForPath(input.path) !== 'image') return null
-    const bytes = await context.readBytes(input.path)
-    if (!bytes) return null
-    return createRecoveredTexture(
-      {
-        ...input,
-        textureSetPath: isRecoveryPath(stored.textureSetPath) ? stored.textureSetPath : null
-      },
-      bytes,
-      context
-    )
+    const empty = createTextureTab({
+      ...input,
+      textureSetPath: isRecoveryPath(stored.textureSetPath) ? stored.textureSetPath : null,
+      objectUrl: '',
+      mime: mimeForPath(input.path)
+    })
+    return restoreWithBytes(empty, context, async (tab, bytes) => {
+      tab.objectUrl = await imageBytesToPreviewUrl(tab.path, bytes)
+    })
   },
   openDraft(draft, context) {
     if (draft.kind !== 'binary' || mediaKindForPath(draft.path) !== 'image') return null

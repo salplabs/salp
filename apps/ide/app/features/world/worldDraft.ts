@@ -2,6 +2,7 @@ import { WORLD_CHUNK_AXIS } from '@salplabs/protocol'
 import { mapConcurrent } from '@salplabs/task-queue'
 import type {
   WorldBlockEditInput,
+  WorldBlockReadResult,
   WorldDimension,
   WorldPreviewSession
 } from '@salplabs/ide-runtime/protocol'
@@ -34,6 +35,16 @@ function canonical(value: unknown): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
     .join(',')}}`
+}
+
+export function worldVoxelData(read: WorldBlockReadResult, offset: number) {
+  const data = read.voxelData?.[offset]
+  const index = read.secondaryIndices?.[offset]
+  if (!index) return data
+  const secondaryBlock = read.palette[index]
+  if (!secondaryBlock) throw new Error('World read omitted a secondary block definition.')
+  if (secondaryBlock.name === 'minecraft:air' && !secondaryBlock.paletteNbt) return data
+  return { ...data, secondaryBlock }
 }
 
 export function sameWorldDraftCell(a: WorldBlockEditInput, b: WorldBlockEditInput): boolean {
@@ -79,7 +90,7 @@ export async function readWorldDraftCells(
       const offset = ((cell.x - min[0]) * sizeY + cell.y - min[1]) * sizeZ + cell.z - min[2]
       const block = palette[read.indices[offset] ?? -1]
       if (!block) throw new Error('World recovery read omitted a block definition.')
-      const voxelData = read.voxelData?.[offset]
+      const voxelData = worldVoxelData(read, offset)
       result.set(worldDraftCellKey(cell, dimension), {
         x: cell.x,
         y: cell.y,

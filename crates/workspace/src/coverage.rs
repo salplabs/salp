@@ -143,9 +143,9 @@ impl WorkspaceSources {
     pub fn watched_change(&self, path: &Utf8Path) {
         let scope = crate::sources::scope_of(path);
         let mut state = self.lock();
-        // A walk must not take an edit within one tick of the clock for the
-        // old text, should it come before the next look at this path.
-        state.saved.invalidate(&scope);
+        // A named file can change within one clock tick. For a folder the
+        // next walk still needs the stamps of its children for comparison.
+        state.saved.invalidate_file(&scope);
         state.note_change(&scope);
     }
 

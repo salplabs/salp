@@ -1539,6 +1539,21 @@ fn an_unchanged_export_keeps_its_archive_and_version() {
         "an unchanged export must not rewrite its archive"
     );
 
+    // Files that only look changed are recorded again, so they are read once.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let records = || fs::read(cwd.join("salp/.local/cache/export/archives.json")).unwrap();
+        let before = records();
+        let source = cwd.join("packs/BP/functions/main.mcfunction");
+        fs::set_permissions(source, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(export(), (first.clone(), 0.into(), written));
+        let renewed = records();
+        assert_ne!(renewed, before);
+        assert_eq!(export(), (first.clone(), 0.into(), written));
+        assert_eq!(records(), renewed);
+    }
+
     // An edit builds and publishes the next version.
     fs::write(
         cwd.join("packs/BP/functions/main.mcfunction"),
@@ -1996,6 +2011,38 @@ fn a_new_version_replaces_the_archives_named_for_the_last_one() {
     )
     .unwrap();
     assert_eq!(export(), ["no-salp-v1_0_2.mcaddon"]);
+
+    // One that only looks changed is still the one Salp wrote.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let marked = cwd.join("target/no-salp-v1_0_2.mcaddon");
+        fs::set_permissions(marked, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::write(
+        cwd.join("packs/BP/functions/main.mcfunction"),
+        "say again\n",
+    )
+    .unwrap();
+    assert_eq!(export(), ["no-salp-v1_0_3.mcaddon"]);
+
+    // Somebody else's file stays, also with the size and the time of ours.
+    let other = cwd.join("target/no-salp-v1_0_3.mcaddon");
+    let written = fs::metadata(&other).unwrap();
+    let bytes = vec![b'x'; written.len() as usize];
+    fs::write(&other, &bytes).unwrap();
+    let file = fs::File::options().write(true).open(&other).unwrap();
+    file.set_modified(written.modified().unwrap()).unwrap();
+    fs::write(
+        cwd.join("packs/BP/functions/main.mcfunction"),
+        "say once more\n",
+    )
+    .unwrap();
+    assert_eq!(
+        export(),
+        ["no-salp-v1_0_3.mcaddon", "no-salp-v1_0_4.mcaddon"]
+    );
+    assert_eq!(fs::read(other).unwrap(), bytes);
     fs::remove_dir_all(cwd).unwrap();
 }
 

@@ -41,9 +41,15 @@ struct TerminalHandle {
     stop: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Default)]
+struct TerminalPage {
+    generation: u64,
+    handles: HashMap<String, TerminalHandle>,
+}
+
 #[derive(Clone, Default)]
 pub struct TerminalManager {
-    sessions: Arc<Mutex<HashMap<String, TerminalHandle>>>,
+    sessions: Arc<Mutex<TerminalPage>>,
 }
 
 impl TerminalManager {
@@ -52,6 +58,7 @@ impl TerminalManager {
         output: Channel<TerminalOutputEvent>,
         root_path: &str,
     ) -> Result<TerminalSessionDto, AppError> {
+        let generation = self.sessions.lock()?.generation;
         let root = PathBuf::from(root_path);
         let metadata = tokio::fs::metadata(&root).await?;
         if !metadata.is_dir() {
@@ -115,7 +122,21 @@ impl TerminalManager {
             pid: child.id(),
             stop: Some(stop_tx),
         };
-        self.sessions.lock()?.insert(session_id.clone(), handle);
+        let current = {
+            let mut page = self.sessions.lock()?;
+            if page.generation == generation {
+                page.handles.insert(session_id.clone(), handle);
+                true
+            } else {
+                false
+            }
+        };
+        if !current {
+            if let Some(pid) = child.id() {
+                kill_processes(pid).await;
+            }
+            return Err(AppError::from("The terminal page was closed"));
+        }
 
         spawn_output_reader(
             output.clone(),
@@ -149,6 +170,7 @@ impl TerminalManager {
         let stdin = self
             .sessions
             .lock()?
+            .handles
             .get(session_id)
             .map(|handle| Arc::clone(&handle.stdin))
             .ok_or_else(|| AppError::from("Terminal session not found"))?;
@@ -163,6 +185,7 @@ impl TerminalManager {
         let pid = self
             .sessions
             .lock()?
+            .handles
             .get(session_id)
             .map(|handle| handle.pid)
             .ok_or_else(|| AppError::from("Terminal session not found"))?;
@@ -173,7 +196,7 @@ impl TerminalManager {
     }
 
     pub fn close(&self, session_id: &str) -> Result<(), AppError> {
-        if let Some(mut handle) = self.sessions.lock()?.remove(session_id) {
+        if let Some(mut handle) = self.sessions.lock()?.handles.remove(session_id) {
             if let Some(stop) = handle.stop.take() {
                 let _ = stop.send(());
             }
@@ -181,19 +204,22 @@ impl TerminalManager {
         Ok(())
     }
 
-    /// End every session before the app exits; awaited so no process outlives the app.
-    pub async fn close_all(&self) {
-        let handles: Vec<TerminalHandle> = match self.sessions.lock() {
-            Ok(mut sessions) => sessions.drain().map(|(_, handle)| handle).collect(),
-            Err(_) => return,
+    /// Detach synchronously so the task cannot close terminals opened by the next page.
+    pub fn close_all(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let handles = {
+            let mut page = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            page.generation += 1;
+            std::mem::take(&mut page.handles)
         };
-        for mut handle in handles {
-            // The waiter task may not run again before exit, so signal from here.
-            if let Some(pid) = handle.pid {
-                kill_processes(pid).await;
-            }
-            if let Some(stop) = handle.stop.take() {
-                let _ = stop.send(());
+        async move {
+            for mut handle in handles.into_values() {
+                // The waiter task may not run again before exit, so signal from here.
+                if let Some(pid) = handle.pid {
+                    kill_processes(pid).await;
+                }
+                if let Some(stop) = handle.stop.take() {
+                    let _ = stop.send(());
+                }
             }
         }
     }
@@ -294,7 +320,7 @@ fn complete_utf8_len(bytes: &[u8]) -> usize {
 fn spawn_waiter(
     output: Channel<TerminalOutputEvent>,
     session_id: String,
-    sessions: Arc<Mutex<HashMap<String, TerminalHandle>>>,
+    sessions: Arc<Mutex<TerminalPage>>,
     mut child: Child,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
@@ -324,9 +350,9 @@ fn spawn_waiter(
     });
 }
 
-fn remove_session(sessions: &Arc<Mutex<HashMap<String, TerminalHandle>>>, session_id: &str) {
+fn remove_session(sessions: &Arc<Mutex<TerminalPage>>, session_id: &str) {
     if let Ok(mut sessions) = sessions.lock() {
-        sessions.remove(session_id);
+        sessions.handles.remove(session_id);
     }
 }
 
@@ -547,6 +573,21 @@ mod tests {
             assert!(wait_for(|| unsafe { libc::kill(pid, 0) } != 0).await);
         }
 
+        #[tokio::test]
+        async fn replaced_page_cleanup_spares_the_reopened_windows_terminal() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().to_str().unwrap();
+            let terminals = TerminalManager::default();
+            let open = || terminals.open(tauri::ipc::Channel::new(|_| Ok(())), root);
+            let old = open().await.unwrap();
+            let closing = terminals.close_all();
+            let new = open().await.unwrap();
+            closing.await;
+            assert!(terminals.write(&old.session_id, "").await.is_err());
+            terminals.write(&new.session_id, "").await.unwrap();
+            terminals.close_all().await;
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn close_all_ends_every_session_for_app_exit() {
             let dir = tempfile::tempdir().unwrap();
@@ -566,7 +607,7 @@ mod tests {
             }
 
             terminals.close_all().await;
-            assert!(terminals.sessions.lock().unwrap().is_empty());
+            assert!(terminals.sessions.lock().unwrap().handles.is_empty());
             for pid in pids {
                 // SAFETY: signal 0 only probes whether the process group still exists.
                 assert!(wait_for(|| unsafe { libc::kill(-pid, 0) } != 0).await);

@@ -7,7 +7,7 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ownership::{self, Owned};
 use salp_cache::{hash, hash128, CacheCatalog};
-use salp_fs::{FsMetadata, PathKey, ProjectFs};
+use salp_fs::{FileVersion, FsMetadata, PathKey, ProjectFs};
 use salp_project_config::BuildMode;
 use serde::{Deserialize, Serialize};
 
@@ -108,9 +108,9 @@ impl CachedOutput {
 pub struct BuildCache {
     mode: BuildMode,
     entries: BTreeMap<String, CachedOutput>,
-    /// Modification time of each output when it was last read and found to
-    /// hold its entry's bytes: while size and time are unchanged, a build
-    /// trusts the output without reading it. Dropped when the entry changes.
+    /// The version each output had ([`short_version`]) as it was read and found
+    /// to hold its entry's bytes: while size and version are unchanged, a
+    /// build trusts the output without reading it. Dropped when the entry changes.
     observed: BTreeMap<String, u64>,
     /// Entries recorded or removed since the cache was last saved. They hold
     /// even where the saved file says otherwise.
@@ -128,8 +128,12 @@ pub struct BuildCache {
     /// saved yet writes, also one an earlier process never finished, and what
     /// the other mode or another process published.
     publishing: BTreeMap<String, Vec<CachedOutput>>,
-    /// Whether this mode's file of `publishing` exists.
-    noted: bool,
+    /// The manifests of `publishing` in this mode's file of it, with what this
+    /// cache added there. A build to one folder keeps what a killed build to
+    /// another one left there, until that one's process takes it out.
+    noted: BTreeMap<String, Vec<CachedOutput>>,
+    /// Those that got published since. The next save takes them from the file.
+    settled: BTreeSet<String>,
     dirty: bool,
 }
 
@@ -231,7 +235,8 @@ impl BuildCache {
             saved: None,
             merged: false,
             publishing: BTreeMap::new(),
-            noted: false,
+            noted: BTreeMap::new(),
+            settled: BTreeSet::new(),
             dirty: false,
         }
     }
@@ -303,7 +308,12 @@ impl BuildCache {
             inherited: BTreeSet::new(),
             saved: file.saved,
             merged: false,
-            noted: publishing.is_some(),
+            noted: publishing
+                .iter()
+                .flatten()
+                .map(|(path, _)| (path.clone(), Vec::new()))
+                .collect(),
+            settled: BTreeSet::new(),
             publishing: publishing.unwrap_or_default(),
             dirty: false,
         };
@@ -390,40 +400,69 @@ impl BuildCache {
             if current == bytes && self.owns_bytes(path, bytes) {
                 continue;
             }
-            // A new file is empty until its bytes arrive, and a longer one is cut
-            // to their length first.
+            // A new file is empty until its bytes arrive, and an old one is cut or
+            // extended to their length first.
             let mut states = vec![
                 CachedOutput::from_bytes(bytes),
                 CachedOutput::from_bytes(b""),
             ];
             if current.len() > bytes.len() {
                 states.push(CachedOutput::from_bytes(&current[..bytes.len()]));
+            } else if !current.is_empty() {
+                let extended = [&current, &bytes[current.len()..]].concat();
+                states.push(CachedOutput::from_bytes(&extended));
             }
-            let outputs = self
-                .publishing
-                .entry(entry_key(path).into_owned())
-                .or_default();
+            let key = entry_key(path).into_owned();
+            self.settled.remove(&key);
+            let known = self.publishing.entry(key.clone()).or_default();
+            let noted = self.noted.entry(key).or_default();
             for output in states {
-                if !outputs.contains(&output) {
-                    outputs.push(output);
+                if !known.contains(&output) {
+                    known.push(output);
+                }
+                if !noted.contains(&output) {
+                    noted.push(output);
                     added = true;
                 }
             }
         }
         if added {
-            self.noted |= CacheCatalog::project()
-                .build()
-                .save(
-                    fs,
-                    &publishing_filename(self.mode),
-                    &PublishingFile {
-                        version: CACHE_VERSION,
-                        manifests: Cow::Borrowed(&self.publishing),
-                    },
-                )
-                .await
-                .is_ok();
+            let _ = self.write_note(fs, &BTreeSet::new()).await;
         }
+    }
+
+    /// Bring this mode's file of `publishing` up to date, or remove it once it is
+    /// empty. Other processes note what they publish there as well. What is
+    /// `settled` leaves it, so the cache with those outputs has to be saved.
+    async fn write_note(
+        &self,
+        fs: &dyn ProjectFs,
+        settled: &BTreeSet<String>,
+    ) -> Result<(), salp_cache::CacheError> {
+        let store = CacheCatalog::project().build();
+        let name = publishing_filename(self.mode);
+        let _lock = lock(fs, &store.path(LOCK)).await;
+        let mut manifests = load_publishing(fs, self.mode).await.unwrap_or_default();
+        for (path, ours) in &self.noted {
+            let outputs = manifests.entry(path.clone()).or_default();
+            if settled.contains(path) {
+                let known = self.publishing.get(path).map_or(&[][..], Vec::as_slice);
+                outputs.retain(|output| !known.contains(output));
+            } else {
+                // Only those: what others noted may have left the file since.
+                outputs.retain(|output| !ours.contains(output));
+                outputs.extend(ours);
+            }
+        }
+        manifests.retain(|_, outputs| !outputs.is_empty());
+        if manifests.is_empty() {
+            return Ok(fs.remove_file(&store.path(&name)).await?);
+        }
+        let file = PublishingFile {
+            version: CACHE_VERSION,
+            manifests: Cow::Owned(manifests),
+        };
+        store.save(fs, &name, &file).await
     }
 
     /// Rewriting an output invalidates the old time even on a repair that
@@ -476,15 +515,15 @@ impl BuildCache {
         }
     }
 
-    /// Record that `output`, modified at `modified_ns`, holds its entry's bytes.
-    pub(crate) fn observe(&mut self, output: &Utf8Path, modified_ns: u64) {
+    /// Record that `output`, last changed at `time`, holds its entry's bytes.
+    pub(crate) fn observe(&mut self, output: &Utf8Path, time: u64) {
         let key = entry_key(output);
         if !self.entries.contains_key(&*key) {
             return;
         }
-        if self.observed.get(&*key) != Some(&modified_ns) {
+        if self.observed.get(&*key) != Some(&time) {
             self.touched.insert(key.to_string());
-            self.observed.insert(key.into_owned(), modified_ns);
+            self.observed.insert(key.into_owned(), time);
             self.dirty = true;
         }
     }
@@ -521,6 +560,12 @@ impl BuildCache {
         removals: &BTreeSet<PathKey>,
     ) {
         self.merged = false;
+        if !self.noted.is_empty() {
+            let written = records.iter().map(|(path, _)| entry_key(path));
+            let paths = written.chain(removals.iter().map(|path| entry_key(path)));
+            let settled = paths.filter(|path| self.noted.contains_key(&**path));
+            self.settled.extend(settled.map(Cow::into_owned));
+        }
         // A dev rebuild publishes a few outputs; update those in place. A
         // full build publishes most of the cache; merge it in one pass.
         if records.len() * 8 < self.entries.len() {
@@ -624,11 +669,14 @@ impl BuildCache {
             self.touched.clear();
             self.inherited.clear();
         }
-        if self.noted {
-            let note = store.path(&publishing_filename(self.mode));
-            self.noted = fs.remove_file(&note).await.is_err();
+        let settled = &self.settled;
+        // If this fails, the next save tries again.
+        if !settled.is_empty() && self.write_note(fs, settled).await.is_ok() {
+            self.noted.retain(|path, _| !settled.contains(path));
+            self.settled.clear();
         }
-        self.publishing.clear();
+        self.publishing
+            .retain(|path, _| self.noted.contains_key(path));
     }
 
     /// Add what changed to this mode's file, or replace the file once its log
@@ -735,6 +783,18 @@ impl BuildCache {
     }
 }
 
+/// [`FsMetadata::version`] as it is saved.
+fn short_version(metadata: &FsMetadata) -> Option<u64> {
+    metadata.version().map(FileVersion::short)
+}
+
+fn unchanged(found: &salp_fs::FsMetadata, len: u64, seen: u64, cutoff: u128) -> bool {
+    !found.is_dir
+        && found.len == len
+        && found.modified_ns.is_some_and(|time| time < cutoff)
+        && short_version(found) == Some(seen)
+}
+
 /// A timestamp must already be settled when validation starts. A slow read
 /// must not age a recent write into a trusted timestamp.
 pub(crate) struct OutputTimes<T = usize> {
@@ -756,10 +816,6 @@ impl OutputTimes {
         }
     }
 
-    pub(crate) fn settled(&self, time: u64) -> bool {
-        u128::from(time) < self.cutoff
-    }
-
     pub(crate) fn checked(
         &mut self,
         index: usize,
@@ -767,10 +823,10 @@ impl OutputTimes {
         len: u64,
         metadata: salp_fs::FsMetadata,
     ) {
-        let Some(time) = metadata.modified_ns.and_then(|t| u64::try_from(t).ok()) else {
+        let Some(time) = short_version(&metadata) else {
             return;
         };
-        if self.settled(time) && !metadata.is_dir && metadata.len == len {
+        if self.unchanged(&metadata, len, time) {
             self.paths.push(path.to_owned());
             self.candidates.push((index, len, time));
         }
@@ -802,6 +858,11 @@ impl OutputTimes {
 }
 
 impl<T> OutputTimes<T> {
+    /// Whether an output still has the size and time it was seen with.
+    pub(crate) fn unchanged(&self, found: &salp_fs::FsMetadata, len: u64, seen: u64) -> bool {
+        unchanged(found, len, seen, self.cutoff)
+    }
+
     /// The open file's metadata can predate the read. Keep its time only
     /// if the path still describes the same size and time after the read.
     pub(crate) async fn verified(
@@ -813,14 +874,13 @@ impl<T> OutputTimes<T> {
         } else {
             fs.metadata_batch(&self.paths).await.unwrap_or_default()
         };
+        let cutoff = self.cutoff;
         self.paths
             .into_iter()
             .zip(self.candidates)
             .zip(current)
-            .filter_map(|((path, (value, len, time)), meta)| {
-                let meta = meta?;
-                (!meta.is_dir && meta.len == len && meta.modified_ns == Some(u128::from(time)))
-                    .then_some((path, value, time))
+            .filter_map(move |((path, (value, len, time)), meta)| {
+                unchanged(&meta?, len, time, cutoff).then_some((path, value, time))
             })
     }
 }
@@ -925,6 +985,56 @@ mod tests {
             ["out", "out/BP/a.json"].map(Utf8PathBuf::from)
         );
         assert_eq!(cache.outputs_under(Utf8Path::new(".")).len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_save_keeps_what_another_process_noted_meanwhile() {
+        let fs = MemFs::default();
+        let (ours, other) = ("other/BP/manifest.json", "out/BP/manifest.json");
+        let (ours, other) = (Utf8Path::new(ours), Utf8Path::new(other));
+        let mut cache = BuildCache::load(&fs, BuildMode::Production).await;
+        let mut killed = BuildCache::load(&fs, BuildMode::Production).await;
+        let writes = || [(other, b"killed".as_slice())].into_iter();
+        killed.note_publishing(&fs, &fs, writes()).await;
+        drop(killed);
+
+        let writes = || [(ours, b"new".as_slice())].into_iter();
+        cache.note_publishing(&fs, &fs, writes()).await;
+        let noted = BuildCache::load(&fs, BuildMode::Production).await;
+        assert!(noted.owns_bytes(other, b"killed"));
+        assert!(noted.owns_bytes(ours, b"new"));
+
+        let record = (ours.to_owned(), CachedOutput::from_bytes(b"new"));
+        cache.record_published(&[record], &BTreeSet::new());
+        cache.save(&fs).await;
+        let noted = load_publishing(&fs, BuildMode::Production).await.unwrap();
+        assert_eq!(noted.keys().collect::<Vec<_>>(), [other.as_str()]);
+    }
+
+    #[tokio::test]
+    async fn a_note_another_process_took_back_stays_away() {
+        let fs = MemFs::default();
+        let published = [
+            (Utf8Path::new("out/BP/manifest.json"), b"a".as_slice()),
+            (Utf8Path::new("other/BP/manifest.json"), b"b".as_slice()),
+        ];
+        let mut first = BuildCache::load(&fs, BuildMode::Production).await;
+        first
+            .note_publishing(&fs, &fs, published[..1].iter().copied())
+            .await;
+        // The second starts while the first publishes, and publishes after it.
+        let mut second = BuildCache::load(&fs, BuildMode::Production).await;
+        for (cache, (path, bytes)) in [&mut first, &mut second].into_iter().zip(published) {
+            cache
+                .note_publishing(&fs, &fs, [(path, bytes)].into_iter())
+                .await;
+            let noted = load_publishing(&fs, BuildMode::Production).await.unwrap();
+            assert_eq!(noted.keys().collect::<Vec<_>>(), [path.as_str()]);
+            let record = (path.to_owned(), CachedOutput::from_bytes(bytes));
+            cache.record_published(&[record], &BTreeSet::new());
+            cache.save(&fs).await;
+        }
+        assert!(load_publishing(&fs, BuildMode::Production).await.is_none());
     }
 
     #[tokio::test]

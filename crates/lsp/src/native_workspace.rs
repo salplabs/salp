@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use futures_util::{future, stream, StreamExt};
+use futures_util::{
+    future::{self, BoxFuture},
+    stream, FutureExt, StreamExt,
+};
 use salp_analysis::{
     capture, file_uri, file_uri_path, relative_path_from_workspace_uri, CapturePolicy,
     WorkspacePathKind,
@@ -116,20 +119,7 @@ impl NativeWorkspace {
                     if extensions.starts_with(file) || file.parent() == Some(extensions) {
                         extension_install = true;
                         self.sources.invalidate(file);
-                    } else if is_installed(path)
-                        && !file.iter().any(|part| part == ".git")
-                        && (file.file_name() == Some("node_modules")
-                            || file
-                                .parent()
-                                .and_then(Utf8Path::file_name)
-                                .is_some_and(|parent| {
-                                    parent == "node_modules" || parent.starts_with('@')
-                                })
-                            || path.ends_with("/package.json")
-                            || path.ends_with(".d.ts")
-                            || path.ends_with(".d.mts")
-                            || path.ends_with(".d.cts"))
-                    {
+                    } else if changes_installed_packages(file) {
                         self.outdated = true;
                     }
                 }
@@ -378,6 +368,20 @@ fn is_installed(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
+/// Whether a new or removed `path` can mean that packages were installed or
+/// removed, which imports have to be resolved again for.
+pub fn changes_installed_packages(path: &Utf8Path) -> bool {
+    let parent = path.parent().and_then(Utf8Path::file_name);
+    is_installed(path.as_str())
+        && !path.iter().any(|part| part.starts_with('.'))
+        && (path.file_name() == Some("node_modules")
+            || parent.is_some_and(|parent| parent == "node_modules" || parent.starts_with('@'))
+            || path.file_name() == Some("package.json")
+            || [".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|end| path.as_str().ends_with(end)))
+}
+
 /// Load the project's extension languages, reporting guest compiles as
 /// progress, and install them.
 async fn load_languages(
@@ -409,9 +413,22 @@ async fn load_languages(
 ///
 /// `parallel` overlaps independent awaits (production). The sequential path is
 /// kept for criterion comparison against the previous host loop.
-pub async fn load_watched_file_batch(
-    sources: &Arc<WorkspaceSources>,
-    fs: &NativeFs,
+///
+/// Boxed, so that its callers share one copy of the code.
+pub fn load_watched_file_batch<'a>(
+    sources: &'a Arc<WorkspaceSources>,
+    fs: &'a dyn ProjectFs,
+    config_path: &'a Utf8Path,
+    excluded: &'a SourceExclusions,
+    planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
+    parallel: bool,
+) -> BoxFuture<'a, Vec<(Utf8PathBuf, Option<SourceContent>)>> {
+    load_batch(sources, fs, config_path, excluded, planned, parallel).boxed()
+}
+
+async fn load_batch(
+    sources: &WorkspaceSources,
+    fs: &dyn ProjectFs,
     config_path: &Utf8Path,
     excluded: &SourceExclusions,
     planned: Vec<(Utf8PathBuf, Option<u64>, WorkspacePathKind)>,
@@ -479,7 +496,7 @@ pub async fn load_watched_file_batch(
 
 async fn read_watched_source(
     sources: &WorkspaceSources,
-    fs: &NativeFs,
+    fs: &dyn ProjectFs,
     path: &Utf8Path,
     change_type: Option<u64>,
     kind: WorkspacePathKind,

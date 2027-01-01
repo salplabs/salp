@@ -83,10 +83,10 @@ const pageDown = vertically(view => view.pageLines)
 
 const deleting = (move: (text: Text, position: number) => number): Command =>
   editing(({ model }) => deleteTo(model, position => move(model.text, position)))
-const deleteBack = editing(({ model, options }) =>
+export const deleteBack = editing(({ model, options }) =>
   deleteBackward(model, options.closeBrackets !== false)
 )
-const deleteForward = deleting((text, at) => moveByCharacter(text, at, 1))
+export const deleteForward = deleting((text, at) => moveByCharacter(text, at, 1))
 const deleteWordBack = deleting(wordBack)
 const deleteWordForward = deleting(wordForward)
 const deleteToLineStart = deleting((text, at) => {

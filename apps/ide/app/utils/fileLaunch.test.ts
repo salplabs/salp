@@ -6,6 +6,7 @@ const host = vi.hoisted(() => ({
   pick: vi.fn(),
   read: vi.fn(),
   write: vi.fn(),
+  release: vi.fn(async () => {}),
   listen: vi.fn()
 }))
 vi.mock('@salplabs/ide-runtime/browser/hub', () => ({ detectRuntimeKind: () => host.runtime }))
@@ -13,6 +14,7 @@ vi.mock('@salplabs/ide-runtime/desktop', () => ({
   pickNativeFiles: host.pick,
   readNativeOpenedFile: host.read,
   writeNativeOpenedFile: host.write,
+  releaseNativeOpenedFile: host.release,
   listenNativeFileOpen: host.listen
 }))
 
@@ -214,6 +216,9 @@ describe('file picker', () => {
     const [opened] = await pickOpenedFiles()
     expect(await opened!.read()).toEqual(new Uint8Array([9]))
     await opened!.write(new Uint8Array([8]))
+    opened!.release?.()
+    opened!.release?.()
+    expect(host.release).toHaveBeenCalledExactlyOnceWith('grant')
     expect(host.read).toHaveBeenCalledWith('grant')
     expect(host.write).toHaveBeenCalledWith('grant', new Uint8Array([8]))
   })

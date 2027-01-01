@@ -196,6 +196,8 @@ export type DocumentResource<T> = Omit<
     readonly parsed: ReadonlyPort<T | null>
     /** Whether anyone needs `parsed` and `sourceError`. Otherwise the text is not parsed. */
     useParsed?(isUsed: boolean): void
+    /** Call it after the file moved: another extension can mean another parser. */
+    pathChanged?(): void
     readonly sourceError: ReadonlyPort<string | null>
     readonly editError: ReadonlyPort<string | null>
     readonly sourceConflict: ReadonlyPort<boolean>
@@ -208,7 +210,10 @@ export type DocumentResource<T> = Omit<
     flushEdits(): Promise<void>
     flush(): Promise<void>
     load(source: string, resetHistory?: boolean): Promise<boolean>
-    applyExternal(source: string): Promise<'applied' | 'conflict' | 'ignored'>
+    applyExternal(
+      source: string,
+      isCurrent?: () => boolean
+    ): Promise<'applied' | 'conflict' | 'ignored'>
     resolveConflict(useExternal: boolean, expectedRevision?: number): Promise<boolean>
     commit(source: string, options?: DocumentCommitOptions): Promise<boolean>
     commitSource(source: string, options?: DocumentCommitOptions): Promise<boolean>
@@ -255,7 +260,7 @@ export type DocumentResource<T> = Omit<
       baseline: string | null | undefined,
       disk: string | null | undefined
     ): Promise<boolean>
-    save(): Promise<boolean>
+    save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean>
     revert(): Promise<boolean>
   }
 

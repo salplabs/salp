@@ -103,19 +103,18 @@ function binaryRegion(sectionY?: number, lod?: number): Uint8Array {
   u16(0b101) // visibility
   u32(1)
   u32(0)
-  u8(3)
+  u8(3) // up
   u8(0)
-  u8(0)
+  u8(1) // stored as a rectangle
   u32(0x78797a)
-  u32(1) // one quad stored as vertices
-  u32(0)
-  align(2) // no rectangles
+  u32(1) // one quad
+  u32(1)
+  align(2)
+  ;[-10, 0, 0, 16, 16].forEach(i16)
+  u8(0xff) // unoccluded
   u32(0)
   align(2) // no crosses
-  u32(4)
-  align(2)
-  ;[0, -10, 0, 16, -10, 0, 16, -10, 16, 0, -10, 16].forEach(i16)
-  ;[219, 219, 219, 219].forEach(u8)
+  u32(0) // no vertices
   u32(1)
   align(4)
   u32(0)
@@ -171,7 +170,7 @@ describe('world preview binary transport', () => {
     const [outcome] = decodeWorldRegionOutcomes(binaryRegion())
     expect(outcome?.regionX).toBe(-1)
     expect(outcome?.regionZ).toBe(2)
-    // The legacy vertex quad becomes one up-facing record in the mesher's winding.
+    // One up-facing record in the mesher's winding.
     expect(outcome?.mesh?.quads).toHaveLength(4)
     const { positions, faces } = expandQuadRecords(outcome!.mesh!.quads)
     const corners = (values: Int16Array) =>

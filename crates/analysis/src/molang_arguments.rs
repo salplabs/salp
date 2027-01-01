@@ -515,6 +515,37 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether `target` as the new name of the bone `symbol` would change what a
+    /// model in this file inherits: it repeats the bone, which would become two,
+    /// or has a bone `target` already, which would become one with it.
+    fn rename_breaks_model(&self, symbol: &ArgumentSymbol, target: &str) -> bool {
+        if symbol.role != "bone"
+            || self.document.effective_snapshot().schema_context() != Some("geometry")
+        {
+            return false;
+        }
+        let json = self.json(&self.path);
+        let Some(root) = json.as_ref().and_then(|json| json.root()) else {
+            return false;
+        };
+        models(root, |_| true).into_iter().any(|(name, _, model)| {
+            let bones = model.get("bones").and_then(JsonNode::as_array);
+            let names_one = (bones.into_iter().flatten())
+                .filter_map(|bone| bone.get("name")?.as_str())
+                .any(|bone| bone == symbol.name || bone == target);
+            let declarations = |bone| {
+                self.geometry_symbol(Asset::Geometry(name), "bone", bone)
+                    .declarations
+            };
+            names_one && {
+                let old = declarations(&symbol.name);
+                old.iter().any(|id| symbol.declarations.contains(id))
+                    && (old != symbol.declarations
+                        || (target != symbol.name && !declarations(target).is_empty()))
+            }
+        })
+    }
+
     /// Statically bound JSON bone and effect-locator references use the same
     /// geometry ownership as Molang literals in that animation/controller.
     fn visit_json_geometry_references(
@@ -1377,6 +1408,8 @@ impl Analysis {
         let needle = memchr::memmem::Finder::new(&symbol.name);
         let controllers =
             (symbol.role == "bone").then(|| memchr::memmem::Finder::new(b"\"render_controllers\""));
+        // A model that inherits the bone may have the new name only.
+        let taken = (rename_to.filter(|_| symbol.role == "bone")).map(memchr::memmem::Finder::new);
         for path in index
             .paths()
             .filter(|path| crate::Language::detect(path, "") == crate::Language::Json)
@@ -1400,9 +1433,8 @@ impl Analysis {
                 let bytes = source.as_bytes();
                 if needle.find(bytes).is_none()
                     && memchr::memchr(b'\\', bytes).is_none()
-                    && !controllers
-                        .as_ref()
-                        .is_some_and(|finder| finder.find(bytes).is_some())
+                    && !(controllers.iter().chain(&taken))
+                        .any(|finder| finder.find(bytes).is_some())
                 {
                     continue;
                 }
@@ -1504,6 +1536,9 @@ impl Analysis {
                 }
             });
             if ambiguous {
+                return None;
+            }
+            if rename_to.is_some_and(|target| resolver.rename_breaks_model(symbol, target)) {
                 return None;
             }
             if symbol.role == "bone" {

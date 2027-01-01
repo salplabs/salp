@@ -1,4 +1,7 @@
-/** Editor resource facade; implementations are grouped by resource behavior. */
+/**
+ * Editor resource facade; implementations are grouped by resource behavior. The app needs all of
+ * them to start, unlike `binaryResource.ts`, which studios import themselves.
+ */
 export type {
   EditorResourceKind,
   ProjectResourceServices,
@@ -19,6 +22,5 @@ export type {
   AnyEditorResource
 } from './editorResourceTypes'
 export { createProjectDocumentResource, createDocumentResource } from './documentResource'
-export { createProjectBinaryResource, createBinaryResource } from './binaryResource'
 export { createReadonlyResource, createPreviewResource } from './previewResource'
 export { historyControllerFor } from '../editor/history'

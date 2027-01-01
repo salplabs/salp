@@ -303,7 +303,10 @@ export class FlowActions {
       // A frame takes its components along.
       if (section === 'components' && chosen.has(flow.graph.parent[node]!)) continue
       const entry = flow.entryOf(node)
-      ;(clip[section] ??= {})[tape.keyText(entry)] = tape.value(entry)
+      const members = (clip[section] ??= {})
+      const key = tape.keyText(entry)
+      if (Object.hasOwn(members, key)) return null
+      members[key] = tape.value(entry)
     }
     return Object.keys(clip).length ? clip : null
   }
@@ -724,14 +727,19 @@ export class FlowActions {
     const container = flow.entryOf(frame)
     if (flow.isBroken || !flow.graph.hasFlag(frame, FRAME) || tape.kind(container) !== OBJECT)
       return null
-    const moved = nodes
-      .filter(
-        node =>
-          kindOf(flow.graph.look[node * 2]!) === COMPONENT && flow.graph.parent[node] !== frame
-      )
-      .map(node => flow.entryOf(node))
-      .filter(entry => tape.named(container, tape.keyText(entry)) === NONE)
-      .sort((a, b) => a - b)
+    const moved: number[] = []
+    const keys = new Set<string>()
+    for (const node of nodes) {
+      if (kindOf(flow.graph.look[node * 2]!) !== COMPONENT || flow.graph.parent[node] === frame)
+        continue
+      const entry = flow.entryOf(node)
+      const key = tape.keyText(entry)
+      if (tape.named(container, key) !== NONE) continue
+      if (keys.has(key)) return null
+      keys.add(key)
+      moved.push(entry)
+    }
+    moved.sort((a, b) => a - b)
     if (!moved.length) return null
     const edits = new Edits(tape)
     edits.appendAll(

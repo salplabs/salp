@@ -1264,6 +1264,7 @@ it.each(['new', 'open'] as const)(
       const opening = f.openers.openExplorerFile('a.txt', { preview: false })
       expect(f.openers.preservesFocus()).toBe(false)
       user.place = 'palette'
+      f.openers.selectTab(() => {}, 'focus')
       expect(f.openers.preservesFocus()).toBe(true)
       await opening
       expect(f.documents.activeTab()?.path).toBe('a.txt')
@@ -1293,6 +1294,21 @@ it.each([true, false])(
     }
   }
 )
+
+it('keeps the tab chosen while another file was opening', async () => {
+  const f = routingFixture()
+  try {
+    const chosen = f.documents.open({ path: 'a.txt', content: 'a', preview: false }).tab
+    f.documents.open({ path: 'b.txt', content: 'b', preview: false })
+    const pending = f.openers.openExplorerFile('c.txt', { preview: false })
+    f.openers.selectTab(() => f.documents.setActiveTab(f.documents.focusedGroupId(), chosen.id))
+    await pending
+    expect(f.documents.activeTab()?.path).toBe('a.txt')
+    expect(f.focusEditor).not.toHaveBeenCalled()
+  } finally {
+    await f.documents.dispose()
+  }
+})
 
 it('gives the focus only to the newest of two files that open at once', async () => {
   const f = routingFixture()

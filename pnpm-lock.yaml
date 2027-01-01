@@ -592,9 +592,6 @@ importers:
       '@salplabs/columns':
         specifier: workspace:*
         version: link:../columns
-      '@salplabs/editor-model':
-        specifier: workspace:*
-        version: link:../editor-model
       '@salplabs/json-source':
         specifier: workspace:*
         version: link:../json-source
@@ -604,6 +601,9 @@ importers:
       '@salplabs/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@salplabs/ui':
+        specifier: workspace:*
+        version: link:../ui
     devDependencies:
       '@typescript/native':
         specifier: npm:typescript@7.1.2

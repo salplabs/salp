@@ -162,6 +162,25 @@ describe('thread persistence', () => {
     expect(memory.projects.get('pack')!.get(a!.id)!.title).toBe('second')
   })
 
+  it('protects edits and deletions between windows even when storage is healthy', async () => {
+    const store = createMemoryThreadStore()
+    await store.write('pack', [thread('a'), thread('b'), thread('c')], [])
+    const settled = vi.fn()
+    const stale = createThreadPersistence(store, settled)
+    const original = await stale.load('pack')
+    await store.write('pack', [thread('a', 3, 'latest'), thread('b', 3, 'latest')], ['c'])
+    stale.save('pack', [{ ...original[0]!, title: 'renamed' }, thread('c', 2), thread('d')])
+    await vi.waitFor(() => expect(settled).toHaveBeenCalled())
+    expect(stale.conflicted('pack', 'a')).toBe(true)
+    expect(stale.conflicted('pack', 'b')).toBe(true)
+    expect(stale.conflicted('pack', 'c')).toBe(true)
+    expect(await store.load('pack')).toMatchObject([
+      { id: 'a', messages: [{ text: 'latest' }] },
+      { id: 'b', messages: [{ text: 'latest' }] },
+      { id: 'd' }
+    ])
+  })
+
   it('removes only threads it knows', async () => {
     const { memory, store } = recording()
     await memory.write('pack', [thread('stored')], [])

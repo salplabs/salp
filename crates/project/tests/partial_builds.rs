@@ -30,8 +30,9 @@ impl ProjectFs for ReadLog {
     }
 }
 
-/// Someone saves `path` just before a build first reads it.
+/// Someone saves `path` just before a build first reads it, or right after.
 struct SavedOnRead {
+    after: bool,
     inner: NativeFs,
     root: std::path::PathBuf,
     path: &'static str,
@@ -42,12 +43,19 @@ impl ProjectFs for SavedOnRead {
     salp_fs::delegate_project_fs!(inner; write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
 
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
-        if path == self.path {
-            if let Some(text) = self.text.lock().unwrap().take() {
-                write(&self.root, self.path, text, 30);
+        Box::pin(async move {
+            let read = self.inner.read(path).await;
+            if path == self.path {
+                let text = self.text.lock().unwrap().take();
+                if let Some(text) = text {
+                    write(&self.root, self.path, text, 30);
+                    if !self.after {
+                        return self.inner.read(path).await;
+                    }
+                }
             }
-        }
-        self.inner.read(path)
+            read
+        })
     }
 }
 
@@ -461,6 +469,7 @@ async fn a_base_saved_during_a_build_reaches_everything_that_extends_it() {
     let edited = child.replace("child", "edited");
     write(root, "BP/entities/child.json", &edited, 60);
     let source = Arc::new(SavedOnRead {
+        after: false,
         inner: NativeFs::new(root),
         root: root.to_owned(),
         path: "BP/entities/base.json",
@@ -546,4 +555,51 @@ async fn a_partial_build_checks_the_ownership_it_reloads() {
     first.await.unwrap();
     build(root).await;
     assert_eq!(output(root, other)["id"], 7);
+}
+
+#[tokio::test]
+async fn a_recorded_output_outside_of_the_target_is_never_removed() {
+    let dir = entities();
+    let root = dir.path();
+    build(root).await;
+    let graph = root.join("salp/.local/cache/build/production-graph.json");
+    let recorded = std::fs::read_to_string(&graph).unwrap();
+    let moved = recorded.replace("out/BP/entities/other-0.json", "BP/entities/other-1.json");
+    assert_ne!(moved, recorded);
+    std::fs::write(&graph, moved).unwrap();
+
+    write(root, "BP/entities/other-0.json", r#"{"id":"edited"}"#, 90);
+    let (_, reads) = build(root).await;
+    assert_eq!(reads, ["BP/entities/other-0.json", "BP/manifest.json"]);
+    assert!(root.join("BP/entities/other-1.json").is_file());
+}
+
+#[tokio::test]
+async fn a_source_saved_while_a_session_reads_it_keeps_its_earlier_time() {
+    let dir = entities();
+    let root = dir.path();
+    let path = "BP/entities/other-0.json";
+    let source = Arc::new(SavedOnRead {
+        after: true,
+        inner: NativeFs::new(root),
+        root: root.to_path_buf(),
+        path,
+        text: Mutex::default(),
+    });
+    let config = parse_project_config(CONFIG).unwrap();
+    let output = Arc::new(NativeFs::new(root));
+    let mut session = ProjectBuildHost::open(source.clone(), output, &config, support::options())
+        .await
+        .unwrap();
+    session.build(&BuiltinPipeline::new()).await.unwrap();
+
+    write(root, path, r#"{"id":1}"#, 90);
+    let read = source.metadata(path.into()).await.unwrap();
+    *source.text.lock().unwrap() = Some(r#"{"id":2}"#);
+    let changes = [salp_project::BuildChange::Upsert(path.into())];
+    session.apply_changes(&changes).await.unwrap();
+    // The new time would vouch for the old contents.
+    let known = session.inventory().iter();
+    let mut known = known.filter(|(known, _)| known.as_str() == path);
+    assert_eq!(known.next().unwrap().1.modified_ns, read.modified_ns);
 }

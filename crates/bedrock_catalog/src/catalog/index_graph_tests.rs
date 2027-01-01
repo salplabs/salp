@@ -6,7 +6,8 @@ use crate::SchemaIndexValue;
 use serde_json::json;
 
 /// The walker `IndexSchemaGraph` replaced, kept verbatim except that its
-/// per-document reach answers live in `reach` instead of a catalog cache.
+/// per-document reach answers live in `reach` instead of a catalog cache, and
+/// that a project may have any experiment.
 struct Legacy<'c> {
     catalog: &'c BedrockCatalog,
     reach: HashMap<String, bool>,
@@ -209,7 +210,12 @@ impl Legacy<'_> {
         }
         if let Some(condition) = schema.get("if") {
             let condition = SchemaArc::from_value(condition);
-            let branches: &[&str] = match schema_condition_matches(condition.get(), Some(value)) {
+            let is_experiment = condition
+                .get()
+                .pointer("/x-salp-requires/experimentalGameplay")
+                .is_some();
+            let matches = schema_condition_matches(condition.get(), Some(value));
+            let branches: &[&str] = match matches.filter(|_| !is_experiment) {
                 Some(true) => &["then"],
                 Some(false) => &["else"],
                 None => &["then", "else"],
@@ -377,6 +383,11 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
                     "if": {"properties": {"kind": {"const": "a"}}},
                     "then": {"properties": {"value": {"x-salp-index": {"key": "a"}}}},
                     "else": {"properties": {"value": {"x-salp-index": {"key": "b"}}}}
+                },
+                "experiment": {
+                    "if": {"x-salp-requires": {"experimentalGameplay": ["theWildUpdate"]}, "not": {}},
+                    "then": {"x-salp-index": {"key": "with"}},
+                    "else": {"x-salp-index": {"key": "without"}}
                 }
             },
             "patternProperties": {"^tag_": {"x-salp-index": {"key": "tag"}}},
@@ -391,11 +402,12 @@ fn compiled_index_walk_matches_the_original_walker_on_override_schemas() {
         "tree": {"name": "root", "children": [{"name": "leaf", "children": [{"name": "deep"}]}]},
         "pair": ["first", "second"],
         "mode": {"kind": "a", "value": "chosen"},
+        "experiment": "either",
         "tag_one": "tagged",
         "loose": "extra"
     });
     let expected = Legacy::values(&catalog, "entity", &document);
-    assert_eq!(expected.len(), 11, "{expected:#?}");
+    assert_eq!(expected.len(), 13, "{expected:#?}");
     let parsed = salp_json::JsonDocument::parse(document.to_string());
     assert_eq!(
         catalog.schema_index_values("entity", parsed.root().unwrap()),

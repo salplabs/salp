@@ -359,7 +359,7 @@ export type EditorWorkspaceDependencies = {
     readonly requestClose: EventHandler<'request-close'>
     readonly requestCloseMany: EventHandler<'request-close-many'>
     readonly openPath: EventHandler<'open-path'>
-    readonly selectTab?: (select: () => void) => void
+    readonly selectTab?: (select: () => void, reason?: 'select' | 'focus') => void
     readonly preservesFocus?: () => boolean
     openSource(path: string, options?: { preview?: boolean; position?: SourcePosition }): unknown
     readonly openWith: EventHandler<'open-with'>

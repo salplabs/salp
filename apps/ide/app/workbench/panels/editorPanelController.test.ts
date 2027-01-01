@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createEditorPanelLayoutState,
   createEditorPanelActionGroup,
-  type EditorPanelDescriptor
+  type EditorPanelDescriptor,
+  type EditorPanelLayoutState
 } from './editorPanels'
 import { createEditorPanelLayout } from './createEditorPanelLayout'
 
@@ -189,6 +190,28 @@ describe('editor panel controller', () => {
     expect(layout.snapshot().sizes.timeline).toBe(375)
     expect(layout.isVisible('timeline')).toBe(true)
     scope.dispose()
+  })
+
+  it('shows the chosen panel on a phone once it is there, unless another was chosen', async () => {
+    const without = panels.filter(panel => panel.id !== 'timeline')
+    for (const [chosen, expected] of [
+      [null, 'timeline'],
+      ['preview', 'preview']
+    ] as const) {
+      const scope = createLifetime()
+      const definitions = createSignal(without)
+      let saved: Partial<EditorPanelLayoutState> | null = { activeMobileTab: 'timeline' }
+      const memory = { load: () => saved, save: (state: EditorPanelLayoutState) => (saved = state) }
+      const layout = scope.run(() => createEditorPanelLayout(definitions[0], { memory }))!
+      layout.refreshDescriptors()
+      expect(layout.snapshot().activeMobileTab).toBe('preview')
+      if (chosen) layout.activate(chosen)
+      definitions[1](() => panels)
+      await whenSettled()
+      layout.refreshDescriptors()
+      expect(layout.snapshot().activeMobileTab).toBe(expected)
+      scope.dispose()
+    }
   })
 
   it('isolates layout state across editors', () => {

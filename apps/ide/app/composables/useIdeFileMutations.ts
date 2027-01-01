@@ -31,8 +31,11 @@ export function useIdeFileMutations(options: {
   documents: ReturnType<typeof useIdeDocuments>
   build: { scheduleWatchBuild: () => void }
   captureFileChangeNotifications: CaptureFileChangeNotifications
-  /** Edits the files that name `from` by path to name `to`. */
-  updateFileReferences: (from: string, to: string) => Promise<void>
+  /**
+   * Finds what names `from` by path. Call what it returns after the move to make that name `to`;
+   * it is false if some of it could not.
+   */
+  updateFileReferences: (from: string, to: string) => Promise<() => Promise<boolean>>
   markProjectIndexDirty: () => void
   refreshGitStatusQuietly: () => void
   toast: NotificationSink
@@ -91,13 +94,17 @@ export function useIdeFileMutations(options: {
     }
   }
 
-  async function applyExplorerMutation(payload: {
-    kind: 'rename' | 'delete'
-    path: string
-    to?: string
-    content?: string
-    isCurrent?: () => boolean
-  }) {
+  async function applyExplorerMutation(
+    payload: {
+      kind: 'rename' | 'delete'
+      path: string
+      to?: string
+      content?: string
+      isCurrent?: () => boolean
+    },
+    /** Runs once a rename has happened on disk, whatever fails after it. */
+    onMoved?: () => void
+  ) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) {
       throw new Error('No project is open')
@@ -150,6 +157,7 @@ export function useIdeFileMutations(options: {
     await operation.controller.renamePath(from, to, {
       async renameOnDisk() {
         await operation.fs.rename(from, to)
+        onMoved?.()
       },
       async publishMutation() {
         operation.assertCurrent()
@@ -222,23 +230,35 @@ export function useIdeFileMutations(options: {
    * its own reference edits and uses {@link applyExplorerMutation}.
    */
   async function applyUserMutation(payload: Parameters<typeof applyExplorerMutation>[0]) {
-    if (payload.kind === 'rename' && payload.to) {
-      const project = workspace.currentProject()
-      let failure: unknown
-      try {
-        await updateFileReferences(payload.path, payload.to)
-      } catch (err) {
-        failure = err
-      }
-      if (workspace.currentProject() !== project) throw new Error('Workspace operation is stale')
-      if (failure)
-        toast.add({
-          title: 'References were not updated',
-          description: failure instanceof Error ? failure.message : String(failure),
-          color: 'warning'
-        })
+    if (payload.kind !== 'rename' || !payload.to) return applyExplorerMutation(payload)
+    const project = workspace.currentProject()
+    const warn = (description: string) =>
+      toast.add({ title: 'References were not updated', description, color: 'warning' })
+    let updateReferences: (() => Promise<boolean>) | undefined
+    let failure: unknown
+    try {
+      updateReferences = await updateFileReferences(payload.path, payload.to)
+    } catch (err) {
+      failure = err
     }
-    await applyExplorerMutation(payload)
+    if (workspace.currentProject() !== project) throw new Error('Workspace operation is stale')
+    let hasMoved = false
+    try {
+      await applyExplorerMutation(payload, () => {
+        hasMoved = true
+      })
+    } finally {
+      if (hasMoved && workspace.currentProject() === project) {
+        try {
+          if (updateReferences && !(await updateReferences()))
+            failure = `Files that changed in the meantime still name “${payload.path}”.`
+        } catch (error) {
+          failure = error
+        }
+        if (failure && workspace.currentProject() === project)
+          warn(failure instanceof Error ? failure.message : String(failure))
+      }
+    }
   }
 
   async function onExplorerMutated(payload: ExplorerMutation) {

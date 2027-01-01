@@ -53,7 +53,7 @@ export function createVoxelEditQueue(options: {
   }
 
   /** Apply edits as one undoable step after dropping no-op writes. */
-  function commit(edits: StudioEdit[], label: string): Promise<number> {
+  function commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number> {
     const run = async () => {
       if (!editable()) {
         notify('This document is read-only or still loading.', 'error')
@@ -61,7 +61,11 @@ export function createVoxelEditQueue(options: {
       }
       const unique = new CellMap<StudioEdit>()
       for (const edit of edits) {
-        if (!source.canEdit(edit)) continue
+        if (!source.canEdit(edit)) {
+          if (operation !== 'move') continue
+          notify('The editable area changed before the move could finish.', 'error')
+          return 0
+        }
         unique.set(edit, edit)
       }
       // World blockAt reads surface picks, so a missing pick may be buried
@@ -76,7 +80,7 @@ export function createVoxelEditQueue(options: {
       busy[1](true)
       const historyGeneration = source.historyEpoch?.() ?? 0
       try {
-        const count = await source.apply(changed)
+        const count = await (operation ? source.apply(changed, operation) : source.apply(changed))
         if (count > 0 && historyGeneration === (source.historyEpoch?.() ?? 0)) {
           recordHistory(label, count)
           const placed = changed.find(edit => edit.block)?.block ?? null

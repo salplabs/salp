@@ -48,6 +48,12 @@ fn load_payload(payload: Payload) -> LoadOutput {
     }
     loaded
 }
+
+/// A folder can have the name of a script or manifest too.
+async fn is_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Result<bool, salp_fs::FsError> {
+    Ok(fs.exists(path).await? && !fs.is_dir(path).await?)
+}
+
 fn has_captured_source(path: &Utf8Path, ctx: &PrepareContext<'_>) -> bool {
     ctx.compiler.is_some_and(|c| c.has_source(path))
         || ctx
@@ -115,7 +121,7 @@ pub(crate) async fn prepare(
             if let Some(compiler) = ctx.compiler {
                 compiler.observe(path, &manifest_path, false);
             }
-            if !has_captured_source(&manifest_path, ctx) && !fs.exists(&manifest_path).await? {
+            if !has_captured_source(&manifest_path, ctx) && !is_file(fs, &manifest_path).await? {
                 continue;
             }
             found_manifest = true;
@@ -173,12 +179,12 @@ pub(crate) async fn prepare(
                     entry.clone()
                 } else if captured_ts && path != entry && path != entry_ts {
                     // `path` matches neither candidate and `entry_ts` is already
-                    // captured, so the entry exists without an OS `fs.exists` probe.
+                    // captured, so the entry exists without a look at the disk.
                     entry_ts
-                } else if fs.exists(&entry).await? {
+                } else if is_file(fs, &entry).await? {
                     entry.clone()
                 } else {
-                    if !captured_ts && !fs.exists(&entry_ts).await? {
+                    if !captured_ts && !is_file(fs, &entry_ts).await? {
                         return Err(PipelineError::other(format!(
                             "{manifest_path}: missing script entry source `{entry_ts}`"
                         )));

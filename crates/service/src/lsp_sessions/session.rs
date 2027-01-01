@@ -74,7 +74,7 @@ pub(crate) type Journaled = Option<salp_workspace::SourceContent>;
 /// when it uses another spelling, but deleting the old spelling does not.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct FileJournal {
-    changes: BTreeMap<String, Journaled>,
+    changes: BTreeMap<salp_fs::PathKey, Journaled>,
     folded_saves: BTreeMap<String, (String, Journaled)>,
 }
 
@@ -86,8 +86,9 @@ impl FileJournal {
     fn save(&mut self, path: &str, text: &salp_revision::Revision) {
         // The save replaces a previous write at this spelling. Retain
         // tombstones in case a later save uses a different spelling.
-        if self.changes.get(path).is_some_and(Option::is_some) {
-            self.changes.remove(path);
+        let key = salp_fs::PathKey::new(path);
+        if self.changes.get(&key).is_some_and(Option::is_some) {
+            self.changes.remove(&key);
         }
         let source = salp_workspace::SourceContent::Text(text.clone());
         self.folded_saves
@@ -97,19 +98,31 @@ impl FileJournal {
     /// Returns the other spelling of a save that this change supersedes.
     fn insert(&mut self, path: String, source: Journaled) -> Option<String> {
         let mut superseded = None;
+        let path = salp_fs::PathKey::from(path);
+        // A later deletion supersedes writes below the folder in either journal.
+        if source.is_none() {
+            if matches!(path.as_str(), "" | ".") {
+                return None;
+            }
+            salp_fs::remove_subtree(&mut self.changes, &path);
+        }
         if !self.folded_saves.is_empty() {
-            let key = path.to_ascii_lowercase();
+            let key = path.as_str().to_ascii_lowercase();
+            if source.is_none() {
+                self.folded_saves
+                    .retain(|saved, _| !salp_fs::is_below(saved, &key));
+            }
             if source.is_some()
                 || self
                     .folded_saves
                     .get(&key)
-                    .is_some_and(|(saved, _)| saved == &path)
+                    .is_some_and(|(saved, _)| saved == path.as_str())
             {
                 superseded = self
                     .folded_saves
                     .remove(&key)
                     .map(|(saved, _)| saved)
-                    .filter(|saved| *saved != path);
+                    .filter(|saved| saved != path.as_str());
             }
         }
         self.changes.insert(path, source);
@@ -235,7 +248,7 @@ pub(crate) struct LspSessionState {
     pub(crate) type_inputs_generation: u64,
     /// Generation of the sources last captured for acquisition.
     type_inputs_captured: Option<u64>,
-    /// Plan digest per captured file, with the text it was computed from.
+    /// Script membership and plan digests. Only configs need their exact text.
     type_input_keys: BTreeMap<String, (Option<salp_revision::Revision>, Option<u64>)>,
     /// The last capture found no scripts. Until one appears, edits keep that
     /// capture instead of rebuilding script sources on every keystroke.
@@ -466,7 +479,8 @@ impl LspSessionState {
     /// Single skip-sweep decision point: suppresses the initial full workspace
     /// sweep ONLY after both `initialize` and `install_seed` have completed,
     /// the seed journal was empty, and the verified-fresh snapshot file list
-    /// matches the captured workspace membership exactly.
+    /// matches the captured workspace membership exactly. Unsaved text can
+    /// change the findings of closed files, so that needs the sweep too.
     fn maybe_skip_initial_sweep(&mut self) {
         if !self.server.workspace_diagnostics_enabled() || self.seed.is_collecting() {
             return;
@@ -479,6 +493,7 @@ impl LspSessionState {
                 .seed_clean_paths
                 .as_deref()
                 .is_some_and(|captured| captured == cached_paths.as_slice())
+            && !self.has_dirty_overlays()
         {
             let _ = self
                 .server
@@ -800,12 +815,15 @@ impl LspSessionState {
     fn update_saved_file(
         &mut self,
         changes: &mut salp_analysis::WorkspaceChanges,
-        change: WorkspaceFileChangeDto,
+        path: &str,
+        text: Option<salp_revision::Revision>,
+        revision: Option<u64>,
+        from_disk: bool,
     ) {
         self.invalidate_startup_snapshot();
-        let path = salp_fs::normalize_slashes(change.path.trim_start_matches('/'));
+        let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
         let installed = path.split('/').any(|part| part == "node_modules");
-        if change.source.is_some()
+        if text.is_some()
             && !salp_analysis::accepts_workspace_change(&path, || {
                 // Direct editor saves already carry the new declaration text.
                 // TypeScript selects the imported packages from these candidates.
@@ -816,11 +834,13 @@ impl LspSessionState {
         {
             return;
         }
-        let analysis = self.server.analysis();
-        let source = change.source.as_deref();
-        let source = source.map(|text| analysis.reuse_saved_text(&path, text));
+        // The index, the sources and the journals share one allocation.
+        let text = text.map(|text| {
+            let held = self.server.analysis().saved_project_source(&path);
+            held.filter(|held| held.equals(&text)).unwrap_or(text)
+        });
         self.server
-            .write_workspace_file(changes, &path, source, change.revision);
+            .write_workspace_file(changes, &path, text.clone(), revision);
         // Installs and removals on disk change what is already present. A
         // project without scripts has nothing to acquire for; its first
         // script re-plans through `compare_type_input`.
@@ -829,54 +849,42 @@ impl LspSessionState {
                 self.invalidate_type_inputs();
             }
         } else {
-            self.compare_type_input(&path, change.source.as_deref());
+            self.compare_type_input(&path, text.as_deref());
         }
+        let content = text.map(salp_workspace::SourceContent::Text);
         if let Some((sources, _)) = &self.sources {
-            if let Some(text) = change.source.as_deref() {
-                sources.set_saved(
-                    path.clone().into(),
-                    Some(salp_workspace::SourceContent::from(text)),
-                );
+            if content.is_some() {
+                // A disk read already stored the source with its timestamp.
+                if !from_disk {
+                    sources.set_saved(path.clone().into(), content.clone());
+                }
             } else if !matches!(salp_fs::canonical_path_str(&path).as_ref(), "" | ".") {
                 // A directory deletion stands for all its descendants.
                 sources.forget(camino::Utf8Path::new(&path));
             }
         }
-        self.journal_file_change(
-            path,
-            change
-                .source
-                .map(|source| salp_workspace::SourceContent::from(source.as_str())),
-        );
+        self.journal_file_change(path, content);
     }
 
-    /// Apply saved bytes of binary files the index reads, which the host
-    /// loaded for these changes; `None` when a file was deleted.
-    pub(crate) fn apply_binary_changes(
+    fn update_saved_binary(
         &mut self,
-        changes: Vec<BinaryChange>,
-    ) -> Result<LspMessageBatch, HostError> {
-        self.ensure_open()?;
-        let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, bytes, revision) in changes {
-            self.invalidate_startup_snapshot();
-            let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
-            if bytes.is_some()
-                && !salp_workspace::is_search_source_path(camino::Utf8Path::new(&path))
-            {
-                continue;
-            }
-            self.server
-                .write_workspace_binary(&mut batch, &path, bytes.clone(), revision);
-            let content = bytes.map(salp_workspace::SourceContent::Binary);
-            if let Some((sources, _)) = &self.sources {
-                sources.set_saved(path.clone().into(), content.clone());
-            }
-            self.journal_file_change(path, content);
+        changes: &mut salp_analysis::WorkspaceChanges,
+        path: &str,
+        bytes: Option<Arc<[u8]>>,
+        revision: Option<u64>,
+    ) {
+        self.invalidate_startup_snapshot();
+        let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
+        if bytes.is_some() && !salp_workspace::is_search_source_path(camino::Utf8Path::new(&path)) {
+            return;
         }
-        self.server.commit_workspace_changes(batch);
-        self.server.background_wake().notify();
-        Ok(self.batch(Vec::new()))
+        self.server
+            .write_workspace_binary(changes, &path, bytes.clone(), revision);
+        let content = bytes.map(salp_workspace::SourceContent::Binary);
+        if let Some((sources, _)) = &self.sources {
+            sources.set_saved(path.clone().into(), content.clone());
+        }
+        self.journal_file_change(path, content);
     }
 
     fn journal_file_change(&mut self, path: String, source: Journaled) {
@@ -904,11 +912,23 @@ impl LspSessionState {
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
     ) -> Result<LspMessageBatch, HostError> {
+        self.apply_workspace_changes(changes, Vec::new())
+    }
+
+    pub(super) fn apply_workspace_changes(
+        &mut self,
+        changes: Vec<WorkspaceFileChangeDto>,
+        binaries: Vec<BinaryChange>,
+    ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
-        validate_change_count(changes.len())?;
+        validate_change_count(changes.len() + binaries.len())?;
         let mut batch = salp_analysis::WorkspaceChanges::default();
+        for (path, bytes, revision) in binaries {
+            self.update_saved_binary(&mut batch, &path, bytes, revision);
+        }
         for change in changes {
-            self.update_saved_file(&mut batch, change);
+            let text = change.source.as_deref().map(Into::into);
+            self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
         }
         self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();
@@ -997,7 +1017,7 @@ impl LspSessionState {
     /// Reserve an acquisition run when none is active and the plan may have
     /// changed since the last capture. This only compares generations, so a
     /// batch's reply never waits for the capture; the acquisition worker
-    /// captures with [`Self::capture_reserved_type_sources`].
+    /// captures with [`Self::capture_type_sources`].
     pub(crate) fn reserve_type_acquisition(&mut self) -> bool {
         if self.closed
             || self.type_acquisition_running
@@ -1009,16 +1029,9 @@ impl LspSessionState {
         true
     }
 
-    /// Capture for the reserved run, releasing it when nothing is left to
-    /// acquire for.
-    pub(crate) fn capture_reserved_type_sources(
-        &mut self,
-    ) -> Option<(u64, Arc<salp_typescript::Sources>)> {
-        let inputs = self.capture_type_sources();
-        if inputs.is_none() {
-            self.finish_type_acquisition();
-        }
-        inputs
+    pub(super) fn abandon_type_acquisition(&mut self) {
+        self.type_inputs_captured = None;
+        self.finish_type_acquisition();
     }
 
     pub(crate) fn finish_type_acquisition(&mut self) {
@@ -1057,9 +1070,14 @@ impl LspSessionState {
                     Some((Some(old), key)) if old == *text => key,
                     _ => salp_typescript::acquisition_input(path, text),
                 };
-                // Imported data has no planning inputs.
-                (configs.remove(path) || key.is_some() || salp_typescript::is_script(path))
-                    .then(|| (path.clone(), (Some(text.clone()), key)))
+                let config = configs.remove(path);
+                if salp_typescript::is_script(path) {
+                    Some((path.clone(), (None, key)))
+                } else if config || key.is_some() {
+                    Some((path.clone(), (Some(text.clone()), key)))
+                } else {
+                    None
+                }
             })
             .collect();
         // Keep unresolved references too, so restoring a deleted base config
@@ -1219,8 +1237,15 @@ impl LspSessionState {
         }
         self.reload_retry_path.as_ref().is_some_and(|retry_path| {
             let changed_path = salp_fs::normalize_slashes(changed_path.trim_start_matches('/'));
-            changed_path == *retry_path || changed_path == "config.json"
+            salp_fs::is_within(retry_path, &changed_path) || changed_path == "config.json"
         })
+    }
+
+    /// A reload that reads all project files again, even if the extensions read
+    /// the same ones as before.
+    pub(super) fn begin_recapture(&mut self) -> Result<ReloadStart, HostError> {
+        self.extension_files = None;
+        self.begin_reload()
     }
 
     /// Remember what the installed extensions read and start journaling before the worker reads.
@@ -1239,6 +1264,13 @@ impl LspSessionState {
     }
 
     pub(super) fn finish_reload(&mut self) {
+        if !self.closed {
+            // A compile no batch reported yet still gets its begin and end.
+            self.report_reload_compile();
+            if std::mem::take(&mut self.compile_reported) {
+                self.outbox.extend(self.server.extension_progress(None));
+            }
+        }
         self.reloads = self.reloads.saturating_sub(1);
         self.server.background_wake().notify();
         if self.reloads == 0 {
@@ -1254,13 +1286,6 @@ impl LspSessionState {
         files: salp_workspace::ExtensionFiles,
         snapshot: Result<Option<salp_lsp::WorkspaceSnapshot>, WorkspaceError>,
     ) {
-        if !self.closed {
-            // A compile no batch reported yet still gets its begin and end.
-            self.report_reload_compile();
-            if std::mem::take(&mut self.compile_reported) {
-                self.outbox.extend(self.server.extension_progress(None));
-            }
-        }
         if !self.closed && reload.ticket == self.latest_reload_ticket {
             if reload.snapshot_epoch != self.snapshot_epoch {
                 // The host supplied membership while this worker was reading.
@@ -1326,7 +1351,7 @@ impl LspSessionState {
     fn replay_file_changes(&mut self, journal: &FileJournal) {
         let mut batch = salp_analysis::WorkspaceChanges::default();
         for (path, source) in &journal.changes {
-            self.replay_file_change(&mut batch, path, source);
+            self.replay_file_change(&mut batch, path.as_str(), source);
         }
         for (path, source) in journal.folded_saves.values() {
             // The editor saved before the scan knew the file's own spelling.
@@ -1443,6 +1468,84 @@ impl LspSessionState {
     }
 }
 
+/// Browsers cannot follow what other programs do.
+#[cfg(not(target_arch = "wasm32"))]
+impl LspSessionState {
+    /// Take in files as other programs left them, all as one change. Returns
+    /// the paths whose contents are new to the session, and whether each is
+    /// gone. `note` learns of them before the index changes.
+    pub(super) fn apply_outside_changes(
+        &mut self,
+        files: super::outside::OutsideFiles,
+        note: impl FnOnce(&[(String, bool)]),
+    ) -> Result<Vec<(String, bool)>, HostError> {
+        self.ensure_open()?;
+        let super::outside::OutsideFiles {
+            removed,
+            assets,
+            mut texts,
+        } = files;
+        let analysis = self.server.analysis();
+        texts.retain(|(path, text)| {
+            let held = analysis.saved_project_source(path.as_str());
+            match text.as_ref().and_then(salp_workspace::SourceContent::text) {
+                Some(text) => !held.is_some_and(|held| held.equals(text)),
+                None => held.is_some(),
+            }
+        });
+        let removed = removed.into_iter().map(|path| (path.into(), None));
+        // First what is gone: a file can have made way for a folder.
+        let news = removed.chain(assets).chain(texts).collect::<Vec<_>>();
+        if news.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut batch = salp_analysis::WorkspaceChanges::default();
+        let paths = news.iter();
+        let paths = paths.map(|(path, content)| (path.to_string(), content.is_none()));
+        let paths = paths.collect::<Vec<_>>();
+        note(&paths);
+        for (path, content) in news {
+            let path = path.as_str();
+            if salp_analysis::indexes_binary_contents(path) {
+                let bytes = content
+                    .as_ref()
+                    .map(salp_workspace::SourceContent::shared_bytes);
+                self.update_saved_binary(&mut batch, path, bytes, None);
+            } else {
+                let text = content
+                    .as_ref()
+                    .and_then(salp_workspace::SourceContent::revision);
+                self.update_saved_file(&mut batch, path, text.cloned(), None, true);
+            }
+        }
+        self.server.commit_workspace_changes(batch);
+        self.server.background_wake().notify();
+        Ok(paths)
+    }
+
+    pub(super) fn known_files(&self, path: &str) -> super::outside::Known {
+        let analysis = self.server.analysis();
+        let below = analysis.project_files_under(path).into_iter();
+        let below = below.map(|file| {
+            let text = analysis.saved_project_source(&file);
+            (file, text)
+        });
+        // Nobody can tell what a path was once it is gone.
+        let itself = analysis.saved_project_source(path);
+        let itself = itself.map(|text| (path.to_owned(), Some(text)));
+        itself.into_iter().chain(below).collect()
+    }
+
+    pub(super) fn extension_files(&self) -> salp_workspace::ExtensionFiles {
+        self.extension_files.clone().unwrap_or_default()
+    }
+
+    /// What the client has to hear after outside changes.
+    pub(super) fn outside_batch(&mut self) -> LspMessageBatch {
+        self.batch(Vec::new())
+    }
+}
+
 impl Drop for LspSessionState {
     fn drop(&mut self) {
         if let Some((sources, owner)) = &self.sources {
@@ -1491,7 +1594,7 @@ mod startup_tests {
         test_snapshot("file:///salp/test", &[("BP/a.json", "{}")])
     }
 
-    fn seeded() -> LspSessionState {
+    fn seeding() -> LspSessionState {
         let mut state = LspSessionState::new(
             Dispatcher::with_workspace(snapshot()).unwrap(),
             snapshot().root_uri,
@@ -1505,10 +1608,14 @@ mod startup_tests {
                 salp_workspace::workspace_snapshot::SnapshotFileStamp {
                     path: "BP/a.json".into(),
                     length: 2,
-                    modified_ns: Some(1),
+                    version: Some(salp_fs::FileVersion(1)),
                 },
             ]),
         );
+        state
+    }
+
+    fn install(state: &mut LspSessionState) {
         state
             .install_seed(
                 snapshot(),
@@ -1517,7 +1624,57 @@ mod startup_tests {
                 1,
             )
             .unwrap();
+    }
+
+    fn seeded() -> LspSessionState {
+        let mut state = seeding();
+        install(&mut state);
         state
+    }
+
+    fn initialize() -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"workspaceDiagnostics":true}}})
+    }
+
+    #[test]
+    fn acquisition_keys_do_not_hold_closed_script_text() {
+        let mut state = seeded();
+        let path = "BP/scripts/main.ts";
+        let uri = "file:///salp/test/BP/scripts/main.ts";
+        state
+            .set_snapshot(test_snapshot(
+                "file:///salp/test",
+                &[(path, "import 'test';")],
+            ))
+            .unwrap();
+        state
+            .send_batch(vec![
+                initialize(),
+                serde_json::json!({
+            "jsonrpc":"2.0","method":"textDocument/didOpen",
+            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,
+                "text":"import 'test'; const unsaved = 1;"}}}),
+            ])
+            .unwrap();
+        state.capture_type_sources().unwrap();
+        state.send_batch(vec![serde_json::json!({
+            "jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}
+        })]).unwrap();
+        assert!(state.type_inputs_current());
+        let (source, key) = &state.type_input_keys[path];
+        assert!(source.is_none());
+        assert!(key.is_some());
+    }
+
+    #[test]
+    fn unsaved_text_during_the_seed_keeps_the_first_diagnostics_sweep() {
+        for (text, skipped) in [("{}", true), ("{", false)] {
+            let mut state = seeding();
+            let open = serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///salp/test/BP/a.json","languageId":"json","version":1,"text":text}}});
+            state.send_batch(vec![initialize(), open]).unwrap();
+            install(&mut state);
+            assert_eq!(state.snapshot_persisted, skipped, "{text}");
+        }
     }
 
     #[test]
@@ -1530,7 +1687,7 @@ mod startup_tests {
                 revision: None,
             })
             .unwrap();
-        state.send_batch(vec![serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"workspaceDiagnostics":true}}})]).unwrap();
+        state.send_batch(vec![initialize()]).unwrap();
         assert!(state.server.workspace_diagnostics_enabled());
         assert!(!state.snapshot_persisted, "dirty files skipped diagnostics");
     }

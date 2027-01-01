@@ -1,19 +1,8 @@
-import { moveSelection, characterAt } from '../model/commands'
+import { charBeside, moveByCharacter, moveSelection } from '../model/commands'
 import type { SelectionRange } from '../model/selection'
-import { columnAt, offsetAt } from '../text/columns'
+import { columnAt, offsetAt, startsPair } from '../text/columns'
 import type { EditorView } from './editorView'
 import { LONGEST_WHOLE_LINE } from './row'
-
-/** The text of a row and where it starts. Of a very long line, only the start counts. */
-function rowText(view: EditorView, line: number, segment: number): { from: number; text: string } {
-  const { text } = view.model
-  const lineStart = text.lineStart(line)
-  const from = lineStart + view.segmentStart(line, segment)
-  const to = view.wrapColumns
-    ? lineStart + view.segmentStart(line, segment + 1)
-    : text.lineEnd(line)
-  return { from, text: text.slice(from, Math.min(to, from + LONGEST_WHOLE_LINE * 2)) }
-}
 
 /**
  * Moves the carets by rows of the screen, over folded lines and through wrapped ones. Returns the
@@ -29,13 +18,26 @@ export function moveByRows(
   const { text } = model
   const { ranges } = model.selection
   const indent = (line: number, segment: number) => (segment && view.breaksOf(line)?.indent) || 0
+  /** The column at the end of a part of a line, or the offset in it that is nearest to `aim`. */
+  const measure = (from: number, to: number, aim?: number) => {
+    let column = 0
+    while (from < to) {
+      let end = Math.min(to, from + LONGEST_WHOLE_LINE * 2)
+      // Both halves of a pair belong to the next piece.
+      if (end < to && startsPair(charBeside(text, end, -1))) end--
+      const part = text.slice(from, end)
+      const next = columnAt(part, part.length, tabSize, 0, column)
+      if (next > aim!) return from + offsetAt(part, aim!, tabSize, 0, column)
+      column = next
+      from = end
+    }
+    return aim === undefined ? column : to
+  }
   const columnOf = ({ head }: SelectionRange) => {
     const line = text.lineAt(head)
-    const segment = view.segmentOf(line, head - text.lineStart(line))
-    const row = rowText(view, line, segment)
-    return head - row.from > row.text.length
-      ? head - row.from
-      : indent(line, segment) + columnAt(row.text, head - row.from, tabSize)
+    const start = text.lineStart(line)
+    const segment = view.segmentOf(line, head - start)
+    return indent(line, segment) + measure(start + view.segmentStart(line, segment), head)
   }
   const aims = goals?.length === ranges.length ? goals : ranges.map(columnOf)
   const lastSegment = (line: number) =>
@@ -64,15 +66,15 @@ export function moveByRows(
       if (line < 0) return 0
       if (line >= text.lines) return text.length
     }
-    const row = rowText(view, line, segment)
+    const start = text.lineStart(line)
+    const from = start + view.segmentStart(line, segment)
+    const to = view.wrapColumns ? start + view.segmentStart(line, segment + 1) : text.lineEnd(line)
     const aim = Math.max(0, aims[index]! - indent(line, segment))
-    const offset =
-      aim > row.text.length * tabSize && row.text.length > LONGEST_WHOLE_LINE
-        ? Math.min(aim, text.lineEnd(line) - row.from)
-        : offsetAt(row.text, aim, tabSize)
+    const position = measure(from, to, aim)
     // The end of a wrapped row is the start of the next one.
-    const isWrapEnd = offset === row.text.length && offset > 0 && segment < lastSegment(line)
-    return row.from + (isWrapEnd ? characterAt(row.text, offset - 1)[0] : offset)
+    return position === to && to > from && segment < lastSegment(line)
+      ? moveByCharacter(text, to, -1)
+      : position
   })
   return model.selection.ranges.length === aims.length ? aims : []
 }

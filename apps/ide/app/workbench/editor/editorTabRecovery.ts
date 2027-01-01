@@ -102,6 +102,8 @@ export type EditorTabRecoveryContext = {
   projectPath: string
   /** Read current disk bytes, with the newest binary draft as a missing-file fallback. */
   readBytes(path: string): Promise<Uint8Array | null>
+  /** A tab that was open stays when `readBytes` fails, and reads its file again when it shows. */
+  keepsUnreadTabs?: boolean
   /** Async factories must release allocations and return null after activation changes. */
   isCurrent(): boolean
 }
@@ -121,4 +123,29 @@ export type EditorTabRecovery = {
   ) => IdeTab | null | Promise<IdeTab | null>
   /** Release a revived tab abandoned before its ownership transfers to a group. */
   releaseTab?: (tab: IdeTab) => void
+}
+
+/** Gives a tab what it shows of its file. Null when the file is gone. */
+export async function restoreWithBytes<T extends IdeTab & { path: string }>(
+  tab: T,
+  context: EditorTabRecoveryContext,
+  fill: (tab: T, bytes: Uint8Array) => void | Promise<void>
+): Promise<T | null> {
+  let bytes: Uint8Array | null
+  try {
+    bytes = await context.readBytes(tab.path)
+  } catch (cause) {
+    if (!context.keepsUnreadTabs) throw cause
+    tab.readAgain = async current => {
+      const unread = current as T
+      const bytes = await context.readBytes(unread.path)
+      if (!bytes) throw new Error(`${unread.path} no longer exists.`)
+      await fill(unread, bytes)
+      delete unread.readAgain
+    }
+    return tab
+  }
+  if (!bytes || !context.isCurrent()) return null
+  await fill(tab, bytes)
+  return tab
 }

@@ -1162,8 +1162,8 @@ mod tests {
                 "file://localhost/server/pack/BP/a.json",
                 Some(file),
             ),
-            ("file://C:/pack", "file://c%3A/pack/BP/a.json", Some(file)),
-            ("file://C:/pack", "file:///c%3A/pack/BP/a.json", Some(file)),
+            ("file:///C:/pack", "file://c%3A/pack/BP/a.json", None),
+            ("file:///C:/pack", "file:///c%3A/pack/BP/a.json", Some(file)),
         ] {
             assert_eq!(
                 relative_path_from_workspace_uri(root, uri).as_deref(),

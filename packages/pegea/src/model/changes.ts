@@ -1,3 +1,4 @@
+import { startsPair } from '../text/columns'
 import type { Text } from '../text/text'
 import { MERGE_SIZE } from '../text/tree'
 
@@ -72,6 +73,33 @@ export function mapPositionFrom(
   return position + shift
 }
 
+/**
+ * Moves ranges past the changes around them, or returns null if a change touches what is in one.
+ * `after` decides whether an empty range ends up behind what is inserted right there.
+ */
+export function movePast<T extends { readonly from: number; readonly to: number }>(
+  ranges: readonly T[],
+  changes: readonly ChangeRange[],
+  after: boolean
+): T[] | null {
+  let index = 0
+  let shift = 0
+  const moved: T[] = []
+  for (const range of ranges) {
+    const { from, to } = range
+    for (; index < changes.length; index++) {
+      const change = changes[index]!
+      if (change.to > from || (!after && from === to && change.from === from)) {
+        if (change.from < to) return null
+        break
+      }
+      shift += change.insert.length - (change.to - change.from)
+    }
+    moved.push({ ...range, from: from + shift, to: to + shift })
+  }
+  return moved
+}
+
 /** The one edit between a text and a string. */
 export function changesTo(text: Text, next: string): Changes {
   const shorter = Math.min(text.length, next.length)
@@ -79,7 +107,7 @@ export function changesTo(text: Text, next: string): Changes {
   if (start === text.length && start === next.length) return []
   let end = text.common(text.length, next, next.length, shorter - start, true)
   // Characters that take two units are only replaced as a whole.
-  if ((next.charCodeAt(start - 1) & 0xfc00) === 0xd800) start--
+  if (startsPair(next, start - 1)) start--
   if ((next.charCodeAt(next.length - end) & 0xfc00) === 0xdc00) end--
   const insert = text.create(next.slice(start, next.length - end))
   return [{ from: start, to: text.length - end, insert }]

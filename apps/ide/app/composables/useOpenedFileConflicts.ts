@@ -6,6 +6,7 @@ import {
   type GenerationGate
 } from '@salplabs/task-queue'
 
+import { decodeFileText } from '@salplabs/ide-runtime/browser/shell'
 import type { OpenedFileStore } from '~/utils/openedFiles'
 import type {
   AnyEditorResource,
@@ -165,7 +166,8 @@ export function useOpenedFileConflicts(files: OpenedFileStore, documents: IdeDoc
         )
           throw new Error('The file changed while resolving the conflict. Try again.')
         if (resource.kind === 'document') {
-          if (!resource.observeExternalSource(new TextDecoder().decode(bytes), revision))
+          const text = decodeFileText(files.displayPath(path), bytes)
+          if (!resource.observeExternalSource(text, revision))
             throw new Error('The file changed while resolving the conflict. Try again.')
         } else resource.observeExternalBytes(bytes.slice(), revision)
         if (!(await operation.run(() => resource.resolveConflict(useDisk, revision)))) {

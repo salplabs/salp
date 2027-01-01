@@ -8,7 +8,7 @@ type IconSource = Pick<ProjectFileSystem, 'readText' | 'readBytes'>
 function packDirectories(configText: string): string[] {
   let config: unknown
   try {
-    config = JSON.parse(configText.replace(/^\s*\/\/.*$/gm, ''))
+    config = JSON.parse(configText.replace(/^\s*\/\/.*$|^\uFEFF/gm, ''))
   } catch {
     return []
   }

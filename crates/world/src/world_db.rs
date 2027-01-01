@@ -21,15 +21,12 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use crate::db_reads::Records;
+use crate::db_reads::{Column, Records, SubChunkIndex};
 use crate::error::{Result, WorldError};
 use crate::keys::ChunkKeyTag;
 use crate::keys::{ChunkKey, Dimension};
 use crate::PreviewColumnCache;
 
-/// Compact column index: sub-chunk Y bytes are sufficient to reconstruct the
-/// canonical LevelDB key and avoid one heap allocation per indexed record.
-pub type SubChunkIndex = HashMap<(Dimension, i32, i32), Vec<i8>>;
 pub type ColumnRecords = HashMap<(i32, i32), Vec<(Vec<u8>, Vec<u8>)>>;
 
 // The native scene budget is split evenly between decoded columns and final
@@ -49,7 +46,7 @@ pub(crate) enum DbRequest {
     /// List the keys of sub-chunks; see [`crate::db_reads::scan_sub_chunk_keys`].
     ScanSubChunks {
         next: Arc<AtomicUsize>,
-        response: mpsc::Sender<Result<Vec<Vec<u8>>>>,
+        response: mpsc::Sender<Result<Vec<(ChunkKey, bool)>>>,
     },
     /// Have records in memory in place of the stored ones.
     Put {
@@ -83,7 +80,7 @@ impl SubChunkReader {
                 self.index
                     .get(&(dimension, *x, *z))
                     .into_iter()
-                    .flatten()
+                    .flat_map(|column| &column.heights)
                     .filter_map(move |sub_chunk_y| {
                         ChunkKey::build(
                             *x,
@@ -426,7 +423,7 @@ impl WorldDbSnapshot {
     }
 }
 
-const PERSISTENT_INDEX_MAGIC: &[u8; 4] = b"SWI1";
+const PERSISTENT_INDEX_MAGIC: &[u8; 4] = b"SWI2";
 const MAX_PERSISTENT_INDEX_COLUMNS: usize = 16 * 1024 * 1024;
 
 fn persistent_index_path(root: &Path, fingerprint: u64) -> PathBuf {
@@ -512,7 +509,10 @@ fn read_persistent_index(root: &Path, fingerprint: u64) -> Result<Option<SubChun
         })?;
         index.insert(
             (Dimension::from_raw(dimension), x, z),
-            ys.iter().map(|value| *value as i8).collect(),
+            Column {
+                heights: ys.iter().map(|value| *value as i8).collect(),
+                mismatch: false,
+            },
         );
     }
     if offset != bytes.len() {
@@ -531,7 +531,11 @@ fn write_persistent_index(root: &Path, fingerprint: u64, index: &SubChunkIndex) 
     bytes.extend_from_slice(PERSISTENT_INDEX_MAGIC);
     bytes.extend_from_slice(&fingerprint.to_le_bytes());
     bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    for ((dimension, x, z), ys) in entries {
+    for ((dimension, x, z), column) in entries {
+        if column.mismatch {
+            return Ok(());
+        }
+        let ys = &column.heights;
         bytes.extend_from_slice(&dimension.raw().to_le_bytes());
         bytes.extend_from_slice(&x.to_le_bytes());
         bytes.extend_from_slice(&z.to_le_bytes());
@@ -713,6 +717,12 @@ impl WorldDb {
         }
     }
 
+    /// Read a record for a selection or edit only if its column has unambiguous heights.
+    pub fn get_for_edit(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        crate::db_reads::check_edit_column(&self.index, key)?;
+        self.get(key)
+    }
+
     /// Fetch the raw record stored under `key`, if present.
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let (response_tx, response_rx) = mpsc::channel();
@@ -765,7 +775,11 @@ impl WorldDb {
 
     /// The keys of all sub-chunks, in no order, read with `helpers` more threads.
     /// `directory` must be canonical.
-    fn scan_sub_chunk_keys(&self, directory: &Path, helpers: usize) -> Result<Vec<Vec<u8>>> {
+    fn scan_sub_chunk_keys(
+        &self,
+        directory: &Path,
+        helpers: usize,
+    ) -> Result<Vec<(ChunkKey, bool)>> {
         let next = Arc::new(AtomicUsize::new(0));
         let (response, own) = mpsc::channel();
         self.requests
@@ -807,7 +821,7 @@ impl WorldDb {
     ) -> impl Iterator<Item = (Dimension, i32, i32, u32)> + '_ {
         self.index
             .iter()
-            .map(|((dimension, x, z), keys)| (*dimension, *x, *z, keys.len() as u32))
+            .map(|((dimension, x, z), keys)| (*dimension, *x, *z, keys.heights.len() as u32))
     }
 
     /// Clone a lightweight reader that talks to the DB thread without holding
@@ -884,7 +898,7 @@ impl WorldDb {
             .filter(|((entry_dimension, _, _), _)| {
                 dimension.is_none_or(|wanted| *entry_dimension == wanted)
             })
-            .map(|((_, x, z), keys)| ((*x, *z), keys.len() as u32))
+            .map(|((_, x, z), keys)| ((*x, *z), keys.heights.len() as u32))
             .collect();
         columns.sort_by_key(|left| left.0);
         columns
@@ -916,7 +930,7 @@ impl WorldDb {
     /// Add the sub-chunks among committed records to the index.
     fn index_records(&mut self, records: &[(Vec<u8>, Vec<u8>)]) {
         let index = Arc::make_mut(&mut self.index);
-        for (key, _) in records {
+        for (key, bytes) in records {
             let Ok(parsed) = ChunkKey::parse(key) else {
                 continue;
             };
@@ -927,31 +941,27 @@ impl WorldDb {
             let column = index
                 .entry((parsed.dimension, parsed.x, parsed.z))
                 .or_default();
-            if let Err(at) = column.binary_search(&y) {
-                column.insert(at, y);
+            column.mismatch |= crate::subchunk::check_height(bytes, y).is_err();
+            if let Err(at) = column.heights.binary_search(&y) {
+                column.heights.insert(at, y);
             }
         }
     }
 }
 
 /// The heights of the sub-chunks of each column, in order.
-fn sub_chunk_index(keys: &[Vec<u8>]) -> SubChunkIndex {
+fn sub_chunk_index(keys: &[(ChunkKey, bool)]) -> SubChunkIndex {
     let mut index = SubChunkIndex::new();
-    for key in keys {
-        let Ok(parsed) = ChunkKey::parse(key) else {
-            continue;
-        };
-        let Some(sub_chunk_y) = parsed.sub_chunk_index else {
-            continue;
-        };
-        index
+    for (parsed, mismatch) in keys {
+        let column = index
             .entry((parsed.dimension, parsed.x, parsed.z))
-            .or_default()
-            .push(sub_chunk_y);
+            .or_default();
+        column.mismatch |= *mismatch;
+        column.heights.push(parsed.sub_chunk_index.unwrap());
     }
-    for entries in index.values_mut() {
-        entries.sort_unstable();
-        entries.dedup();
+    for column in index.values_mut() {
+        column.heights.sort_unstable();
+        column.heights.dedup();
     }
     index
 }
@@ -1087,8 +1097,20 @@ mod tests {
     fn persistent_index_round_trips_compact_dimension_entries() {
         let directory = tempfile::tempdir().unwrap();
         let mut index = SubChunkIndex::new();
-        index.insert((Dimension::Overworld, -7, 9), vec![-4, 0, 12]);
-        index.insert((Dimension::Custom(17), 3, -2), vec![1]);
+        index.insert(
+            (Dimension::Overworld, -7, 9),
+            Column {
+                heights: vec![-4, 0, 12],
+                mismatch: false,
+            },
+        );
+        index.insert(
+            (Dimension::Custom(17), 3, -2),
+            Column {
+                heights: vec![1],
+                mismatch: false,
+            },
+        );
         write_persistent_index(directory.path(), 42, &index).unwrap();
         assert_eq!(
             read_persistent_index(directory.path(), 42).unwrap(),
@@ -1443,7 +1465,15 @@ mod file_tests {
         expected.sort();
         let database = WorldDb::open_unlocked(&path).unwrap();
         for helpers in [0, 1, 7] {
-            let mut keys = database.scan_sub_chunk_keys(&path, helpers).unwrap();
+            let mut keys: Vec<_> = database
+                .scan_sub_chunk_keys(&path, helpers)
+                .unwrap()
+                .into_iter()
+                .map(|(key, _)| {
+                    ChunkKey::build(key.x, key.z, key.dimension, key.tag, key.sub_chunk_index)
+                        .unwrap()
+                })
+                .collect();
             keys.sort();
             assert_eq!(keys, expected);
         }

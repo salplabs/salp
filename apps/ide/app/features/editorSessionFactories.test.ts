@@ -404,7 +404,7 @@ describe('editor session factories', () => {
         readExternalText: async path => {
           if (path === 'salp/flow-layouts.json') {
             if (rejectLayout) throw failure
-            return '{"version":1,"layouts":{}}\n'
+            return '{"version":3,"layouts":{}}\n'
           }
           return '{"minecraft:entity":{"components":{}}}'
         }
@@ -414,8 +414,7 @@ describe('editor session factories', () => {
       .resource as import('~/features/flow/flowEditorResource').FlowResource
     const layout = flow.sourceDocuments.value.layout!
     await layout.flush()
-    const edit =
-      '{"version":1,"layouts":{"demo":{"viewport":{"x":12,"y":34,"scale":1},"nodes":{},"groups":{}}}}'
+    const edit = '{"version":3,"layouts":{"demo":{"cards":{"/events/alert":[12,34]}}}}'
     await layout.commit(edit)
     rejectLayout = true
 
@@ -531,7 +530,6 @@ describe('editor session factories', () => {
   it('lets a JSON file that may be empty be emptied again', async () => {
     const resources = new EditorResourceRegistry()
     const { sourceResource } = createSessionTools({
-      tab: createFileTab({ path: 'curves.json', documentId: 'curves' }),
       resources,
       services: { readExternalText: async () => '' }
     })

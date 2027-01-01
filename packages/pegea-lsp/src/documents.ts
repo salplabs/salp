@@ -78,6 +78,11 @@ export class OpenDocument {
     this.#cleanups = [this.colors, this.swatches, this.hints, this].map(it => document.track(it))
   }
 
+  /** Moves these marks with the text for as long as the file is open. */
+  track(marks: MarkSet): void {
+    this.#cleanups.push(this.document.track(marks))
+  }
+
   /** What a request is about. Take it at the same time as the request is made. */
   snapshot(): Snapshot {
     return { version: this.document.version, text: this.document.text }

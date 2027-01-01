@@ -1706,14 +1706,14 @@ pub(crate) async fn prepare_generator_source(
     fs: &dyn ProjectFs,
     path: &Utf8Path,
     source: &str,
-    program: Option<&salp_bundler::RestrictedScriptProgram>,
+    compiler: Option<&dyn salp_bundler::Compiler>,
 ) -> Result<PreparedScript, PipelineError> {
     let prepared = salp_bundler::bundle_script_with_program(
         fs,
         path,
         source,
-        salp_bundler::RestrictedScriptPolicy,
-        program,
+        compiler,
+        compiler.and_then(|compiler| compiler.restricted_program()),
     )
     .await
     .map_err(script_bundle_error)?;

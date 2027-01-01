@@ -37,9 +37,6 @@ pub enum WorldArchiveError {
     Invalid { message: String },
 }
 
-/// Backward-compatible error name for world-template exports.
-pub type MctemplateError = WorldArchiveError;
-
 impl WorldArchiveError {
     fn invalid(message: impl Into<String>) -> Self {
         Self::Invalid {
@@ -328,7 +325,7 @@ pub(crate) fn create_mctemplate(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, Vec<u8>>,
     metadata: &MctemplateMetadata,
-) -> Result<WorldArchive, MctemplateError> {
+) -> Result<WorldArchive, WorldArchiveError> {
     prepare_world_archive(
         world_files,
         built_files,
@@ -343,7 +340,7 @@ pub fn mctemplate_files(
     world_files: BTreeMap<String, Vec<u8>>,
     built_files: &BTreeMap<String, impl AsRef<[u8]>>,
     metadata: &MctemplateMetadata,
-) -> Result<WorldArchiveFiles, MctemplateError> {
+) -> Result<WorldArchiveFiles, WorldArchiveError> {
     Ok(prepare_world_archive(
         world_files,
         built_files,

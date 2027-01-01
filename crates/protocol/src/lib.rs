@@ -86,7 +86,8 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // Version 74 binds debugger and Performance rejoin requests to a specific offer.
 // Version 75 adds binary edits and semantic range replies to language batches.
 // Version 76 drops string-only editor options and the handover update prompt.
-pub const PROTOCOL_VERSION: u32 = 76;
+// Version 77 tells what other programs changed in the project.
+pub const PROTOCOL_VERSION: u32 = 77;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
@@ -1817,6 +1818,7 @@ mod compact_preview_transport_tests {
                 name: "minecraft:air".into(),
                 states: Default::default(),
                 version: 0,
+                palette_nbt: None,
             }],
             pick_blocks: vec![],
             secondary_pick_blocks: vec![],

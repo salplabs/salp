@@ -7,11 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{Found, FoundKind};
-use salp_fs::ProjectFs;
+use salp_fs::{FileVersion, ProjectFs};
 use serde::{Deserialize, Serialize};
 
 use super::session::BuildHost;
-use super::stamp::{RACY_MARGIN_NS, UNVERIFIED};
+use super::stamp::{proven, trusted_version, Renewed, RACY_MARGIN_NS, UNVERIFIED};
+
+const MISSING: Found<'static> = Found {
+    kind: FoundKind::Missing,
+    link: None,
+    read: None,
+};
 
 /// A path with what a bundle found there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,9 +37,9 @@ enum State {
     Listed(String),
     /// A file whose contents the bundle doesn't depend on.
     File,
-    /// `modified_ns` is only a shortcut for comparing the contents.
+    /// `version` is only a shortcut for comparing the contents.
     Read {
-        modified_ns: u128,
+        version: FileVersion,
         length: u64,
         fingerprint: String,
     },
@@ -73,27 +79,34 @@ pub(crate) async fn observed(
 ) -> Option<Vec<OutsideInput>> {
     let fs = host.source_fs.as_ref();
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
-    let mut listed = BTreeSet::new();
+    let mut listed = BTreeSet::<&Utf8Path>::new();
+    let mut folders = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
         let graph = host.capture.script_graph(entry);
         if let Some(graph) = graph {
             for subfolders in graph.listed_subfolders() {
-                listed.extend(subfolders?);
+                listed.extend(subfolders?.iter().map(|path| path.as_path()));
             }
         }
         for (path, subtree) in observed {
             if *subtree {
-                listed.insert(path);
+                listed.insert(path.as_path());
                 continue;
             }
             let mut here = graph.and_then(|graph| graph.found(path));
             if in_packs(host, path) {
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
-                    None if !discovered(path) => Some(without_file(fs, path).await),
+                    None if !discovered(path) => {
+                        if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
+                            folders.insert(path.as_path());
+                            continue;
+                        }
+                        Some(MISSING)
+                    }
                     // A file that appears in a pack is discovered, except when it is a
-                    // link to an ignored one. So look at a missing place here as well.
-                    Some(here) if here.kind == FoundKind::Missing => Some(here),
+                    // link to an ignored one. So look here as well where none was.
+                    Some(here) if here.kind != FoundKind::File => Some(here),
                     _ => continue,
                 };
             }
@@ -109,7 +122,10 @@ pub(crate) async fn observed(
             known.read = known.read.or(here.read);
         }
     }
-    let mut inputs = Vec::with_capacity(found.len() + listed.len());
+    // What a folder lists says more than that it is one.
+    found.retain(|path, here| here.kind != FoundKind::Dir || !listed.contains(path));
+    folders.retain(|path| !listed.contains(path) && !found.contains_key(path));
+    let mut inputs = Vec::with_capacity(found.len() + listed.len() + folders.len());
     for path in listed {
         // A bundle sees ignored files even inside a pack.
         if !in_packs(host, path) {
@@ -132,24 +148,18 @@ pub(crate) async fn observed(
     if !inputs.is_empty() && !salp_workspace::folder_times_follow_entries(fs).await {
         return None;
     }
+    for path in folders {
+        let leads_to = fs.canonicalize(path).await.ok()?;
+        inputs.push(OutsideInput {
+            path: path.to_string(),
+            link: (leads_to != *path).then(|| leads_to.into_string()),
+            state: State::Dir,
+        });
+    }
     for (path, found) in found {
         inputs.push(record(fs, path, found, read_started_ns).await?);
     }
     Some(inputs)
-}
-
-/// A place where discovery found no file: nothing is there, or a folder.
-async fn without_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Found<'static> {
-    let is_dir = fs.metadata(path).await.is_ok_and(|found| found.is_dir);
-    Found {
-        kind: if is_dir {
-            FoundKind::Dir
-        } else {
-            FoundKind::Missing
-        },
-        link: None,
-        read: None,
-    }
 }
 
 /// `recorded` with what a partial build found now, or `None` when the two
@@ -170,8 +180,8 @@ pub(crate) fn merged(
         };
         match (&known.state, &input.state) {
             _ if known.link != input.link => return None,
-            (State::Read { .. }, State::File) => {}
-            (State::File, State::Read { .. }) => *known = input,
+            (State::Read { .. }, State::File) | (State::Listed(_), State::Dir) => {}
+            (State::File, State::Read { .. }) | (State::Dir, State::Listed(_)) => *known = input,
             _ if known.identity() == input.identity() => *known = input,
             _ => return None,
         }
@@ -192,10 +202,9 @@ async fn record(
             if bytes != used {
                 return None;
             }
-            let settled =
-                |modified: &u128| modified.saturating_add(RACY_MARGIN_NS) < read_started_ns;
             State::Read {
-                modified_ns: metadata.modified_ns.filter(settled).unwrap_or(UNVERIFIED),
+                version: trusted_version(metadata.modified_ns, metadata.version(), read_started_ns)
+                    .unwrap_or(UNVERIFIED),
                 length: bytes.len() as u64,
                 fingerprint: salp_cache::hash(&bytes),
             }
@@ -214,24 +223,29 @@ async fn record(
         .then_some(input)
 }
 
-/// Whether bundles would find the same at every one of `inputs`.
-pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bool {
+/// What had to be read of `inputs`, or `None` unless bundles would find the same
+/// at every one of them.
+pub(crate) async fn unchanged(
+    fs: &dyn ProjectFs,
+    inputs: &[OutsideInput],
+    read_started_ns: u128,
+) -> Option<Renewed> {
     let paths = inputs
         .iter()
         .map(|input| Utf8PathBuf::from(&input.path))
         .collect::<Vec<_>>();
-    let Ok(metadata) = fs.metadata_batch(&paths).await else {
-        return false;
-    };
+    let metadata = fs.metadata_batch(&paths).await.ok()?;
     if metadata.len() != inputs.len() {
-        return false;
+        return None;
     }
-    for ((path, input), metadata) in paths.iter().zip(inputs).zip(&metadata) {
+    let mut renewed = Vec::new();
+    for (index, (path, metadata)) in paths.iter().zip(&metadata).enumerate() {
+        let input = &inputs[index];
         if !same_place(fs, input, metadata.as_ref()).await {
-            return false;
+            return None;
         }
         let State::Read {
-            modified_ns,
+            version,
             length,
             fingerprint,
         } = &input.state
@@ -240,16 +254,27 @@ pub(crate) async fn unchanged(fs: &dyn ProjectFs, inputs: &[OutsideInput]) -> bo
         };
         let proven = metadata
             .as_ref()
-            .is_some_and(|found| found.len == *length && found.modified_ns == Some(*modified_ns));
-        let same = || async {
-            let bytes = fs.read(path).await;
-            bytes.is_ok_and(|bytes| salp_cache::hash(&bytes) == *fingerprint)
-        };
-        if !proven && !same().await {
-            return false;
+            .is_some_and(|found| proven(found, *length, *version));
+        if proven {
+            continue;
+        }
+        let (bytes, found) = fs.read_with_metadata(path).await.ok()?;
+        if salp_cache::hash(&bytes) != *fingerprint {
+            return None;
+        }
+        let version = trusted_version(found.modified_ns, found.version(), read_started_ns);
+        renewed.extend(version.map(|version| (index, version)));
+    }
+    Some(renewed)
+}
+
+/// Take over the versions of inputs [`unchanged`] had to read.
+pub(crate) fn renew(inputs: &mut [OutsideInput], renewed: &[(usize, FileVersion)]) {
+    for (index, renewed) in renewed {
+        if let State::Read { version, .. } = &mut inputs[*index].state {
+            *version = *renewed;
         }
     }
-    true
 }
 
 /// Whether `input` is still the same kind of entry and leads to the same place.
@@ -276,4 +301,24 @@ async fn same_place(
         return false;
     };
     leads_to == input.link.as_deref().map_or(path, Utf8Path::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_folder_lists_outlives_that_it_is_one() {
+        let input = |state| OutsideInput {
+            path: "BP/scripts/features".into(),
+            link: None,
+            state,
+        };
+        let listed = input(State::Listed("1".into()));
+        let folder = input(State::Dir);
+        for (recorded, found) in [(&listed, &folder), (&folder, &listed)] {
+            let inputs = merged(vec![recorded.clone()], vec![found.clone()]);
+            assert_eq!(inputs.as_ref(), Some(&vec![listed.clone()]));
+        }
+    }
 }

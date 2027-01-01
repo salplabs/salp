@@ -36,6 +36,7 @@ import { createRegionUploadQueue } from './regionUploadQueue'
 import {
   boxSize,
   cloneBlock,
+  hasVoxelContent,
   isAirBlock,
   sameBlock,
   shortBlockName,
@@ -283,7 +284,7 @@ export function createVoxelStudio(options: {
       const colors: number[] = []
       let outside = 0
       for (const entry of current.clipboard.blocks) {
-        if (isAirBlock(entry.block) && !includeAir) continue
+        if (isAirBlock(entry.block) && !includeAir && !hasVoxelContent(entry.voxelData)) continue
         const cell = {
           x: current.anchor.x + entry.dx,
           y: current.anchor.y + entry.dy,

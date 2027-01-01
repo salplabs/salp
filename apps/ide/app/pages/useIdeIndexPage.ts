@@ -70,6 +70,7 @@ import { previewRelease } from '~/shared/preview/layeredFiles'
 import { createProjectLanguageOperations } from '~/composables/projectLanguageOperations'
 import { useIdeFileMutations } from '~/composables/useIdeFileMutations'
 import { createNativeCloseHandler } from '~/utils/nativeClose'
+import { publishOutsideChanges } from '~/utils/outsideChanges'
 import { reportSave } from '~/utils/reportSave'
 import { createOpenedFileStore, isOpenedFilePath } from '~/utils/openedFiles'
 import { useOpenedFileServices } from '~/composables/useOpenedFileServices'
@@ -247,6 +248,25 @@ export function useIdeIndexPage() {
       openDocumentationLocation(path, position, inTab),
     currentProject: workspace.currentProject,
     subscribeProjectChange: workspace.subscribeProjectChange,
+    onOutsideChanges: changes => {
+      const operation = captureProjectOperation(workspace.currentProject, documents)
+      if (!operation) return
+      publishOutsideChanges(changes, {
+        isCurrent: operation.isCurrent,
+        sources: operation.sources,
+        assets: previewServices.previewAssetStore(),
+        thumbnails: featureThumbnails,
+        openText: documents.getResource,
+        openTextPaths: () =>
+          documents.resources
+            .list()
+            .flatMap(resource => (resource.kind === 'document' && resource.sourcePaths) || [])
+            .filter(path => !isOpenedFilePath(path)),
+        readText: operation.fs.readText,
+        emitAssetChange,
+        markProjectIndexDirty
+      })
+    },
     ...createProjectLanguageOperations({
       project: workspace.project,
       documents,
@@ -599,16 +619,7 @@ export function useIdeIndexPage() {
     return rememberedFilePath[0]()
   })
   const hasProject = workspace.hasProject
-  /** Loose files shown by open tabs, including a composite editor's extra sources. */
-  const shownLooseFiles = createMemo(() => {
-    const shown = new Set<string>()
-    for (const tab of documents.tabs()) {
-      if (!('path' in tab)) continue
-      for (const path of [tab.path, ...(tab.lifecycle?.sourcePaths?.(tab) ?? [])])
-        if (openedFiles.isLoose(path)) shown.add(path)
-    }
-    return shown
-  })
+  const shownLooseFiles = createMemo(() => openedFiles.shownBy(documents.tabs()))
   createEffect(shownLooseFiles, shown => openedFiles.retainShown(shown))
   const hasEditor = createMemo(() => hasProject() || shownLooseFiles().size > 0)
   const dirtyCount = createMemo(() => {
@@ -828,7 +839,7 @@ export function useIdeIndexPage() {
   /** Returns whether everything is saved. If not, the user knows why. */
   const saveAll = () => reportSave(toast, () => editorRef[0]()?.saveAll())
   async function saveAllDirty(): Promise<void> {
-    if (dirtyCount() > 0) await saveAll()
+    if (dirtyGuard.hasDirty()) await saveAll()
   }
   async function withDirtyGuard(
     action: () => void | Promise<void>,
@@ -1892,13 +1903,37 @@ export function useIdeIndexPage() {
   async function editProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
     if (!operation) throw new Error('No project is open.')
-    if (documents.getResource('config.json')?.dirty.value)
+    const path = 'config.json'
+    const resource = documents.getResource(path)
+    if (resource?.snapshot().dirty)
       throw new Error('config.json has unsaved changes. Save or revert them first.')
-    const source = await operation.readText('config.json')
+    const source = await operation.readText(path)
     const next = edit(source, await operation.run(() => parseJsonc(source)))
     if (next === source) return
-    if (!(await operation.run(() => projectDocuments.saveText('config.json', next))))
-      throw new Error('Could not save config.json.')
+    let saved: boolean
+    if (resource) {
+      const { revision } = resource.snapshot()
+      const isCurrent = () => {
+        const current = resource.snapshot()
+        return (
+          operation.isCurrent() &&
+          documents.getResource(path) === resource &&
+          current.revision === revision &&
+          !current.dirty &&
+          !current.sourceConflict &&
+          current.source === source
+        )
+      }
+      if (!(await resource.commit(next, { isCurrent })))
+        throw new Error('Could not update config.json. Check the open file and try again.')
+      // The commit publishes to the session before returning. Typing can already be ahead.
+      saved = await operation.run(() => resource.save({ revision: revision + 1, source: next }))
+    } else {
+      saved = await operation.run(() =>
+        persistence.onSave({ path, content: next, closedSource: source })
+      )
+    }
+    if (!saved) throw new Error('Could not save config.json.')
   }
   async function previewProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
@@ -2085,8 +2120,16 @@ export function useIdeIndexPage() {
     encodePng: imageDataToPngBytes,
     store: appThumbnailStore() ?? undefined
   })
+  // A checkout changes thousands of files at once. Shown thumbnails ask again once.
+  let changedAssets: string[] = []
   onCleanup(
-    previewServices.assetChanges.subscribe(change => featureThumbnails.invalidate([change.path]))
+    previewServices.assetChanges.subscribe(change => {
+      if (changedAssets.push(change.path) > 1) return
+      queueMicrotask(() => {
+        featureThumbnails.invalidate(changedAssets)
+        changedAssets = []
+      })
+    })
   )
   const featureStudio = useFeatureStudioWiring({
     workspace,
@@ -2428,8 +2471,7 @@ export function useIdeIndexPage() {
   }
   /** Auto save follows focus leaving the whole app, never in-app focus moves, so formatting never runs mid-edit. */
   const autoSaveOnBlur = () => {
-    // Not only with unsaved files: the count of them is a moment behind the last key.
-    if (preferenceSnapshot().autoSave === 'focusChange') void saveAll()
+    if (preferenceSnapshot().autoSave === 'focusChange') void saveAllDirty()
   }
   const onLocationMouse = locationMouseNavigation(
     fileOpeners.navigation,
@@ -2723,6 +2765,7 @@ export function useIdeIndexPage() {
     documents,
     behaviorRoot: () => packRoots[0]().behaviorPack ?? 'BP',
     worldRoots: () => worldRoots[0](),
+    editProjectConfig,
     refreshProjectContext,
     refreshWorldRoots: refreshConfiguredWorldRoots,
     publisher: {

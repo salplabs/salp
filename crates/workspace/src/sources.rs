@@ -75,7 +75,7 @@ impl Sources {
         let (source, stamp) = self.saved.get(key)?;
         // An unknown timestamp can never validate a read. Skip the
         // preliminary stat and get the next stamp with the file itself.
-        let stamp = stamp.filter(|stamp| stamp.modified_ns.is_some());
+        let stamp = stamp.filter(|stamp| stamp.version().is_some());
         Some((source.clone(), stamp))
     }
 
@@ -360,7 +360,7 @@ impl WorkspaceSources {
         }
     }
 
-    pub async fn exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> Arc<SourceExclusions> {
+    pub async fn exclusions(&self, fs: &dyn ProjectFs) -> Arc<SourceExclusions> {
         let config = {
             let state = self.lock();
             if let Some(exclusions) = &state.exclusions {
@@ -378,7 +378,7 @@ impl WorkspaceSources {
 
     /// [`Self::exclusions`] as they are now: a changed `.gitignore` is not
     /// reported to every host.
-    pub async fn current_exclusions(&self, fs: &(impl ProjectFs + ?Sized)) -> SourceExclusions {
+    pub async fn current_exclusions(&self, fs: &dyn ProjectFs) -> SourceExclusions {
         // The build may have selected a different configuration. Otherwise
         // read the saved one even when the query does not include config.json.
         let custom = {
@@ -427,7 +427,7 @@ impl WorkspaceSources {
     /// owner while its path ticket still belongs to that operation.
     pub async fn read_shared(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         path: &Utf8Path,
     ) -> Result<SourceContent, FsError> {
         self.read_shared_with_metadata(fs, path)
@@ -437,7 +437,7 @@ impl WorkspaceSources {
 
     async fn read_shared_with_metadata(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         path: &Utf8Path,
     ) -> Result<(SourceContent, FsMetadata), FsError> {
         let tickets = self.admit([path]);
@@ -448,7 +448,9 @@ impl WorkspaceSources {
         let result: Result<_, FsError> = async {
             if let Some((source, Some(previous))) = &previous {
                 let metadata = fs.metadata(path).await?;
-                if *previous == metadata && self.lock().reads.get_path(path) == Some(&ticket) {
+                if previous.same_contents(&metadata)
+                    && self.lock().reads.get_path(path) == Some(&ticket)
+                {
                     return Ok((source.clone(), metadata));
                 }
                 return Ok((reuse_source(held, fs.read(path).await?), metadata));
@@ -465,7 +467,7 @@ impl WorkspaceSources {
     /// batch of exclusion checks, metadata reads and file reads.
     pub async fn read_shared_batch(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         self.read_batch(fs, paths, None).await
@@ -475,7 +477,7 @@ impl WorkspaceSources {
     /// [`Self::current_exclusions`] contain, so they need not be resolved again.
     pub async fn read_shared_found(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         self.read_batch(fs, paths, Some(vec![false; paths.len()]))
@@ -487,7 +489,7 @@ impl WorkspaceSources {
     /// themselves are checked, without asking the file system about each.
     pub async fn read_shared_listed(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
         let exclusions = self.exclusions(fs).await;
@@ -497,7 +499,7 @@ impl WorkspaceSources {
 
     async fn read_batch(
         &self,
-        fs: &(impl ProjectFs + ?Sized),
+        fs: &dyn ProjectFs,
         paths: &[Utf8PathBuf],
         excluded: Option<Vec<bool>>,
     ) -> Result<Vec<Result<(SourceContent, FsMetadata), FsError>>, FsError> {
@@ -536,7 +538,7 @@ impl WorkspaceSources {
                     continue;
                 };
                 if let Some(metadata) = metadata.filter(|metadata| {
-                    metadata == held
+                    metadata.same_contents(held)
                         && state.reads.get_path(&paths[index]) == Some(&(first + index as u64))
                 }) {
                     refresh_config |= state.config_path.as_ref() == Some(&paths[index]);
@@ -673,6 +675,32 @@ struct SourceFs {
     sources: Arc<WorkspaceSources>,
 }
 
+impl SourceFs {
+    /// Run `write`, which gives `path` these bytes, and remember them.
+    fn written<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+        bytes: &'a [u8],
+        write: FsFuture<'a, ()>,
+    ) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            self.sources.invalidate(path);
+            write.await?;
+            if !self
+                .sources
+                .exclusions(self.inner.as_ref())
+                .await
+                .contains(self.inner.as_ref(), path)
+                .await
+            {
+                self.sources
+                    .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
+            }
+            Ok(())
+        })
+    }
+}
+
 impl ProjectFs for SourceFs {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move {
@@ -743,21 +771,10 @@ impl ProjectFs for SourceFs {
         self.inner.native_root()
     }
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            self.sources.invalidate(path);
-            self.inner.write(path, bytes).await?;
-            if !self
-                .sources
-                .exclusions(self.inner.as_ref())
-                .await
-                .contains(self.inner.as_ref(), path)
-                .await
-            {
-                self.sources
-                    .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
-            }
-            Ok(())
-        })
+        self.written(path, bytes, self.inner.write(path, bytes))
+    }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.written(path, bytes, self.inner.save(path, bytes))
     }
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async move {

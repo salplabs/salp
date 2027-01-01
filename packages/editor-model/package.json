@@ -6,7 +6,6 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./numberExpression": "./src/numberExpression.ts",
     "./sourceCommands": "./src/sourceCommands.ts"
   },
   "scripts": {

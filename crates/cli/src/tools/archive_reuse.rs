@@ -3,9 +3,9 @@
 //! a new run would publish, so nothing is built or written.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use salp_project::TrustedSources;
+use salp_fs::FileVersion;
+use salp_project::{Renewals, TrustedSources};
 use salp_project_config::ProjectConfig;
 use salp_protocol::ExportAllocation;
 use serde::{Deserialize, Serialize};
@@ -13,57 +13,58 @@ use serde::{Deserialize, Serialize};
 use super::export::WorldSummary;
 
 const RECORDS: &str = "salp/.local/cache/export/archives.json";
-const VERSION: u32 = 6;
-/// How long before a run a world file must have been written for its metadata to
-/// vouch for it, as for sources: file systems keep times as coarse as two seconds.
-const SETTLED: Duration = Duration::from_secs(2);
+const VERSION: u32 = 9;
 
-/// Everything besides the sources that decides an export's archives.
+/// A file or folder as it was seen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ArchiveKey {
-    pub salp: String,
-    pub config: String,
-    pub profile: String,
-    pub mode: String,
-    pub strict: bool,
-    pub format: String,
-    pub versioned: bool,
-    pub packs: Option<Vec<String>>,
-    pub world: Option<PathBuf>,
-    pub channel: Option<String>,
-    pub minimum: Option<[u32; 3]>,
-    pub label: Option<String>,
-    pub pipeline: String,
-}
-
-/// One file as it was left: an archive an export wrote or a world file it read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Written {
+pub(super) struct Seen {
     pub path: PathBuf,
     length: u64,
-    modified_ns: u128,
+    version: FileVersion,
 }
 
-impl Written {
-    pub(super) fn read(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified_ns = metadata
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
+impl Seen {
+    pub(super) fn read(path: PathBuf) -> Option<Self> {
+        let found = salp_fs::path_metadata(&path).ok()?;
         Some(Self {
-            path: path.to_path_buf(),
-            length: metadata.len(),
-            modified_ns,
+            path,
+            length: found.len,
+            version: found.version()?,
         })
     }
 
     pub(super) fn unchanged(&self) -> bool {
-        Self::read(&self.path).as_ref() == Some(self)
+        salp_fs::path_metadata(&self.path)
+            .is_ok_and(|found| found.len == self.length && found.version() == Some(self.version))
+    }
+}
+
+/// An archive that an export wrote.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Archive {
+    pub file: Seen,
+    hash: String,
+}
+
+impl Archive {
+    /// The one just written to `path`, with the [`salp_cache::hash`] of its bytes.
+    pub(super) fn written(path: &Path, hash: String) -> Option<Self> {
+        let file = Seen::read(path.to_path_buf())?;
+        Some(Self { file, hash })
+    }
+
+    /// Whether the archive is still there as the export left it. Programs that
+    /// sync a folder mark its files, so one that looks changed is read.
+    pub(super) fn unchanged(&self) -> bool {
+        self.file.unchanged() || self.holds_ours()
+    }
+
+    /// Whether the file still has what the export wrote. Not every disk tells
+    /// when a file was last changed, so this reads it.
+    pub(super) fn holds_ours(&self) -> bool {
+        let Seen { path, length, .. } = &self.file;
+        salp_fs::path_metadata(path).is_ok_and(|found| found.len == *length)
+            && std::fs::read(path).is_ok_and(|bytes| salp_cache::hash(&bytes) == self.hash)
     }
 }
 
@@ -72,17 +73,12 @@ impl Written {
 pub(super) struct Inputs {
     pub sources: TrustedSources,
     /// The files of the packaged world; empty for pack archives.
-    pub world: Vec<Written>,
+    pub world: Vec<Seen>,
 }
 
 /// Every file under `folder`, sorted, or `None` when metadata can't vouch for
-/// one: it was written just before `started`, or is a link.
-pub(super) fn world_files(folder: &Path, started: std::time::SystemTime) -> Option<Vec<Written>> {
-    let settled = started
-        .checked_sub(SETTLED)?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
+/// one: it was written just before `started_ns`, or is a link.
+pub(super) fn world_files(folder: &Path, started_ns: u128) -> Option<Vec<Seen>> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -91,10 +87,20 @@ pub(super) fn world_files(folder: &Path, started: std::time::SystemTime) -> Opti
             let kind = entry.file_type().ok()?;
             if kind.is_dir() {
                 folders.push(entry.path());
+            } else if kind.is_file() {
+                let path = entry.path();
+                let found = salp_fs::path_metadata(&path).ok()?;
+                files.push(Seen {
+                    path,
+                    length: found.len,
+                    version: salp_project::trusted_version(
+                        found.modified_ns,
+                        found.version(),
+                        started_ns,
+                    )?,
+                });
             } else {
-                let file = Written::read(&entry.path())
-                    .filter(|file| kind.is_file() && file.modified_ns < settled)?;
-                files.push(file);
+                return None;
             }
         }
     }
@@ -108,7 +114,8 @@ struct ArchiveRecord {
     /// Where the export was asked to go: its archive, or the folder of its
     /// `.mcpack` archives. Records are sorted by it.
     destination: PathBuf,
-    key: ArchiveKey,
+    /// Tells everything besides the sources that decides what is in the archives.
+    key: String,
     /// Absent when an input changed just before the build, so its metadata can't vouch for it.
     inputs: Option<Inputs>,
     /// The built manifests before versioning, which name the packs in the ledger.
@@ -117,7 +124,7 @@ struct ArchiveRecord {
     version: Option<[u32; 3]>,
     /// Absent when the packs keep their manifests' versions.
     allocation: Option<ExportAllocation>,
-    archives: Vec<Written>,
+    archives: Vec<Archive>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -126,7 +133,7 @@ struct RecordFile {
     records: Vec<ArchiveRecord>,
     /// The archives each destination last got, reusable or not, so the next
     /// version, which names its archives anew, replaces them.
-    written: Vec<(PathBuf, Vec<Written>)>,
+    written: Vec<(PathBuf, Vec<Archive>)>,
 }
 
 /// What the last export to the same destination with the same settings left behind.
@@ -198,9 +205,9 @@ pub(super) struct Records<'a> {
     project: &'a super::ProjectRoot,
     config: &'a ProjectConfig,
     file: RecordFile,
-    /// The last sources compared and whether they are unchanged: the exports of
-    /// one run share them.
-    checked: Option<(TrustedSources, bool)>,
+    /// The record whose sources were last compared, and whether they are
+    /// unchanged: the exports of one run share them.
+    checked: Option<(usize, bool)>,
 }
 
 impl<'a> Records<'a> {
@@ -218,57 +225,79 @@ impl<'a> Records<'a> {
     pub(super) async fn previous(
         &mut self,
         destination: &Path,
-        key: &ArchiveKey,
-        world: Option<&[Written]>,
+        key: &str,
+        world: Option<&[Seen]>,
     ) -> Option<Previous> {
-        let record = self
+        let index = self
             .file
             .records
             .iter()
-            .find(|record| record.destination == destination && &record.key == key)?
-            .clone();
-        let intact = !record.archives.is_empty() && record.archives.iter().all(Written::unchanged);
-        let unchanged = match &record.inputs {
-            Some(inputs)
-                if intact
-                    && world.is_some_and(|world| world == inputs.world)
-                    && self.unchanged(&inputs.sources).await =>
-            {
-                Some(inputs.sources.files.len() + inputs.world.len())
-            }
-            _ => None,
-        };
+            .position(|record| record.destination == destination && record.key == key)?;
+        let unchanged = self.unchanged(index, world).await;
+        let record = &self.file.records[index];
         Some(Previous {
             version: record.version,
-            allocation: record.allocation,
+            allocation: record.allocation.clone(),
             archives: record
                 .archives
-                .into_iter()
-                .map(|archive| archive.path)
+                .iter()
+                .map(|archive| archive.file.path.clone())
                 .collect(),
             unchanged,
-            world: record.world,
+            world: record.world.clone(),
             manifests: record
                 .manifests
-                .into_iter()
-                .map(|(path, text)| (path, text.into_bytes()))
+                .iter()
+                .map(|(path, text)| (path.clone(), text.clone().into_bytes()))
                 .collect(),
         })
     }
 
-    async fn unchanged(&mut self, sources: &TrustedSources) -> bool {
-        if let Some((checked, unchanged)) = &self.checked {
-            if checked == sources {
-                return *unchanged;
-            }
+    /// How many files the archives of record `index` were built from, if those
+    /// and the archives are as the export left them.
+    async fn unchanged(&mut self, index: usize, world: Option<&[Seen]>) -> Option<usize> {
+        let record = &self.file.records[index];
+        let inputs = record.inputs.as_ref()?;
+        if world? != inputs.world
+            || record.archives.is_empty()
+            || !record.archives.iter().all(Archive::unchanged)
+        {
+            return None;
         }
-        let unchanged =
-            salp_project::inputs_unchanged(self.project.fs.as_ref(), self.config, sources)
-                .await
-                .unwrap_or(false);
-        self.checked = Some((sources.clone(), unchanged));
-        unchanged
+        let sources = &inputs.sources;
+        let checked = self.checked.filter(|(checked, _)| {
+            let inputs = self.file.records[*checked].inputs.as_ref();
+            inputs.is_some_and(|inputs| inputs.sources == *sources)
+        });
+        let unchanged = match checked {
+            Some((_, unchanged)) => unchanged,
+            None => {
+                let fs = &self.project.fs;
+                let found = salp_project::inputs_unchanged(fs.as_ref(), self.config, sources).await;
+                let renewals = found.ok().flatten();
+                if let Some(renewals) = renewals.as_ref().filter(|found| !found.is_empty()) {
+                    renew(fs.root(), sources, renewals);
+                }
+                renewals.is_some()
+            }
+        };
+        let files = sources.files.len() + inputs.world.len();
+        self.checked = Some((index, unchanged));
+        unchanged.then_some(files)
     }
+}
+
+/// Keep the metadata of `sources` that only looked changed, so the next export
+/// doesn't read them again.
+fn renew(project: &Path, sources: &TrustedSources, renewals: &Renewals) {
+    let mut records = load(project);
+    let inputs = records.records.iter_mut();
+    for inputs in inputs.filter_map(|record| record.inputs.as_mut()) {
+        if inputs.sources == *sources {
+            inputs.sources.renew(renewals);
+        }
+    }
+    save(project, &records);
 }
 
 /// Remember the archives just published for `destination`. `manifests` are
@@ -277,13 +306,13 @@ impl<'a> Records<'a> {
 pub(super) fn record(
     project: &Path,
     destination: &Path,
-    key: ArchiveKey,
+    key: String,
     inputs: Option<Inputs>,
     manifests: &salp_export::ArchiveFiles,
     world: Option<WorldSummary>,
     version: Option<[u32; 3]>,
     allocation: Option<&ExportAllocation>,
-    archives: Vec<Written>,
+    archives: Vec<Archive>,
 ) {
     let mut records = load(project);
     records.version = VERSION;
@@ -320,8 +349,8 @@ pub(super) fn record(
 pub(super) fn replace_written(
     project: &Path,
     destination: &Path,
-    archives: Vec<Written>,
-) -> Vec<Written> {
+    archives: Vec<Archive>,
+) -> Vec<Archive> {
     let mut records = load(project);
     records.version = VERSION;
     let previous = match records

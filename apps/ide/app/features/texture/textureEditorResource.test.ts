@@ -12,6 +12,7 @@ import {
   textureSetMapPadding,
   type TextureResourceState
 } from './textureEditorResource'
+import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
@@ -479,6 +480,36 @@ describe('Texture Studio resource', () => {
     expect(texture.resource.dirty.value).toBe(true)
 
     alias.release()
+    texture.release()
+  })
+
+  it('keeps the document of a renamed flipbook file or texture set that it opened first', async () => {
+    const { resources, remapPath } = useIdeWorkspace()
+    const flipbookPath = 'RP/textures/flipbook_textures.json'
+    const setPath = 'RP/textures/stone.texture_set.json'
+    const saveText = vi.fn(async () => true)
+    const services = { readText: async () => '{}', saveText }
+    const texture = acquireTextureResource('RP/textures/stone.tga', resources, services)
+    const set = acquireTextureSetResource(setPath, resources, services)
+    texture.resource.setFlipbookDocument(flipbookPath)
+    for (const path of [flipbookPath, setPath]) {
+      const document = resources
+        .forPath(path)
+        .find((resource): resource is DocumentResource<unknown> => resource.kind === 'document')!
+      await document.flush()
+      await document.commitSource('{"a":1}')
+      const moved = path.replace('textures/', 'textures/moved_')
+      remapPath(path, moved)
+      const editor = resources.acquire<DocumentResource<unknown>>(`document:json:${moved}`, () => {
+        throw new Error('The file has a document already.')
+      })
+      expect(editor.resource).toBe(document)
+      expect(document.sourcePaths).toEqual([moved])
+      expect(await document.save()).toBe(true)
+      expect(saveText).toHaveBeenLastCalledWith(moved, '{"a":1}')
+      editor.release()
+    }
+    set.release()
     texture.release()
   })
 

@@ -3,7 +3,7 @@
 //!
 //! A full build saves each module's direct imports and the outputs it wrote
 //! (the module graph) beside its trusted inputs (see [`super::stamp`]). The
-//! next fresh session compares every source's size and modification time with
+//! next fresh session compares every source's size and change time with
 //! that record. When only existing files changed, it loads the changed files,
 //! the modules that import them and what those import, writes only the
 //! changed modules' outputs and removes only their old outputs that went away.
@@ -39,13 +39,13 @@ mod native {
 
     use camino::{Utf8Path, Utf8PathBuf};
     use salp_cache::CacheCatalog;
-    use salp_fs::{PathKey, PathMapExt, ProjectFs};
+    use salp_fs::{canonical_path_str, is_within, PathKey, PathMapExt, ProjectFs};
     use salp_project_config::ProjectConfig;
     use serde::{Deserialize, Serialize};
 
     use super::super::outside;
     use super::super::session::BuildHost;
-    use super::super::stamp::{self, StampInputs, TrustedInput, TrustedSources, STAMP_VERSION};
+    use super::super::stamp::{self, TrustedInput, TrustedSources, STAMP_VERSION};
     use super::super::types::{BuildOptions, BuildPipeline, BuildStats};
     use super::ColdScope;
     use crate::cache::{CachedOutput, OutputTimes};
@@ -331,10 +331,17 @@ mod native {
         if load.len() * 2 > recorded.files.len() {
             return None;
         }
+        // Like a full build, never outside of the folders this build owns.
+        let owned = targets.owned_roots();
+        let owned = |path: &&String| {
+            let mut roots = owned.iter();
+            roots.any(|root| is_within(path, &canonical_path_str(root.as_str())))
+        };
         let prune = emit
             .iter()
             .filter_map(|path| graph.modules.get(*path))
             .flat_map(|module| &module.outputs)
+            .filter(owned)
             .map(|path| PathKey::from(Utf8PathBuf::from(path).as_path()))
             .collect();
         let emit = emit
@@ -463,7 +470,6 @@ mod native {
         let scope = &plan.scope;
         let store = CacheCatalog::project().build();
         let fs = host.source_fs.as_ref();
-        let inputs = stamp::inputs_name(&host.options);
         let graph_name = graph_name(&host.options);
         let loaded = stamp::trusted_inputs(host, read_started_ns);
         let found = if stats.warnings.is_empty() && host.graph_is_recorded(pipeline) {
@@ -494,7 +500,9 @@ mod native {
         let Some(sources) = merged else {
             // Something read now can't be trusted by metadata yet: build fully next time.
             stamp::clear(fs, &host.options).await;
-            let _ = fs.remove_file(&store.path(&inputs)).await;
+            let _ = fs
+                .remove_file(&store.path(&stamp::inputs_name(&host.options)))
+                .await;
             let _ = fs.remove_file(&store.path(&graph_name)).await;
             return;
         };
@@ -532,14 +540,6 @@ mod native {
         } else {
             let _ = fs.remove_file(&store.path(&graph_name)).await;
         }
-        let _ = store
-            .save_versioned(
-                fs,
-                &inputs,
-                STAMP_VERSION,
-                "inputs",
-                &StampInputs { sources },
-            )
-            .await;
+        stamp::save_inputs(fs, &host.options, sources).await;
     }
 }

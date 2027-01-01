@@ -174,6 +174,31 @@ struct DraftFile {
     modified_ns: u128,
 }
 
+/// The files a draft removes, by every name that another spelling of them has too.
+#[derive(Default)]
+struct Removals {
+    names: HashMap<String, Vec<PathKey>>,
+    /// Whether two spellings can differ by more than the case of ASCII letters.
+    unicode: bool,
+}
+
+/// A file to write or delete: its path, its new content and the current one.
+type PlannedWrite = (PathKey, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// Files that a draft writes under one spelling and removes under others.
+#[derive(Default)]
+struct Respelled {
+    /// The new names by the old ones.
+    renames: HashMap<PathKey, PathKey>,
+    /// Further removals of a renamed file, each with its new name.
+    repeated: Vec<(PathKey, PathKey)>,
+    /// Edited files that the draft removed in another version.
+    competing: Vec<(PathKey, Vec<PathKey>)>,
+    /// Files that a parent draft takes as two edits. It has to get their content
+    /// even if it has the same under the name that goes.
+    apart: HashSet<PathKey>,
+}
+
 #[derive(Debug, Clone, Default)]
 struct State {
     loaded: bool,
@@ -200,12 +225,6 @@ struct StoredFile {
     base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     now: Option<String>,
-}
-
-impl StoredFile {
-    fn hashes(&self) -> impl Iterator<Item = &String> {
-        self.base.iter().chain(&self.now)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,35 +607,19 @@ impl DraftFs {
             })
             .cloned()
             .collect::<BTreeSet<_>>();
-        let mut renames = HashMap::new();
-        for (path, file) in &state.files {
-            if !selected.contains(path) || file.now.is_none() || file.base.is_some() {
-                continue;
-            }
-            // An addition and removal may have been staged independently,
-            // including another rename after the original disappeared.
-            let old = match &file.replaces {
-                // A draft can have moved to a volume with different naming
-                // rules. Only trust a recorded pair when neither name exists
-                // or when the volume still confirms the alias.
-                Some(old)
-                    if state.files.get(old).is_some_and(|file| file.now.is_none())
-                        && self.base.case_insensitive().await?
-                        && ((!self.base.exists(old).await? && !self.base.exists(path).await?)
-                            || self.same_spelling_target(old, path).await?) =>
-                {
-                    old.clone()
-                }
-                _ => match self.replaced_path(&state, path).await? {
-                    Some(old) => old,
-                    None => continue,
-                },
-            };
-            selected.remove(path);
+        let stacked = state.info.over.is_some();
+        let Respelled {
+            renames,
+            repeated,
+            competing,
+            apart,
+        } = self.respelled(&state, &selected, prefer).await?;
+        for (old, new) in &renames {
+            selected.remove(new);
             selected.insert(old.clone());
-            if renames.insert(old.clone(), path.clone()).is_some() {
-                return Err(FsError::Other(format!("multiple replacements for `{old}`")));
-            }
+        }
+        for (old, _) in &repeated {
+            selected.remove(old);
         }
         // A parent can edit a file under another spelling. Only an edit
         // at the exact source is already included in the child's merge.
@@ -670,49 +673,14 @@ impl DraftFs {
         // Decide every file before writing the first, so a conflict found late
         // does not follow writes made on a stale view of the project.
         let mut kept = DraftKept::default();
-        let mut writes = Vec::new();
-        let mut respelled = HashMap::new();
+        state.settle_competing(competing, prefer, &mut selected, &mut kept);
         let selected_paths: Vec<_> = selected
             .iter()
             .map(|path| path.as_path().to_owned())
             .collect();
         let found = self.base.read_batch_with_metadata(&selected_paths).await?;
-        for (path, found) in selected.into_iter().zip(found) {
-            let file = &state.files[&path];
-            let current = match found {
-                Ok((bytes, _)) => Some(bytes),
-                Err(FsError::NotFound { .. }) => None,
-                Err(error) => return Err(error),
-            };
-            let rename = renames.remove(&path);
-            let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
-                Ok(outcome) => outcome,
-                Err(reason) => {
-                    kept.conflicts.push(DraftConflict {
-                        path: rename.unwrap_or(path).as_str().to_owned(),
-                        reason,
-                    });
-                    continue;
-                }
-            };
-            if let Some(new) = rename {
-                if outcome.is_some() || current.is_none() {
-                    let replacement = state.files[&new].now.as_ref().expect("rename destination");
-                    respelled.insert(new.clone(), path.clone());
-                    writes.push((new, Some(replacement.bytes.to_vec()), current.clone()));
-                } else {
-                    // The user chose the project's version of the original.
-                    state.files.remove(&new);
-                    state.show_project(&new);
-                }
-            }
-            if let Some(outcome) = outcome {
-                writes.push((path, outcome, current));
-            } else {
-                state.files.remove(&path);
-                state.show_project(&path);
-            }
-        }
+        let (writes, respelled) =
+            state.decide(selected, found, &renames, &apart, prefer, &mut kept)?;
         let mut failure = None;
         let mut done = Vec::new();
         let mut contents = Vec::new();
@@ -720,7 +688,11 @@ impl DraftFs {
             match outcome {
                 Some(bytes) => contents.push((path, bytes, current)),
                 None if failure.is_some() => {}
-                None => match self.base.remove_file(&path).await {
+                // A parent draft takes a rename as the two edits it is made of.
+                None => match self
+                    .clear_name(&path, renames.get(&path).filter(|_| !stacked))
+                    .await
+                {
                     Ok(()) => {
                         kept.deleted.push(path.as_str().to_owned());
                         done.push(path);
@@ -736,7 +708,6 @@ impl DraftFs {
         // A parent draft holds each path on its own and sorts that out later. It
         // captures the base of every sibling in one edit, and splitting that edit
         // could expose a previously hidden project file.
-        let stacked = state.info.over.is_some();
         let mut targets = vec![None; contents.len()];
         if failure.is_none() && !stacked {
             match self.write_targets(&contents).await {
@@ -827,72 +798,72 @@ impl DraftFs {
                 .iter()
                 .map(|(path, bytes, _)| (path.as_path(), bytes.as_ref()))
                 .collect();
-            let written = match self.base.write_batch(&batch).await {
+            let written = match self.base.save_batch(&batch).await {
                 Ok(written) => written,
                 Err(error) => {
                     failure = Some(error);
                     break;
                 }
             };
-            let mut emptied = Vec::new();
-            let mut succeeded = Vec::new();
-            for (content, written) in contents.iter().zip(written) {
-                let (path, _, current) = content;
+            for ((path, ..), written) in contents.iter().zip(written) {
                 match written {
-                    Ok(()) => succeeded.push(content),
+                    Ok(()) => {
+                        kept.written.push(path.as_str().to_owned());
+                        done.push(path.clone());
+                    }
                     Err(error) => {
                         failure.get_or_insert(error);
-                        let had = current.as_ref().is_some_and(|current| !current.is_empty());
-                        if had && matches!(self.base.read(path).await, Ok(left) if left.is_empty())
-                        {
-                            emptied.push(content);
-                        }
                     }
                 }
-            }
-            if !emptied.is_empty() {
-                // The disk is full, and a write that fails halfway leaves its file
-                // empty. Undoing the batch makes room for what they had.
-                for (path, _, current) in succeeded.drain(..).chain(emptied) {
-                    let _ = match current {
-                        Some(current) => self.base.write(path, current).await,
-                        None => self.base.remove_file(path).await,
-                    };
-                }
-            }
-            for (path, _, _) in succeeded {
-                kept.written.push(path.as_str().to_owned());
-                done.push(path.clone());
             }
         }
         if failure.is_some() && !kept.deleted.is_empty() {
             // A file deleted under one spelling and not written under the other
             // stays as it was, while the draft keeps the change.
-            let written: HashSet<_> = done.iter().cloned().collect();
+            let reached: HashSet<_> = done.iter().cloned().collect();
             for (path, _, current) in together.iter().chain(&alone) {
-                if let (Some(current), false) = (current, written.contains(path)) {
-                    if matches!(self.read_base(path).await, Ok(None)) {
-                        let old = respelled.get(path).unwrap_or(path);
-                        if self.base.write(old, current).await.is_ok() {
-                            // Keeping again starts from the same names.
-                            done.retain(|done| done != old);
-                        }
-                    }
+                let (Some(current), false) = (current, reached.contains(path)) else {
+                    continue;
+                };
+                let old = respelled.get(path);
+                let restored = match self.read_base(path).await {
+                    Ok(None) => self.base.save(old.unwrap_or(path), current).await,
+                    Ok(Some(_)) => match old.filter(|old| reached.contains(*old)) {
+                        Some(old) => self.base.rename(path, old).await,
+                        None => continue,
+                    },
+                    Err(error) => Err(error),
+                };
+                if restored.is_ok() {
+                    // Keeping again starts from the same names.
+                    done.retain(|done| done != old.unwrap_or(path));
                 }
             }
         }
         kept.conflicts.sort_by(|a, b| a.path.cmp(&b.path));
+        // If both spellings were missing, the volume can only confirm
+        // Unicode aliases now. A later Keep must not delete this addition.
+        let removals = match paths {
+            Some(_) => self.removals(&state).await?,
+            None => Removals::default(),
+        };
+        let mut finished = Vec::new();
         for path in done {
             let file = state.files.remove(&path);
-            state.show_project(&path);
-            // If both spellings were missing, the volume can only confirm
-            // Unicode aliases now. A later Keep must not delete this addition.
-            if paths.is_some() && file.is_some_and(|file| file.base.is_none()) {
-                while let Some(old) = self.replaced_path(&state, &path).await? {
-                    state.files.remove(&old);
-                    state.show_project(&old);
-                }
+            if file.is_some_and(|file| file.base.is_none()) {
+                let removed = self.removals_of(&removals, &path).await?;
+                finished.extend(removed.into_iter().cloned());
             }
+            finished.push(path);
+        }
+        // Nothing is left to do for what the draft decided together.
+        for (old, new) in repeated {
+            if !state.files.contains_key(&new) {
+                finished.push(old);
+            }
+        }
+        for path in finished {
+            state.drop_change(&path);
         }
         // Empty directories are local to the open draft. Once all files
         // are kept, an empty project directory must be visible again.
@@ -968,14 +939,17 @@ impl DraftFs {
             *self.write_state() = State::default();
             return Ok(false);
         };
-        let previous = self.read_state().clone();
-        // A draft made anew under the same id counts its revisions from the start.
-        if previous.loaded
-            && previous.revision == manifest.revision
-            && previous.info.created_ms == manifest.created_ms
-        {
-            return Ok(true);
-        }
+        let previous = {
+            let state = self.read_state();
+            // A draft made anew under the same id counts its revisions from the start.
+            if state.loaded
+                && state.revision == manifest.revision
+                && state.info.created_ms == manifest.created_ms
+            {
+                return Ok(true);
+            }
+            state.clone()
+        };
         // A refresh reads the persisted files, but empty folders belong
         // to this handle. Retain them only for unchanged checkpoints.
         if previous.info.created_ms == manifest.created_ms {
@@ -991,15 +965,7 @@ impl DraftFs {
         }
         let known = contents(&previous.files);
         let files = self.load_files(&manifest.files, &known).await?;
-        let mut stored = HashSet::new();
-        for file in manifest.files.iter().chain(
-            manifest
-                .checkpoints
-                .iter()
-                .flat_map(|checkpoint| &checkpoint.files),
-        ) {
-            stored.extend(file.hashes().cloned());
-        }
+        let stored = manifest.hashes();
         *self.write_state() = State {
             loaded: true,
             info: manifest.info(&self.id),
@@ -1116,6 +1082,18 @@ impl DraftFs {
         }
     }
 
+    /// Remove `old`, or move it when `new` is another spelling of the same file.
+    /// Moved, it has its old text until the new one is saved.
+    async fn clear_name(&self, old: &PathKey, new: Option<&PathKey>) -> Result<(), FsError> {
+        if let Some(new) = new {
+            match self.base.rename(old, new).await {
+                Err(FsError::Unsupported { .. }) => {}
+                moved => return moved,
+            }
+        }
+        self.base.remove_file(old).await
+    }
+
     async fn existing_spelling(&self, path: &PathKey) -> Result<Option<Utf8PathBuf>, FsError> {
         match self.base.canonicalize(path).await {
             Ok(path) => Ok(Some(path)),
@@ -1198,21 +1176,133 @@ impl DraftFs {
         Ok(targets)
     }
 
+    /// The removed file that `key` is another spelling of.
     async fn replaced_path(
         &self,
         state: &State,
         key: &PathKey,
     ) -> Result<Option<PathKey>, FsError> {
-        if state.files.values().any(|file| file.now.is_none())
-            && self.base.case_insensitive().await?
-        {
+        let removed = |file: &DraftFile| file.now.is_none();
+        if state.files.values().any(removed) && self.base.case_insensitive().await? {
             for (path, file) in &state.files {
-                if file.now.is_none() && self.same_spelling_target(path, key).await? {
+                if removed(file) && self.same_spelling_target(path, key).await? {
                     return Ok(Some(path.clone()));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// What [`Self::removals_of`] needs to find the removed files that many others
+    /// are another spelling of.
+    async fn removals(&self, state: &State) -> Result<Removals, FsError> {
+        let mut found = Removals::default();
+        let removed: Vec<_> = state
+            .files
+            .iter()
+            .filter(|(_, file)| file.now.is_none())
+            .map(|(path, _)| path.clone())
+            .collect();
+        if removed.is_empty() || !self.base.case_insensitive().await? {
+            return Ok(found);
+        }
+        found.unicode = state.files.keys().any(|path| !path.as_str().is_ascii());
+        for path in removed {
+            for name in self.names_of(&path, found.unicode).await? {
+                found.names.entry(name).or_default().push(path.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// What every other spelling of `path` has in common with it.
+    async fn names_of(&self, path: &PathKey, unicode: bool) -> Result<Vec<String>, FsError> {
+        let mut names = vec![caseless_ascii(path)];
+        if unicode {
+            let existing = self.existing_spelling(path).await?;
+            names.extend(existing.map(Utf8PathBuf::into_string));
+        }
+        Ok(names)
+    }
+
+    /// Finds the `selected` files that the draft writes under one spelling and
+    /// removes under others.
+    async fn respelled(
+        &self,
+        state: &State,
+        selected: &BTreeSet<PathKey>,
+        prefer: Option<DraftSide>,
+    ) -> Result<Respelled, FsError> {
+        let stacked = state.info.over.is_some();
+        let removals = self.removals(state).await?;
+        let mut found = Respelled::default();
+        for (path, file) in &state.files {
+            if !selected.contains(path) || file.now.is_none() {
+                continue;
+            }
+            // An addition and removal may have been staged independently,
+            // including another rename after the original disappeared.
+            let mut removed = self.removals_of(&removals, path).await?;
+            // A draft can have moved to a volume with different naming rules.
+            // Only trust a recorded pair that the volume doesn't confirm when
+            // neither name exists.
+            if let Some(old) = &file.replaces {
+                if state.files.get(old).is_some_and(|file| file.now.is_none())
+                    && !removed.contains(&old)
+                    && self.base.case_insensitive().await?
+                    && !self.base.exists(old).await?
+                    && !self.base.exists(path).await?
+                {
+                    removed.push(old);
+                }
+            }
+            let Some((first, others)) = removed.split_first() else {
+                continue;
+            };
+            // If the project changed between two of the edits, neither knows
+            // what the other one is about.
+            let base = file.base.as_ref().or(state.files[*first].base.as_ref());
+            if prefer != Some(DraftSide::Draft)
+                && removed
+                    .iter()
+                    .any(|old| state.files[*old].base.as_ref() != base)
+            {
+                let removed = removed.into_iter().cloned().collect();
+                found.competing.push((path.clone(), removed));
+                continue;
+            }
+            if stacked && file.base.is_some() {
+                found.apart.insert(path.clone());
+                continue;
+            }
+            for old in others {
+                found.repeated.push(((*old).clone(), path.clone()));
+            }
+            let old = (*first).clone();
+            if found.renames.insert(old, path.clone()).is_some() {
+                return Err(FsError::Other(format!(
+                    "multiple replacements for `{first}`"
+                )));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The removed files that `key` is another spelling of.
+    async fn removals_of<'a>(
+        &self,
+        removals: &'a Removals,
+        key: &PathKey,
+    ) -> Result<Vec<&'a PathKey>, FsError> {
+        let mut found = Vec::new();
+        for name in self.names_of(key, removals.unicode).await? {
+            for path in removals.names.get(&name).into_iter().flatten() {
+                if !found.contains(&path) && self.same_spelling_target(path, key).await? {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
     }
 
     async fn set(
@@ -1290,18 +1380,7 @@ impl DraftFs {
             .save(self.base.as_ref(), MANIFEST, &manifest)
             .await
             .map_err(storage)?;
-        let used = manifest
-            .files
-            .iter()
-            .chain(
-                manifest
-                    .checkpoints
-                    .iter()
-                    .flat_map(|checkpoint| &checkpoint.files),
-            )
-            .flat_map(StoredFile::hashes)
-            .cloned()
-            .collect::<HashSet<_>>();
+        let used = manifest.hashes();
         let leftover = std::mem::take(&mut state.unused);
         for hash in leftover.difference(&used) {
             state.stored.remove(hash);
@@ -1368,6 +1447,93 @@ impl State {
             .retain(|root| !is_within(path.as_str(), root.as_str()));
     }
 
+    /// Remove the draft's change to `path`, so the project's file counts again.
+    fn drop_change(&mut self, path: &PathKey) {
+        self.files.remove(path);
+        self.show_project(path);
+    }
+
+    /// Resolve files that the draft edited under one spelling and deleted under
+    /// another. Without `prefer`, each is a conflict and stays in the draft.
+    fn settle_competing(
+        &mut self,
+        competing: Vec<(PathKey, Vec<PathKey>)>,
+        prefer: Option<DraftSide>,
+        selected: &mut BTreeSet<PathKey>,
+        kept: &mut DraftKept,
+    ) {
+        for (new, olds) in competing {
+            if prefer.is_none() {
+                kept.conflicts.push(DraftConflict {
+                    path: new.as_str().to_owned(),
+                    reason: format!(
+                        "`{}` is the same file on this disk, and the draft deleted another version of it.",
+                        olds[0]
+                    ),
+                });
+            }
+            for path in olds.into_iter().chain([new]) {
+                selected.remove(&path);
+                if prefer.is_some() {
+                    self.drop_change(&path);
+                }
+            }
+        }
+    }
+
+    /// Decide what to write for the `selected` files. `found` is their content
+    /// in the project, in the same order. Files that need no write leave the
+    /// draft, and conflicts stay in it. Also returns the old path of each
+    /// renamed file.
+    fn decide(
+        &mut self,
+        selected: BTreeSet<PathKey>,
+        found: Vec<Result<(Vec<u8>, FsMetadata), FsError>>,
+        renames: &HashMap<PathKey, PathKey>,
+        apart: &HashSet<PathKey>,
+        prefer: Option<DraftSide>,
+        kept: &mut DraftKept,
+    ) -> Result<(Vec<PlannedWrite>, HashMap<PathKey, PathKey>), FsError> {
+        let mut writes = Vec::new();
+        let mut respelled = HashMap::new();
+        for (path, found) in selected.into_iter().zip(found) {
+            let file = &self.files[&path];
+            let current = match found {
+                Ok((bytes, _)) => Some(bytes),
+                Err(FsError::NotFound { .. }) => None,
+                Err(error) => return Err(error),
+            };
+            let rename = renames.get(&path).cloned();
+            let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
+                Ok(None) if current.is_some() && apart.contains(&path) => Some(current.clone()),
+                Ok(outcome) => outcome,
+                Err(reason) => {
+                    kept.conflicts.push(DraftConflict {
+                        path: rename.unwrap_or(path).as_str().to_owned(),
+                        reason,
+                    });
+                    continue;
+                }
+            };
+            if let Some(new) = rename {
+                if outcome.is_some() || current.is_none() {
+                    let replacement = self.files[&new].now.as_ref().expect("rename destination");
+                    respelled.insert(new.clone(), path.clone());
+                    writes.push((new, Some(replacement.bytes.to_vec()), current.clone()));
+                } else {
+                    // The user chose the project's version of the original.
+                    self.drop_change(&new);
+                }
+            }
+            if let Some(outcome) = outcome {
+                writes.push((path, outcome, current));
+            } else {
+                self.drop_change(&path);
+            }
+        }
+        Ok((writes, respelled))
+    }
+
     /// Whether `path` lies in a directory removed from the draft. Salp's own
     /// folder is the project's, even when the draft removed `salp` around it.
     fn removes(&self, path: &PathKey) -> bool {
@@ -1381,6 +1547,18 @@ impl State {
 }
 
 impl Manifest {
+    /// The blobs that the draft and its checkpoints use.
+    fn hashes(&self) -> HashSet<String> {
+        let checkpoints = self.checkpoints.iter().map(|checkpoint| &checkpoint.files);
+        let mut hashes = HashSet::new();
+        for files in std::iter::once(&self.files).chain(checkpoints) {
+            for file in files {
+                hashes.extend(file.base.iter().chain(&file.now).cloned());
+            }
+        }
+        hashes
+    }
+
     fn info(&self, id: &str) -> DraftInfo {
         DraftInfo {
             id: id.to_owned(),
@@ -1532,6 +1710,142 @@ fn describes_project(path: &Utf8Path) -> bool {
 
 fn is_project_root(path: &Utf8Path) -> bool {
     path.as_str().is_empty() || path.as_str() == "."
+}
+
+impl DraftFs {
+    /// Move a file or folder. Only `replace` lets a file take the place of
+    /// another one, or a folder that of an empty one.
+    async fn rename_path(
+        &self,
+        from: &Utf8Path,
+        to: &Utf8Path,
+        replace: bool,
+    ) -> Result<(), FsError> {
+        if describes_project(to) {
+            return Ok(());
+        }
+        match (is_internal(from.as_str()), is_internal(to.as_str())) {
+            (true, true) if replace => return self.base.rename(from, to).await,
+            (true, true) => return self.base.publish_new(from, to).await,
+            (false, false) => {}
+            _ => {
+                return Err(FsError::Other(
+                    "a draft cannot move files in or out of `salp/.local`".into(),
+                ))
+            }
+        }
+        let source = draft_key(from)?;
+        let destination = draft_key(to)?;
+        let mut writing = self.begin_write().await?;
+        let directory = self.metadata_loaded(&source).await?.is_dir;
+        if source == destination {
+            return Ok(());
+        }
+        if directory
+            && (destination.starts_with(source.as_path())
+                || source.starts_with(destination.as_path()))
+        {
+            return Err(FsError::Other(format!(
+                "cannot move overlapping directories `{source}` and `{destination}`"
+            )));
+        }
+        // Check under the same lock as the move. Another handle can
+        // have populated the destination since the explorer listed it.
+        if directory || !replace {
+            match self.metadata_loaded(&destination).await {
+                Err(FsError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+                Ok(found) => {
+                    // A draft edit at another spelling is independent
+                    // even when both names refer to one project folder.
+                    let same = self.overlay(&destination).is_none()
+                        && self.base.case_insensitive().await?
+                        && self.same_spelling_target(&source, &destination).await?;
+                    if !same
+                        && (!replace
+                            || !found.is_dir
+                            || !self.read_dir_loaded(&destination).await?.is_empty())
+                    {
+                        return Err(FsError::Io {
+                            path: source.into_path_buf(),
+                            operation: "rename",
+                            kind: std::io::ErrorKind::AlreadyExists,
+                            message: format!("`{destination}` already exists"),
+                        });
+                    }
+                }
+            }
+        }
+        // A file walk alone cannot see empty inherited directories.
+        let mut files = Vec::new();
+        if directory {
+            let mut pending = vec![source.as_path().to_owned()];
+            while let Some(dir) = pending.pop() {
+                let mut entries = self.read_dir_loaded(&dir).await?;
+                entries.retain(|entry| !is_internal(entry.path.as_str()));
+                if entries.is_empty() {
+                    let below = dir.strip_prefix(source.as_path()).expect("below source");
+                    writing.state.create_directory(&destination.join(below));
+                }
+                for entry in entries {
+                    if entry.is_dir {
+                        if self.base.is_link(&entry.path).await? {
+                            return Err(FsError::Other(format!(
+                                "cannot move a linked directory `{}`",
+                                entry.path
+                            )));
+                        }
+                        pending.push(entry.path);
+                    } else {
+                        files.push(entry.path);
+                    }
+                }
+            }
+            if files.is_empty() {
+                // Moving an empty project directory back has no file
+                // edits that would otherwise clear its removal marker.
+                writing.state.removed_dirs.remove(&destination);
+            }
+        } else {
+            files.push(source.as_path().to_owned());
+        }
+        let mut replacements = Vec::new();
+        let mut edits = Vec::with_capacity(files.len() * 2);
+        for file in files {
+            let bytes = writing.read(&file).await?;
+            let below = file
+                .strip_prefix(source.as_path())
+                .unwrap_or(Utf8Path::new(""));
+            let target = match below.as_str().is_empty() {
+                true => destination.as_path().to_owned(),
+                false => destination.join(below),
+            };
+            // If the original disappeared, the volume can no longer resolve
+            // Unicode aliases. Carry the first rename through this move.
+            if let Some(old) = writing
+                .state
+                .files
+                .get_path(&file)
+                .and_then(|entry| entry.replaces.clone())
+            {
+                replacements.push((draft_key(&target)?, old));
+            }
+            edits.push((file, None));
+            edits.push((target, Some(bytes)));
+        }
+        writing.stage(edits).await?;
+        if directory {
+            self.hide_directory(&mut writing.state, source).await?;
+        }
+        for (path, old) in replacements {
+            if let Some(file) = writing.state.files.get_mut(&path) {
+                if file.base.is_none() && file.replaces.is_none() {
+                    file.replaces = Some(old);
+                }
+            }
+        }
+        self.commit(writing.state).await
+    }
 }
 
 impl ProjectFs for DraftFs {
@@ -1728,139 +2042,20 @@ impl ProjectFs for DraftFs {
         })
     }
 
+    /// One edit as well. Keeping this draft is what reaches the user's files.
+    fn save_batch<'a>(
+        &'a self,
+        files: &'a [(&'a Utf8Path, &'a [u8])],
+    ) -> FsFuture<'a, Vec<Result<(), FsError>>> {
+        self.write_batch(files)
+    }
+
     fn publish_new<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
-        if is_internal(from.as_str()) && is_internal(to.as_str()) {
-            return self.base.publish_new(from, to);
-        }
-        Box::pin(async {
-            Err(FsError::Unsupported {
-                operation: "publish outside draft storage",
-            })
-        })
+        Box::pin(self.rename_path(from, to, false))
     }
 
     fn rename<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            if describes_project(to) {
-                return Ok(());
-            }
-            match (is_internal(from.as_str()), is_internal(to.as_str())) {
-                (true, true) => return self.base.rename(from, to).await,
-                (false, false) => {}
-                _ => {
-                    return Err(FsError::Other(
-                        "a draft cannot move files in or out of `salp/.local`".into(),
-                    ))
-                }
-            }
-            let source = draft_key(from)?;
-            let destination = draft_key(to)?;
-            let mut writing = self.begin_write().await?;
-            let directory = self.metadata_loaded(&source).await?.is_dir;
-            if source == destination {
-                return Ok(());
-            }
-            if directory
-                && (destination.starts_with(source.as_path())
-                    || source.starts_with(destination.as_path()))
-            {
-                return Err(FsError::Other(format!(
-                    "cannot move overlapping directories `{source}` and `{destination}`"
-                )));
-            }
-            // Check under the same lock as the move. Another handle can
-            // have populated the destination since the explorer listed it.
-            if directory {
-                match self.metadata_loaded(&destination).await {
-                    Err(FsError::NotFound { .. }) => {}
-                    Err(error) => return Err(error),
-                    Ok(found) => {
-                        // A draft edit at another spelling is independent
-                        // even when both names refer to one project folder.
-                        let same = self.overlay(&destination).is_none()
-                            && self.base.case_insensitive().await?
-                            && self.same_spelling_target(&source, &destination).await?;
-                        if !same
-                            && (!found.is_dir
-                                || !self.read_dir_loaded(&destination).await?.is_empty())
-                        {
-                            return Err(FsError::Other(format!(
-                                "cannot move `{source}`: `{destination}` already exists"
-                            )));
-                        }
-                    }
-                }
-            }
-            // A file walk alone cannot see empty inherited directories.
-            let mut files = Vec::new();
-            if directory {
-                let mut pending = vec![source.as_path().to_owned()];
-                while let Some(dir) = pending.pop() {
-                    let mut entries = self.read_dir_loaded(&dir).await?;
-                    entries.retain(|entry| !is_internal(entry.path.as_str()));
-                    if entries.is_empty() {
-                        let below = dir.strip_prefix(source.as_path()).expect("below source");
-                        writing.state.create_directory(&destination.join(below));
-                    }
-                    for entry in entries {
-                        if entry.is_dir {
-                            if self.base.is_link(&entry.path).await? {
-                                return Err(FsError::Other(format!(
-                                    "cannot move a linked directory `{}`",
-                                    entry.path
-                                )));
-                            }
-                            pending.push(entry.path);
-                        } else {
-                            files.push(entry.path);
-                        }
-                    }
-                }
-                if files.is_empty() {
-                    // Moving an empty project directory back has no file
-                    // edits that would otherwise clear its removal marker.
-                    writing.state.removed_dirs.remove(&destination);
-                }
-            } else {
-                files.push(source.as_path().to_owned());
-            }
-            let mut replacements = Vec::new();
-            let mut edits = Vec::with_capacity(files.len() * 2);
-            for file in files {
-                let bytes = writing.read(&file).await?;
-                let below = file
-                    .strip_prefix(source.as_path())
-                    .unwrap_or(Utf8Path::new(""));
-                let target = match below.as_str().is_empty() {
-                    true => destination.as_path().to_owned(),
-                    false => destination.join(below),
-                };
-                // If the original disappeared, the volume can no longer resolve
-                // Unicode aliases. Carry the first rename through this move.
-                if let Some(old) = writing
-                    .state
-                    .files
-                    .get_path(&file)
-                    .and_then(|entry| entry.replaces.clone())
-                {
-                    replacements.push((draft_key(&target)?, old));
-                }
-                edits.push((file, None));
-                edits.push((target, Some(bytes)));
-            }
-            writing.stage(edits).await?;
-            if directory {
-                self.hide_directory(&mut writing.state, source).await?;
-            }
-            for (path, old) in replacements {
-                if let Some(file) = writing.state.files.get_mut(&path) {
-                    if file.base.is_none() && file.replaces.is_none() {
-                        file.replaces = Some(old);
-                    }
-                }
-            }
-            self.commit(writing.state).await
-        })
+        Box::pin(self.rename_path(from, to, true))
     }
 
     fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
@@ -1882,6 +2077,19 @@ impl ProjectFs for DraftFs {
             // exists while the draft is open and becomes real with its first file.
             let mut state = self.write_state();
             state.create_directory(path);
+            Ok(())
+        })
+    }
+
+    /// Only for a folder this draft created. If anything lies in it by now, it
+    /// goes on existing through that.
+    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            if is_internal(path.as_str()) {
+                return self.base.remove_empty_dir(path).await;
+            }
+            let folder = PathKey::from(path.to_owned());
+            self.write_state().created_dirs.remove(&folder);
             Ok(())
         })
     }
@@ -2189,6 +2397,7 @@ fn file_metadata(bytes: &[u8], modified_ns: u128) -> FsMetadata {
         is_dir: false,
         len: bytes.len() as u64,
         modified_ns: Some(modified_ns),
+        version: None,
     }
 }
 

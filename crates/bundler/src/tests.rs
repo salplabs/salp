@@ -2234,6 +2234,10 @@ async fn invalid_modules_are_refused_with_their_place() {
         ("function a() {\n  import b from './a'; return b }", "2:3: "),
         ("{ export const a = 1; }", "1:3: "),
         ("const a = class { b() { export { a }; } };", "1:25: "),
+        ("const a = null;\nusing b = a;", "2:1: "),
+        ("const a = null; await using b = a;", "1:17: "),
+        ("function a() { using b = null; }", "1:16: "),
+        ("for (using a of []) { }", "1:6: "),
     ];
     let typescript = [
         ("class A { constructor(@b c: any) {} }", "1:23: "),

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{FsError, ProjectFs};
+use salp_fs::{FileVersion, FsError, FsMetadata, ProjectFs};
 use salp_fs::{PathKey, PathMapExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use thiserror::Error;
@@ -44,17 +44,26 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 /// Stable per-file state shared by retained project sessions and command
 /// caches. The fingerprint is the canonical identity; length lets filesystem
 /// adapters reject unchanged candidates before hashing when they can provide
-/// metadata cheaply. `modified_ns` is an additional opportunistic signal used
-/// by incremental build sessions to skip rehashing files whose length and
-/// modification time both still match; it is `None` for states built from
-/// in-memory sources (editor overlays, `MemFs`) that have no filesystem
-/// timestamp.
+/// metadata cheaply. The times are `None` for states built from in-memory
+/// sources (editor overlays, `MemFs`) that have no filesystem timestamp.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFileState {
     pub length: u64,
     pub fingerprint: String,
     #[serde(default)]
     pub modified_ns: Option<u128>,
+    /// [`FsMetadata::version`] as the contents were read. Build sessions
+    /// don't read a file again while this and its length still match.
+    #[serde(default)]
+    pub version: Option<FileVersion>,
+}
+
+impl ProjectFileState {
+    /// Take over the times of the file the contents were read from.
+    pub fn set_times(&mut self, file: Option<&FsMetadata>) {
+        self.modified_ns = file.and_then(|file| file.modified_ns);
+        self.version = file.and_then(FsMetadata::version);
+    }
 }
 
 /// Shared inventory container for frontends that need to compare disk and

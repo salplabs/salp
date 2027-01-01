@@ -166,8 +166,8 @@ impl<S: 'static> Actor<S> {
     }
 
     /// Queue `f` without waiting for it: background work the caller never
-    /// joins (speculative evaluation).
-    #[cfg(all(feature = "build", feature = "language"))]
+    /// joins, including cleanup from a dropped worker.
+    #[cfg(feature = "language")]
     pub(crate) fn detach<F>(&self, f: F) -> Result<(), HostError>
     where
         F: for<'a> FnOnce(&'a mut S) -> LocalBoxFuture<'a, ()> + MaybeSend + 'static,
