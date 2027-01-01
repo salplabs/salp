@@ -56,7 +56,7 @@ const KIND = {
   openLarge: 7
 } as const
 
-/** The request has a name instead of a number, which only the message says. */
+/** The request has no number that fits into the header, which only the message says. */
 const NAMED = 128
 /** The message is about no request. 0 is the number of one. */
 const NO_REQUEST = 0xffff_ffff
@@ -116,11 +116,12 @@ class PortLink implements LspLink {
   send(message: string, { method, id, uri }: MessageInfo): void {
     if (this.#isStopped) return
     if (method === 'textDocument/didOpen' && uri !== undefined) this.#open(uri)
-    const isNamed = typeof id === 'string'
+    const isNumbered = typeof id === 'number' && id >>> 0 === id && id !== NO_REQUEST
+    const isNamed = id !== undefined && !isNumbered
     const lane = laneOf(method) | (isNamed ? NAMED : 0)
     if (lane & LANE.sync) this.barrier.admitted++
     this.#sent++
-    const request = typeof id === 'number' ? id : NO_REQUEST
+    const request = isNumbered ? id : NO_REQUEST
     this.#command(KIND.message, lane, 0, request, 0, 0, 0, 0, message)
     if (method === 'textDocument/didClose' && uri !== undefined) this.#close(uri)
   }
@@ -421,8 +422,8 @@ function openMessage(file: string, text: string): Uint8Array {
 /** The request that a message makes, or else cancels. */
 function nameOf(message: Uint8Array): string | number | undefined {
   const { id, params } = JSON.parse(decoder.decode(message)) as {
-    id?: string
-    params?: { id?: string }
+    id?: string | number
+    params?: { id?: string | number }
   }
   return id ?? params?.id
 }

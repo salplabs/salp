@@ -322,12 +322,12 @@ it('cancels what still waits in the worker, by number and by name', async () => 
   expect(engine.log.at(-1)).toBe('$/cancelRequest')
 })
 
-it('keeps a file that opens when the first request is cancelled', async () => {
+it.each([0, -1, 0xffff_ffff])('keeps a file that opens when request %d is cancelled', async id => {
   const engine = new Engine()
   const { link } = throughPort(engine)
   json(link, 'textDocument/didOpen', { textDocument: { uri: uris[0]!, version: 1, text: '' } })
-  json(link, 'textDocument/hover', {}, 0)
-  json(link, '$/cancelRequest', { id: 0 })
+  json(link, 'textDocument/hover', {}, id)
+  json(link, '$/cancelRequest', { id })
   await link.barrier.wait()
   expect(engine.log).toEqual(['textDocument/didOpen'])
 })
