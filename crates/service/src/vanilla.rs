@@ -11,7 +11,7 @@ use salp_bedrock_catalog::{BedrockProjectSettings, PackRoots};
 use salp_host::CacheStore;
 use salp_knowledge::vanilla as samples;
 use salp_protocol::{
-    ErrorCode, HostError, MinecraftEdition, StorageArea, StorageEntry, VanillaCatalog,
+    Blob, ErrorCode, HostError, MinecraftEdition, StorageArea, StorageEntry, VanillaCatalog,
     VanillaCatalogFile, VanillaCatalogRequest, VanillaRequest, VanillaResponse, VanillaStatus,
     VanillaVersion,
 };
@@ -84,8 +84,8 @@ impl Source {
 
 pub(crate) struct Pack {
     catalog: Arc<VanillaCatalog>,
-    bytes: Arc<[u8]>,
-    archive: Mutex<zip::ZipArchive<Cursor<Arc<[u8]>>>>,
+    bytes: Blob,
+    archive: Mutex<zip::ZipArchive<Cursor<Blob>>>,
     entries: BTreeMap<String, usize>,
 }
 
@@ -100,8 +100,8 @@ impl Pack {
                 "The release ZIP does not match its published SHA256 digest",
             ));
         }
-        let bytes: Arc<[u8]> = bytes.into();
-        let mut archive = zip::ZipArchive::new(Cursor::new(Arc::clone(&bytes)))
+        let bytes = Blob::from(bytes);
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.clone()))
             .map_err(|error| invalid(format!("Invalid vanilla release ZIP: {error}")))?;
         if archive.len() > MAX_ARCHIVE_ENTRIES {
             return Err(invalid("The vanilla release ZIP contains too many entries"));
@@ -223,7 +223,7 @@ impl Pack {
 
 #[cfg(feature = "language")]
 pub(crate) struct PackReader {
-    archive: zip::ZipArchive<Cursor<Arc<[u8]>>>,
+    archive: zip::ZipArchive<Cursor<Blob>>,
     pack: Arc<Pack>,
 }
 

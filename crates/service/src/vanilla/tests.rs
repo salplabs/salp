@@ -293,6 +293,14 @@ fn feature_catalog_lists_named_bases_of_a_kind() {
 }
 
 #[test]
+fn opening_a_release_keeps_the_download_buffer() {
+    let bytes = archive(&files());
+    let buffer = bytes.as_ptr();
+    let pack = Pack::open(&source(&bytes), bytes).unwrap();
+    assert_eq!(pack.bytes.as_ptr(), buffer);
+}
+
+#[test]
 fn one_full_archive_supplies_catalog_rendering_and_indexing_without_file_fetches() {
     let cache = tempfile::tempdir().unwrap();
     let host = NetHost::new(archive(&files()));
