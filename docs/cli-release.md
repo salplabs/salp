@@ -67,7 +67,7 @@ After a tag such as `v0.2.0` or `v0.2.0-alpha.1`, [`release.yml`](../.github/wor
 1. **Data:** [`salplabs/data`](#data) gets the same tag.
 2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
 3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Alphas and betas get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
-4. **VS Code:** the packages go to the Visual Studio Marketplace. Alphas, betas and release candidates are pre-releases there. The Marketplace only takes plain versions, so `0.2.0-alpha.1` is `0.2.1001`, a beta `0.2.2001` and a release candidate `0.2.3001`.
+4. **VS Code:** the packages go to the Visual Studio Marketplace. Alphas, betas and release candidates are pre-releases there. The Marketplace only takes plain versions, so `0.2.0-alpha.1` is `0.2.10001`, a beta `0.2.20001` and a release candidate `0.2.30001`.
 5. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md). Prereleases only go there until there is a stable release.
 6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Alphas, betas and release candidates only add their tag, nightlies change nothing.
 

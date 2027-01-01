@@ -41,17 +41,17 @@ export function releaseChannel(tag) {
 /**
  * The VS Code stores only take versions like 1.2.3, so a prerelease says what it
  * is in the last number. It keeps the order of SemVer and stays clear of stable
- * versions: 1.2.3-alpha.4 is 1.2.31004, a beta 1.2.32004 and a release candidate
- * 1.2.33004. A nightly has its date, which is newer than all of them: 1.2.20270101.
+ * versions: 1.2.3-alpha.4 is 1.2.310004, a beta 1.2.320004 and a release candidate
+ * 1.2.330004. A nightly has its date, which is newer than all of them: 1.2.20270101.
  */
 export function extensionVersion(version) {
   const [base, prerelease] = version.split('-')
   if (!prerelease) return base
   const [stage, number] = prerelease.split('.')
   if (stage === 'nightly') return base.replace(/\d+$/, number.slice(0, 8))
-  if (Number(number) > 999) throw new Error(`${version} has a number above 999`)
+  if (Number(number) > 9999) throw new Error(`${version} has a number above 9999`)
   const rank = ['alpha', 'beta', 'rc'].indexOf(stage) + 1
-  return base.replace(/\d+$/, patch => patch * 10_000 + rank * 1000 + Number(number))
+  return base.replace(/\d+$/, patch => patch * 100_000 + rank * 10_000 + Number(number))
 }
 
 /** Order two tags or versions as SemVer does. */

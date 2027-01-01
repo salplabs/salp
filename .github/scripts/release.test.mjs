@@ -159,11 +159,11 @@ test('versions sort like SemVer, and the extension has plain ones', () => {
   ]
   assert.deepEqual([...sorted].reverse().sort(compareVersions), sorted)
   assert.equal(extensionVersion('1.2.3'), '1.2.3')
-  assert.equal(extensionVersion('1.3.0-alpha.1'), '1.3.1001')
-  assert.equal(extensionVersion('1.3.0-beta.12'), '1.3.2012')
-  assert.equal(extensionVersion('1.3.2-rc.1'), '1.3.23001')
+  assert.equal(extensionVersion('1.3.0-alpha.1'), '1.3.10001')
+  assert.equal(extensionVersion('1.3.0-beta.12'), '1.3.20012')
+  assert.equal(extensionVersion('1.3.2-rc.1'), '1.3.230001')
   assert.equal(extensionVersion('1.3.0-nightly.202701010300'), '1.3.20270101')
-  assert.throws(() => extensionVersion('1.3.0-alpha.1000'), /above 999/)
+  assert.throws(() => extensionVersion('1.3.0-alpha.10000'), /above 9999/)
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {
