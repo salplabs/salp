@@ -56,7 +56,7 @@ impl Analysis {
             return Vec::new();
         }
         let (tab_size, insert_spaces) = self.indentation(&uri, &params.options);
-        let formatted = snapshot.cached_formatting(tab_size, insert_spaces);
+        let formatted = snapshot.format_text(tab_size, insert_spaces);
         if formatted.as_str() == document.text.as_ref() {
             return Vec::new();
         }
@@ -101,7 +101,7 @@ impl Analysis {
             .filter(|document| document.language == Language::Mcfunction)
         {
             let snapshot = document.effective_snapshot();
-            let formatted = snapshot.cached_formatting(4, true);
+            let formatted = snapshot.format_text(4, true);
             return range_format_edit_with_index(
                 &document.text,
                 &formatted,

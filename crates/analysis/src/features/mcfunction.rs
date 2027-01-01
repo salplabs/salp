@@ -171,7 +171,7 @@ impl LanguageFeatures for Mcfunction {
         _diagnostics: &[Diagnostic],
     ) -> Vec<CodeActionOrCommand> {
         let snapshot = document.effective_snapshot();
-        let formatted = snapshot.cached_formatting(4, true);
+        let formatted = snapshot.format_text(4, true);
         if formatted.as_str() == document.text.as_ref() {
             return Vec::new();
         }

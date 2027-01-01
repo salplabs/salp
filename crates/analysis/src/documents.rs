@@ -891,7 +891,6 @@ pub(crate) struct DocumentFeatureCache {
     pub(crate) symbols: OnceLock<Vec<DocumentSymbol>>,
     pub(crate) folding_ranges: OnceLock<Vec<FoldingRange>>,
     pub(crate) document_links: OnceLock<Vec<DocumentLink>>,
-    formatting: Mutex<Option<(usize, bool, String)>>,
     /// An mcfunction document as its own command host; see
     /// [`DocumentSnapshot::standalone_command`].
     pub(crate) standalone_command: OnceLock<ParsedEmbeddedMcfunction>,
@@ -1573,25 +1572,7 @@ impl DocumentSnapshot {
         }
     }
 
-    pub(crate) fn cached_formatting(&self, tab_size: usize, insert_spaces: bool) -> String {
-        let mut cache = self
-            .feature_cache
-            .formatting
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // A snapshot needs at most one formatting result, even if a
-        // client repeatedly changes indentation settings.
-        if let Some((size, spaces, text)) = cache.as_ref() {
-            if (*size, *spaces) == (tab_size, insert_spaces) {
-                return text.clone();
-            }
-        }
-        let text = self.format_text(tab_size, insert_spaces);
-        *cache = Some((tab_size, insert_spaces, text.clone()));
-        text
-    }
-
-    fn format_text(&self, tab_size: usize, insert_spaces: bool) -> String {
+    pub(crate) fn format_text(&self, tab_size: usize, insert_spaces: bool) -> String {
         if let Language::Mcfunction = self.language() {
             return self
                 .mcfunction_index()
@@ -2255,6 +2236,24 @@ mod document_cache_tests {
         };
         assert_eq!(number(&snapshot), Some(12));
         assert_eq!(number(&changed), Some(123));
+    }
+
+    #[test]
+    fn repeated_formatting_leaves_no_copy_in_the_document() {
+        let mut analysis = crate::Analysis::try_new().unwrap();
+        let uri = "file:///settings.json";
+        analysis.open_document(uri.into(), "json".into(), 1, r#"{"value":1}"#.into(), true);
+        let params: lsp_types::DocumentFormattingParams =
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "options": {"tabSize": 2, "insertSpaces": true}
+            }))
+            .unwrap();
+        let first = analysis.format_document(params.clone());
+        assert_eq!(first.len(), 1);
+        assert_eq!(first, analysis.format_document(params));
+        let snapshot = analysis.document(uri).unwrap().effective_snapshot();
+        assert!(LazyLock::get(&snapshot.feature_cache).is_none());
     }
 
     #[test]
