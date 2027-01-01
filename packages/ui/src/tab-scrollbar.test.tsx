@@ -5,11 +5,13 @@ import { TabList, TabsRoot, TabStrip } from './index'
 const TRACK_PX = 200
 const VIEW_PX = TRACK_PX + 16
 let content = 4 * VIEW_PX
+let width = VIEW_PX
 let observers: { run: () => void; targets: Set<Element> }[] = []
 
 beforeEach(() => {
   vi.useFakeTimers()
   content = 4 * VIEW_PX
+  width = VIEW_PX
   observers = []
   vi.stubGlobal(
     'ResizeObserver',
@@ -47,7 +49,7 @@ function open() {
   const bar = view.container.querySelector<HTMLElement>('[data-slot=tab-scrollbar]')!
   const measured = vi.fn(() => content)
   Object.defineProperties(list, {
-    clientWidth: { value: VIEW_PX },
+    clientWidth: { get: () => width },
     scrollWidth: { get: measured }
   })
   bar.getBoundingClientRect = () => new DOMRect(0, 0, TRACK_PX, 6)
@@ -97,6 +99,13 @@ it('is not there while everything fits, and comes with the tab that no longer do
   await strip.frame()
   expect(strip.isShown()).toBe(true)
   expect(strip.thumb().width).toBe('100px')
+})
+
+it('is not there where its thumb has no room to move', async () => {
+  width = 40
+  const strip = open()
+  await strip.enter()
+  expect(strip.bar.hidden).toBe(true)
 })
 
 it('follows the list, and measures nothing for it', async () => {

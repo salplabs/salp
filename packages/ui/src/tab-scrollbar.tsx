@@ -49,10 +49,10 @@ function connect(list: HTMLElement, bar: HTMLElement, thumb: HTMLElement) {
   }
   const measure = () => {
     const { clientWidth, scrollWidth, offsetLeft } = list
-    bar.hidden = scrollWidth <= clientWidth + 1
+    const track = clientWidth - 2 * INSET_PX
+    bar.hidden = scrollWidth <= clientWidth + 1 || track <= SHORTEST_THUMB_PX
     if (bar.hidden) return
     const direction = getComputedStyle(list).direction === 'rtl' ? -1 : 1
-    const track = clientWidth - 2 * INSET_PX
     length = Math.max(SHORTEST_THUMB_PX, (clientWidth / scrollWidth) * track)
     range = direction * (scrollWidth - clientWidth)
     travel = direction * (track - length)
