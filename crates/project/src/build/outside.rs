@@ -269,10 +269,10 @@ pub(crate) async fn unchanged(
 }
 
 /// Take over the versions of inputs [`unchanged`] had to read.
-pub(crate) fn renew(inputs: &mut [OutsideInput], renewed: Renewed) {
+pub(crate) fn renew(inputs: &mut [OutsideInput], renewed: &[(usize, FileVersion)]) {
     for (index, renewed) in renewed {
-        if let State::Read { version, .. } = &mut inputs[index].state {
-            *version = renewed;
+        if let State::Read { version, .. } = &mut inputs[*index].state {
+            *version = *renewed;
         }
     }
 }

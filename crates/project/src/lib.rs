@@ -6,7 +6,7 @@ mod build;
 #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
 pub use build::{
     outside::OutsideInput,
-    stamp::{inputs_unchanged, now_ns, TrustedInput, TrustedSources},
+    stamp::{inputs_unchanged, now_ns, trusted_version, Renewals, TrustedInput, TrustedSources},
 };
 #[cfg(feature = "build")]
 mod cache;

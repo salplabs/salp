@@ -506,12 +506,9 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
     assert!(outputs(root)["BP/a.json"].contains('1'));
     let sources = session.trusted_sources(&pipeline, started).await;
     write(root, "shared/value.ts", "export const value = 222;");
-    if let Some(mut sources) = sources {
-        assert!(
-            !salp_project::inputs_unchanged(fs.as_ref(), &config, &mut sources)
-                .await
-                .unwrap()
-        );
+    if let Some(sources) = sources {
+        let unchanged = salp_project::inputs_unchanged(fs.as_ref(), &config, &sources).await;
+        assert!(unchanged.unwrap().is_none());
     }
 }
 
@@ -549,10 +546,9 @@ async fn debug_messages_and_single_scripts_are_recorded_too() {
     let (_, sources) = build(root).await;
     assert!(outputs(root)["BP/animations/walk.json"].contains("step"));
     assert!(outputs(root).contains_key("BP/scripts/helper.js"));
-    let mut sources = sources.expect("an export can be reused");
-    let unchanged =
-        salp_project::inputs_unchanged(&NativeFs::new(root), &config, &mut sources).await;
-    assert!(unchanged.unwrap());
+    let sources = sources.expect("an export can be reused");
+    let unchanged = salp_project::inputs_unchanged(&NativeFs::new(root), &config, &sources).await;
+    assert!(unchanged.unwrap().is_some());
     let (stats, _) = build(root).await;
     assert_eq!(stats.files_written, 0);
 
@@ -588,7 +584,7 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
         .unwrap();
     let started = salp_project::now_ns();
     session.build(&pipeline).await.unwrap();
-    let mut sources = session.trusted_sources(&pipeline, started).await.unwrap();
+    let sources = session.trusted_sources(&pipeline, started).await.unwrap();
     assert_reused(root, "unchanged rules").await;
     write(root, ".gitignore", "BP/scripts/helper.js\n");
     write(
@@ -598,11 +594,8 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
     );
     build_like_fresh(root, "an ignored file wins resolution").await;
     assert!(outputs(root)["BP/scripts/main.js"].contains("winner"));
-    assert!(
-        !salp_project::inputs_unchanged(fs.as_ref(), &config, &mut sources)
-            .await
-            .unwrap()
-    );
+    let unchanged = salp_project::inputs_unchanged(fs.as_ref(), &config, &sources).await;
+    assert!(unchanged.unwrap().is_none());
 }
 
 /// Discovery leaves the link out, as its target is ignored. A bundle takes it.
@@ -701,6 +694,8 @@ async fn a_link_in_place_of_an_empty_folder_is_noticed() {
 }
 
 /// The manifest the loader looks for is a folder, which a glob lists as well.
+/// Windows opens no folder to set its time.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_folder_that_is_listed_and_looked_for_stays_listed() {
     let dir = project();

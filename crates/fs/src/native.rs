@@ -1661,8 +1661,9 @@ fn fs_metadata(metadata: &std::fs::Metadata) -> FsMetadata {
     }
 }
 
+/// What a [`NativeFs`] tells about a file, for any path of this computer.
 #[cfg(not(windows))]
-fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+pub fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
     std::fs::metadata(path).map(|metadata| fs_metadata(&metadata))
 }
 
@@ -1671,9 +1672,10 @@ fn file_metadata(file: &std::fs::File) -> std::io::Result<FsMetadata> {
     file.metadata().map(|metadata| fs_metadata(&metadata))
 }
 
-/// Opens the file as `std::fs::metadata` does, which can't tell the `version`.
+/// What a [`NativeFs`] tells about a file, for any path of this computer. Opens
+/// it as `std::fs::metadata` does, which can't tell the `version`.
 #[cfg(windows)]
-fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
+pub fn path_metadata(path: &Path) -> std::io::Result<FsMetadata> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let mut options = std::fs::OpenOptions::new();
