@@ -191,6 +191,9 @@ struct Respelled {
     repeated: Vec<(PathKey, PathKey)>,
     /// Edited files that the draft removed in another version.
     competing: Vec<(PathKey, Vec<PathKey>)>,
+    /// Files that a parent draft takes as two edits. It has to get their content
+    /// even if it has the same under the name that goes.
+    apart: HashSet<PathKey>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -612,6 +615,7 @@ impl DraftFs {
             renames,
             repeated,
             competing,
+            apart,
         } = self.respelled(&state, &selected, prefer).await?;
         for (old, new) in &renames {
             selected.remove(new);
@@ -706,6 +710,7 @@ impl DraftFs {
             };
             let rename = renames.get(&path).cloned();
             let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
+                Ok(None) if current.is_some() && apart.contains(&path) => Some(current.clone()),
                 Ok(outcome) => outcome,
                 Err(reason) => {
                     kept.conflicts.push(DraftConflict {
@@ -1329,8 +1334,8 @@ impl DraftFs {
                 found.competing.push((path.clone(), removed));
                 continue;
             }
-            // In a parent draft, both spellings stay edits of their own.
             if stacked && file.base.is_some() {
+                found.apart.insert(path.clone());
                 continue;
             }
             for old in others {
