@@ -318,12 +318,12 @@ export class GraphView {
   /** Draws what the pointer pulls. */
   #draft(): void {
     const { scene, graph } = this
-    const { scale, left, top, right, bottom, wirePin, wireTarget, movedWire } = scene
+    const { scale, left, top, right, bottom, wirePin, wireTarget } = scene
     const { accent, pins } = this.#theme ?? {}
     let path = right > left ? `M${left} ${top}H${right}V${bottom}H${left}Z` : ''
     let look = `${accent};fill:${accent};fill-opacity:.12`
-    // A press alone pulls no new wire yet.
-    if (wirePin !== NONE && (this.#hasMoved || movedWire !== NONE)) {
+    // They are the same without a wire, and while a pin is only pressed.
+    if (wirePin !== wireTarget) {
       const x0 = graph.pinX(wirePin)
       const y0 = graph.pinY(wirePin)
       const x1 = wireTarget === NONE ? scene.wireX : graph.pinX(wireTarget)
@@ -526,8 +526,8 @@ export class GraphView {
             ? graph.wireTo(wire)
             : graph.wireFrom(wire)
         scene.movedWire = isMoved ? wire : NONE
-        scene.wireX = graph.pinX(hoveredPin)
-        scene.wireY = graph.pinY(hoveredPin)
+        // Until the pointer moves, it ends where it was pressed.
+        scene.wireTarget = hoveredPin
         scene.legalTypes = this.host.legalTypes(scene.wirePin)
       }
     } else if (hoveredNode !== NONE && this.#isHandle(hoveredNode)) {
@@ -641,13 +641,13 @@ export class GraphView {
     const { scene, host } = this
     const { wirePin: pin, wireTarget: target, movedWire: wire } = scene
     const gesture = this.#endGesture()
-    if (gesture === Gesture.Wire) {
+    if (gesture === Gesture.Wire && this.#hasMoved) {
       if (target !== NONE) {
         const from = isRight(pin) ? pin : target
         const to = isRight(pin) ? target : pin
         if (wire === NONE) host.connect(from, to, event)
         else host.moveWire!(wire, from, to, event)
-      } else if (this.#hasMoved && nodeAt(this.graph, scene.wireX, scene.wireY) === NONE) {
+      } else if (nodeAt(this.graph, scene.wireX, scene.wireY) === NONE) {
         if (wire === NONE) host.dropWire?.(pin, scene.wireX, scene.wireY, event)
         else host.disconnect?.(wire)
       }
@@ -663,7 +663,6 @@ export class GraphView {
     else if (gesture === Gesture.Pan && event.button === 2 && !this.#hasMoved)
       // The menu waits until it is clear that the right button did not move the canvas.
       this.element.dispatchEvent(new MouseEvent('contextmenu', event))
-    this.invalidate()
   }
 
   /** Returns which one it was. */
@@ -798,12 +797,10 @@ export class GraphView {
   /** Moves the canvas while something is dragged at the edge of the view, faster further out. */
   #followEdge(): void {
     const { scene } = this
-    const x = this.#pointerX
-    const y = this.#pointerY
     const beyond = (at: number, size: number) =>
-      at < EDGE ? at - EDGE : Math.max(at - size + EDGE, 0)
-    const dx = clamp(beyond(x, scene.width), -EDGE * 2, EDGE * 2)
-    const dy = clamp(beyond(y, scene.height), -EDGE * 2, EDGE * 2)
+      clamp(at < EDGE ? at - EDGE : Math.max(at - size + EDGE, 0), -EDGE * 2, EDGE * 2)
+    const dx = beyond(this.#pointerX, scene.width)
+    const dy = beyond(this.#pointerY, scene.height)
     if (!dx && !dy) return
     // The same speed on every screen, and no jump after a while without a frame.
     const now = performance.now()

@@ -125,7 +125,7 @@ it('moves one end of a wire, and removes the wire if it ends nowhere', () => {
 })
 
 it('shows no wire where the pointer was before while a pin is only pressed', () => {
-  const { graph, card, view, send, drag } = open()
+  const { graph, card, view, calls, send, drag } = open()
   const [from, to] = [card(100, 100), card(600, 100)]
   const wire = graph.connect(rightPin(graph.firstRow[from]!), leftPin(graph.firstRow[to]!))
   drag([150, 110], [150, 510])
@@ -143,6 +143,10 @@ it('shows no wire where the pointer was before while a pin is only pressed', () 
   send('pointerdown', x, y, { metaKey: true })
   expect(view.scene.movedWire).toBe(wire)
   expect(path()).toMatch(new RegExp(` ${x} ${y}$`))
+  send('pointerup', x, y)
+  expect(calls.moveWire).not.toHaveBeenCalled()
+  expect(calls.connect).not.toHaveBeenCalled()
+  expect(path()).toBe('')
 })
 
 it('snaps cards to the grid unless Alt is held, and puts them back on cancel', () => {
