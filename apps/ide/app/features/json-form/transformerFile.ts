@@ -86,6 +86,8 @@ export class TransformerFile {
    * it says something else or is gone.
    */
   track(index: number): () => number {
+    // The form may still show the previous file while the server reads a new path.
+    if (this.state.value !== this.state.now || this.readHead() !== this.head) return () => -1
     const text = this.textOf(this.statements[index]!)
     const find = () =>
       this.statements.flatMap((statement, at) => (this.textOf(statement) === text ? at : []))
@@ -93,6 +95,7 @@ export class TransformerFile {
     const same = find()
     const nth = same.indexOf(index)
     return () => {
+      if (this.state.value !== this.state.now) return -1
       const now = find()
       return now.length === same.length ? now[nth]! : -1
     }

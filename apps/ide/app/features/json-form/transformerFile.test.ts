@@ -107,6 +107,19 @@ it('refuses an edit of statements that somebody has changed since, and asks agai
   expect(file.state.now!.comment!.statements[0]!.arguments).toEqual(['./b.json'])
 })
 
+it('cannot track a replacement opened before the form shows the new file', async () => {
+  const { file, answer, rename } = await openCombined()
+  flush()
+  request.mockResolvedValueOnce(answer('b'))
+  rename('b')
+  const find = file.track(0)
+  await vi.advanceTimersByTimeAsync(500)
+  flush()
+  expect(file.statements[0]!.arguments).toEqual(['./b.json'])
+  expect(find()).toBe(-1)
+  expect(file.track(0)()).toBe(0)
+})
+
 it('ignores a late answer about a text that was taken back', async () => {
   const { form, file, text, answer, rename, read } = await openCombined()
   let respond!: (value: object) => void
