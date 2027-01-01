@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import type { TransformerEdit } from '@salplabs/editor-json-form'
 import { Button, Icon, Switch } from '@salplabs/ui'
 import {
   changeDebugEvents,
@@ -35,8 +36,10 @@ function StatementSwitch(props: {
     }
     // The same statement can be there twice.
     const statements = transformers.state.now?.comment?.statements ?? []
+    const edits: TransformerEdit[] = []
     for (let index = statements.length - 1; index >= 0; index--)
-      if (statements[index]!.name === props.name) transformers.edit({ kind: 'remove', index })
+      if (statements[index]!.name === props.name) edits.push({ kind: 'remove', index })
+    transformers.editAll(edits)
   }
   return (
     <>
@@ -75,8 +78,7 @@ export function DebugMessages(props: { pane: JsonPane }) {
   const [isPicking, setPicking] = createSignal(false)
   const names = () => eventNames(pane.json.form.tape)
   const change = (next: readonly string[]) => {
-    for (const edit of changeDebugEvents(pane.transformers.statements, next))
-      pane.transformers.edit(edit)
+    pane.transformers.editAll(changeDebugEvents(pane.transformers.statements, next))
   }
   const search = () => {
     const chosen = new Set(events())

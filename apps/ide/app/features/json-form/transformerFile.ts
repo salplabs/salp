@@ -133,7 +133,13 @@ export class TransformerFile {
     }, delay)
   }
 
-  edit(edit: TransformerEdit): boolean {
+  /** One switch or event can change several statements in one undo step. */
+  editAll(edits: readonly TransformerEdit[]): void {
+    const group = Symbol()
+    for (const edit of edits) this.edit(edit, group)
+  }
+
+  edit(edit: TransformerEdit, group?: symbol): boolean {
     const { form } = this
     const { now } = this.state
     if (!now || form.isReadonly) return false
@@ -152,7 +158,7 @@ export class TransformerFile {
     // The places in the comment are known already, so the next edit doesn't wait for the server.
     if (to <= head.length) this.head = head.slice(0, from) + insert + head.slice(to)
     const changes = [{ from, to, insert: document.text.create(insert) }]
-    if (!document.edit({ changes })) {
+    if (!document.edit({ changes, group })) {
       this.head = previousHead
       return false
     }

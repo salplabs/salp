@@ -95,6 +95,15 @@ it('writes a comment for each switch, as one step to undo', async () => {
   await waitFor(() => expect(text()).toBe('/* @omit @debug */\n'))
 })
 
+it('undoes all statements turned off by the same switch together', async () => {
+  const before = '/* @debug(a) @debug(b) */\n'
+  const { pane, press, text } = await open(before)
+  press('switch', /Show debug messages/)
+  expect(text()).toBe('')
+  pane.undo()
+  await waitFor(() => expect(text()).toBe(before))
+})
+
 it('writes nothing until a file is chosen, and asks for the files only then', async () => {
   const { press, text, listFiles } = await open('')
   expect(listFiles).not.toHaveBeenCalled()
@@ -178,6 +187,15 @@ it('shows and changes the events of all debug statements', async () => {
   const { press, text } = await open('/* @debug(bee:sting) @omit @debug(bee:sleep) */\n')
   press('button', 'Remove bee:sleep')
   expect(text()).toBe('/* @debug(bee:sting) @omit */\n')
+})
+
+it('undoes removal of an event from multiple statements in one step', async () => {
+  const before = '/* @debug(bee:sting) @debug(bee:sting, bee:sleep) */\n'
+  const { pane, press, text } = await open(before)
+  press('button', 'Remove bee:sting')
+  expect(text()).toBe('/* @debug(bee:sleep) */\n')
+  pane.undo()
+  await waitFor(() => expect(text()).toBe(before))
 })
 
 it('keeps what no extension knows until somebody removes it', async () => {
