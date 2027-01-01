@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildCli } from '../../../.github/scripts/cli-size.mjs'
 import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
@@ -33,7 +34,7 @@ if (process.env.SALP_VSIX_TARGET && process.env.SALP_VSIX_TARGET !== target) {
 }
 const binary = process.platform === 'win32' ? 'salp.exe' : 'salp'
 fetchCrates()
-run('cargo', ['build', '-p', 'salp_cli', '--release', '--locked'])
+buildCli()
 const { prepareCliNotices } = await import('../../desktop/scripts/native-notices.mjs')
 const { metadata, license } = prepareCliNotices()
 const { version } = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'))
