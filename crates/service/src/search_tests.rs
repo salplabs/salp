@@ -1116,6 +1116,36 @@ async fn files_a_first_search_left_out_are_read_when_needed() {
 }
 
 #[tokio::test]
+async fn watched_files_wait_for_a_query_that_needs_the_saved_text() {
+    let mut project = Watched::new(&[("BP/a.json", "needle")]);
+    project.find("BP/**", vec![]).await;
+    project.fs.put("RP/private.txt", "needle").await;
+    project.saw("RP/private.txt");
+    let narrow = project.find("BP/**", vec![]).await;
+    assert_eq!(narrow.reads, 0);
+    assert_eq!(project.find("BP/**", vec![]).await.calls, 0);
+
+    let overlay = || SearchDocument {
+        path: "./RP/private.txt".into(),
+        source: "absent".into(),
+    };
+    let edited = project.find("**", vec![overlay()]).await;
+    assert_eq!(edited.paths, ["BP/a.json"]);
+    assert_eq!(edited.calls, 0);
+    let saved = project.all().await;
+    assert_eq!(saved.paths, ["BP/a.json", "RP/private.txt"]);
+    assert_eq!(saved.reads, 1);
+
+    project.fs.put("RP/private.txt", "absent").await;
+    project.saw("RP/private.txt");
+    assert_eq!(project.find("**", vec![overlay()]).await.reads, 0);
+    assert_eq!(project.find("**", vec![overlay()]).await.calls, 0);
+    let saved = project.all().await;
+    assert_eq!(saved.paths, ["BP/a.json"]);
+    assert_eq!(saved.reads, 1);
+}
+
+#[tokio::test]
 async fn watched_changes_reach_the_next_search() {
     let mut project = Watched::new(WATCHED);
     project.all().await;

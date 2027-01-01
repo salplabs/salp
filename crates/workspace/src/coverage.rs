@@ -102,6 +102,8 @@ pub enum Trust {
 /// What was found at an unverified path.
 pub enum Found {
     Text(Revision),
+    /// A searchable file whose saved text this query does not need.
+    Unread,
     /// A file searches don't look at.
     Other,
     Nothing,
@@ -267,6 +269,11 @@ impl WorkspaceSources {
             }
             let settled = match found {
                 Found::Text(text) => state.saved.mark_searched(key.as_path_str(), &text),
+                Found::Unread => {
+                    state.saved.unmark_searched(key.as_path_str());
+                    state.coverage.unverified.insert(key, Unverified::Unread);
+                    continue;
+                }
                 Found::Other => {
                     state.saved.unmark_searched(key.as_path_str());
                     true

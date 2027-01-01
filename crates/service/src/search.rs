@@ -160,10 +160,19 @@ impl SearchState {
         let matcher = SearchMatcher::new(&req.query).map_err(search_error)?;
         let changed = self.revision.is_some_and(|previous| previous != revision);
         self.revision = Some(revision);
-        if let Some((exclusions, files)) = self.refresh_watched(&matcher, cancellation).await? {
+        let mut overlays = BTreeMap::new();
+        for document in req.overlays {
+            cancellation.check()?;
+            let path = crate::paths::normalize_relative(&document.path)?;
+            if matcher.includes_path(&path) && salp_workspace::is_search_source_path(&path) {
+                overlays.insert(path.into_string(), document.source);
+            }
+        }
+        let needs_text =
+            |path: &Utf8Path| matcher.includes_path(path) && !overlays.contains_key(path.as_str());
+        if let Some((exclusions, files)) = self.refresh_watched(needs_text, cancellation).await? {
             let known = |path: &Utf8Path| self.sources.is_searched(path);
-            let overlays = self
-                .overlays(req.overlays, &matcher, &exclusions, known, cancellation)
+            self.filter_overlays(&mut overlays, &exclusions, known, cancellation)
                 .await?;
             return find_in(&matcher, files.texts(), &overlays, cancellation);
         }
@@ -207,15 +216,12 @@ impl SearchState {
         cancellation.check()?;
         let present: BTreeSet<_> = paths.iter().cloned().collect();
         let known = |path: &Utf8Path| present.contains(path);
-        let overlays = self
-            .overlays(req.overlays, &matcher, &exclusions, known, cancellation)
-            .await?;
         let (selected, unread) = paths
             .into_iter()
             .filter(|path| !salp_workspace::is_binary_path(path))
-            .partition::<Vec<_>, _>(|path| {
-                matcher.includes_path(path) && !overlays.contains_key(path.as_str())
-            });
+            .partition::<Vec<_>, _>(|path| needs_text(path));
+        self.filter_overlays(&mut overlays, &exclusions, known, cancellation)
+            .await?;
         let mut captured = Vec::with_capacity(selected.len());
         for paths in selected.chunks(SEARCH_READ_BATCH) {
             let sources = cancellation
@@ -248,13 +254,12 @@ impl SearchState {
     /// needed so far.
     async fn refresh_watched(
         &self,
-        matcher: &SearchMatcher,
+        needs_text: impl Fn(&Utf8Path) -> bool,
         cancellation: &SearchCancellation,
     ) -> Result<Option<(Arc<SourceExclusions>, Searched)>, HostError> {
         let fs = self.fs.as_ref();
         for _ in 0..MAX_REFRESHES {
-            let (epoch, exclusions, paths) = match self.sources.trust(|p| matcher.includes_path(p))
-            {
+            let (epoch, exclusions, paths) = match self.sources.trust(&needs_text) {
                 Trust::None => return Ok(None),
                 Trust::All { exclusions, files } => return Ok(Some((exclusions, files))),
                 Trust::Except {
@@ -316,6 +321,10 @@ impl SearchState {
                         found.push((path, reason, Found::Other));
                         continue;
                     }
+                    if !needs_text(&path) {
+                        found.push((path, reason, Found::Unread));
+                        continue;
+                    }
                 }
                 wanted.push((path, reason));
             }
@@ -348,35 +357,31 @@ impl SearchState {
         None
     }
 
-    /// The unsaved documents to search. Of those `known` does not list, only
-    /// the ones the exclusions of their saved counterparts let through.
-    async fn overlays(
+    /// Unsaved new files need not appear in the walk, but must pass
+    /// the same exclusions as their saved counterparts.
+    async fn filter_overlays(
         &self,
-        documents: Vec<salp_protocol::SearchDocument>,
-        matcher: &SearchMatcher,
+        overlays: &mut BTreeMap<String, String>,
         exclusions: &SourceExclusions,
         known: impl Fn(&Utf8Path) -> bool,
         cancellation: &SearchCancellation,
-    ) -> Result<BTreeMap<String, String>, HostError> {
-        let mut overlays = BTreeMap::new();
-        for document in documents {
+    ) -> Result<(), HostError> {
+        let mut excluded = Vec::new();
+        for key in overlays.keys() {
             cancellation.check()?;
-            let path = crate::paths::normalize_relative(&document.path)?;
-            if !matcher.includes_path(&path) {
-                continue;
-            }
-            // Unsaved new files need not appear in the walk, but must pass
-            // the same exclusions as their saved counterparts.
-            if known(&path)
-                || (salp_workspace::is_search_source_path(&path)
-                    && !cancellation
-                        .run(exclusions.contains_overlay(self.fs.as_ref(), &path))
-                        .await?)
+            let path = Utf8Path::new(key);
+            if !known(path)
+                && cancellation
+                    .run(exclusions.contains_overlay(self.fs.as_ref(), path))
+                    .await?
             {
-                overlays.insert(salp_fs::normalize_slashes(path.as_str()), document.source);
+                excluded.push(key.clone());
             }
         }
-        Ok(overlays)
+        for key in excluded {
+            overlays.remove(&key);
+        }
+        Ok(())
     }
 }
 
