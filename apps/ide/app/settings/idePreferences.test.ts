@@ -2,6 +2,7 @@ import { memoryStorage } from '../../test/memoryStorage'
 import { whenSettled } from '~/shared/settled'
 
 import { describe, expect, it } from 'vite-plus/test'
+import { buildChannel } from '~/shell/appInfo'
 import { createPreferenceStore, preferenceIds } from './idePreferences'
 import { IDE_PREFERENCES, type PreferenceDefinition } from './preferenceDefinitions'
 
@@ -37,6 +38,14 @@ describe('preference definitions', () => {
     store.update('fontSize', 16)
     expect(changes).toEqual(['fontSize'])
     store.dispose()
+  })
+
+  it('follows the update channel of the installed version by default', () => {
+    expect(buildChannel('0.2.0')).toBe('stable')
+    expect(buildChannel('development')).toBe('stable')
+    for (const version of ['0.2.0-alpha.1', '0.2.0-beta.2', '0.2.0-rc.1'])
+      expect(buildChannel(version)).toBe('beta')
+    expect(buildChannel('0.2.0-nightly.202701010300')).toBe('nightly')
   })
 
   it('persists a text preference in its settings section', async () => {

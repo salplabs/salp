@@ -16,6 +16,7 @@ const CHANNEL_FILE: &str = "CHANNEL";
 
 pub fn run(check_only: bool, requested: Option<UpgradeChannel>, downgrade: bool) -> Result<()> {
     let version = env!("CARGO_PKG_VERSION");
+    let current = semver::Version::parse(version).into_diagnostic()?;
     let executable = std::env::current_exe().into_diagnostic()?;
     let root = installer_root(&executable);
     if root.is_none() && !check_only {
@@ -41,7 +42,7 @@ pub fn run(check_only: bool, requested: Option<UpgradeChannel>, downgrade: bool)
     }
     let channel = requested
         .or_else(|| root.as_deref().and_then(remembered_channel))
-        .unwrap_or(UpgradeChannel::Stable);
+        .unwrap_or_else(|| build_channel(&current));
     let label = channel_name(channel);
     let (latest, skipped) = latest_release(channel, download)?;
     if let Some(error) = skipped {
@@ -51,7 +52,6 @@ pub fn run(check_only: bool, requested: Option<UpgradeChannel>, downgrade: bool)
         );
     }
     let tag = format!("v{latest}");
-    let current = semver::Version::parse(version).into_diagnostic()?;
     let plan = plan(&current, &latest, channel);
     if plan == Plan::UpToDate {
         println!("{}", ui::success("Up to date"));
@@ -117,7 +117,8 @@ enum Plan {
     Downgrade,
 }
 
-/// Channel a build was published on, from its prerelease identifier.
+/// Channel a build was published on, from its prerelease identifier. Upgrades
+/// follow it until another one is chosen.
 fn build_channel(version: &semver::Version) -> UpgradeChannel {
     match version.pre.as_str().split('.').next() {
         Some("") | None => UpgradeChannel::Stable,

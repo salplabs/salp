@@ -7,12 +7,14 @@ The desktop app and `salp upgrade` look for new versions in the file `latest.jso
 | Channel | Tag | Where `latest.json` is |
 | --- | --- | --- |
 | Stable | `v1.2.3` | The latest release |
-| Beta | `v1.2.3-beta.1`, `v1.2.3-rc.1` | The release `channel-beta` |
+| Beta | `v1.2.3-alpha.1`, `v1.2.3-beta.1`, `v1.2.3-rc.1` | The release `channel-beta` |
 | Nightly | `v1.2.3-nightly.<date>` | The release `channel-nightly` |
 
 Beta and nightly users also get a stable release if it is newer. `channel-beta` and `channel-nightly` hold only this one file; don't delete them.
 
-- **Beta:** set a version such as `0.3.0-beta.1` and push the tag.
+The app and the CLI follow the channel of the installed version until someone picks another one.
+
+- **Beta:** set a version such as `0.3.0-alpha.1` or `0.3.0-beta.1` and push the tag.
 - **Nightly:** `.github/workflows/nightly.yml` builds one and keeps the last seven. [Nightlies](cli-release.md#nightlies) lists what else it publishes.
 
 ### Downgrades

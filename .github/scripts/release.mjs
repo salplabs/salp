@@ -21,33 +21,37 @@ export function checkTag(tag, root = ROOT) {
   const desktop = JSON.parse(readFileSync(join(root, DESKTOP_CONFIG), 'utf8')).version
   if (desktop !== version)
     throw new Error(`Desktop version ${desktop} differs from workspace version ${version}`)
-  // Betas have no extension.
-  if (releaseChannel(tag) !== 'beta') {
-    const extension = JSON.parse(readFileSync(join(root, VSCODE_MANIFEST), 'utf8')).version
-    if (extension !== extensionVersion(version))
-      throw new Error(`VS Code version ${extension} differs from workspace version ${version}`)
-  }
+  const extension = JSON.parse(readFileSync(join(root, VSCODE_MANIFEST), 'utf8')).version
+  if (extension !== extensionVersion(version))
+    throw new Error(`VS Code version ${extension} differs from workspace version ${version}`)
   return version
 }
 
 /**
- * Update channel of a release tag. Beta tags are `-beta.N` or `-rc.N`
- * prereleases; nightly tags come only from the nightly workflow.
+ * Update channel of a release tag. Alphas and release candidates are on the
+ * beta channel, so nobody has to switch before the stable release. Nightly tags come only from the nightly workflow.
  */
 export function releaseChannel(tag) {
-  const match = /^v\d+\.\d+\.\d+(?:-(beta|rc|nightly)\.\d+)?$/.exec(tag ?? '')
-  if (!match) throw new Error(`Release tag ${tag} is not vX.Y.Z, -beta.N, -rc.N or -nightly.N`)
+  const match = /^v\d+\.\d+\.\d+(?:-(alpha|beta|rc|nightly)\.\d+)?$/.exec(tag ?? '')
+  if (!match)
+    throw new Error(`Release tag ${tag} is not vX.Y.Z, -alpha.N, -beta.N, -rc.N or -nightly.N`)
   return match[1] === 'nightly' ? 'nightly' : match[1] ? 'beta' : 'stable'
 }
 
 /**
- * The VS Code stores only take versions like 1.2.3. A nightly has its date as
- * the last number, so it is newer than the releases it follows: 1.2.20270101.
+ * The VS Code stores only take versions like 1.2.3, so a prerelease says what it
+ * is in the last number. It keeps the order of SemVer and stays clear of stable
+ * versions: 1.2.3-alpha.4 is 1.2.310004, a beta 1.2.320004 and a release candidate
+ * 1.2.330004. A nightly has its date, which is newer than all of them: 1.2.20270101.
  */
 export function extensionVersion(version) {
   const [base, prerelease] = version.split('-')
-  const date = /^nightly\.(\d{8})/.exec(prerelease ?? '')?.[1]
-  return date ? base.replace(/\d+$/, date) : base
+  if (!prerelease) return base
+  const [stage, number] = prerelease.split('.')
+  if (stage === 'nightly') return base.replace(/\d+$/, number.slice(0, 8))
+  if (Number(number) > 9999) throw new Error(`${version} has a number above 9999`)
+  const rank = ['alpha', 'beta', 'rc'].indexOf(stage) + 1
+  return base.replace(/\d+$/, patch => patch * 100_000 + rank * 10_000 + Number(number))
 }
 
 /** Order two tags or versions as SemVer does. */
@@ -63,6 +67,19 @@ export function compareVersions(a, b) {
 export function isLatest(tag, tags) {
   const newer = other => /^v\d+\.\d+\.\d+$/.test(other) && compareVersions(other, tag) > 0
   return releaseChannel(tag) === 'stable' && !tags.some(newer)
+}
+
+/**
+ * Whether the websites show `tag`: they have the latest stable release, or until
+ * there is one, the newest prerelease.
+ */
+export function isOnWeb(tag, tags) {
+  if (releaseChannel(tag) !== 'beta') return isLatest(tag, tags)
+  return !tags.some(
+    other =>
+      /^v\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/.test(other) &&
+      (!other.includes('-') || compareVersions(other, tag) > 0)
+  )
 }
 
 export function remoteTags(directory = ROOT) {
@@ -164,12 +181,13 @@ if (isMain(import.meta.url)) {
     })
     if (positionals.length !== 1)
       throw new Error(
-        'Usage: node .github/scripts/release.mjs check-tag --tag vVERSION | channel --tag vVERSION | is-latest --tag vVERSION | set-version --tag vVERSION [--skip-lock] | nightly-version | checksums [--directory dist] | updater-manifest --tag vVERSION [--directory dist]'
+        'Usage: node .github/scripts/release.mjs check-tag --tag vVERSION | channel --tag vVERSION | is-latest --tag vVERSION | is-on-web --tag vVERSION | set-version --tag vVERSION [--skip-lock] | nightly-version | checksums [--directory dist] | updater-manifest --tag vVERSION [--directory dist]'
       )
     const tag = values.tag ?? process.env.GITHUB_REF_NAME
     if (positionals[0] === 'check-tag') console.log(`Release tag matches ${checkTag(tag)}`)
     else if (positionals[0] === 'channel') console.log(releaseChannel(tag))
     else if (positionals[0] === 'is-latest') console.log(isLatest(tag, remoteTags()))
+    else if (positionals[0] === 'is-on-web') console.log(isOnWeb(tag, remoteTags()))
     else if (positionals[0] === 'set-version') {
       setVersion(tag.replace(/^v/, ''))
       // Workspace members carry the version in Cargo.lock; builds run with --locked.

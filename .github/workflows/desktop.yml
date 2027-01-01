@@ -25,7 +25,7 @@ jobs:
     name: Package desktop (${{ matrix.asset }})
     # The updater signing key is a secret of this environment, not of the repository.
     environment: Build App
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

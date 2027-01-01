@@ -1,7 +1,7 @@
 {
   "name": "salp-vscode",
   "displayName": "Salp",
-  "version": "0.1.0",
+  "version": "0.1.10001",
   "private": true,
   "description": "Build and playtest Minecraft Bedrock add-ons with Salp. Get project diagnostics, completions and navigation for JSON, Molang, mcfunction and translations.",
   "categories": [

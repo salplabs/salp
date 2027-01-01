@@ -12,6 +12,7 @@ import {
   compareVersions,
   extensionVersion,
   isLatest,
+  isOnWeb,
   nightlyVersion,
   releaseChannel,
   setVersion,
@@ -109,16 +110,24 @@ test('desktop packaging requires one signed bundle per updater format', () => {
 
 test('release tags map to update channels and prerelease versions', () => {
   assert.equal(releaseChannel('v1.2.3'), 'stable')
+  assert.equal(releaseChannel('v1.2.3-alpha.1'), 'beta')
   assert.equal(releaseChannel('v1.2.3-beta.1'), 'beta')
   assert.equal(releaseChannel('v1.2.3-rc.2'), 'beta')
   assert.equal(releaseChannel('v1.2.3-nightly.202611220300'), 'nightly')
-  for (const tag of ['1.2.3', 'v1.2', 'v1.2.3-alpha.1', 'v1.2.3-beta', undefined])
+  for (const tag of ['1.2.3', 'v1.2', 'v1.2.3-gamma.1', 'v1.2.3-beta', undefined])
     assert.throws(() => releaseChannel(tag), /is not/)
   const tags = ['v1.9.0', 'v1.10.0', 'v2.0.0-beta.1', 'other']
   assert.equal(isLatest('v1.10.0', tags), true)
   assert.equal(isLatest('v1.11.0', tags), true)
   assert.equal(isLatest('v1.9.1', tags), false)
   assert.equal(isLatest('v2.0.0-beta.1', tags), false)
+  // The websites take prereleases only until there is a stable release.
+  const early = ['v0.1.0-alpha.1', 'v0.1.0-alpha.2', 'channel-beta']
+  assert.equal(isOnWeb('v0.1.0-alpha.2', early), true)
+  assert.equal(isOnWeb('v0.1.0-alpha.1', early), false)
+  assert.equal(isOnWeb('v0.1.0', early), true)
+  assert.equal(isOnWeb('v2.0.0-beta.1', tags), false)
+  assert.equal(isOnWeb('v1.10.0', tags), true)
   const date = new Date('2026-11-22T03:04:05Z')
   assert.equal(nightlyVersion('0.2.0', false, date), '0.2.0-nightly.202611220304')
   assert.equal(nightlyVersion('0.2.0', true, date), '0.2.1-nightly.202611220304')
@@ -135,12 +144,13 @@ test('release tags map to update channels and prerelease versions', () => {
   assert.equal(extension.version, '1.2.20261122')
   assert.equal(checkTag('v1.2.4-nightly.202611220304', root), '1.2.4-nightly.202611220304')
   assert.match(readFileSync(join(root, 'Cargo.toml'), 'utf8'), /serde = \{ version = "1" \}/)
-  assert.throws(() => setVersion('1.2.4-alpha.1', root), /is not/)
+  assert.throws(() => setVersion('1.2.4-gamma.1', root), /is not/)
 })
 
 test('versions sort like SemVer, and the extension has plain ones', () => {
   const sorted = [
     'v0.9.0',
+    'v0.10.0-alpha.3',
     'v0.10.0-beta.2',
     'v0.10.0-beta.10',
     'v0.10.0-rc.1',
@@ -149,7 +159,11 @@ test('versions sort like SemVer, and the extension has plain ones', () => {
   ]
   assert.deepEqual([...sorted].reverse().sort(compareVersions), sorted)
   assert.equal(extensionVersion('1.2.3'), '1.2.3')
-  assert.equal(extensionVersion('1.3.0-beta.1'), '1.3.0')
+  assert.equal(extensionVersion('1.3.0-alpha.1'), '1.3.10001')
+  assert.equal(extensionVersion('1.3.0-beta.12'), '1.3.20012')
+  assert.equal(extensionVersion('1.3.2-rc.1'), '1.3.230001')
+  assert.equal(extensionVersion('1.3.0-nightly.202701010300'), '1.3.20270101')
+  assert.throws(() => extensionVersion('1.3.0-alpha.10000'), /above 9999/)
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {
