@@ -67,7 +67,6 @@ mod native {
         outputs: Vec<String>,
         /// Whether it hides dependencies' outputs, which a change to it can
         /// show or hide again: only a full build gets those right.
-        #[serde(default)]
         omits: bool,
         /// Pack files that are part of its bundle instead of outputs of their
         /// own. Losing or gaining one takes a full build as well.
@@ -79,7 +78,6 @@ mod native {
         modules: BTreeMap<String, RecordedModule>,
         /// Each script entry with the paths its bundle looked at, `(path,
         /// subtree)`: a change at or below one rebuilds the entry.
-        #[serde(default)]
         scripts: BTreeMap<String, Vec<(String, bool)>>,
     }
 

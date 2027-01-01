@@ -425,7 +425,6 @@ pub struct BuildProfile {
     /// Incremental: output filesystem mutations.
     pub emit_write_ms: u128,
     /// Time within publication spent updating in-memory ownership records.
-    #[serde(default)]
     pub cache_ms: u128,
 }
 

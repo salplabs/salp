@@ -35,16 +35,6 @@ pub(crate) fn should_hash_in_parallel(lengths: impl Iterator<Item = usize>) -> b
 /// seconds on FAT) without its time changing, so it is read again next time.
 const SETTLED_NS: u128 = 2_000_000_000;
 
-/// The file earlier versions of Salp kept, read once to convert it.
-#[derive(Deserialize)]
-struct JsonFile {
-    version: u8,
-    #[serde(default)]
-    entries: BTreeMap<String, CachedOutput>,
-    #[serde(default)]
-    observed: BTreeMap<String, u64>,
-}
-
 /// What a mode's file holds.
 #[derive(Default)]
 struct SavedFile {
@@ -52,7 +42,6 @@ struct SavedFile {
     observed: BTreeMap<String, u64>,
     /// Set when all of it could be read and later saves can add to it.
     saved: Option<Saved>,
-    json: bool,
 }
 
 /// A mode's file as this process last saw it.
@@ -152,10 +141,6 @@ fn filename(mode: BuildMode) -> String {
     format!("{}.outputs", mode.as_str())
 }
 
-fn json_filename(mode: BuildMode) -> String {
-    format!("{}.json", mode.as_str())
-}
-
 /// Held while a process adds to a mode's file or replaces it.
 const LOCK: &str = "outputs.lock";
 
@@ -177,65 +162,19 @@ async fn load_publishing(
 }
 
 async fn load_file(fs: &dyn ProjectFs, mode: BuildMode) -> SavedFile {
-    let store = CacheCatalog::project().build();
-    let path = store.path(&filename(mode));
+    let path = CacheCatalog::project().build().path(&filename(mode));
     // Before the file is read, so a change meanwhile shows later.
     let metadata = fs.metadata(&path).await.ok();
-    read_ownership(fs, &store, mode, &path, metadata)
-        .await
-        .unwrap_or_default()
+    read_file(fs, &path, metadata).await.unwrap_or_default()
 }
 
-async fn read_ownership(
+async fn read_file(
     fs: &dyn ProjectFs,
-    store: &salp_cache::CacheStore,
-    mode: BuildMode,
     path: &Utf8Path,
     metadata: Option<FsMetadata>,
 ) -> Option<SavedFile> {
-    let json = json_filename(mode);
-    let binary = match fs.read(path).await {
-        Ok(bytes) => {
-            let modified = metadata.as_ref().and_then(|meta| meta.modified_ns);
-            let file = read_file(&bytes, metadata)?;
-            // A previous CLI may have published more files since the conversion.
-            let Ok(legacy) = fs.metadata(&store.path(&json)).await else {
-                return Some(file);
-            };
-            if legacy
-                .modified_ns
-                .zip(modified)
-                .is_some_and(|(old, current)| old < current)
-            {
-                return Some(file);
-            }
-            Some(file)
-        }
-        Err(_) => None,
-    };
-    let Some(mut legacy) = store
-        .load::<JsonFile>(fs, &json)
-        .await
-        .filter(|json| json.version == CACHE_VERSION)
-    else {
-        return binary;
-    };
-    let mut file = binary.unwrap_or_default();
-    for (path, output) in legacy.entries {
-        if let Entry::Vacant(entry) = file.entries.entry(path) {
-            if let Some(time) = legacy.observed.remove(entry.key()) {
-                file.observed.insert(entry.key().clone(), time);
-            }
-            entry.insert(output);
-        }
-    }
-    file.json = true;
-    file.saved = None;
-    Some(file)
-}
-
-fn read_file(bytes: &[u8], metadata: Option<FsMetadata>) -> Option<SavedFile> {
-    let read = ownership::decode(bytes)?;
+    let bytes = fs.read(path).await.ok()?;
+    let read = ownership::decode(&bytes)?;
     let mut observed = Vec::new();
     let mut entries = Vec::with_capacity(read.entries.len());
     for (path, owned) in read.entries {
@@ -257,7 +196,6 @@ fn read_file(bytes: &[u8], metadata: Option<FsMetadata>) -> Option<SavedFile> {
                 metadata,
                 base: read.base as u64,
             }),
-        json: false,
     })
 }
 
@@ -367,8 +305,7 @@ impl BuildCache {
             merged: false,
             noted: publishing.is_some(),
             publishing: publishing.unwrap_or_default(),
-            // Converting the old file is a change by itself.
-            dirty: file.json,
+            dirty: false,
         };
         for (path, outputs) in other_publishing.into_iter().flatten() {
             cache.publishing.entry(path).or_default().extend(outputs);
@@ -707,7 +644,7 @@ impl BuildCache {
         let saved = self.saved.as_ref().map(|saved| &saved.metadata);
         if found.is_none() || found.as_ref() != saved {
             // Another process saved since, or this file is new or damaged.
-            match read_ownership(fs, store, self.mode, &path, found).await {
+            match read_file(fs, &path, found).await {
                 Some(file) => self.adopt_file(file),
                 None => self.saved = None,
             }
@@ -752,7 +689,6 @@ impl BuildCache {
             metadata: fs.metadata(&path).await?,
             base: bytes.len() as u64,
         });
-        let _ = fs.remove_file(&store.path(&json_filename(self.mode))).await;
         Ok(())
     }
 
@@ -1007,67 +943,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn corrupt_manifest_is_a_cold_cache() {
-        let source = Arc::new(MemFs::with_files([(
-            "salp/.local/cache/build/production.json",
-            b"not json".as_slice(),
-        )]));
-        let output = Arc::new(MemFs::with_files([("out/a.json", b"one".as_slice())]));
-        let cache = BuildCache::load(source.as_ref(), BuildMode::Production).await;
-        assert!(
-            !cache
-                .is_hit(output.as_ref(), Utf8Path::new("out/a.json"), b"one")
-                .await
-        );
-    }
-
-    #[tokio::test]
-    async fn legacy_transform_records_do_not_erase_output_ownership() {
-        let manifest = serde_json::to_vec(&serde_json::json!({
-            "version": CACHE_VERSION,
-            "entries": {"out/a.json": {"length": 3, "fingerprint": hash(b"one")}},
-            "observed": {"out/a.json": 5},
-            "transforms": {"BP/a.json": "obsolete-transform-record"}
-        }))
-        .unwrap();
-        let source =
-            MemFs::with_files([("salp/.local/cache/build/debug.json", manifest.as_slice())]);
-        let mut cache = BuildCache::load(&source, BuildMode::Debug).await;
-        assert!(cache
-            .validation_hash(Utf8Path::new("out/a.json"), b"one")
-            .is_some());
-        cache.record(Utf8Path::new("out/b.json"), b"two");
-        cache.save(&source).await;
-        // The old file is read once: the new one replaces it.
-        assert_eq!(names(&source).await, ["debug.outputs"]);
-        let read = BuildCache::load(&source, BuildMode::Debug).await;
-        assert_eq!(read.entries, cache.entries);
-        assert_eq!(read.entries.len(), 2);
-        assert_eq!(read.observed(Utf8Path::new("out/a.json")), Some(5));
-    }
-
-    #[tokio::test]
     async fn both_modes_inherit_ownership_without_replacing_the_active_fingerprint() {
         for mode in [BuildMode::Debug, BuildMode::Production] {
             let source = MemFs::default();
-            for (name, bytes) in [
-                ("debug", b"dev".as_slice()),
-                ("production", b"release".as_slice()),
+            for (other, bytes) in [
+                (BuildMode::Debug, b"dev".as_slice()),
+                (BuildMode::Production, b"release".as_slice()),
             ] {
-                source
-                    .write(
-                        &Utf8PathBuf::from(format!("salp/.local/cache/build/{name}.json")),
-                        &serde_json::to_vec(&serde_json::json!({
-                            "version": CACHE_VERSION,
-                            "entries": {
-                                (format!("out/{name}.json")): {"length": bytes.len(), "fingerprint": hash(bytes)},
-                                "out/shared.json": {"length": bytes.len(), "fingerprint": hash(bytes)},
-                            },
-                        }))
-                        .unwrap(),
-                    )
-                    .await
-                    .unwrap();
+                let mut cache = BuildCache::empty(other);
+                let name = other.as_str();
+                cache.record(&Utf8PathBuf::from(format!("out/{name}.json")), bytes);
+                cache.record(Utf8Path::new("out/shared.json"), bytes);
+                cache.save(&source).await;
             }
             let mut cache = BuildCache::load(&source, mode).await;
             assert_eq!(cache.outputs_under(Utf8Path::new("out")).len(), 3);
@@ -1082,11 +969,11 @@ mod tests {
             // Inherited ownership must persist even without new outputs.
             cache.save(&source).await;
             let other = match mode {
-                BuildMode::Debug => "production.json",
-                BuildMode::Production => "debug.json",
+                BuildMode::Debug => BuildMode::Production,
+                BuildMode::Production => BuildMode::Debug,
             };
             source
-                .remove_file(&Utf8Path::new(FOLDER).join(other))
+                .remove_file(&Utf8Path::new(FOLDER).join(filename(other)))
                 .await
                 .unwrap();
             let read = BuildCache::load(&source, mode).await;
@@ -1099,37 +986,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn incompatible_versions_do_not_confer_output_ownership() {
-        let manifest = serde_json::to_vec(&serde_json::json!({
-            "version": 5,
-            "entries": {"out/a.json": {"length": 3, "fingerprint": hash(b"one")}},
-        }))
-        .unwrap();
-        let source = MemFs::with_files([
-            ("salp/.local/cache/build/debug.json", manifest.as_slice()),
-            (
-                "salp/.local/cache/build/production.json",
-                manifest.as_slice(),
-            ),
-        ]);
-        for mode in [BuildMode::Debug, BuildMode::Production] {
-            assert!(BuildCache::load(&source, mode)
-                .await
-                .outputs_under(Utf8Path::new("out"))
-                .is_empty());
-        }
-    }
-
     const FOLDER: &str = "salp/.local/cache/build";
     const FILE: &str = "salp/.local/cache/build/debug.outputs";
-
-    async fn names(fs: &dyn ProjectFs) -> Vec<String> {
-        let entries = fs.read_dir(Utf8Path::new(FOLDER)).await.unwrap();
-        let mut names: Vec<_> = entries.into_iter().map(|entry| entry.name).collect();
-        names.sort();
-        names
-    }
 
     /// A saved cache of `count` outputs.
     async fn saved(fs: &dyn ProjectFs, count: usize) -> BuildCache {
@@ -1209,60 +1067,6 @@ mod tests {
             let again = BuildCache::load(&fs, BuildMode::Debug).await;
             assert_eq!(again.entries, read.entries, "cut at {length}");
         }
-    }
-
-    #[cfg(feature = "native")]
-    #[tokio::test]
-    async fn a_newer_json_file_contributes_only_missing_outputs() {
-        let dir = tempfile::tempdir().unwrap();
-        let fs = salp_fs::NativeFs::new(dir.path());
-        saved(&fs, 30).await;
-        let json = dir.path().join(FOLDER).join("debug.json");
-        let bytes = serde_json::to_vec(&serde_json::json!({
-            "version": CACHE_VERSION,
-            "entries": {
-                "out/0.json": CachedOutput::from_bytes(b"other"),
-                "out/extra.json": CachedOutput::from_bytes(b"extra")
-            }
-        }))
-        .unwrap();
-        std::fs::write(&json, &bytes).unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&json)
-            .unwrap()
-            .set_modified(std::time::UNIX_EPOCH)
-            .unwrap();
-        let extra = Utf8Path::new("out/extra.json");
-        assert!(!BuildCache::load(&fs, BuildMode::Debug)
-            .await
-            .was_published(extra));
-
-        std::fs::write(&json, bytes).unwrap();
-        let mut cache = BuildCache::load(&fs, BuildMode::Debug).await;
-        assert!(cache.owns_bytes(extra, b"extra"));
-        assert!(cache.owns_bytes(Utf8Path::new("out/0.json"), b"x"));
-        cache.save(&fs).await;
-        assert!(!json.exists());
-        assert_eq!(
-            BuildCache::load(&fs, BuildMode::Debug).await.entries,
-            cache.entries
-        );
-    }
-
-    #[tokio::test]
-    async fn a_damaged_file_does_not_bring_an_older_one_back() {
-        let old = serde_json::to_vec(&serde_json::json!({
-            "version": CACHE_VERSION,
-            "entries": {"out/a.json": {"length": 3, "fingerprint": hash(b"one")}},
-        }))
-        .unwrap();
-        let fs = MemFs::with_files([
-            (FILE, b"damaged".as_slice()),
-            ("salp/.local/cache/build/debug.json", &old),
-        ]);
-        let cache = BuildCache::load(&fs, BuildMode::Debug).await;
-        assert!(cache.entries.is_empty());
     }
 
     #[tokio::test]

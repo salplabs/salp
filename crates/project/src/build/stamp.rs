@@ -110,7 +110,6 @@ pub(crate) struct StampInputs {
 pub struct TrustedSources {
     pub files: Vec<TrustedInput>,
     /// What script bundles found outside the packs.
-    #[serde(default)]
     pub outside: Vec<OutsideInput>,
 }
 

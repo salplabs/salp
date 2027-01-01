@@ -101,9 +101,6 @@ pub(crate) fn check_template(template: &str, usage: TemplateUse) -> Result<(), S
                     ));
                 }
             }
-            Part::Placeholder("packName") => {
-                return Err(format!("`{template}`: [packName] is now [pack]"));
-            }
             Part::Placeholder(name) => match placeholder(name) {
                 Some(known) if known.archive_only() && usage == TemplateUse::PackFolder => {
                     return Err(format!("`{template}`: [{name}] only works in `fileName`"));
@@ -381,7 +378,6 @@ mod tests {
         assert!(check_template("[profile]/[project]_[packType]", PackFolder).is_ok());
         assert!(check_template("", PackFolder).is_ok());
         assert!(check_template("[world]-[version]", Archive).is_ok());
-        assert!(error("[packName]_dev", PackFolder).contains("is now [pack]"));
         assert!(error("[pack]_[version]", PackFolder).contains("only works in `fileName`"));
         assert!(error("[nope]", PackFolder).contains("unknown placeholder"));
         assert!(error("a/[pack]", Archive).contains("can't contain `/`"));

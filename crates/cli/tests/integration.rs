@@ -2164,7 +2164,7 @@ fn formatting_checks_without_writing_and_preserves_comments() {
     let outputs = [
         "target/release/output.json",
         "custom-output/output.json",
-        "salp/.local/cache/build/production.json",
+        "salp/.local/cache/build/production_stamp.json",
     ];
     let source = "{\n// Keep this comment\n\"nested\":{\"value\":1}}";
     fs::write(cwd.join("BP/source.jsonc"), source).unwrap();
