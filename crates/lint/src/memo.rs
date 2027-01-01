@@ -34,15 +34,11 @@ pub(crate) struct LintMemo {
     pub(crate) changed: bool,
     /// Project content hash → language sweep fingerprints, so a standalone run
     /// over an unchanged project knows its fingerprint without analysis.
-    #[serde(default)]
     #[cfg(feature = "language")]
     fingerprints: BTreeMap<String, SweepFingerprint>,
-    #[serde(default)]
     language: BTreeMap<String, LanguageEntry>,
-    #[serde(default)]
     plugin: BTreeMap<String, PluginEntry>,
     /// Project content hash → unused-file findings, which depend on every file.
-    #[serde(default)]
     unused: BTreeMap<String, Vec<LintDiagnostic>>,
 }
 

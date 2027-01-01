@@ -351,7 +351,7 @@ impl Setup {
             mode: settings.mode.as_str().to_owned(),
             strict: settings.strict,
             format: settings.format.extension().to_owned(),
-            versioned: Some(plan.versioned),
+            versioned: plan.versioned,
             packs: settings.packs.clone(),
             world: plan.world.clone(),
             channel: settings.channel.clone(),

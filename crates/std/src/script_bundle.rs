@@ -13,7 +13,6 @@ struct Payload {
     map: Option<String>,
     output: String,
     omit: bool,
-    #[serde(default)]
     children: BTreeMap<String, String>,
 }
 #[allow(clippy::result_large_err)]
