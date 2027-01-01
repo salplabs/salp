@@ -11,13 +11,13 @@ cargo +nightly fuzz run revision -- -max_total_time=60
 
 | Target | What it checks |
 |---|---|
-| `jsonc` | The JSON parser reads any text |
+| `jsonc` | The JSON parser accepts any text without panicking |
 | `reparse` | An edit of a JSON, command or `.lang` document equals a full parse |
-| `molang` | The Molang parser reads any text |
-| `archive` | ZIP archives of any content |
-| `revision` | Edits, clones, drops and reads of the shared text type equal the same on a `String` |
-| `zstd` | Our zstd decoder equals the C library, for whole and for damaged frames |
+| `molang` | The Molang parser accepts any text without panicking |
+| `archive` | The ZIP reader accepts any bytes without panicking |
+| `revision` | Edits, clones, drops and reads of the shared text type match a `String` |
+| `zstd` | The zstd decoder matches the C library for valid and damaged frames |
 
-`cargo test-crate salp_revision --test random` runs the steps of `revision` on
-fixed random inputs, without a fuzzer. Path
-containment and graph cycles have property tests in their own crates.
+`cargo test-crate salp_revision --test random` runs `revision` on fixed random
+inputs without a fuzzer. Path containment and graph cycles have property tests in
+their own crates.

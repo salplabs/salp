@@ -1,6 +1,6 @@
 # Run Salp in a web page
 
-Salp can build a project in the browser. It runs in a module worker and works on a folder that the user picks. [examples/browser-host](../examples/browser-host/index.html) is a complete page. Run `pnpm package:wasm`, then serve the repository root to open it.
+Salp can build a project in the browser, in a module worker and on a folder that the user selects. [examples/browser-host](../examples/browser-host/index.html) is a complete example. Run `pnpm package:wasm` and serve the repository root to open it.
 
 1. Call `window.showDirectoryPicker({ mode: 'readwrite' })` in the page.
 2. Send the folder to the worker.
@@ -43,8 +43,8 @@ try {
 
 A failed request throws an error with a code, a message and paths.
 
-To build again after a change, keep the session open. Send `applyChanges` with the changed paths, then `buildSession`.
+For incremental builds, keep the session open, send `applyChanges` with the changed paths, then `buildSession`.
 
-Deploy the JavaScript bindings and the `salp_wasm_workspace_bg.wasm` of the same build together.
+Deploy the JavaScript bindings and `salp_wasm_workspace_bg.wasm` from the same build.
 
-The workspace module also has the editor features. `@salplabs/salp-wasm/world` works the same way for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient` instead of writing requests by hand.
+The workspace module also contains the editor features. `@salplabs/salp-wasm/world` provides the same interface for worlds. All requests are defined in `crates/protocol`. Inside this repository, use the generated `ServiceClient`.

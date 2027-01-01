@@ -1,5 +1,5 @@
 # Example Notes extension
 
-A small extension that uses only `@salplabs/ide-extension-api`, `@salplabs/ui` and Solid 2. Only the tests of the app use it. It isn't part of Salp.
+An example extension that uses `@salplabs/ide-extension-api`, `@salplabs/ui` and Solid 2. It is only used in the app's tests and isn't shipped.
 
-It adds a sidebar, a window and the commands to open them. Both edit the same note, which the extension's storage keeps on this device. Its tests check what every extension relies on: turning it off removes its interface, and keeps the note.
+It adds a sidebar, a window and commands to open them. Both edit the same note in the extension's storage. The tests check that deactivating the extension removes its UI and keeps the note.

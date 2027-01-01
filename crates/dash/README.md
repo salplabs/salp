@@ -7,43 +7,40 @@ authored files -> DashStage -> compiled packs (a ProjectFs) -> the Salp build
 ```
 
 `DashStage::sync` compiles the packs, and `DashStage::fs` serves the result in
-place of the authored packs. Nothing after it knows about Dash, and nothing in
-`salp_project`, `salp_pipeline` or `salp_std` may depend on this crate
-(`salp_architecture` checks this). `salp_service` creates a stage only when
-`ProjectConfig::runs_dash` says so.
+place of the authored packs. `salp_project`, `salp_pipeline` and `salp_std` must
+not depend on this crate (checked by `salp_architecture`). `salp_service` creates
+a stage if `ProjectConfig::runs_dash` returns true.
 
-A run always compiles everything. Salp compares the result with the last one and
-continues from the files that changed, so there is no second incremental build to
-keep correct.
+Each run compiles everything. Salp compares the output with the previous one and
+builds only the files that changed.
 
 ## The port
 
 `js/` is a port of [dash-compiler](https://github.com/bridge-core/dash-compiler)
-0.13.0, reduced to a full build that returns its outputs. It is JavaScript
-because its plugins share objects with the compiler. The native build compiles
-the generated `dash.js` module to QuickJS bytecode. Keeping this bundle in Git
-avoids building Oxc again for the host. After editing `js/` or changing the
+0.13.0, reduced to a full build that returns its outputs. It stays in JavaScript
+because plugins share objects with the compiler. The native build compiles the
+generated `dash.js` module to QuickJS bytecode. The bundle is in Git so that Oxc
+doesn't have to be built for the host. After editing `js/` or changing the
 bundler, run `SALP_UPDATE_DASH=1 cargo test-crate salp_dash --lib bundle_matches_sources`
 and commit the updated bundle. The same test checks it without the variable.
 
 The browser's build worker imports the original modules instead
-(`packages/ide-runtime/src/wasmArtifacts.ts`). `js/host.ts` is what they need
-from either of them.
+(`packages/ide-runtime/src/wasmArtifacts.ts`). `js/host.ts` defines the host
+functions for both.
 
-It matches Dash's output byte for byte. Keep it that way, except for these:
+The output must match Dash's byte for byte, with these exceptions:
 
-- `buildEnd` hooks run one after another. Dash runs them at once, so files from
+- `buildEnd` hooks run sequentially. In Dash they run concurrently, so files from
   generator scripts can miss Molang scripts and the files of their components.
-- Scenes from `dialogueScene()` are written. Dash looks them up under another name
-  than it stored them, so they never reach the pack.
-- `contentsFile` does nothing. Dash's writes the list over other files.
-- `jsonStringifyWithFloatFix` treats all numbers its rules match; Dash's only
-  the first.
-- Outputs keep their path in the pack. Writes to the folders Dash's own layouts
-  use are mapped back to it.
+- Scenes from `dialogueScene()` are written. Dash stores and looks them up under
+  different names and never writes them.
+- `contentsFile` does nothing. In Dash it overwrites other files with the list.
+- `jsonStringifyWithFloatFix` converts all matching numbers, Dash only the first.
+- Outputs keep their path in the pack. Writes to the folders of Dash's own layouts
+  are mapped back to it.
 - Plugins and project scripts that cannot run fail the build.
-- Scripts can export with `module.exports`, as the Firework extension does.
-  Dash has no `module`, so they fail there.
+- Scripts can use `module.exports`, as the Firework extension does. Dash doesn't
+  define `module`.
 
 `js/tables.ts` holds the file types, command and Molang locations of
 [editor-packages](https://github.com/bridge-core/editor-packages), and

@@ -1,6 +1,6 @@
 # Salp website and public documentation
 
-An Astro app with the landing page (`/`), the docs (`/docs`), guides (`/guides`) and the blog (`/blog`). The app at `edit.salp.app` is built and deployed on its own.
+An Astro app with the landing page (`/`), docs (`/docs`), guides (`/guides`) and blog (`/blog`). The IDE at `edit.salp.app` is built and deployed separately.
 
 ```sh
 pnpm dev:site                 # http://localhost:3001
@@ -10,13 +10,13 @@ pnpm -C apps/site test
 pnpm exec vp check apps/site  # format and lint
 ```
 
-- **Docs:** `content/docs` is the only place for user docs. In the front matter, `title` is the short name in the sidebar, and `headline` is the heading and the title for search engines, worded the way people search.
-- **Landing page:** `src/landing/page.ts` moves the mobs while the page scrolls, and `src/scenes/modelStage.ts` draws them. Without WebGL or with reduced motion, the page shows pictures instead.
-- **Link previews** are drawn from each page's title (`src/lib/ogCard.ts`).
-- **Pictures in READMEs:** `scripts/draw-readme-art.mjs` draws the heroes and diagrams. Change their text there and run `pnpm -C apps/site art`. After you change a screenshot that a README shows too, run `pnpm -C apps/site art screenshots`.
+- **Docs:** user docs are in `content/docs`. In the front matter, `title` is the name in the sidebar, and `headline` the page heading and search title.
+- **Landing page:** `src/landing/page.ts` animates the mobs on scroll, and `src/scenes/modelStage.ts` renders them. Without WebGL or with reduced motion, the page shows images.
+- **Link previews** are generated from the page title (`src/lib/ogCard.ts`).
+- **README images:** `scripts/draw-readme-art.mjs` generates the heroes and diagrams. Change their text there and run `pnpm -C apps/site art`. After changing a screenshot that a README uses, run `pnpm -C apps/site art screenshots`.
 - **Links to the app** come from `src/lib/siteLinks.ts`.
 
-[Web deployment](../../docs/web-deployment.md) explains previews and production.
+See [web deployment](../../docs/web-deployment.md) for previews and production.
 
 ## Blog
 

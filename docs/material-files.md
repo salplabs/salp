@@ -1,8 +1,8 @@
 # Material files
 
-What we know about `materials/*.material` in resource packs. Mojang documents little of it.
+The format of `materials/*.material` in resource packs, which Mojang documents only in part.
 
-## How Salp reads them
+## Rules
 
 | Rule | Source |
 | --- | --- |
@@ -19,9 +19,9 @@ The schema is `schema/material/main.json`, and `salp_bedrock::materials` works o
 
 ## Vanilla materials
 
-Mojang doesn't publish them. Salp has a list of their names, grouped by how they look, in `vanillaMaterialLooks.json`. It covers the materials of 1.16.201. For newer ones we only know the name, so previews guess what they look like.
+Mojang doesn't publish them. `vanillaMaterialLooks.json` lists their names with the properties of their appearance ("looks") as of 1.16.201. For newer materials only the name is known, and previews use a guess.
 
-A material without any looks is opaque and only shows its front. These are the looks:
+A material without looks is opaque and single-sided.
 
 | Look | Meaning | Changed by |
 | --- | --- | --- |
@@ -37,15 +37,15 @@ A material without any looks is opaque and only shows its front. These are the l
 | `scrolls` | Its texture moves | `USE_UV_ANIM` |
 | `glint` | It has the enchantment glint | `GLINT` |
 
-A project's material starts with the looks of its vanilla parent. The defines and states in the project's files then switch looks on or off. If two of them mean the same look, it stays until both are off. Other defines and states don't change the preview.
+A project's material inherits the looks of its vanilla parent. Its defines and states add or remove looks. A look with several sources is removed only when all of them are. Other defines and states don't affect the preview.
 
-Salp doesn't know which vanilla material inherits from which. If a project changes `entity`, only `entity` and the project's own materials that build on it change in Salp. In the game, vanilla's mobs may change too.
+The inheritance between vanilla materials is unknown. If a project changes `entity`, previews only change `entity` and the project's materials based on it, while the game may also change vanilla mobs.
 
-If a project redefines a vanilla material, it keeps the vanilla looks of that name. If it also names a parent, the parent's looks are added, whether or not it is the parent Mojang uses. Salp can't take away what the material had from its usual parent, so with a different parent the preview may show too much. `-defines` and `-states` remove what is too much.
+A redefined vanilla material keeps the looks of its name. If it names a parent, the parent's looks are added. The looks of its original parent can't be removed automatically, so a different parent can lead to extra looks in the preview. Remove them with `-defines` and `-states`.
 
 ## Open questions
 
-Nobody has checked these in the game:
+These need a test in the game:
 
 1. Does inheriting from a vanilla material work? Microsoft says yes. The Bedrock Wiki says it broke in 1.16.100, but its example has a `:` too many.
 2. Does a pack's file load if no list names it?

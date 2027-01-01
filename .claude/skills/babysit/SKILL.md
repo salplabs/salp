@@ -17,7 +17,7 @@ You own the change until it is on `main`. "Babysit" includes the merge: don't st
 6. **Update the branch** if `main` moved, and run the checks of whatever the update touched again.
 7. **Squash merge into `main`** with a conventional message, and check that it arrived.
 8. **Clean up:** delete the branch on GitHub, then the worktree, as `AGENTS.md` describes.
-9. **Report briefly:** the PR, what changed for users, what the review found, and what is left open. A bug you came across is fixed in this PR if it belongs to it, and otherwise gets its own PR right away.
+9. **Report briefly:** the PR, what changed for users, what the review found, and what is left open. Bugs you find along the way are fixed in this PR if they are related, and otherwise in a separate PR.
 
 While you wait for something outside, such as a person's review, use a way to be notified. Don't poll in a loop.
 

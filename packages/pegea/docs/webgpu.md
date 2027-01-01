@@ -1,33 +1,33 @@
-# WebGPU and the DOM
+# WebGPU and DOM rendering
 
 ```ts
 import { connectGpu, drawWithGpu } from '@salplabs/pegea/gpu'
 
-void connectGpu() // While the application starts. Also loads the font, so the editor's CSS has to be there.
+void connectGpu() // At startup. Also loads the font, so the editor's CSS must be present.
 const view = new EditorView(parent, model)
 const stop = drawWithGpu(view)
 ```
 
-The IDE draws all files and text comparisons this way, unless the user turns off **GPU rendering**. Expression fields stay with the DOM.
+The IDE renders files and diffs with WebGPU unless **GPU rendering** is turned off. Expression fields use the DOM.
 
-## How the GPU draws
+## Rendering
 
-Every row has a slot in a buffer on the GPU, with 8 bytes per character, where it stays until its text changes. So scrolling only sends where the rows are, and typing sends one row. Glyphs come from a texture that the browser's own text renderer fills. No row is in the DOM.
+Each row has a slot in a GPU buffer with 8 bytes per character, which is only written when its text changes. Scrolling uploads the row positions, typing uploads one row. Glyphs come from a texture that is filled with the browser's text renderer. There are no DOM rows.
 
-## Where the keyboard is
+## Keyboard input
 
-With both renderers, an invisible field has the keyboard, because a browser styles, lays out and paints an editable row with every key. The editor handles keys by itself, so the field gets the text around the caret only after a pause of 50 ms, or as soon as an IME asks for it. It has the line of the caret or the selection for screen readers.
+Both renderers use a hidden input field, because browsers restyle, lay out and paint an editable row on each key press. The editor handles keys itself. The field receives the text around the caret after a 50 ms pause or when an IME requests it. For screen readers, it contains the line of the caret or the selection.
 
-Touch devices edit the rows themselves, because their selection handles need the text in the DOM.
+Touch devices edit the DOM rows directly, because the selection handles need text in the DOM.
 
-## When the DOM draws
+## DOM fallback
 
-The DOM renderer has to stay, because `drawWithGpu` leaves some work to it. `EditorView.setSurface` changes between both without losing anything:
+`EditorView.setSurface` switches renderers without losing state. The DOM is used:
 
-- Until the GPU is ready, and after it failed until it is back.
-- Without WebGPU: in WebKitGTK, so in our Linux app, without a graphics card, and on pages without HTTPS other than localhost.
-- On touch devices.
-- For people with a screen reader, who can enable **Screen reader mode** in Settings → Editor before opening a file. It takes precedence over the saved GPU setting. F8 and Shift+F8 announce the selected diagnostic. Folding commands announce changes without speaking on each edit.
-- Single rows with joined letters or text from the right, such as Arabic.
+- until the device is ready, and after a device loss until it is restored
+- without WebGPU: in WebKitGTK (our Linux app), without a graphics card, and on pages without HTTPS other than localhost
+- on touch devices
+- in **Screen reader mode** (Settings → Editor), which overrides the GPU setting. F8 and Shift+F8 announce the selected diagnostic, and folding commands announce their changes
+- for single rows with ligatures or right-to-left text
 
-A surface reads fonts and colors when they change: with attributes of the root element, the color scheme, loaded fonts and the scale of the display. After any other change, call `measure()`.
+The surface rereads fonts and colors when attributes of the root element, the color scheme, loaded fonts or the display scale change. Call `measure()` after other changes.

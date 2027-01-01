@@ -1,73 +1,47 @@
 <p>
-  <a href="#try-it">
+  <a href="#demo">
     <img src="images/hero.webp" width="100%" alt="Catena: Where the dots get connected. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
   </a>
 </p>
 
 # Catena
 
-**It draws the cards and wires, and lets you move them.**\
-What they mean is up to the app around it, like Salp.
-
-[**Try it**](#try-it) ·
-[How fast](#fast-however-large-it-gets) ·
-[How it works](docs/how-it-works.md) ·
-[Pegea](../pegea/README.md) ·
-[Salp](https://github.com/salplabs/salp)
-
-> [!NOTE]
-> Catena draws the graphs inside Salp and isn't on npm. Its name is Latin for _chain_, and chains are how salps swim.
+Salp's graph canvas. It draws nodes and wires and handles moving, selecting and connecting them. The host defines what nodes and pins mean. It isn't published to npm. See [how it works](docs/how-it-works.md).
 
 ![Components, events and component groups of Minecraft entities as cards with wires, and a small map of the whole graph in the corner](images/entities.webp)
 
-_One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map shows how much of it you see here._
+_A graph with 4,788 nodes, rendered with WebGPU._
 
-## Fast, however large it gets
+## Performance
 
-A 120 Hz screen gives the whole application 8.3 ms per frame. Catena stays below that on a graph with 4,800 cards and 7,680 wires, even when all of them are on the screen. A typical frame of a pan takes about half a millisecond, and the graph needs less than 2 MB of memory. Both renderers together are a download of 25 KB.
-
-[How Catena works](docs/how-it-works.md#test-and-measure-a-change) shows how to measure it.
-
-## It only works on what changed
+With 4,800 nodes and 7,680 wires all visible, every frame stays below 8.3 ms (120 Hz). A typical frame while panning takes about 0.5 ms of main-thread time, and the graph uses less than 2 MB of memory. Both renderers together are a 25 KB download.
 
 <p>
   <img src="images/flow.svg" width="100%" alt="Catena keeps a graph of 4,800 cards in arrays. Moving a card sends only its 24 bytes, and its wires follow. Moving the camera sends no card again. WebGPU draws the graph, or the DOM on phones, Linux and in older browsers.">
 </p>
 
-The GPU keeps the card data and a list of nearby cards and wires. Moving one card inside the current margin updates 24 bytes of card data. The shader looks up the wire ends. Panning or dragging beyond the margin rebuilds the list.
+The GPU stores the node data and a list of nearby nodes and wires. Moving a node uploads 24 bytes, and the shader derives the wire ends. Without WebGPU, the DOM renders nodes at a readable size and a canvas draws the rest.
 
-Without WebGPU, the DOM draws the same graph. It only has elements for the cards you can read, and reuses them for others. From further away, a canvas draws all cards. [How Catena works](docs/how-it-works.md) walks through the parts.
+## Features
 
-## Small, but all there
+- Connecting pins from either end, with compatible pins highlighted. Dropping a wire on a node selects the matching pin
+- Frames that move with their nodes and can be collapsed
+- Rectangle selection, grid snapping, pinch zoom and a minimap
 
-- **Wires that help.** Pull one from either end, and the pins it can go to light up. Drop it on a card, and it finds the right pin.
-- **Cards in frames.** Drag a frame and everything in it comes along, or collapse it and its wires end at the frame.
-- **Everything for getting around.** Select with a rectangle, snap to the grid, pinch to zoom and jump with the small map.
-- **Your rules.** Catena knows nothing about Minecraft. What a pin means and what a new wire does is up to you.
+Not supported: comments, wire waypoints, and screen reader navigation between nodes. Screen readers only find visible names with the DOM renderer. Touch input is untested on real devices.
 
-A few things are missing: you can't put comments on the canvas or bend a wire with extra points. Screen readers find the names on the screen when the DOM draws, but can't move from card to card. And nobody has tried it on a real touch screen yet.
+## Demo
 
-## Try it
+[Set up the repository](../../CONTRIBUTING.md#set-up), run `pnpm dev`, open <http://127.0.0.1:3000>, select an entity of a behavior pack and choose **Open Flow Editor**. See the [Flow Studio docs](../../apps/site/content/docs/2.app/3.studios/4.flow-studio.md).
 
-The best place is Salp's flow editor. [Set up the repository](../../CONTRIBUTING.md#set-up), then run this from its root:
-
-```sh
-pnpm dev
-```
-
-Open <http://127.0.0.1:3000>, pick an entity from a behavior pack and choose **Open Flow Editor**. [Flow Studio](../../apps/site/content/docs/2.app/3.studios/4.flow-studio.md) shows what you can do there.
-
-To see the large graph, let the benchmark take pictures of it. This needs Chrome or Edge, and no window opens:
+The benchmark can save screenshots of the large graph. It needs Chrome or Edge and runs headless:
 
 ```sh
-pnpm install
 pnpm -C packages/catena bench:browser --pictures=/tmp        # WebGPU
 pnpm -C packages/catena bench:browser --pictures=/tmp --dom
 ```
 
-It also prints all the numbers, and fails if one is over its limit in [`bench/limits.json`](bench/limits.json). Add `--rounds=5` for numbers you can trust, and run it alone.
-
-A few lines put a graph on a page of your own in this repository:
+## Usage
 
 ```ts
 import { Graph, GraphView, heightOf, leftPin, rightPin, rowBits } from '@salplabs/catena'
@@ -118,6 +92,6 @@ view.measure()
 await view.useGpu() // Leave this out to draw with the DOM.
 ```
 
-Call `prepareGraph(font, true)` when your code has loaded, long before the first graph opens. It has the GPU compile its programs and draw the letters, so that opening a graph fits in a frame.
+Call `prepareGraph(font, true)` when the code has loaded, before the first graph opens. It compiles the GPU programs and renders the glyphs, so that opening a graph fits into a frame.
 
-Later, change the graph and call `view.invalidate()`. The next frame draws whatever changed, however many changes there were.
+After changing the graph, call `view.invalidate()`. The next frame draws all changes.

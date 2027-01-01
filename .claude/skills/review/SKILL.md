@@ -1,32 +1,28 @@
 ---
 name: review
-description: Gets a change or an architecture reviewed by an agent that hasn't seen your reasoning, and works through its findings. Use before merging a larger or risky change, when asked for a review or a second opinion, and after a restructuring.
+description: Gets a change or an architecture reviewed by an independent agent and processes the findings. Use before merging a large or risky change, after a restructuring, and when asked for a review or second opinion.
 ---
 
 # Review
 
-A fresh reader finds what you have stopped seeing. The reviewer finds, and you check and fix.
-
 ## Brief the reviewer
 
-Start a new agent with no history of the work. Give it:
+Start a new agent without the history of the work. Include:
 
-- **The goal** of the change, what has to stay true, and the branch and commit to compare with. Leave out your doubts, your reasons and where you think bugs are: it would look there and agree with you.
-- **The rules:** `AGENTS.md` and the doc of the area. Say that Salp isn't public yet, so missing support for our own older formats is no finding, while Minecraft's own older formats stay supported.
-- **Its limits:** it only reads. No edits, builds, tests or benchmarks, because they disturb other work on the computer and its measurements.
-- **What a finding needs:** file and line, an input or order of events that fails, and what the user would notice. At most five small remarks. "No findings" is a good answer.
+- The goal of the change, its invariants, the branch and the base commit. Leave out your reasoning and suspicions, because they bias the review.
+- `AGENTS.md` and the docs of the area. State that Salp isn't public, so missing compatibility with older versions of our own formats isn't a finding. Older Minecraft formats are supported.
+- Restrictions: read only, without edits, builds, tests or benchmarks, which would disturb other work on the computer.
+- The format of a finding: file and line, an input or sequence of events that fails, and its effect on the user. At most five minor remarks. No findings is a valid result.
 
-For a large change, use a few reviewers with different questions, such as lost data, races, speed and readability, rather than several with the same one.
+For large changes, start several reviewers with different questions, such as data loss, concurrency, performance and readability.
 
-**Architecture.** Ask it to compare with `main`: what each version makes easy and hard, who owns what, what a new person would have to learn, and which of the two it would rather maintain, and why. Ask for the one or two changes that would help most.
+For an architecture review, ask for a comparison with `main`: what each version makes easy or hard, ownership, what a new contributor has to learn, which version the reviewer would rather maintain, and the one or two most useful changes.
 
-## Work through the findings
+## Process the findings
 
-1. **Check each one against the code** before you touch anything. Reviewers sound just as sure when they are wrong. Follow the input through, or write the failing test.
-2. **Fix what is real,** at its cause, with a test that fails on the old code. Look for the same mistake elsewhere.
-3. **Refuse the rest with a reason.** A rule in `AGENTS.md` or a decision of the user weighs more than a reviewer's taste.
-4. **Have the fixes looked at once more** if they changed more than details: only the new diff, with the findings. Stop after this second round, unless it finds another serious bug.
+1. Verify each finding in the code or with a failing test before changing anything.
+2. Fix confirmed findings at their cause, with a test that fails on the old code. Check similar code for the same mistake.
+3. Reject the others with a reason. `AGENTS.md` and decisions of the user take precedence.
+4. If the fixes are more than details, have their diff reviewed once more, together with the findings. Stop after this round unless it finds another serious bug.
 
-## Report
-
-Say what was found, what you fixed, what you refused and why, and what nobody has checked.
+Report what was found, fixed and rejected, and what wasn't reviewed.

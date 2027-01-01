@@ -1,16 +1,16 @@
-# Extension API for the interface
+# UI extension API
 
-What extensions may use of the app. The [public guide](../../apps/site/content/docs/7.extensions/5.app-ui.md) describes every call, and [`example-ui-extension`](../example-ui-extension) uses it.
+The app APIs available to extensions. The [public guide](../../apps/site/content/docs/7.extensions/5.app-ui.md) documents each call, and [`example-ui-extension`](../example-ui-extension) is an example.
 
-Extensions with an interface are compiled into the app. This is not a sandbox.
+UI extensions are compiled into the app and aren't sandboxed.
 
 ## Rules
 
-- **Everything an extension registers belongs to its activation.** Every registration returns a function that removes it and can be called twice. Timers, subscriptions and Solid roots go to `own`.
-- **Turning an extension off takes everything back:** commands, windows, running tasks and open questions, which are answered with `false`. Callbacks it kept can't open anything or write to storage afterwards. Its storage stays.
-- **Get services while activating,** for example `useCommands()`, and keep them for later.
-- **IDs are local to the extension.** So is its storage.
-- **The host does what users have to trust.** It asks before files are replaced, shows confirmations, and moves removed files to the project's trash. `useFiles()` writes all files or none.
-- **Extensions use the app's own parts:** `FileView` for lists of files, `useSettings().open()` for settings and `useProgress()` for work in the background, which appears in the footer after a moment.
+- Registrations belong to an activation. Each returns an idempotent function that removes it. Register timers, subscriptions and Solid roots with `own`.
+- Deactivating an extension removes its commands, windows and running tasks and answers open prompts with `false`. Callbacks it kept can no longer open anything or write to storage. Its storage is kept.
+- Get services such as `useCommands()` during activation.
+- IDs and storage are scoped to the extension.
+- The host asks before files are replaced, shows confirmations, and moves deleted files to the project's trash. `useFiles()` writes are atomic.
+- Use the app's components: `FileView` for file lists, `useSettings().open()` for settings and `useProgress()` for background work, which is shown in the footer.
 
-`createUiExtensionHost` is the side of the app. `bind` connects it to the workbench.
+`createUiExtensionHost` is the app side of the API. `bind` connects it to the workbench.

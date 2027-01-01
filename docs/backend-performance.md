@@ -1,53 +1,55 @@
 # CLI and IDE backend performance
 
-How to keep the Rust side fast and small, what it keeps in memory, and how to measure it. [Architecture](architecture.md) explains snapshots. [UI performance](ui-performance.md) covers the interface.
+Goals, memory use and benchmarks of the Rust side. See [architecture](architecture.md) for snapshots and [UI performance](ui-performance.md) for the interface.
 
 ## Goals
 
-| | Goal |
+| Metric | Goal |
 | --- | --- |
-| Completion while typing in a project of 3,000 files | median below 100 µs, p95 below 300 µs |
-| Editing one character | below 5 µs |
+| Completion while typing, project with 3,000 files | median below 100 µs, p95 below 300 µs |
+| One-character edit | below 5 µs |
 | Peak memory in the same test | below 25 MB |
 | CLI for Apple Silicon | below 35 MB |
 
-MB are decimal. The limits in the checks are not the goals. They keep us from going backwards.
+MB are decimal. The limits in the checks are less strict and only prevent regressions.
 
 ## Rules
 
-- **The work for one edit depends on the edit,** not on the size of the file or project.
-- **A cache hides a slow design.** Make the work behind it fast first. If you still need the cache, add it to the table below with its limit and what clears it.
-- **Measure the first time, not only the second.** Repeating a question can hide a full scan. Ask for a new word, rename a file, open a fresh menu.
-- **Whoever needs the text in one piece pays for it.** Reading a key or comparing strings leaves the rest of an edited file alone. A contiguous string joins its pieces.
-- **An old snapshot holds memory.** Drop it when its job is done.
-- **Don't raise the priority of threads on macOS.** We tried a real-time constraint for the threads that answer the editor. It helped only while other programs kept the cores busy, and made the slowest answers in the app slower.
+- The cost of an edit must not depend on the size of the file or project.
+- Make the underlying work fast before adding a cache. Add each cache to the table below with its limit and invalidation.
+- Measure first runs as well as repeated ones: type a new word, rename a file, open a menu for the first time. Repeated queries can hide a full scan.
+- Avoid contiguous strings of an edited text, which join its chunks. Reading keys and comparing strings works on chunks.
+- Drop snapshots when their job is done. They keep old data in memory.
+- Don't raise thread priorities on macOS. A real-time constraint for the language server threads only helped while other programs used all cores, and increased the slowest response times in the app.
 
-## What stays in memory
+## Data kept in memory
 
-| Owner | What, how long | Can hide |
+"Slow case" is what a benchmark of repeated queries doesn't show.
+
+| Owner | Contents and lifetime | Slow case |
 | --- | --- | --- |
-| Source database | One parse per current text, and an earlier one to continue from. Goes with the last snapshot. | An edit to the structure of a file can need a full parse. |
-| Workspace sources | Saved texts in sorted pages, one set per project. Unsaved texts per editor. File stamps, which watcher events clear. | Adding or removing a page moves the others. |
-| Folder walks | One record per project and kind of walk, on disk. Folder times, config and ignore rules have to match. | A hit still checks every folder. |
-| Project index | What each file declares, and the tables over all files. Updated from what changed. | A full scan, or a copied table while a snapshot holds the old one. Test renames, deletions and other pack roots. |
-| Open documents | Checks, embedded expressions and up to 64 editor models. A change to the text, definition or schema clears them. | A new place in the file walks its schema again. |
-| Schema catalog | Property records shared by menus. Each knows which project facts it used. | Building the details of a menu for the first time. |
-| Language server | What it needs to resolve the last completion lists. An edit clears it. | |
-| Builds | The last result per file and script entry, beside its inputs. | Finding the script graph. Switch modes and change a shared import. |
-| TypeScript | The program of the last check, which follows its inputs. | Starting the checker. |
-| Lint results | On disk, by content, rules, plugins and project. `no_cache` skips reading, writing and hashing. | All work of a run. |
-| Vanilla releases | A few of them, each with texts and lookup tables. | The first lookup. |
+| Source database | One parse per current text, and a previous one for incremental parsing. Freed with the last snapshot | Structural edits can need a full parse |
+| Workspace sources | Saved texts in sorted pages per project, unsaved texts per editor, and file stamps, cleared by watcher events | Adding or removing a page moves the others |
+| Folder walks | One record per project and walk, on disk. Valid if folder times, config and ignore rules match | A hit still checks every folder |
+| Project index | Declarations per file and tables over all files, updated from changes | A full scan, or a table copied while a snapshot holds the old one. Test renames, deletions and other pack roots |
+| Open documents | Checks, embedded expressions and up to 64 editor models. Cleared when the text, definition or schema changes | A new position in the file walks its schema again |
+| Schema catalog | Property records shared by menus, with the project facts they used | First details of a menu |
+| Language server | Data to resolve the last completion lists. Cleared by an edit | |
+| Builds | The last result per file and script entry with its inputs | Finding the script graph. Test mode switches and changes to a shared import |
+| TypeScript | The program of the last check | Starting the checker |
+| Lint results | On disk, by content, rules, plugins and project. `no_cache` disables it | All work of a run |
+| Vanilla releases | Texts and lookup tables of a few releases | First lookup |
 
 ## Measure
 
-Use the pinned toolchain and the same machine, build first, and let nothing else run. Compare fresh processes in alternating order. Counting allocations changes timings, so do it in runs of its own.
+Use the pinned toolchain on an idle machine and build first. Alternate fresh processes of both versions. Count allocations in separate runs, because counting changes the timings.
 
 ```sh
 cargo bedrock-data
 export SALP_BEDROCK_DATA="$PWD/target/bedrock-data/salp-bedrock-0.1.0.bin"
 ```
 
-**Typing in a large project.** The options are explained in the example. On macOS, `/usr/bin/time -l` adds the peak memory in bytes.
+Typing in a large project. The example documents its options. On macOS, `/usr/bin/time -l` prints the peak memory in bytes.
 
 ```sh
 cargo build --locked --release -p salp_lsp --example typing_latency --example revision_cost
@@ -57,13 +59,13 @@ VALID=1 BURST=1 target/release/examples/typing_latency 1500 400
 WORKSPACE_DIAGNOSTICS=1 /usr/bin/time -l target/release/examples/typing_latency 1500 400
 ```
 
-**One key in a large entity.** This counts instructions on Apple Silicon, so it can run while the machine is busy. It fails when a key needs more than its limit.
+One key press in a large entity. It counts instructions on Apple Silicon, so other load doesn't affect it, and fails above its limits.
 
 ```sh
 cargo run --locked --release -p salp_lsp --example key_cost
 ```
 
-**Texts and snapshots**
+Texts and snapshots:
 
 ```sh
 target/release/examples/revision_cost
@@ -72,7 +74,7 @@ cargo run --locked --release -p salp_source --example storage_cost
 cargo bench --locked -p salp_workspace --bench snapshot
 ```
 
-**The index:** the first one, an edit and function names. The project needs `config.json`, `BP` and `RP`, for example from [Mojang's samples](https://github.com/Mojang/bedrock-samples).
+First index, index edits and function names. The project needs `config.json`, `BP` and `RP`, for example from [Mojang's samples](https://github.com/Mojang/bedrock-samples).
 
 ```sh
 cargo bench --locked -p salp_bedrock --bench index
@@ -82,7 +84,7 @@ target/release/examples/index_edit_probe "$PROJECT" BP/entities/allay.json 41
 target/release/examples/function_index_probe
 ```
 
-**Opening a large workspace:** number of files, then files per folder. The probe creates them in `target/` first. `INDEX=1` adds the index, `MEM=1` uses the file system of the web app.
+Opening a large workspace. The arguments are the number of files and files per folder. `seed` creates them in `target/`, `INDEX=1` includes the index, and `MEM=1` uses the filesystem of the web app.
 
 ```sh
 cargo build --locked --profile fast-release -p salp_analysis --example workspace_open
@@ -92,7 +94,7 @@ INDEX=1 /usr/bin/time -l "$probe" 100000 500
 MEM=1 "$probe" 8192 128
 ```
 
-**Lint without stored results.** Compare the hash of all findings too.
+Lint without stored results. It also prints a hash of all findings to compare.
 
 ```sh
 cargo build --locked --release -p salp_lint --example lint_memory_probe
@@ -100,28 +102,26 @@ cargo build --locked --release -p salp_lint --example lint_memory_probe
 target/release/examples/lint_memory_probe "$PROJECT"
 ```
 
-Building with `SALP_PERF_ALLOCATIONS=1` counts heap allocations in the analysis probes.
+Build with `SALP_PERF_ALLOCATIONS=1` to count heap allocations in the analysis probes.
 
 ## Size
 
-Everything we ship has a limit, and **limits only go down**. A build or test fails when something grows past its limit:
-
-| What | Check | Where the limit is |
+| Target | Check | Limit |
 | --- | --- | --- |
-| CLI on Apple Silicon, as a whole and per crate | `node .github/scripts/cli-size.mjs` | `limits` in that file |
-| Workspace and world engine for the web | `pnpm build:wasm --release` | `checkReleaseSize` in `packages/salp-wasm/scripts/build.mjs` |
-| Molang compiler, image codec | the same command | the build script of each package |
-| What the app downloads to start | `pnpm -C apps/ide bench:ui` | `download` in `apps/ide/bench/limits.json` |
+| CLI on Apple Silicon, total and per crate | `node .github/scripts/cli-size.mjs` | `limits` in that file |
+| Workspace and world WASM | `pnpm build:wasm --release` | `checkReleaseSize` in `packages/salp-wasm/scripts/build.mjs` |
+| Molang compiler and image codec WASM | `pnpm build:wasm --release` | the build script of each package |
+| Startup download of the app | `pnpm -C apps/ide bench:ui` | `download` in `apps/ide/bench/limits.json` |
 | Renderer | `pnpm -C packages/pyrosome size` | `packages/pyrosome/bench/size.test.mjs` |
-| Editors | the tests of `pegea`, `pegea-lsp`, `catena` and `editor-json-form` | `*budget.test.ts` in each package |
+| Editor packages | tests of `pegea`, `pegea-lsp`, `catena` and `editor-json-form` | `*budget.test.ts` in each package |
 
-The compressed size of an engine decides how long the download takes, its raw size how long the browser compiles. The [web deployment](web-deployment.md) limits each file to 25 MiB.
+Limits are never raised. Lower them when something shrinks. For WASM, the compressed size determines the download time and the raw size the compile time. The [web deployment](web-deployment.md) allows 25 MiB per file.
 
-When a limit fails:
+Measure compressed JavaScript with the Node version in `.node-version`. Other builds compress differently.
 
-1. **Find what grew.** Compare with a build of the commit before yours. The linker counts inlined code for the crate that calls it, so look at the total as well.
-2. **Look for code compiled many times.** A generic function, a sort or a `Deserialize` is compiled again for each type. `salp_json::from_value` reads a type with less code than `serde_json::from_value`.
-3. **Look for code that never runs,** such as a feature of a dependency that is on by default.
-4. **Make the code smaller,** yours or what is around it. Don't raise the limit. When something shrinks, lower its limit.
+If a check fails:
 
-Measure compressed JavaScript with the Node version in `.node-version`. Other builds of Node compress differently, so a size can pass on one and fail on the other.
+1. Compare with a build of the parent commit. The linker attributes inlined code to the calling crate, so compare the total as well.
+2. Look for generic functions, sorts and `Deserialize` implementations that are compiled for many types. `salp_json::from_value` generates less code than `serde_json::from_value`.
+3. Look for unused code, such as default features of dependencies.
+4. Reduce your code or the code around it.

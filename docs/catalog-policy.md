@@ -1,20 +1,20 @@
 # Bedrock data policy
 
-## What Salp bundles
+## Bundled data
 
-Salp bundles its own description of Minecraft: schemas, commands and Molang queries. They live in [`salplabs/data`](https://github.com/salplabs/data) under the MIT license, except for descriptions from Microsoft's documentation, which are CC BY 4.0. `data.json` names [the commit that Salp uses](../CONTRIBUTING.md#data). Salp **never bundles Mojang's files**, such as textures, sounds or `blocks.json`. `apps/ide/build/vanillaAssets.mjs` fails the build if one slips in.
+Salp bundles schemas, commands and Molang queries from [`salplabs/data`](https://github.com/salplabs/data). They are under the MIT license, except for descriptions from Microsoft's documentation (CC BY 4.0). `data.json` pins [the commit that Salp uses](../CONTRIBUTING.md#data).
 
-Users download Mojang's `bedrock-samples` in **Settings → Vanilla Packs**. Salp uses only the full download, because the small one lacks textures. Web pages can't download it from GitHub, so users of the web app pick the ZIP themselves.
+**Don't bundle Mojang's files**, such as textures, sounds or `blocks.json`, and don't add them to tests. `apps/ide/build/vanillaAssets.mjs` fails the build if one is included. Tests that need them read a folder from an environment variable.
 
-Don't put Mojang's files into tests either. Tests that need them take a folder from an environment variable.
+Users download Mojang's `bedrock-samples` in **Settings → Vanilla Packs**. Salp uses the full download, because the small one has no textures. Web pages can't download it from GitHub, so users of the web app select the ZIP.
 
-## Newer versions than Salp knows
+## Unknown Minecraft versions
 
-A project may be made for a version that is newer than Salp's data. Salp then uses the newest data it has and doesn't warn about unknown members. For known versions, an unknown member is a warning, never an error: Mojang may have added it without telling anyone.
+For projects that target a newer version than Salp's data, Salp uses its newest data and doesn't report unknown members. For known versions, unknown members are warnings instead of errors, because Mojang sometimes adds members without documenting them.
 
-## Where Salp stores files
+## Storage
 
-User data goes into one folder:
+User data is in one folder:
 
 | System  | Folder                               |
 | ------- | ------------------------------------ |
@@ -22,9 +22,9 @@ User data goes into one folder:
 | Linux   | `$XDG_DATA_HOME/salp`                |
 | Windows | `%LOCALAPPDATA%\Salp`                |
 
-`SALP_DATA_HOME` changes it. Data of one project goes into `<project>/salp/.local`: `cache/`, `trash/` and `drafts/`.
+`SALP_DATA_HOME` overrides it. Project data is in `<project>/salp/.local`: `cache/`, `trash/` and `drafts/`.
 
-Each kind of data has a `StorageArea` in `crates/protocol`. Get paths from there, and add a new area instead of making up a folder. Only put something in a `cache` folder if Salp can create it again.
+Each kind of data has a `StorageArea` in `crates/protocol`, which provides its path. Add an area for new kinds of data. `cache` folders may only contain data that Salp can recreate.
 
 ## New Minecraft version
 
@@ -40,7 +40,7 @@ Work in a [checkout of the data](../CONTRIBUTING.md#data) that `data.local.json`
    cargo bedrock-data
    ```
 
-3. Check Mojang's own packs. Every error is a mistake in either our data or theirs, so look at each one:
+3. Check Mojang's packs. Each error is a mistake in our data or in the packs:
 
    ```sh
    cargo run --release -p salp_bedrock_catalog --example validate_packs -- <behavior_pack> <resource_pack>
@@ -67,8 +67,8 @@ Keep names that older versions still use. The [schema docs](https://github.com/s
 
 A field that holds a name but is a plain string in the schema gets no check, completion or navigation. `cargo vanilla-fields` finds such fields in Mojang's packs. For each one it prints the place, the kinds of name, how many values matched and a few examples. Run it after schema changes too.
 
-It only guesses: `stone` is a block, an item and a texture. Either give the field a [reference](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md), or add it to `plainFields.json` with a reason. Entries there go by file type (`*` for all) and place. In a place, `*` stands for one segment and `**` for any number. The command also lists entries that no longer match anything.
+Matches are guesses, because a name such as `stone` can be a block, an item or a texture. Either give the field a [reference](https://github.com/salplabs/data/blob/main/docs/schema-keywords.md), or add it to `plainFields.json` with a reason. Entries there have a file type (`*` for all) and a path, in which `*` matches one segment and `**` any number. The command also lists unused entries.
 
 ## Block shapes
 
-`bedrock/studio/voxel/blockModels.json` holds the shapes of all vanilla blocks that aren't simple cubes. We write them ourselves. Never copy or convert a model from Minecraft Java or from Mojang's packs. The [format](https://github.com/salplabs/data/blob/main/bedrock/studio/README.md#block-shapes) is described next to the file.
+`bedrock/studio/voxel/blockModels.json` contains the shapes of all vanilla blocks that aren't full cubes. They are our own work. Don't copy or convert models from Minecraft Java or Mojang's packs. The [format](https://github.com/salplabs/data/blob/main/bedrock/studio/README.md#block-shapes) is described next to the file.

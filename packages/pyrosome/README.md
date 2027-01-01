@@ -1,60 +1,59 @@
 # Pyrosome
 
-Salp's renderer. It draws every 3D view: models, particles, voxel worlds, items, texture sets, previews and the scenes of the website. WebGPU comes first, and WebGL2 takes over where WebGPU is missing or fails.
+Salp's 3D renderer for models, particles, voxel worlds, items, texture sets, previews and the scenes of the website. It uses WebGPU and falls back to WebGL2.
 
-Three.js is gone. The IDE build fails if it comes back.
+## Related code
 
-## Who owns what
-
-| Part                                                         | Owner                                           |
-| ------------------------------------------------------------ | ----------------------------------------------- |
-| Devices, shaders, uploads and drawing, for both backends     | `packages/pyrosome`                             |
-| Transforms, bounds, ray queries and editor guides on the CPU | `packages/scene`                                |
-| Compiling models, animation, Model Studio's viewport         | `packages/model-viewer`                         |
-| Simulating and sorting particles                             | `packages/particle-renderer`                    |
-| Streaming and drawing voxel worlds                           | `apps/ide/app/features/voxel-studio/engine`     |
-| Bringing text edits to previews, once per frame              | `apps/ide/app/shared/preview/documentFrames.ts` |
+| Part                                                          | Path                                            |
+| ------------------------------------------------------------- | ----------------------------------------------- |
+| Devices, shaders, uploads and drawing for both backends       | `packages/pyrosome`                             |
+| Transforms, bounds, ray casting and editor guides on the CPU  | `packages/scene`                                |
+| Model compilation, animation and the viewport of Model Studio | `packages/model-viewer`                         |
+| Particle simulation and sorting                               | `packages/particle-renderer`                    |
+| Streaming and drawing of voxel worlds                         | `apps/ide/app/features/voxel-studio/engine`     |
+| Applying text edits to previews once per frame                | `apps/ide/app/shared/preview/documentFrames.ts` |
 
 ## Rules
 
-- **Both backends show the same picture.** Shader arithmetic, binding order and layouts are written once and turned into GLSL and WGSL.
-- **A stream counts its revisions.** An edit uploads only the changed range. A view that missed a revision, or has a new device, uploads everything.
-- **A fast path needs a proof.** Plain boxes, particles that share their attributes and flat runs of terrain each have a smaller layout. An edit that breaks the proof falls back to the general path, so check each shortcut against an edit, an undo and a second view.
-- **Borrowed data stays valid only until the next frame.** Copy what you keep.
-- **A particle array may live in WebAssembly memory.** Respect its offset and length, and never transfer its buffer. The source is `bench/pack.rs`, whose first lines say how to build it again.
-- **Every build that ships the renderer uses `deviceLiterals.mjs`.** It inlines device constants and shrinks shaders.
-- **Device loss is normal.** Each view rebuilds its resources from what it already has.
+- Both backends must render identical pictures. Shader arithmetic, binding order and layouts are defined once and generated as GLSL and WGSL.
+- Streams have a revision. Edits upload only the changed range. A view that missed a revision or has a new device uploads everything.
+- Plain boxes, particles with shared attributes and flat runs of terrain have smaller layouts. An edit can make them invalid and switches to the general path. Test each of these with an edit, an undo and a second view.
+- Borrowed data is valid until the next frame. Copy what you keep.
+- Particle arrays can be views of WebAssembly memory. Respect their offset and length, and don't transfer their buffer. The source of the module is `bench/pack.rs`, which also explains how to build it.
+- Builds that ship the renderer must use `deviceLiterals.mjs`, which inlines device constants and minifies shaders.
+- After a device loss, each view recreates its resources from its own data.
+- The IDE build fails if Three.js is included.
 
-## Test and measure
+## Checks
 
 ```sh
 pnpm -C packages/pyrosome test
-pnpm -C packages/pyrosome size                 # every chunk, against its limit
-pnpm -C packages/pyrosome bench:browser        # compares pixels of both backends and the fallback
-pnpm -C packages/pyrosome bench:browser --stress --aa --loss   # also loses the device
+pnpm -C packages/pyrosome size                                 # size limits per chunk
+pnpm -C packages/pyrosome bench:browser                        # pixel comparison of both backends and the fallback
+pnpm -C packages/pyrosome bench:browser --stress --aa --loss   # includes device loss
 ```
 
-Compare a change with a checkout of the commit before it. Both need the same dependencies, the same release WebAssembly and identical `bench` folders.
+To compare with the parent commit, use a second checkout with the same dependencies, release WebAssembly and `bench` folder:
 
 ```sh
 CASES='studio:50000 model:50000' FRAMES=36 \
   pnpm -C packages/pyrosome bench:browser --stress --guard --baseline=<other checkout>
 ```
 
-This runs three pairs in alternating order, plus three pairs of the old build against itself to show the noise. It fails when pixels differ, when a structural limit is exceeded, or when all three pairs got slower by more than the noise.
+This runs three alternating pairs, and three pairs of the baseline against itself to measure noise. It fails if pixels differ, a structural limit is exceeded, or all three pairs are slower by more than the noise.
 
-| Variable            | Use                                                                  |
-| ------------------- | -------------------------------------------------------------------- |
-| `CASES`             | What to draw, as `<case>:<size>`. `browser.mjs` has the default list |
-| `RATE=6`            | Slow the CPU down, as on a phone                                     |
-| `BACKENDS='gpu gl'` | Which backends, and in which order                                   |
-| `RAW=1`             | Print every frame                                                    |
-| `CHROME_PATH`       | Another browser                                                      |
+| Variable            | Use                                                       |
+| ------------------- | --------------------------------------------------------- |
+| `CASES`             | Scenes as `<case>:<size>`. `browser.mjs` has the defaults |
+| `RATE=6`            | CPU throttling                                            |
+| `BACKENDS='gpu gl'` | Backends and their order                                  |
+| `RAW=1`             | Print every frame                                         |
+| `CHROME_PATH`       | Browser to use                                            |
 
-Times of two WebGL contexts in one page include waiting for each other. A browser without a window draws at 60 Hz, so it can't prove 120 Hz.
+Times of two WebGL contexts in one page include waiting for each other. Headless browsers render at 60 Hz, so they can't verify 120 Hz.
 
-## Tried and dropped
+## Rejected approaches
 
-- Terrain as instance attributes, or with an index buffer that shares corners: slower on WebGL2.
+- Terrain as instance attributes or with an index buffer: slower on WebGL2.
 - Sorting particles with distance buckets or one large histogram: slower than the two stable radix passes.
-- One scheduler for both entity backends: no smaller, and an extra call in the hot loop.
+- One scheduler for both entity backends: same size, with an additional call in the hot loop.

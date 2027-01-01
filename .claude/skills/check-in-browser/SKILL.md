@@ -1,29 +1,29 @@
 ---
 name: check-in-browser
-description: Tries the built web app in Chromium and WebKit without opening a window, by clicking, typing and reading the page. Use to confirm a UI change or reproduce a UI bug in a real browser, and when a fix depends on focus, layout, input or WebKit.
+description: Tests the built web app in headless Chromium and WebKit with real input events. Use to confirm a UI change or reproduce a UI bug in a browser, and when a fix depends on focus, layout, input or WebKit.
 ---
 
 # Check in the browser
 
-Component tests run without a real layout or real focus. This runs the built app headless, on a made-up project, and touches nothing of the user's.
+Component tests have no real layout or focus. This runs the built app headless with a generated project.
 
-## Build once
+## Build
 
 ```sh
 pnpm build:wasm --release      # once per checkout
 pnpm -C apps/ide exec vp build --outDir <temporary folder> --emptyOutDir
 ```
 
-## An action that the bench knows
+## Actions covered by the benchmark
 
 ```sh
 pnpm -C apps/ide bench:ui --quick --dist=<folder> --only="switch tab"
 pnpm -C apps/ide bench:ui --quick --dist=<folder> --only="switch tab" --browser=webkit
 ```
 
-It fails if it can't find something on the page. The names are the keys of `apps/ide/bench/limits.json`. `node bench/visual.mjs --dist=<folder> --picture=<path>` in `apps/ide` does the same for the Visual Editor and writes screenshots.
+The names are the keys of `apps/ide/bench/limits.json`. The run fails if an element isn't found. For the Visual Editor, `node bench/visual.mjs --dist=<folder> --picture=<path>` in `apps/ide` also saves screenshots.
 
-## Anything else
+## Other actions
 
 Write a small script in `apps/ide/bench` and run it with `node <script> <folder>`:
 
@@ -56,9 +56,9 @@ for (const open of [openBrowser, openWebKit]) {
 await server.close()
 ```
 
-- `evaluate` takes one expression. WebKit can't run several statements, so wrap them in a function.
-- Wait for what you expect to see, not for a fixed time. `measure` in `ui.mjs` has helpers to copy for finding and clicking.
-- `CHROME_PATH` and `WEBKIT_PATH` name other browsers. WebKit needs a Mac with Playwright's build. Without it, say that WebKit wasn't checked.
-- It is not the desktop app: files and the language server run in the browser.
+- `evaluate` takes one expression. Wrap several statements in a function.
+- Wait for a condition instead of a fixed time. `measure` in `ui.mjs` has helpers for finding and clicking elements.
+- `CHROME_PATH` and `WEBKIT_PATH` select the browsers. WebKit needs a Mac with Playwright's build. If it isn't available, report that WebKit wasn't tested.
+- Files and the language server run in the browser, unlike in the desktop app.
 
-Delete the builds and the script. Report what you did, in which browsers, and what you saw.
+Delete the builds and the script afterwards. Report the actions, browsers and results.
