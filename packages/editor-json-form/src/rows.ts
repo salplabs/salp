@@ -25,7 +25,7 @@ export class Rows {
   parent = new Int32Array(64)
   /** Its place among its siblings, the place of an absent setting in the schema, or the number of the problem. */
   detail = new Int32Array(64)
-  /** What the value itself has to look like, if anybody knows. Only live rows retain shapes. */
+  /** What the value itself has to look like, if anybody knows. Empty behind the last row. */
   readonly shape: (Shape | null)[] = []
 
   clear(): void {
@@ -59,6 +59,14 @@ export class Rows {
     for (const name of ['entry', 'parent', 'detail'] as const) this[name] = grown(this[name], count)
   }
 
+  /**
+   * Lets go of the shapes of rows that are gone, if there were `before` rows. Their places stay,
+   * because an array that got shorter is allocated again for the next rows.
+   */
+  release(before: number): void {
+    this.shape.fill(null, this.count, before)
+  }
+
   /** Puts all rows of `from` in the place of those from `first` to `end`. */
   splice(first: number, end: number, from: Rows): void {
     const { count, shape } = this
@@ -76,7 +84,7 @@ export class Rows {
     for (const name of COLUMNS) this[name].set(from[name].subarray(0, from.count), first)
     for (let row = 0; row < from.count; row++) shape[first + row] = from.shape[row]!
     this.count = count + grown
-    if (grown < 0) shape.length = this.count
+    this.release(count)
   }
 
   /** The first row behind a row and everything that is listed in it. */
