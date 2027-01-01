@@ -76,8 +76,6 @@ pub enum Commands {
         targets: Vec<String>,
         #[arg(long)]
         strict: bool,
-        #[arg(long, hide = true, conflicts_with = "once")]
-        watch: bool,
         /// Build once without watching project files
         #[arg(long)]
         once: bool,
@@ -110,7 +108,6 @@ pub enum Commands {
         reload: Option<salp_bds::ReloadPolicy>,
     },
     /// Build and package packs into `.mcaddon`, `.mcpack`, `.mcworld` or `.mctemplate` archives
-    #[command(alias = "bundle")]
     Export {
         /// Build profile from `salp.profiles`, or a built-in (`dev`, `server`, `device`, `release`)
         #[arg(long, default_value = salp_project_config::RELEASE_PROFILE)]
@@ -137,16 +134,16 @@ pub enum Commands {
         output: Option<String>,
         /// Export channel, instead of the profile's: its builds have their own UUIDs and
         /// a version that rises with every change
-        #[arg(long, alias = "export-channel")]
+        #[arg(long)]
         channel: Option<String>,
         /// Export without a channel: packs keep the UUIDs and versions of their manifests
         #[arg(long, conflicts_with = "channel")]
         no_channel: bool,
         /// Use at least this version on the channel, A.B.C; versions still always advance
-        #[arg(long, alias = "export-version")]
+        #[arg(long)]
         min_version: Option<String>,
         /// Shared version history file (default: your user profile, outside caches)
-        #[arg(long, alias = "export-state")]
+        #[arg(long)]
         state: Option<String>,
         /// Version by this number instead of a history file: a CI run number, which
         /// must grow with every build of `--build-scope`
@@ -199,9 +196,6 @@ pub enum Commands {
     },
     /// Check project setup, Bedrock files, JavaScript/TypeScript types and plugin rules
     Check(CheckArgs),
-    // Keep the spelling for JSON error reports, including in watch mode.
-    #[command(hide = true)]
-    Lint(CheckArgs),
     /// Check the project and make the exports of a build profile, for CI services.
     /// On GitHub Actions, pull requests and branches get their own export channel,
     /// and tags keep the UUIDs and versions of the manifests.
@@ -302,7 +296,6 @@ impl Cli {
             Commands::Check(args) if args.json || args.format == CliLintFormat::Json => {
                 Some("check")
             }
-            Commands::Lint(args) if args.json || args.format == CliLintFormat::Json => Some("lint"),
             Commands::Ci(CiArgs {
                 action: Some(CiAction::Init { json: true, .. }),
                 ..
@@ -343,7 +336,6 @@ pub enum DraftAction {
         prefer: Option<CliDraftSide>,
     },
     /// Drop a draft, or its changes to some files
-    #[command(alias = "discard")]
     Reject { name: String, paths: Vec<String> },
 }
 
@@ -842,13 +834,6 @@ mod tests {
     #[test]
     fn draft_commands_take_files_and_options_in_any_place() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap();
-        assert!(matches!(
-            parse(&["salp", "draft", "discard", "moth"]).command,
-            Commands::Draft {
-                action: DraftAction::Reject { .. },
-                ..
-            }
-        ));
         let cli = parse(&[
             "salp",
             "draft",
@@ -884,48 +869,45 @@ mod tests {
     }
 
     #[test]
-    fn check_and_legacy_lint_accept_the_same_validation_options() {
-        for command in ["check", "lint"] {
-            let cli = Cli::try_parse_from([
-                "salp",
-                command,
-                "BP/entities",
-                "--config",
-                "custom.json",
-                "--fix",
-                "--unsafe-fixes",
-                "--category",
-                "language",
-                "--category",
-                "plugin",
-                "--format",
-                "github",
-                "--deny-warnings",
-                "--timings",
-                "--no-cache",
-                "-q",
-                "--watch",
-            ])
-            .unwrap();
-            let (Commands::Check(args) | Commands::Lint(args)) = cli.command else {
-                panic!("expected a project validation command");
-            };
-            assert_eq!(args.config, "custom.json");
-            assert_eq!(args.paths, ["BP/entities"]);
-            assert!(args.fix && args.unsafe_fixes && args.deny_warnings && args.timings);
-            assert!(args.no_cache && args.quiet && args.watch);
-            assert!(matches!(
-                args.categories.as_slice(),
-                [CliLintCategory::Language, CliLintCategory::Plugin]
-            ));
-            assert_eq!(args.format, CliLintFormat::Github);
-            for json_flag in [vec!["--json"], vec!["--format", "json"]] {
-                let cli =
-                    Cli::try_parse_from(["salp", command].into_iter().chain(json_flag)).unwrap();
-                assert_eq!(cli.json_command(), Some(command));
-            }
-            assert!(Cli::try_parse_from(["salp", command, "--json", "--format", "json"]).is_err());
+    fn check_accepts_validation_options() {
+        let cli = Cli::try_parse_from([
+            "salp",
+            "check",
+            "BP/entities",
+            "--config",
+            "custom.json",
+            "--fix",
+            "--unsafe-fixes",
+            "--category",
+            "language",
+            "--category",
+            "plugin",
+            "--format",
+            "github",
+            "--deny-warnings",
+            "--timings",
+            "--no-cache",
+            "-q",
+            "--watch",
+        ])
+        .unwrap();
+        let Commands::Check(args) = cli.command else {
+            panic!("expected a project validation command");
+        };
+        assert_eq!(args.config, "custom.json");
+        assert_eq!(args.paths, ["BP/entities"]);
+        assert!(args.fix && args.unsafe_fixes && args.deny_warnings && args.timings);
+        assert!(args.no_cache && args.quiet && args.watch);
+        assert!(matches!(
+            args.categories.as_slice(),
+            [CliLintCategory::Language, CliLintCategory::Plugin]
+        ));
+        assert_eq!(args.format, CliLintFormat::Github);
+        for json_flag in [vec!["--json"], vec!["--format", "json"]] {
+            let cli = Cli::try_parse_from(["salp", "check"].into_iter().chain(json_flag)).unwrap();
+            assert_eq!(cli.json_command(), Some("check"));
         }
+        assert!(Cli::try_parse_from(["salp", "check", "--json", "--format", "json"]).is_err());
     }
 
     #[test]
@@ -938,17 +920,10 @@ mod tests {
                 .any(|line| line.trim_start().starts_with("check ")),
             "{help}"
         );
-        assert!(
-            !help
-                .lines()
-                .any(|line| line.trim_start().starts_with("lint ")),
-            "{help}"
-        );
-        assert!(command.find_subcommand("lint").unwrap().is_hide_set());
+        assert!(Cli::try_parse_from(["salp", "lint"]).is_err());
         let completion = crate::tools::completions::completion_command();
         assert!(completion.find_subcommand("check").is_some());
         assert!(completion.find_subcommand("check-data").is_none());
-        assert!(completion.find_subcommand("lint").is_none());
         for shell in [
             clap_complete::Shell::Bash,
             clap_complete::Shell::Zsh,
@@ -964,17 +939,15 @@ mod tests {
 
     #[test]
     fn dev_watches_unless_once_is_requested() {
-        for args in [vec!["salp", "dev"], vec!["salp", "dev", "--watch"]] {
-            let cli = Cli::try_parse_from(args).unwrap();
-            assert!(matches!(cli.command, Commands::Dev { once: false, .. }));
-        }
+        let cli = Cli::try_parse_from(["salp", "dev"]).unwrap();
+        assert!(matches!(cli.command, Commands::Dev { once: false, .. }));
         let cli = Cli::try_parse_from(["salp", "dev", "--once"]).unwrap();
         assert!(matches!(cli.command, Commands::Dev { once: true, .. }));
-        assert!(Cli::try_parse_from(["salp", "dev", "--once", "--watch"]).is_err());
+        assert!(Cli::try_parse_from(["salp", "dev", "--watch"]).is_err());
     }
 
     #[test]
-    fn parses_export_formats_packs_and_the_bundle_alias() {
+    fn parses_export_formats_packs_and_channel() {
         for (format, name) in [
             (ArchiveFormat::Mcworld, "mcworld"),
             (ArchiveFormat::Mctemplate, "mctemplate"),
@@ -997,7 +970,7 @@ mod tests {
             ));
         }
 
-        let cli = Cli::try_parse_from(["salp", "bundle"]).expect("bundle stays an alias");
+        let cli = Cli::try_parse_from(["salp", "export"]).unwrap();
         assert!(matches!(
             cli.command,
             Commands::Export {
@@ -1015,20 +988,14 @@ mod tests {
             "mcpack",
             "--packs",
             "behaviorPack,resourcePack",
-            "--export-channel",
+            "--channel",
             "pr-1",
-            "--export-version",
-            "1.2.3",
-            "--export-state",
-            "state.json",
         ])
         .unwrap();
         let Commands::Export {
             format,
             packs,
             channel,
-            min_version,
-            state,
             ..
         } = cli.command
         else {
@@ -1037,8 +1004,6 @@ mod tests {
         assert_eq!(format, Some(ArchiveFormat::Mcpack));
         assert_eq!(packs.unwrap(), ["behaviorPack", "resourcePack"]);
         assert_eq!(channel.as_deref(), Some("pr-1"));
-        assert_eq!(min_version.as_deref(), Some("1.2.3"));
-        assert_eq!(state.as_deref(), Some("state.json"));
 
         let export = |args: &[&str]| Cli::try_parse_from([&["salp", "export"], args].concat());
         assert!(matches!(

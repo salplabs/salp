@@ -22,7 +22,6 @@ use crate::cli::CliLintFormat;
 use crate::native_host::CliHost;
 
 pub struct LintArgs {
-    pub command: &'static str,
     pub config: String,
     pub paths: Vec<String>,
     pub fix: LintFixMode,
@@ -51,7 +50,7 @@ pub async fn run(args: LintArgs) -> Result<()> {
                     .downcast_ref::<super::report::ReportedFailure>()
                     .is_none()
             {
-                super::report::failure(args.command, &error)?;
+                super::report::failure("check", &error)?;
             }
             eprintln!("{error:?}");
         }
