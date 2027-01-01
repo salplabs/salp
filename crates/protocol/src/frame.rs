@@ -12,8 +12,7 @@
 //! zero padding before it, so typed-array views over blob bytes need no copy.
 //!
 //! Inside a frame a blob serializes as `{"$salp:blob": index}`. Outside one
-//! (CLI `--json`, agent tools, logs) it serializes as a base64 string, and
-//! both forms deserialize.
+//! (CLI `--json`, agent tools, logs) it serializes as a base64 string.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -138,7 +137,11 @@ impl<'de> Deserialize<'de> for Blob {
                     .ok_or_else(|| de::Error::custom(format!("frame has no blob {index}")))
             }
         }
-        deserializer.deserialize_any(BlobVisitor)
+        if INCOMING.with(|incoming| incoming.borrow().is_some()) {
+            deserializer.deserialize_map(BlobVisitor)
+        } else {
+            deserializer.deserialize_str(BlobVisitor)
+        }
     }
 }
 
@@ -292,11 +295,10 @@ mod tests {
         let json = serde_json::to_string(&message).unwrap();
         assert_eq!(json, r#"{"type":"write","path":"a.png","contents":"AA=="}"#);
         assert_eq!(serde_json::from_str::<Message>(&json).unwrap(), message);
-        // A frame still accepts base64 written by an older client.
         let mut frame = (json.len() as u32).to_le_bytes().to_vec();
         frame.extend_from_slice(json.as_bytes());
         frame.extend_from_slice(&0u32.to_le_bytes());
-        assert_eq!(decode::<Message>(&frame).unwrap(), message);
+        assert!(decode::<Message>(&frame).is_err());
     }
 
     #[test]
