@@ -132,28 +132,36 @@ it('saves settings through the open config and keeps them on Save All', async ()
   }
 })
 
-it('saves the first keystroke on blur before the dirty count updates', async () => {
-  const scope = createLifetime()
-  const page = scope.run(useIdeIndexPage)
-  const { documents } = page.editor
-  const saveAll = vi.fn()
-  try {
-    await vi.waitFor(() => expect(page.library.visible).toBe(true))
-    updatePreference('autoSave', 'focusChange')
-    page.editorRef[1]({ saveAll, saveActive: vi.fn(), closeFile: vi.fn() })
-    documents.open({ path: 'first.txt', content: '' })
-    await whenSettled()
-    const file = documents.getResource('first.txt')!.document
-    file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('a') }] })
-    expect(documents.dirtyCount()).toBe(0)
-    window.dispatchEvent(new Event('blur'))
-    expect(saveAll).toHaveBeenCalledOnce()
-  } finally {
-    resetPreference('autoSave')
-    scope.dispose()
-    await documents.dispose()
+it.each(['blur', 'leave'])(
+  'saves the first keystroke before the dirty count updates on %s',
+  async entry => {
+    const scope = createLifetime()
+    const page = scope.run(useIdeIndexPage)
+    const { documents } = page.editor
+    const saveAll = vi.fn()
+    try {
+      await vi.waitFor(() => expect(page.library.visible).toBe(true))
+      updatePreference('autoSave', 'focusChange')
+      page.editorRef[1]({ saveAll, saveActive: vi.fn(), closeFile: vi.fn() })
+      documents.open({ path: 'first.txt', content: '' })
+      await whenSettled()
+      const file = documents.getResource('first.txt')!.document
+      file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('a') }] })
+      expect(documents.dirtyCount()).toBe(0)
+      if (entry === 'blur') window.dispatchEvent(new Event('blur'))
+      else {
+        const leaving = page.shell.withDirtyGuard(vi.fn())
+        page.dialogs.resolveDirty('save')
+        await leaving
+      }
+      expect(saveAll).toHaveBeenCalledOnce()
+    } finally {
+      resetPreference('autoSave')
+      scope.dispose()
+      await documents.dispose()
+    }
   }
-})
+)
 
 it('runs app chords from the page but not from form fields, and leaves editor chords to the editor', async () => {
   localStorage.clear()
