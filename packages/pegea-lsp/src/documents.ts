@@ -2,10 +2,10 @@ import { LabelSet } from '@salplabs/pegea'
 import {
   mapPosition,
   type ChangeRange,
+  type Changes,
   type EditorDocument,
   type MarkSet,
-  type Text,
-  type Update
+  type Text
 } from '@salplabs/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
 import type { LspConnection } from './connection'
@@ -73,10 +73,9 @@ export class OpenDocument {
     readonly languageId: string,
     readonly document: EditorDocument
   ) {
-    this.#cleanups = [
-      ...[this.colors, this.swatches, this.hints].map(marks => document.track(marks)),
-      document.subscribe(this.#updated)
-    ]
+    // It follows the text like the marks do. As a listener, it would hear of an edit after some
+    // that ask the server about the new text at once.
+    this.#cleanups = [this.colors, this.swatches, this.hints, this].map(it => document.track(it))
   }
 
   /** What a request is about. Take it at the same time as the request is made. */
@@ -161,9 +160,9 @@ export class OpenDocument {
     return Math.max(0, this.#log.length - this.document.version + version)
   }
 
-  readonly #updated = (update: Update): void => {
-    const { before, after, changes } = update
-    if (!changes.length || !this.owner.connection.isReady) return
+  /** @internal */
+  apply(changes: Changes, after: Text, before: Text): void {
+    if (!this.owner.connection.isReady) return
     // Keep the mapping after the sent text expires, without retaining its chunks.
     const ranges = this.#log.length === LONGEST_LOG ? this.#log.shift()! : []
     ranges.length = changes.length

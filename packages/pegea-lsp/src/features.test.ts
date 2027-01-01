@@ -277,6 +277,26 @@ it('asks again when more is deleted than was typed since the list was made', asy
   expect(requests()).toBe(2)
 })
 
+it('asks about the text that the server has, also right after a deletion', async () => {
+  const { type, answer, server, model, press } = await open('{"":1}', { caret: 2 })
+  const edit = (line: number, character: number) => ({
+    label: 'format_version',
+    textEdit: {
+      newText: '"format_version"',
+      range: { start: { line: 0, character: 1 }, end: { line, character } }
+    }
+  })
+  type('f')
+  await answer([edit(0, 4)])
+  model.edit({ changes: [{ from: 2, to: 3, insert: model.text.create('') }] })
+  const sent = server.methods().filter(name => !name.startsWith('$/'))
+  expect(sent.slice(-2)).toEqual(['textDocument/didChange', 'textDocument/completion'])
+  expect(server.texts.get(URI)).toBe('{"":1}')
+  await answer([edit(0, 3)])
+  press('Enter')
+  expect(model.text.toString()).toBe('{"format_version":1}')
+})
+
 it('narrows a complete list of names behind their namespace without asking', async () => {
   const { type, answer, requests, shown, press, model } = await open('{ "": 1 }', { caret: 3 })
   type('m')
