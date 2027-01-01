@@ -1953,6 +1953,14 @@ mod tests {
         }
     }
 
+    // On coarse clocks the probe folder and its first entry can get the
+    // same timestamp. Start it a tick behind before expecting a record.
+    fn age_probe(project: &std::path::Path) {
+        let probe = project.join(walk_record_path("probe").with_extension("").as_str());
+        std::fs::create_dir_all(&probe).unwrap();
+        age(&probe);
+    }
+
     fn age(path: &std::path::Path) {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         if path.is_dir() {
@@ -1993,6 +2001,7 @@ mod tests {
             count: Default::default(),
         };
         let listed = |fs: &Listings| fs.count.swap(0, std::sync::atomic::Ordering::Relaxed);
+        age_probe(&project);
         discover_pack_files(&fs, &config).await.unwrap();
         // The packs' three folders, each once.
         assert_eq!(listed(&fs), 3);
@@ -2047,6 +2056,7 @@ mod tests {
                 .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
                 .unwrap();
             let native = salp_fs::NativeFs::new(&project);
+            age_probe(&project);
             discover_pack_files(&native, &config).await.unwrap();
             std::fs::create_dir_all(&shared).unwrap();
             std::fs::write(shared.join("c.json"), b"{}").unwrap();
@@ -2076,6 +2086,7 @@ mod tests {
         draft.write(added, b"{}").await.unwrap();
         let sources = std::sync::Arc::new(crate::WorkspaceSources::default());
         let session = sources.filesystem(draft.clone());
+        age_probe(dir.path());
         for _ in 0..2 {
             let files = discover_pack_files(project.as_ref(), &config)
                 .await
@@ -2105,6 +2116,7 @@ mod tests {
         let config = parse_project_config(r#"{"name":"t","packs":{"behaviorPack":"BP"}}"#).unwrap();
         let fs = salp_fs::NativeFs::new(dir.path());
         let discover = async |outputs: &[&str]| {
+            age_probe(dir.path());
             let outputs = outputs.iter().map(Utf8PathBuf::from).collect();
             let excluded = SourceExclusions::with_outputs(&fs, Some(&config), outputs).await;
             let files = discover_pack_files_with_exclusions(&fs, &config, &excluded)
