@@ -127,15 +127,28 @@ impl WordCounts {
             let next = text[end..].chars().next().map_or(0, char::len_utf8);
             start..end + next
         };
-        let old = &before[window(before, change.old_end)];
-        let new = &after[window(after, change.new_end)];
-        let [old, new] = [old, new].map(|text| self.named.words(text));
+        let previous = window(before, change.old_end);
+        let mut old = self.named.words(&before[previous.clone()]);
+        let mut new = self.named.words(&after[window(after, change.new_end)]);
+        // Outside these whole words the texts agree. For a large replacement,
+        // rule out words used there in one pass instead of searching per word.
+        const MAX_SEARCHES: usize = 8;
+        let many = old.len() + new.len() > MAX_SEARCHES
+            && old.symmetric_difference(&new).nth(MAX_SEARCHES).is_some();
+        if many {
+            for text in [&before[..start], &before[previous.end..]] {
+                for word in self.named.words(text) {
+                    old.remove(&word);
+                    new.remove(&word);
+                }
+            }
+        }
         let mut changed = false;
         for (words, others, text, added) in [(&old, &new, after, false), (&new, &old, before, true)]
         {
-            for &(word, prefix) in words {
+            for &(word, prefix) in words.difference(others) {
                 // The file counts once, however often it has the word.
-                if others.contains(&(word, prefix)) || self.has_word(text, word, prefix) {
+                if !many && self.has_word(text, word, prefix) {
                     continue;
                 }
                 changed |= self.count(word, prefix, added);
@@ -146,6 +159,8 @@ impl WordCounts {
 
     /// Whether `text` still has a word it had around an edit.
     fn has_word(&self, text: &str, word: &str, prefix: bool) -> bool {
+        #[cfg(test)]
+        tests::SEARCHES.set(tests::SEARCHES.get() + 1);
         memchr::memmem::find_iter(text.as_bytes(), word).any(|at| {
             let start = word_start(text, at);
             if !text[start..at].trim_start_matches(['/', '.']).is_empty() {
@@ -313,6 +328,28 @@ pub(crate) fn trim(word: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn replacing_many_words_does_not_search_the_file_for_each_one() {
+        let text = |prefix| {
+            let lines: String = (0..100).map(|i| format!("say {prefix}{i}\n")).collect();
+            Revision::from(format!("say aaa0\n{lines}say bbb0\n"))
+        };
+        let (before, after) = (text("aaa"), text("bbb"));
+        let mut counts = WordCounts::new(Named::Files);
+        counts.change(None, Some(&before));
+        SEARCHES.set(0);
+        assert!(counts.change(Some(&before), Some(&after)));
+        assert_eq!(SEARCHES.get(), 0);
+        assert!(counts.writes("aaa0") && !counts.writes("aaa1"));
+        assert!(counts.writes("bbb1"));
+        assert!(counts.change(Some(&after), None));
+        assert!(!counts.writes("bbb0"));
+    }
 
     #[test]
     fn names_have_a_letter_and_a_dot_or_colon() {
