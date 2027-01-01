@@ -44,6 +44,23 @@ describe('files that stay open', () => {
     client.dropFile(uri)
     expect(project.storeText).not.toHaveBeenCalled()
   })
+
+  it.each([false, true])(
+    'keeps deleted files out of the index on close (full scan: %s)',
+    async everything => {
+      const { client, project } = await connectProject()
+      const other = uriOf('b.json')
+      for (const file of [uri, other]) {
+        client.hold(file, 'json', new EditorDocument('{}'))
+        client.follows(file)
+      }
+      client.storedOutside({ paths: everything ? [] : ['a.json'], everything })
+      client.dropFile(uri)
+      expect(project.storeText).not.toHaveBeenCalled()
+      client.dropFile(other)
+      expect(project.storeText).toHaveBeenCalledTimes(everything ? 0 : 1)
+    }
+  )
 })
 
 describe('problems', () => {

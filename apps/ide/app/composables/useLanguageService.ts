@@ -460,6 +460,7 @@ export function useLanguageService(options: UseLanguageServiceOptions) {
         onConnectionError: cause => scheduleRecovery(project, generation, cause),
         onOutsideChanges: changes => {
           if (!connectGate.isCurrent(generation)) return
+          ownedClient?.storedOutside(changes)
           indexRevision[1](++indexVersion)
           options.onOutsideChanges?.(changes)
         },

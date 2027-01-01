@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   clients: [] as Array<{
     disconnect: ReturnType<typeof vi.fn>
     stored: ReturnType<typeof vi.fn>
+    storedOutside: ReturnType<typeof vi.fn>
     follows: ReturnType<typeof vi.fn>
   }>,
   clientOptions: [] as Array<Record<string, any>>,
@@ -80,6 +81,7 @@ vi.mock('~/workbench/lsp/ideLanguageClient', () => ({
   IdeLanguageClient: class {
     readonly disconnect = vi.fn()
     readonly stored = vi.fn()
+    readonly storedOutside = vi.fn()
     readonly follows = vi.fn(() => false)
     private readonly initialization = mocks.nextInitialization ?? Promise.resolve(null)
 
@@ -602,6 +604,7 @@ describe('files other programs change', () => {
     flush()
     expect(lsp.indexRevision[0]()).toBe(before + 1)
     expect(onOutsideChanges).toHaveBeenCalledExactlyOnceWith(changes)
+    expect(mocks.clients.at(-1)!.storedOutside).toHaveBeenCalledExactlyOnceWith(changes)
 
     // A connection that was given up has nothing to say about this project.
     await lsp.disconnect()

@@ -1,5 +1,6 @@
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
 import type { EditorDocument } from '@salplabs/pegea'
+import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
 import { LANGUAGE_INITIALIZATION } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
@@ -179,6 +180,15 @@ export class IdeLanguageClient extends LanguageClient {
   /** The server got the text of the file, or the file is gone. */
   stored(uri: string): void {
     this.unstored.delete(uri)
+  }
+
+  /** Closing a tab must not put back a file the server just saw disappear. */
+  storedOutside({ paths, everything }: OutsideChanges): void {
+    if (everything) return this.unstored.clear()
+    for (const path of paths) {
+      if (!this.unstored.size) break
+      this.stored(this.project.toFileUri(path))
+    }
   }
 
   override async findDefinition(

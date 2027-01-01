@@ -220,7 +220,7 @@ describe('useIdeDocumentPersistence', () => {
         writeFile: (path, operation) => documents.controller.write(path, operation),
         workspace: createTestProjectWorkspace({
           id: 'jigsaw',
-          session: { applyChanges: vi.fn(async () => {}) },
+          session: { applyChanges: vi.fn(async () => ({ revision: 42 })) },
           fs: { exists: async () => true, readText: async () => disk, writeText }
         }) as never,
         documents: documents as never,
@@ -248,6 +248,7 @@ describe('useIdeDocumentPersistence', () => {
         expect(writeText).not.toHaveBeenCalled()
         expect(notifyWorkspaceFileChange.mock.calls.at(-1)?.slice(0, 2)).toEqual([path, next])
         await handle.resource.save()
+        expect(notifyWorkspaceFileChange).toHaveBeenLastCalledWith(path, next, { revision: 42 })
         expect(disk).toBe(next)
         expect(document.dirty.value).toBe(false)
         expect(toastAdd).not.toHaveBeenCalled()

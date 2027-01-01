@@ -55,7 +55,7 @@ export type IdeDocumentPersistenceOptions = {
   notifyWorkspaceFileChange: (
     path: string,
     source: string | null,
-    options?: { emitAssetChange?: boolean }
+    options?: { emitAssetChange?: boolean; revision?: number }
   ) => Promise<void>
   captureFileChangeNotifications?: CaptureFileChangeNotifications
   emitAssetChange: (change: Omit<AssetChange, 'revision'>) => void
@@ -284,20 +284,23 @@ export function useIdeDocumentPersistence(options: IdeDocumentPersistenceOptions
       if (!isCurrentOverlayScope(scope)) return
       // Re-read after queued overlays finish, so a save cannot replace a newer edit.
       const current = options.documents.getResource(path)
+      const overlay = current && !isSavedRevision()
       await dispatchWorkspaceMutations(
         {
           session: opened.session,
           fs: scope.operation.fs,
           isCurrent: () => isCurrentOverlayScope(scope),
-          notifyLsp: async (changedPath, source) => {
-            if (isCurrentOverlayScope(scope)) await scope.notify(changedPath, source)
+          notifyLsp: async (changedPath, source, revision) => {
+            if (!isCurrentOverlayScope(scope)) return
+            if (overlay) await scope.notify(changedPath, source)
+            else await scope.notify(changedPath, source, { revision })
           },
           scheduleWatch: () => {
             if (isCurrentOverlayScope(scope)) options.scheduleWatchBuild(path)
           }
         },
         [
-          current && !isSavedRevision()
+          overlay
             ? { kind: 'change', path, content: current.snapshot().source }
             : { kind: 'save', path, content }
         ]
