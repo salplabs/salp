@@ -2264,8 +2264,11 @@ impl BedrockSchemaContext {
             if self.answers_match(&held.reads) {
                 record_reads(&held.reads);
                 let mut entries = self.schema_values.write().unwrap();
-                if let Some(held) = entries.iter_mut().find(|held| same(held)) {
-                    held.data = data;
+                if let Some(entry) = entries
+                    .iter_mut()
+                    .find(|entry| entry.data == held.data && same(entry))
+                {
+                    entry.data = data;
                 }
                 return held.values;
             }
@@ -3602,6 +3605,69 @@ mod tests {
     fn project(context: &BedrockSchemaContext, mut schema: Value, validation: bool) -> Value {
         project_schema(&mut schema, context, validation).unwrap();
         schema
+    }
+
+    #[test]
+    fn undo_cannot_validate_a_list_replaced_by_a_rename() {
+        const ENTITIES: &str =
+            "bedrock/schema/general/reference/identifiers.json#/definitions/entity_identifiers";
+
+        #[derive(Debug)]
+        struct Undo {
+            catalog: crate::BedrockCatalog,
+            renamed: BedrockSchemaContext,
+            worker: std::sync::Once,
+        }
+
+        impl SchemaReferenceSource for Undo {
+            fn reference_values(&self, kind: &str, _: Option<&str>, key: &str) -> Vec<String> {
+                if (kind, key) != ("entity", "identifier") {
+                    return Vec::new();
+                }
+                // Finish the older worker while the undo checks the original list.
+                self.worker.call_once(|| {
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| {
+                            let names = self
+                                .catalog
+                                .schema_reference_values(ENTITIES, &self.renamed);
+                            assert!(names.contains("demo:troll"));
+                        });
+                    });
+                });
+                vec!["demo:goblin".into()]
+            }
+
+            fn block_state_domains(&self, _: &str) -> Option<BTreeMap<String, Vec<Value>>> {
+                None
+            }
+        }
+
+        let catalog = crate::BedrockCatalog::bundled().unwrap();
+        let entities = |name: &str| {
+            Arc::new(References(BTreeMap::from([(
+                (
+                    "entity".into(),
+                    "BP/entities/a.json".into(),
+                    "identifier".into(),
+                ),
+                vec![name.into()],
+            )])))
+        };
+        let original = fixture_context(Default::default(), &[], Default::default())
+            .with_references(Some(entities("demo:goblin")), Default::default());
+        let names = |context| catalog.schema_reference_values(ENTITIES, context);
+        assert!(names(&original).contains("demo:goblin"));
+        let renamed = original.with_references(Some(entities("demo:troll")), Default::default());
+        let undo = Arc::new(Undo {
+            catalog: catalog.clone(),
+            renamed: renamed.clone(),
+            worker: std::sync::Once::new(),
+        });
+        let restored = renamed.with_references(Some(undo.clone()), Default::default());
+        assert!(names(&restored).contains("demo:goblin"));
+        assert!(undo.worker.is_completed());
+        assert!(names(&restored).contains("demo:goblin"));
     }
 
     #[test]
