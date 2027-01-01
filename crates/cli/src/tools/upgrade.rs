@@ -453,10 +453,8 @@ fn replace_binary(executable: &Path, archive: &[u8], asset: &str, version: &str)
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).into_diagnostic()?;
     }
-    let replacement_version = Command::new(&staged)
-        .arg("--version")
-        .output()
-        .into_diagnostic()?;
+    let replacement_version =
+        retry_while_busy(|| Command::new(&staged).arg("--version").output()).into_diagnostic()?;
     if !replacement_version.status.success()
         || String::from_utf8_lossy(&replacement_version.stdout).trim() != format!("salp {version}")
     {
@@ -488,6 +486,20 @@ fn replace_binary(executable: &Path, archive: &[u8], asset: &str, version: &str)
         fs::write(resource_dir.join(name), bytes).into_diagnostic()?;
     }
     activate_binary(&staged, executable)
+}
+
+/// Start an executable that was just written. Linux refuses while a process
+/// that another thread is starting still holds the file open for writing.
+fn retry_while_busy<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..50 {
+        match start() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+    start()
 }
 
 fn activate_binary(staged: &Path, executable: &Path) -> Result<()> {
@@ -919,6 +931,21 @@ mod tests {
     }
 
     #[test]
+    fn busy_executables_are_started_again() {
+        let mut busy = 2;
+        let started = retry_while_busy(|| {
+            if busy == 0 {
+                return Ok("started");
+            }
+            busy -= 1;
+            Err(std::io::ErrorKind::ExecutableFileBusy.into())
+        });
+        assert_eq!(started.unwrap(), "started");
+        let missing = retry_while_busy(|| Command::new("/salp-does-not-exist").status());
+        assert_eq!(missing.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
     fn replacing_a_running_executable_keeps_the_new_installation_usable() {
         use std::io::{BufRead, BufReader};
         let root = tempfile::tempdir().unwrap();
@@ -940,11 +967,13 @@ mod tests {
         ] {
             fs::write(incoming.join(name), "attribution").unwrap();
         }
-        let mut child = Command::new(&executable)
-            .arg("hold")
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = retry_while_busy(|| {
+            Command::new(&executable)
+                .arg("hold")
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+        })
+        .unwrap();
         let mut ready = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut ready)
