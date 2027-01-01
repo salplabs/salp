@@ -669,7 +669,8 @@ fn block_state_domains_are_cached_scoped_and_typed() {
         BedrockProjectFile {
             path: "BP/blocks/legacy.json".into(),
             source: json!({"minecraft:block":{"description":{
-                "identifier":"demo:legacy", "properties":{"demo:old":[0,1]}
+                "identifier":"demo:legacy", "states":{"demo:both":[true]},
+                "properties":{"demo:old":[0,1], "demo:both":[false]}
             }}}).to_string().into(),
         },
         BedrockProjectFile {
@@ -685,10 +686,9 @@ fn block_state_domains_are_cached_scoped_and_typed() {
     assert_eq!(states["demo:level"], vec![json!(1), json!(2), json!(3)]);
     assert_eq!(states["demo:facing"], vec![json!("north"), json!("east")]);
     assert!(!states.contains_key("demo:old"));
-    assert_eq!(
-        catalog.block_state_values("demo:legacy", &index.schema_context())["demo:old"],
-        vec![json!(0), json!(1)]
-    );
+    let legacy = catalog.block_state_values("demo:legacy", &index.schema_context());
+    assert_eq!(legacy["demo:old"], vec![json!(0), json!(1)]);
+    assert_eq!(legacy["demo:both"], vec![json!(true)]);
     assert!(catalog
         .block_state_values("demo:empty", &index.schema_context())
         .is_empty());

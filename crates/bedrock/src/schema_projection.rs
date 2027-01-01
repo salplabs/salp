@@ -89,10 +89,13 @@ impl SchemaReferenceSource for LightningStore {
         let mut found = false;
         for (_, entry) in self.entries_with_value("block", "identifier", block) {
             found = true;
-            let mut domains: Vec<_> = entry.rows_for_key("stateDomains").collect();
             // Modern states override legacy properties when both are present.
-            domains.sort_by_key(|value| value.path.ends_with("/states"));
-            for domain in domains {
+            let domains = |modern| {
+                entry
+                    .rows_for_key("stateDomains")
+                    .filter(move |row| row.path.ends_with("/states") == modern)
+            };
+            for domain in domains(false).chain(domains(true)) {
                 let document = salp_json::JsonDocument::parse(domain.value);
                 let Some(object) = document.root().and_then(salp_json::JsonNode::as_object) else {
                     continue;
