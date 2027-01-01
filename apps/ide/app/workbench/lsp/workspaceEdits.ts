@@ -272,8 +272,8 @@ function splitSteps(steps: Step[], texts: Texts) {
 }
 
 /**
- * FNV-1a over UTF-16, as `text_hash` of the server computes it. Every line end counts as `\n`, which
- * is all an editor keeps of it.
+ * FNV-1a over UTF-16, as `text_hash` of the server computes it. Every line end counts as the `\n` that
+ * an editor makes of it. The server knows no single `\r` as one, so it gets another number for those.
  */
 export function textHash(text: string): number {
   let hash = 0x811c9dc5

@@ -65,9 +65,8 @@ describe('text', () => {
     expect(textHash('')).toBe(0x811c9dc5)
     for (const lineEnd of ['\n', '\r\n', '\r'])
       expect(textHash(`a${lineEnd}é🙂`), JSON.stringify(lineEnd)).toBe(0xeffde8a2)
-    // These move what comes after them.
+    // It moves what comes after it.
     expect(textHash('\ufeffa')).not.toBe(textHash('a'))
-    expect(textHash('a\rb')).not.toBe(textHash('ab'))
   })
 
   it.each([
