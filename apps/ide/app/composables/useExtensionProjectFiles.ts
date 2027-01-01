@@ -15,11 +15,11 @@ const normalize = (path: string) => {
 /** Project file access for UI extensions, through the same publication as feature creation. */
 export function useExtensionProjectFiles(
   options: Omit<VanillaImportOptions, 'packRoots' | 'toast' | 'source'> & {
-    icon: NonNullable<ProjectFileHost['icon']>
+    icon: ProjectFileHost['icon']
     remove(path: string, isCurrent: () => boolean): Promise<void>
     open(path: string, options: ProjectFileOpenOptions): Promise<void>
   }
-): ProjectFileHost & Required<Pick<ProjectFileHost, 'editText'>> {
+): ProjectFileHost {
   const operation = (signal: AbortSignal) => {
     const owner = captureProjectOperation(
       options.currentProject,

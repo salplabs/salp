@@ -50,7 +50,9 @@ export type ApplicationDependencies = {
 }
 export type UiExtensionDependencies = {
   editor?: {
-    readonly readonlyResources: import('@salplabs/ide-extension-api').ReadonlyResourceHost
+    readonly readonlyResources: ReturnType<
+      typeof import('~/composables/useVanillaResources').useVanillaResources
+    >['host']
     readonly featureGroups?: import('@salplabs/ide-extension-api').FeatureGroupHost
     readonly references?: import('@salplabs/ide-extension-api').FileReferenceHost
     readonly extensionTabs?: import('@salplabs/ide-extension-api').ExtensionTabHost

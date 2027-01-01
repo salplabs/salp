@@ -268,18 +268,11 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
       openFile: (pack, path, caller) =>
         resourceCall(scope, (host, signal) => host.openFile(pack, path, signal), caller),
       importFiles: (pack, paths, caller) =>
-        resourceCall(
-          scope,
-          (host, signal) => {
-            if (!host.importFiles) throw new Error('Bulk import is unavailable')
-            return host.importFiles(pack, paths, signal)
-          },
-          caller
-        ),
+        resourceCall(scope, (host, signal) => host.importFiles(pack, paths, signal), caller),
       importFile: (pack, path, caller) =>
         resourceCall(scope, (host, signal) => host.importFile(pack, path, signal), caller),
       packsStatus: () =>
-        scope.active ? (ports?.resources?.packsStatus?.() ?? 'installed') : 'installed',
+        scope.active ? (ports?.resources?.packsStatus() ?? 'installed') : 'installed',
       PacksNotice: props => {
         const Notice = scope.active ? ports?.resources?.PacksNotice : undefined
         return Notice ? Notice(props) : null
@@ -344,7 +337,7 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
     const read = (path: string) => call((host, signal) => host.read(path, signal))
     return {
       icon: (path, fileType) =>
-        (scope.active && ports?.files?.icon?.(path, fileType)) || { icon: 'i-lucide-file' },
+        (scope.active && ports?.files?.icon(path, fileType)) || { icon: 'i-lucide-file' },
       read,
       async readText(path) {
         const bytes = await read(path)
@@ -352,11 +345,7 @@ export function createUiExtensionHost(options: UiExtensionHostOptions = {}) {
       },
       exists: async path => (await read(path)) !== null,
       write: files => call((host, signal) => host.write(files, signal)),
-      editText: (path, change) =>
-        call((host, signal) => {
-          if (!host.editText) throw new Error('Editing project files is unavailable')
-          return host.editText(path, change, signal)
-        }),
+      editText: (path, change) => call((host, signal) => host.editText(path, change, signal)),
       remove: path => call((host, signal) => host.remove(path, signal)),
       open: (path, options = {}) => call((host, signal) => host.open(path, options, signal))
     }

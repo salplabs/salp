@@ -7,15 +7,15 @@ export type ReadonlyResourceHost = {
   listPacks(): Promise<Array<{ id: string; label: string }>>
   listFiles(pack: string): Promise<Array<{ path: string; size?: number }>>
   openFile(pack: string, path: string, signal?: AbortSignal): Promise<void>
-  importFiles?(pack: string, paths: string[], signal?: AbortSignal): Promise<void>
+  importFiles(pack: string, paths: string[], signal?: AbortSignal): Promise<void>
   importFile(pack: string, path: string, signal?: AbortSignal): Promise<void>
   /** Reactive: whether the release chosen in settings is installed. */
-  packsStatus?(): ResourcePacksStatus
+  packsStatus(): ResourcePacksStatus
   /**
    * The app's own "vanilla packs are not ready" state, with its install,
    * progress, failure and settings actions. It renders nothing once installed.
    */
-  PacksNotice?(props: { purpose?: string }): JSX.Element
+  PacksNotice(props: { purpose?: string }): JSX.Element
 }
 export type ProjectFileIcon = { icon: string; color?: string }
 export type ProjectFileContent = string | Uint8Array
@@ -56,11 +56,10 @@ export type ProjectFiles = {
   open(path: string, options?: ProjectFileOpenOptions): Promise<void>
 }
 export type ProjectFileHost = {
-  icon?(path: string, fileType?: string): ProjectFileIcon
+  icon(path: string, fileType?: string): ProjectFileIcon
   read(path: string, signal: AbortSignal): Promise<Uint8Array | null>
   write(files: readonly ProjectFileWrite[], signal: AbortSignal): Promise<void>
-  /** See {@link ProjectFiles.editText}; without it, `editText` is unavailable. */
-  editText?(
+  editText(
     path: string,
     change: (current: string | null) => string | null,
     signal: AbortSignal

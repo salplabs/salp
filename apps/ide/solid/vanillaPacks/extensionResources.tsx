@@ -13,7 +13,7 @@ function resourcePacksStatus(packs: Pick<VanillaPacks, 'state'>): ResourcePacksS
  * letting each rebuild its own install flow.
  */
 export function withVanillaPacks(
-  resources: ReadonlyResourceHost,
+  resources: Omit<ReadonlyResourceHost, 'packsStatus' | 'PacksNotice'>,
   options: { openSettings(): void; packs?: VanillaPacks }
 ): ReadonlyResourceHost {
   const packs = options.packs ?? vanillaPacks

@@ -21,6 +21,7 @@ async function mountSidebar(host: UiExtensionHost) {
 it('browses installed files through public extension APIs and opens them using the host', async () => {
   const host = createUiExtensionHost()
   const resources = {
+    ...packResources(),
     listPacks: vi.fn(async () => [{ id: 'installed', label: 'Vanilla 1.26.60.5' }]),
     listFiles: vi.fn(async () => [{ path: 'resource_pack/entity/bee.entity.json' }]),
     openFile: vi.fn(async () => {}),
@@ -111,6 +112,9 @@ function packResources(installed: Array<{ id: string; label: string }> = []) {
     listPacks: async () => installed.map(entry => ({ id: entry.id, label: entry.label })),
     listFiles: async () => [],
     openFile: async () => {},
+    packsStatus: () => 'installed' as const,
+    PacksNotice: () => null,
+    importFiles: async () => {},
     importFile: async () => {}
   }
 }

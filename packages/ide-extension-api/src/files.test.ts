@@ -19,6 +19,8 @@ function files(): ProjectFileHost & { stored: Map<string, Uint8Array> } {
   const stored = new Map<string, Uint8Array>()
   return {
     stored,
+    icon: () => ({ icon: 'i-lucide-file' }),
+    editText: vi.fn(async () => false),
     read: vi.fn(async (path: string) => stored.get(path) ?? null),
     write: vi.fn(async files => {
       for (const file of files)
