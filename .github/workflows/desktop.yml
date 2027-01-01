@@ -25,7 +25,8 @@ jobs:
     name: Package desktop (${{ matrix.asset }})
     # The updater signing key is a secret of this environment, not of the repository.
     environment: Build App
-    timeout-minutes: 120
+    # Intel macOS needs about 90 minutes with a cold cache.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
