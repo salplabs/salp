@@ -13,7 +13,7 @@ import {
   type SelectionRange
 } from './selection'
 
-/** How much of a line is searched for its indentation. */
+/** How far to look for a word boundary or indentation at a time. */
 const WINDOW = 256
 
 const PLAIN = /^[\x20-\x7e]*$/
@@ -46,25 +46,27 @@ export function characterAt(line: string, offset: number): [from: number, to: nu
   return [index, index + segment.length]
 }
 
-type CharKind = 'space' | 'word' | 'symbol'
-const kindOf = (char: string): CharKind =>
-  SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
-
-/** Goes on to the end of a visible character that a position splits. */
-function wholeCharacters(text: Text, position: number, direction: -1 | 1): number {
-  const from = moveByCharacter(text, position, -1)
-  const to = position && moveByCharacter(text, from, 1)
-  return to <= position ? position : direction < 0 ? from : to
+type CharKind = 'space' | 'word' | 'symbol' | undefined
+const kindOf = (char: string): CharKind => {
+  if (!char || char === '\n') return
+  return SPACE.test(char) ? 'space' : LETTER.test(char) ? 'word' : 'symbol'
 }
 
 /** Skips characters of one kind, without leaving the line. */
 export function skipKind(text: Text, position: number, direction: -1 | 1, kind: CharKind): number {
-  for (;;) {
-    const char = charBeside(text, position, direction)
-    if (!char || char === '\n' || kindOf(char) !== kind)
-      return wholeCharacters(text, position, direction)
-    position += direction
+  if (!kind) return position
+  scan: for (;;) {
+    const part = charBeside(text, position, direction, WINDOW)
+    if (!part) return position
+    for (let i = direction < 0 ? part.length - 1 : 0; part[i]; i += direction) {
+      if (kindOf(part[i]!) !== kind) break scan
+      position += direction
+    }
   }
+  // The boundary can fall inside a visible character.
+  const from = moveByCharacter(text, position, -1)
+  const to = position && moveByCharacter(text, from, 1)
+  return to <= position ? position : direction < 0 ? from : to
 }
 
 export const charBeside = (text: Text, position: number, direction: -1 | 1, size = 1) =>
@@ -75,17 +77,12 @@ export const charBeside = (text: Text, position: number, direction: -1 | 1, size
 export function moveByWord(text: Text, position: number, direction: -1 | 1): number {
   if (charBeside(text, position, direction) === '\n') return position + direction
   const start = skipKind(text, position, direction, 'space')
-  const char = charBeside(text, start, direction)
-  return !char || char === '\n' ? start : skipKind(text, start, direction, kindOf(char))
+  return skipKind(text, start, direction, kindOf(charBeside(text, start, direction)))
 }
 
 export function wordAt(text: Text, position: number): SelectionRange {
-  const after = charBeside(text, position, 1)
-  const before = charBeside(text, position, -1)
-  const char =
-    after && after !== '\n' && (LETTER.test(after) || !LETTER.test(before)) ? after : before
-  if (!char || char === '\n') return { anchor: position, head: position }
-  const kind = kindOf(char)
+  const before = kindOf(charBeside(text, position, -1))
+  const kind = before === 'word' ? before : (kindOf(charBeside(text, position, 1)) ?? before)
   return { anchor: skipKind(text, position, -1, kind), head: skipKind(text, position, 1, kind) }
 }
 

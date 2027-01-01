@@ -203,6 +203,21 @@ it('deletes adjacent carets once', () => {
   )
 })
 
+it.each([-1, 1] as const)('scans a long word in chunks when deleting towards %i', direction => {
+  const word = 'x'.repeat(1_000_000)
+  const model = parse(direction < 0 ? word + '|!' : '!|' + word)
+  const { text } = model
+  const slice = text.slice.bind(text)
+  let reads = 0
+  text.slice = (from, to) => {
+    reads++
+    return slice(from, to)
+  }
+  deleteTo(model, at => moveByWord(text, at, direction))
+  expect(show(model)).toBe(direction < 0 ? '|!' : '!|')
+  expect(reads).toBeLessThan(4000)
+})
+
 it('moves over whole characters and words', () => {
   const { text } = new EditorModel(new EditorDocument('a👨‍👩‍👧b foo_bar: 1'))
   expect(moveByCharacter(text, 1, 1)).toBe(9)
