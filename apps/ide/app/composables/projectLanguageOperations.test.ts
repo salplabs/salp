@@ -266,20 +266,33 @@ it('does not publish a create response through replacement language or document 
   expect(f.notify).not.toHaveBeenCalled()
 })
 
-it.each([
-  ['the text it edited', 'one\r\n', false],
-  ['newer text', 'outside\r\n', true]
-])('opens a closed file on %s when a server edit changes it', async (_name, disk, conflict) => {
+it('refuses a disk replacement while opening a closed rename target', async () => {
   const f = harness()
-  vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
-  const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
-  expect(document!.text.toString()).toBe('one\n')
-  document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
-  const resource = f.documents.getResource('BP/a.json')!
-  await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
-  expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
-  // Saving compares the file on disk with this baseline.
-  expect(resource.diskBaseline() === disk).toBe(!conflict)
+  try {
+    const { pending, finish } = openSlowly(f)
+    finish('{"outside":true}')
+    expect(await pending).toBeNull()
+    expect(f.documents.getResource('BP/a.json')).toBeUndefined()
+  } finally {
+    await f.documents.dispose()
+  }
+})
+
+it('preserves line endings when opening a closed file for a server edit', async () => {
+  const f = harness()
+  const disk = 'one\r\n'
+  try {
+    vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
+    const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
+    expect(document!.text.toString()).toBe('one\n')
+    document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
+    const resource = f.documents.getResource('BP/a.json')!
+    await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
+    expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
+    expect(resource.diskBaseline()).toBe(disk)
+  } finally {
+    await f.documents.dispose()
+  }
 })
 
 it('releases clean peek resources and retains a dirty one with its history before release', async () => {
