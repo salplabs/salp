@@ -1178,12 +1178,6 @@ impl LanguageSessions {
         #[cfg(feature = "build")]
         self.outdate_outputs(&session_id, &saved);
         let (changes, binaries) = self.load_binary_changes(&session_id, changes).await?;
-        if !binaries.is_empty() {
-            self.call_session(&session_id, "workspace binary update", move |state| {
-                Box::pin(async move { state.apply_binary_changes(binaries) })
-            })
-            .await??;
-        }
         #[cfg(not(target_arch = "wasm32"))]
         self.note_own_saves(&session_id, &changes).await;
         let reload = changes.iter().any(|change| is_extension_path(&change.path));
@@ -1191,7 +1185,7 @@ impl LanguageSessions {
             .call_session(&session_id, "workspace batch update", move |state| {
                 Box::pin(async move {
                     let retry = changes.iter().any(|change| state.needs_reload(change));
-                    let batch = state.apply_file_changes(changes)?;
+                    let batch = state.apply_workspace_changes(changes, binaries)?;
                     Ok::<_, HostError>((batch, retry))
                 })
             })
@@ -1220,7 +1214,7 @@ impl LanguageSessions {
             #[cfg_attr(not(feature = "build"), allow(unused_mut))]
             let mut batch = self
                 .call_session(&session_id, "workspace binary update", move |state| {
-                    Box::pin(async move { state.apply_binary_changes(binaries) })
+                    Box::pin(async move { state.apply_workspace_changes(Vec::new(), binaries) })
                 })
                 .await??;
             #[cfg(feature = "build")]

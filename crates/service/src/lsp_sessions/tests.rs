@@ -1409,6 +1409,52 @@ async fn an_abandoned_seed_does_not_supply_lint_sources() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
+async fn binary_change_batches_deliver_queued_language_notifications() {
+    let host = MemHost::new(&[]);
+    let sessions = LanguageSessions::default();
+    let (actor, _) = Actor::<LspSessionState>::spawn(&host, "binary-notifications", || {
+        Box::pin(async move {
+            let mut state = test_state();
+            initialize(&mut state, serde_json::json!({}));
+            let reload = state.begin_reload()?;
+            state.install_reload(
+                reload,
+                salp_lsp::Languages::bundled(),
+                Default::default(),
+                Ok(Some(test_snapshot("file:///salp/test", &[]))),
+            );
+            Ok((state, ()))
+        })
+    })
+    .await
+    .unwrap();
+    let id = String::from("binary-notifications");
+    sessions.insert_test_session(id.clone(), actor).unwrap();
+    let change = WorkspaceFileChangeDto {
+        path: "BP/structures/demo/root.mcstructure".into(),
+        source: None,
+        revision: None,
+    };
+    let batch = sessions
+        .apply_file_changes(&host, id.clone(), vec![change])
+        .await
+        .unwrap();
+    sessions.dispose_session(id).await.unwrap();
+    assert_eq!(
+        batch
+            .messages
+            .iter()
+            .filter(
+                |message| serde_json::from_slice::<Value>(message).unwrap()["method"]
+                    == "salp/languages"
+            )
+            .count(),
+        1
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
 async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
     let host = MemHost::new(&[]);
     let sessions = LanguageSessions::default();
@@ -2989,7 +3035,10 @@ fn editor_writes_follow_workspace_discovery() {
         .unwrap();
     let binary = "BP/.git/a.mcstructure";
     state
-        .apply_binary_changes(vec![(binary.into(), Some(Arc::from([1u8])), None)])
+        .apply_workspace_changes(
+            Vec::new(),
+            vec![(binary.into(), Some(Arc::from([1u8])), None)],
+        )
         .unwrap();
     let analysis = state.server.analysis();
     assert!(analysis.saved_project_source(kept).is_some());

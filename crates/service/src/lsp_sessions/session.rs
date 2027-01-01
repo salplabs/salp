@@ -887,22 +887,6 @@ impl LspSessionState {
         self.journal_file_change(path, content);
     }
 
-    /// Apply saved bytes of binary files the index reads, which the host
-    /// loaded for these changes; `None` when a file was deleted.
-    pub(crate) fn apply_binary_changes(
-        &mut self,
-        changes: Vec<BinaryChange>,
-    ) -> Result<LspMessageBatch, HostError> {
-        self.ensure_open()?;
-        let mut batch = salp_analysis::WorkspaceChanges::default();
-        for (path, bytes, revision) in changes {
-            self.update_saved_binary(&mut batch, &path, bytes, revision);
-        }
-        self.server.commit_workspace_changes(batch);
-        self.server.background_wake().notify();
-        Ok(self.batch(Vec::new()))
-    }
-
     fn journal_file_change(&mut self, path: String, source: Journaled) {
         let mut superseded = None;
         self.update_journals(|journal| {
@@ -928,9 +912,20 @@ impl LspSessionState {
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
     ) -> Result<LspMessageBatch, HostError> {
+        self.apply_workspace_changes(changes, Vec::new())
+    }
+
+    pub(super) fn apply_workspace_changes(
+        &mut self,
+        changes: Vec<WorkspaceFileChangeDto>,
+        binaries: Vec<BinaryChange>,
+    ) -> Result<LspMessageBatch, HostError> {
         self.ensure_open()?;
-        validate_change_count(changes.len())?;
+        validate_change_count(changes.len() + binaries.len())?;
         let mut batch = salp_analysis::WorkspaceChanges::default();
+        for (path, bytes, revision) in binaries {
+            self.update_saved_binary(&mut batch, &path, bytes, revision);
+        }
         for change in changes {
             let text = change.source.as_deref().map(Into::into);
             self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
