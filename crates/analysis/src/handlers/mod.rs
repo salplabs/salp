@@ -1,7 +1,7 @@
 //! Language feature computations.
 mod completion;
 mod decorations;
-mod edit_sources;
+pub(crate) mod edit_sources;
 mod editor;
 mod file_renames;
 mod hover;
