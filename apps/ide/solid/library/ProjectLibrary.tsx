@@ -9,7 +9,6 @@ import {
   untrack
 } from 'solid-js'
 import {
-  Alert,
   Badge,
   Button,
   ButtonGroup,
@@ -25,6 +24,7 @@ import {
   ToolbarButton
 } from '@salplabs/ui'
 import type { ProjectCatalogEntry } from '@salplabs/ide-runtime/protocol'
+import { useToast } from '../../app/composables/useToast'
 import {
   canRemoveFromCatalog,
   displayProjectLocation,
@@ -50,7 +50,6 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
     serial: number
     request: number
   } | null>(null)
-  const [error, setError] = createSignal<string | null>(null)
   const [rename, setRename] = createSignal<ProjectCatalogEntry | null>(null)
   const [droppedFolder, setDroppedFolder] = createSignal<FileSystemDirectoryHandle | null>(null)
   const [confirmation, setConfirmation] = createSignal<{
@@ -95,13 +94,18 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
         (handle): handle is FileSystemDirectoryHandle => handle?.kind === 'directory'
       )
       if (folders[0] && workspace().hub().canLinkLibrary) setDroppedFolder(folders[0])
-      else setError('This browser cannot open dropped folders. Use Open folder instead.')
+      else
+        useToast().add({
+          id: 'library-drop',
+          title: 'Could not open the folder',
+          description: 'This browser can’t open dropped folders. Use Open folder instead.',
+          color: 'error'
+        })
     })
   }
   const openCreate = (request = 0) =>
     untrack(() => {
       if (workspace().loading()) return
-      setError(null)
       setIntent({ serial: ++serial, request })
     })
   const prepared = createMemo(() => {
@@ -120,9 +124,8 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
       setCreateOpen(true)
       if (next.request) library().consumeCreateRequest(next.request)
     },
-    error: cause => {
-      if (!disposed) setError(cause instanceof Error ? cause.message : String(cause))
-    }
+    // The workspace already shows this error as a toast.
+    error: () => {}
   })
   createEffect(
     createMemo(() => [library().createRequest, workspace().loading(), library().visible] as const, {
@@ -199,9 +202,6 @@ export function ProjectLibrary(props: { page: LibraryDependencies }) {
       onDrop={dropFolder}
     >
       <main class="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 sm:px-6 md:py-12">
-        <Show when={workspace().error() || error()}>
-          <Alert tone="danger" title={workspace().error() || error() || ''} />
-        </Show>
         <Show
           when={
             workspace().catalogProjects().length || workspace().catalogBusy() || workspace().error()

@@ -4,7 +4,7 @@ import { property } from '../test/property'
 import { flowEventResponseCatalog } from './flowEventResponseCatalog'
 
 describe('flow event response catalog', () => {
-  it("lists the server's event responses and excludes automatic group changes", () => {
+  it("lists the server's event responses with a value to start with", () => {
     const model = {
       properties: [
         property('remove', { title: 'Remove' }),
@@ -22,13 +22,11 @@ describe('flow event response catalog', () => {
       diagnostics: []
     } satisfies JsonEditorModel
 
-    expect(flowEventResponseCatalog(model).map(entry => entry.name)).toEqual([
-      'queue_command',
-      'sequence'
+    expect(flowEventResponseCatalog(model)).toMatchObject([
+      { name: 'remove', label: 'Remove component groups', value: { component_groups: [] } },
+      { name: 'queue_command', value: { command: [] } },
+      { name: 'sequence', value: [] }
     ])
-    expect(
-      flowEventResponseCatalog(model).find(entry => entry.name === 'queue_command')?.value
-    ).toEqual({ command: [] })
     expect(flowEventResponseCatalog(null)).toEqual([])
   })
 })

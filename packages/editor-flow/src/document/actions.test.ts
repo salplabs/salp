@@ -341,6 +341,37 @@ describe('editing on a card', () => {
     expect(actions.valueOf(pin(others, 1))).toBeNull()
   })
 
+  it('adds a step with what it does', () => {
+    const { actions, flow, nodeAt, pin, apply } = open(
+      ENTITY.replace('"a:one": {}', '"a:one": { "randomize": [{ "weight": 30 }] }')
+    )
+    const steps = nodeAt('/minecraft:entity/events/a:one/randomize')
+    const added = (value: number) =>
+      (flow.tape.value(flow.entryOf(steps)) as unknown[])[value] as object
+    apply(actions.addStep(steps, actions.responseTo(leftPin(pin('a:two')), false)))
+    expect(added(1)).toEqual({ weight: 1, trigger: 'a:two' })
+    apply(actions.addStep(steps, actions.responseTo(leftPin(pin('a:x')), true)))
+    expect(added(2)).toEqual({ weight: 1, remove: { component_groups: ['a:x'] } })
+    apply(actions.addStep(steps))
+    expect(added(3)).toEqual({ weight: 1 })
+  })
+
+  it('keeps the card of a list that has lost its last step', () => {
+    const { actions, flow, nodeAt, pin, apply } = open(
+      ENTITY.replace('"a:one": {}', '"a:one": { "first_valid": [{}] }')
+    )
+    const pointer = '/minecraft:entity/events/a:one/first_valid'
+    const steps = nodeAt(pointer)
+    expect(apply(actions.removeEntries([flow.entryOfRow(pin(steps, 1))]))).toContain(
+      '"first_valid": []'
+    )
+    expect(nodeAt(pointer)).toBe(steps)
+    expect(flow.detail(pin('a:one', 1))).toBe('0 steps')
+    expect(apply(actions.addStep(steps, { trigger: 'a:two' }))).toMatch(
+      /"first_valid": \[\s*\{\s*"trigger": "a:two"\s*\}\s*\]/
+    )
+  })
+
   it('has a wire remove what it added', () => {
     const { actions, graph, pin, apply } = open(ENTITY)
     const wire = graph.firstWire[leftPin(pin('a:x'))]!

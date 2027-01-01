@@ -7,7 +7,7 @@ export type TooltipAreaProps = Omit<
   JSX.HTMLAttributes<HTMLElement>,
   'title' | 'children' | 'class' | 'style' | 'ref' | 'role' | 'tabindex'
 > &
-  Pick<HintProps, 'disabled' | 'placement' | 'delay' | 'closeDelay' | 'shortcuts'> & {
+  Pick<HintProps, 'disabled' | 'placement' | 'delay' | 'shortcuts'> & {
     /** Also what assistive technology calls the content. */
     content: string | undefined
     as?: 'span' | 'div'
@@ -28,7 +28,6 @@ const AREA_PROPS = ownProps(
   'disabled',
   'placement',
   'delay',
-  'closeDelay',
   'shortcuts'
 )
 

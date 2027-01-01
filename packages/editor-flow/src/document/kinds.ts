@@ -32,8 +32,8 @@ export const PIN_NAMES = [
   'New response',
   'New trigger',
   'Event',
-  'Added groups',
-  'Removed groups',
+  'Add groups',
+  'Remove groups',
   'Steps'
 ]
 

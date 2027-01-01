@@ -1,6 +1,8 @@
 import { prepareGraphs } from '~/utils/graphPreparation'
 import { watchGpuPreference } from '~/utils/idePreferences'
 import {
+  HEADER,
+  isRight,
   kindOf,
   leftPin,
   NONE,
@@ -13,7 +15,9 @@ import {
 import { GraphView, Minimap, neighbour, nodeAt, type Host } from '@salplabs/catena'
 import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '@salplabs/catena/scene'
 import {
+  ADD_LINK,
   align,
+  CARD_WIDTH,
   COMPONENT,
   DEFAULTS,
   EVENT,
@@ -26,7 +30,9 @@ import {
   movable,
   move,
   PIN_NAMES,
+  REMOVE_LINK,
   RESPOND,
+  STEPS,
   type EventSlot,
   type FlowAlignment,
   type FlowClip,
@@ -52,10 +58,11 @@ import { flowMenu, type FlowMenuItem } from './flowMenu'
 import type { PaletteSection } from './flowPalette'
 import {
   addPalette,
+  blockPalette,
   componentPalette,
-  eventPalette,
   findPalette,
-  questionPalette
+  questionPalette,
+  stepPalette
 } from './flowPalettes'
 import { flowTheme } from './flowTheme'
 import { watchGraphTheme } from '@salplabs/ui/graph-theme'
@@ -70,6 +77,12 @@ export interface FlowPaneOptions {
   openSource?(): void
   saveState?(state: FlowEditorViewState): void
 }
+
+/** Where a card goes that should have its right or left pin at a point. */
+const cardAt = ({ x, y }: Point, hasPinOnRight: boolean): Point => ({
+  x: hasPinOnRight ? x - CARD_WIDTH : x,
+  y: y - HEADER / 2
+})
 
 /** Which wire it is, whatever number it has. */
 interface WireMark {
@@ -132,6 +145,8 @@ const BUTTON = 20
 const BUTTON_INSET = 12
 /** Between a button and the texts next to it. */
 const BUTTON_GAP = 4
+/** Between a card and a new one that is connected to it. */
+const CARD_GAP = 60
 /** CSS pixels that a finger may move during a tap, as in the view. */
 const TAP_REACH = 4
 const BLANK = '\u00a0'
@@ -459,11 +474,14 @@ export class FlowPane implements Host {
 
   // Edits
 
-  /** Edits with the same group are one step for undo. */
-  apply(changes: Changes | null, group?: string): boolean {
+  /** Edits with the same group are one step for undo. New cards go to `place`. */
+  apply(changes: Changes | null, group?: string, place = this.view.pointerPlace): boolean {
     if (!changes?.length || !this.canEdit) return false
     this.nudged = ''
-    return this.options.source.document.edit({ changes, group })
+    this.flow.nextPlace = place
+    const isApplied = this.options.source.document.edit({ changes, group })
+    this.flow.nextPlace = null
+    return isApplied
   }
 
   nextGroup(): string {
@@ -505,6 +523,7 @@ export class FlowPane implements Host {
 
   private ask(question: Question): void {
     const { flow, catalogs } = this
+    this.askedAt = this.view.pointerPlace
     const { graph, tape } = flow
     const { node } = question
     const place = {
@@ -569,6 +588,9 @@ export class FlowPane implements Host {
       }
   }
 
+  /** Where the pointer was when a question came up. */
+  private askedAt: Point = { x: 0, y: 0 }
+
   /** The wire that gets another start goes first, and both are one step for undo. */
   private settleQuestion({ replaces }: Question, answer: () => Changes | null): boolean {
     const group = this.nextGroup()
@@ -576,7 +598,9 @@ export class FlowPane implements Host {
       // Validate before disconnecting. Afterwards the tape offsets may have changed.
       if (!answer()?.length || !this.apply(this.actions.disconnect(replaces), group)) return false
     }
-    return this.apply(answer(), group)
+    // A new event between the component and the group goes before the group.
+    const { x, y } = this.askedAt
+    return this.apply(answer(), group, cardAt({ x: x - CARD_GAP, y }, true))
   }
 
   /** The wires that look the same from both of their ends, in the order of the file. */
@@ -797,11 +821,11 @@ export class FlowPane implements Host {
     for (const { button, element } of this.buttonElements) this.placeButton(button, element)
   }
 
-  /** What the button of a card does: groups and events have a plus, and components a pencil. */
+  /** What the button of a card does. Components have a pencil, and what has parts has a plus. */
   private buttonKind(node: number): 'add' | 'edit' | null {
     const { graph } = this.flow
     const kind = kindOf(graph.look[node * 2]!)
-    if (graph.hasFlag(node, FRAME) || kind === EVENT) return 'add'
+    if (graph.hasFlag(node, FRAME) || kind === EVENT || kind === STEPS) return 'add'
     return kind === COMPONENT ? 'edit' : null
   }
 
@@ -867,15 +891,16 @@ export class FlowPane implements Host {
     this.view.invalidate()
   }
 
-  isEvent(node: number): boolean {
-    return kindOf(this.flow.graph.look[node * 2]!) === EVENT
+  private isKind(node: number, kind: number): boolean {
+    return kindOf(this.flow.graph.look[node * 2]!) === kind
   }
 
   /** What a button does. A new card can have the number of one that is gone, so this can change. */
   buttonAction(button: number): string {
     const { value: version } = this.named
     if (button & 1) return 'Edit component'
-    return version >= 0 && this.isEvent(button >> 1) ? 'Add response' : 'Add component'
+    if (version >= 0 && this.isKind(button >> 1, STEPS)) return 'Add step'
+    return version >= 0 && this.isKind(button >> 1, EVENT) ? 'Add response' : 'Add component'
   }
 
   /** What a button does and to which card, for those who can't see where it is. */
@@ -888,7 +913,11 @@ export class FlowPane implements Host {
 
   private buttonY(node: number): number {
     const { graph } = this.flow
-    return graph.pinY(leftPin(graph.firstRow[node]!))
+    return this.rowY(graph.firstRow[node]!)
+  }
+
+  private rowY(row: number): number {
+    return this.flow.graph.pinY(leftPin(row))
   }
 
   /** Buttons are above all cards, so those of a card behind another one must go. */
@@ -1059,19 +1088,22 @@ export class FlowPane implements Host {
     })
   }
 
-  /** Where a list opens that belongs to a button. */
-  private belowButton(node: number): Point {
-    return { x: this.buttonX(node) - BUTTON / 2, y: this.buttonY(node) + BUTTON / 2 + 4 }
+  /** Where a list opens that belongs to a row, which is below the button in a header. */
+  private belowRow(row: number): Point {
+    const node = this.flow.graph.nodeOfRow(row)
+    return { x: this.buttonX(node) - BUTTON / 2, y: this.rowY(row) + BUTTON / 2 + 4 }
   }
 
   /** Opens the list of what a card with a plus can get. */
   private addToCard(node: number): void {
-    if (this.isEvent(node)) this.addToEvent(node)
+    const { firstRow } = this.flow.graph
+    if (this.isKind(node, EVENT)) this.addToBlock(firstRow[node]!)
+    else if (this.isKind(node, STEPS)) this.addToSteps(node)
     else this.addToFrame(node)
   }
 
   /** Opens the list of the components that a frame does not have yet, at a place or below its button. */
-  addToFrame(frame: number, place = this.belowButton(frame)): void {
+  addToFrame(frame: number, place = this.belowRow(this.flow.graph.firstRow[frame]!)): void {
     if (!this.canEdit) return
     this.openOverlay({
       kind: 'palette',
@@ -1081,14 +1113,27 @@ export class FlowPane implements Host {
     })
   }
 
-  /** Opens the list of what an event can do, below its button. */
-  addToEvent(event: number): void {
+  /** Opens the list of what the event or step of a row can do. */
+  addToBlock(row: number, place?: Point): void {
+    const block = this.actions.blockRow(row)
+    if (!this.canEdit || block === NONE) return
+    const { graph } = this.flow
+    this.openOverlay({
+      kind: 'palette',
+      title: `Add to ${this.describePart(graph.nodeOfRow(block), graph.indexOfRow(block))}`,
+      ...(place ?? this.belowRow(block)),
+      sections: query => blockPalette(this, block, query)
+    })
+  }
+
+  /** Opens the list of what a new step can do. */
+  private addToSteps(node: number): void {
     if (!this.canEdit) return
     this.openOverlay({
       kind: 'palette',
-      title: `Add to ${this.title(event)}`,
-      ...this.belowButton(event),
-      sections: query => eventPalette(this, event, query)
+      title: `Add to ${this.title(node)}`,
+      ...this.belowRow(this.flow.graph.firstRow[node]!),
+      sections: query => stepPalette(this, node, query)
     })
   }
 
@@ -1133,9 +1178,11 @@ export class FlowPane implements Host {
     const space = (identifier === NONE ? null : tape.string(identifier))?.split(':')[0] || 'demo'
     const free = name ?? actions.freeName(section, `${space}:${isGroup ? 'group' : 'event'}`)
     const group = this.nextGroup()
-    flow.nextPlace = place
-    const isAdded = this.apply(actions.addMember(section, free, {}), group)
-    flow.nextPlace = null
+    const isAdded = this.apply(
+      actions.addMember(section, free, {}),
+      group,
+      pin === NONE ? place : cardAt(place, !isRight(pin))
+    )
     const node = flow.cardOf(free, isGroup)
     if (!isAdded || node === NONE) {
       showMessage('flow', `There is a ${isGroup ? 'group' : 'event'} with this name already`)
@@ -1175,13 +1222,11 @@ export class FlowPane implements Host {
       )
       return
     }
-    flow.nextPlace = place
     const changes =
       frame === NONE
         ? actions.addMember('components', name, value)
         : actions.addComponent(frame, name, value)
-    const isAdded = this.apply(changes)
-    flow.nextPlace = null
+    const isAdded = this.apply(changes, undefined, place)
     this.addedComponent(frame, name, isAdded)
     if (!isAdded) showMessage('flow', 'This component is there already')
   }
@@ -1225,14 +1270,14 @@ export class FlowPane implements Host {
     const [node] = flow.selected()
     if (node === undefined) return NONE
     const { selectedRow } = this.view.scene
-    const row = selectedRow === NONE ? graph.firstRow[node]! : selectedRow
-    return actions.blockOf(row) === NONE ? NONE : row
+    return actions.blockRow(selectedRow === NONE ? graph.firstRow[node]! : selectedRow)
   }
 
   addResponse(row: number, name: string, value: unknown): void {
     const { flow, actions } = this
     const { graph } = flow
     const node = graph.nodeOfRow(row)
+    const index = graph.indexOfRow(actions.blockRow(row))
     if (!this.apply(actions.addResponse(row, name, value))) {
       showMessage(
         'flow',
@@ -1242,21 +1287,33 @@ export class FlowPane implements Host {
       )
       return
     }
-    // The new row is the last one of the event or of the step.
-    const { tape } = flow
-    const block = actions.blockOf(row)
-    const entry = tape.named(block, name)
+    // A card that grows can get other rows.
     const first = graph.firstRow[node]!
+    const entry = flow.tape.named(flow.entryOfRow(first + index), name)
     for (let at = first; at < first + graph.rowCount[node]!; at++)
       if (flow.entryOfRow(at) === entry) {
-        this.select([node], at)
-        if (name !== 'sequence' && name !== 'randomize') this.edit(at)
+        this.addedRow(at)
         return
       }
   }
 
-  addStep(node: number): void {
-    this.apply(this.actions.addStep(node))
+  /** Adds a step that does something, or an empty one. */
+  addStep(node: number, responses?: object): void {
+    if (!this.apply(this.actions.addStep(node, responses))) return
+    const { graph } = this.flow
+    const last = graph.firstRow[node]! + graph.rowCount[node]! - 1
+    this.addedRow(last)
+  }
+
+  /** Selects a new row, and asks for its value or for the group that it adds or removes. */
+  private addedRow(row: number): void {
+    const { graph } = this.flow
+    this.select([graph.nodeOfRow(row)], row)
+    const pin = rightPin(row)
+    const type = graph.pinType(pin)
+    if (!type) this.edit(row)
+    else if ((type === ADD_LINK || type === REMOVE_LINK) && graph.firstWire[pin] === NONE)
+      this.add(pin, graph.pinX(pin) + CARD_GAP, graph.pinY(pin))
   }
 
   toggleFavorite(name: string): void {
@@ -1303,11 +1360,12 @@ export class FlowPane implements Host {
     const { flow, view } = this
     const { node } = this.selection.now
     if (!this.canEdit || !this.canAddInside(node)) return
+    const { selectedRow } = view.scene
     if (this.buttonKind(node) === 'add') {
-      this.addToCard(node)
+      if (selectedRow !== NONE && this.isKind(node, STEPS)) this.addToBlock(selectedRow)
+      else this.addToCard(node)
       return
     }
-    const { selectedRow } = view.scene
     // There is nothing inside of a simple value, so what is new goes next to it.
     const isGroup = selectedRow !== NONE && flow.tape.kind(flow.entryOfRow(selectedRow)) <= ARRAY
     this.edit(isGroup ? selectedRow : flow.graph.firstRow[node]!, true, true)
@@ -1566,10 +1624,7 @@ export class FlowPane implements Host {
     const frame =
       under !== NONE ? under : owner !== NONE && graph.hasFlag(owner, FRAME) ? owner : NONE
     const before = new Set(graph.order.subarray(0, graph.nodeCount))
-    flow.nextPlace = place
-    const isPasted = this.apply(actions.paste(clip, frame))
-    flow.nextPlace = null
-    if (!isPasted) {
+    if (!this.apply(actions.paste(clip, frame), undefined, place)) {
       if (this.canEdit) showMessage('flow', 'This group already has these components')
       return false
     }

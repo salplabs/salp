@@ -431,9 +431,58 @@ describe('overlay semantics', () => {
     expect(screen.getByRole('tooltip')).toBe(hint)
     expect(hint.textContent).toBe('Save all files')
     expect(save.getAttribute('aria-describedby')).toBe(hint.id)
-    fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 500 })
+    fireEvent.pointerOver(document.body, { pointerType: 'mouse' })
     await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
     expect(save.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('closes a hint on scrolling and does not open the next one at once', async () => {
+    const button = (label: string, delay?: number) => (
+      <Tooltip
+        content={`${label} hint`}
+        delay={delay}
+        trigger={attributes => <button {...attributes}>{label}</button>}
+      />
+    )
+    render(() => (
+      <>
+        {button('Edit', 0)}
+        {button('Next')}
+      </>
+    ))
+    flush()
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Edit' }), { pointerType: 'mouse' })
+    const hint = await screen.findByRole('tooltip')
+    expect(hint.classList.contains('pointer-events-none')).toBe(true)
+    fireEvent.wheel(document.body)
+    flush()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Next' }), { pointerType: 'mouse' })
+    flush()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.wheel(document.body)
+    await new Promise(resolve => setTimeout(resolve, 450))
+    flush()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('shows no hint for a button that a press brought below the pointer', async () => {
+    render(() => (
+      <Tooltip
+        content="Add a file"
+        delay={0}
+        trigger={attributes => <button {...attributes}>Add</button>}
+      />
+    ))
+    const button = screen.getByRole('button', { name: 'Add' })
+    const at = { pointerType: 'mouse', clientX: 40, clientY: 20 }
+    fireEvent.pointerDown(document.body, at)
+    fireEvent.pointerOver(button, at)
+    flush()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.pointerOver(document.body, { ...at, clientX: 90 })
+    fireEvent.pointerOver(button, { ...at, clientX: 41 })
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Add a file')
   })
 
   it('retains its native icon button across hover tooltip opening and closing', async () => {
@@ -441,7 +490,6 @@ describe('overlay semantics', () => {
       <Tooltip
         content="Save all files"
         delay={0}
-        closeDelay={0}
         trigger={attributes => <IconButton {...attributes} icon="save" label="Save all" />}
       />
     ))
@@ -452,8 +500,7 @@ describe('overlay semantics', () => {
       flush()
       expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
       expect(trigger.getAttribute('aria-describedby')).toBe((await screen.findByRole('tooltip')).id)
-      // Leave away from the hint; ui-sdk keeps it open while the pointer heads for it.
-      fireEvent.pointerOver(document.body, { pointerType: 'mouse', clientX: 500 })
+      fireEvent.pointerOver(document.body, { pointerType: 'mouse' })
       flush()
       expect(screen.getByRole('button', { name: 'Save all' })).toBe(trigger)
       await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())

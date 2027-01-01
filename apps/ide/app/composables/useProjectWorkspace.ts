@@ -290,7 +290,11 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
     if (commandState.scaffoldCatalog) return Promise.resolve(commandState.scaffoldCatalog)
     if (creationCatalog) return creationCatalog
     const pending = (async () => {
-      if (creationFailed) void refresh(creationRead).catch(() => {})
+      if (creationFailed) {
+        // Without this, failing again with the same message shows no new toast.
+        setError(null)
+        void refresh(creationRead).catch(() => {})
+      }
       const catalog = await runWithOwner(owner, () => until(() => creationRead() ?? undefined))
       if (!active) throw new DOMException('Project workspace closed', 'AbortError')
       updateWorkspace(state => (state.scaffoldCatalog = catalog))

@@ -15,20 +15,26 @@ function starterFor(property: JsonEditorProperty): unknown {
   return starter ?? {}
 }
 
-/**
- * Event responses offered by the language server for an event definition.
- * Group changes are graph connections, not placeable nodes.
- */
+/** Names and starting values of the responses that only list the component groups they change. */
+const GROUP_CHANGES: Partial<Record<string, string>> = {
+  add: 'Add component groups',
+  remove: 'Remove component groups'
+}
+
+/** Event responses offered by the language server for an event definition, the most common first. */
 export function flowEventResponseCatalog(
   model: JsonEditorModel | null
 ): FlowEventResponseCatalogEntry[] {
   return (model?.properties ?? [])
-    .filter(property => property.name !== 'add' && property.name !== 'remove')
     .map(property => ({
       name: property.name,
-      label: property.title || property.name,
+      label: GROUP_CHANGES[property.name] ?? (property.title || property.name),
       description: property.description || property.markdown_description || '',
-      value: starterFor(property)
+      value: GROUP_CHANGES[property.name] ? { component_groups: [] } : starterFor(property)
     }))
-    .sort((a, b) => a.label.localeCompare(b.label))
+    .sort(
+      (a, b) =>
+        Number(b.name in GROUP_CHANGES) - Number(a.name in GROUP_CHANGES) ||
+        a.label.localeCompare(b.label)
+    )
 }

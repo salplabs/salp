@@ -55,7 +55,7 @@ export function addPalette(
   const sections: PaletteSection[] = []
   if (pin !== NONE) sections.push(...targets(pane, pin))
   const row = pane.blockRow(pin)
-  if (row !== NONE) sections.push(...responses(pane, row))
+  if (row !== NONE) sections.push(...blockResponses(pane, row))
   const made: PaletteItem[] = []
   const name = typedName(query)
   // A pin that only removes groups makes a wire that does so by itself.
@@ -97,11 +97,11 @@ export function addPalette(
     const question: Question = { kind: 'component', node: pane.frameFor(place), event }
     sections.push(newTriggers(pane, question, 'New trigger'))
   }
-  // Making something new is the first thing on an empty canvas, and the last thing after a search.
   const creation: PaletteSection = { id: 'new', label: 'New', items: made }
   const canCreate = made.length > 0 && (!query.trim() || !!name)
   if (!canCreate) return searchPalette(sections, query)
-  return query.trim()
+  // Making something new comes first, except after a search and for what an event removes.
+  return query.trim() || isRemoving
     ? searchPalette(sections, query, creation)
     : [creation, ...searchPalette(sections, query)]
 }
@@ -114,13 +114,34 @@ export const componentPalette = (
   query: string
 ): PaletteSection[] => searchPalette(components(pane, frame, place), query)
 
-/** What an event does not do yet, and then every event and group that it could be connected to. */
-export function eventPalette(pane: FlowPane, event: number, query: string): PaletteSection[] {
-  const { flow } = pane
-  const row = flow.graph.firstRow[event]!
-  const block = flow.entryOf(event)
-  const added = responses(pane, row, name => flow.tape.named(block, name) === NONE)
-  return searchPalette([...added, ...targets(pane, rightPin(row))], query)
+/** What an event or step doesn't do yet, and then every event and group it could be connected to. */
+export const blockPalette = (pane: FlowPane, row: number, query: string): PaletteSection[] =>
+  searchPalette([...blockResponses(pane, row), ...targets(pane, rightPin(row))], query)
+
+/** An empty step, and then everything that a new step can do. */
+export function stepPalette(pane: FlowPane, steps: number, query: string): PaletteSection[] {
+  const { flow, actions } = pane
+  // The event at the start can be connected to the same cards as a step.
+  let event = steps
+  while (kindOf(flow.graph.look[event * 2]!) !== EVENT) event = flow.ownerOf(event)
+  const step: PaletteItem = {
+    id: 'step',
+    label: 'Empty step',
+    icon: 'list-plus',
+    run: () => pane.addStep(steps)
+  }
+  return searchPalette(
+    [
+      { id: 'new', label: 'New step', items: [step] },
+      ...responses(pane, 'New step that does', (name, value) =>
+        pane.addStep(steps, { [name]: value })
+      ),
+      ...targets(pane, rightPin(flow.graph.firstRow[event]!), (pin, removes) =>
+        pane.addStep(steps, actions.responseTo(pin, removes))
+      )
+    ],
+    query
+  )
 }
 
 /** All components: for a frame, those it does not have yet, or else for the place they go to. */
@@ -177,7 +198,12 @@ function newTriggers(pane: FlowPane, question: Question, label: string): Palette
 }
 
 /** All cards that a wire from a pin could go to. */
-function targets(pane: FlowPane, pin: number): PaletteSection[] {
+function targets(
+  pane: FlowPane,
+  pin: number,
+  connect = (other: number, removes: boolean): void =>
+    isRight(pin) ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
+): PaletteSection[] {
   const { flow } = pane
   const { graph } = flow
   const types = pane.legalTypes(pin)
@@ -185,7 +211,8 @@ function targets(pane: FlowPane, pin: number): PaletteSection[] {
   const added: PaletteItem[] = []
   const removed: PaletteItem[] = []
   const isOut = isRight(pin)
-  const canRemove = isOut && [RESPOND, FIRE].includes(graph.pinType(pin))
+  const from = isOut ? graph.pinType(pin) : 0
+  const canRemove = [RESPOND, FIRE, REMOVE_LINK].includes(from)
   for (let at = 0; at < graph.nodeCount; at++) {
     const node = graph.order[at]!
     const first = graph.firstRow[node]!
@@ -200,45 +227,52 @@ function targets(pane: FlowPane, pin: number): PaletteSection[] {
       const owner = isOut ? NONE : graph.parent[node]!
       const label = flow.label(first)
       const part = row === first ? '' : flow.label(row)
-      const item = (removes: boolean): PaletteItem => ({
+      const item = (words: string, removes = false): PaletteItem => ({
         id: `${other}${removes ? ' removes' : ''}`,
         label,
         detail: [owner === NONE ? '' : pane.title(owner), part].filter(Boolean).join(' › '),
-        words: pane.wordsOf(node),
+        words,
         icon: CARD_ICONS[kindOf(graph.look[node * 2]!)]!,
-        run: () =>
-          isOut ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
+        run: () => connect(other, removes)
       })
-      if (!isGroup) events.push(item(false))
+      if (!isGroup) events.push(item(isOut ? 'trigger event' : pane.wordsOf(node)))
       else {
-        added.push(item(false))
-        if (canRemove) removed.push(item(true))
+        if (from !== REMOVE_LINK) added.push(item('add group'))
+        if (canRemove) removed.push(item('remove group', true))
       }
     }
   }
   return [
     { id: 'events', label: isOut ? 'Trigger event' : 'Connect from', items: events },
-    {
-      id: 'groups',
-      label: isOut && graph.pinType(pin) === REMOVE_LINK ? 'Remove group' : 'Add group',
-      items: added
-    },
+    { id: 'groups', label: 'Add group', items: added },
     { id: 'removed', label: 'Remove group', items: removed }
   ]
 }
 
-/** What an event or a step can do besides triggering events and changing groups. */
+/** What the event or step of a row doesn't do yet. */
+function blockResponses(pane: FlowPane, row: number): PaletteSection[] {
+  const { graph, tape } = pane.flow
+  const block = pane.flow.entryOfRow(row)
+  return responses(
+    pane,
+    `Do in ${pane.describePart(graph.nodeOfRow(row), graph.indexOfRow(row))}`,
+    (name, value) => pane.addResponse(row, name, value),
+    name => tape.named(block, name) === NONE
+  )
+}
+
+/** What an event or a step can do, except for triggering events, and what it can depend on. */
 function responses(
   pane: FlowPane,
-  row: number,
+  label: string,
+  add: (name: string, value: unknown) => void,
   isFree: (name: string) => boolean = () => true
 ): PaletteSection[] {
   const { catalog } = pane.catalogs
-  const name = pane.title(pane.flow.graph.nodeOfRow(row))
   return [
     {
       id: 'responses',
-      label: `Do in ${name}`,
+      label,
       items: catalog.value.responses
         .filter(entry => entry.name !== 'filters' && entry.name !== 'trigger' && isFree(entry.name))
         .map(entry => ({
@@ -246,7 +280,7 @@ function responses(
           label: entry.label,
           detail: entry.name,
           icon: 'git-branch-plus',
-          run: () => pane.addResponse(row, entry.name, entry.value)
+          run: () => add(entry.name, entry.value)
         }))
     },
     {
@@ -259,7 +293,7 @@ function responses(
           label: entry.label,
           detail: entry.description,
           icon: 'filter',
-          run: () => pane.addResponse(row, entry.name, entry.value)
+          run: () => add(entry.name, entry.value)
         }))
     }
   ]
