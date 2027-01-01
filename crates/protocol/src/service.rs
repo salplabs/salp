@@ -945,7 +945,6 @@ pub enum MinecraftHandover {
     Busy,
     /// The local world must be unlocked before another device can connect.
     UnlockLocal,
-    UpdateRequired,
     Multiple,
     Rejoin {
         offer: String,

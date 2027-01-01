@@ -961,8 +961,8 @@ impl<'s> SchemaMetadataSink<'s> for ProjectValue {
         self.metadata.record_field(field);
     }
 
-    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
-        self.metadata.record_value(value, description, is_const);
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
+        self.metadata.record_value(value, description);
     }
 
     fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {

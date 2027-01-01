@@ -872,12 +872,6 @@ impl BedrockCatalog {
         let mut property = SchemaMetadata::default();
         self.collect_schema_metadata(schema, schema_path, &mut HashSet::default(), &mut property);
         metadata.value_types.extend(property.types);
-        metadata.values.extend(
-            property
-                .value_options
-                .iter()
-                .filter_map(|option| option.value.as_str().map(str::to_owned)),
-        );
         metadata.value_literals.extend(
             property
                 .value_options

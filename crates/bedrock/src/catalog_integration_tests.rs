@@ -1829,7 +1829,8 @@ fn a_value_offers_the_names_that_fit_its_place() {
         let found = schema.value_metadata(&path, Some(&instance)).unwrap();
         let mut values: Vec<_> = found
             .into_iter()
-            .flat_map(|property| property.values)
+            .flat_map(|property| property.value_options)
+            .filter_map(|option| option.value.as_str().map(str::to_owned))
             .collect();
         values.sort();
         values.dedup();

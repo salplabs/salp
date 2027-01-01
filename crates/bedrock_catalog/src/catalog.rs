@@ -748,12 +748,12 @@ trait SchemaMetadataSink<'s> {
     }
 
     /// An allowed value, read where it is stored; sinks copy what they keep.
-    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool);
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>);
 
     /// The values of an `enum`, one by one unless the sink reads the array.
     fn record_enum(&mut self, values: EnumValues<'s>) {
         for (index, value) in values.values.iter().enumerate() {
-            self.record_value(value, values.description(index), false);
+            self.record_value(value, values.description(index));
             if !self.wants_values() {
                 break;
             }
@@ -795,7 +795,6 @@ struct SchemaMetadata {
     sort_text: Option<String>,
     value_options: Vec<BedrockSchemaValue>,
     value_index: ValueIndex,
-    value_descriptions: BTreeMap<String, String>,
     embedded_languages: Vec<BedrockEmbeddedLanguage>,
     constraints: BedrockSchemaConstraints,
     examples: Vec<Value>,
@@ -803,7 +802,7 @@ struct SchemaMetadata {
 
 impl SchemaMetadata {
     /// Keeps `value` once, with its first description.
-    fn add_value(&mut self, value: MetadataValue<'_>, description: Option<&str>, is_const: bool) {
+    fn add_value(&mut self, value: MetadataValue<'_>, description: Option<&str>) {
         let hash = value.hash();
         let options = &self.value_options;
         let found = self
@@ -820,30 +819,14 @@ impl SchemaMetadata {
                 description: description.map(str::to_owned),
             });
         }
-        if is_const {
-            if let (Some(value), Some(description)) = (value.as_str(), description) {
-                self.value_descriptions
-                    .entry(value.to_owned())
-                    .or_insert_with(|| description.to_owned());
-            }
-        }
     }
 
     fn into_property(self, name: &str) -> BedrockSchemaProperty {
-        let mut values = self
-            .value_options
-            .iter()
-            .filter_map(|option| option.value.as_str().map(str::to_owned))
-            .collect::<Vec<_>>();
-        values.sort();
-        values.dedup();
         BedrockSchemaProperty {
             name: name.to_owned(),
             title: self.title,
             description: self.description,
             markdown_description: self.markdown_description,
-            values,
-            value_descriptions: self.value_descriptions,
             value_options: self.value_options,
             types: self.types.into_iter().collect(),
             default: self.default,
@@ -907,18 +890,17 @@ impl<'s> SchemaMetadataSink<'s> for SchemaMetadata {
         }
     }
 
-    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         self.add_value(
             MetadataValue::Node(value),
             description.and_then(Schema::as_str),
-            is_const,
         );
     }
 
     fn record_value_set(&mut self, values: crate::Names, descriptions: ReferenceDescriptions) {
         for value in values.iter() {
             let description = descriptions.get(value);
-            self.add_value(MetadataValue::Text(value), description.as_deref(), false);
+            self.add_value(MetadataValue::Text(value), description.as_deref());
         }
     }
 }
@@ -985,12 +967,7 @@ impl<'s> SchemaMetadataSink<'s> for CompletionPropertyMetadata {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: Schema<'s>,
-        description: Option<Schema<'s>>,
-        _is_const: bool,
-    ) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         if self.first_value_option.is_some() {
             return;
         }
@@ -2467,8 +2444,6 @@ impl BedrockCatalog {
         metadata.property_name_values.dedup();
         metadata.value_types.sort();
         metadata.value_types.dedup();
-        metadata.values.sort();
-        metadata.values.dedup();
         dedup_json_values(&mut metadata.value_literals);
         Some(metadata)
     }
@@ -2581,7 +2556,7 @@ impl BedrockCatalog {
             if sink.wants_values() {
                 if let Some(value) = schema.get("const") {
                     let description = schema.get("description").filter(|node| node.is_string());
-                    sink.record_value(value, description, true);
+                    sink.record_value(value, description);
                 }
             }
             if sink.wants_values() {
@@ -2957,13 +2932,13 @@ impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
     fn record_enum(&mut self, values: EnumValues<'s>) {
         let BedrockCompletionTarget::Value(label) = &self.target else {
             for value in values.values {
-                self.record_value(value, None, false);
+                self.record_value(value, None);
             }
             return;
         };
         if !values.values.is_sorted_strings() {
             for (index, value) in values.values.iter().enumerate() {
-                self.record_value(value, values.description(index), false);
+                self.record_value(value, values.description(index));
             }
             return;
         }
@@ -2977,12 +2952,7 @@ impl<'s> SchemaMetadataSink<'s> for CompletionDocumentationBuilder {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: Schema<'s>,
-        description: Option<Schema<'s>>,
-        _is_const: bool,
-    ) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         if matches!(
             &self.target,
             BedrockCompletionTarget::Property {

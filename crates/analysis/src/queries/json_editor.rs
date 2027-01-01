@@ -95,8 +95,6 @@ impl MeasuredProperty {
     fn fit(mut self, share: usize) -> Self {
         if self.bytes >= share {
             let property = &mut self.property;
-            property.values = Vec::new();
-            property.value_descriptions = Default::default();
             property.value_options = Vec::new();
             property.examples = Vec::new();
             if let Ok(bytes) = encoded_bytes(property, self.bytes) {

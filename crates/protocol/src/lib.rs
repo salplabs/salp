@@ -85,7 +85,8 @@ pub const NATIVE_CLOSE_REQUESTED_EVENT: &str = "salp:close-requested";
 // Version 73 adds local CI runs to the lint domain.
 // Version 74 binds debugger and Performance rejoin requests to a specific offer.
 // Version 75 adds binary edits and semantic range replies to language batches.
-pub const PROTOCOL_VERSION: u32 = 75;
+// Version 76 drops string-only editor options and the handover update prompt.
+pub const PROTOCOL_VERSION: u32 = 76;
 
 macro_rules! wire_enum {
     ($(#[$attribute:meta])* pub enum $name:ident { $($(#[$variant_attribute:meta])* $variant:ident),* $(,)? }) => {
@@ -1775,7 +1776,8 @@ mod world_catalog_transport_tests {
         let block: WorldBlockDefinition = serde_json::from_value(serde_json::json!({
             "identifier": "minecraft:stone", "texture": null, "faceTextures": {},
             "source": "vanilla", "supported": false,
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(block.face_textures.is_empty());
         let value = serde_json::to_value(block).unwrap();
         assert!(value.get("texture").unwrap().is_null());

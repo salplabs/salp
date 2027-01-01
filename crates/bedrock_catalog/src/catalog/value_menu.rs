@@ -111,12 +111,7 @@ impl<'s> SchemaMetadataSink<'s> for ValueMenu<'s> {
         }
     }
 
-    fn record_value(
-        &mut self,
-        value: Schema<'s>,
-        description: Option<Schema<'s>>,
-        _is_const: bool,
-    ) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         self.add(value, description);
     }
 

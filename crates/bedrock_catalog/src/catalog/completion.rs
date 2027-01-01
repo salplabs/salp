@@ -440,8 +440,6 @@ impl BedrockResolvedSchema<'_> {
         metadata.property_name_values.dedup();
         metadata.value_types.sort();
         metadata.value_types.dedup();
-        metadata.values.sort();
-        metadata.values.dedup();
         dedup_json_values(&mut metadata.value_literals);
         Ok(Some(metadata))
     }

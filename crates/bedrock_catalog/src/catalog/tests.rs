@@ -3276,7 +3276,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
             message: None,
         }]
     );
-    assert!(dynamic.values.contains(&"value".into()));
+    assert_eq!(dynamic.value_literals, [json!("value")]);
 }
 
 #[test]
@@ -4207,7 +4207,11 @@ fn resolved_schema_reuses_definition_or_reference_selection_across_operations() 
         assert!(values.known_schema && values.has_more);
         assert_eq!(values.options[0].value, json!("a"));
         assert_eq!(
-            schema.value_metadata(&path, Some(&instance)).unwrap()[0].values,
+            schema.value_metadata(&path, Some(&instance)).unwrap()[0]
+                .value_options
+                .iter()
+                .map(|option| option.value.as_str().unwrap())
+                .collect::<Vec<_>>(),
             ["a", "b"]
         );
         assert!(schema

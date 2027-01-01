@@ -176,9 +176,9 @@ impl<'s> SchemaMetadataSink<'s> for Probe<'_> {
     }
 
     #[inline]
-    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>, is_const: bool) {
+    fn record_value(&mut self, value: Schema<'s>, description: Option<Schema<'s>>) {
         self.has_name |= self.in_names && self.metadata.first_value_option.is_none();
-        self.metadata.record_value(value, description, is_const);
+        self.metadata.record_value(value, description);
     }
 
     #[inline]
