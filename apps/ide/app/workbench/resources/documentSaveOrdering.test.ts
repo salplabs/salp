@@ -25,6 +25,34 @@ async function pendingSave() {
   return { disk, resource, save, finishSave: finish.resolve }
 }
 
+it('checks the requested revision after flushing queued edits, even if the text matches again', async () => {
+  const writes: string[] = []
+  const resource = createProjectDocumentResource({
+    identity: 'document:text:config.json',
+    path: () => 'config.json',
+    initialSource: '{}',
+    parse: async source => source,
+    services: {
+      saveText: async (_path, source) => {
+        writes.push(source)
+      }
+    }
+  })
+  try {
+    await resource.commit('{"a":1}')
+    const expected = resource.snapshot()
+    const save = resource.save(expected)
+    const file = resource.document
+    file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create(' ') }] })
+    file.edit({ changes: [{ from: 0, to: 1, insert: file.text.create('') }] })
+    expect(await save).toBe(false)
+    expect(writes).toEqual([])
+    expect(resource.snapshot()).toMatchObject({ source: expected.source, dirty: true })
+  } finally {
+    resource.dispose()
+  }
+})
+
 it('reads the completed disk write when revert follows an in-flight save', async () => {
   const { disk, resource, save, finishSave } = await pendingSave()
   const revert = resource.revert()
@@ -182,20 +210,31 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   resource.dispose()
 })
 
-it('keeps an invalid external JSON read clean until the next external read', async () => {
-  const resource = createProjectDocumentResource({
-    identity: 'document:text:example.json',
-    path: () => 'example.json',
-    initialSource: '{}',
-    parse: async source => JSON.parse(source)
-  })
-  await resource.applyExternal('{')
-  expect(resource.source.value).toBe('{')
-  expect(resource.dirty.value).toBe(false)
-  expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
-  expect(resource.sourceConflict.value).toBe(false)
-  resource.dispose()
-})
+it.each([false, true])(
+  'starts a clean history on invalid external JSON (shared parser: %s)',
+  async shared => {
+    const resource = createProjectDocumentResource({
+      identity: 'document:text:example.json',
+      path: () => 'example.json',
+      initialSource: '{}',
+      parse: async source => JSON.parse(source),
+      readValue: shared ? document => JSON.parse(document.text.toString()) : undefined,
+      services: { saveText: async () => true }
+    })
+    await resource.flush()
+    expect(await resource.commit('{"saved":true}')).toBe(true)
+    expect(await resource.save()).toBe(true)
+    expect(await resource.applyExternal('{')).toBe('applied')
+    expect(resource.snapshot().sourceError).toBeTruthy()
+    expect(await resource.undo()).toBe(false)
+    expect(resource.diskBaseline()).toBe('{')
+    expect(resource.source.value).toBe('{')
+    expect(resource.dirty.value).toBe(false)
+    expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
+    expect(resource.sourceConflict.value).toBe(false)
+    resource.dispose()
+  }
+)
 
 it.each([false, true])(
   'keeps an explicit revert queued after a matching read (saving %s)',

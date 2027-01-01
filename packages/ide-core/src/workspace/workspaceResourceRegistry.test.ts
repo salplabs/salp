@@ -112,3 +112,25 @@ describe('WorkspaceResourceRegistry saveAll', () => {
     expect(started).toHaveLength(8)
   })
 })
+
+it('visits a shared undo step once when a member closes', () => {
+  const registry = new WorkspaceResourceRegistry({ normalizePath: path => path })
+  const step = registry.transactions.create()
+  const entries = vi.fn((direction: 'undo' | 'redo') => (direction === 'undo' ? [step] : []))
+  const handles = Array.from({ length: 10 }, (_, index) => {
+    const resource = {
+      ...createEditableResource(String(index)),
+      transactionEntries: entries,
+      canStageTransaction: () => true,
+      stageTransaction() {},
+      publishSource: async () => {},
+      reserveTransaction: () => ({ ready: Promise.resolve(), release() {} })
+    }
+    step.members.add(resource)
+    return registry.acquire(resource.identity, () => resource)
+  })
+  handles[0]!.release()
+  expect(registry.list()).toHaveLength(handles.length)
+  expect(entries.mock.calls.length).toBeLessThanOrEqual(4 * handles.length)
+  registry.clear()
+})

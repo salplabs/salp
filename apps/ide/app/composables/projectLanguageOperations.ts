@@ -1,4 +1,5 @@
 import type { Accessor } from '@solidjs/signals'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { SourceText } from '~/workbench/editor/sourceText'
 import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -15,6 +16,7 @@ type LanguageCallbacks = Pick<
   | 'loadFile'
   | 'acquirePeek'
   | 'documentOf'
+  | 'workspaceDocuments'
   | 'openDocument'
   | 'applyTextEdits'
   | 'renameFile'
@@ -45,6 +47,13 @@ export function createProjectLanguageOperations(options: {
       }
     },
     documentOf: path => documents.getResource(path)?.document,
+    *workspaceDocuments() {
+      for (const resource of documents.resources.list()) {
+        if (resource.kind !== 'document') continue
+        const path = resource.sourcePaths?.[0]
+        if (path) yield [path, (resource as DocumentResource<unknown>).document] as const
+      }
+    },
     acquirePeek(path, content, owner) {
       if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
       const existing = documents.getByPath(path)
@@ -96,17 +105,12 @@ export function createProjectLanguageOperations(options: {
       if (!operation?.isCurrent()) return null
       try {
         if (!documents.getByPath(path) || !documents.getResource(path)) {
-          // A closed file opens as the edit found it, so the edit is an unsaved
-          // change and saving it compares against the right version on disk.
           const disk = await operation.readText(path)
           operation.assertCurrent()
-          if (!documents.getResource(path))
-            documents.open({
-              path,
-              content: normalizeLineEndings(disk) === text ? disk : text,
-              preview: false,
-              activate: false
-            })
+          if (!documents.getResource(path)) {
+            if (normalizeLineEndings(disk) !== text) return null
+            documents.open({ path, content: disk, preview: false, activate: false })
+          }
         }
         const opened = documents.getByPath(path)
         if (opened) documents.pin(opened.id)

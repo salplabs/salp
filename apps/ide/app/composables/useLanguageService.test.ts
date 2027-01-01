@@ -113,6 +113,7 @@ function nativeService(id: string, options: Partial<UseLanguageServiceOptions> =
     project: createSignal({ id, origin: 'native', locationKey: `/tmp/${id}` })[0] as never,
     loadFile: vi.fn(async () => null),
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn(),
     ...options
@@ -271,6 +272,7 @@ describe('useLanguageService recovery', () => {
       project: createSignal(project)[0] as never,
       loadFile: async () => null,
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -296,6 +298,7 @@ describe('useLanguageService recovery', () => {
       project: createSignal(null)[0],
       loadFile: async () => null,
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -396,6 +399,7 @@ describe('useLanguageService recovery', () => {
       subscribeProjectChange: project.subscribeProjectChange as never,
       loadFile: vi.fn(async () => null),
       documentOf: () => undefined,
+      workspaceDocuments: () => [],
       openDocument: vi.fn(async () => null),
       openLocation: vi.fn()
     })
@@ -687,6 +691,7 @@ it('revokes inbound callbacks when a project is reopened with the same id', asyn
         finish = resolve
       }),
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation
   })
@@ -732,6 +737,7 @@ it('keeps notifications admitted during the same connection handshake', async ()
     })[0] as never,
     loadFile: async () => null,
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn()
   })
@@ -757,6 +763,7 @@ it('ignores a notification failure belonging to a retired connection generation'
     })[0] as never,
     loadFile: async () => null,
     documentOf: () => undefined,
+    workspaceDocuments: () => [],
     openDocument: vi.fn(async () => null),
     openLocation: vi.fn()
   })

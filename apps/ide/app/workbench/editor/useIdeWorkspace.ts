@@ -19,10 +19,10 @@ import {
 } from './ideGroups'
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
-import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
+import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
-import { readJsonDocument } from './editorSessionFactories'
+import { documentLocation, readJsonDocument } from './editorSessionFactories'
 import { TabHost } from './tabHost'
 import {
   flushResourceWork,
@@ -176,36 +176,34 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     }
 
     const id = input.id ?? createDocumentId()
-    const documentRef: { current?: EditorDocument } = {}
-    const resourcePath = () => documentRef.current?.path ?? input.path
-    const parser = () => (isJsonDocumentPath(resourcePath()) ? 'json' : 'text')
-    const identity = () => `document:${parser()}:${normalizeDocumentPath(resourcePath())}`
+    const location = documentLocation(input.path, isJsonDocumentPath(input.path) ? 'json' : 'text')
     const document: EditorDocument = {
       id,
       path: input.path,
       language: input.language ?? languageFromPath(input.path),
-      isSameDocument: path => sameDocumentPath(documentRef.current?.path ?? input.path, path)
+      isSameDocument: path => sameDocumentPath(document.path, path)
     }
-    documentRef.current = document
     groups.registerDocument(document, activate)
     const ownedServices = documentServices
-    const resource = tabHost.retainDocumentResource(id, identity(), () =>
-      createProjectDocumentResource<unknown>({
-        identity: identity(),
+    const resource = tabHost.retainDocumentResource(id, location.identity, () => {
+      const created = createProjectDocumentResource<unknown>({
+        identity: location.identity,
         readonly: () => input.readonly === true,
         initialSource: input.content,
         initialDirty: input.dirty ?? false,
         load:
-          input.content === undefined ? () => controllerPorts.readText(resourcePath()) : undefined,
+          input.content === undefined ? () => controllerPorts.readText(location.path()) : undefined,
         parse: async source => source,
         // Asked for each time, as a rename can turn text into JSON and back.
         get readValue() {
-          return parser() === 'json' ? readJsonDocument : undefined
+          return location.isJson() ? readJsonDocument : undefined
         },
-        path: resourcePath,
+        path: location.path,
         services: ownedServices
       })
-    ) as DocumentResource<unknown>
+      created.remapPath = location.remapPath
+      return created
+    }) as DocumentResource<unknown>
     if (
       input.content !== undefined &&
       !hasDirtyResource(input.path) &&

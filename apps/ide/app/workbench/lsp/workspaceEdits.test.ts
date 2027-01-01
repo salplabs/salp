@@ -61,6 +61,26 @@ describe('text', () => {
     expect(project.openDocument).not.toHaveBeenCalled()
   })
 
+  it('refuses the whole rename if a closed target changes during confirmation', async () => {
+    const key = 'tile.demo.name'
+    const { client, server, files, textOf, project } = await openProject(
+      { a: key },
+      { b: key + '=Demo' }
+    )
+    const pending = client.edits.request('textDocument/rename', {
+      textDocument: { uri: uriOf('a') },
+      position: { line: 0, character: 2 },
+      newName: 'tile.new.name'
+    })
+    const edits = [replace(0, key.length, 'tile.new.name')]
+    server.answer('textDocument/rename', { changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } })
+    const { result, texts } = await pending
+    files.b = 'tile.keep.name=Demo'
+    expect(await client.edits.apply(result!, texts)).toBe(false)
+    expect(textOf('a')).toBe(key)
+    expect(project.openDocument).not.toHaveBeenCalled()
+  })
+
   it('refuses the whole rename if one of the names changed while confirming', async () => {
     const key = 'tile.demo.name'
     const { apply, client, documents, textOf } = await openProject({ a: key, b: key })
@@ -90,6 +110,18 @@ describe('text', () => {
       expect([textOf('a'), textOf('b')]).toEqual([key, 'tile.dXemo.name'])
     }
   )
+
+  it.each(['edited', 'replaced'])('refuses a retained document that was %s', async change => {
+    const { client, documents, apply, textOf } = await openProject({ a: 'one', b: 'two' })
+    client.dropFile(uriOf('b'))
+    const texts = client.edits.texts()
+    if (change === 'edited')
+      documents.get('b')!.edit({ changes: [{ from: 3, to: 3, insert: Text.of('!') }] })
+    else documents.set('b', new EditorDocument('two'))
+    const changes = { [uriOf('a')]: [replace(0, 3, '1')], [uriOf('b')]: [replace(0, 3, '2')] }
+    expect(await apply({ changes }, texts)).toBe(false)
+    expect(textOf('a')).toBe('one')
+  })
 
   it('refuses a different document returned while opening a closed file', async () => {
     const { apply, documents, project, textOf } = await openProject({ a: 'one' }, { b: 'two' })

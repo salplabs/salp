@@ -49,13 +49,14 @@ function openSlowly(f: ReturnType<typeof harness>) {
   return { pending, finish: read.resolve }
 }
 
-it('undoes and redoes a language server rename in all its files together', async () => {
+async function afterRename() {
   const { documents, callbacks, owner } = harness()
   const { client, project } = await connectProject()
+  const saveText = vi.fn(async (_path: string, _source: string) => true)
   try {
     const host = documents.activation.tabHost
     host.configureRegistry(createEditorDefinitionRegistry())
-    documents.configureDocuments({ saveText: async () => true })
+    documents.configureDocuments({ saveText })
     const paths = ['en_US.lang', 'de_DE.lang'] as const
     for (const path of paths) {
       const { tab } = documents.open({ path, content: 'old=value\r\n', preview: false })
@@ -64,6 +65,7 @@ it('undoes and redoes a language server rename in all its files together', async
     }
     Object.assign(project, {
       documentOf: callbacks.documentOf,
+      workspaceDocuments: callbacks.workspaceDocuments,
       applyTextEdits: edits => callbacks.applyTextEdits!(edits, owner)
     } satisfies Partial<WorkspaceFiles>)
     const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
@@ -77,6 +79,46 @@ it('undoes and redoes a language server rename in all its files together', async
     const second = documents.groupStore.findTabByPath(paths[1])!.tab
     documents.closeTab(second.id)
     await host.close(second.id)
+    client.dropFile(uriOf(paths[1]))
+    return { documents, callbacks, host, client, paths, sources, changes, saveText, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+  async function dispose() {
+    closeEditors()
+    await documents.dispose()
+  }
+}
+
+it('renames again after closing a shared target', async () => {
+  const { client, changes, sources, dispose } = await afterRename()
+  try {
+    for (const [edit] of Object.values(changes)) edit!.newText = 'two'
+    expect(await client.edits.apply({ changes }, client.edits.texts())).toBe(true)
+    expect(sources()).toEqual(['two=value\r\n', 'two=value\r\n'])
+  } finally {
+    await dispose()
+  }
+})
+
+it('undoes and saves at the new path after moving a closed target', async () => {
+  const { documents, paths, saveText, dispose } = await afterRename()
+  try {
+    const moved = 'fr_FR.lang'
+    documents.remapPath(paths[1], moved)
+    await documents.controller.undo()
+    await documents.saveAll()
+    expect(documents.getResource(paths[1])).toBeUndefined()
+    expect(saveText).toHaveBeenCalledWith(moved, 'old=value\r\n')
+  } finally {
+    await dispose()
+  }
+})
+
+it('undoes and redoes a language server rename in all its files together', async () => {
+  const { documents, callbacks, host, paths, sources, dispose } = await afterRename()
+  try {
     expect(documents.controller.ownsHistory('undo', paths[0])).toBe(true)
     await documents.controller.undo()
     expect(sources()).toEqual(['old=value\r\n', 'old=value\r\n'])
@@ -91,8 +133,7 @@ it('undoes and redoes a language server rename in all its files together', async
     }
     expect(documents.resources.list()).toEqual([])
   } finally {
-    closeEditors()
-    await documents.dispose()
+    await dispose()
   }
 })
 
@@ -225,20 +266,33 @@ it('does not publish a create response through replacement language or document 
   expect(f.notify).not.toHaveBeenCalled()
 })
 
-it.each([
-  ['the text it edited', 'one\r\n', false],
-  ['newer text', 'outside\r\n', true]
-])('opens a closed file on %s when a server edit changes it', async (_name, disk, conflict) => {
+it('refuses a disk replacement while opening a closed rename target', async () => {
   const f = harness()
-  vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
-  const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
-  expect(document!.text.toString()).toBe('one\n')
-  document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
-  const resource = f.documents.getResource('BP/a.json')!
-  await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
-  expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
-  // Saving compares the file on disk with this baseline.
-  expect(resource.diskBaseline() === disk).toBe(!conflict)
+  try {
+    const { pending, finish } = openSlowly(f)
+    finish('{"outside":true}')
+    expect(await pending).toBeNull()
+    expect(f.documents.getResource('BP/a.json')).toBeUndefined()
+  } finally {
+    await f.documents.dispose()
+  }
+})
+
+it('preserves line endings when opening a closed file for a server edit', async () => {
+  const f = harness()
+  const disk = 'one\r\n'
+  try {
+    vi.mocked(f.first.fs.readText).mockResolvedValue(disk)
+    const document = await f.callbacks.openDocument('BP/a.json', 'one\n', f.owner)
+    expect(document!.text.toString()).toBe('one\n')
+    document!.edit({ changes: [{ from: 0, to: 3, insert: Text.of('two') }] })
+    const resource = f.documents.getResource('BP/a.json')!
+    await vi.waitFor(() => expect(resource.dirty.value).toBe(true))
+    expect(f.documents.tabs().map(tab => 'path' in tab && tab.path)).toContain('BP/a.json')
+    expect(resource.diskBaseline()).toBe(disk)
+  } finally {
+    await f.documents.dispose()
+  }
 })
 
 it('releases clean peek resources and retains a dirty one with its history before release', async () => {

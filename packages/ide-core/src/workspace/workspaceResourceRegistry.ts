@@ -1,5 +1,9 @@
 import { mapConcurrent } from '@salplabs/task-queue'
-import { ResourceTransactions, type TransactionResource } from './resourceTransactions'
+import {
+  ResourceTransactions,
+  type ResourceTransaction,
+  type TransactionResource
+} from './resourceTransactions'
 /** Structural resource contract: concrete values and reactive primitives stay in adapters. */
 export type WorkspaceResource = {
   readonly kind: string
@@ -222,7 +226,6 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
     })
   }
 
-  /** Rarely so, and every edit asks. */
   private hasUnreferenced(): boolean {
     for (const entry of this.ownedEntries.keys()) if (entry.references <= 0) return true
     return false
@@ -236,12 +239,15 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
         [...this.ownedEntries.keys()].map(entry => [entry.resource, entry])
       )
       const retained = new Set([...byResource.values()].filter(entry => entry.references > 0))
+      const visited = new Set<ResourceTransaction>()
       for (const entry of retained) {
         const transactions = [
           ...(entry.resource.transactionEntries?.('undo') ?? []),
           ...(entry.resource.transactionEntries?.('redo') ?? [])
         ]
         for (const transaction of transactions) {
+          if (transaction.members.size < 2 || visited.has(transaction)) continue
+          visited.add(transaction)
           if (
             ![...transaction.members].every(member =>
               [...member.transactionEntries('undo'), ...member.transactionEntries('redo')].includes(

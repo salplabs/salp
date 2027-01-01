@@ -1910,12 +1910,15 @@ export function useIdeIndexPage() {
     const source = await operation.readText(path)
     const next = edit(source, await operation.run(() => parseJsonc(source)))
     if (next === source) return
+    let saved: boolean
     if (resource) {
+      const { revision } = resource.snapshot()
       const isCurrent = () => {
         const current = resource.snapshot()
         return (
           operation.isCurrent() &&
           documents.getResource(path) === resource &&
+          current.revision === revision &&
           !current.dirty &&
           !current.sourceConflict &&
           current.source === source
@@ -1923,15 +1926,14 @@ export function useIdeIndexPage() {
       }
       if (!(await resource.commit(next, { isCurrent })))
         throw new Error('Could not update config.json. Check the open file and try again.')
+      // The commit publishes to the session before returning. Typing can already be ahead.
+      saved = await operation.run(() => resource.save({ revision: revision + 1, source: next }))
+    } else {
+      saved = await operation.run(() =>
+        persistence.onSave({ path, content: next, closedSource: source })
+      )
     }
-    if (
-      !(await operation.run(() =>
-        resource
-          ? resource.save()
-          : persistence.onSave({ path, content: next, closedSource: source })
-      ))
-    )
-      throw new Error('Could not save config.json.')
+    if (!saved) throw new Error('Could not save config.json.')
   }
   async function previewProjectConfig(edit: (source: string, config: unknown) => string) {
     const operation = captureProjectOperation(workspace.currentProject, documents)
