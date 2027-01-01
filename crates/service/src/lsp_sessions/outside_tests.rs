@@ -224,6 +224,20 @@ async fn a_renamed_file_and_a_moved_folder_leave_nothing_behind() {
 }
 
 #[tokio::test]
+async fn a_file_in_place_of_a_folder_retires_its_descendants() {
+    const OLD: &str = "BP/items/old.json/deep/item.json";
+    const REPLACEMENT: &str = "BP/items/old.json";
+    let project = Project::open(&[(OLD, "{}")]).await;
+    fs::remove_dir_all(project.path(REPLACEMENT)).unwrap();
+    project.write(REPLACEMENT, "[]");
+
+    let changes = project.changed(&[REPLACEMENT]).await.unwrap();
+    assert_eq!(project.saved(OLD).await, None);
+    assert_eq!(project.saved(REPLACEMENT).await.as_deref(), Some("[]"));
+    assert_eq!(changes.paths, [OLD, REPLACEMENT]);
+}
+
+#[tokio::test]
 async fn a_file_that_comes_and_goes_within_one_burst_is_no_change() {
     let project = Project::open(&[]).await;
     project.write("BP/items/brief.json", "{}");

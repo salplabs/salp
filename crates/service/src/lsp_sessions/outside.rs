@@ -145,6 +145,9 @@ impl Plan {
                 let known = state.known_files(path.as_str());
                 plan.folders.push((path, known));
             } else {
+                // A moved folder and the file replacing it can share one event.
+                let below = state.server.analysis().project_files_under(path.as_str());
+                plan.removed.extend(below);
                 plan.found.push(path);
             }
         }
