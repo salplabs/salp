@@ -5,6 +5,9 @@ if (typeof window !== 'undefined') {
   // Reduced motion unmounts closed dialogs and toasts at once.
   document.documentElement.dataset.salpMotion = 'reduce'
   Element.prototype.scrollTo ??= () => {}
+  // jsdom has these, but they only print that they do nothing.
+  HTMLCanvasElement.prototype.getContext = () => null
+  window.scrollBy = () => {}
   // jsdom has no layout. The code editor only creates the lines that fit on the screen, so it gets
   // a size.
   for (const name of ['clientWidth', 'clientHeight'] as const)
