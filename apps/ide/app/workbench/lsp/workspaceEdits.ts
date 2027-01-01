@@ -1,3 +1,4 @@
+import { mapConcurrent } from '@salplabs/task-queue'
 import { Text, type Changes, type EditorDocument } from '@salplabs/pegea/document'
 import {
   changesFrom,
@@ -36,7 +37,8 @@ type EditRequest = 'textDocument/rename' | 'workspace/willRenameFiles' | 'codeAc
 
 /** The texts that the server knew when it was asked for an edit. */
 export type Texts = ReadonlyMap<string, RequestedText | undefined>
-type RequestedText = { file: OpenDocument; snapshot: Snapshot }
+type OpenText = { file: OpenDocument; snapshot: Snapshot }
+type RequestedText = OpenText | { disk: string | null }
 
 /** The changes of one file, once they are known to fit. */
 interface Prepared {
@@ -64,7 +66,7 @@ export class WorkspaceEdits {
   ) {}
 
   /** Take these at the same time as the request for an edit is made. */
-  texts(): Texts {
+  texts() {
     const texts = new Map<string, RequestedText>()
     for (const file of this.client.documents.values())
       texts.set(file.uri, { file, snapshot: file.snapshot() })
@@ -78,7 +80,22 @@ export class WorkspaceEdits {
   ): Promise<{ result: Requests[M][1]; texts: Texts }> {
     const call = this.client.connection.request(method, params)
     const texts = this.texts()
-    return { result: await call.answer, texts }
+    const result = await call.answer
+    // Closed targets are only known once the server answers. Read them before confirmation.
+    if (
+      method === 'textDocument/rename' &&
+      result &&
+      ('changes' in result || 'documentChanges' in result)
+    ) {
+      const { known } = splitSteps(stepsOf(result), texts)
+      await mapConcurrent(known, MOST_LOADS, async ({ textDocument: { uri } }) => {
+        if (texts.has(uri)) return
+        const path = this.files.toProjectPath(uri)
+        const loaded = path && (await this.files.loadFile(path))
+        texts.set(uri, { disk: loaded ? loaded.content : null })
+      })
+    }
+    return { result, texts }
   }
 
   /**
@@ -114,16 +131,7 @@ export class WorkspaceEdits {
     move?: Move
   ): Promise<(() => Promise<boolean>) | null> {
     const steps = stepsOf(edit)
-    // A rename step carries the captured text to the new URI.
-    const later = new Map<string, RequestedText | undefined>()
-    const known: lsp.TextDocumentEdit[] = []
-    for (const step of steps) {
-      if (!('kind' in step)) {
-        if (step.edits.length && !later.has(step.textDocument.uri)) known.push(step)
-      } else if (step.kind === 'create') later.set(step.uri, undefined)
-      else if (step.kind === 'rename')
-        later.set(step.newUri, later.get(step.oldUri) ?? texts.get(step.oldUri))
-    }
+    const { known, later } = splitSteps(steps, texts)
     const prepared = await this.prepare(known, texts)
     if (!prepared) return null
     if (this.files.applyTextEdits && known.length > 1 && steps.every(step => !('kind' in step)))
@@ -155,19 +163,18 @@ export class WorkspaceEdits {
   ): Promise<Map<lsp.TextDocumentEdit, Prepared> | null> {
     const prepared = new Map<lsp.TextDocumentEdit, Prepared>()
     const closed: Closed[] = []
-    let next = 0
     let fits = true
-    const work = async () => {
-      while (fits && next < steps.length) {
-        const step = steps[next++]!
-        const open = this.prepareOpen(step, texts)
-        const found = open === undefined ? await this.load(step) : open
-        if (!found) fits = false
-        else if ('source' in found) closed.push(found)
-        else prepared.set(step, found)
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(MOST_LOADS, steps.length) }, work))
+    await mapConcurrent(steps, MOST_LOADS, async step => {
+      if (!fits) return
+      const about = texts.get(step.textDocument.uri)
+      const found =
+        about && !('disk' in about)
+          ? this.prepareOpen(step, about)
+          : await this.load(step, about?.disk)
+      if (!found) fits = false
+      else if ('source' in found) closed.push(found)
+      else prepared.set(step, found)
+    })
     if (!fits) return null
     // Files open only once everything else fits.
     for (const { step, path, source } of closed) {
@@ -191,15 +198,12 @@ export class WorkspaceEdits {
     return this.files.documentOf(path) === document ? path : null
   }
 
-  /** Prepares a step for a file that is open. Returns undefined for others. */
   private prepareOpen(
     { textDocument: { uri, version }, edits }: lsp.TextDocumentEdit,
-    texts: Texts
-  ): Prepared | null | undefined {
+    about: OpenText
+  ): Prepared | null {
     const file = this.client.documents.get(uri)
-    const about = texts.get(uri)
-    if (file && file.document !== about?.file.document) return null
-    if (!about) return version == null ? undefined : null
+    if (file && file.document !== about.file.document) return null
     if (version != null && about.file.document.version !== version) return null
     return prepareIn(
       about.file.document,
@@ -207,12 +211,19 @@ export class WorkspaceEdits {
     )
   }
 
-  private async load(step: lsp.TextDocumentEdit): Promise<Closed | null> {
+  private async load(step: lsp.TextDocumentEdit, disk?: string | null): Promise<Closed | null> {
     const { uri, version } = step.textDocument
     const path = this.files.toProjectPath(uri)
-    if (path === null || version != null || this.files.documentOf(path)) return null
+    if (
+      path === null ||
+      version != null ||
+      this.client.documents.get(uri) ||
+      this.files.documentOf(path)
+    )
+      return null
     const loaded = await this.files.loadFile(path)
-    if (!loaded || this.files.documentOf(path)) return null
+    if (!loaded || (disk !== undefined && loaded.content !== disk) || this.files.documentOf(path))
+      return null
     const source = loaded.content.replace(/\r\n?/g, '\n')
     return changesIn(Text.of(source), step.edits) && { step, path, source }
   }
@@ -245,6 +256,20 @@ export class WorkspaceEdits {
     client.dropFile(step.uri)
     return true
   }
+}
+
+function splitSteps(steps: Step[], texts: Texts) {
+  // A rename step carries the captured text to the new URI.
+  const later = new Map<string, RequestedText | undefined>()
+  const known: lsp.TextDocumentEdit[] = []
+  for (const step of steps) {
+    if (!('kind' in step)) {
+      if (step.edits.length && !later.has(step.textDocument.uri)) known.push(step)
+    } else if (step.kind === 'create') later.set(step.uri, undefined)
+    else if (step.kind === 'rename')
+      later.set(step.newUri, later.get(step.oldUri) ?? texts.get(step.oldUri))
+  }
+  return { known, later }
 }
 
 /** How much an edit does, to tell the user. */

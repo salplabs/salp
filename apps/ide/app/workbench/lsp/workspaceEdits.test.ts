@@ -61,6 +61,26 @@ describe('text', () => {
     expect(project.openDocument).not.toHaveBeenCalled()
   })
 
+  it('refuses the whole rename if a closed target changes during confirmation', async () => {
+    const key = 'tile.demo.name'
+    const { client, server, files, textOf, project } = await openProject(
+      { a: key },
+      { b: key + '=Demo' }
+    )
+    const pending = client.edits.request('textDocument/rename', {
+      textDocument: { uri: uriOf('a') },
+      position: { line: 0, character: 2 },
+      newName: 'tile.new.name'
+    })
+    const edits = [replace(0, key.length, 'tile.new.name')]
+    server.answer('textDocument/rename', { changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } })
+    const { result, texts } = await pending
+    files.b = 'tile.keep.name=Demo'
+    expect(await client.edits.apply(result!, texts)).toBe(false)
+    expect(textOf('a')).toBe(key)
+    expect(project.openDocument).not.toHaveBeenCalled()
+  })
+
   it('refuses the whole rename if one of the names changed while confirming', async () => {
     const key = 'tile.demo.name'
     const { apply, client, documents, textOf } = await openProject({ a: key, b: key })
