@@ -207,7 +207,6 @@ impl BuildHost {
         // Only snapshot the changed paths: ScriptSession serves host sources
         // directly from `SourceCapture` without copying the whole project.
         let snapshot = self.capture.snapshot_paths(&changed);
-        let input_revision = snapshot.revision;
 
         let mut dirty = BTreeSet::new();
         let mut virtual_queue = VecDeque::new();
@@ -675,6 +674,7 @@ impl BuildHost {
             left_out,
             &bundled_sources,
         ));
+        let input_revision = self.capture.revision();
         let mut stats = self
             .prepare_dirty(
                 OutputChanges {

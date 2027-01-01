@@ -85,13 +85,36 @@ async fn a_script_may_import_one_that_sorts_after_it() {
         ("BP/scripts/x.ts", b"export const x: number = 1;"),
     ]));
     let config = parse_project_config(r#"{"name":"demo","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":["json","script"]}}}"#).unwrap();
-    let mut session = ProjectBuildHost::open(fs.clone(), fs, &config, BuildOptions::default())
-        .await
-        .unwrap();
+    let mut session =
+        ProjectBuildHost::open(fs.clone(), fs.clone(), &config, BuildOptions::default())
+            .await
+            .unwrap();
     session.build(&BuiltinPipeline::new()).await.unwrap();
     let built = session.built_files().unwrap();
     assert_eq!(
         built.keys().collect::<Vec<_>>(),
         ["BP/manifest.json", "BP/scripts/main.js"]
     );
+
+    // A partial build can discover another dependency outside the pack.
+    let entry = Utf8PathBuf::from("BP/scripts/main.ts");
+    fs.write(
+        camino::Utf8Path::new("shared.ts"),
+        b"console.log('outside');",
+    )
+    .await
+    .unwrap();
+    fs.write(&entry, b"import './x'; import '../../shared.ts';")
+        .await
+        .unwrap();
+    session
+        .apply_changes(&[BuildChange::Upsert(entry)])
+        .await
+        .unwrap();
+    let stats = session.build(&BuiltinPipeline::new()).await.unwrap();
+    let built = session.built_files().unwrap();
+    assert_eq!(stats.input_revision, session.revision());
+    assert!(std::str::from_utf8(&built["BP/scripts/main.js"])
+        .unwrap()
+        .contains("outside"));
 }
