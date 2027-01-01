@@ -273,14 +273,15 @@ test('closing a workspace during the language scan leaves no hung waiters', asyn
       assert.ok(result, `${model.pointer} exposes catalog field ${name}`)
       return result
     }
+    const values = property => property.value_options.map(option => option.value)
     // Vanilla ships deliberately empty `{}` loot tables, so `pools` is optional.
     assert.notEqual(property(root, 'pools').required, true)
     property(pool, 'conditions')
     property(entry, 'functions')
     property(entry, 'name')
-    assert.ok(property(condition, 'condition').values.includes('random_chance'))
+    assert.ok(values(property(condition, 'condition')).includes('random_chance'))
     assert.deepEqual(property(condition, 'chance').types, ['number'])
-    assert.ok(property(fn, 'function').values.includes('set_count'))
+    assert.ok(values(property(fn, 'function')).includes('set_count'))
     property(fn, 'count')
     assert.deepEqual(property(count, 'min').types, ['number'])
     assert.deepEqual(property(count, 'max').types, ['number'])
