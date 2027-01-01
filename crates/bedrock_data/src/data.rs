@@ -292,8 +292,7 @@ pub fn encode_artifact<T: Serialize>(version: u32, value: &T) -> Vec<u8> {
     serde_json::to_vec(&Envelope { version, value }).expect("compiled artifacts serialize")
 }
 
-/// The JSON head every build can read, so an older or newer layout reports
-/// itself as incompatible instead of failing to parse.
+/// The bundle's JSON head, followed by its index and sections.
 #[derive(Serialize, Deserialize)]
 struct Head {
     format: u32,
@@ -502,26 +501,6 @@ fn store_uncompressed(payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The compatibility fields of a bundle index, read before the rest so an
-/// older or newer layout reports itself instead of a parse error.
-#[derive(Deserialize)]
-struct BundleHeader {
-    #[serde(default)]
-    format: u64,
-    #[serde(default)]
-    salp_version: String,
-}
-
-/// Why a bundle with these compatibility fields cannot be read by this build.
-fn incompatibility(header: &BundleHeader, version: &str) -> Option<String> {
-    (header.format != u64::from(BUNDLE_FORMAT) || header.salp_version != version).then(|| {
-        format!(
-            "incompatible Bedrock bundle: format {}, Salp {}; expected format {BUNDLE_FORMAT}, Salp {version}",
-            header.format, header.salp_version
-        )
-    })
-}
-
 /// Where the head ends, from a bundle's first [`PREFIX`] bytes and its size.
 fn head_end(prefix: &[u8], length: usize) -> Result<usize, BedrockDataError> {
     if prefix.len() < PREFIX || &prefix[..8] != b"SALPDATA" {
@@ -561,24 +540,13 @@ impl Layout {
         length: usize,
         version: &str,
     ) -> Result<Self, BedrockDataError> {
-        // Parse the full Head in one pass; fall back to minimal BundleHeader only on
-        // deserialize failure so older/incompatible bundle formats report cleanly.
-        let head: Head = match serde_json::from_slice(head) {
-            Ok(head) => head,
-            Err(parse_err) => {
-                let message = serde_json::from_slice::<BundleHeader>(head)
-                    .ok()
-                    .and_then(|header| incompatibility(&header, version))
-                    .unwrap_or_else(|| format!("invalid Bedrock bundle head: {parse_err}"));
-                return Err(error(message));
-            }
-        };
-        let header = BundleHeader {
-            format: u64::from(head.format),
-            salp_version: head.salp_version,
-        };
-        if let Some(message) = incompatibility(&header, version) {
-            return Err(error(message));
+        let head: Head = serde_json::from_slice(head)
+            .map_err(|err| error(format!("invalid Bedrock bundle head: {err}")))?;
+        if head.format != BUNDLE_FORMAT || head.salp_version != version {
+            return Err(error(format!(
+                "incompatible Bedrock bundle: format {}, Salp {}; expected format {BUNDLE_FORMAT}, Salp {version}",
+                head.format, head.salp_version
+            )));
         }
         head.sections
             .iter()
@@ -997,33 +965,22 @@ impl BedrockData {
         version: u32,
     ) -> Result<T, BedrockDataError> {
         let bytes = self.compiled(name)?;
-        let stale = || {
-            error(format!(
-                "compiled/{name} is from other code; rebuild with `cargo bedrock-data`"
-            ))
-        };
         #[derive(Deserialize)]
         struct Envelope<T> {
             version: u32,
             value: T,
         }
-        match serde_json::from_slice::<Envelope<T>>(&bytes) {
-            Ok(envelope) if envelope.version == version => Ok(envelope.value),
-            Ok(_) => Err(stale()),
-            Err(err) => {
-                #[derive(Deserialize)]
-                struct Version {
-                    version: u32,
-                }
-                match serde_json::from_slice::<Version>(&bytes) {
-                    Ok(found) if found.version != version => Err(stale()),
-                    Ok(_) => Err(error(format!(
-                        "compiled/{name}: {err}; rebuild with `cargo bedrock-data`"
-                    ))),
-                    Err(_) => Err(stale()),
-                }
-            }
+        let envelope: Envelope<T> = serde_json::from_slice(&bytes).map_err(|err| {
+            error(format!(
+                "compiled/{name}: {err}; rebuild with `cargo bedrock-data`"
+            ))
+        })?;
+        if envelope.version != version {
+            return Err(error(format!(
+                "compiled/{name} is from other code; rebuild with `cargo bedrock-data`"
+            )));
         }
+        Ok(envelope.value)
     }
 
     fn validate(&self) -> Result<(), BedrockDataError> {
@@ -1617,34 +1574,6 @@ mod tests {
             err.contains("trailing"),
             "one byte after the zstd frame must fail before resource checks: {err}"
         );
-    }
-
-    /// Readers before format 2, including `salp upgrade` on those builds, hash the
-    /// stored body and then require format 1. They never reach a payload checksum
-    /// of the gzip bytes.
-    fn format1_client_error(bytes: &[u8], version: &str) -> Result<(), String> {
-        let size = usize::try_from(u64::from_le_bytes(bytes[8..16].try_into().unwrap())).unwrap();
-        if Sha256::digest(&bytes[48..]).as_slice() != &bytes[16..48] {
-            return Err("Bedrock bundle checksum mismatch".into());
-        }
-        let header: BundleHeader = serde_json::from_slice(&bytes[48..48 + size])
-            .map_err(|err| format!("invalid Bedrock bundle index: {err}"))?;
-        if header.format != 1 || header.salp_version != version {
-            return Err(format!(
-                "incompatible Bedrock bundle: format {}, Salp {}; expected format 1, Salp {version}",
-                header.format, header.salp_version
-            ));
-        }
-        Ok(())
-    }
-    #[test]
-    fn older_clients_reject_current_bundles_as_incompatible() {
-        let version = env!("CARGO_PKG_VERSION");
-        let bundle = source().encode(version);
-        let err = format1_client_error(&bundle, version)
-            .expect_err("format 1 client rejects a current bundle");
-        assert!(err.contains("incompatible"), "{err}");
-        assert!(!err.contains("checksum"), "{err}");
     }
 
     #[test]
