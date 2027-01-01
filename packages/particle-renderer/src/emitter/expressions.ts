@@ -29,6 +29,16 @@ import type { Vec3 } from '../types'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
 import { ParticleProgram, type ResolvedVector } from './compile'
 
+// Read for every particle and step.
+const AGE = particleAge.index
+const LIFETIME = particleLifetime.index
+const [RANDOM_1, RANDOM_2, RANDOM_3, RANDOM_4] = particleRandom.map(slot => slot.index) as [
+  number,
+  number,
+  number,
+  number
+]
+
 type ExpressionHost = Pick<
   ParticleEffectInstance,
   'arena' | 'program' | 'options' | 'timeSeconds' | 'random'
@@ -156,7 +166,9 @@ export class ParticleExpressions {
   evaluateCompiledParticle(particle: ParticleState, cached: CachedExpression): number {
     this.#noteExpression(cached)
     if (cached.staticValue !== undefined) return cached.staticValue
-    const previous = this.enterParticleContext(particle)
+    // Most calls come from a step that has entered the particle already.
+    const previous = this.activeParticle
+    if (previous !== particle) this.enterParticleContext(particle)
     if (cached.hasAssignments && particle.variablesShared) {
       particle.variables = cloneVariables(particle.variables)
       this.#environment.variable = particle.variables
@@ -164,7 +176,7 @@ export class ParticleExpressions {
       if (this.host.options.onProfile) this.profileVariableScopeCopies++
     }
     const result = cached.program?.run(this.#environment, this.#slotValues)
-    this.leaveParticleContext(particle, previous)
+    if (previous !== particle) this.leaveParticleContext(particle, previous)
     return number(result)
   }
 
@@ -247,18 +259,18 @@ export class ParticleExpressions {
     const slots = this.#slotValues
     this.#environment.variable = particle.variables
     if (program.needsParticleAge) {
-      slots[particleAge.index] = columns.age[slot]!
+      slots[AGE] = columns.age[slot]!
     }
     if (program.needsParticleLifetime) {
-      slots[particleLifetime.index] = columns.lifetime[slot]!
+      slots[LIFETIME] = columns.lifetime[slot]!
     }
     if (program.needsParticleRandom) {
       const random = columns.randomValues
       const offset = slot * 4
-      slots[particleRandom[0]!.index] = random[offset]!
-      slots[particleRandom[1]!.index] = random[offset + 1]!
-      slots[particleRandom[2]!.index] = random[offset + 2]!
-      slots[particleRandom[3]!.index] = random[offset + 3]!
+      slots[RANDOM_1] = random[offset]!
+      slots[RANDOM_2] = random[offset + 1]!
+      slots[RANDOM_3] = random[offset + 2]!
+      slots[RANDOM_4] = random[offset + 3]!
     }
     if (program.needsParticlePosition || program.needsParticleDirection) {
       this.refreshParticleMotionVariables(particle)
@@ -274,7 +286,7 @@ export class ParticleExpressions {
 
   updateParticleLifetimeSlot(particle: ParticleState) {
     if (this.host.program.needsParticleLifetime) {
-      this.#slotValues[particleLifetime.index] = this.host.arena.columns.lifetime[particle.slot]!
+      this.#slotValues[LIFETIME] = this.host.arena.columns.lifetime[particle.slot]!
     }
   }
 
