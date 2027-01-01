@@ -72,7 +72,14 @@ pub fn decode(data: &VoxelCellData, cell: [i32; 3]) -> Result<DecodedCellData, N
     Ok(DecodedCellData { position, entities })
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ENTITY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn entity_cell(entity: &NbtCompound) -> Option<[i32; 3]> {
+    #[cfg(test)]
+    ENTITY_READS.set(ENTITY_READS.get() + 1);
     let (_, position) = entity_position(entity)?;
     if position.values.len() < 3 {
         return None;

@@ -840,7 +840,7 @@ impl McStructureDocument {
                 });
             }
         }
-        let attachments = edits
+        let mut attachments = edits
             .iter()
             .map(|edit| {
                 edit.voxel_data
@@ -854,6 +854,26 @@ impl McStructureDocument {
                     .transpose()
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The last explicit paste at each cell replaces earlier actors. Keep
+        // their original insertion order when the edits are applied below.
+        if !self.entities.values.is_empty() || attachments.iter().flatten().any(|data| !data.entities.is_empty()) {
+            let mut replaced = HashSet::new();
+            for (edit, data) in edits.iter().zip(&mut attachments).rev() {
+                if edit.layer == StructureLayer::Primary {
+                    if let Some(data) = data {
+                        if !replaced.insert([edit.x as i32, edit.y as i32, edit.z as i32]) {
+                            data.entities.clear();
+                        }
+                    }
+                }
+            }
+            if !replaced.is_empty() {
+                self.entities.values.retain(|entity| {
+                    entity.as_compound().and_then(crate::voxel_data::entity_cell)
+                        .is_none_or(|cell| !replaced.contains(&cell))
+                });
+            }
+        }
         let mut positions = (self.position_data().is_some_and(|data| !data.is_empty())
             || edits
                 .iter()
