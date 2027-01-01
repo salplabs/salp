@@ -640,24 +640,24 @@ export function useSalpEditorWorkspace(
     if (resource) await docs.resources.save([resource])
   }
 
-  async function revertActive(): Promise<boolean> {
-    const index = focusedGroupIndex()
-    const group = groupRefs[index]
-    const activeTab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
-    if (!activeTab) return false
-    let discarded = false
-    await docs.controller.discardDirty({
-      async revert() {
-        await group?.flush?.()
-        const editor = group?.getEditor?.()
-        if (editor?.revert) {
-          discarded = Boolean(await editor.revert())
-          return
+  /** Reverts the tab that is active now, even if another one is shown by the time it runs. */
+  function captureRevert(): (() => Promise<void>) | null {
+    const tab = docs.groupStore.getActiveTab(docs.groupStore.getFocusedGroupId())
+    if (!tab) return null
+    /** The pane that shows the tab, once it has followed the last switch. */
+    const pane = async () => {
+      await whenSettled()
+      return groupRefs[groups().findIndex(group => group.activeTabId === tab.id)]
+    }
+    return () =>
+      docs.controller.discardDirty({
+        async revert() {
+          await (await pane())?.flush?.()
+          const editor = (await pane())?.getEditor?.()
+          if (editor?.revert) await editor.revert()
+          else await tabHost[0]().revert(tab.id)
         }
-        discarded = await tabHost[0]().revert(activeTab.id)
-      }
-    })
-    return discarded
+      })
   }
 
   function canRevertActive(): boolean {
@@ -937,7 +937,7 @@ export function useSalpEditorWorkspace(
     closeFile,
     formatForSave,
     saveTab,
-    revertActive,
+    captureRevert,
     canRevertActive,
     discardTab,
     saveActive,

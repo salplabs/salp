@@ -80,7 +80,7 @@ export type IdeEditorActionsHandle = {
   saveActive: () => void | Promise<void>
   saveActiveWithoutFormatting?: () => void | Promise<void>
   saveAll: () => void | Promise<void>
-  revertActive?: () => void | Promise<boolean>
+  captureRevert?: () => (() => Promise<void>) | null
   canRevertActive?: () => boolean
   formatForSave?: (path: string) => Promise<boolean>
   closeFile: (id: string) => void
@@ -1099,10 +1099,11 @@ export function useIdeAppActions(options: IdeAppActionsOptions) {
         when: editorAvailable,
         disabled: () => !editorRef()?.canRevertActive?.(),
         run: () => {
+          // Another tab can be chosen before the answer arrives.
+          const revert = editorRef()?.captureRevert?.()
+          if (!revert) return
           void withDirtyGuard(
-            async () => {
-              await editorRef()?.revertActive?.()
-            },
+            revert,
             'Revert changes',
             'Discard unsaved changes in the active editor? This cannot be undone.',
             false

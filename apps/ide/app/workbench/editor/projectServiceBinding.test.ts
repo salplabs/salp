@@ -286,3 +286,36 @@ it('serves and saves the next project when it opens while the workspace mounts, 
     await documents.disposeActivation()
   }
 })
+
+it('reverts the tab it was asked for, not the one chosen while the answer was on its way', async () => {
+  const documents = useIdeWorkspace()
+  const open = async (path: string) => {
+    documents.open({ path, content: 'saved', preview: false })
+    await documents.getResource(path)!.commitSource('edited')
+  }
+  await open('second.txt')
+  await open('first.txt')
+  const props = { documents, ...workspaceDefaults(), projectResourceServices: null }
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(props, vi.fn())
+  })
+  const revertShown = vi.fn(async () => true)
+  view.setGroupRef(0, { getEditor: () => ({ revert: revertShown }) })
+  const reverted = vi.spyOn(documents.tabHost, 'revert').mockResolvedValue(true)
+  const [first, second] = ['first.txt', 'second.txt'].map(
+    path => documents.tabs().find(tab => tab.path === path)!.id
+  )
+  try {
+    const revert = view.__exposed.captureRevert()!
+    documents.setActiveTab(documents.groupStore.getFocusedGroupId(), second!)
+    await revert()
+    expect(revertShown).not.toHaveBeenCalled()
+    expect(reverted).toHaveBeenCalledExactlyOnceWith(first)
+    await view.__exposed.captureRevert()!()
+    expect(revertShown).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
