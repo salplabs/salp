@@ -29,6 +29,12 @@ Known gaps and ideas. None of this is promised. Remove an entry when it is done.
 - With WebGPU, opening a 1 MB file for the second time missed its limit in `bench/limits.json` when we last measured it.
 - Opening a 20 MB file takes longer than a frame.
 
+**Graph editor** ([Catena](../packages/catena/README.md))
+
+- Opening the 4,800-card graph for the first time stays just below a frame, with little room left.
+- Safari was never measured, and nobody tried a real touch screen.
+- Screen readers can't move from card to card.
+
 **Agent**
 
 - Measure whether a change to the tools helps agents.

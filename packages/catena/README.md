@@ -24,17 +24,9 @@ _One graph with 4,788 cards, drawn with WebGPU. The blue frame on the small map 
 
 ## Fast, however large it gets
 
-A 120 Hz screen gives the whole application 8.33 ms per frame. With 4,800 cards
-and 7,680 wires, the graph uses **1.47 MB of JS heap and backing storage** with
-WebGPU and 1.37 MB with the DOM. Both renderers together download in **25 KiB gzip**.
+A 120 Hz screen gives the whole application 8.3 ms per frame. Catena stays below that on a graph with 4,800 cards and 7,680 wires, even when all of them are on the screen. A typical frame of a pan takes about half a millisecond, and the graph needs less than 2 MB of memory. Both renderers together are a download of 25 KB.
 
-On one busy Mac, the main thread worked for 0.3 to 0.4 ms on a typical frame of
-a pan with WebGPU and 0.54 ms with the DOM. With every card on screen, a pan
-took the DOM 0.45 ms per frame, and entering that overview 5.2 ms at worst
-instead of 106 ms. In the last comparison, none of 7,000 frames per renderer took
-longer than 8.33 ms. The slowest was a cold open with 8.06 ms.
-See the [measurements and limitations](docs/how-it-works.md#every-frame-on-the-4800-card-graph)
-for the fixtures, run counts and before/after results.
+[How Catena works](docs/how-it-works.md#test-and-measure-a-change) shows how to measure it.
 
 ## It only works on what changed
 
