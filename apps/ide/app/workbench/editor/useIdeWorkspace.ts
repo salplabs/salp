@@ -22,6 +22,7 @@ import type { TabStateStore } from './tabState'
 import { documentPathSuffix, normalizeDocumentPath, sameDocumentPath } from './documentIdentity'
 import { languageFromPath } from '../codeEditor/editorLanguage'
 import { valueOf } from '@salplabs/json-source/tape'
+import type { EditorDocument as TextDocument } from '@salplabs/pegea/document'
 import { isJsonDocumentPath } from '../lsp/documentPathKinds'
 import { TabHost } from './tabHost'
 import {
@@ -195,9 +196,11 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
         readonly: () => input.readonly === true,
         initialSource: input.content,
         initialDirty: input.dirty ?? false,
-        ...(parser() === 'json'
-          ? { readValue: doc => valueOf(doc, doc) }
-          : { parse: async source => source }),
+        parse: async source => source,
+        // Asked for each time, as a rename can turn text into JSON and back.
+        get readValue() {
+          return parser() === 'json' ? (doc: TextDocument) => valueOf(doc, doc) : undefined
+        },
         path: resourcePath,
         services: ownedServices
       })

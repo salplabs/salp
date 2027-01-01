@@ -51,6 +51,19 @@ describe('useIdeWorkspace', () => {
     }
   })
 
+  it('reads a renamed file as what its new name says', async () => {
+    const workspace = useIdeWorkspace()
+    workspace.open({ path: 'a.json', content: '{}', preview: false })
+    await workspace.getResource('a.json')!.flush()
+    workspace.remapPath('a.json', 'a.txt')
+    await workspace.getResource('a.txt')!.commit('hello world {')
+    expect(workspace.getResource('a.txt')!.snapshot().source).toBe('hello world {')
+    expect(workspace.getResource('a.txt')!.sourceError.value).toBeNull()
+    workspace.remapPath('a.txt', 'b.json')
+    expect(await workspace.getResource('b.json')!.commit('hello {')).toBe(false)
+    await workspace.clear()
+  })
+
   it('revokes the old activation and notifies service owners before asynchronous clear settles', async () => {
     const workspace = useIdeWorkspace()
     workspace.open({ path: 'retiring.ts', content: 'old', preview: false })

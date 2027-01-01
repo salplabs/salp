@@ -58,7 +58,9 @@ export function createProjectDocumentResource<T>(
     readonly: () => options.readonly?.() || isReadonlyResourcePath(options.path()),
     sourcePath: options.path,
     parse: options.parse,
-    readValue: options.readValue,
+    get readValue() {
+      return options.readValue
+    },
     initialSource: options.initialSource,
     initialDirty: options.initialDirty,
     initialRead: options.load,
