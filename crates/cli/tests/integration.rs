@@ -2747,6 +2747,9 @@ fn automation_commands_emit_one_json_envelope_and_keep_exit_status() {
         assert_eq!(report["command"], command);
         assert_eq!(report["success"], true);
         assert!(report["result"].is_object());
+        if command == "build" {
+            assert!(report["result"]["stats"]["profile"]["cacheMs"].is_u64());
+        }
     }
     fs::write(cwd.join("config.json"), "{").unwrap();
     let output = isolated(Command::new(binary_path()))

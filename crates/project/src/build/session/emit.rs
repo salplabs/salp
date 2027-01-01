@@ -802,6 +802,7 @@ impl BuildHost {
                     pending.writes.iter().map(|(path, _)| path.as_path()),
                     pending.removals.iter().map(|path| path.as_path()),
                 );
+                let cache_started = stats.profile.as_ref().map(|_| Instant::now());
                 if let Some(state) = &self.options.memory_outputs {
                     for (path, record) in &pending.records {
                         state.record_encoded(path, *record);
@@ -815,6 +816,9 @@ impl BuildHost {
                 }
                 self.cache
                     .record_published(&pending.records, &pending.removals);
+                if let (Some(profile), Some(started)) = (&mut stats.profile, cache_started) {
+                    profile.cache_ms = started.elapsed().as_millis();
+                }
                 // Inherited outputs may belong to sources removed since, and a
                 // module can stop emitting without removing anything.
                 let detached = self.output_registry.take_detached();
