@@ -5,7 +5,7 @@ import { expect, it } from 'vite-plus/test'
 
 /**
  * A feature that does not fit has to become smaller, or load on demand from outside the core.
- * Raising the limit is a decision of its own, never part of a feature.
+ * The limit only goes down.
  */
 const LARGEST_CORE_KB = 39.7
 

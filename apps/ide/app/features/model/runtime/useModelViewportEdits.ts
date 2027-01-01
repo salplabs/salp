@@ -286,7 +286,7 @@ export function useModelViewportEdits(options: UseModelViewportEditsOptions) {
       const posedBoneNamesValue4 = animate.posedBoneNames[0]()
       const playingAnimationIdsValue3 = animate.playingAnimationIds[0]()
       const selectedAnimationValue2 = animate.selectedAnimation[0]()
-      // TransformControls already moved the Three.js bone. Keep the visual pose;
+      // TransformControls already moved the bone in the scene. Keep the visual pose;
       // do not mutate geometry — keyframing captures bone transforms relative to rest.
       if (animate.playing()) {
         const id = selectedAnimationValue2
