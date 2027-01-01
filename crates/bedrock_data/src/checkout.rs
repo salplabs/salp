@@ -394,6 +394,7 @@ mod tests {
         (dir, source)
     }
 
+    #[cfg(unix)]
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     /// A checkout pinned to [`COMMIT`], with its download linked.

@@ -2,7 +2,7 @@ mod support;
 use std::sync::Arc;
 use support::options;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use salp_fs::{MemFs, ProjectFs};
 use salp_project::{BuildError, BuildOptions, ProjectBuildHost};
 use salp_project_config::parse_project_config;
@@ -632,7 +632,7 @@ async fn an_output_folder_that_became_a_link_to_the_sources_is_refused() {
 
         // The open session only looks at the folder again when it publishes.
         std::fs::write(root.join("BP/entity.json"), r#"{"value":2}"#).unwrap();
-        let changed = [Utf8PathBuf::from("BP/entity.json")];
+        let changed = [camino::Utf8PathBuf::from("BP/entity.json")];
         std::fs::rename(root.join("out"), root.join("elsewhere")).unwrap();
         symlink(link, root.join("out")).unwrap();
         let error = session.rebuild(&changed, &pipeline).await.err().unwrap();

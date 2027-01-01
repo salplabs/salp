@@ -1790,6 +1790,10 @@ fn writable(permissions: std::fs::Permissions) -> std::fs::Permissions {
     #[cfg(not(unix))]
     {
         let mut permissions = permissions;
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "the file only becomes writable for everyone on Unix"
+        )]
         permissions.set_readonly(false);
         permissions
     }
@@ -2675,6 +2679,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, dir.join("out/BP/linked")).unwrap();
 
         let fs = NativeFs::new(&dir).for_outputs([PathBuf::from("out")]);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut owned: Vec<(Utf8PathBuf, crate::SharedSource)> = vec![
             (
                 Utf8PathBuf::from("out/BP/entities/a.json"),
