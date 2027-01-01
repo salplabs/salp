@@ -260,7 +260,7 @@ export type DocumentResource<T> = Omit<
       baseline: string | null | undefined,
       disk: string | null | undefined
     ): Promise<boolean>
-    save(): Promise<boolean>
+    save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean>
     revert(): Promise<boolean>
   }
 

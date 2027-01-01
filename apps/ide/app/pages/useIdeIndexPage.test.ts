@@ -132,6 +132,34 @@ it('saves settings through the open config and keeps them on Save All', async ()
   }
 })
 
+it('leaves typing unsaved while settings wait for the session', async () => {
+  const { scope, page, documents, disk } = await settingsProject()
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  try {
+    documents.configureDocuments({
+      publishOverlay: () => {
+        started.resolve()
+        return finish.promise
+      }
+    })
+    documents.open({ path: 'config.json', content: disk() })
+    const resource = documents.getResource('config.json')!
+    const pending = page.shell.editProjectConfig(() => '{"indentSpaces":2}')
+    await started.promise
+    const file = resource.document
+    file.edit({ changes: [{ from: 0, to: 1, insert: file.text.create('') }] })
+    finish.resolve()
+    await expect(pending).rejects.toThrow('Could not save')
+    expect(resource.snapshot()).toMatchObject({ source: '"indentSpaces":2}', dirty: true })
+    expect(disk()).toBe('{}')
+  } finally {
+    finish.resolve()
+    scope.dispose()
+    await documents.dispose()
+  }
+})
+
 it.each(['blur', 'leave'])(
   'saves the first keystroke before the dirty count updates on %s',
   async entry => {

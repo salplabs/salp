@@ -25,6 +25,34 @@ async function pendingSave() {
   return { disk, resource, save, finishSave: finish.resolve }
 }
 
+it('checks the requested revision after flushing queued edits, even if the text matches again', async () => {
+  const writes: string[] = []
+  const resource = createProjectDocumentResource({
+    identity: 'document:text:config.json',
+    path: () => 'config.json',
+    initialSource: '{}',
+    parse: async source => source,
+    services: {
+      saveText: async (_path, source) => {
+        writes.push(source)
+      }
+    }
+  })
+  try {
+    await resource.commit('{"a":1}')
+    const expected = resource.snapshot()
+    const save = resource.save(expected)
+    const file = resource.document
+    file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create(' ') }] })
+    file.edit({ changes: [{ from: 0, to: 1, insert: file.text.create('') }] })
+    expect(await save).toBe(false)
+    expect(writes).toEqual([])
+    expect(resource.snapshot()).toMatchObject({ source: expected.source, dirty: true })
+  } finally {
+    resource.dispose()
+  }
+})
+
 it('reads the completed disk write when revert follows an in-flight save', async () => {
   const { disk, resource, save, finishSave } = await pendingSave()
   const revert = resource.revert()

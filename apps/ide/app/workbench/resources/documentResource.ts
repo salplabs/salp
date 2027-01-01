@@ -1047,9 +1047,14 @@ function createOwnedDocumentResource<T>(
     return loadAndPublishClean(source, isCurrent)
   }
 
-  function save(): Promise<boolean> {
+  function save(expected?: Pick<DocumentSnapshot<T>, 'revision' | 'source'>): Promise<boolean> {
     return lifecycle.enqueueSave(async () => {
       await lifecycle.flushMutations()
+      if (
+        expected &&
+        (draft.revision !== expected.revision || draft.source.toString() !== expected.source)
+      )
+        return false
       return saveNow()
     }, false)
   }
