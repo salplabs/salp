@@ -2,13 +2,14 @@
 
 Use the [Void CLI](https://void.cloud/guide/deployment) from the workspace with Salp's own Cloudflare account. Each package has its own `void.config.ts`. Deploy only the apps that changed.
 
-A stable [release](cli-release.md#what-a-release-updates) deploys all three. Use the steps below for the first deployment, for previews and for changes between releases.
+A stable [release](cli-release.md#what-a-release-updates) deploys all but the nightly one. Use the steps below for the first deployment, for previews and for changes between releases.
 
 | Worker | Intended host | Build locally | Output |
 | --- | --- | --- | --- |
 | salp-site | salp.app | `pnpm -C apps/site build:cloudflare` | `apps/site/dist` |
 | salp-ide | edit.salp.app | `pnpm build:ide` | `apps/ide/dist` |
-| salp-preview | preview.salp.dev | `pnpm -C packages/actions build:phone` | `packages/actions/phone/dist` |
+| salp-ide-nightly | nightly.salp.app | `pnpm build:ide`, then deploy with `SALP_WEB_CHANNEL=nightly` | `apps/ide/dist` |
+| salp-preview | preview.salp.app | `pnpm -C packages/actions build:phone` | `packages/actions/phone/dist` |
 
 The site includes the docs, guides, blog and Overbite demo. The phone host serves only the QR page and its assets. Asset comparisons for individual pull requests stay in GitHub artifacts.
 
@@ -57,9 +58,11 @@ pnpm -C apps/ide deploy:cloudflare
 pnpm -C packages/actions deploy:cloudflare
 ```
 
-For the first cutover, verify ownership of both zones and save the current DNS records. In Cloudflare Workers & Pages, open each Worker and add its custom domain under **Settings → Domains & Routes** only when ready to switch traffic. Repeat the checks over HTTPS. Verify the phone host before the first release, because comments on pull requests link to it.
+The domain of each Worker is in its `void.config.ts`, and a deployment connects it. Cloudflare refuses a domain that already has an address record, so delete that one first. `workers.dev` addresses are off. A redirect rule of the zone sends `www.salp.app` to `salp.app`.
 
-To roll back an update, restore the previous working version under the Worker's **Deployments** tab. For a failed first cutover, remove the new domain binding and restore the saved DNS records.
+For a new domain, sign in with `void cloudflare login` and deploy once yourself. The token in CI may only change Workers, not their domains.
+
+To roll back an update, restore the previous working version under the Worker's **Deployments** tab.
 
 ## How browsers update the IDE
 

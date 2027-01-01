@@ -8,11 +8,9 @@ on:
         required: false
         default: false
         type: boolean
-  # Temporarily disabled for pull request events.
 
 jobs:
   compare:
-    if: ${{ !github.event.repository.private }}
     name: Branch versus merge-base benchmarks
     runs-on: ubuntu-latest
     steps:

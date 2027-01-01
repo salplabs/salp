@@ -1370,11 +1370,12 @@ mod file_tests {
                 .unwrap();
             assert_eq!(std::fs::read(&current).unwrap(), original);
             // Written first, so that a failed save is never one without `CURRENT`.
+            // Linux can give two quick writes the same time.
             let written = |name: &str| path.join(name).metadata().unwrap().modified().unwrap();
             let log = files(&path)
                 .into_keys()
                 .rfind(|name| name.ends_with(".log"));
-            assert!(written("CURRENT") < written(&log.unwrap()));
+            assert!(written("CURRENT") <= written(&log.unwrap()));
             assert!(before
                 .keys()
                 .filter(|name| *name != "CURRENT")

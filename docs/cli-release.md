@@ -20,11 +20,22 @@ Each archive contains the program, its data file `salp-bedrock-<version>.bin`, a
 1. Make sure `.github/workflows/cli.yml` passes on all platforms for this commit.
 2. If the phone page changed, check a [preview](web-deployment.md#preview-on-cloudflare) of it: `/phone` opens without a redirect, the QR codes work and no analytics or third-party scripts are injected. It must still read older links.
 3. Try the archive on a clean Windows or macOS computer: follow the [quick start](../README.md#quick-start) and open the `.mcaddon` in Minecraft.
-4. Update `CHANGELOG.md` and set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`. Run `cargo update --workspace` and include `Cargo.lock` in the same commit. The builds use `--locked`.
-5. Commit, then push the tag `v<version>`. Only a tag starts a release.
+4. Set the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/vscode/package.json`. Run `cargo update --workspace` and include `Cargo.lock` in the same commit. The builds use `--locked`. To say something in your own words, add a section for the version to `CHANGELOG.md`.
+5. Merge, then push the tag `v<version>` of that commit. This one tag releases everything, including `salplabs/data`, `salplabs/actions` and npm.
 6. Install the published version with the installer, and update an older one with `salp upgrade`.
 
-The [release notice](release-notice.md) is added to every release. [Desktop updates](desktop-updates.md) covers signing and the beta and nightly channels.
+[Desktop updates](desktop-updates.md) covers signing and the beta and nightly channels.
+
+### Changelog
+
+`.github/scripts/changelog.mjs` writes the notes of each release from the commit titles on `main` since the last one:
+
+- The scope in the title decides the product, or else the changed files. Only `feat`, `upd`, `perf`, `fix`, `revert` and breaking changes (`!`) are listed, and nothing about the website or CI.
+- A section for the version in `CHANGELOG.md` comes first, and the [release notice](release-notice.md) last. The first release has only these two.
+- A stable release lists everything since the last stable one, a beta or nightly what is new since the last of its channel.
+- Pegea and the VS Code extension ship a changelog with only their own changes.
+
+Preview the notes with `node .github/scripts/changelog.mjs notes --tag v0.2.0`.
 
 On Macs with Apple Silicon, the build places the functions used by the language server next to each other, which reduces the amount of code loaded into memory. If it reports that the order is out of date, and after larger changes to the language server, record it again and commit `.github/scripts/cli-order.txt`:
 
@@ -51,13 +62,14 @@ Nightlies also use the newest data, but don't tag it. If the channel update fail
 
 ## What a release updates
 
-After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) runs these steps in order. Betas and release candidates skip the VS Code packages and steps 3 and 4.
+After a stable tag such as `v0.2.0`, [`release.yml`](../.github/workflows/release.yml) runs these steps in order. Betas and release candidates skip the VS Code packages, the Marketplace and the web.
 
 1. **Data:** [`salplabs/data`](#data) gets the same tag.
 2. **GitHub release:** the CLI, the desktop app and a VS Code package for each platform.
-3. **Extension stores:** the VS Code packages go to the Visual Studio Marketplace and Open VSX as pre-releases.
-4. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
-5. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Betas and release candidates only add their tag, nightlies change nothing.
+3. **npm:** [Pegea](../packages/pegea) as `@salplabs/pegea`. Betas get the tag `beta`, and patches for an older version a tag such as `release-0.14`.
+4. **VS Code:** the packages go to the Visual Studio Marketplace.
+5. **Web:** the site, the browser IDE and the phone page, as in [Web deployment](web-deployment.md).
+6. **GitHub Actions:** [`salplabs/actions`](https://github.com/salplabs/actions) is replaced with a copy of `packages/actions` and gets the same tag. Don't edit it there, because the next release overwrites it. Reruns don't move tags. Betas and release candidates only add their tag, nightlies change nothing.
 
 A patch for an older version, such as `v0.14.3` after `v0.15.0`, gets its GitHub release, packages and tags, but doesn't become the latest release, deploy the web apps or move `main` of the actions.
 
@@ -65,25 +77,40 @@ If a job fails, rerun the failed jobs. They skip what is already published.
 
 Workflows use the actions from `@main`, which changes only with a stable release and matches the Salp version they install. Existing comments load their icons from `assets/` on `main`, so renaming or changing a file there affects them. The actions download the archives by name, so renaming an archive requires a change in the action.
 
+### Nightlies
+
+[`nightly.yml`](../.github/workflows/nightly.yml) runs every night if Salp or its data changed, and only once there is a stable release. It publishes:
+
+- The CLI and the desktop app, as a GitHub pre-release. The last seven are kept.
+- The VS Code extension, as a pre-release. The Marketplace only takes plain versions, so its last number is the date: `0.2.20270101`.
+- The browser IDE, on `nightly.salp.app`. Browsers keep the projects of each host apart, so it can't change those of the stable IDE.
+
+npm gets no nightlies, because its versions can't be removed later.
+
 ### Set up once
 
-Releases only run in `salplabs/salp` while it is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them:
+Releases only run in `salplabs/salp` while it is public. Create these environments under **Settings → Environments** and allow only `v*` tags in them. `Build App`, `Deploy Web` and `Publish VS Code` also need the branch `main`, for nightlies:
 
 | Environment | Holds |
 | --- | --- |
-| `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the three Workers |
+| `Build App` | The key that signs [desktop updates](desktop-updates.md#signing) |
+| `Deploy Web` | The variable `CLOUDFLARE_ACCOUNT_ID`, and the secret `CLOUDFLARE_API_TOKEN` that can edit the four Workers |
 | `Publish Data` | The secret `DATA_DEPLOY_KEY`: the private half of a deploy key of `salplabs/data` with write access |
 | `Publish Actions` | The secret `ACTIONS_DEPLOY_KEY`: the private half of a deploy key of `salplabs/actions` with write access |
+| `Publish npm`, `Publish VS Code` | Nothing. npm and the Marketplace trust them by name |
 
-`salplabs/data` must be public, because every build downloads the data from there. Protect its `main` branch and its `v*` tags against moving and deleting. In `salplabs/salp`, make the check **Pinned data is merged** required for `main`.
+`salplabs/data` must be public, because every build downloads the data from there. Protect its `main` branch and its `v*` tags against moving and deleting. In `salplabs/salp`, make the checks **CI passed** and **Pull request title** required for `main`.
 
-Deploy each Worker once by hand first.
+Deploy each Worker once by hand first. For nightlies, run `SALP_WEB_CHANNEL=nightly pnpm -C apps/ide deploy:cloudflare`.
 
-The stores trust `release.yml` in the environment `Publish VS Code`, which contains no secrets:
+npm trusts `release.yml` in the environment `Publish npm` for `@salplabs/pegea`. To set this up for another package, publish a placeholder by hand first, because npm trusts a workflow only for an existing package:
 
-- **Visual Studio Marketplace:** create the publisher `salplabs` at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage), then a policy under **Trusted Publishing**.
-- **Open VSX:** sign the publisher agreement at [open-vsx.org](https://open-vsx.org), create the namespace `salplabs` and [claim it](https://github.com/EclipseFdn/open-vsx.org/issues). Then add the workflow under **Settings → Trusted Publishers**.
+```sh
+npm trust github @salplabs/<name> --file release.yml --repo salplabs/salp --env "Publish npm" --allow-publish
+```
 
-Open VSX accepts a trusted publisher only for an existing extension, so its job fails in the first release. Publish those packages by hand with an access token, register the workflow, and rerun the job. `pnpm -C apps/vscode verify:release` checks the packages in `apps/vscode/release` and prints the command.
+The Visual Studio Marketplace trusts the workflows through policies of the publisher `salplabs`, under **Trusted Publishing** at [marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage). It needs one policy for `release.yml` and one for `nightly.yml`, both with the environment `Publish VS Code`. A new policy expires if nothing is published with it in time, so add or renew it shortly before.
+
+The extension isn't on Open VSX yet. `pnpm -C apps/vscode verify:release` can publish there too (`--publish ovsx`), once the namespace `salplabs` exists and the extension was published by hand once.
 
 `salplabs/actions` must be public, because workflows and the images in comments load from it.

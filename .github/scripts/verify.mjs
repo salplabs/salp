@@ -1,13 +1,57 @@
 #!/usr/bin/env node
 /** Run the same quick, full or release verification locally and in CI. */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain, ROOT, run } from './commands.mjs'
 
 export const AREAS = ['tools', 'architecture', 'rust', 'ide', 'desktop', 'vscode']
+/** Rust code is in every product: the engines of the IDE, the desktop app and the CLI in VS Code. */
+const AREA_FILES = [
+  [/^(?:crates|fuzz|examples|\.cargo)\/|(?:^|\/)Cargo\.(?:toml|lock)$/, AREAS],
+  // Rust tests read these packages.
+  [/^packages\/(?:protocol|data|example-ui-extension|ide-runtime\/src\/generated)\//, AREAS],
+  [/^packages\//, ['tools', 'architecture', 'ide', 'desktop', 'vscode']],
+  [/^apps\/ide\//, ['tools', 'architecture', 'ide', 'desktop']],
+  [/^apps\/site\//, ['architecture', 'ide']],
+  [/^apps\/desktop\//, ['tools', 'architecture', 'desktop']],
+  [/^apps\/vscode\//, ['tools', 'architecture', 'vscode']],
+  [/^(?:docs\/.*|[^/]+\.md|\.github\/.*\.md)$/, ['tools', 'architecture']]
+]
 const MODES = ['quick', 'full', 'release']
+/** What the engines of the IDE are built from, for the cache in CI. */
+const ENGINE_FILES =
+  /^(?:crates|extensions|\.cargo)\/|^(?:Cargo\.(?:toml|lock)|rust-toolchain\.toml|data\.json)$|^packages\/(?:salp-wasm\/|(?:molang|image-codec)\/scripts\/|protocol\/src\/frame\.ts$)/
+const ENGINE_PACKAGE = 'packages/salp-wasm'
+const rustPart = ([, operation]) => (operation === 'test' ? 'test' : 'lint')
+/** Parts of an area that CI runs at the same time, each on a machine of its own. */
+const PARTS = {
+  rust: rustPart,
+  // The policy covers every file. The rest only changes with Rust code.
+  architecture: command =>
+    command[0] === 'pnpm' || command.includes('salp_architecture') ? 'policy' : rustPart(command),
+  ide: command => {
+    if (command.includes(ENGINE_PACKAGE)) return 'engines'
+    if (command.at(-1) === 'test') return command.includes('ide') ? 'app' : 'packages'
+    return command[1] === 'check' || command.at(-1) === 'typecheck' ? 'types' : 'build'
+  }
+}
 const node = process.execPath
+
+/** The areas that a change to `files` can break. A file that no rule knows affects all of them. */
+export function affectedAreas(files) {
+  const affected = new Set(
+    files.flatMap(file => AREA_FILES.find(([pattern]) => pattern.test(file))?.[1] ?? AREAS)
+  )
+  return AREAS.filter(area => affected.has(area))
+}
+
+/** Changes when the engines have to be built again. `tree` is the output of `git ls-tree -r`. */
+export function enginesKey(tree) {
+  const files = tree.split('\n').filter(line => ENGINE_FILES.test(line.split('\t')[1]))
+  return createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 20)
+}
 
 // Feature-isolated engines whose own tests must pass without the rest of the workspace.
 const ISOLATED_QUERY_OWNERS = [
@@ -48,11 +92,14 @@ function withBundle(plan, flags) {
   ]
 }
 
-export function commands(mode, area, offline = false) {
+export function commands(mode, area, offline = false, part) {
   const flags = ['--locked', ...(offline ? ['--offline'] : [])]
-  return area === 'all'
-    ? areaCommands(mode, area, offline)
-    : withBundle(areaCommands(mode, area, offline), flags)
+  const plan = areaCommands(mode, area, offline)
+  if (area === 'all') return plan
+  if (!part) return withBundle(plan, flags)
+  const selected = plan.filter(command => PARTS[area]?.(command) === part)
+  if (!selected.length) throw new Error(`Unknown part of ${area}: ${part}`)
+  return withBundle(selected, flags)
 }
 
 function areaCommands(mode, area, offline) {
@@ -263,30 +310,30 @@ function areaCommands(mode, area, offline) {
             [
               'pnpm',
               '-C',
-              'packages/salp-wasm',
+              ENGINE_PACKAGE,
               mode === 'release' ? 'package' : 'verify',
               '--release',
               ...(offline ? ['--offline'] : [])
             ],
             // The engines and Bedrock bundle are prepared above; run checks/build directly
             // so root preparation does not rebuild them or replace release bindings.
-            ...['test', 'typecheck'].map(task => [
+            ...[
+              ['./packages/**', 'test'],
+              ['ide', 'site', 'test'],
+              ['ide', 'site', './packages/**', 'typecheck']
+            ].map(names => [
               'pnpm',
               'exec',
               'vp',
               'run',
-              '--filter',
-              'ide',
-              '--filter',
-              'site',
-              '--filter',
-              './packages/**',
-              task
+              ...names.slice(0, -1).flatMap(name => ['--filter', name]),
+              names.at(-1)
             ]),
             ['pnpm', '-C', 'apps/ide', 'exec', 'vp', 'build'],
             ['pnpm', '-C', 'apps/site', 'build'],
             [node, 'apps/ide/build/checkWebBuild.mjs'],
-            ['pnpm', 'package:agent']
+            ['pnpm', 'package:agent'],
+            ['pnpm', '-C', 'packages/pegea', 'package']
           ]
     case 'desktop':
       return mode === 'quick'
@@ -322,21 +369,47 @@ export function main(args = process.argv.slice(2), runner = run) {
     allowPositionals: true,
     options: {
       area: { type: 'string', default: 'all' },
+      part: { type: 'string' },
       offline: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      base: { type: 'string' },
       help: { type: 'boolean', short: 'h' }
     }
   })
   if (values.help) {
     console.log(
-      `Usage: node .github/scripts/verify.mjs [quick|full|release] [--area all|${AREAS.join('|')}] [--offline] [--dry-run]`
+      `Usage: node .github/scripts/verify.mjs [quick|full|release] [--area all|${AREAS.join('|')}] [--offline] [--dry-run]\n       node .github/scripts/verify.mjs areas [--base COMMIT]\n       node .github/scripts/verify.mjs engines-key`
     )
+    return
+  }
+  if (positionals[0] === 'areas') {
+    // Without a commit to compare with, as on `main`, everything is affected.
+    const areas = values.base
+      ? affectedAreas(
+          runner('git', ['diff', '--name-only', '--no-renames', `${values.base}...HEAD`], {
+            stdio: 'pipe',
+            encoding: 'utf8'
+          })
+            .stdout.split('\n')
+            .filter(Boolean)
+        )
+      : AREAS
+    console.log(JSON.stringify(areas))
+    return
+  }
+  if (positionals[0] === 'engines-key') {
+    const tree = runner('git', ['ls-tree', '-r', 'HEAD'], {
+      stdio: 'pipe',
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024
+    })
+    console.log(enginesKey(tree.stdout))
     return
   }
   if (positionals.length > 1)
     throw new Error('Expected one verification mode: quick, full or release')
   const mode = positionals[0] ?? 'quick'
-  for (const [command, ...argv] of commands(mode, values.area, values.offline)) {
+  for (const [command, ...argv] of commands(mode, values.area, values.offline, values.part)) {
     console.log(
       `+ ${[command, ...argv].map(arg => (/\s/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`
     )

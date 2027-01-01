@@ -17,6 +17,8 @@
 }
 
 html {
+  /* Scroll, but don't pinch or double-tap to zoom the page. Canvases zoom by themselves. */
+  touch-action: pan-x pan-y;
   background: var(--salp-startup-canvas);
 }
 
@@ -32,4 +34,26 @@ body {
 .salp-startup-drag {
   position: fixed;
   inset: 0;
+}
+
+/* The solid title bar of iOS, see solid/app-shell.tokens.css. */
+@supports (-webkit-touch-callout: none) {
+  :root {
+    --salp-shell-top: oklab(
+      from color-mix(in oklab, var(--salp-shell-glow), var(--salp-startup-canvas)) l a b / 1
+    );
+  }
+
+  body {
+    background:
+      linear-gradient(var(--salp-shell-top) 44px, transparent 22rem),
+      radial-gradient(64rem 30rem at 92% 100%, var(--salp-shell-glow-far), transparent 70%),
+      var(--salp-startup-canvas);
+  }
+
+  .salp-startup-drag {
+    bottom: auto;
+    height: 44px;
+    background-color: var(--salp-shell-top);
+  }
 }

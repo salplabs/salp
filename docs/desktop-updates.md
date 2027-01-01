@@ -13,7 +13,7 @@ The desktop app and `salp upgrade` look for new versions in the file `latest.jso
 Beta and nightly users also get a stable release if it is newer. `channel-beta` and `channel-nightly` hold only this one file; don't delete them.
 
 - **Beta:** set a version such as `0.3.0-beta.1` and push the tag.
-- **Nightly:** `.github/workflows/nightly.yml` builds one and keeps the last seven.
+- **Nightly:** `.github/workflows/nightly.yml` builds one and keeps the last seven. [Nightlies](cli-release.md#nightlies) lists what else it publishes.
 
 ### Downgrades
 

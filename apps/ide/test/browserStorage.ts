@@ -21,4 +21,11 @@ if (jsdom) {
       else Reflect.deleteProperty(globalThis, name)
     })
   }
+} else {
+  // Reading Node's own one gives undefined, too, but also prints a warning.
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: undefined
+  })
 }

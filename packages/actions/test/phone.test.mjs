@@ -16,7 +16,7 @@ const snapshot = {
 }
 it('keeps private metadata in the fragment and rebuilds GitHub artifact links locally', () => {
   const url = new URL(phoneLink({ snapshot, isPrivate: true, fork: true }))
-  expect(url.origin + url.pathname + url.search).toBe('https://preview.salp.dev/phone')
+  expect(url.origin + url.pathname + url.search).toBe('https://preview.salp.app/phone')
   const data = readPhoneLink(url.hash)
   expect(data.snapshot.previews).toEqual(snapshot.previews)
   const html = phoneBody(data, {})

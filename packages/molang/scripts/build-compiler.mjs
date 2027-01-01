@@ -16,6 +16,9 @@ const cargo = (args, stdio = 'inherit') =>
 /** Set by `pnpm verify` so every regeneration there embeds the module that ships. */
 export const PROFILE_VARIABLE = 'SALP_STANDALONE_WASM_PROFILE'
 
+/** Set in CI, where the modules come from the same cache as the engines of the IDE. */
+const PREBUILT_VARIABLE = 'SALP_PREBUILT_WASM'
+
 /**
  * Release builds ship. Development shares the WASM engines' incremental
  * `fast-release` cache and rebuilds in about 1 s.
@@ -58,6 +61,10 @@ export function buildModule(
   { crate, directory, name, exports, limit, optLevel },
   { offline = false, release = false } = {}
 ) {
+  if (process.env[PREBUILT_VARIABLE] === '1') {
+    if (existsSync(join(directory, `${name}.ts`))) return
+    throw new Error(`${PREBUILT_VARIABLE} is set, but ${crate} was not built`)
+  }
   const flags = ['--locked', ...(offline ? ['--offline'] : [])]
   const profile = compilerProfile({ release })
   cargo([

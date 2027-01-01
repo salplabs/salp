@@ -1,0 +1,26 @@
+name: Title
+
+# Apart from CI, so that editing a pull request doesn't test its code again.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: Pull request title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide
+      # The title becomes the squash commit, and that a line in the changelog.
+      - run: node .github/scripts/changelog.mjs check-title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}

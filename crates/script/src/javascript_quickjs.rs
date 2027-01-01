@@ -5,7 +5,7 @@
 //! evaluate a self-contained source wrapper and retain its exports.
 
 use rquickjs::{
-    context::EvalOptions, function::Args, Array, CatchResultExt, CaughtError, Context, Ctx,
+    context::EvalOptions, function::Args, qjs, Array, CatchResultExt, CaughtError, Context, Ctx,
     Function, IntoJs, Object, Persistent, Result as JsResult, Runtime, TypedArray, Value,
 };
 use std::collections::HashMap;
@@ -20,6 +20,18 @@ use crate::{
 
 const MAX_STACK_SIZE: usize = 256 * 1024;
 const MAX_MEMORY: usize = 64 * 1024 * 1024;
+
+/// Run `callback` in the context with a full stack. QuickJS measures
+/// `MAX_STACK_SIZE` from where its runtime was created, and rquickjs moves that
+/// point only with its `parallel` feature. A thread keeps its host, so a call
+/// from a deeper place than the first one would get less.
+fn enter<R>(context: &Context, callback: impl FnOnce(Ctx<'_>) -> R) -> R {
+    context.with(|ctx| {
+        // SAFETY: `ctx` is a live context, entered on the only thread of its runtime.
+        unsafe { qjs::JS_UpdateStackTop(qjs::JS_GetRuntime(ctx.as_raw().as_ptr())) };
+        callback(ctx)
+    })
+}
 
 /// A single-threaded QuickJS host. Callers pool one host per worker thread.
 pub struct JavaScriptHost {
@@ -158,14 +170,14 @@ impl JavaScriptHost {
                 let release = format!(
                     "if (globalThis.__salp_modules) delete globalThis.__salp_modules[{previous:?}];"
                 );
-                self.context.with(|ctx| {
+                enter(&self.context, |ctx| {
                     let _ = ctx.eval::<(), _>(release.as_str());
                 });
             }
         }
 
         if self.helpers.is_none() {
-            let result = self.context.with(|ctx| {
+            let result = enter(&self.context, |ctx| {
                 Helpers::Runtime
                     .install(&ctx)
                     .catch(&ctx)
@@ -187,7 +199,7 @@ impl JavaScriptHost {
                 source: prepared.into(),
             };
             self.prepared_modules.insert(key.clone(), module.clone());
-            let (result, shares) = self.context.with(|ctx| {
+            let (result, shares) = enter(&self.context, |ctx| {
                 let before = shared_modules(&ctx);
                 let result = ctx
                     .eval_with_options::<Value<'_>, _>(&*module.source, script_options(&key))
@@ -255,7 +267,7 @@ impl JavaScriptHost {
         let hook = (module.key.clone(), export.to_owned());
         let views = !self.text_hooks.contains(&hook);
 
-        let result = self.context.with(|ctx| {
+        let result = enter(&self.context, |ctx| {
             // Reads left by an earlier call that failed, or that does not count them,
             // are not this hook's.
             view_reads(&ctx);
@@ -374,7 +386,7 @@ impl JavaScriptHost {
                 "prepared module handles are unavailable",
             )
         })?;
-        let result = self.context.with(|ctx| {
+        let result = enter(&self.context, |ctx| {
             let function = cached
                 .hooks
                 .get(export)
@@ -427,7 +439,7 @@ impl JavaScriptHost {
                     "module has no default export",
                 )
             })?;
-        let result = self.context.with(|ctx| {
+        let result = enter(&self.context, |ctx| {
             let value = default
                 .restore(&ctx)
                 .map_err(|error| crate::ScriptInteropError::from(error.to_string()))?;
@@ -460,7 +472,7 @@ impl JavaScriptHost {
                     "module has no default export",
                 )
             })?;
-        let result = self.context.with(|ctx| {
+        let result = enter(&self.context, |ctx| {
             let value = default
                 .restore(&ctx)
                 .map_err(|error| crate::ScriptInteropError::from(error.to_string()))?;
@@ -757,7 +769,7 @@ impl Drop for JavaScriptHost {
         self.fast_prepare = None;
         self.helpers = None;
         self.handles.clear();
-        self.context.with(|ctx| {
+        enter(&self.context, |ctx| {
             let _ = ctx.eval::<Value<'_>, _>(
                 "globalThis.__salp_modules = undefined; globalThis.__salp_shared = undefined;",
             );
@@ -976,6 +988,29 @@ impl Helpers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calls_from_deeper_in_the_stack_get_a_full_stack() {
+        #[inline(never)]
+        fn deeper<R>(levels: usize, callback: &mut dyn FnMut() -> R) -> R {
+            let frame = std::hint::black_box([0u8; 16 * 1024]);
+            let result = match levels {
+                0 => callback(),
+                _ => deeper(levels - 1, callback),
+            };
+            std::hint::black_box(&frame);
+            result
+        }
+        let mut host = JavaScriptHost::new();
+        let levels = 2 * MAX_STACK_SIZE / (16 * 1024);
+        deeper(levels, &mut || {
+            let hook = host
+                .prepare("hook.js", "export function load() { return 'ok'; }")
+                .unwrap();
+            host.invoke_value(&hook, "load", &[], &InvocationContext::default())
+                .unwrap();
+        });
+    }
 
     #[test]
     fn interrupt_does_not_leave_build_imports_active() {

@@ -1,0 +1,55 @@
+name: Set up a checkout
+description: Install Node, the packages and, if needed, Rust with its cache or the built engines
+
+inputs:
+  install:
+    description: Arguments for `pnpm install`
+    default: ''
+  rust-cache:
+    description: Name of the cache for compiled crates. Without it, Rust is not set up.
+    default: ''
+  engines:
+    description: Key of the built engines to restore
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .node-version
+        # The store is only complete after a full installation.
+        cache: ${{ inputs.install == '' && 'pnpm' || '' }}
+    - shell: bash
+      run: pnpm install --frozen-lockfile ${{ inputs.install }}
+    - if: ${{ inputs.rust-cache }}
+      name: Install the pinned Rust toolchain and targets
+      shell: bash
+      run: rustup show
+    # Every run compiles our crates from scratch, which takes longer than their tests. Crates of
+    # others come from the cache. On macOS, a test counts instructions and needs optimized code.
+    - if: ${{ inputs.rust-cache }}
+      name: Compile for a single run
+      shell: bash
+      run: |
+        cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+        [profile.dev]
+        opt-level = ${{ runner.os == 'macOS' && 1 || 0 }}
+        debug = 0
+        [profile.dev.package."*"]
+        opt-level = 1
+        EOF
+    # Pull requests read the caches of `main`. GitHub keeps 10 GB, so they don't write their own,
+    # and neither do macOS and Windows, which only run on `main`.
+    - if: ${{ inputs.rust-cache }}
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.rust-cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' && runner.os == 'Linux' }}
+    - if: ${{ inputs.engines }}
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.ENGINE_PATHS }}
+        key: ${{ inputs.engines }}
+        fail-on-cache-miss: true

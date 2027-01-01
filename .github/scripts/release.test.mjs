@@ -9,6 +9,8 @@ import { CHANNEL_MARKER, channelNotes, prunedTags, publishChannel } from './publ
 import {
   checkTag,
   checksums,
+  compareVersions,
+  extensionVersion,
   isLatest,
   nightlyVersion,
   releaseChannel,
@@ -127,10 +129,27 @@ test('release tags map to update channels and prerelease versions', () => {
     '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "1.2.3"\nedition = "2021"\n\n[workspace.dependencies]\nserde = { version = "1" }\n'
   )
   writeDesktopVersion(root, '1.2.3')
+  writeVscodeVersion(root, '1.2.3')
   setVersion('1.2.4-nightly.202611220304', root)
+  const extension = JSON.parse(readFileSync(join(root, 'apps/vscode/package.json'), 'utf8'))
+  assert.equal(extension.version, '1.2.20261122')
   assert.equal(checkTag('v1.2.4-nightly.202611220304', root), '1.2.4-nightly.202611220304')
   assert.match(readFileSync(join(root, 'Cargo.toml'), 'utf8'), /serde = \{ version = "1" \}/)
   assert.throws(() => setVersion('1.2.4-alpha.1', root), /is not/)
+})
+
+test('versions sort like SemVer, and the extension has plain ones', () => {
+  const sorted = [
+    'v0.9.0',
+    'v0.10.0-beta.2',
+    'v0.10.0-beta.10',
+    'v0.10.0-rc.1',
+    'v0.10.0',
+    'v0.10.1'
+  ]
+  assert.deepEqual([...sorted].reverse().sort(compareVersions), sorted)
+  assert.equal(extensionVersion('1.2.3'), '1.2.3')
+  assert.equal(extensionVersion('1.3.0-beta.1'), '1.3.0')
 })
 
 test('channel releases record their commit and prune only older nightlies', () => {

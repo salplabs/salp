@@ -7,8 +7,8 @@ import { Matcher } from './matching'
 
 /** A feature that does not fit has to become smaller, or load on demand like Markdown does. */
 const LARGEST_CLIENT_KB = 21
-/** For a key that filters every item of a long list. A whole key may take 1 ms. */
-const LONGEST_FILTER_MS = 0.7
+/** For a key that filters every item of a long list. A whole key may take 1 ms. CI is slower. */
+const LONGEST_FILTER_MS = process.env.CI ? 2.1 : 0.7
 
 it('downloads little', async () => {
   const output = await build({

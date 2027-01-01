@@ -34,6 +34,8 @@ const restrictedImports = (patterns: object[], paths: object[] = []) => [
 ]
 
 export default defineConfig({
+  // The packages test with this file. Runners in CI are several times slower than our machines.
+  test: { testTimeout: process.env.CI ? 30_000 : 5_000 },
   lint: {
     categories: { correctness: 'error' },
     plugins: ['typescript'],

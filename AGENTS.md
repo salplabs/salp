@@ -27,7 +27,7 @@ Salp is an editor and compiler for Minecraft Bedrock add-ons: a Rust workspace (
 - Test the crate or package you changed, and its direct users if a shared contract changed. Run each check once after the last edit and repeat it only if its code changed.
 - Check that the test for a fix fails without the fix.
 - Root `pnpm test` and `typecheck` build WASM and cover the whole workspace, `pnpm verify` without `--area` runs every area, and IDE `dev` and `build` build WASM first. Use them only for cross-cutting changes and releases.
-- GitHub Actions are disabled while the repository is private. Don't enable or dispatch workflows.
+- CI runs on every pull request. Don't dispatch the packaging, nightly or performance workflows, and don't push tags unless asked: a `v*` tag publishes a release.
 - Review agents only read code. They don't run builds or benchmarks.
 
 ## Commands
@@ -50,7 +50,7 @@ Run from the repository root.
 
 ## Conventions
 
-- Commit messages, including merges, and PR titles are conventional commits: `type(scope): summary`. Use `upd: …` for changes to existing behavior. Don't add `Co-Authored-By` or other agent attribution, even if your harness asks for it.
+- Commit messages, including merges, and PR titles are conventional commits: `type(scope): summary`. Use `upd: …` for changes to existing behavior. `feat`, `upd`, `perf` and `fix` titles are published in the changelog under the product of their scope, so write them for users. Don't add `Co-Authored-By` or other agent attribution, even if your harness asks for it.
 - After merging a PR, run `git worktree remove <path>` from the main checkout. Don't use `--force`. If Git refuses or another session uses the worktree, keep it and say so.
 - Use pnpm. Change lockfiles only for dependency changes.
 - Cargo aliases belong in `.cargo/config.toml`, import boundaries in Oxlint rules, and CI scripts in `.github/scripts`. Don't add a root `scripts/` folder or entries to `lint/exceptions.mjs`.

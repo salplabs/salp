@@ -1,4 +1,4 @@
-# VS Code preview releases
+# VS Code releases
 
 The extension and CLI share a version. Use the same commit, lockfile and Rust
 toolchain for every native package. All steps below run locally from
@@ -18,7 +18,7 @@ toolchain for every native package. All steps below run locally from
    screenshot URLs in the packaged README are accessible while signed out
    before public distribution.
 2. Run `pnpm package:platform` on each host. This installs the locked tools,
-   runs unit tests and verifies the preview VSIX. The portable package from
+   runs unit tests and verifies the VSIX. The portable package from
    `pnpm package` requires a separate CLI and is excluded from publication.
 3. Run `pnpm test:host`. This opens a temporary workspace with two generated
    projects, runs the packaged extension and removes the workspace afterward.
@@ -31,26 +31,24 @@ toolchain for every native package. All steps below run locally from
 5. Install the native VSIX in a clean profile, check the listing and exercise
    the Explorer menu and keyboard shortcuts. Retain the tested archive unchanged.
 
-The manual Readiness workflow mirrors the host matrix when the repository is
-public. It runs the performance fixture on Linux and uploads native artifacts.
+The manual Readiness workflow mirrors the host matrix. It runs the performance fixture on Linux and uploads native artifacts.
 It has no publication step.
 
-## Prepare both registries
+## Prepare
 
 Collect the four tested VSIXs directly in the ignored `release/` directory.
 Run `pnpm install --frozen-lockfile` if needed, then `pnpm verify:release`. The offline
-check verifies archive integrity, identity, version, preview flag, native
-binary type, data, attribution and extension assets. It prints two commands
-only when the complete set passes. It neither contacts registries nor reads
+check verifies archive integrity, identity, version, pre-release flag, native
+binary type, data, attribution and extension assets. It prints the commands
+for both registries only when the complete set passes. It neither contacts registries nor reads
 credentials.
 
 ## Publish
 
-A stable tag builds, checks and publishes these packages to both stores, without
-stored tokens. [CLI releases](cli-release.md#set-up-once) covers the setup and the
-first release, whose Open VSX packages need the printed command and an access
-token in `OVSX_PAT`. Keep the token out of source, logs and command arguments.
+A stable tag builds, checks and publishes these packages to the Visual Studio
+Marketplace, without a stored token. [Nightlies](cli-release.md#nightlies) go to
+the same listing as pre-releases. [CLI releases](cli-release.md#set-up-once)
+covers the setup.
 
-If one store fails, rerun its job. It skips packages that are already there.
-Afterward, verify the public listing, version and native installation from each
-store.
+If the job fails, rerun it. It skips packages that are already there. Afterward,
+verify the public listing, version and native installation.

@@ -2,10 +2,14 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import JSZip from 'jszip'
+import { extensionVersion, workspaceVersion } from '../../../.github/scripts/release.mjs'
 import manifest from '../package.json' with { type: 'json' }
 
 export const targets = ['win32-x64', 'linux-x64', 'darwin-x64', 'darwin-arm64']
 export const host = `${process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? 'alpine' : process.platform}-${process.arch}`
+/** The version of the CLI inside. It names the data file, and only a nightly is a prerelease. */
+export const cliVersion = workspaceVersion()
+export const isPreRelease = manifest.version !== cliVersion
 export const filename = target => `${manifest.name}-${target}-${manifest.version}.vsix`
 
 // Check the actual binary, including on hosts that can run translated code.
@@ -29,9 +33,11 @@ export async function inspect(directory, target) {
     checkCRC32: true
   })
   const xml = await zip.file('extension.vsixmanifest').async('string')
-  assert.ok(
+  assert.equal(manifest.version, extensionVersion(cliVersion), 'The extension and CLI differ')
+  assert.equal(
     xml.includes('Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"'),
-    'Expected a preview VSIX'
+    isPreRelease,
+    isPreRelease ? 'Expected a prerelease' : 'Expected a stable release'
   )
   const identity = xml.match(/<Identity [^>]+>/)?.[0]
   for (const [key, value] of Object.entries({
@@ -48,7 +54,7 @@ export async function inspect(directory, target) {
   const native = [
     binary,
     'LICENSE',
-    `salp-bedrock-${pkg.version}.bin`,
+    `salp-bedrock-${cliVersion}.bin`,
     'bedrock-README.md',
     'bedrock-LICENSE',
     'bedrock-LICENSE.bridge-core',
