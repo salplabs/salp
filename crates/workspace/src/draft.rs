@@ -174,6 +174,14 @@ struct DraftFile {
     modified_ns: u128,
 }
 
+/// The files a draft removes, by every name that another spelling of them has too.
+#[derive(Default)]
+struct Removals {
+    names: HashMap<String, Vec<PathKey>>,
+    /// Whether two spellings can differ by more than the case of ASCII letters.
+    unicode: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct State {
     loaded: bool,
@@ -589,7 +597,9 @@ impl DraftFs {
             .cloned()
             .collect::<BTreeSet<_>>();
         let stacked = state.info.over.is_some();
+        let removals = self.removals(&state).await?;
         let mut renames = HashMap::new();
+        let mut competing = Vec::new();
         for (path, file) in &state.files {
             if !selected.contains(path) || file.now.is_none() {
                 continue;
@@ -612,10 +622,28 @@ impl DraftFs {
                 {
                     old.clone()
                 }
-                _ => match self.replaced_path(&state, path, file.base.as_ref()).await? {
-                    Some(old) => old,
-                    None => continue,
-                },
+                _ => {
+                    let mut old = None;
+                    for removed in self.removals_of(&removals, path).await? {
+                        let same = file.base.is_none() || state.files[removed].base == file.base;
+                        if same || old.is_none() {
+                            old = Some((removed, same));
+                        }
+                        if same {
+                            break;
+                        }
+                    }
+                    let Some((old, same)) = old else {
+                        continue;
+                    };
+                    // The project changed between the two edits, so neither
+                    // knows what the other one is about.
+                    if !same && prefer != Some(DraftSide::Draft) {
+                        competing.push((old.clone(), path.clone()));
+                        continue;
+                    }
+                    old.clone()
+                }
             };
             selected.remove(path);
             selected.insert(old.clone());
@@ -675,6 +703,23 @@ impl DraftFs {
         // Decide every file before writing the first, so a conflict found late
         // does not follow writes made on a stale view of the project.
         let mut kept = DraftKept::default();
+        for (old, new) in competing {
+            selected.remove(&old);
+            selected.remove(&new);
+            if prefer.is_some() {
+                for path in [old, new] {
+                    state.files.remove(&path);
+                    state.show_project(&path);
+                }
+            } else {
+                kept.conflicts.push(DraftConflict {
+                    path: new.as_str().to_owned(),
+                    reason: format!(
+                        "`{old}` is the same file on this disk, and the draft deleted another version of it."
+                    ),
+                });
+            }
+        }
         let mut writes = Vec::new();
         let mut respelled = HashMap::new();
         let selected_paths: Vec<_> = selected
@@ -884,7 +929,7 @@ impl DraftFs {
             // If both spellings were missing, the volume can only confirm
             // Unicode aliases now. A later Keep must not delete this addition.
             if paths.is_some() && file.is_some_and(|file| file.base.is_none()) {
-                while let Some(old) = self.replaced_path(&state, &path, None).await? {
+                while let Some(old) = self.replaced_path(&state, &path).await? {
                     state.files.remove(&old);
                     state.show_project(&old);
                 }
@@ -1206,17 +1251,13 @@ impl DraftFs {
         Ok(targets)
     }
 
-    /// The removed file that `key` is another spelling of. If `key` was
-    /// `edited`, both have to be about the same text of the project.
+    /// The removed file that `key` is another spelling of.
     async fn replaced_path(
         &self,
         state: &State,
         key: &PathKey,
-        edited: Option<&Content>,
     ) -> Result<Option<PathKey>, FsError> {
-        let removed = |file: &DraftFile| {
-            file.now.is_none() && (edited.is_none() || edited == file.base.as_ref())
-        };
+        let removed = |file: &DraftFile| file.now.is_none();
         if state.files.values().any(removed) && self.base.case_insensitive().await? {
             for (path, file) in &state.files {
                 if removed(file) && self.same_spelling_target(path, key).await? {
@@ -1225,6 +1266,65 @@ impl DraftFs {
             }
         }
         Ok(None)
+    }
+
+    /// What [`Self::removals_of`] needs to find the removed files that many others
+    /// are another spelling of.
+    async fn removals(&self, state: &State) -> Result<Removals, FsError> {
+        let mut found = Removals::default();
+        let removed: Vec<_> = state
+            .files
+            .iter()
+            .filter(|(_, file)| file.now.is_none())
+            .map(|(path, _)| path.as_path().to_owned())
+            .collect();
+        if removed.is_empty() || !self.base.case_insensitive().await? {
+            return Ok(found);
+        }
+        found.unicode = state.files.keys().any(|path| !path.as_str().is_ascii());
+        let mut targets = Vec::new();
+        if found.unicode {
+            targets = self.base.canonicalize_batch(&removed).await?;
+        }
+        targets.resize(removed.len(), None);
+        for (path, target) in removed.into_iter().zip(targets) {
+            let names = [
+                Some(caseless_ascii(&path)),
+                target.map(Utf8PathBuf::into_string),
+            ];
+            let path = PathKey::from(path);
+            for name in names.into_iter().flatten() {
+                found.names.entry(name).or_default().push(path.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// The removed files that `key` is another spelling of.
+    async fn removals_of<'a>(
+        &self,
+        removals: &'a Removals,
+        key: &PathKey,
+    ) -> Result<Vec<&'a PathKey>, FsError> {
+        let mut names = vec![caseless_ascii(key)];
+        if removals.unicode {
+            names.extend(
+                self.existing_spelling(key)
+                    .await?
+                    .map(Utf8PathBuf::into_string),
+            );
+        }
+        let mut found = Vec::new();
+        for path in names
+            .iter()
+            .filter_map(|name| removals.names.get(name))
+            .flatten()
+        {
+            if !found.contains(&path) && self.same_spelling_target(path, key).await? {
+                found.push(path);
+            }
+        }
+        Ok(found)
     }
 
     async fn set(
@@ -1239,7 +1339,7 @@ impl DraftFs {
             // another file can already have cleared the marker in state.
             None if self.read_state().removes(&key) => (None, None),
             None => match self.read_base(&key).await? {
-                Some(bytes) => match self.replaced_path(state, &key, None).await? {
+                Some(bytes) => match self.replaced_path(state, &key).await? {
                     Some(old) => (None, Some(old)),
                     None => (Some(Content::new(&bytes)), None),
                 },

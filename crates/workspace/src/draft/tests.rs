@@ -987,6 +987,41 @@ async fn a_file_that_is_edited_and_respelled_stays_in_the_project() {
     }
 }
 
+#[cfg(feature = "native")]
+#[tokio::test]
+async fn two_spellings_from_different_versions_of_a_file_are_a_conflict() {
+    for (old, new) in RESPELLED {
+        for prefer in [DraftSide::Draft, DraftSide::Project] {
+            let dir = tempfile::tempdir().unwrap();
+            let base: Arc<dyn ProjectFs> = Arc::new(salp_fs::NativeFs::new(dir.path()));
+            base.write(Utf8Path::new(old), b"one").await.unwrap();
+            if !base.exists(Utf8Path::new(new)).await.unwrap() {
+                continue;
+            }
+            let draft = draft(&base, "a").await;
+            draft.write(Utf8Path::new(new), b"mine").await.unwrap();
+            base.write(Utf8Path::new(old), b"two").await.unwrap();
+            draft.remove_file(Utf8Path::new(old)).await.unwrap();
+
+            let kept = draft.keep(None, None).await.unwrap();
+            assert_eq!(kept.conflicts[0].path, new);
+            assert_eq!(kept.conflicts.len(), 1);
+            assert!(kept.deleted.is_empty() && kept.written.is_empty());
+            assert_eq!(text(&*base, old).await.as_deref(), Some("two"));
+            assert_eq!(draft.changes().await.unwrap().len(), 2);
+
+            let conflict = [kept.conflicts[0].path.clone()];
+            draft.keep(Some(&conflict), Some(prefer)).await.unwrap();
+            let chosen = match prefer {
+                DraftSide::Draft => "mine",
+                DraftSide::Project => "two",
+            };
+            assert_eq!(text(&*base, new).await.as_deref(), Some(chosen));
+            assert!(draft.changes().await.unwrap().is_empty());
+        }
+    }
+}
+
 /// A disk that ignores case and has no space for the new content of a file.
 struct StuckFs(CaselessFs, &'static str);
 
