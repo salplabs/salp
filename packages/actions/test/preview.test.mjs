@@ -321,7 +321,7 @@ describe('one comment per pull request', () => {
     expect((await action(api, { workflow_run: run })).page).toBeTruthy()
     expect(bodyOf(api)).toContain('Minecraft preview: Ready to play')
     expect(bodyOf(api)).toContain('/runs/77/artifacts/1"><img')
-    expect(bodyOf(api)).toContain('<a href="https://preview.salp.dev/phone#1.')
+    expect(bodyOf(api)).toContain('<a href="https://preview.salp.app/phone#1.')
     expect(bodyOf(api)).toContain('[Download the offline QR page](https://github.com/page)')
     expect(bodyOf(api)).toContain('logged in to GitHub')
     expect(bodyOf(api)).toContain(

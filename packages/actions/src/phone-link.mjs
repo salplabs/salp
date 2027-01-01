@@ -1,6 +1,6 @@
 import { MINECRAFT_FILE } from './minecraft.mjs'
 
-const BASE = 'https://preview.salp.dev/phone'
+const BASE = 'https://preview.salp.app/phone'
 const MAX_HASH = 3800
 const positive = value => Number.isSafeInteger(value) && value > 0
 

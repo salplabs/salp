@@ -221,7 +221,7 @@ jobs:
           - host: edit.salp.app
             package: apps/ide
             build: build
-          - host: preview.salp.dev
+          - host: preview.salp.app
             package: packages/actions
             build: build:phone
     steps:

@@ -26,7 +26,7 @@ Events can be late, duplicated, out of order or missing. An event therefore only
 
 - GitHub has no event for expired artifacts, so the workflow also runs daily. GitHub disables schedules in public repositories after 60 days without activity.
 - Reruns send `in_progress` but not `requested`.
-- The Phone card links to a static page on `preview.salp.dev`. The URL fragment contains GitHub IDs, file names and sizes, from which the page builds links to GitHub artifacts and Salp's pre-releases. Don't put credentials or signed URLs into it, because it is stored in the browser history and readable by scripts. The host has no third-party scripts or analytics. If the URL would be too long, the comment links to an HTML artifact without scripts.
+- The Phone card links to a static page on `preview.salp.app`. The URL fragment contains GitHub IDs, file names and sizes, from which the page builds links to GitHub artifacts and Salp's pre-releases. Don't put credentials or signed URLs into it, because it is stored in the browser history and readable by scripts. The host has no third-party scripts or analytics. If the URL would be too long, the comment links to an HTML artifact without scripts.
 - Icons come from the public `salplabs/actions` repository.
 
 The comparison uses `git diff` and a second build of the base commit, in the read-only job.
