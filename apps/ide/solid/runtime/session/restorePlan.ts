@@ -11,8 +11,6 @@ import type { EditorGroup, EditorSection, EditorTab, EditorWorkspace } from '../
 export const RESTORE_PLAN_KEY = 'salp-workbench-restore-plan'
 /** What shows of it, apart from the layout: it changes with every click and is a few bytes. */
 export const RESTORE_SELECTION_KEY = 'salp-workbench-restore-selection'
-/** Written by an earlier startup build; cleared on the next save. */
-const RETIRED_KEYS = ['salp-shell-paint-snapshot']
 const VERSION = 1
 const MAX_TABS_PER_GROUP = 24
 const MAX_GROUPS = 6
@@ -62,7 +60,7 @@ export type WorkbenchRestorePlan = Omit<WorkbenchRestoreLayout, 'groups'> & {
   groups: (RestorePlanGroup & RestorePlanActive)[]
 }
 
-type PlanStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+type PlanStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 function defaultStorage(): PlanStorage | null {
   try {
@@ -192,10 +190,7 @@ function write(storage: PlanStorage | null, change: (storage: PlanStorage) => vo
   }
 }
 export function saveRestoreLayout(layout: WorkbenchRestoreLayout, storage = defaultStorage()) {
-  write(storage, target => {
-    target.setItem(RESTORE_PLAN_KEY, JSON.stringify(layout))
-    for (const key of RETIRED_KEYS) target.removeItem(key)
-  })
+  write(storage, target => target.setItem(RESTORE_PLAN_KEY, JSON.stringify(layout)))
 }
 export function saveRestoreSelection(
   selection: WorkbenchRestoreSelection,

@@ -46,9 +46,8 @@ function save(project: { id: string; name: string }, storage: ReturnType<typeof 
 
 describe('workbench restore plan', () => {
   it('round-trips the visible layout without transient tab state', () => {
-    const storage = memoryStorage({ 'salp-shell-paint-snapshot': '{}' })
+    const storage = memoryStorage()
     save({ id: 'p1', name: 'Pack' }, storage)
-    expect(storage.values.has('salp-shell-paint-snapshot')).toBe(false)
     const plan = loadRestorePlan('p1', storage)!
     expect(plan.projectName).toBe('Pack')
     expect(plan.focusedGroupId).toBe('right')
@@ -110,8 +109,7 @@ describe('workbench restore plan', () => {
       },
       setItem: () => {
         throw new Error('quota')
-      },
-      removeItem: () => {}
+      }
     }
     expect(loadRestorePlan('p1', throwing)).toBeNull()
     expect(() =>
