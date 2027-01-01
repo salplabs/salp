@@ -8,8 +8,8 @@ import { offsetOf, rangeOf } from './positions'
 const DELAY = 400
 
 interface ServerLabel extends Label {
-  /** How much text a color takes up, or 0 if that is more than a line. */
-  readonly length?: number
+  /** How a color is written, or '' if that takes more than a line. */
+  readonly written?: string
 }
 
 interface PlacedLabel {
@@ -93,16 +93,18 @@ export class ServerLabels {
           setLabels(
             file.swatches,
             (colors ?? []).map(({ color, range: { start, end } }) => {
+              const position = offsetOf(text, start)
               const length = start.line === end.line ? end.character - start.character : 0
+              const written = text.slice(position, position + length)
               return {
-                position: offsetOf(text, start),
+                position,
                 label: {
                   text: '  ',
                   swatch: `#${hexOf(color)}`,
                   title: 'Pick a color',
-                  length,
+                  written,
                   // The file keeps it, so it must not hold on to a view.
-                  onClick: position => pickColor(file, connection, color, position, length)
+                  onClick: position => pickColor(file, connection, color, position, written)
                 }
               }
             })
@@ -119,20 +121,21 @@ export class ServerLabels {
   }
 }
 
-/** Lets the user choose another color for a value. */
+/** Lets the user choose another color for a value, unless an edit has changed it. */
 function pickColor(
   file: OpenDocument,
   connection: LspConnection,
   color: lsp.Color,
   position: number,
-  length: number
+  written: string
 ): void {
+  const end = position + written.length
+  if (!written || file.document.text.slice(position, end) !== written) return
   const input = document.createElement('input')
   input.type = 'color'
   input.value = `#${hexOf(color).slice(0, 6)}`
   input.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
   document.body.append(input)
-  // Its length stays the same while it moves, because an edit inside it asks for new colors.
   const { version } = file.document
   const done = () => input.remove()
   input.addEventListener('blur', done, { once: true })
@@ -142,8 +145,8 @@ function pickColor(
       const picked = parseInt(input.value.slice(1), 16)
       const part = (shift: number) => ((picked >> shift) & 255) / 255
       done()
-      if (file.document.version === version && length)
-        void replaceColor(file, connection, position, position + length, {
+      if (file.document.version === version)
+        void replaceColor(file, connection, position, end, {
           red: part(16),
           green: part(8),
           blue: part(0),
@@ -197,7 +200,7 @@ function setLabels(set: LabelSet, labels: PlacedLabel[]): void {
 }
 
 const isSame = (a: ServerLabel, b: ServerLabel): boolean =>
-  a.text === b.text && a.title === b.title && a.swatch === b.swatch && a.length === b.length
+  a.text === b.text && a.title === b.title && a.swatch === b.swatch && a.written === b.written
 
 const hexOf = ({ red, green, blue, alpha }: lsp.Color): string =>
   [red, green, blue, alpha]

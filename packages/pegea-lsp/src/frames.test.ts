@@ -264,6 +264,27 @@ it('writes a picked color after the view that asked for the boxes is gone', asyn
   close()
 })
 
+it('offers no other color for one that an edit has changed', async () => {
+  const text = '{"color":"#abcdef","x":1}'
+  const { server, model, view } = await open(text, { colorProvider: true })
+  const from = text.indexOf('"#')
+  server.answer(BOXES, [box(0, from, from + 9)])
+  await vi.advanceTimersByTimeAsync(100)
+  const pick = () => {
+    view.flush()
+    const [label] = view.rows.all[0]!.labels
+    label!.onClick!(from)
+    const input = document.querySelector('input[type=color]')
+    input?.remove()
+    return !!input
+  }
+  expect(pick()).toBe(true)
+  model.edit({ changes: [{ from: from + 5, to: from + 8, insert: model.text.create('') }] })
+  expect(pick()).toBe(false)
+  model.undo()
+  expect(pick()).toBe(true)
+})
+
 it('keeps the colors of one view when another one has too many', async () => {
   const { client, server, model, view } = await open('a\n'.repeat(12_000), {
     semanticTokensProvider: { legend: { tokenTypes: ['keyword'], tokenModifiers: [] }, range: true }
