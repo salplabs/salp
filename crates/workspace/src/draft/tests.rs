@@ -987,7 +987,7 @@ async fn a_file_that_is_edited_and_respelled_stays_in_the_project() {
     }
 }
 
-/// A disk that ignores case and can't write some files' new content.
+/// A disk that ignores case and has no space for the new content of a file.
 struct StuckFs(CaselessFs, &'static str);
 
 impl ProjectFs for StuckFs {
@@ -1001,6 +1001,31 @@ impl ProjectFs for StuckFs {
             }
             self.0.write(path, bytes).await
         })
+    }
+}
+
+/// [`StuckFs`] on a disk that can rename. A file that went missing would stay so.
+struct MovingFs(StuckFs);
+
+impl ProjectFs for MovingFs {
+    salp_fs::delegate_project_fs!(
+        0; read, write, create_dir_all, remove_dir_all, exists, is_dir, read_dir
+    );
+    fn case_insensitive(&self) -> FsFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+    fn remove_file<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            assert!(is_internal(path.as_str()), "{path} was removed");
+            self.0.remove_file(path).await
+        })
+    }
+    /// Both spellings of a project file are one name here, so there is nothing to do.
+    fn rename<'a>(&'a self, from: &'a Utf8Path, to: &'a Utf8Path) -> FsFuture<'a, ()> {
+        if is_internal(from.as_str()) {
+            return self.0.rename(from, to);
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -1021,6 +1046,22 @@ async fn a_respelled_file_stays_in_the_project_when_a_write_fails() {
             assert_eq!(text(&*base, new).await.as_deref(), Some(expected), "{new}");
             assert_eq!(text(&draft, new).await.as_deref(), Some("new"), "{new}");
         }
+    }
+}
+
+#[tokio::test]
+async fn a_renamed_file_is_never_missing_when_its_write_fails() {
+    for (old, new) in &RESPELLED[..2] {
+        let disk = StuckFs(CaselessFs::default(), new);
+        let base: Arc<dyn ProjectFs> = Arc::new(MovingFs(disk));
+        let (old, name) = (Utf8Path::new(old), Utf8Path::new(new));
+        base.write(old, b"old").await.unwrap();
+        let draft = draft(&base, "a").await;
+        draft.rename(old, name).await.unwrap();
+        draft.write(name, b"new").await.unwrap();
+        assert!(draft.keep(None, None).await.is_err());
+        assert_eq!(text(&*base, new).await.as_deref(), Some("old"));
+        assert_eq!(draft.changes().await.unwrap().len(), 2, "both halves wait");
     }
 }
 

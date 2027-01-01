@@ -684,7 +684,7 @@ impl DraftFs {
                 Err(FsError::NotFound { .. }) => None,
                 Err(error) => return Err(error),
             };
-            let rename = renames.remove(&path);
+            let rename = renames.get(&path).cloned();
             let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
                 Ok(outcome) => outcome,
                 Err(reason) => {
@@ -713,6 +713,7 @@ impl DraftFs {
                 state.show_project(&path);
             }
         }
+        let stacked = state.info.over.is_some();
         let mut failure = None;
         let mut done = Vec::new();
         let mut contents = Vec::new();
@@ -720,7 +721,11 @@ impl DraftFs {
             match outcome {
                 Some(bytes) => contents.push((path, bytes, current)),
                 None if failure.is_some() => {}
-                None => match self.base.remove_file(&path).await {
+                // A parent draft takes a rename as the two edits it is made of.
+                None => match self
+                    .clear_name(&path, renames.get(&path).filter(|_| !stacked))
+                    .await
+                {
                     Ok(()) => {
                         kept.deleted.push(path.as_str().to_owned());
                         done.push(path);
@@ -736,7 +741,6 @@ impl DraftFs {
         // A parent draft holds each path on its own and sorts that out later. It
         // captures the base of every sibling in one edit, and splitting that edit
         // could expose a previously hidden project file.
-        let stacked = state.info.over.is_some();
         let mut targets = vec![None; contents.len()];
         if failure.is_none() && !stacked {
             match self.write_targets(&contents).await {
@@ -849,16 +853,23 @@ impl DraftFs {
         if failure.is_some() && !kept.deleted.is_empty() {
             // A file deleted under one spelling and not written under the other
             // stays as it was, while the draft keeps the change.
-            let written: HashSet<_> = done.iter().cloned().collect();
+            let reached: HashSet<_> = done.iter().cloned().collect();
             for (path, _, current) in together.iter().chain(&alone) {
-                if let (Some(current), false) = (current, written.contains(path)) {
-                    if matches!(self.read_base(path).await, Ok(None)) {
-                        let old = respelled.get(path).unwrap_or(path);
-                        if self.base.save(old, current).await.is_ok() {
-                            // Keeping again starts from the same names.
-                            done.retain(|done| done != old);
-                        }
-                    }
+                let (Some(current), false) = (current, reached.contains(path)) else {
+                    continue;
+                };
+                let old = respelled.get(path);
+                let restored = match self.read_base(path).await {
+                    Ok(None) => self.base.save(old.unwrap_or(path), current).await,
+                    Ok(Some(_)) => match old.filter(|old| reached.contains(*old)) {
+                        Some(old) => self.base.rename(path, old).await,
+                        None => continue,
+                    },
+                    Err(error) => Err(error),
+                };
+                if restored.is_ok() {
+                    // Keeping again starts from the same names.
+                    done.retain(|done| done != old.unwrap_or(path));
                 }
             }
         }
@@ -1095,6 +1106,18 @@ impl DraftFs {
             Err(FsError::NotFound { .. }) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Remove `old`, or move it when `new` is another spelling of the same file.
+    /// Moved, it has its old text until the new one is saved.
+    async fn clear_name(&self, old: &PathKey, new: Option<&PathKey>) -> Result<(), FsError> {
+        if let Some(new) = new {
+            match self.base.rename(old, new).await {
+                Err(FsError::Unsupported { .. }) => {}
+                moved => return moved,
+            }
+        }
+        self.base.remove_file(old).await
     }
 
     async fn existing_spelling(&self, path: &PathKey) -> Result<Option<Utf8PathBuf>, FsError> {
