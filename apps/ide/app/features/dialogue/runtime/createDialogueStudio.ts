@@ -522,7 +522,7 @@ export function createDialogueStudio({
     if (previous?.pending()) untrack(notifyDraftLoss)
   })
   const tag = () => tagEditor().value() ?? currentTag()
-  const commitTag = () => tagEditor().commit()
+  const commitTag = () => untrack(tagEditor).commit()
   const setPendingTag = (value: string | null) => tagEditor().set(value)
 
   // Queue the draft before moving selection. Only a successful deletion retires its editor.
@@ -540,9 +540,10 @@ export function createDialogueStudio({
     if (!untrack(isShown)) untrack(file).pause()
   }
   createEffect(isShown, shown => {
-    if (shown) untrack(file).resume()
-    else void commitAndRest()
+    if (!shown) void commitAndRest()
   })
+  // The file only waits while the studio is hidden, so this does nothing when it hides.
+  createEffect(isShown, () => untrack(file).resume())
   async function flush() {
     const source = untrack(file)
     if (source.isPaused) {

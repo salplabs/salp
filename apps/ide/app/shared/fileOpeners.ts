@@ -3,7 +3,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeAction } from '~/utils/actions'
 import { bedrockFileType } from '~/utils/bedrockFileTypes'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
-import type { useIdeDocuments } from '~/composables/useIdeDocuments'
+import type { IdeDocuments } from '~/composables/useIdeDocuments'
 import type { ImageEditContext, ModelPreviewContext } from './preview/previewContext'
 
 export type { FileOpenRequest, FileOpenTarget }
@@ -12,7 +12,7 @@ export type EditorPlacement = Pick<FileOpenRequest, 'beside' | 'split'>
 
 /** Shell services available to contributed file openers. */
 export type FileOpenerHost = {
-  readonly documents: ReturnType<typeof useIdeDocuments>
+  readonly documents: IdeDocuments
   project(path?: string): {
     locationKey: string
     fs: Pick<OpenedProject['fs'], 'readText' | 'readBytes' | 'exists'>

@@ -15,7 +15,7 @@ it('keeps the draft and disk baseline through conflicts, undo and recovery', asy
     }
   })
   const steps = [
-    ['open', () => file.load(saved, true), 'original', false, 'original', null],
+    ['open', () => file.load(saved), 'original', false, 'original', null],
     ['edit', () => file.commit('mine'), 'mine', true, 'original', null],
     ['save', file.save, 'mine', false, 'mine', null],
     ['outside change', () => file.applyExternal('new'), 'new', false, 'new', null],
@@ -345,4 +345,20 @@ it('has no changes once another window has saved the same text', async () => {
   expect(resource.snapshot()).toMatchObject({ source: 'draft', dirty: false, recovered: false })
   expect(overlays.at(-1)).toEqual({ source: 'draft', dirty: false })
   resource.dispose()
+})
+
+it('has no conflict left once the file is known to hold the draft', async () => {
+  const file = createProjectDocumentResource({
+    identity: 'document:text:a.ts',
+    path: 'a.ts',
+    initialSource: 'original',
+    services: { saveText: savesText(async () => true) }
+  })
+  await file.commit('edited')
+  expect(await file.applyExternal('outside')).toBe('conflict')
+  file.markClean()
+  expect(file.snapshot().sourceConflict).toBe(false)
+  await file.commit('edited again')
+  expect(await file.save()).toBe(true)
+  file.dispose()
 })

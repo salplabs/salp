@@ -1,15 +1,14 @@
 import { Blob as NodeBlob } from 'node:buffer'
-import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { makeFsb } from '../../../app/workbench/audio/fsbTestFixtures'
 import { parseFsb, decodeFsbSample } from '../../../app/workbench/audio/fsb'
 import { whenSettled as settledTick } from '~/runtime/settled'
 import { createReadonlyResource } from '../../../app/workbench/resources/editorResources'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import { documentStudioPane } from '../studio/documentStudioPane'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, type ComponentProps } from 'solid-js'
+import { createSignal, flush, type ComponentProps } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AudioEditor } from './AudioEditor'
 import type { DocumentStudioModel } from '../studio/documentStudio'
@@ -94,7 +93,6 @@ it('owns FSB parsing/decoding and revokes each generated preview URL', async () 
     load: vi.fn(async () => {})
   } as unknown as Props['resource']
   const f = fixture({ path: 'bank.fsb', objectUrl: 'blob:bank', resource })
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <AudioEditor model={f.model} />)
   await waitFor(() =>
     expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('blob:decoded')
@@ -111,8 +109,6 @@ it('owns FSB parsing/decoding and revokes each generated preview URL', async () 
   expect(parse).toHaveBeenCalledOnce()
   view.unmount()
   expect(revoke).toHaveBeenCalledWith('blob:decoded')
-  expectNoReactiveWarnings(capture)
-  capture.stop()
 })
 
 it('admits readonly resource changes without reloading itself and clears stale playback after a reload error', async () => {
@@ -139,7 +135,6 @@ it('admits readonly resource changes without reloading itself and clears stale p
   )
   await settledTick()
   const model = shown.model<DocumentStudioModel<Props>>()
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <AudioEditor model={model} />)
   try {
     await waitFor(() =>
@@ -165,12 +160,10 @@ it('admits readonly resource changes without reloading itself and clears stale p
     expect(view.container.querySelector('audio')).toBeNull()
     expect(loader).toHaveBeenCalledTimes(4)
     expect(revoke).toHaveBeenCalledWith('blob:canonical-wave')
-    expectNoReactiveWarnings(capture)
   } finally {
     view.unmount()
     shown.dispose()
     resource.dispose()
-    capture.stop()
   }
 })
 

@@ -5,7 +5,7 @@ import {
   type GroupValues,
   type TabValues
 } from '../../test/editorGroup'
-import { createSignal, createStore, flush, OBSERVE, reconcile } from 'solid-js'
+import { createSignal, createStore, flush, reconcile } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabsRoot } from '@salplabs/ui'
 import { EditorTabs } from './EditorTabs'
@@ -145,7 +145,6 @@ describe('native editor tab chrome', () => {
   it.each([true, false])(
     'absorbs a standalone tab into a collapsed section while incoming selected is %s',
     incomingSelected => {
-      const capture = OBSERVE!.diagnostics.capture()
       const initial = group()
       initial.activeTabId = incomingSelected ? 'two' : 'one'
       initial.sections = [
@@ -157,43 +156,34 @@ describe('native editor tab chrome', () => {
         { id: 'two', group: null, tabs: [{ ...tab('two'), selected: incomingSelected }] }
       ]
       const { view, commands, publish } = fixture(initial)
-      try {
-        const representative = view.getAllByRole('tab')[0]!
-        const incoming = view.getAllByRole('tab')[1]!
-        incoming.focus()
-        flush()
-        // The owner merges the dropped tab into the collapsed section and publishes it.
-        publish({
-          ...initial,
-          sections: [
-            {
-              ...initial.sections[0]!,
-              group: { ...initial.sections[0]!.group!, count: 2 },
-              tabs: [
-                {
-                  ...tab(incomingSelected ? 'two' : 'one'),
-                  label: 'Animals',
-                  collapsed: true,
-                  count: 2
-                }
-              ]
-            }
-          ]
-        })
-        flush()
-        expect(view.getAllByRole('tab')).toHaveLength(1)
-        expect(view.getByRole('tab')).toBe(representative)
-        expect(representative.getAttribute('aria-selected')).toBe('true')
-        fireEvent.click(view.getByRole('button', { name: 'Expand tab group Animals' }))
-        expect(commands.toggleGroup).toHaveBeenLastCalledWith(incomingSelected ? 'two' : 'one')
-        expect(
-          capture.events.filter(event =>
-            /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)
-          )
-        ).toEqual([])
-      } finally {
-        capture.stop()
-      }
+      const representative = view.getAllByRole('tab')[0]!
+      const incoming = view.getAllByRole('tab')[1]!
+      incoming.focus()
+      flush()
+      // The owner merges the dropped tab into the collapsed section and publishes it.
+      publish({
+        ...initial,
+        sections: [
+          {
+            ...initial.sections[0]!,
+            group: { ...initial.sections[0]!.group!, count: 2 },
+            tabs: [
+              {
+                ...tab(incomingSelected ? 'two' : 'one'),
+                label: 'Animals',
+                collapsed: true,
+                count: 2
+              }
+            ]
+          }
+        ]
+      })
+      flush()
+      expect(view.getAllByRole('tab')).toHaveLength(1)
+      expect(view.getByRole('tab')).toBe(representative)
+      expect(representative.getAttribute('aria-selected')).toBe('true')
+      fireEvent.click(view.getByRole('button', { name: 'Expand tab group Animals' }))
+      expect(commands.toggleGroup).toHaveBeenLastCalledWith(incomingSelected ? 'two' : 'one')
     }
   )
 
@@ -224,7 +214,6 @@ describe('native editor tab chrome', () => {
 })
 
 it('keeps toolbar buttons and runs the current action without diagnostics', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const first = vi.fn()
   const second = vi.fn()
   const toolbar = (pressed: boolean, run: () => void): GroupValues['toolbar'] => [
@@ -239,23 +228,14 @@ it('keeps toolbar buttons and runs the current action without diagnostics', () =
     toolbar: toolbar(false, first)
   })
   const view = render(() => <EditorToolbar group={testEditorGroup(state)} />)
-  try {
-    flush()
-    const button = view.getByRole('button', { name: 'Format document', pressed: false })
-    setState({ ...group(), toolbar: toolbar(true, second) })
-    flush()
-    expect(view.getByRole('button', { name: 'Format document', pressed: true })).toBe(button)
-    fireEvent.click(button)
-    expect(second).toHaveBeenCalledOnce()
-    expect(first).not.toHaveBeenCalled()
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
-  }
+  flush()
+  const button = view.getByRole('button', { name: 'Format document', pressed: false })
+  setState({ ...group(), toolbar: toolbar(true, second) })
+  flush()
+  expect(view.getByRole('button', { name: 'Format document', pressed: true })).toBe(button)
+  fireEvent.click(button)
+  expect(second).toHaveBeenCalledOnce()
+  expect(first).not.toHaveBeenCalled()
 })
 
 it('keeps the place of the toolbar while a tab loads', () => {

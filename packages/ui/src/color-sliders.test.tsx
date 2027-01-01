@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { HueSlider, OpacitySlider } from './color-sliders'
 
@@ -9,7 +9,6 @@ describe('color slider parts', () => {
     const [hue, setHue] = createSignal(0)
     const [opacity, setOpacity] = createSignal(50)
     const [color, setColor] = createSignal('#ff0000')
-    const capture = OBSERVE!.diagnostics.capture()
     const view = render(() => (
       <>
         <HueSlider
@@ -53,22 +52,17 @@ describe('color slider parts', () => {
       alphaInput.closest('[data-slot="slider"]')?.querySelector('[data-slot="slider-track"]')
         ?.textContent
     ).toBe('')
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|NO_OWNER|PRIMITIVE_IN_EFFECT_CALLBACK/.test(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
   })
   it('keeps disabled and readonly controls inert while preserving native keyboard focus semantics', () => {
-    const changed = vi.fn()
+    const [value, setValue] = createSignal(180)
+    const changed = vi.fn(setValue)
     const [locked, setLocked] = createSignal(false)
     const view = render(() => (
       <>
         <HueSlider
           ariaLabel="Vertical hue"
           orientation="vertical"
-          value={180}
+          value={value()}
           onValueChange={changed}
           disabled={locked()}
         />

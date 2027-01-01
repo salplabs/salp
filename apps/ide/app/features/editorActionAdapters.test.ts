@@ -69,9 +69,7 @@ describe('editor action adapters', () => {
       {
         session: session({}, 'document', null),
         activeTab: { kind: 'json-form', path: 'test.json' } as never,
-        pane: {
-          capabilities: { jsonForm: capabilities }
-        } as never
+        pane: () => ({ capabilities: { jsonForm: capabilities } }) as never
       },
       jsonFormActionAdapter.getState({})
     )

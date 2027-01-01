@@ -40,7 +40,7 @@ function setup() {
   const open = (path: string) =>
     documents.open({ path, content: 'disk source', preview: false, reuseAcrossGroups: false }).tab
   const host = { documents, project, paneId: left, anchorTabId: anchor.id, isCurrent: () => true }
-  cleanups.push(() => documents.clear())
+  cleanups.push(() => documents.disposeActivation())
   return { documents, anchor, left, right, open, host, readText }
 }
 

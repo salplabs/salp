@@ -131,7 +131,7 @@ it.each(asyncOpeners)(
       if (replacement === 'cancel') current = false
       if (replacement === 'documents') host.documents = createIdeDocuments()
       if (replacement === 'placement')
-        host.placeEditor.mockImplementation(() => documents.controller.reset())
+        host.placeEditor.mockImplementation(() => documents.startProject(null))
       finish(fileType)
       await pending
       if (replacement === 'placement') expect(host.placeEditor).toHaveBeenCalledOnce()

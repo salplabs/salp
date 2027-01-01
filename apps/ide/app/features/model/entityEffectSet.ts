@@ -118,7 +118,7 @@ export function createEntityEffectSet(
   let disposed = false
   const lifetime: CapturedOperation =
     context.captureOperation?.(() => !disposed) ??
-    captureOwnedOperation({ owner: context, generation: 0, isCurrent: () => !disposed })
+    captureOwnedOperation({ isCurrent: () => !disposed })
 
   const sources = new Map<EffectSource, EffectNames>()
   const ownersBySource = new Map<EffectSource, EffectOwners>()

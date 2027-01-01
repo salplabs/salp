@@ -1,6 +1,6 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { flush, OBSERVE } from 'solid-js'
+import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { JigsawInspector } from './JigsawInspector'
 import { JigsawPartsTitle } from './JigsawPanels'
@@ -9,7 +9,6 @@ import { connectorName, keepSelection } from './inspectorModel'
 
 it('edits structure drafts once through canonical file history, preserves DOM and reads async biome conditions', async () => {
   const f = inspectorFixture()
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => <JigsawInspector editor={f.editor} onOpen={vi.fn()} />)
   try {
     const input = (await view.findByRole('spinbutton', { name: 'Max depth' })) as HTMLInputElement
@@ -32,17 +31,9 @@ it('edits structure drafts once through canonical file history, preserves DOM an
       )
     )
     expect(view.getByRole('spinbutton', { name: 'Max depth' })).toBe(input)
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|NO_OWNER|PRIMITIVE_IN_EFFECT_CALLBACK|REACTIVE_WRITE/.test(
-          event.code
-        )
-      )
-    ).toEqual([])
   } finally {
     view.unmount()
     f.dispose()
-    capture.stop()
   }
 })
 

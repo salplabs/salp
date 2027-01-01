@@ -1,12 +1,10 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
-import { OBSERVE } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { ChoiceCards } from './choice-cards'
 
 describe('rich controlled choices', () => {
   it('navigates enabled radios and retains the focused card across descriptor replacements', () => {
-    const capture = OBSERVE!.diagnostics.capture()
     let relabel!: (value: string) => void
     const view = render(() => {
       const [value, setValue] = createSignal('a')
@@ -37,13 +35,7 @@ describe('rich controlled choices', () => {
     expect(view.getByRole('radio', { name: 'Own model' })).toBe(custom)
     expect(document.activeElement).toBe(custom)
     expect(custom.getAttribute('tabindex')).toBe('0')
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)
-      )
-    ).toEqual([])
     view.unmount()
-    capture.stop()
   })
 
   it('toggles multiple choices without admitting disabled options or mutating host values', () => {

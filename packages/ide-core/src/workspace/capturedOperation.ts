@@ -20,8 +20,6 @@ export function isOperationRetired(error: unknown): boolean {
   )
 }
 export type CapturedOperation = {
-  readonly owner: object
-  readonly generation: number
   readonly signal: AbortSignal
   readonly retirement: OperationRetirement | null
   isCurrent(): boolean
@@ -38,8 +36,6 @@ export type CapturedOperation = {
 
 /** Ownership over ordinary promises/signals; it does not schedule or retry work. */
 export function captureOwnedOperation(options: {
-  owner: object
-  generation: number
   isCurrent(): boolean
   signal?: AbortSignal
   staleError?: (retirement: OperationRetirement) => Error
@@ -96,8 +92,6 @@ export function captureOwnedOperation(options: {
     if (!isCurrent()) throw error()
   }
   return {
-    owner: options.owner,
-    generation: options.generation,
     signal,
     get retirement() {
       isCurrent()

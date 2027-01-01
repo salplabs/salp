@@ -1,5 +1,7 @@
 import { savesBytes, savesInto, savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
+import { AssetChangeBus } from '@salplabs/asset-source'
+import { subscribeAssetBytes } from './assetByteSubscription'
 import { createBinaryResource, createProjectBinaryResource } from './binaryResource'
 import {
   createDocumentResource,
@@ -265,7 +267,7 @@ describe('editor resources', () => {
       identity: 'draft.json'
     })
     resource.readJson()
-    await resource.load('{"a":1}', true)
+    await resource.load('{"a":1}')
     await resource.restoreDraft('{"a":', '{"a":1}', '{"a":2}')
     expect(resource.source.value).toBe('{"a":')
     expect(resource.dirty.value).toBe(true)
@@ -397,6 +399,7 @@ describe('editor resources', () => {
             revert: async () => '1',
             onOverlay: publish
           })
+      if (resource.kind === 'binary') await resource.load(new Uint8Array([1]))
       const reverting = resource.revert()
       await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce())
       expect(resource.dirty.value).toBe(false)
@@ -417,7 +420,7 @@ describe('editor resources', () => {
         textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
-    await text.load(diskText, true)
+    await text.load(diskText)
     await text.commit('{"value":2}', { allowInvalid: true })
     expect(textOverlays.at(-1)).toEqual({ source: '{"value":2}', dirty: true })
     diskText = '{"value":3}'
@@ -566,7 +569,7 @@ describe('editor resources', () => {
         textOverlays.push({ ...overlay, source: overlay.source.toString() })
       }
     })
-    await text.load('{"value":1}', true)
+    await text.load('{"value":1}')
     await text.commit('{"value":2}', { allowInvalid: true })
     expect(await text.applyExternal('{"value":3}')).toBe('conflict')
     expect(await text.resolveConflict(true)).toBe(true)
@@ -683,7 +686,7 @@ describe('editor resources', () => {
     })
     resource.readJson()
 
-    expect(await resource.load('1', true)).toBe(true)
+    expect(await resource.load('1')).toBe(true)
     expect(await resource.commit('2')).toBe(true)
     expect(resource.value.value).toBe(2)
     expect(resource.dirty.value).toBe(true)
@@ -700,7 +703,7 @@ describe('editor resources', () => {
       identity: 'document:flow-history.json'
     })
 
-    await resource.load('initial', true)
+    await resource.load('initial')
     await resource.commit('first', { allowInvalid: true, historyGroup: 'flow:1' })
     await resource.commit('second', { allowInvalid: true, historyGroup: 'flow:2' })
 
@@ -722,7 +725,7 @@ describe('editor resources', () => {
       initialSource: '1'
     })
     resource.readJson()
-    await resource.load('1', true)
+    await resource.load('1')
     expect(await resource.applyExternal('2')).toBe('applied')
     expect(resource.value.value).toBe(2)
     await resource.commit('3')
@@ -792,7 +795,7 @@ describe('editor resources', () => {
       initialSource: 'disk-v1',
       services: { saveText: savesInto(new Map([['disk.txt', 'disk-v2']])) }
     })
-    await resource.load('disk-v1', true)
+    await resource.load('disk-v1')
     expect(resource.observedDisk()).toBe('disk-v1')
     await resource.commit('local-edit')
     expect(await resource.save()).toBe(false)
@@ -807,7 +810,7 @@ describe('editor resources', () => {
     })
     resource.readJson()
 
-    await resource.load('{"value":1}', true)
+    await resource.load('{"value":1}')
     expect(await resource.commit('{"value":', { allowInvalid: true })).toBe(true)
     expect(resource.sourceError.value).toBeTruthy()
     expect(resource.parsed.value).toEqual({ value: 1 })
@@ -1312,8 +1315,18 @@ it('preserves an external text conflict across local editing until explicit reso
 })
 
 it('does not take its own overlays and saves for outside changes, however fast the edits', async () => {
-  let report!: (bytes: Uint8Array) => void
+  const assets = new AssetChangeBus()
+  const readBytes = async () => disk.slice()
   let disk = new Uint8Array([1])
+  let revision = 0
+  const report = (content: Uint8Array, isOverlay = false) =>
+    assets.emit({
+      path: 'RP/textures/a.png',
+      kind: 'texture',
+      revision: ++revision,
+      content: content.slice(),
+      isOverlay
+    })
   const resource = createProjectBinaryResource<number>({
     identity: 'texture:own-changes',
     path: 'RP/textures/a.png',
@@ -1321,20 +1334,22 @@ it('does not take its own overlays and saves for outside changes, however fast t
     decode: bytes => bytes[0]!,
     encode: value => new Uint8Array([value]),
     services: {
-      readExternalBytes: async () => disk.slice(),
-      subscribeBytes: (_path, listener) => {
-        report = listener
-        return () => undefined
-      },
+      readExternalBytes: readBytes,
+      subscribeBytes: (path, listener) =>
+        subscribeAssetBytes(
+          { readBytes, subscribeAssetChanges: changed => assets.subscribe(changed) },
+          path,
+          listener
+        ),
       // Overlays reach the asset bus once the session took them.
       publishBinaryOverlay: async (_path, bytes) => {
         await Promise.resolve()
-        report(bytes.slice())
+        report(bytes, true)
       },
       // The file watcher reports the write before the save returns.
       saveBytes: savesBytes(async (_path, bytes) => {
         disk = bytes.slice()
-        report(disk.slice())
+        report(disk)
         void resource.commit(99)
       })
     }
@@ -1347,7 +1362,7 @@ it('does not take its own overlays and saves for outside changes, however fast t
 
   await resource.save()
   await resource.flush()
-  report(disk.slice())
+  report(disk)
   await resource.flush()
   expect(disk).toEqual(new Uint8Array([4]))
   expect(resource.dirty.value).toBe(true)

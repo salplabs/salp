@@ -1,24 +1,23 @@
 import { createMemo } from '@solidjs/signals'
 import type { MenuItem } from '@salplabs/ui'
 import { createKeySet } from '@salplabs/ui/key-set'
-import type {
-  SalpEditorGroupInput,
-  useSalpEditorGroup
-} from '../../../app/workbench/editor/useSalpEditorGroup'
-import type { FeatureTabMenuMember } from '../../../app/workbench/editor/featureTabMenuTypes'
+import type { FeatureTabMenuMember } from '~/workbench/editor/featureTabMenuTypes'
+import type { EditorGroupActions, EditorGroupInput } from '~/workbench/editor/groupInput'
+import type { IdeTab } from '~/workbench/editor/ideTabs'
+import type { TabLabels } from '~/workbench/editor/tabLabels'
+import type { TabMenu } from '~/workbench/editor/tabMenu'
 import { menuGroups } from '../../shell/menuItems'
-
-type Tab = SalpEditorGroupInput['tabs'][number]
 
 /** The panel of a tab or a tab group: its connected files, and what can be done with it. */
 export function createFeatureMenu(
-  props: SalpEditorGroupInput,
-  api: ReturnType<typeof useSalpEditorGroup>,
-  tab: (id: string) => Tab | undefined,
-  /** Selects a tab as the owner wants it, for example without taking the focus. */
-  selectTab: (select: () => void) => void
+  props: EditorGroupInput,
+  labels: TabLabels,
+  tabMenu: TabMenu,
+  { selectTab }: Pick<EditorGroupActions, 'selectTab'>
 ) {
-  const { featureNavigation: navigation } = api
+  const { featureNavigation: navigation } = labels
+  const { store, tabHost } = props
+  const groupId = props.group.id
 
   /**
    * The menu closes before its command runs, and the tab may have changed by then. So a command
@@ -41,28 +40,28 @@ export function createFeatureMenu(
         }
       })
     )
-  const actions = (target: Tab, header: boolean) => {
+  const actions = (target: IdeTab, header: boolean) => {
     const { id } = target
-    const view = props.tabHost.identity(target)
-    const group = api.tabGroup(target)?.id
-    return guarded(menuGroups(api.tabMenuItems(target, header)), () => {
-      const now = tab(id)
+    const view = tabHost.identity(target)
+    const group = labels.tabGroup(target)?.id
+    return guarded(menuGroups(tabMenu.tabMenuItems(target, header)), () => {
+      const now = store.getTab(id)
       return now &&
-        (props.groupNow?.() ?? props.group).tabIds.includes(id) &&
-        props.tabHost.identity(now) === view &&
-        api.tabGroup(now)?.id === group
-        ? menuGroups(api.tabMenuItems(now, header))
+        store.getGroup(groupId)?.tabIds.includes(id) &&
+        tabHost.identity(now) === view &&
+        labels.tabGroup(now)?.id === group
+        ? menuGroups(tabMenu.tabMenuItems(now, header))
         : undefined
     })
   }
-  const membersOf = (anchor: Tab): FeatureTabMenuMember[] | undefined => {
-    const record = api.tabGroup(anchor)
+  const membersOf = (anchor: IdeTab): FeatureTabMenuMember[] | undefined => {
+    const record = labels.tabGroup(anchor)
     if (!record || record.featureKey !== null) return undefined
     return record.tabIds.flatMap(id => {
-      const entry = tab(id)
+      const entry = store.getTab(id)
       if (!entry) return []
-      const path = api.tabPath(entry)
-      const icon = api.tabIcon(entry)
+      const path = labels.tabPath(entry)
+      const icon = labels.tabIcon(entry)
       const slash = path.lastIndexOf('/')
       return {
         tabId: id,
@@ -72,7 +71,7 @@ export function createFeatureMenu(
         icon: icon.name,
         color: icon.color,
         current: id === props.group.activeTabId,
-        dirty: api.tabDirty(entry),
+        dirty: labels.tabDirty(entry),
         added: true
       }
     })
@@ -81,11 +80,11 @@ export function createFeatureMenu(
   const shown = createMemo(() => {
     const target = navigation.tab()
     if (!target) return null
-    const header = !!api.headerMenuGroupId()
-    const record = api.tabGroup(target)
-    const icon = api.tabIcon(target)
+    const header = !!tabMenu.headerMenuGroupId()
+    const record = labels.tabGroup(target)
+    const icon = labels.tabIcon(target)
     const mode: 'connected' | 'features' | 'add-files' = !header
-      ? api.tabMenuMode(target)
+      ? tabMenu.tabMenuMode(target)
       : record?.featureKey
         ? 'features'
         : 'add-files'
@@ -96,8 +95,8 @@ export function createFeatureMenu(
       group: header,
       // A regular group's panel is about the group, whichever member opened it.
       title:
-        header || mode === 'add-files' ? (record?.label ?? target.title) : api.tabLabel(target),
-      path: api.tabPath(target),
+        header || mode === 'add-files' ? (record?.label ?? target.title) : labels.tabLabel(target),
+      path: labels.tabPath(target),
       icon: icon.name,
       color: icon.color,
       mode,
@@ -108,12 +107,12 @@ export function createFeatureMenu(
       loading: navigation.loading(),
       error: navigation.error(),
       status: navigation.status(),
-      fileItems: api.addFileItems(),
+      fileItems: tabMenu.addFileItems(),
       /** Open members of a regular tab group, whatever the query is. */
       members: membersOf(target),
-      query: api.fileQuery(),
-      filesLoading: api.addFilesLoading(),
-      filesError: api.addFilesError()
+      query: tabMenu.fileQuery(),
+      filesLoading: tabMenu.addFilesLoading(),
+      filesError: tabMenu.addFilesError()
     }
   })
   const subjectKey = (tabId: string, group: boolean) => `${group ? 'group' : 'tab'}:${tabId}`
@@ -127,10 +126,10 @@ export function createFeatureMenu(
     shownFor: (tabId: string, group = false) =>
       subject[subjectKey(tabId, group)] ? shown() : null,
     show(tabId: string, group = false) {
-      const target = tab(tabId)
+      const target = store.getTab(tabId)
       if (!target) return
-      if (group) api.openGroupMenu(target)
-      else api.setTabMenuOpen(target, true)
+      if (group) tabMenu.openGroupMenu(target)
+      else tabMenu.setTabMenuOpen(target, true)
     },
     close() {
       const target = navigation.tab()
@@ -138,10 +137,10 @@ export function createFeatureMenu(
     },
     retry() {
       const target = navigation.tab()
-      if (target) api.retryHeaderMenu(target)
+      if (target) tabMenu.retryHeaderMenu(target)
     },
-    setQuery: (query: string) => void api.setFileQuery(() => query),
-    icon: api.fileIcon,
+    setQuery: (query: string) => void tabMenu.setFileQuery(() => query),
+    icon: labels.fileIcon,
     editors: (file: FeatureTabMenuMember) => navigation.editors(file.path),
     chooseGroup: navigation.changeGroup,
     selectGroup: navigation.selectGroup,

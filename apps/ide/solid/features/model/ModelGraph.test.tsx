@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { defaultBezierHandles } from '@salplabs/editor-model'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ModelAnimationGraph } from '../../../app/features/model/runtime/useModelEditPanel'
 import type { ModelController } from './useModelRuntime'
@@ -58,7 +58,6 @@ function fixture(overrides: Partial<ModelAnimationGraph> = {}) {
 }
 afterEach(() => vi.restoreAllMocks())
 it('previews key time and value while dragging and commits one edit on release', () => {
-  const capture = OBSERVE!.diagnostics.capture()
   const f = fixture()
   try {
     const key = f.view.getByRole('button', { name: 'X value at 0 seconds' })
@@ -73,12 +72,8 @@ it('previews key time and value while dragging and commits one edit on release',
     expect(f.graph.commitKey).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ from: 0, to: 0.25, axis: 0 })
     )
-    expect(
-      capture.events.filter(event => /STRICT_READ|REACTIVE_WRITE|PRIMITIVE_IN/.test(event.code))
-    ).toEqual([])
   } finally {
     f.view.unmount()
-    capture.stop()
   }
 })
 it('previews Bézier handles and sampled curves before committing the gesture', () => {

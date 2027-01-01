@@ -12,7 +12,7 @@ describe('Texture Studio actions', () => {
         hasSelection: false,
         clipboardReady: false
       },
-      {}
+      () => ({})
     )
     const tools = groups[0]!.actions
     expect(tools.map(action => [action.id, action.defaultKeybind?.key])).toEqual([
@@ -58,7 +58,7 @@ describe('Texture Studio actions', () => {
       flattenActionGroups(
         createTextureEditorActions(
           { tool: 'pencil', hasSelection: false, clipboardReady: false, tgaView },
-          image
+          () => image
         )
       ).filter(action => action.id.startsWith('texture.tgaView.'))
     expect(actions(null)).toEqual([])
@@ -90,7 +90,7 @@ describe('Texture Studio actions', () => {
     expect([material(true).empty, material(true).defaultOpen]).toEqual([false, true])
     const groups = createTextureEditorActions(
       { tool: 'pencil', hasSelection: false, clipboardReady: false, hasBiomeTint: true },
-      {}
+      () => ({})
     )
     expect(groups[2]!.actions.map(action => action.id)).toContain('texture.panel.biomeTint')
   })
@@ -103,7 +103,7 @@ describe('Texture Studio actions', () => {
         hasSelection: false,
         clipboardReady: false
       },
-      image
+      () => image
     )
     const setTool = vi.fn()
     const openAdjustmentDialog = vi.fn()
@@ -148,9 +148,9 @@ it('publishes retained tool and preview choices through explicit toggle state', 
     state.tilePreview = !state.tilePreview
   })
   const actions = flattenActionGroups(
-    createTextureEditorActions(state, {
+    createTextureEditorActions(state, () => ({
       capabilities: { texture: { setTool, toggleGrid, toggleTilePreview } }
-    })
+    }))
   )
   const tool = actions.find(action => action.id === 'texture.tool.eraser')!
   const grid = actions.find(action => action.id === 'texture.toggleGrid')!
@@ -174,7 +174,7 @@ describe('Texture Studio image actions', () => {
   it('keeps every image action next to the studio panels', () => {
     const groups = createTextureEditorActions(
       { tool: 'pencil', hasSelection: true, clipboardReady: true, hasAnimation: true },
-      {}
+      () => ({})
     )
     const ids = flattenActionGroups(groups).map(action => action.id)
     for (const id of [

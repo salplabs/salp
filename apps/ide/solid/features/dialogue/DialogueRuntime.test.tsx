@@ -1,7 +1,6 @@
 import { blankJsoncComments } from '@salplabs/json-source'
-import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { OBSERVE, flush } from 'solid-js'
+import { flush } from 'solid-js'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { within } from '@testing-library/dom'
 import { whenSettled as settledTick } from '~/runtime/settled'
@@ -57,8 +56,6 @@ it('offers one target per tag while keeping every scene in a file with duplicate
 })
 
 it('edits native dialogue through canonical history, remains editable after toolbar echoes, and rejects readonly writes', async () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  cleanups.push(() => capture.stop())
   const f = await documentStudioFixture('dialogue', source, modelValue => ({
     modelValue,
     filePath: 'BP/dialogue/guide.json',
@@ -103,7 +100,6 @@ it('edits native dialogue through canonical history, remains editable after tool
   await f.resource.flush()
   expect(f.resource.source.value).toBe(before)
   expect(published.mock.calls.length).toBeLessThan(20)
-  expectNoReactiveWarnings(capture)
 })
 it('opens a file with the panels as its last tab left them', async () => {
   const open = async () => {

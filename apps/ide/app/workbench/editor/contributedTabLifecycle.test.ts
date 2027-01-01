@@ -115,7 +115,7 @@ it('hosts a second resource editor through cold lifecycle contracts and shared b
   const clearFirst = workspace.openEditorTab(makeTab('clear-one')).tab
   workspace.createGroupBeside(workspace.snapshot().focusedGroupId, 'after')
   workspace.openEditorTab({ ...clearFirst, id: 'clear-two', preview: false })
-  await workspace.clear()
+  await workspace.disposeActivation()
   expect(releaseLease.mock.calls.filter(([lease]) => lease === clearFirst.lease)).toHaveLength(1)
 })
 
@@ -176,5 +176,5 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   workspace.closeTab(sibling.id)
   expect(workspace.getResource('indexes/index.json')).toBeUndefined()
   expect(workspace.getResource('indexes/extra.json')).toBeUndefined()
-  await workspace.clear()
+  await workspace.disposeActivation()
 })

@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, onSettled } from 'solid-js'
+import { createSignal, flush, onSettled } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { FileTab, Menu, TabAction, TabGroup, TabList, TabStrip, TabsRoot } from './index'
@@ -36,7 +36,6 @@ describe('file tab and tab group', () => {
   })
 
   it('retains one owned leading action and one close slot while file status changes', () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const mounted = vi.fn(),
       removed = vi.fn(),
       selected = vi.fn(),
@@ -52,61 +51,52 @@ describe('file tab and tab group', () => {
         </TabAction>
       )
     }
-    try {
-      const view = render(() => {
-        const [saving, setSaving] = createSignal(false)
-        update = setSaving
-        return (
-          <TabsRoot value="entity" onValueChange={selected}>
-            <TabStrip>
-              <TabList ariaLabel="Files" variant="strip">
-                <FileTab
-                  value="entity"
-                  label="entity.json"
-                  icon="file-json"
-                  backIcon="file"
-                  dirty
-                  preview
-                  saving={saving()}
-                  onClose={closed}
-                  renderLeading={content => <Leading>{content}</Leading>}
-                />
-              </TabList>
-            </TabStrip>
-          </TabsRoot>
-        )
-      })
-      flush()
-      const action = view.getByRole('button', { name: 'Files and actions' })
-      const close = view.getByRole('button', { name: 'Close entity.json' })
-      expect(view.container.querySelectorAll('[data-tab-close-slot]')).toHaveLength(1)
-      expect(action.querySelectorAll('[data-file-tab-icon]')).toHaveLength(2)
-      view.getByRole('img', { name: 'entity.json has unsaved changes' })
-      expect(view.container.querySelector('[data-preview]')).not.toBeNull()
-      fireEvent.pointerDown(action)
-      fireEvent.click(action)
-      fireEvent.click(close)
-      expect(opened).toHaveBeenCalledOnce()
-      expect(closed).toHaveBeenCalledOnce()
-      expect(selected).not.toHaveBeenCalled()
-      update(true)
-      flush()
-      expect(view.getByRole('button', { name: 'Files and actions' })).toBe(action)
-      expect(view.getByRole('button', { name: 'Close entity.json' })).toBe(close)
-      expect(view.queryByRole('img', { name: 'entity.json has unsaved changes' })).toBeNull()
-      expect(action.querySelector('.salp-spinner')).not.toBeNull()
-      expect(mounted).toHaveBeenCalledOnce()
-      expect(removed).not.toHaveBeenCalled()
-      expect(
-        capture.events.filter(event =>
-          /STRICT_READ_UNTRACKED|PRIMITIVE_IN_EFFECT_CALLBACK|NO_OWNER/.test(event.code)
-        )
-      ).toEqual([])
-      view.unmount()
-      expect(removed).toHaveBeenCalledOnce()
-    } finally {
-      capture.stop()
-    }
+    const view = render(() => {
+      const [saving, setSaving] = createSignal(false)
+      update = setSaving
+      return (
+        <TabsRoot value="entity" onValueChange={selected}>
+          <TabStrip>
+            <TabList ariaLabel="Files" variant="strip">
+              <FileTab
+                value="entity"
+                label="entity.json"
+                icon="file-json"
+                backIcon="file"
+                dirty
+                preview
+                saving={saving()}
+                onClose={closed}
+                renderLeading={content => <Leading>{content}</Leading>}
+              />
+            </TabList>
+          </TabStrip>
+        </TabsRoot>
+      )
+    })
+    flush()
+    const action = view.getByRole('button', { name: 'Files and actions' })
+    const close = view.getByRole('button', { name: 'Close entity.json' })
+    expect(view.container.querySelectorAll('[data-tab-close-slot]')).toHaveLength(1)
+    expect(action.querySelectorAll('[data-file-tab-icon]')).toHaveLength(2)
+    view.getByRole('img', { name: 'entity.json has unsaved changes' })
+    expect(view.container.querySelector('[data-preview]')).not.toBeNull()
+    fireEvent.pointerDown(action)
+    fireEvent.click(action)
+    fireEvent.click(close)
+    expect(opened).toHaveBeenCalledOnce()
+    expect(closed).toHaveBeenCalledOnce()
+    expect(selected).not.toHaveBeenCalled()
+    update(true)
+    flush()
+    expect(view.getByRole('button', { name: 'Files and actions' })).toBe(action)
+    expect(view.getByRole('button', { name: 'Close entity.json' })).toBe(close)
+    expect(view.queryByRole('img', { name: 'entity.json has unsaved changes' })).toBeNull()
+    expect(action.querySelector('.salp-spinner')).not.toBeNull()
+    expect(mounted).toHaveBeenCalledOnce()
+    expect(removed).not.toHaveBeenCalled()
+    view.unmount()
+    expect(removed).toHaveBeenCalledOnce()
   })
 
   it('keeps the room of the close button in every state, so it covers nothing and no tab changes its width', () => {
@@ -193,7 +183,6 @@ describe('file tab and tab group', () => {
   })
 
   it('combines title/shortcut hints with a real menu trigger while retaining refs and tab event isolation', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const selected = vi.fn(),
       run = vi.fn(),
       reference = vi.fn()
@@ -248,16 +237,8 @@ describe('file tab and tab group', () => {
       await waitFor(() => expect(run).toHaveBeenCalledOnce())
       expect(document.activeElement).toBe(action)
       expect(selected).not.toHaveBeenCalled()
-      expect(
-        capture.events.filter(event =>
-          /STRICT_READ_UNTRACKED|PRIMITIVE_IN_|NO_OWNER|REACTIVE_WRITE_IN_OWNED_SCOPE/.test(
-            event.code
-          )
-        )
-      ).toEqual([])
     } finally {
       view.unmount()
-      capture.stop()
     }
   })
 

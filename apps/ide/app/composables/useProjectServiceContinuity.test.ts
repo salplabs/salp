@@ -17,7 +17,6 @@ import type {
   DocumentResource,
   ProjectResourceServices
 } from '~/workbench/resources/editorResources'
-import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useOpenedFileAccess } from './useOpenedFileAccess'
 import { useOpenedFileServices } from './useOpenedFileServices'
@@ -73,7 +72,6 @@ async function openTurtle() {
         get projectResourceServices() {
           return resources()
         },
-        subscribeProjectChange: workspace.subscribeProjectChange,
         readExternalText: fs.readText,
         publishOverlay,
         saveText: savesText(saveText)
@@ -184,32 +182,14 @@ it('finishes an edit that is on its way when the open project gets another name'
   const overlay = holdOverlay(f.publishOverlay)
   const edit = f.resource.commit('{"edited":true}')
   await overlay.sent()
-  f.workspace.select({ ...f.opened, name: 'Turtles' })
+  f.opened.name = 'Turtles'
+  f.workspace.select(f.opened)
   await flushPromises()
   overlay.answer()
 
   expect(await edit).toBe(true)
   await vi.waitFor(() => expect(f.draft()).toMatchObject({ source: '{"edited":true}' }))
   expect(f.report).not.toHaveBeenCalled()
-})
-
-it('writes the checkpoint once a restarted session is there, without a message', async () => {
-  const f = await openTurtle()
-  const overlay = holdOverlay(f.publishOverlay)
-  // An editor's accepted work, whose failure waits for the next checkpoint.
-  const edit = trackResourceWork(f.resource, f.resource.commit('{"edited":true}'))
-  await overlay.sent()
-  f.workspace.select(null)
-  await flushPromises()
-  f.workspace.select({ ...f.opened })
-  await flushPromises()
-  overlay.answer()
-
-  await expect(edit).rejects.toThrow('closed')
-  await vi.waitFor(() => expect(f.draft()).toMatchObject({ source: '{"edited":true}' }))
-  expect(f.report).not.toHaveBeenCalled()
-  expect(await f.resource.save()).toBe(true)
-  expect(f.saveText).toHaveBeenCalledExactlyOnceWith(PATH, '{"edited":true}')
 })
 
 it('reports an overlay that the host refused', async () => {

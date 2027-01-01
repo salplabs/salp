@@ -1,4 +1,4 @@
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import type { useBiomeTintPreviewState } from './biomeTintPreviewState'
 import {
   loadBiomeTintCatalog,
@@ -99,6 +99,7 @@ export function createBiomeTintPreview(options: Options) {
   ): Promise<boolean> {
     const request = ++requestGeneration
     const isCurrent = () => request === requestGeneration && ownsRequest()
+    const revisionNow = () => untrack(() => context?.revision?.())
     setBiomeTintLoading(true)
     setBiomeTintError(null)
     try {
@@ -113,19 +114,19 @@ export function createBiomeTintPreview(options: Options) {
         revision: context?.revision
           ? {
               get value() {
-                return context.revision!()
+                return revisionNow()!
               }
             }
           : undefined
       }
-      const revision = context?.revision?.()
+      const revision = revisionNow()
       const [catalog, tints] = await Promise.all([
         loadBiomeTintCatalog(biomeContext),
         resolveBiomeTints(biomeContext, path)
       ])
       if (!isCurrent()) return false
       // An index update can retire the answer while the same texture is still open.
-      if (context?.revision?.() !== revision)
+      if (revisionNow() !== revision)
         return refreshBiomeTints(context, path, ownsRequest, discoverProjectFiles)
       const inferred = biomeTintCategory(path, tints)
       setBiomeTints(catalog.tints)

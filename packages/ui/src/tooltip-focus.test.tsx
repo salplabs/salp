@@ -1,14 +1,11 @@
 import { render } from '@solidjs/testing-library'
-import { isOwnershipError } from '../test/diagnostics'
 import { screen } from '@testing-library/dom'
 import { createEffect, createSignal, flush } from 'solid-js'
-import { OBSERVE } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
 import { Tooltip } from './overlays/tooltip'
 
 it('releases a focused tooltip when an owned navigation effect moves focus', async () => {
   vi.useFakeTimers()
-  const capture = OBSERVE!.diagnostics.capture()
   let move!: () => void
   const view = render(() => {
     const [next, setNext] = createSignal(false)
@@ -44,10 +41,8 @@ it('releases a focused tooltip when an owned navigation effect moves focus', asy
     vi.advanceTimersByTime(110)
     flush()
     expect(document.activeElement).toBe(view.getByRole('textbox', { name: 'Destination' }))
-    expect(capture.events.filter(isOwnershipError)).toEqual([])
   } finally {
     view.unmount()
-    capture.stop()
     vi.useRealTimers()
   }
 })

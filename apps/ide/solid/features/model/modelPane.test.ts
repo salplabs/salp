@@ -4,7 +4,7 @@ import { whenSettled } from '~/runtime/settled'
 import type { EditorSession } from '../../../app/workbench/editor/editorDefinitions'
 import type { EditorPaneHandle } from '../../../app/workbench/editor/editorRegistry'
 import { createPreviewResource } from '../../../app/workbench/resources/editorResources'
-import { showSession } from '../../runtime/editor/sessionPane.fixture'
+import { showSession } from '../../runtime/editor/pane.fixture'
 import type { ModelPaneModel } from './contracts'
 import { modelPane } from './modelPane'
 

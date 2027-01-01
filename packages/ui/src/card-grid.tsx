@@ -119,7 +119,9 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
  */
 export function CardGrid<T>(props: CardGridProps<T>) {
   const [width, setWidth] = createSignal(0)
-  const [viewport, setViewport] = createSignal<{ top: number; height: number } | null>(null)
+  const [viewport, setViewport] = createSignal<{ top: number; height: number } | null>(null, {
+    equals: (a, b) => a?.top === b?.top && a?.height === b?.height
+  })
   let element: HTMLDivElement | undefined
   let scroller: HTMLElement | null = null
 
@@ -224,15 +226,22 @@ export function CardGrid<T>(props: CardGridProps<T>) {
     }
   }
 
+  /** Where a card starts and ends in the grid. */
+  const extentNow = (index: number) =>
+    untrack(() => {
+      const { top } = place(index)
+      return { top, bottom: top + height() }
+    })
+
   /** Scroll a card into the viewport; it mounts, and roving focus lands on it. */
   function reveal(index: number) {
     setFocused(index)
     if (!element || !scroller || !props.virtual) return
     const offset = element.getBoundingClientRect().top - viewportTop()
-    const top = offset + place(index).top
-    if (top < 0) scroller.scrollTop += top - 8
-    else if (top + height() > viewportHeight())
-      scroller.scrollTop += top + height() - viewportHeight() + 8
+    const { top, bottom } = extentNow(index)
+    if (offset + top < 0) scroller.scrollTop += offset + top - 8
+    else if (offset + bottom > viewportHeight())
+      scroller.scrollTop += offset + bottom - viewportHeight() + 8
     measure()
   }
 

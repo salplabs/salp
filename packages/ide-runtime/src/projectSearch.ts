@@ -5,10 +5,7 @@ import { detectRuntimeKind } from './runtimeKind'
 import { HostFailure } from './protocol'
 import { searchMatchesFromColumns } from './searchMatchColumns'
 
-function withExpectedRevision(
-  query: ProjectSearchQuery,
-  revision: (() => number) | undefined
-): SearchQuery {
+function searchQuery(query: ProjectSearchQuery): SearchQuery {
   return {
     pattern: query.pattern,
     caseSensitive: query.caseSensitive ?? false,
@@ -16,7 +13,7 @@ function withExpectedRevision(
     regex: query.regex ?? false,
     includeGlobs: [...(query.includeGlobs ?? [])],
     excludeGlobs: [...(query.excludeGlobs ?? [])],
-    expectedRevision: revision?.() ?? query.expectedRevision
+    expectedRevision: query.expectedRevision
   }
 }
 
@@ -66,8 +63,6 @@ export async function createProjectSearch(options: {
   directoryHandle?: FileSystemDirectoryHandle
   readSource?: (path: string) => Promise<string | undefined>
   overlayPaths?: () => string[]
-  /** Workspace controller revision observed by the IDE when issuing search. */
-  revision?: () => number
 }): Promise<ProjectSearch> {
   const beginFind = searchInvocationGuard()
   let request: import('./serviceClient').ServiceClient['request']
@@ -99,7 +94,7 @@ export async function createProjectSearch(options: {
     dispose: () => session.dispose(),
     async find(query, findOptions) {
       const { assertCurrent, generation } = beginFind(findOptions?.supersede)
-      const wire = withExpectedRevision(query, options.revision)
+      const wire = searchQuery(query)
       const [sessionId, overlays] = await Promise.all([session.get(), overlayDocuments(options)])
       assertCurrent()
       const result = await request({
@@ -118,7 +113,7 @@ export async function createProjectSearch(options: {
       return searchMatchesFromColumns(result.matches)
     },
     async planReplace(query, replacement, documents) {
-      const wire = withExpectedRevision(query, options.revision)
+      const wire = searchQuery(query)
       return (
         await request({
           domain: 'search',

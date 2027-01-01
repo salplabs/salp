@@ -21,7 +21,7 @@ import type { SidebarHost } from '~/shared/sidebarHost'
 import type { ActionRegistry } from '~/utils/actions'
 import type { CreateProjectResult, LibraryCreateRequest } from '~/utils/libraryTypes'
 import type { FooterHint } from '~/workbench/panels/footerHints'
-import type { EditorGroupActions } from '~/workbench/editor/useSalpEditorGroup'
+import type { EditorGroupActions } from '~/workbench/editor/groupInput'
 import type {
   EditorCommands,
   EditorWorkspaceActions,
@@ -324,5 +324,4 @@ export type EditorWorkspaceDependencies = {
     SalpEditorWorkspaceInput,
     'parseMcstructure' | 'assembleJigsawPreview' | 'openMcstructureSession'
   >
-  library?: { readonly workspace?: Pick<ProjectWorkspace, 'subscribeProjectChange'> }
 }

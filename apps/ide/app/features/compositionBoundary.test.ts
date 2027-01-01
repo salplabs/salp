@@ -121,7 +121,7 @@ describe('IDE composition boundary', () => {
         'tabLabels.ts',
         'tabMenu.ts',
         'useIdeWorkspace.ts',
-        'useSalpEditorGroup.ts'
+        'groupInput.ts'
       ].map(name => join(appRoot, 'workbench/editor', name)),
       pattern:
         /\b(?:IdeStructureTab|IdeWorldTab|IdeSpatialTab|VoxelStudioCapabilities|createStructureTab|createWorldTab|openStructure|openWorldPreview|isIdeSpatialTab)\b|['"](?:structure|world)['"]/

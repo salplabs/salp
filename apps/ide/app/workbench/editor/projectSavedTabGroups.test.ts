@@ -48,7 +48,7 @@ it.each([false, true])(
       : expect(writing).resolves.toBeUndefined()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const queued = expect(io.write('not admitted')).rejects.toThrow('stale')
-    documents.controller.reset()
+    documents.startProject(null)
     await Promise.resolve()
     expect(settled).toBe(false)
     if (fails) reject(failure)
@@ -80,7 +80,7 @@ it('rejects saved-group preflight retirement before creating directories or writ
   const writing = projectSavedTabGroupIo(operation, vi.fn()).write('{}')
   const result = expect(writing).rejects.toThrow('stale')
   await vi.waitFor(() => expect(exists).toHaveBeenCalledOnce())
-  documents.controller.reset()
+  documents.startProject(null)
   await result
   expect(createDirectory).not.toHaveBeenCalled()
   expect(writeText).not.toHaveBeenCalled()

@@ -150,7 +150,8 @@ type EditorPanelSet = {
   /** Tab action bar toggles bound to the pane's live panel controller. */
   actionGroup: (
     saved: Partial<EditorPanelLayoutState> | null | undefined,
-    pane: { panels?: EditorPanelCommandTarget } | null | undefined
+    /** The editor that has the panels. Without it, the actions only fill the settings. */
+    pane: (() => { panels?: EditorPanelCommandTarget } | null) | null
   ) => IdeActionGroup
 }
 
@@ -173,7 +174,7 @@ export function defineEditorPanels(
         ...createEditorPanelActionGroup(descriptors, state, {
           namespace: options.namespace,
           category: options.category,
-          controller: pane ? () => pane.panels : undefined,
+          controller: pane ? () => pane()?.panels : undefined,
           getState: () => state
         }),
         id: `${options.namespace}.panels`,

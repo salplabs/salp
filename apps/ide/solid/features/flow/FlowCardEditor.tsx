@@ -3,7 +3,9 @@ import { NONE } from '@salplabs/json-source/tape'
 import { ToolbarButton } from '@salplabs/ui'
 import { Cell } from '../../../app/utils/cell'
 import { JsonForm } from '../../../app/features/json-form/jsonForm'
-import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'
+import { describePart } from '../../../app/features/flow/flowCards'
+import type { FlowOverlay as Overlay } from '../../../app/features/flow/flowOverlays'
+import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { JsonFormSurface } from '../json-form/JsonFormSurface'
 import type { FlowServices } from './contracts'
 import { FlowOverlay } from './FlowOverlay'
@@ -19,7 +21,7 @@ export function FlowCardEditor(props: {
 }) {
   const { pane, overlay } = props
   /** The card and its row, unless this is the whole card. */
-  const title = pane.describePart(overlay.node, overlay.index)
+  const title = describePart(pane.flow, overlay.node, overlay.index)
   const { filePath, identity, codeOptions, commandForKey } = untrack(() => props.services)
   const json = new JsonForm(pane.flow.document, {
     root: overlay.pointer,
@@ -32,7 +34,7 @@ export function FlowCardEditor(props: {
   const { form, view } = json
   const heading = new Cell(title)
   const name = () => {
-    if (!form.isWide) heading.set(pane.describePart(overlay.node, overlay.index))
+    if (!form.isWide) heading.set(describePart(pane.flow, overlay.node, overlay.index))
     else if (form.root !== NONE) {
       const isKey = view.showsKeys && form.tape.key(form.root) >= 0
       heading.set(isKey ? form.tape.keyText(form.root) : form.labelAt(form.root))
@@ -41,7 +43,7 @@ export function FlowCardEditor(props: {
   const canWiden = new Cell(form.canWiden)
   json.onMoved = () => {
     // Somebody has removed everything that it shows.
-    if (form.root === NONE && !form.isBroken) return void pane.close()
+    if (form.root === NONE && !form.isBroken) return void pane.overlays.close()
     canWiden.set(form.canWiden)
     if (!form.isWide) return
     overlay.isWide = true
@@ -55,7 +57,7 @@ export function FlowCardEditor(props: {
   }
   json.schemas.connect(pane.catalogs.server)
   createEffect(
-    () => pane.isReadonly.value,
+    () => pane.files.isReadonly.value,
     isReadonly => json.setReadonly(isReadonly)
   )
   createEffect(
@@ -87,7 +89,7 @@ export function FlowCardEditor(props: {
           size="xs"
           icon="plus"
           label="Add"
-          disabled={pane.isReadonly.value}
+          disabled={pane.files.isReadonly.value}
           onClick={() => view.add(form.root)}
         />
         <ToolbarButton
@@ -96,7 +98,7 @@ export function FlowCardEditor(props: {
           label="Text editor"
           onClick={() => pane.openSource()}
         />
-        <ToolbarButton size="xs" icon="x" label="Close" onClick={() => pane.close()} />
+        <ToolbarButton size="xs" icon="x" label="Close" onClick={() => pane.overlays.close()} />
       </div>
       <JsonFormSurface
         json={json}

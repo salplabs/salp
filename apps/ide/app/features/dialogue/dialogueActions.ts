@@ -1,5 +1,5 @@
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
 import { DIALOGUE_PANELS } from './dialoguePanels'
 
@@ -12,7 +12,7 @@ export type DialogueEditorActionState = {
 
 export function createDialogueEditorActions(
   state: DialogueEditorActionState | null,
-  pane: EditorPaneHandle | null
+  pane: PaneCommands | null
 ): EditorActionGroup[] {
   const actions: EditorAction[] = [
     {
@@ -21,7 +21,7 @@ export function createDialogueEditorActions(
       icon: 'i-lucide-plus',
       tooltip: 'Add a dialogue scene',
       category: 'Dialogue Studio',
-      run: () => pane?.capabilities?.dialogue?.addScene?.()
+      run: () => pane?.()?.capabilities?.dialogue?.addScene?.()
     },
     {
       id: 'dialogue.scene.duplicate',
@@ -30,7 +30,7 @@ export function createDialogueEditorActions(
       tooltip: 'Duplicate the active dialogue scene',
       category: 'Dialogue Studio',
       disabled: () => !state?.hasSelectedScene,
-      run: () => pane?.capabilities?.dialogue?.duplicateScene?.()
+      run: () => pane?.()?.capabilities?.dialogue?.duplicateScene?.()
     },
     {
       id: 'dialogue.scene.delete',
@@ -39,7 +39,7 @@ export function createDialogueEditorActions(
       tooltip: 'Delete the active dialogue scene',
       category: 'Dialogue Studio',
       disabled: () => !state?.hasSelectedScene,
-      run: () => pane?.capabilities?.dialogue?.deleteScene?.()
+      run: () => pane?.()?.capabilities?.dialogue?.deleteScene?.()
     },
     {
       id: 'dialogue.source.open',
@@ -47,7 +47,7 @@ export function createDialogueEditorActions(
       icon: 'i-lucide-file-code-2',
       tooltip: 'Open the dialogue file as text',
       category: 'Dialogue Studio',
-      run: () => pane?.capabilities?.assetLinks?.openSource?.()
+      run: () => pane?.()?.capabilities?.assetLinks?.openSource?.()
     }
   ]
 

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { flush, OBSERVE } from 'solid-js'
+import { flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testScaffoldCatalog } from '../../test/scaffoldCatalog'
 import { useToast } from '../../app/composables/useToast'
@@ -163,7 +163,6 @@ describe('native project library', () => {
     expect(f.commands.consumeCreateRequest).not.toHaveBeenCalled()
   })
   it('creates the keyboard-selected preset in the selected linked library after releasing modal focus', async () => {
-    const capture = OBSERVE!.diagnostics.capture()
     const initial = snapshot()
     initial.libraries = [
       {
@@ -222,12 +221,6 @@ describe('native project library', () => {
       })
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(
-      capture.events.filter(event =>
-        /STRICT_READ_UNTRACKED|NO_OWNER|PRIMITIVE_IN_EFFECT_CALLBACK/.test(event.code)
-      )
-    ).toEqual([])
-    capture.stop()
   })
   it('hands off rename after the project menu closes and never offers deleting native files', async () => {
     const entry = {

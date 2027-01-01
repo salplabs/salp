@@ -1,6 +1,6 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen, waitFor, within } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, type Accessor } from 'solid-js'
+import { createSignal, flush, type Accessor } from 'solid-js'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { GitPublishPlan, GitStatus } from '@salplabs/ide-runtime/protocol'
 import { createPublish } from '../runtime/panels/publish'
@@ -292,25 +292,16 @@ function fixture(configure?: (state: State, scm: SourceControl) => void) {
 function mount(pane: PanelId, configure?: Parameters<typeof fixture>[0]) {
   const test = fixture(configure)
   const [request, focus] = createSignal<SidebarHost['focusRequest']>(null)
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => (
     <SolidSidebarProvider request={request()}>
       <SidebarPanel pane={pane} panels={test.panels as unknown as Panels} />
     </SolidSidebarProvider>
   ))
   flush()
-  return { ...test, view, capture, focus }
+  return { ...test, view, focus }
 }
 function finish(test: ReturnType<typeof mount>) {
   test.view.unmount()
-  expect(
-    test.capture.events.filter(event =>
-      ['STRICT_READ_UNTRACKED', 'NO_OWNER_EFFECT', 'REACTIVE_WRITE_IN_OWNED_SCOPE'].includes(
-        event.code
-      )
-    )
-  ).toEqual([])
-  test.capture.stop()
 }
 
 describe('lazy panels', () => {

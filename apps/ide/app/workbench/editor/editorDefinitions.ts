@@ -1,7 +1,7 @@
 import type { IdeTab } from './ideTabs'
 import type { EditorPanelLayoutModel } from '../panels/createEditorPanelLayout'
 import type { HistoryController } from './history'
-import type { EditorPaneHandle, EditorToolbarSelect } from './editorRegistry'
+import type { EditorToolbarSelect, PaneCommands } from './editorRegistry'
 import type { EditorTabRecovery } from './editorTabRecovery'
 import type { ControlGroup } from '../panels/controls'
 import type { EditorResourceHandle, EditorResourceRegistry } from '../resources/editorResourceStore'
@@ -27,7 +27,7 @@ export interface EditorActionAdapter<State> {
 /** How an editor makes, restores and controls the sessions of its tabs. */
 export interface SessionDefinition<Tab extends IdeTab = IdeTab> {
   kind: Tab['kind']
-  toolbarControls?(session: EditorSession, pane: EditorPaneHandle | null): EditorToolbarSelect[]
+  toolbarControls?(session: EditorSession, pane: PaneCommands): EditorToolbarSelect[]
   createViewState(tab: Tab): EditorViewState
   createSession(context: EditorSessionFactoryContext<Tab>): EditorSessionSetup
   /** How its tabs are saved and restored. Without it, they close with the window. */

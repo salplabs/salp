@@ -196,7 +196,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
     const { dirty, source } = resource.snapshot()
     if (dirty && source !== draft.source) return false
     if (disk !== draft.source) return resource.restoreDraft(draft.source, draft.baseline, disk)
-    await resource.load(disk, true)
+    await resource.load(disk)
     return true
   }
 

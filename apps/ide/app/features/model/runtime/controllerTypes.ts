@@ -4,7 +4,7 @@ import type { ModelPreviewContext } from '~/shared/preview/previewContext'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
 import type { FooterHintApi } from '~/workbench/panels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
-import type { ViewerHandle } from './useModelPreviewPanel'
+import type { ViewerHandle } from './preview/types'
 import type {
   ModelCameraView,
   ModelEditTool,

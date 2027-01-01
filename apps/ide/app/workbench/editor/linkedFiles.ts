@@ -149,7 +149,11 @@ export function acquireLinkedFiles(
         write: async (path, content) => {
           if (!saveText || !saveBytes) throw new Error(`Could not create ${path}.`)
           if (typeof content !== 'string') return saveBytes({ path }, content)
-          const file = { path, diskBaseline: () => null, snapshot: () => ({ source: content }) }
+          const file = {
+            path,
+            isExpected: (disk: string | null) => disk === null,
+            snapshot: () => ({ source: content })
+          }
           const result = await saveText(file, content)
           if (result.kind === 'conflict') throw new Error(`${path} already exists.`)
           await result.published

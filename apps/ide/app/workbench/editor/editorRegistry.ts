@@ -48,6 +48,12 @@ export type EditorPaneHandle = {
   reload?: () => void | Promise<void>
 }
 
+/**
+ * How an action reaches the editor that shows, which connects after the action was made and can be
+ * replaced. Gives null while there is none.
+ */
+export type PaneCommands = () => EditorPaneHandle | null
+
 /** Feature modules augment capabilities without expanding the generic pane contract. */
 // Module augmentation requires an interface; feature contracts provide its members.
 

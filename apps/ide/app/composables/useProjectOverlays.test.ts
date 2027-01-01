@@ -149,19 +149,9 @@ it('does not apply queued overlays to a replacement project session', async () =
   }
 
   const project = createTestProjectWorkspace({ id: 'old-project', session: oldSession })
-  const projectListeners = new Set<() => void>()
-  const workspace = {
-    ...project,
-    subscribeProjectChange: (listener: () => void) => {
-      projectListeners.add(listener)
-      return () => {
-        projectListeners.delete(listener)
-      }
-    }
-  }
   const notifyWorkspaceFileChange = vi.fn(async () => undefined)
   const services = createProbedServices({
-    workspace: workspace as never,
+    workspace: project as never,
     documents: { controller: useIdeWorkspace().controller, tabs: () => [] } as never,
     captureFileChangeNotifications: () => notifyWorkspaceFileChange
   })
@@ -171,7 +161,6 @@ it('does not apply queued overlays to a replacement project session', async () =
   services.overlays.publish({ path: 'BP/example.json', source: 'old-2', dirty: true })
 
   project.select(() => ({ id: 'next-project', session: nextSession }))
-  for (const listener of projectListeners) listener()
   services.overlays.publish({ path: 'BP/example.json', source: 'next-1', dirty: true })
   await vi.waitFor(() => expect(nextSession.applyChanges).toHaveBeenCalledTimes(1))
 
@@ -238,7 +227,7 @@ it('serializes a pending text overlay before saving the same session', async () 
 
   const document = {
     path: 'BP/example.json',
-    diskBaseline: () => '{}',
+    isExpected: (disk: string | null) => disk === '{}',
     snapshot: () => ({ source: '{"edited":true}' })
   }
   const saved = await services.saves.saveText(document, '{"edited":true}')
@@ -256,9 +245,11 @@ it('serializes a pending text overlay before saving the same session', async () 
 
 it('publishes copied binary overlays to the build session and clears them on discard', async () => {
   const applyChanges = vi.fn(async () => {})
+  const emitAssetChange = vi.fn()
   const services = createProbedServices({
     workspace: createTestProjectWorkspace({ id: 'binary', session: { applyChanges } }) as never,
-    documents: { controller: useIdeWorkspace().controller, tabs: () => [] } as never
+    documents: useIdeWorkspace() as never,
+    emitAssetChange
   })
   const bytes = new Uint8Array([255, 1])
   services.overlays.publish({ path: 'RP/a.png', bytes, dirty: true })
@@ -272,6 +263,9 @@ it('publishes copied binary overlays to the build session and clears them on dis
   await vi.waitFor(() =>
     expect(applyChanges).toHaveBeenLastCalledWith([{ path: 'RP/a.png', kind: 'upsert' }])
   )
+  await services.overlays.flush()
+  // The editor of the file must not take them for a change on disk.
+  expect(emitAssetChange.mock.calls.map(([change]) => change.isOverlay)).toEqual([true, true])
 })
 
 it('captures overlay notifications before a pending build mutation and preserves binary sources through a mode reopen', async () => {

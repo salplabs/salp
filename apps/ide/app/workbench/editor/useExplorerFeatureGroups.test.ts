@@ -120,7 +120,7 @@ function setup(groups: FeatureGroup[] = [group('cow')]) {
   )
   cleanups.push(async () => {
     scope.dispose()
-    await documents.clear()
+    await documents.disposeActivation()
   })
   return {
     scope,

@@ -60,9 +60,12 @@ export function createProbedServices({
     Object.assign(docs, { ...defaults, ...docs })
   }
   if (!docs.unsavedWithinNow) Object.assign(docs, { unsavedWithinNow: () => [] })
-  if (!docs.activationRevision)
-    Object.assign(docs, { activationRevision: () => docs.controller.revision })
-  if (!docs.subscribeActivation) Object.assign(docs, { subscribeActivation: () => () => {} })
+  if (!docs.activationRevision) Object.assign(docs, { activationRevision: () => 0 })
+  if (!docs.subscribeActivation)
+    Object.assign(docs, {
+      subscribeActivation: (listener: () => void) =>
+        workspace.subscribeProjectChange(() => listener())
+    })
   const lifetime = createProjectLifetime(workspace, docs)
   const handle: Editor | null = editor && {
     flushTab: async () => {},

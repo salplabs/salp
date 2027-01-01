@@ -20,7 +20,7 @@ describe('voxel studio actions', () => {
     const groups = createVoxelStudioActions(
       'structure',
       { tool: 'pencil', editable: true },
-      pane as never
+      () => pane as never
     )
     const tools = groups.find(group => group.id === 'structure.tools')!.actions
     const select = tools.find(action => action.id === 'structure.tool.select')!
@@ -47,9 +47,14 @@ it('keeps voxel tool, camera, grid and layer toggles bound to the live pane stat
   let grid = true
   let layer = 'primary'
   let view = 'perspective'
-  const groups = createVoxelStudioActions('structure', { tool: 'select', editable: true }, {
-    capabilities: { voxel: { grid: () => grid, layer: () => layer, view: () => view } }
-  } as never)
+  const groups = createVoxelStudioActions(
+    'structure',
+    { tool: 'select', editable: true },
+    () =>
+      ({
+        capabilities: { voxel: { grid: () => grid, layer: () => layer, view: () => view } }
+      }) as never
+  )
   const actions = groups.flatMap(group => group.actions)
   const camera = actions.find(action => action.id === 'structure.view')!
   const top = resolveActionGroups(camera)

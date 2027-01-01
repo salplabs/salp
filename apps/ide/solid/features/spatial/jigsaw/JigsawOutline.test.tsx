@@ -1,5 +1,5 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { createRoot, createSignal, flush, Show, untrack } from 'solid-js'
+import { createRoot, createSignal, flush, Loading, Show, untrack } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import type { JigsawGraph } from '@salplabs/ide-runtime/protocol'
 import type { StructureResource } from '../../../../app/features/structure/structureResource'
@@ -49,13 +49,15 @@ function outline(path: string, source: string, initial: Partial<JigsawGraph> = {
       when={editor.undefinedKind()}
       fallback={<JigsawOutline editor={editor} readonly={false} onInspect={onInspect} />}
     >
-      <JigsawStart
-        editor={editor}
-        path={path}
-        readonly={false}
-        onInspect={onInspect}
-        onOpenSource={vi.fn()}
-      />
+      <Loading>
+        <JigsawStart
+          editor={editor}
+          path={path}
+          readonly={false}
+          onInspect={onInspect}
+          onOpenSource={vi.fn()}
+        />
+      </Loading>
     </Show>
   ))
   return {

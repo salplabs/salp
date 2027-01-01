@@ -1,4 +1,4 @@
-import { createEffect } from 'solid-js'
+import { createEffect, untrack } from 'solid-js'
 
 /**
  * What follows a menu that closed: focus goes back to where it was opened from, unless it moved
@@ -12,7 +12,7 @@ export function afterMenuClose(
   createEffect(open, (isOpen, wasOpen) => {
     if (isOpen || !wasOpen) return
     const active = document.activeElement
-    if (!active || active === document.body) returnFocus()?.focus({ preventScroll: true })
+    if (!active || active === document.body) untrack(returnFocus)?.focus({ preventScroll: true })
     queueMicrotask(finish)
   })
 }

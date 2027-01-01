@@ -19,7 +19,7 @@ import {
 } from '~/utils/bedrockFileTypes'
 import { defaultEditorFor, TEXT_EDITOR } from '~/utils/editorDefaults'
 import { preferenceSnapshot } from '~/utils/idePreferences'
-import type { useIdeDocuments } from './useIdeDocuments'
+import type { IdeDocuments } from './useIdeDocuments'
 import type { useIdePanels } from './useIdePanels'
 import type { useLanguageService } from './useLanguageService'
 import type { useProjectWorkspace } from './useProjectWorkspace'
@@ -69,7 +69,7 @@ type OpenWithOptions = Partial<Omit<FileOpenRequest, 'path' | 'fileType' | 'inte
 
 export type IdeFileOpenersOptions = {
   workspace: ReturnType<typeof useProjectWorkspace>
-  documents: ReturnType<typeof useIdeDocuments>
+  documents: IdeDocuments
   panels: ReturnType<typeof useIdePanels>
   languageService: ReturnType<typeof useLanguageService>
   modelPreviewContext: Accessor<ModelPreviewContext | null>

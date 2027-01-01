@@ -30,7 +30,7 @@ function fixture() {
     await documents.dispose()
   })
   const opened = { id: 'one', fs: {} } as OpenedProject
-  documents.controller.bindAuthoredProject(opened)
+  documents.startProject(opened)
   const recovery = {
     discard: vi.fn(async (_edits: DiscardedEdits) => {}),
     resumeDiscarded: vi.fn(async () => {}),
@@ -113,7 +113,7 @@ it.each([false, true])(
     await documents.getResource('example.ts')!.commit('unsaved')
     const leave = guard.withDirtyGuard(() => {
       expect(recovery.discard).toHaveBeenCalledOnce()
-      if (retired) documents.controller.reset()
+      if (retired) documents.startProject(null)
       throw new Error('picker failed')
     })
     guard.resolveDirty('discard')
@@ -381,11 +381,22 @@ it('finishes typing before it decides whether another project can replace this o
   await expect(asked).resolves.toBe(false)
 })
 
-it('asks only if the documents of the project will close', async () => {
+it('asks before another project closes unsaved documents', async () => {
   const { guard, documents, replaceWith } = fixture()
   documents.openInBackground({ path: 'example.ts', content: 'saved' })
   await documents.getResource('example.ts')!.commit('unsaved')
-  await expect(replaceWith({})).resolves.toBe(true)
+  const asked = replaceWith({ id: 'two' })
+  await vi.waitFor(() => expect(guard.requestNow()).not.toBeNull())
+  guard.resolveDirty('cancel')
+  await expect(asked).resolves.toBe(false)
+})
+
+it('asks again about what was typed while the recovery copy was stored', async () => {
+  const { guard, documents, recovery, replaceWith } = fixture()
+  documents.openInBackground({ path: 'example.ts', content: 'saved' })
+  recovery.storeNow.mockImplementationOnce(async () => {
+    await documents.getResource('example.ts')!.commit('typed')
+  })
   const asked = replaceWith({ id: 'two' })
   await vi.waitFor(() => expect(guard.requestNow()).not.toBeNull())
   guard.resolveDirty('cancel')

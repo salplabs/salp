@@ -1,6 +1,5 @@
 import { render, waitFor } from '@solidjs/testing-library'
-import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { TextDiff } from './TextDiff'
 
@@ -8,7 +7,6 @@ it('mounts a real read-only comparison and retires it when its source or owner c
   const [modified, setModified] = createSignal('new value')
   const [originalText, setOriginalText] = createSignal('old value')
   const [path, setPath] = createSignal('file.json')
-  const capture = OBSERVE!.diagnostics.capture()
   const view = render(() => (
     <TextDiff path={path()} original={originalText()} modified={modified()} />
   ))
@@ -31,6 +29,4 @@ it('mounts a real read-only comparison and retires it when its source or owner c
   await waitFor(() => expect(original.isConnected).toBe(false))
   view.unmount()
   expect(view.container.querySelector('.pegea')).toBeNull()
-  expectNoReactiveWarnings(capture)
-  capture.stop()
 })

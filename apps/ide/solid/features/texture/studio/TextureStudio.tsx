@@ -63,7 +63,7 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
     context: () => untrack(paneProps).context,
     resource: texture,
     textureSet: set,
-    tgaView: storedTgaView(untrack(paneProps).viewState),
+    tgaView: untrack(() => storedTgaView(paneProps().viewState)),
     isShown: useContext(ViewShown),
     previewUpdated: objectUrl => {
       // The tab shows the texture it opened, not another map of its set.
@@ -143,11 +143,14 @@ export function TextureStudio(props: { model: TexturePaneModel }) {
       (!studio.loading() &&
         ((isTintKnown() && areModelsKnown()) || paneProps().context?.indexReady?.() === false))
   )
-  // Which tints apply comes from the project index; the panel searches palettes when opened.
-  createEffect(path, file => {
-    void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
-  })
   const context = createMemo(() => paneProps().context)
+  // Which tints apply comes from the project index; the panel searches palettes when opened.
+  createEffect(
+    () => ({ file: path(), revision: context()?.revision?.() }),
+    ({ file }) => {
+      void studio.biome.refresh(false, file).finally(() => setTintKnown(true))
+    }
+  )
   const onAssetChange = viewAssetListener(change => {
     if (change.path.endsWith('.json')) void studio.uv.refresh()
   })

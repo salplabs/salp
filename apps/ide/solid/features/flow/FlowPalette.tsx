@@ -1,6 +1,7 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { QuickPick, ToolbarButton } from '@salplabs/ui'
-import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'
+import type { FlowOverlay as Overlay } from '../../../app/features/flow/flowOverlays'
+import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { FlowOverlay } from './FlowOverlay'
 
 /** The one list for everything that can be added, connected or found. */
@@ -29,10 +30,10 @@ export function FlowPalette(props: {
         onQueryChange={setQuery}
         sections={sections()}
         onSelect={item => {
-          pane.close()
+          pane.overlays.close()
           item.run()
         }}
-        onEscape={() => pane.close()}
+        onEscape={() => pane.overlays.close()}
         inputRef={element => {
           queueMicrotask(() => {
             if (element.isConnected) element.focus({ preventScroll: true })

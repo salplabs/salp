@@ -1,5 +1,6 @@
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
-import type { FlowOverlay as Overlay, FlowPane } from '../../../app/features/flow/flowPane'
+import type { FlowOverlay as Overlay } from '../../../app/features/flow/flowOverlays'
+import type { FlowPane } from '../../../app/features/flow/flowPane'
 import { FlowOverlay } from './FlowOverlay'
 
 const MOST_SUGGESTIONS = 8
@@ -31,7 +32,7 @@ export function FlowValueEditor(props: {
     input.focus({ preventScroll: true })
     input.select()
     let isOpen = true
-    void pane.suggestions(overlay).then(names => {
+    void pane.editing.suggestions(overlay).then(names => {
       if (isOpen) setKnown(names)
     })
     return () => {
@@ -47,7 +48,7 @@ export function FlowValueEditor(props: {
     }
     // Edits run before the editor closes, so its own blur must not run them again.
     isDone = true
-    isDone = pane.commitValue(parsed)
+    isDone = pane.editing.commitValue(parsed)
     setInvalid(!isDone)
     return isDone
   }
@@ -58,9 +59,9 @@ export function FlowValueEditor(props: {
       const step = key === 'ArrowDown' ? 1 : -1
       setChosen(at => Math.min(Math.max(at + step, -1), found().length - 1))
     } else if (key === 'Enter') {
-      if (commit(found()[chosen()] ?? input.value)) pane.close()
+      if (commit(found()[chosen()] ?? input.value)) pane.overlays.close()
     } else if (key === 'Tab') {
-      if (commit()) pane.editNext(event.shiftKey ? -1 : 1)
+      if (commit()) pane.editing.editNext(event.shiftKey ? -1 : 1)
     } else if (key === 'Escape') {
       isDone = true
       return
@@ -90,7 +91,7 @@ export function FlowValueEditor(props: {
         onKeyDown={onKeyDown}
         onBlur={() => {
           commit()
-          pane.closeValue(overlay)
+          pane.overlays.closeValue(overlay)
         }}
       />
       <Show when={found().length}>
@@ -110,7 +111,7 @@ export function FlowValueEditor(props: {
                 onPointerDown={event => {
                   // Keeps the focus in the field, whose blur would close the list first.
                   event.preventDefault()
-                  if (commit(name)) pane.close()
+                  if (commit(name)) pane.overlays.close()
                 }}
               >
                 {name}

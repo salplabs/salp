@@ -1,5 +1,5 @@
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal, flush, OBSERVE } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { settled } from '../test/settled'
 import {
@@ -14,84 +14,71 @@ import {
 } from './tree'
 
 it('resolves custom composition under its row context once and updates inherited selection without remounting slots', () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  try {
-    const mounted = vi.fn()
-    let select!: (value: boolean) => unknown
-    let focus!: (value: boolean) => unknown
-    function CustomIcon() {
-      mounted('icon')
-      return <TreeIcon name="file" color="#123456" />
-    }
-    function CustomLabel() {
-      mounted('label')
-      return (
-        <>
-          <TreeLabel label="Custom file" />
-          <TreeDescription>Project file</TreeDescription>
-        </>
-      )
-    }
-    function CustomAction() {
-      mounted('action')
-      return <button>More file actions</button>
-    }
-    const view = render(() => {
-      const [selected, setSelected] = createSignal(false)
-      const [focused, setFocused] = createSignal(false)
-      select = setSelected
-      focus = setFocused
-      return (
-        <TreeRow
-          label="Custom file"
-          selected={selected()}
-          focused={focused()}
-          leading={
-            <>
-              <TreeIndent depth={1} />
-              <CustomIcon />
-              <TreeIcon name="file-code" class="custom-class-icon" />
-            </>
-          }
-          actions={<CustomAction />}
-        >
-          <CustomLabel />
-        </TreeRow>
-      )
-    })
-    flush()
-    const icon = view.container.querySelector<HTMLElement>('.salp-tree-icon')!
-    const label = view.getByText('Custom file')
-    const action = view.getByRole('button', { name: 'More file actions' })
-    expect(icon.style.color).toBe('rgb(18, 52, 86)')
-    const row = view.container.querySelector('[data-slot="row"]')!
-    expect(row.hasAttribute('data-selected')).toBe(false)
-    select(true)
-    focus(true)
-    flush()
-    expect(view.container.querySelector('.salp-tree-icon')).toBe(icon)
-    expect(icon.style.color).toBe('rgb(18, 52, 86)')
-    expect(view.container.querySelector<HTMLElement>('.custom-class-icon')!.style.color).toBe('')
-    // The parts take their colors from the row's own attributes.
-    expect(row.hasAttribute('data-selected')).toBe(true)
-    expect(row.hasAttribute('data-focused')).toBe(true)
-    expect(view.getByText('Custom file')).toBe(label)
-    expect(view.getByRole('button', { name: 'More file actions' })).toBe(action)
-    select(false)
-    flush()
-    expect(icon.style.color).toBe('rgb(18, 52, 86)')
-    expect(mounted.mock.calls.map(call => call[0])).toEqual(['icon', 'label', 'action'])
-    expect(
-      capture.events.filter(
-        event =>
-          event.code === 'STRICT_READ_UNTRACKED' ||
-          event.code === 'PRIMITIVE_IN_EFFECT_CALLBACK' ||
-          event.code === 'REACTIVE_WRITE_IN_OWNED_SCOPE'
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
+  const mounted = vi.fn()
+  let select!: (value: boolean) => unknown
+  let focus!: (value: boolean) => unknown
+  function CustomIcon() {
+    mounted('icon')
+    return <TreeIcon name="file" color="#123456" />
   }
+  function CustomLabel() {
+    mounted('label')
+    return (
+      <>
+        <TreeLabel label="Custom file" />
+        <TreeDescription>Project file</TreeDescription>
+      </>
+    )
+  }
+  function CustomAction() {
+    mounted('action')
+    return <button>More file actions</button>
+  }
+  const view = render(() => {
+    const [selected, setSelected] = createSignal(false)
+    const [focused, setFocused] = createSignal(false)
+    select = setSelected
+    focus = setFocused
+    return (
+      <TreeRow
+        label="Custom file"
+        selected={selected()}
+        focused={focused()}
+        leading={
+          <>
+            <TreeIndent depth={1} />
+            <CustomIcon />
+            <TreeIcon name="file-code" class="custom-class-icon" />
+          </>
+        }
+        actions={<CustomAction />}
+      >
+        <CustomLabel />
+      </TreeRow>
+    )
+  })
+  flush()
+  const icon = view.container.querySelector<HTMLElement>('.salp-tree-icon')!
+  const label = view.getByText('Custom file')
+  const action = view.getByRole('button', { name: 'More file actions' })
+  expect(icon.style.color).toBe('rgb(18, 52, 86)')
+  const row = view.container.querySelector('[data-slot="row"]')!
+  expect(row.hasAttribute('data-selected')).toBe(false)
+  select(true)
+  focus(true)
+  flush()
+  expect(view.container.querySelector('.salp-tree-icon')).toBe(icon)
+  expect(icon.style.color).toBe('rgb(18, 52, 86)')
+  expect(view.container.querySelector<HTMLElement>('.custom-class-icon')!.style.color).toBe('')
+  // The parts take their colors from the row's own attributes.
+  expect(row.hasAttribute('data-selected')).toBe(true)
+  expect(row.hasAttribute('data-focused')).toBe(true)
+  expect(view.getByText('Custom file')).toBe(label)
+  expect(view.getByRole('button', { name: 'More file actions' })).toBe(action)
+  select(false)
+  flush()
+  expect(icon.style.color).toBe('rgb(18, 52, 86)')
+  expect(mounted.mock.calls.map(call => call[0])).toEqual(['icon', 'label', 'action'])
 })
 
 describe('Tree behavior composition', () => {

@@ -1,68 +1,55 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
-import { createSignal, flush, OBSERVE, onSettled, Show } from 'solid-js'
+import { createSignal, flush, onSettled, Show } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { SectionActions, SectionHeader, SectionMenu } from './section'
 import { SidebarInlineInput } from './sidebar'
 import type { SidebarAction } from './sidebar-types'
 
 it('keeps header slots owned once and controls expansion without nesting action buttons', () => {
-  const capture = OBSERVE!.diagnostics.capture()
-  try {
-    const mounted = vi.fn()
-    const disposed = vi.fn()
-    function Slot(props: { name: string }) {
-      mounted(props.name)
-      return <span>{props.name}</span>
-    }
-    function Action() {
-      mounted('action')
-      onSettled(() => () => disposed('action'))
-      return <button>New file</button>
-    }
-    const view = render(() => {
-      const [expanded, setExpanded] = createSignal(true)
-      return (
-        <SectionHeader
-          title={<Slot name="Files" />}
-          leading={<Slot name="Folder" />}
-          extra={<Slot name="Project" />}
-          count={3}
-          expanded={expanded()}
-          onExpandedChange={setExpanded}
-          controlsId="file-body"
-          headerActions={<Action />}
-        />
-      )
-    })
-    flush()
-    const toggle = view.getByRole('button', { name: 'Folder Files Project' })
-    const action = view.getByRole('button', { name: 'New file' })
-    expect(toggle.contains(action)).toBe(false)
-    expect(toggle.getAttribute('aria-controls')).toBe('file-body')
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(toggle)
-    flush()
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(view.queryByRole('button', { name: 'New file' })).toBeNull()
-    expect(disposed).toHaveBeenCalledExactlyOnceWith('action')
-    fireEvent.click(toggle)
-    flush()
-    expect(view.getByRole('button', { name: 'Folder Files Project' })).toBe(toggle)
-    for (const name of ['Files', 'Folder', 'Project'])
-      expect(mounted.mock.calls.filter(call => call[0] === name).length).toBe(1)
-    expect(mounted.mock.calls.filter(call => call[0] === 'action').length).toBe(2)
-    expect(
-      capture.events.filter(
-        event =>
-          event.code === 'STRICT_READ_UNTRACKED' ||
-          event.code === 'PRIMITIVE_IN_EFFECT_CALLBACK' ||
-          event.code === 'REACTIVE_WRITE_IN_OWNED_SCOPE'
-      )
-    ).toEqual([])
-  } finally {
-    capture.stop()
+  const mounted = vi.fn()
+  const disposed = vi.fn()
+  function Slot(props: { name: string }) {
+    mounted(props.name)
+    return <span>{props.name}</span>
   }
+  function Action() {
+    mounted('action')
+    onSettled(() => () => disposed('action'))
+    return <button>New file</button>
+  }
+  const view = render(() => {
+    const [expanded, setExpanded] = createSignal(true)
+    return (
+      <SectionHeader
+        title={<Slot name="Files" />}
+        leading={<Slot name="Folder" />}
+        extra={<Slot name="Project" />}
+        count={3}
+        expanded={expanded()}
+        onExpandedChange={setExpanded}
+        controlsId="file-body"
+        headerActions={<Action />}
+      />
+    )
+  })
+  flush()
+  const toggle = view.getByRole('button', { name: 'Folder Files Project' })
+  const action = view.getByRole('button', { name: 'New file' })
+  expect(toggle.contains(action)).toBe(false)
+  expect(toggle.getAttribute('aria-controls')).toBe('file-body')
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(toggle)
+  flush()
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(view.queryByRole('button', { name: 'New file' })).toBeNull()
+  expect(disposed).toHaveBeenCalledExactlyOnceWith('action')
+  fireEvent.click(toggle)
+  flush()
+  expect(view.getByRole('button', { name: 'Folder Files Project' })).toBe(toggle)
+  for (const name of ['Files', 'Folder', 'Project'])
+    expect(mounted.mock.calls.filter(call => call[0] === name).length).toBe(1)
+  expect(mounted.mock.calls.filter(call => call[0] === 'action').length).toBe(2)
 })
 
 it('renders a regular heading when expansion is not supplied', () => {

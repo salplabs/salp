@@ -1,5 +1,6 @@
 import { FRAME, isRight, kindOf, leftPin, NONE, rightPin } from '@salplabs/catena/graph'
 import {
+  COMPONENT,
   DEFAULTS,
   EVENT,
   EVENT_IN,
@@ -13,8 +14,8 @@ import {
   type Point,
   type Question
 } from '@salplabs/editor-flow'
+import { describePart, isKind, keyOf, namesOf, titleOf } from './flowCards'
 import { shortKey } from './flowNames'
-import type { FlowPane } from './flowPane'
 import {
   componentSections,
   searchPalette,
@@ -22,6 +23,7 @@ import {
   type PaletteItem,
   type PaletteSection
 } from './flowPalette'
+import type { FlowPane } from './flowPane'
 
 const EVENT_ICON = 'zap'
 const GROUP_ICON = 'folder'
@@ -54,7 +56,7 @@ export function addPalette(
   const wantsGroup = pin === NONE || (isOut && (types >> GROUP_IN) & 1)
   const sections: PaletteSection[] = []
   if (pin !== NONE) sections.push(...targets(pane, pin))
-  const row = pane.blockRow(pin)
+  const row = pane.adding.blockRow(pin)
   if (row !== NONE) sections.push(...blockResponses(pane, row))
   const made: PaletteItem[] = []
   const name = typedName(query)
@@ -65,17 +67,17 @@ export function addPalette(
       id: 'new-event',
       label: name ? `New event ${name}` : 'New event',
       icon: EVENT_ICON,
-      run: () => pane.addNamed('events', name, place, pin)
+      run: () => pane.adding.addNamed('events', name, place, pin)
     })
   if (wantsGroup)
     made.push({
       id: 'new-group',
       label: name ? `New component group ${name}` : 'New component group',
       icon: 'folder-plus',
-      run: () => pane.addNamed('component_groups', name, place, pin, isRemoving)
+      run: () => pane.adding.addNamed('component_groups', name, place, pin, isRemoving)
     })
   if (wantsEvent && pin === NONE) {
-    const known = new Set(pane.names(EVENT))
+    const known = new Set(namesOf(pane.flow, EVENT))
     const events = pane.catalogs.catalog.value.events.filter(event => !known.has(event))
     sections.push({
       id: 'built-in',
@@ -85,7 +87,7 @@ export function addPalette(
         label: event,
         detail: 'Built-in event',
         icon: EVENT_ICON,
-        run: () => pane.addNamed('events', event, place)
+        run: () => pane.adding.addNamed('events', event, place)
       }))
     })
   }
@@ -93,8 +95,8 @@ export function addPalette(
   const frame = owner !== NONE && graph.hasFlag(owner, FRAME) ? owner : NONE
   if (pin === NONE || frame !== NONE) sections.push(...components(pane, frame, place))
   else if (!isOut && graph.pinType(pin) === EVENT_IN) {
-    const event = pane.title(owner)
-    const question: Question = { kind: 'component', node: pane.frameFor(place), event }
+    const event = titleOf(pane.flow, owner)
+    const question: Question = { kind: 'component', node: pane.adding.frameFor(place), event }
     sections.push(newTriggers(pane, question, 'New trigger'))
   }
   const creation: PaletteSection = { id: 'new', label: 'New', items: made }
@@ -128,20 +130,26 @@ export function stepPalette(pane: FlowPane, steps: number, query: string): Palet
     id: 'step',
     label: 'Empty step',
     icon: 'list-plus',
-    run: () => pane.addStep(steps)
+    run: () => pane.adding.addStep(steps)
   }
   return searchPalette(
     [
       { id: 'new', label: 'New step', items: [step] },
       ...responses(pane, 'New step that does', (name, value) =>
-        pane.addStep(steps, { [name]: value })
+        pane.adding.addStep(steps, { [name]: value })
       ),
       ...targets(pane, rightPin(flow.graph.firstRow[event]!), (pin, removes) =>
-        pane.addStep(steps, actions.responseTo(pin, removes))
+        pane.adding.addStep(steps, actions.responseTo(pin, removes))
       )
     ],
     query
   )
+}
+
+/** What a card can be found by, however it is called now. */
+function wordsOf({ flow, naming }: FlowPane, node: number): string {
+  const key = keyOf(flow, node)
+  return isKind(flow, node, COMPONENT) ? `${key} ${naming.title(key)}`.toLowerCase() : ''
 }
 
 /** All components: for a frame, those it does not have yet, or else for the place they go to. */
@@ -159,12 +167,17 @@ function components(pane: FlowPane, frame: number, place: Point): PaletteSection
       words,
       icon: COMPONENT_ICON,
       component: name,
-      run: () => pane.addComponent(name, value, place, frame)
+      run: () => pane.adding.addComponent(name, value, place, frame)
     })
   }
   const { favorites, recent } = state.value
   const isGroup = frame !== NONE && kindOf(flow.graph.look[frame * 2]!) !== DEFAULTS
-  return componentSections(items, favorites, recent, isGroup ? ` in ${pane.title(frame)}` : '')
+  return componentSections(
+    items,
+    favorites,
+    recent,
+    isGroup ? ` in ${titleOf(pane.flow, frame)}` : ''
+  )
 }
 
 /** The key of a component, unless it is called that already, and more about it. */
@@ -191,7 +204,7 @@ function newTriggers(pane: FlowPane, question: Question, label: string): Palette
         // All of them trigger events, which hardly any name says.
         words: `event ${words ?? ''}`,
         icon: 'plus',
-        run: () => pane.addTrigger(question, name, slot, value)
+        run: () => pane.adding.addTrigger(question, name, slot, value)
       })
   }
   return section
@@ -202,7 +215,9 @@ function targets(
   pane: FlowPane,
   pin: number,
   connect = (other: number, removes: boolean): void =>
-    isRight(pin) ? pane.connectPins(pin, other, removes) : pane.connectPins(other, pin, removes)
+    isRight(pin)
+      ? pane.connecting.connect(pin, other, removes)
+      : pane.connecting.connect(other, pin, removes)
 ): PaletteSection[] {
   const { flow } = pane
   const { graph } = flow
@@ -230,12 +245,12 @@ function targets(
       const item = (words: string, removes = false): PaletteItem => ({
         id: `${other}${removes ? ' removes' : ''}`,
         label,
-        detail: [owner === NONE ? '' : pane.title(owner), part].filter(Boolean).join(' › '),
+        detail: [owner === NONE ? '' : titleOf(pane.flow, owner), part].filter(Boolean).join(' › '),
         words,
         icon: CARD_ICONS[kindOf(graph.look[node * 2]!)]!,
         run: () => connect(other, removes)
       })
-      if (!isGroup) events.push(item(isOut ? 'trigger event' : pane.wordsOf(node)))
+      if (!isGroup) events.push(item(isOut ? 'trigger event' : wordsOf(pane, node)))
       else {
         if (from !== REMOVE_LINK) added.push(item('add group'))
         if (canRemove) removed.push(item('remove group', true))
@@ -255,8 +270,8 @@ function blockResponses(pane: FlowPane, row: number): PaletteSection[] {
   const block = pane.flow.entryOfRow(row)
   return responses(
     pane,
-    `Do in ${pane.describePart(graph.nodeOfRow(row), graph.indexOfRow(row))}`,
-    (name, value) => pane.addResponse(row, name, value),
+    `Do in ${describePart(pane.flow, graph.nodeOfRow(row), graph.indexOfRow(row))}`,
+    (name, value) => pane.adding.addResponse(row, name, value),
     name => tape.named(block, name) === NONE
   )
 }
@@ -318,10 +333,10 @@ export function findPalette(
       id: `${node}`,
       node,
       label: flow.label(first),
-      detail: parent === NONE ? flow.detail(first) : pane.title(parent),
-      words: pane.wordsOf(node),
+      detail: parent === NONE ? flow.detail(first) : titleOf(pane.flow, parent),
+      words: wordsOf(pane, node),
       icon: CARD_ICONS[kind]!,
-      run: () => pane.show(node)
+      run: () => pane.selection.show(node)
     })
   }
   const labels = [
@@ -366,14 +381,14 @@ export function questionPalette(
           question.kind === 'slot'
             ? slot.title
             : slotName(
-                pane.title(component),
+                titleOf(pane.flow, component),
                 slot,
                 answers.filter(other => other.component === component).length === 1
               ),
-        words: pane.wordsOf(component),
+        words: wordsOf(pane, component),
         detail: actions.isSlotUsed(component, slot) ? 'replaces another event' : undefined,
         icon: COMPONENT_ICON,
-        run: () => pane.answer(question, component, slot)
+        run: () => pane.connecting.answer(question, component, slot)
       }))
     }
   ]

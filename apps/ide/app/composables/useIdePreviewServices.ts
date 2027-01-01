@@ -53,7 +53,7 @@ import {
   parseVanillaResourcePath,
   vanillaResourcePath
 } from '@salplabs/ide-runtime/vanilla-resource'
-import type { useIdeDocuments } from './useIdeDocuments'
+import type { IdeDocuments } from './useIdeDocuments'
 import type { useLanguageService } from './useLanguageService'
 import type { ProjectFiles } from './useProjectFiles'
 import type { useProjectWorkspace } from './useProjectWorkspace'
@@ -84,7 +84,6 @@ export function batchImageFilter(batch: BlockTextureBatch): (path: string) => bo
   }
 }
 
-type IdeDocuments = ReturnType<typeof useIdeDocuments>
 type LanguageService = ReturnType<typeof useLanguageService>
 type ProjectWorkspace = ReturnType<typeof useProjectWorkspace>
 
@@ -365,7 +364,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
         if (isCurrent() && typeof requestAnimationFrame === 'function')
           files.previewEdit(path, document)
       },
-      authoredProject: { id: opened.id, fs: opened.fs },
+      authoredProject: opened,
       formatText: (path, source) => projectFormatter(opened.fs)(path, source),
       readText: readers.readText,
       readBytes: readers.readBytes,

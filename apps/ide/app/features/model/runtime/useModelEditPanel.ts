@@ -1237,7 +1237,7 @@ export function useModelEditPanel(
   // ── Keyboard (keys that are not rebindable actions) ───────────────────
 
   function onEditorKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || !runtime.isShown()) return
+    if (event.defaultPrevented || !runtime.isShown() || !runtime.ownsKey(event)) return
     if (isUiInputTarget(event.target) || isContentEditableTarget(event.target)) return
     const modifier = event.metaKey || event.ctrlKey
     if (modifier && event.key.toLowerCase() === 'z') {

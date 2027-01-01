@@ -102,7 +102,7 @@ it.each(['activation', 'original handle'] as const)(
     f.read.mockReturnValueOnce(disk.promise)
     const opening = f.openers.openExplorerFile(f.path)
     await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
-    if (change === 'activation') await f.documents.clear()
+    if (change === 'activation') await f.documents.disposeActivation()
     else f.files.clear()
     disk.resolve(new TextEncoder().encode(model))
     await opening
@@ -117,7 +117,7 @@ it('ignores standalone inference that finishes after the document activation clo
   classifyBedrockFile.mockReturnValueOnce(inference.promise)
   const opening = f.openers.openExplorerFile(f.path)
   await vi.waitFor(() => expect(classifyBedrockFile).toHaveBeenCalledOnce())
-  await f.documents.clear()
+  await f.documents.disposeActivation()
   inference.resolve('geometry')
   await opening
   expect(f.documents.tabs()).toEqual([])

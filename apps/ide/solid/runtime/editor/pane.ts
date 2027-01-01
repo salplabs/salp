@@ -1,163 +1,217 @@
-import { createEffect, createMemo, onCleanup, untrack } from '@solidjs/signals'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  getOwner,
+  onCleanup,
+  untrack,
+  type Owner
+} from '@solidjs/signals'
+import { createLifetime } from '~/runtime/owner'
+import { shallowEqual } from '~/utils/shallowEqual'
+import { shownComponent } from '~/workbench/editor/defineEditor'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
-import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
-import { useEditorSessionBinding } from '~/workbench/editor/editorSessionContext'
-import { claimFocus } from '~/workbench/editor/openingFocus'
-import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
+import type { EditorPane, FeaturePane, PaneStatus } from '~/workbench/editor/editorPane'
+import type {
+  EditorPaneActionBridge,
+  EditorPaneHandle,
+  EditorPaneRenderContext,
+  EditorPaneServices
+} from '~/workbench/editor/editorRegistry'
+import type { IdeTab } from '~/workbench/editor/ideTabs'
+import type { EditorCode, SessionPane } from '~/workbench/editor/paneInput'
+import { paneViewState } from '~/workbench/editor/paneViewState'
+import type { TabHost } from '~/workbench/editor/tabHost'
+import type { TabSession } from '~/workbench/editor/useTabSession'
 import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import { createSessionPane, type SessionPaneInput } from './sessionPane'
 
-export type EditorPaneInput = SessionPaneInput & {
-  readonly focused: boolean
-  binding: EditorPaneBinding
+export type EditorPaneInput = {
+  readonly tab: IdeTab | null
+  /** The session of the tab, which the group has acquired. */
+  session: TabSession
+  readonly services: EditorPaneServices
+  readonly actions: EditorPaneActionBridge
+  tabHost: Pick<TabHost, 'get' | 'identity'>
+  /** Whether the group has the tab, according to the plain state that commands change first. */
+  isCurrentTab(tab: IdeTab): boolean
+  /** Whether the user sees the pane. A hidden one saves its state, but opens nothing. */
+  isShown?(): boolean
+}
+
+/** Names a tab and what it edits. */
+export const paneKey = (tabHost: Pick<TabHost, 'identity'>, tab: IdeTab) =>
+  `${tab.id}:${tabHost.identity(tab)}`
+
+/** An editor that has given its commands to the workbench. */
+type Connection = {
+  handle: EditorPaneHandle
+  panels: EditorSession['panels']
+  isSaved?: boolean
 }
 
 /**
- * The pane of an editor group or of a studio, with the commands of the editor that it shows. What
- * comes before the editor has connected waits for it, such as the focus.
+ * A session in the group. Everything that it creates ends with `close`, and the editor saves its
+ * state before that.
  */
-export function createEditorPane(input: EditorPaneInput): EditorPaneHandle {
+function openSession(
+  input: EditorPaneInput,
+  session: EditorSession,
+  key: string,
+  parent: Owner | null,
+  showCode: SessionPane['showCode']
+) {
+  const lifetime = createLifetime(parent)
+  let isOpen = true
+  let connected: Connection | null = null
+  const [connection, publish] = createSignal<Connection | null>(null, { ownedWrite: true })
+  const isCurrentNow = () =>
+    untrack(
+      () =>
+        isOpen &&
+        input.isCurrentTab(session.tab) &&
+        input.tabHost.get(session.tab.id, session.tab) === session &&
+        paneKey(input.tabHost, session.tab) === key
+    )
+  const connect = (next: Connection | null) => {
+    if (connected?.panels && session.panels === connected.panels) delete session.panels
+    connected = next
+    publish(next)
+    if (next?.panels) session.panels = next.panels
+  }
+  const save = (connection: Connection | null) => {
+    if (!connection || connection.isSaved) return
+    connection.isSaved = true
+    void untrack(() => connection.handle.persistTransientState?.())
+  }
+  const emit: EditorPaneActionBridge['emit'] = event => {
+    if (!isCurrentNow()) return
+    const isShown = untrack(() => input.isShown?.() ?? true)
+    if (isShown || event.type === 'state-change')
+      untrack(() => input.actions).emit(event, session.tab.id)
+  }
+  const shown = lifetime.run(() => {
+    // Its component can also leave on its own, when the group moves in the layout.
+    createEffect(connection, connection => () => save(connection))
+    const viewState = paneViewState(session)
+    const context = createMemo<EditorPaneRenderContext>(last => {
+      const { tab, services, actions } = input
+      // The group can show another tab already, while this one still saves its state.
+      if (last && (!tab || input.tabHost.get(tab.id, tab) !== session)) return last
+      return { ...services, tab: tab ?? session.tab, session, viewState, actions }
+    })
+    const parts = editorCatalog().parts(session.tab.kind)!
+    const pane: SessionPane = {
+      key,
+      session,
+      context,
+      isCurrentNow,
+      emit,
+      updateViewState(edit) {
+        if (isOpen) session.updateViewState?.(edit)
+      },
+      connect(handle, panels) {
+        if (!isCurrentNow()) return () => {}
+        const connection = { handle, panels }
+        connect(connection)
+        return () => {
+          if (connected === connection) connect(null)
+        }
+      },
+      showCode
+    }
+    if (parts.createText) return { content: parts.createText(pane) }
+    const { isReady = () => true, open } = parts.createPane(pane)
+    const component = shownComponent(parts.component)
+    const ready = createMemo<boolean | PaneStatus>(isReady)
+    const [feature, show] = createSignal<FeaturePane | null>(null, { ownedWrite: true })
+    return {
+      content: createMemo(() => {
+        const status = ready()
+        return typeof status === 'object' ? status : feature()
+      }),
+      isReady: createMemo(() => ready() === true),
+      /** Builds the editor. Returns what closes it again. */
+      open() {
+        const opened = createLifetime(lifetime.owner)
+        const model = opened.run(() => {
+          const model = open()
+          onCleanup(() => {
+            save(connected)
+            connect(null)
+          })
+          return model
+        })
+        show({ type: 'feature', key, connectionId: Symbol(session.tab.kind), component, model })
+        return () => {
+          opened.dispose()
+          show(null)
+        }
+      }
+    }
+  })
+  return {
+    ...shown,
+    handle: () => connection()?.handle ?? null,
+    isCurrentNow,
+    close() {
+      try {
+        save(connected)
+      } finally {
+        isOpen = false
+        connect(null)
+        lifetime.dispose()
+      }
+    }
+  }
+}
+
+/** Shows the session of one tab after the other. */
+export function createEditorPane(input: EditorPaneInput) {
+  const { session } = input.session
+  const owner = getOwner()
   createEffect(
     () => ({ path: input.tab?.path, readonly: input.services.readonly }),
     ({ path, readonly }) => {
       if (path && readonly) return retainReadonlyResourcePath(path)
     }
   )
-  const { key, active, pane } = createSessionPane(input)
-  createEffect(pane, pane => input.binding.showPane(pane))
-  onCleanup(() => input.binding.showPane(null))
-
-  /** The commands of the editor, for what is shown about them. */
-  const handle = createMemo(() => active()?.handle() ?? null)
-  /** The same for running one. Null as soon as the tab is gone. */
-  const handleNow = () =>
-    untrack(() => {
-      const opened = active()
-      return opened?.isCurrentNow() ? opened.handle() : null
-    })
-  const sessionNow = () =>
-    untrack(() => {
-      const { tab } = input
-      const session = tab && input.tabHost.get(tab.id, tab)
-      return session && input.isCurrentTab(session.tab) ? session : null
-    })
-  const history = useEditorSessionBinding(input.session.session, sessionNow)
-
-  type Waiting = {
-    key: string
-    mayFocus?(): boolean
-    reload?: { session: EditorSession | null }
-    reveal?: { line?: number; column?: number; isCurrent?(): boolean }
-  }
-  let waiting: Waiting | null = null
-  /** For when the editor connects. Leaving the tab drops it, so a later visit does none of it. */
-  const wait = (request: Omit<Waiting, 'key'>) => {
-    const current = untrack(key)
-    waiting = { ...(waiting?.key === current ? waiting : null), ...request, key: current }
-  }
+  const [pane, showPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
+  const [code, showCode] = createSignal<EditorCode | null>(null, { ownedWrite: true })
+  const key = createMemo(() => (input.tab ? paneKey(input.tabHost, input.tab) : 'empty'))
+  const selected = createMemo(() => ({ session: session(), key: key() }), { equals: shallowEqual })
+  // The pane of the last tab must outlive this computation, because it saves its state first.
+  const active = createMemo(() => {
+    const { session, key } = selected()
+    return session ? openSession(input, session, key, owner, code => void showCode(code)) : null
+  })
+  // In this order, so the last editor has saved before the next one reads.
+  createEffect(active, opened => () => opened?.close())
   createEffect(
-    () => ({ handle: handle(), key: key(), focused: input.focused }),
-    ({ handle, key, focused }) => {
-      if (waiting?.key !== key) waiting = null
-      if (!waiting) return
-      if (!focused) delete waiting.reveal
-      if (!handle) return
-      const { mayFocus, reload, reveal } = waiting
-      waiting = null
-      if (focused && mayFocus?.()) handle.focusEditor?.()
-      if (
-        reload &&
-        (!reload.session || reload.session === sessionNow()) &&
-        input.isShown?.() !== false
-      )
-        void handle.reload?.()
-      if (reveal && reveal.isCurrent?.() !== false)
-        handle.revealPosition?.(reveal.line, reveal.column)
-    }
+    () => (active()?.isReady?.() ? active() : null),
+    ready => ready?.open?.()
   )
-  onCleanup(() => (waiting = null))
-
-  const isReadonly = () => input.services.readonly
-  /** Commands that change the file. */
-  const edits = () => (isReadonly() ? null : handle())
-  const editsNow = () => (isReadonly() ? null : handleNow())
+  const content = createMemo<EditorPane | null>(() => {
+    const opened = active()
+    if (opened) return opened.content()
+    if (input.session.loading()) return { type: 'loading', key: key(), message: 'Loading editor…' }
+    const message = input.session.error()
+    return message ? { type: 'error', key: key(), message, retry: input.session.retry } : null
+  })
+  // Published in an effect, so the last editor has also saved before its elements leave.
+  createEffect(content, content => void showPane(content))
   return {
-    get panels() {
-      return handle()?.panels
-    },
-    get capabilities() {
-      return handle()?.capabilities
-    },
-    beforeClose: () => handleNow()?.beforeClose?.(),
-    get format() {
-      return editsNow()?.format
-    },
-    get canFormat() {
-      return edits()?.canFormat
-    },
-    focusEditor() {
-      const current = handleNow()
-      if (!current) wait({ mayFocus: claimFocus() })
-      else if (current.focusEditor) current.focusEditor()
-      else untrack(() => input.binding.elements())?.pane.focus()
-    },
-    revealPosition(line, column, isCurrent) {
-      if (isCurrent?.() === false) return
-      const current = handleNow()
-      if (current) current.revealPosition?.(line, column)
-      else wait({ reveal: { line, column, isCurrent } })
-    },
-    flush: () => handleNow()?.flush?.(),
-    hasPendingEdits: () => handleNow()?.hasPendingEdits?.() ?? false,
-    persistTransientState: () => handleNow()?.persistTransientState?.(),
-    get heldBytes() {
-      const current = handleNow()
-      // While the editor loads, nobody knows yet whether it can stay.
-      return current ? current.heldBytes : () => 0
-    },
-    undo: () => {
-      if (isReadonly()) return
-      const current = handleNow()
-      if (current?.undo) current.undo()
-      else void history.undo()
-    },
-    redo: () => {
-      if (isReadonly()) return
-      const current = handleNow()
-      if (current?.redo) current.redo()
-      else void history.redo()
-    },
-    canUndo: () => !isReadonly() && Boolean(handle()?.canUndo?.() || history.canUndo()),
-    canRedo: () => !isReadonly() && Boolean(handle()?.canRedo?.() || history.canRedo()),
-    get copySelection() {
-      return handleNow()?.copySelection
-    },
-    get cutSelection() {
-      return editsNow()?.cutSelection
-    },
-    get pasteClipboard() {
-      return editsNow()?.pasteClipboard
-    },
-    get canCopySelection() {
-      return handle()?.canCopySelection
-    },
-    get canCutSelection() {
-      return edits()?.canCutSelection
-    },
-    get canPasteClipboard() {
-      return edits()?.canPasteClipboard
-    },
-    get selectAll() {
-      return handleNow()?.selectAll
-    },
-    get revert() {
-      return editsNow()?.revert
-    },
-    reload() {
-      if (input.isShown?.() === false) return
-      const current = handleNow()
-      if (current) return current.reload?.()
-      wait({ reload: { session: sessionNow() } })
-    }
+    /** What shows for the tab. */
+    pane,
+    /** The state of the text editor, if that is what shows. */
+    code,
+    /** The commands of the editor, or null until it has connected. */
+    handle: createMemo(() => active()?.handle() ?? null),
+    /** The same for running one. Null as soon as the tab is gone. */
+    handleNow: () =>
+      untrack(() => {
+        const opened = active()
+        return opened?.isCurrentNow() ? opened.handle() : null
+      })
   }
 }

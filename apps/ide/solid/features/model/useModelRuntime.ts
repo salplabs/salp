@@ -1,4 +1,5 @@
 import { createMemo, merge, onCleanup, onSettled, untrack, useContext } from 'solid-js'
+import { isKeyForEditorGroup } from '~/utils/keyboard'
 import { shallowEqual } from '~/utils/shallowEqual'
 import { ViewShown } from '@salplabs/ui'
 import { createEditorPanelLayout } from '../../../app/workbench/panels/createEditorPanelLayout'
@@ -6,10 +7,8 @@ import { useFooterHintBinding } from '../../../app/workbench/panels/useFooterHin
 import { useBiomeTintPreviewState } from '../biome'
 import { usePreviewResourceBinding } from '../../../app/workbench/resources/usePreviewResourceBinding'
 import { useModelEditPanel } from '../../../app/features/model/runtime/useModelEditPanel'
-import {
-  useModelPreviewPanel,
-  type ModelPreviewPanelInput
-} from '../../../app/features/model/runtime/useModelPreviewPanel'
+import type { ModelPreviewPanelInput } from '../../../app/features/model/runtime/preview/types'
+import { useModelPreviewPanel } from '../../../app/features/model/runtime/useModelPreviewPanel'
 import type { ModelRuntime } from '../../../app/features/model/runtime/runtime'
 import type { ModelPaneModel } from './contracts'
 
@@ -32,9 +31,11 @@ function createModelRuntime(source: ModelPaneModel) {
   })
   const props = eachProp(source.props)
   let disposed = false
+  let root: HTMLElement | undefined
   const current = () => !disposed && source.commands.isCurrent()
   const ports: ModelRuntime = {
     isShown: useContext(ViewShown),
+    ownsKey: event => isKeyForEditorGroup(event, root),
     resource: source.commands.resource,
     viewState: source.commands.viewState,
     // The pane saves its last state while its tab is already in the background.
@@ -119,9 +120,9 @@ function createModelRuntime(source: ModelPaneModel) {
       if (typeof descriptor.value === 'function') {
         const command = descriptor.value
         descriptor.value = (...args: unknown[]) =>
-          current() && (!api || !props.readonly)
-            ? untrack(() => Reflect.apply(command, value, args))
-            : undefined
+          untrack(() =>
+            current() && (!api || !props.readonly) ? Reflect.apply(command, value, args) : undefined
+          )
       }
     // Without a prototype, as Chrome may never free a getter that is added to a plain object.
     return Object.defineProperties(Object.create(null), entries) as T
@@ -170,5 +171,13 @@ function createModelRuntime(source: ModelPaneModel) {
   onCleanup(() => {
     disposed = true
   })
-  return { api, preview, props, current, codeOptions, resource: ports.resource }
+  return {
+    api,
+    preview,
+    props,
+    current,
+    codeOptions,
+    resource: ports.resource,
+    setRoot: (element: HTMLElement) => void (root = element)
+  }
 }

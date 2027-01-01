@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { AssetChangeBus } from '@salplabs/asset-source'
 import { createEffect } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import { whenSettled } from '~/runtime/settled'
@@ -8,6 +9,7 @@ import type {
   McStructureSession
 } from '@salplabs/ide-runtime/protocol'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import { acquireJigsawPreviewResource, acquireStructureResource } from './structureResource'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 
@@ -382,6 +384,25 @@ describe('mcstructure resource', () => {
     handle.release()
   })
 
+  it('closes the session of a new version if that of the old one fails to close', async () => {
+    const sessions = [0, 1].map(index => sessionFor(preview(index), [], []))
+    sessions[0]!.close = vi.fn(async () => {
+      throw new Error('close failed')
+    })
+    const handle = acquireStructureResource(
+      'BP/structures/house.mcstructure',
+      new EditorResourceRegistry({
+        parseMcstructure: async () => preview(0),
+        openMcstructureSession: async bytes => sessions[bytes[0]!]!
+      })
+    )
+    await handle.resource.load(new Uint8Array([0]))
+    await expect(handle.resource.applyExternal(new Uint8Array([1]))).rejects.toThrow('close failed')
+    await handle.resource.close!().catch(() => undefined)
+    expect(sessions[1]!.close).toHaveBeenCalledOnce()
+    handle.release()
+  })
+
   it('opens the retained region snapshot directly without constructing a legacy preview', async () => {
     const retained = {
       ...preview(1),
@@ -732,20 +753,20 @@ describe('mcstructure resource', () => {
 
   it('publishes unsaved edits as an overlay, ignores its echo and withdraws it on revert', async () => {
     const overlays: Array<{ bytes: number[]; dirty: boolean }> = []
-    let echo: ((bytes: Uint8Array) => void) | undefined
+    const assets = new AssetChangeBus()
+    const readBytes = async () => new Uint8Array([0])
     const resources = new EditorResourceRegistry({
       openMcstructureSession: async bytes => sessionFor(preview(bytes[0] ?? 0), [], []),
-      readExternalBytes: async () => new Uint8Array([0]),
-      subscribeBytes: (_path, listener) => {
-        echo = listener
-        return () => {
-          echo = undefined
-        }
-      },
-      publishBinaryOverlay: async (_path, bytes, dirty) => {
-        overlays.push({ bytes: [...bytes], dirty })
-        // The host sends published overlays back through the asset bus.
-        echo?.(bytes)
+      readExternalBytes: readBytes,
+      subscribeBytes: (path, listener) =>
+        subscribeAssetBytes(
+          { readBytes, subscribeAssetChanges: changed => assets.subscribe(changed) },
+          path,
+          listener
+        ),
+      publishBinaryOverlay: async (path, content, dirty) => {
+        overlays.push({ bytes: [...content], dirty })
+        assets.emit({ path, kind: 'unknown', revision: 0, content, isOverlay: true })
       }
     })
     const handle = acquireStructureResource('BP/structures/house.mcstructure', resources)
@@ -760,6 +781,38 @@ describe('mcstructure resource', () => {
     await handle.resource.revert()
     expect(overlays.at(-1)).toEqual({ bytes: [0], dirty: false })
     expect(handle.resource.dirty.value).toBe(false)
+    handle.release()
+  })
+
+  it('has nothing to save and ends its overlay once the file holds the same edits', async () => {
+    const overlays: Array<{ bytes: number[]; dirty: boolean }> = []
+    let changed!: (bytes: Uint8Array) => void
+    const handle = acquireStructureResource(
+      'BP/structures/house.mcstructure',
+      new EditorResourceRegistry({
+        openMcstructureSession: async bytes => sessionFor(preview(bytes[0] ?? 0), [], []),
+        subscribeBytes: (_path, listener) => {
+          changed = listener
+          return () => undefined
+        },
+        publishBinaryOverlay: async (_path, bytes, dirty) => {
+          overlays.push({ bytes: [...bytes], dirty })
+        }
+      })
+    )
+    const { resource } = handle
+    await resource.load(new Uint8Array([0]))
+    await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 1 }])
+    await vi.waitFor(() => expect(overlays).toEqual([{ bytes: [1], dirty: true }]))
+    changed(new Uint8Array([1]))
+    await resource.flush()
+    expect(resource.snapshot()).toMatchObject({ dirty: false, conflict: false })
+    expect(resource.snapshot().value!.bytes).toEqual(new Uint8Array([1]))
+    expect(overlays.slice(1)).toEqual([{ bytes: [1], dirty: false }])
+    // The session is still there.
+    await resource.applyEdits([{ x: 0, y: 0, z: 0, paletteIndex: 0 }])
+    expect(resource.dirty.value).toBe(true)
+    await resource.close!()
     handle.release()
   })
 

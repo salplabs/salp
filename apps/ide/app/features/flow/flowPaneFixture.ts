@@ -2,6 +2,7 @@ import { kindOf, NONE } from '@salplabs/catena/graph'
 import { FLOW_LAYOUT_FILE, type EventSlot } from '@salplabs/editor-flow'
 import { createDocumentResource } from '~/workbench/resources/documentResource'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { keyOf, titleOf } from './flowCards'
 import { FlowPane, type FlowPaneOptions } from './flowPane'
 
 export const ENTITY = `{
@@ -56,7 +57,8 @@ export async function openFlowPane(
     for (let at = 0; at < graph.nodeCount; at++) {
       const node = graph.order[at]!
       const isKind = kind === undefined || kindOf(graph.look[node * 2]!) === kind
-      const isNamed = pane.title(node) === title || pane.keyOf(node) === `minecraft:${title}`
+      const isNamed =
+        titleOf(pane.flow, node) === title || keyOf(pane.flow, node) === `minecraft:${title}`
       if (isKind && isNamed) return node
     }
     return NONE

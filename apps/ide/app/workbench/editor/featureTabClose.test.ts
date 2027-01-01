@@ -38,6 +38,6 @@ it('closes every member of a collapsed feature tab, each of them once', async ()
     expect(actions.requestClose).toHaveBeenCalledTimes(3)
   } finally {
     wrapper.unmount()
-    await documents.clear()
+    await documents.disposeActivation()
   }
 })

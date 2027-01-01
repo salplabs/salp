@@ -10,7 +10,6 @@ import { ViewShown, whileShown } from '@salplabs/ui'
 import type { IdeTab } from '~/workbench/editor/ideTabs'
 import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
 import type { EditorPane } from '~/workbench/editor/editorPane'
-import type { EditorPaneBinding } from '~/workbench/editor/paneInput'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { viewBytes, type KeptStudios } from './keptStudios'
 import { createEditorPane, type EditorPaneInput } from './pane'
@@ -22,19 +21,13 @@ export type GroupStudio = {
   /** Tells the studio which element it is in. */
   setView(view: HTMLElement): void
 }
-/** What the panes of a group borrow from it. */
-export type GroupBinding = EditorPaneBinding & {
-  showStudios(studios: readonly GroupStudio[]): void
-}
-type GroupPanesInput = Omit<EditorPaneInput, 'binding'> & {
+type GroupPanesInput = Omit<EditorPaneInput, 'isShown'> & {
   /** The tabs of this group as published. All else asks the plain state, which nothing can follow. */
   tabIds(): readonly string[]
-  tabsNow(): readonly IdeTab[]
-  /** Whether a tab is open in this group, whether or not it shows. */
-  isOpenTab(tab: IdeTab): boolean
+  /** The tab with this ID if it is open in this group, whether or not it shows. */
+  openTabNow(id: string): IdeTab | undefined
   /** Shared by all groups of the window. */
   keptStudios: KeptStudios
-  binding: GroupBinding
 }
 
 /**
@@ -58,9 +51,6 @@ export function createGroupPanes(input: GroupPanesInput) {
       loading: () => !studioTab() && input.session.loading(),
       error: () => (studioTab() ? null : input.session.error())
     },
-    get focused() {
-      return input.focused
-    },
     get services() {
       return input.services
     },
@@ -68,8 +58,7 @@ export function createGroupPanes(input: GroupPanesInput) {
       return input.actions
     },
     tabHost: input.tabHost,
-    isCurrentTab: input.isCurrentTab,
-    binding: input.binding
+    isCurrentTab: input.isCurrentTab
   })
   const [kept, setKept] = createSignal<readonly string[]>((before = []) => {
     const shown = studioTab()?.id
@@ -78,7 +67,7 @@ export function createGroupPanes(input: GroupPanesInput) {
         id !== shown &&
         // Follows a tab that closes or leaves the group while another one shows.
         input.tabIds().includes(id) &&
-        input.tabsNow().some(tab => tab.id === id && input.isOpenTab(tab))
+        !!input.openTabNow(id)
     )
     return shown ? [shown, ...open] : open
   })
@@ -88,15 +77,11 @@ export function createGroupPanes(input: GroupPanesInput) {
     const tab = whileShown(() => input.tab, isShown)
     const services = whileShown(() => input.services, isShown)
     const actions = whileShown(() => input.actions, isShown)
-    const [pane, showPane] = createSignal<EditorPane | null>(null, { ownedWrite: true })
-    const handle = createEditorPane({
+    const editor = createEditorPane({
       get tab() {
         return tab()
       },
       session: { ...input.session, session: whileShown(input.session.session, isShown) },
-      get focused() {
-        return isShown() && input.focused
-      },
       get services() {
         return services()
       },
@@ -104,45 +89,59 @@ export function createGroupPanes(input: GroupPanesInput) {
         return actions()
       },
       tabHost: input.tabHost,
-      isCurrentTab: input.isOpenTab,
-      isShown,
-      binding: { ...input.binding, showPane: value => void showPane(value) }
+      isCurrentTab: tab => input.openTabNow(tab.id) === tab,
+      isShown
     })
+    const { handleNow } = editor
     let view: HTMLElement | undefined
+    const hasPendingEditsNow = () => untrack(() => handleNow()?.hasPendingEdits?.())
     /** Closes the studio unless it shows again or still has edits that the document doesn't take. */
     const close = async () => {
-      if (handle.hasPendingEdits?.()) await handle.flush?.()
-      if (!untrack(isShown) && !handle.hasPendingEdits?.())
+      if (hasPendingEditsNow()) await handleNow()?.flush?.()
+      if (!untrack(isShown) && !hasPendingEditsNow())
         setKept(kept => kept.filter(other => other !== id))
     }
     createEffect(isShown, shown => {
       // Saving copies the state of the tab, so it has to be there when the studio leaves.
-      if (shown) return () => void untrack(() => handle.persistTransientState?.())
+      if (shown) return () => void untrack(() => handleNow()?.persistTransientState?.())
       // A field hands over what was typed when it loses the focus. A hidden one may never do that.
       const focused = document.activeElement
       if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
       const drop = () => void close().catch(console.error)
-      const { heldBytes } = handle
-      if (!heldBytes) return drop()
+      const handle = handleNow()
+      // While the editor loads, nobody knows yet whether it can stay.
+      if (handle && !untrack(() => handle.heldBytes)) return drop()
       // As when it closes, so that the document has the edits when another tab saves it.
-      if (handle.hasPendingEdits?.()) void Promise.resolve(handle.flush?.()).catch(console.error)
-      const bytes = (view ? viewBytes(view) : 0) + untrack(heldBytes)
+      if (hasPendingEditsNow()) void Promise.resolve(handle?.flush?.()).catch(console.error)
+      const bytes = (view ? viewBytes(view) : 0) + untrack(() => handle?.heldBytes?.() ?? 0)
       return input.keptStudios.hide(bytes, drop)
     })
-    return { id, pane, isShown, handle, setView: (element: HTMLElement) => void (view = element) }
+    return {
+      id,
+      pane: editor.pane,
+      isShown,
+      setView: (element: HTMLElement) => void (view = element),
+      editor
+    }
   })
-  createEffect(studios, studios => {
-    input.binding.showStudios(studios)
-  })
+  // Published in an effect, so a studio that closes has saved before its elements leave.
+  const [published, publish] = createSignal<readonly GroupStudio[]>([], { ownedWrite: true })
+  createEffect(studios, studios => void publish(studios))
   return {
-    shown: createMemo<EditorPaneHandle>(
-      () => studios().find(studio => studio.isShown())?.handle ?? shared
-    ),
-    /** The studios that are built but don't show, by their tab. For commands. */
+    /** The pane of all tabs without one of their own. Empty while a studio shows. */
+    shared,
+    studios: published,
+    /** The pane of the tab that shows. */
+    shown: createMemo(() => studios().find(studio => studio.isShown())?.editor ?? shared),
+    /** The editors that are built but don't show, by their tab. For commands. */
     hiddenNow: () =>
-      untrack(
-        () =>
-          new Map(studios().flatMap(({ id, isShown, handle }) => (isShown() ? [] : [[id, handle]])))
-      )
+      untrack(() => {
+        const hidden = new Map<string, EditorPaneHandle>()
+        for (const { id, isShown, editor } of studios()) {
+          const handle = isShown() ? null : editor.handleNow()
+          if (handle) hidden.set(id, handle)
+        }
+        return hidden
+      })
   }
 }

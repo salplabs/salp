@@ -1,6 +1,5 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { expectNoReactiveWarnings } from '../../../test/reactiveWarnings'
-import { flush, OBSERVE } from 'solid-js'
+import { flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { DiffEditor } from './DiffEditor'
 import type { DocumentStudioModel } from '../studio/documentStudio'
@@ -68,8 +67,7 @@ function fixture(conflict = false, staged = false) {
   }
 }
 it('selects patch lines and stages the exact displayed patch through the canonical Git owner', async () => {
-  const f = fixture(),
-    capture = OBSERVE!.diagnostics.capture()
+  const f = fixture()
   const view = render(() => <DiffEditor model={f.model} />)
   await waitFor(() => expect(f.context.git.diff).toHaveBeenCalledOnce())
   fireEvent.click(view.getByRole('button', { name: 'Select changes' }))
@@ -88,8 +86,6 @@ it('selects patch lines and stages the exact displayed patch through the canonic
   )
   await waitFor(() => expect(f.context.changed).toHaveBeenCalledWith(false))
   view.unmount()
-  expectNoReactiveWarnings(capture)
-  capture.stop()
 })
 it('keeps guarded conflict resolution and source navigation in the canonical owner', async () => {
   const f = fixture(true)

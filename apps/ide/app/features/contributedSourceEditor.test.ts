@@ -35,5 +35,5 @@ it('opens, reuses, renames and closes a feature-defined source tab without shell
   expect(workspace.groupStore.referencesPath('BP/mobs/cow.json')).toBe(true)
   workspace.groupStore.closeTab(first.tab.id)
   expect(workspace.groupStore.listTabs()).toEqual([])
-  await workspace.clear()
+  await workspace.disposeActivation()
 })

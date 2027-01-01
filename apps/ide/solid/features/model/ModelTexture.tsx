@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import {
   FACE_NAMES,
   isFaceUv,
@@ -248,8 +248,9 @@ export function ModelTexture(props: {
 
   // A new texture, or a new texture size, fills the map so its faces are easy to grab.
   createEffect(
-    () => [api().uvTextureUrl(), api().textureWidth(), api().textureHeight()] as const,
-    () => api().fitUvZoom()
+    () =>
+      [hasTextures(), api().uvTextureUrl(), api().textureWidth(), api().textureHeight()] as const,
+    () => untrack(() => api().fitUvZoom(viewport))
   )
   onSettled(() => {
     api().setModelTexturePanelRef({ viewportRef: viewport ?? null })

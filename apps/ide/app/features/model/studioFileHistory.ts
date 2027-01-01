@@ -6,7 +6,7 @@
  * while every file still holds what the studio left there, so an edit made
  * elsewhere since is never overwritten.
  */
-import { createSignal } from 'solid-js'
+import { Cell } from '~/utils/cell'
 import type {
   HistoryDirection,
   ResourceTransaction,
@@ -62,8 +62,8 @@ const forgotten = ({ edited }: Step) =>
   )
 
 export function createStudioFileHistory(access: () => StudioFileAccess | null) {
-  const [undoStack, setUndoStack] = createSignal<Step[]>([])
-  const [redoStack, setRedoStack] = createSignal<Step[]>([])
+  const undoStack = new Cell<readonly Step[]>([])
+  const redoStack = new Cell<readonly Step[]>([])
   // Steps run one at a time, so two quick undos never move the same step.
   let tail: Promise<unknown> = Promise.resolve()
 
@@ -79,8 +79,8 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
 
   function record(step: Step) {
     if (!step.created.length && !step.edited) return
-    setUndoStack([...undoStack(), step].slice(-LIMIT))
-    setRedoStack([])
+    undoStack.set([...undoStack.now, step].slice(-LIMIT))
+    redoStack.set([])
   }
 
   const fileIo = (io: StudioFileAccess): CreatedFileIo => ({
@@ -216,16 +216,14 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
   const step = (direction: HistoryDirection): Promise<StudioFileStep> => {
     if (!access()) return Promise.resolve('empty')
     const back = direction === 'undo'
-    const [from, setFrom, to, setTo] = back
-      ? [undoStack, setUndoStack, redoStack, setRedoStack]
-      : [redoStack, setRedoStack, undoStack, setUndoStack]
+    const [from, to] = back ? [undoStack, redoStack] : [redoStack, undoStack]
     return enqueue(async io => {
       await io.files.flush()
       for (;;) {
-        const next = from().at(-1)
+        const next = from.now.at(-1)
         if (!next) return 'empty'
         if (forgotten(next)) {
-          setFrom(from().slice(0, -1))
+          from.set(from.now.slice(0, -1))
           continue
         }
         const { created, edited } = next
@@ -233,8 +231,8 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
         const pending =
           !!edited && [...edited.members].some(member => holds(member, edited, direction))
         if (!pending && !created.length) {
-          setFrom(from().slice(0, -1))
-          setTo([...to(), next])
+          from.set(from.now.slice(0, -1))
+          to.set([...to.now, next])
           continue
         }
         const discarded = created.map(file => file.captureEdits())
@@ -255,8 +253,8 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
           if (pending && edited) await io.files.moveTransaction(edited, back ? 'redo' : 'undo')
           throw cause
         }
-        setFrom(from().slice(0, -1))
-        setTo([...to(), next])
+        from.set(from.now.slice(0, -1))
+        to.set([...to.now, next])
         await io.settle?.()
         return 'done'
       }
@@ -268,8 +266,8 @@ export function createStudioFileHistory(access: () => StudioFileAccess | null) {
     writeAll,
     readTexture,
     editTexture,
-    canUndo: () => undoStack().some(step => !forgotten(step)),
-    canRedo: () => redoStack().some(step => !forgotten(step)),
+    canUndo: () => undoStack.value.some(step => !forgotten(step)),
+    canRedo: () => redoStack.value.some(step => !forgotten(step)),
     /** Step the files the last step changed, unless one changed since (then it stays). */
     undo: () => step('undo'),
     redo: () => step('redo')
