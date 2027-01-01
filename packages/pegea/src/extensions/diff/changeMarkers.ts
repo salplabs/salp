@@ -171,11 +171,16 @@ export class ChangeMarkers {
     if (index < 0 || index >= changes.length) return
     const { from, to, kind } = changes.at(index)
     const { layout, icons, vertical } = view
-    const { paint } = markStyle(STRIPES[kind])
-    const top = layout.topOf(from) - vertical.base
-    if (kind === 'deleted')
-      return icons.place(paint, 0, top - POINTED_SIZE / 2, POINTED_SIZE, POINTED_SIZE)
-    icons.place(paint, 0, top, POINTED_SIZE, layout.topOf(to) - layout.topOf(from))
+    const top = layout.topOf(from)
+    // Removed lines have no height of their own.
+    const height = layout.topOf(to) - top
+    icons.place(
+      markStyle(STRIPES[kind]).paint,
+      0,
+      top - vertical.base - (height ? 0 : POINTED_SIZE / 2),
+      POINTED_SIZE,
+      height || POINTED_SIZE
+    )
   }
 
   #handleKey(event: KeyboardEvent): boolean {

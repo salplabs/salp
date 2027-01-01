@@ -19,6 +19,7 @@ import {
   rangeTo,
   singleSelection
 } from '../model/selection'
+import type { Text } from '../text/text'
 import type { EditorView } from './editorView'
 import { moveByRows } from './movement'
 
@@ -55,16 +56,18 @@ const byCharacter =
           ? rangeFrom(range)
           : rangeTo(range)
     )
-const byWord =
-  (direction: -1 | 1): Command =>
+const left = byCharacter(-1)
+const right = byCharacter(1)
+const moveTo =
+  (position: (text: Text, head: number) => number): Command =>
   ({ model }, extend) =>
-    moveSelection(model, extend, ({ head }) => moveByWord(model.text, head, direction))
-const toLineStart: Command = ({ model }, extend) =>
-  moveSelection(model, extend, ({ head }) => lineStartFrom(model.text, head))
-const toLineEnd: Command = ({ model }, extend) =>
-  moveSelection(model, extend, ({ head }) => lineEndFrom(model.text, head))
-const toStart: Command = ({ model }, extend) => moveSelection(model, extend, () => 0)
-const toEnd: Command = ({ model }, extend) => moveSelection(model, extend, () => model.text.length)
+    moveSelection(model, extend, ({ head }) => position(model.text, head))
+const wordBack = (text: Text, at: number) => moveByWord(text, at, -1)
+const wordForward = (text: Text, at: number) => moveByWord(text, at, 1)
+const toLineStart = moveTo(lineStartFrom)
+const toLineEnd = moveTo(lineEndFrom)
+const toStart = moveTo(() => 0)
+const toEnd = moveTo(text => text.length)
 
 /** Moves up or down. The column that the carets aim for lasts until something else moves them. */
 const vertically =
@@ -78,19 +81,19 @@ const down = vertically(() => 1)
 const pageUp = vertically(view => -view.pageLines)
 const pageDown = vertically(view => view.pageLines)
 
-const deleting = (move: (view: EditorView, position: number) => number): Command =>
-  editing(view => deleteTo(view.model, position => move(view, position)))
+const deleting = (move: (text: Text, position: number) => number): Command =>
+  editing(({ model }) => deleteTo(model, position => move(model.text, position)))
 const deleteBack = editing(({ model, options }) =>
   deleteBackward(model, options.closeBrackets !== false)
 )
-const deleteForward = deleting(({ model }, at) => moveByCharacter(model.text, at, 1))
-const deleteWordBack = deleting(({ model }, at) => moveByWord(model.text, at, -1))
-const deleteWordForward = deleting(({ model }, at) => moveByWord(model.text, at, 1))
-const deleteToLineStart = deleting(({ model: { text } }, at) => {
+const deleteForward = deleting((text, at) => moveByCharacter(text, at, 1))
+const deleteWordBack = deleting(wordBack)
+const deleteWordForward = deleting(wordForward)
+const deleteToLineStart = deleting((text, at) => {
   const start = text.lineStart(text.lineAt(at))
   return at === start ? Math.max(0, at - 1) : start
 })
-const deleteToLineEnd = deleting(({ model: { text } }, at) => {
+const deleteToLineEnd = deleting((text, at) => {
   const end = lineEndFrom(text, at)
   return at === end ? Math.min(text.length, at + 1) : end
 })
@@ -157,8 +160,10 @@ export const editorCommands = {
  * its command.
  */
 const KEYS: Record<string, Command> = {
-  ArrowLeft: byCharacter(-1),
-  ArrowRight: byCharacter(1),
+  ArrowLeft: left,
+  ArrowRight: right,
+  'Mod-Alt-ArrowUp': addCaret(-1),
+  'Mod-Alt-ArrowDown': addCaret(1),
   ArrowUp: up,
   ArrowDown: down,
   PageUp: pageUp,
@@ -179,24 +184,22 @@ const KEYS: Record<string, Command> = {
   'Mod-Shift-\\': toMatchingBracket,
   ...(isMac
     ? {
-        'Alt-ArrowLeft': byWord(-1),
-        'Alt-ArrowRight': byWord(1),
+        'Alt-ArrowLeft': moveTo(wordBack),
+        'Alt-ArrowRight': moveTo(wordForward),
         'Mod-ArrowLeft': toLineStart,
         'Mod-ArrowRight': toLineEnd,
         'Mod-ArrowUp': toStart,
         'Mod-ArrowDown': toEnd,
         'Ctrl-ArrowUp': pageUp,
         'Ctrl-ArrowDown': pageDown,
-        'Mod-Alt-ArrowUp': addCaret(-1),
-        'Mod-Alt-ArrowDown': addCaret(1),
         'Alt-Backspace': deleteWordBack,
         'Alt-Delete': deleteWordForward,
         'Mod-Backspace': deleteToLineStart,
         'Mod-Delete': deleteToLineEnd,
         'Mod-Alt-[': editorCommands.fold,
         'Mod-Alt-]': editorCommands.unfold,
-        'Ctrl-b': byCharacter(-1),
-        'Ctrl-f': byCharacter(1),
+        'Ctrl-b': left,
+        'Ctrl-f': right,
         'Ctrl-p': up,
         'Ctrl-n': down,
         'Ctrl-a': toLineStart,
@@ -209,10 +212,8 @@ const KEYS: Record<string, Command> = {
         'Ctrl-t': editing(({ model }) => transposeCharacters(model))
       }
     : {
-        'Mod-ArrowLeft': byWord(-1),
-        'Mod-ArrowRight': byWord(1),
-        'Mod-Alt-ArrowUp': addCaret(-1),
-        'Mod-Alt-ArrowDown': addCaret(1),
+        'Mod-ArrowLeft': moveTo(wordBack),
+        'Mod-ArrowRight': moveTo(wordForward),
         'Mod-Backspace': deleteWordBack,
         'Mod-Delete': deleteWordForward,
         'Mod-Shift-[': editorCommands.fold,
