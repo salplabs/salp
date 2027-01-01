@@ -1,33 +1,33 @@
 import type { Accessor } from '@solidjs/signals'
-import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import type { SalpDiagnostic } from '@salplabs/ide-runtime/browser/shell'
 import {
   extensionDefaultOpener,
   isExtensionOpener,
   openWithExtension
 } from '~/extensions/uiFileContributions'
-import { createEditorPlacement } from '~/files/editorPlacement'
-import { createFileNavigation, type EditorFocusHandle } from '~/files/fileNavigation'
-import { createOpeningFileType, TEXTURE_SET } from '~/files/openingFileType'
+import { createEditorPlacement } from './editorPlacement'
+import { createFileNavigation, type EditorFocusHandle } from './fileNavigation'
+import { createOpeningFileType, TEXTURE_SET } from './openingFileType'
 import {
   createOpenRequests,
   type BesideOptions,
+  canActivateExisting,
+  reuseAcrossGroups,
+  type StartedOpen,
   type ExplorerOpenOptions
-} from '~/files/openRequests'
-import { createTextAndMedia } from '~/files/textAndMedia'
-import type { FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
-import type { ImageEditContext, ModelPreviewContext } from '~/shared/preview/previewContext'
-import { vanillaPackFor } from '~/shared/vanillaPackPaths'
-import { bedrockFileType } from '~/utils/bedrockFileTypes'
-import type { OpenedFileStore } from '~/utils/openedFiles'
+} from './openRequests'
+import { supportedOpeners, type FileOpenerHost, type FileOpenRequest } from './fileOpeners'
+import type { ImageEditContext, ModelPreviewContext } from '~/workbench/preview/previewContext'
+import { bedrockFileType } from './bedrockFileTypes'
+import type { OpenedFileStore } from './openedFiles'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 import type { IdeDocuments } from './useIdeDocuments'
-import type { useIdePanels } from '../shell/useIdePanels'
-import type { useLanguageService } from '../language/useLanguageService'
-import type { useProjectWorkspace } from '../project/useProjectWorkspace'
-import { useToast } from '../shell/useToast'
+import type { useIdePanels } from '~/shell/useIdePanels'
+import type { useLanguageService } from '~/language/useLanguageService'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
+import { useToast } from '~/shell/notifications/useToast'
 
 type OpenWithOptions = Partial<Omit<FileOpenRequest, 'path' | 'fileType' | 'intent' | 'isCurrent'>>
 
@@ -50,14 +50,6 @@ export type IdeFileOpenersOptions = {
 
 type FileOpener = NonNullable<ReturnType<ReturnType<typeof editorCatalog>['findFileOpener']>>
 
-/** An open that has started. */
-type StartedOpen = ExplorerOpenOptions & {
-  request: number
-  preview: boolean
-  readText: () => Promise<string>
-  isCurrent: () => boolean
-}
-
 /** Decides which editor opens a file: one of a feature, of an extension, or the text editor. */
 export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   const toast = useToast()
@@ -73,16 +65,9 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   }
 
   const requests = createOpenRequests(documents, workspace, openedFiles)
-  const fileTypes = createOpeningFileType(documents, openedFiles)
-  const placement = createEditorPlacement(documents, requests, editor)
+  const fileTypes = createOpeningFileType(documents, openedFiles, options.structureRoot)
+  const placement = createEditorPlacement(documents, requests, editor, fail)
   const { activateExisting, focusExisting, openedTabId } = placement
-  const { openText, openMedia } = createTextAndMedia({
-    documents,
-    requests,
-    placement,
-    editor,
-    fail
-  })
   const { history, locationNow, selectTab, openFileLocation } = createFileNavigation({
     documents,
     projectNow: workspace.projectNow,
@@ -103,12 +88,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     modelPreviewContext: () => options.modelPreviewContext(),
     textureContext: () => options.textureContext(),
     requestFeatureGroup: path => options.requestFeatureGroup(path),
-    structureRoot: path => {
-      const vanilla = path && parseVanillaResourcePath(path)
-      if (vanilla && path)
-        return `${path.slice(0, -vanilla.path.length)}${vanillaPackFor('behaviorPack').canonical}`
-      return path && openedFiles?.has(path) ? '__opened__' : options.structureRoot?.()
-    },
+    structureRoot: fileTypes.structureRoot,
     showEditor: () => panels.showPanel('editor'),
     placeEditor: placement.placeEditor,
     openText: (path, textOptions) => openExplorerFile(path, { ...textOptions, forceText: true }),
@@ -143,7 +123,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const loading = fileTypes.loadVanillaCatalog(path, isCurrent)
     if (loading) await loading
     if (!isCurrent()) return
-    const readText = fileTypes.storedText(requests.ownerOf(path) ?? opened, path)
+    const readText = fileTypes.storedText(opened, path)
     // Whoever asks for the text hears of a failure.
     if (fileTypes.showsStoredText(path, openerId)) readText().catch(() => undefined)
     const fileType = await fileTypes.resolveFileType(path, readText, isCurrent)
@@ -165,7 +145,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
       }
     }
     await opener.open(
-      { path, fileType, intent: 'explicit', ...request, readText, isCurrent },
+      { ...fileTypes.target(path, fileType), intent: 'explicit', ...request, readText, isCurrent },
       requestHost
     )
   }
@@ -175,12 +155,8 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     return (
       !!workspace.projectNow() &&
       !openedFiles?.has(path) &&
-      !openOptions.editorType &&
       !openOptions.forceText &&
-      !openOptions.beside &&
-      !openOptions.targetGroupId &&
-      openOptions.reuseExisting !== false &&
-      openOptions.activate !== false
+      canActivateExisting(openOptions)
     )
   }
 
@@ -223,16 +199,15 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     if (existing) return focusExisting(existing, isCurrent, openOptions)
     const started: StartedOpen = {
       ...openOptions,
+      opened,
       request,
       preview: openOptions.preview ?? true,
       readText: openOptions.readText ?? fileTypes.storedText(opened, path),
       isCurrent
     }
-    if (openOptions.forceText) {
-      await openText(path, started, started.readText)
-      return isCurrent() ? openedTabId(path, openOptions) : null
-    }
-    return openByType(path, started)
+    return started.forceText
+      ? placement.openBasic(path, started, 'file')
+      : openByType(path, started)
   }
 
   /** Opens a file in the editor for its type, which can need the text of the file to tell. */
@@ -250,17 +225,15 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     if (!isCurrent()) return null
     const existing = activateExisting(path, started)
     if (existing) return focusExisting(existing, isCurrent, started)
-    const target = { path, fileType }
+    const target = fileTypes.target(path, fileType)
     const opener = editorType
-      ? editorCatalog().findFileOpener(editorType)
+      ? editorCatalog().findFileOpener(editorType, target)
       : textureSet
         ? undefined
         : fileTypes.preferredFileOpener(target)
-    if (editorType && (!opener?.open || !opener.supports(target))) return null
+    if (editorType && !opener) return null
     if (opener?.open) return openInFeature(opener, target, started)
-    if (mediaKind === 'audio') await openMedia(path, started)
-    else await openText(path, started, readText)
-    return isCurrent() ? openedTabId(path, started) : null
+    return placement.openBasic(path, started, mediaKind === 'audio' ? 'audio' : 'file')
   }
 
   /** Lets a feature open the file, and finds the tab that it used. */
@@ -305,7 +278,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
         preview: started.preview,
         beside: started.beside,
         relatedPaths: started.relatedPaths,
-        reuseAcrossGroups: started.reuseExisting !== false && !started.beside && !targetGroupId,
+        reuseAcrossGroups: reuseAcrossGroups(started),
         readText,
         isCurrent
       },
@@ -378,21 +351,19 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
 
   /** The editors to choose from. Goes by the path alone, since a picker lists many files. */
   function fileEditorChoices(path: string): FeatureTabEditorChoice[] {
-    const target = { path, fileType: bedrockFileType(path) }
-    return editorCatalog()
-      .openers.filter(opener => opener.open && opener.supports(target))
-      .map(opener => ({
-        id: opener.id,
-        label: opener.label,
-        icon: opener.icon,
-        editorKind: opener.editorKind,
-        ...(opener.matchesView && {
-          viewIds: documents
-            .tabs()
-            .filter(tab => opener.matchesView!(tab, target))
-            .map(tab => tab.id)
-        })
-      }))
+    const target = fileTypes.target(path, bedrockFileType(path))
+    return supportedOpeners(editorCatalog().openers, target).map(opener => ({
+      id: opener.id,
+      label: opener.label,
+      icon: opener.icon,
+      editorKind: opener.editorKind,
+      ...(opener.matchesView && {
+        viewIds: documents
+          .tabs()
+          .filter(tab => opener.matchesView!(tab, target))
+          .map(tab => tab.id)
+      })
+    }))
   }
 
   return {

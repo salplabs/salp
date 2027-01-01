@@ -1,6 +1,6 @@
 import { expect, it } from 'vite-plus/test'
 import { replaceEditors } from '../../test/editors'
-import { editors } from '../../solid/editors'
+import { editors } from './editors'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { agentToolkits } from './agentToolkits'
 

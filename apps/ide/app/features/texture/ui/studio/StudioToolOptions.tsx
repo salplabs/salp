@@ -1,9 +1,8 @@
 import { Show, untrack } from 'solid-js'
 import { Menu, ToolbarButton, ToolbarToggleButton } from '@salplabs/ui'
-import type { InkId } from '@salplabs/editor-texture/sprite'
+import { textureTools, type InkId } from '@salplabs/editor-texture/sprite'
 import type { TextureStudio } from '../../studio/createTextureStudio'
 
-const BRUSH_TOOLS = new Set(['pencil', 'eraser', 'line', 'rectangle', 'ellipse'])
 const BRUSH_SIZES = [1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32]
 const TOLERANCES = [0, 8, 16, 32, 64, 96, 128, 255]
 const INKS: { id: InkId; label: string; icon: string }[] = [
@@ -19,13 +18,11 @@ const INKS: { id: InkId; label: string; icon: string }[] = [
 export function StudioToolOptions(props: { studio: TextureStudio }) {
   const studio = untrack(() => props.studio)
   const settings = () => studio.settings()
-  const tool = () => studio.tool()
-  const brush = () => BRUSH_TOOLS.has(tool())
-  const paints = () => brush() || tool() === 'bucket'
+  const tool = () => textureTools[studio.tool()]
   const ink = () => INKS.find(entry => entry.id === settings().ink) ?? INKS[0]!
   return (
     <>
-      <Show when={brush()}>
+      <Show when={tool().brush}>
         <Menu
           ariaLabel="Brush size"
           placement="right-start"
@@ -57,7 +54,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           }
         />
       </Show>
-      <Show when={tool() === 'pencil'}>
+      <Show when={tool().pixelPerfect}>
         <ToolbarToggleButton
           size="sm"
           icon="spline"
@@ -67,7 +64,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           onPressedChange={value => studio.commands.setting('pixelPerfect', value)}
         />
       </Show>
-      <Show when={tool() === 'rectangle' || tool() === 'ellipse'}>
+      <Show when={tool().filled}>
         <ToolbarToggleButton
           size="sm"
           icon="shapes"
@@ -77,7 +74,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           onPressedChange={value => studio.commands.setting('filled', value)}
         />
       </Show>
-      <Show when={paints() && tool() !== 'eraser'}>
+      <Show when={tool().ink}>
         <Menu
           ariaLabel="Ink"
           placement="right-start"
@@ -107,7 +104,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           ]}
         />
       </Show>
-      <Show when={tool() === 'bucket' || tool() === 'wand'}>
+      <Show when={tool().tolerance}>
         <ToolbarToggleButton
           size="sm"
           icon="link"
@@ -138,7 +135,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           ]}
         />
       </Show>
-      <Show when={paints()}>
+      <Show when={tool().paint}>
         <ToolbarToggleButton
           size="sm"
           icon="grid-2x2"
@@ -164,9 +161,7 @@ export function StudioToolOptions(props: { studio: TextureStudio }) {
           onPressedChange={value => studio.commands.setting('mirrorY', value)}
         />
       </Show>
-      <Show
-        when={tool() === 'marquee' || tool() === 'wand' || tool() === 'move' || tool() === 'lasso'}
-      >
+      <Show when={tool().selection}>
         <ToolbarButton
           size="sm"
           icon="blend"

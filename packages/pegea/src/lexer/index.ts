@@ -17,8 +17,8 @@ import { validateLexer, type LexerSpec } from './spec'
 import { structure } from './structure'
 
 export { validateLexer, type LexerSpec }
-export type { Language, LinePart } from '../language/language'
-export type { Lexer, BracketFinder } from '../text/lexer'
+export type { Language } from '../language/language'
+export type { Lexer } from '../text/lexer'
 export { BracketList } from '../text/reading'
 export { endOfNumber, endOfSpace, endOfWord, isDigit, isWordChar, isSpace } from '../language/words'
 export {
@@ -43,7 +43,7 @@ export {
 export { withContext }
 
 type Trigger = (text: string, at: number, runs: TokenRuns) => number
-export interface LanguageSpec extends LexerSpec {
+interface LanguageSpec extends LexerSpec {
   readonly name: string
   readonly wordRole?: (
     text: string,

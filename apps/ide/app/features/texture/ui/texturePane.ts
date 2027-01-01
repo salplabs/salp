@@ -3,7 +3,7 @@ import type { TextureResource, TextureSetResource } from '../textureEditorResour
 import type { ImageEditPanelCallbacks, ImageEditPanelProps } from '../texturePane'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import type { PaneContent, SessionPane } from '~/workbench/editor/paneInput'
-import { studioPane } from '../../studio/ui/studioPane'
+import { studioPane } from '~/workbench/studio/ui/studioPane'
 import type { TexturePaneModel } from './contracts'
 
 /** The pane for textures and texture sets. */

@@ -12,11 +12,11 @@ import {
 } from '@salplabs/pegea'
 import { offsetOf, positionOf, type Rename } from '@salplabs/pegea-lsp'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import { isFormattableDocumentPath } from '../lsp/documentPathKinds'
-import { summaryOf, type Texts } from '../lsp/workspaceEdits'
-import { showError, showMessage } from '~/utils/showMessage'
-import type { CodeEditor } from './codeEditor'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import { isFormattableDocumentPath } from '~/language/client/documentPathKinds'
+import { summaryOf, type Texts } from '~/language/client/workspaceEdits'
+import { showError, showMessage } from '~/shell/notifications/showMessage'
+import type { CodeEditor } from './documentEditor'
 import type { EditorListItem } from './panels'
 
 type Action = lsp.CodeAction | lsp.Command
@@ -289,13 +289,15 @@ export class LanguageCommands {
         if (moved < 0) return this.symbolChanged()
         position += moved - target.from
       }
-      const { result, texts } = await this.client!.edits.request('textDocument/rename', {
+      const { edits } = this.client!
+      const { result, texts } = await edits.request('textDocument/rename', {
         textDocument: { uri: features.file.uri },
         position: positionOf(document.text, position),
         newName: name
       })
       if (!result || !isCurrent() || !(await this.confirm(result))) return
-      if (!(await this.client!.edits.apply(result, texts)))
+      if (!isCurrent()) return
+      if (!(await edits.apply(result, texts)) && isCurrent())
         showMessage('code', 'The rename could not be applied', 'error')
     })
   }
@@ -347,16 +349,16 @@ export class LanguageCommands {
     const from = rangeFrom(range)
     const to = rangeTo(range)
     return this.run('Could not get code actions', async () => {
-      const [problem] = this.client!.diagnostics.of(features.file).at(from, to)
+      const diagnostics = features.diagnostics.forServer(from, to)
       const texts = this.client!.edits.texts()
-      const answer = (await features.commands.codeActions(from, to)) ?? []
+      const answer = (await features.commands.codeActions(from, to, { diagnostics }).answer) ?? []
       if (this.editor.features !== features) return
       const actions = answer
         // Formatting has its own command.
         .filter(action => isCommand(action) || !action.kind?.startsWith('source.format'))
         .sort((a, b) => Number(isPreferred(b)) - Number(isPreferred(a)))
       if (!actions.length && !reportsEmpty) return
-      const message = problem?.diagnostic.message as string | lsp.MarkupContent | undefined
+      const message = diagnostics[0]?.message
       panels.showActions(
         actions.map(action => ({
           title: action.title,
@@ -365,7 +367,8 @@ export class LanguageCommands {
           disabled: isCommand(action) ? undefined : action.disabled?.reason,
           run: () =>
             void this.run('The code action failed', async () => {
-              if (!(await this.execute(action, texts)))
+              if (this.editor.features !== features) return
+              if (!(await this.execute(action, texts)) && this.editor.features === features)
                 showMessage('code', 'The code action could not be applied', 'error')
             })
         })),
@@ -381,6 +384,7 @@ export class LanguageCommands {
   }
 
   private async execute(action: Action, texts: Texts): Promise<boolean> {
+    const { features } = this.editor
     const { connection, edits } = this.client!
     if (isCommand(action)) {
       await connection.request('workspace/executeCommand', action).answer
@@ -398,9 +402,11 @@ export class LanguageCommands {
       // The answer is about the texts of now.
       ;({ result: action, texts } = await edits.request('codeAction/resolve', action))
     }
+    if (this.editor.features !== features) return false
     const { edit, command } = action
     if (edit && !(await edits.apply(edit, texts))) return false
-    if (command) await connection.request('workspace/executeCommand', command).answer
+    if (command && this.editor.features === features)
+      await connection.request('workspace/executeCommand', command).answer
     return !!edit || !!command
   }
 
@@ -408,9 +414,9 @@ export class LanguageCommands {
 
   /** Goes to the next problem, starting over at the end of the file. */
   goToProblem(direction: -1 | 1): boolean {
-    const { file, model } = this.editor
+    const { features, model } = this.editor
     const range = mainRange(model.selection)
-    const problem = file && this.client!.diagnostics.of(file).next(rangeFrom(range), direction)
+    const problem = features?.diagnostics.next(rangeFrom(range), direction)
     if (!problem) return false
     this.visitProblem(problem)
     return true
@@ -443,28 +449,26 @@ export class LanguageCommands {
   }
 
   private problemItems(): EditorListItem[] {
-    const { file, model } = this.editor
+    const { features, model } = this.editor
     const { text } = model
-    if (!file) return []
-    return this.client!.diagnostics.of(file)
-      .at(0, text.length)
-      .map(({ from, to, diagnostic }) => {
-        const { message, severity = 1, source } = diagnostic
-        const { line, character } = positionOf(text, from)
-        const place = `Line ${line + 1}, column ${character + 1}`
-        const name = SEVERITIES[severity - 1]!
-        return {
-          key: keyOf(diagnostic),
-          title: typeof message === 'string' ? message : (message as { value: string }).value,
-          detail: source ? `${source} · ${place}` : place,
-          severity: name,
-          icon: SEVERITY_ICONS[name],
-          run: () => this.visitProblem({ from, to, diagnostic }),
-          ...(this.canFix && {
-            actions: [{ title: 'Check for fixes', run: () => this.quickFix(from, to) }]
-          })
-        }
-      })
+    if (!features) return []
+    return features.diagnostics.at(0, text.length).map(({ from, to, diagnostic }) => {
+      const { message, severity = 1, source } = diagnostic
+      const { line, character } = positionOf(text, from)
+      const place = `Line ${line + 1}, column ${character + 1}`
+      const name = SEVERITIES[severity - 1]!
+      return {
+        key: keyOf(diagnostic),
+        title: typeof message === 'string' ? message : message.value,
+        detail: source ? `${source} · ${place}` : place,
+        severity: name,
+        icon: SEVERITY_ICONS[name],
+        run: () => this.visitProblem({ from, to, diagnostic }),
+        ...(this.canFix && {
+          actions: [{ title: 'Check for fixes', run: () => this.quickFix(from, to) }]
+        })
+      }
+    })
   }
 }
 

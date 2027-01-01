@@ -2,7 +2,8 @@ import { createEffect, createUniqueId, merge, Show, untrack, useContext } from '
 import type { JSX } from '@solidjs/web'
 import { classes } from '../classes'
 import { applyRest, ownProps } from '../rest'
-import { Icon, Spinner } from '../primitives'
+import { Icon } from '../icon'
+import { Spinner } from '../spinner'
 import { controlStyles as c } from '../controls.styles'
 import {
   ControlMessages,
@@ -12,7 +13,7 @@ import {
   type ControlChrome
 } from './shared'
 
-export type InputProps = ControlChrome & {
+type InputProps = ControlChrome & {
   value: string
   onValueChange: (value: string) => void
   type?: 'text' | 'search' | 'email' | 'password' | 'url' | 'tel'
@@ -188,7 +189,7 @@ export function Input(source: InputProps) {
   )
 }
 
-export type TextareaProps = ControlChrome & {
+type TextareaProps = ControlChrome & {
   /** Plain composes into an existing surface without adding a nested field frame. */
   appearance?: 'default' | 'plain'
   value: string

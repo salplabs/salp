@@ -1,6 +1,6 @@
-import { BoneColumns } from '../lib/Animations/renderControllers'
+import { BoneColumns } from '../src/animations/renderControllers'
 import { expect, test } from 'vite-plus/test'
-import { EntityRuntime } from '../lib/Animations/entityRuntime'
+import { EntityRuntime } from '../src/animations/entityRuntime'
 
 // Shared and independent clips exercise both accumulation and first touch.
 const ids = Array.from({ length: 16 }, (_, i) => 'controller.animation.' + i)

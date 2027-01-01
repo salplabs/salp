@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createModelEditTab, createModelPreviewTab, reuseModelEditTab } from './modelContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
-import { EditorGroupStore } from '~/workbench/editor/ideGroups'
+import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
 import { TabHost } from '~/workbench/editor/tabHost'
 import {
   editsFiles,
@@ -9,7 +9,7 @@ import {
   tabGroupMemberPath,
   tabIdentity,
   tabSourcePaths
-} from '~/workbench/editor/tabs'
+} from '~/workbench/tabs/tabs'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 
 describe('Model feature tab ownership', () => {
@@ -81,7 +81,7 @@ describe('Model feature tab ownership', () => {
   })
   it('remaps a model edit tab’s linked animation path independently', () => {
     const groups = new EditorGroupStore()
-    const opened = groups.openEditorInFocused(
+    const opened = groups.openTab(
       createModelEditTab({
         path: 'RP/models/cow.geo.json',
         preview: false,

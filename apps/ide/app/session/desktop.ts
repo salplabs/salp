@@ -1,17 +1,17 @@
 import { onCleanup, onSettled } from '@solidjs/signals'
 import { isPageUnloading } from '@salplabs/ide-runtime/lifecycle'
 import type { Closing } from '~/files/closing'
-import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import {
   createNativeUpdater,
   provideNativeUpdater,
   type NativeUpdaterOptions
 } from '~/shell/useNativeUpdate'
-import { taskProgress } from '~/shared/taskProgress'
-import { preferenceSnapshot, subscribePreferences } from '~/utils/idePreferences'
-import { createNativeCloseHandler } from '~/utils/nativeClose'
-import type { NotificationSink } from '~/utils/notifications'
-import type { Project } from './project'
+import { taskProgress } from '~/shell/taskProgress'
+import { preferenceSnapshot, subscribePreferences } from '~/settings/idePreferences'
+import { createNativeCloseHandler } from '~/shell/nativeClose'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectServices } from './project'
 import type { createShortcuts } from './shortcuts'
 
 export function createDesktopClose(
@@ -50,7 +50,7 @@ export function createDesktopClose(
 }
 
 export function connectDesktop(options: {
-  project: Project
+  project: ProjectServices
   closing: Closing
   git: ReturnType<typeof useIdeGitStatus>
   disconnect(): Promise<void>

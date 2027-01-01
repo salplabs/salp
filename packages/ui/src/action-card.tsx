@@ -1,9 +1,10 @@
 import { omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, Spinner } from './primitives'
+import { Icon } from './icon'
+import { Spinner } from './spinner'
 import { classes } from './classes'
 
-export interface ActionCardProps extends Omit<
+interface ActionCardProps extends Omit<
   JSX.ButtonHTMLAttributes<HTMLButtonElement>,
   'title' | 'children'
 > {

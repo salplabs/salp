@@ -98,7 +98,9 @@ it('keeps the owners of entries when they are renamed, moved by others or delete
   const start = tape.memberStart(tape.find('/minecraft:entity/events/demo:renamed'))
   const end = tape.memberStart(tape.find('/minecraft:entity/events/demo:b'))
   edit(start, end, '')
-  expect([...tags.lost.subarray(0, tags.lostCount)]).toEqual([1])
+  const lost: number[] = []
+  tags.follow(true, new Int32Array(4), tag => lost.push(tag))
+  expect(lost).toEqual([1])
   expect(nodeAt('/minecraft:entity/events/demo:b')).toBe(2)
 })
 

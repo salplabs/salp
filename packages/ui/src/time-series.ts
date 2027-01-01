@@ -1,4 +1,4 @@
-export type TimeSeriesColumn = { label: string; samples: Float64Array }
+type TimeSeriesColumn = { label: string; samples: Float64Array }
 export type TimeSeriesData = {
   columns: readonly TimeSeriesColumn[]
   start: number

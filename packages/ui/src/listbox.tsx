@@ -2,7 +2,7 @@ import { omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Listbox as UiListbox, ListboxItem as UiListboxItem } from '@ui-sdk/solid/listbox'
 
-export type ListboxProps = Omit<
+type ListboxProps = Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'role' | 'aria-label' | 'onChange' | 'children'
 > & {
@@ -47,7 +47,7 @@ export function Listbox(props: ListboxProps) {
   )
 }
 
-export type ListboxOptionProps = Omit<
+type ListboxOptionProps = Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'role' | 'onChange' | 'onSelect'
 > & {

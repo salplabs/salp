@@ -1,7 +1,7 @@
 import { render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it } from 'vite-plus/test'
-import { Badge } from './primitives'
+import { Badge } from './badge'
 
 it('keeps zero counts visible and exposes the exact count behind visual overflow', () => {
   const [count, setCount] = createSignal(0)

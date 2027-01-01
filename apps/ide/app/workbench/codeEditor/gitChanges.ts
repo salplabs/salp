@@ -1,6 +1,6 @@
 import { Text } from '@salplabs/pegea'
 import { ChangeMarkers, LineChanges } from '@salplabs/pegea/extensions/git'
-import type { CodeEditor } from './codeEditor'
+import type { CodeEditor } from './documentEditor'
 import type { GitChangesSource, GitFileState } from './gitChangesKey'
 import type { EditorFeature, EditorMenuGroup } from './types'
 

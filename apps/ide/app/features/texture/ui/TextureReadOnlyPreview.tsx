@@ -1,7 +1,7 @@
 import { createEffect, Show } from 'solid-js'
 import { Alert, LoadingState } from '@salplabs/ui'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
-import { texturePreviewScale } from '../../../workbench/editor/mediaKinds'
+import { texturePreviewScale } from '~/workbench/editor/mediaKinds'
 
 export function TextureReadOnlyPreview(props: {
   path: string

@@ -1,5 +1,6 @@
+import { defaultEditorFor, TEXT_EDITOR } from '~/files/editorDefaults'
 import { describe, expect, it, vi } from 'vitest'
-import { createFileOpenActions } from '~/shared/fileOpeners'
+import { createFileOpenActions } from '~/files/fileOpeners'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 describe('contributed file opening policy', () => {
@@ -11,19 +12,15 @@ describe('contributed file opening policy', () => {
     )
     const actions = createFileOpenActions(target, openers, run)
     expect(actions.map(action => action.id)).toEqual(['explorer.particleEditor'])
-    expect(openers.find(opener => opener.opensByDefault?.(target))?.id).toBe('particle-edit')
+    expect(defaultEditorFor(target, 'balanced', {})).toBe('particle-edit')
     await actions[0]!.run?.()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ id: 'particle-edit' }), target.path)
     expect(
-      openers.find(opener =>
-        opener.opensByDefault?.({ path: 'RP/models/cow.geo.json', fileType: 'geometry' })
-      )?.id
+      defaultEditorFor({ path: 'RP/models/cow.geo.json', fileType: 'geometry' }, 'balanced', {})
     ).toBe('model-edit')
     expect(
-      openers.some(opener =>
-        opener.opensByDefault?.({ path: 'BP/entities/cow.json', fileType: 'entity' })
-      )
-    ).toBe(false)
+      defaultEditorFor({ path: 'BP/entities/cow.json', fileType: 'entity' }, 'balanced', {}, false)
+    ).toBe(TEXT_EDITOR)
   })
 
   it('uses the Structure feature policy for configured roots and writable binary structures', () => {

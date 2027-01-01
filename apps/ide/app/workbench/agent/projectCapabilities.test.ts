@@ -4,7 +4,7 @@ import {
   GIT_CAPABILITY_TIMEOUT,
   probeAgentRendering
 } from './projectCapabilities'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools'
+import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from './tools/tools'
 
 const ready = { state: 'ready' as const }
 afterEach(() => {

@@ -1,14 +1,14 @@
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { createSignal } from '@solidjs/signals'
 import { expect, it } from 'vitest'
 
 import type { Diagnostic } from 'vscode-languageserver-protocol'
 import { useProjectDiagnostics } from './useProjectDiagnostics'
-import type { BuildState } from '../builds/useBuildSession'
-import { initialBuildState } from '~/utils/buildState'
-import { groupProblems, type ProblemDiagnostic } from '~/utils/problems'
-import { ProblemTable } from '~/utils/problemTable'
+import type { BuildState } from '~/builds/useBuildSession'
+import { initialBuildState } from '~/builds/buildState'
+import { groupProblems, type ProblemDiagnostic } from '~/workbench/problems/problems'
+import { ProblemTable } from '~/workbench/problems/problemTable'
 
 /** What the language service has: a table with its problems, and a signal for other ones. */
 function languageProblems(problems: Record<string, Diagnostic[]>) {

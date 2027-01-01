@@ -58,7 +58,7 @@ export function resolveParticleColor(
         const entry: unknown = color[component]
         if (typeof entry !== 'string' && typeof entry !== 'number') continue
         const expression = compile(entry)
-        const constant = expression.literal ?? expression.staticValue
+        const constant = expression.staticValue
         if (constant !== undefined) stops[stop * 4 + component] = clamp01(constant)
         else {
           channels[stop * 4 + component] = expression

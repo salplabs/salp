@@ -13,7 +13,7 @@ import {
 import { classes } from '../classes'
 import { bindLayer } from '../layer'
 import { overlayStyles as o } from '../overlays.styles'
-import { Kbd } from '../primitives'
+import { Kbd } from '../kbd'
 import { openPopup } from './place-popup'
 import { placementSide } from './placement'
 import type { OverlayPlacement } from './types'

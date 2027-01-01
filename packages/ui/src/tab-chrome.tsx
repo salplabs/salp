@@ -1,6 +1,6 @@
 import { createContext, Show, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { buttonElement, LOOK_PROPS, type ButtonProps } from './primitives'
+import { buttonElement, LOOK_PROPS, type ButtonProps } from './button'
 import { callEvent } from './events'
 import { hintRef } from './overlays/hint'
 import { applyRest, ownProps } from './rest'

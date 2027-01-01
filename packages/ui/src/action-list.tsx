@@ -11,8 +11,8 @@ import {
 import type { JSX } from '@solidjs/web'
 import { createParts } from '@ui-sdk/solid/primitive'
 import { actionList } from './action-list.primitive'
-import { Divider } from './layout'
-import { Icon } from './primitives'
+import { Divider } from './divider'
+import { Icon } from './icon'
 import { overlayStyles as styles } from './overlays.styles'
 import { MenuItemContent, menuItemDescribedBy } from './overlays/menu-entries'
 import { resolveMenuAction } from './overlays/menu-action'
@@ -23,7 +23,7 @@ const { Root, Item } = createParts(actionList, { root: 'div', item: 'button' })
 
 const rowStyle = `${styles.menuItem} w-full text-start enabled:cursor-pointer`
 
-export interface ActionListProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onSelect'> {
+interface ActionListProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'onSelect'> {
   groups: readonly (readonly MenuItem[])[]
   ariaLabel: string
   onSelect?: (id: string) => void

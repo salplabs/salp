@@ -40,6 +40,26 @@ it('fits signed and rotated billboard extents to the four rendered corners', () 
 })
 
 describe('ParticleRuntime', () => {
+  it('checks lighting support again when replacing a document', async () => {
+    const runtime = new ParticleRuntime()
+    try {
+      const plain = document('light.json')
+      const lit = {
+        source: {
+          particle_effect: { components: { 'minecraft:particle_appearance_lighting': {} } }
+        }
+      }
+      const effect = await runtime.loadEffect(plain)
+      const warnings = () => effect.diagnostics.filter(d => d.code === 'lighting-query-required')
+      await effect.replace(lit)
+      expect(warnings()).toHaveLength(1)
+      await effect.replace(plain)
+      expect(warnings()).toHaveLength(0)
+    } finally {
+      runtime.dispose()
+    }
+  })
+
   it('reuses packed billboards without creating scene geometry', async () => {
     const source = {
       path: 'billboard.json',
@@ -5868,3 +5888,63 @@ describe('particle event playback', () => {
 function textureSource(data: Uint8Array, width: number, height: number) {
   return { image: { data, width, height }, repeat: { x: 1, y: 1 }, colorSpace: '' }
 }
+
+it.each(['variable.particle_random_1', 'v.ParticleRandom1'])(
+  'resamples UV when a curve overrides %s',
+  async name => {
+    const runtime = new ParticleRuntime({ fixedStep: 0.25 })
+    try {
+      const instance = await runtime.loadEffect({
+        source: {
+          particle_effect: {
+            curves: { [name]: { input: 'v.particle_age', nodes: [0, 8] } },
+            components: {
+              'minecraft:emitter_rate_instant': { num_particles: 2 },
+              'minecraft:particle_lifetime_expression': { max_lifetime: 2 },
+              'minecraft:particle_appearance_billboard': {
+                uv: {
+                  texture_width: 8,
+                  texture_height: 1,
+                  uv: ['v.particle_random_1', 0],
+                  uv_size: [1, 1]
+                }
+              }
+            }
+          }
+        }
+      })
+      runtime.advance(0.25)
+      expect(instance.particles.map(particle => particle.uvX)).toEqual([0.25, 0.25])
+    } finally {
+      runtime.dispose()
+    }
+  }
+)
+
+it('resamples a particle age UV with spaces around the dot', async () => {
+  const runtime = new ParticleRuntime({ fixedStep: 0.25 })
+  try {
+    const instance = await runtime.loadEffect({
+      source: {
+        particle_effect: {
+          components: {
+            'minecraft:emitter_rate_instant': { num_particles: 1 },
+            'minecraft:particle_lifetime_expression': { max_lifetime: 2 },
+            'minecraft:particle_appearance_billboard': {
+              uv: {
+                texture_width: 8,
+                texture_height: 1,
+                uv: ['v . particle_age * 8', 0],
+                uv_size: [1, 1]
+              }
+            }
+          }
+        }
+      }
+    })
+    runtime.advance(0.25)
+    expect(instance.particles[0]!.uvX).toBe(0.25)
+  } finally {
+    runtime.dispose()
+  }
+})

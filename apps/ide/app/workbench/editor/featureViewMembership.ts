@@ -1,7 +1,7 @@
-import type { IdeTab } from './ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { FeatureTabEditorChoice } from './featureTabMenuTypes'
 import { sameDocumentPath } from './documentIdentity'
-import { tabGroupMemberPath, tabSourcePaths } from './tabs'
+import { tabGroupMemberPath, tabSourcePaths } from '~/workbench/tabs/tabs'
 
 /** Navigation projection never changes canonical save/history resource ownership. */
 export function representedViewPaths(

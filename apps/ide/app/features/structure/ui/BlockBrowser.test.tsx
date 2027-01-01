@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { BlockIconCache } from '../../voxel-studio/engine/blockIcons'
+import type { BlockIconCache } from '~/features/voxel-studio/engine/blockIcons'
 import { BlockBrowser, BlockIcon } from './BlockBrowser'
 
 afterEach(() => {

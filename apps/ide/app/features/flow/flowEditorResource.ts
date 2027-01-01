@@ -1,4 +1,4 @@
-import type { ReadonlyPort } from '~/runtime/ports'
+import type { ReadonlyPort } from '~/workbench/resources/ports'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'

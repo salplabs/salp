@@ -40,7 +40,7 @@ const INDEXED_MEMBERS = 16
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 /** A thread-portable reference to a document value, from `jsonTransfer`. */
-export interface JsonTransfer {
+interface JsonTransfer {
   bytes: Uint8Array
   node: number
   /** Present when the buffer was encoded without its source. */

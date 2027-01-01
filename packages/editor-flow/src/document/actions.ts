@@ -1,13 +1,6 @@
+import { isJsonObject, setJsonMember } from '@salplabs/json-source'
 import { FRAME, isRight, kindOf, leftPin, NONE, pinRow, rightPin } from '@salplabs/catena/graph'
-import {
-  ARRAY,
-  changesFor,
-  Edits,
-  type JsonEdit,
-  OBJECT,
-  STRING,
-  type Tape
-} from '@salplabs/json-source/tape'
+import { ARRAY, Edits, OBJECT, STRING, type Tape } from '@salplabs/json-source/tape'
 import type { Changes } from '@salplabs/pegea/document'
 import type { FlowDocument } from './flowDocument'
 import {
@@ -49,7 +42,7 @@ export interface Question {
   readonly replaces?: number
 }
 
-export interface ConnectOptions {
+interface ConnectOptions {
   /** Removes the group instead of adding it, where both are possible. */
   readonly removes?: boolean
 }
@@ -215,7 +208,7 @@ export class FlowActions {
     const { graph } = flow
     const style = graph.wireStyle(wire)
     if (!isChange(style) || flow.isBroken) return null
-    const name = this.tape.string(flow.entryOfWire(wire))!
+    const name = this.tape.string(flow.links.entryOfWire(wire))!
     const from = pinRow(graph.wireFrom(wire))
     const response = flow.entryOfRow(from)
     const block = this.tape.parent(response)
@@ -284,11 +277,6 @@ export class FlowActions {
     return edits.finish()
   }
 
-  /** Applies what somebody did in a form for a part of the file. */
-  edit(edit: JsonEdit): Changes | null {
-    return changesFor(this.tape, edit)
-  }
-
   // Copies
 
   /** The cards as a part of a file, to be put on the clipboard. */
@@ -305,7 +293,7 @@ export class FlowActions {
       const members = (clip[section] ??= {})
       const key = tape.keyText(entry)
       if (Object.hasOwn(members, key)) return null
-      members[key] = tape.value(entry)
+      setJsonMember(members, key, tape.value(entry))
     }
     return Object.keys(clip).length ? clip : null
   }
@@ -372,7 +360,7 @@ export class FlowActions {
   /** Whether a wire starts in a slot, so that there is nothing to do to get it there. */
   isInSlot(wire: number, component: number, slot: EventSlot): boolean {
     const { flow, tape } = this
-    const event = flow.entryOfWire(wire)
+    const event = flow.links.entryOfWire(wire)
     const contains = (entry: number) => entry <= event && event < tape.after(entry)
     let entry = flow.entryOf(component)
     for (const key of slot.path) {
@@ -504,10 +492,10 @@ export class FlowActions {
     const { graph } = flow
     const from = graph.wireFrom(wire)
     const isLegal = (legalTypes(graph.pinType(from), true) >> graph.pinType(to)) & 1
-    if (!isLegal || flow.entryOfWire(wire) === NONE || !this.canConnect(from, to)) return null
+    if (!isLegal || flow.links.entryOfWire(wire) === NONE || !this.canConnect(from, to)) return null
     const edits = new Edits(this.tape)
     const style = graph.wireStyle(wire)
-    if (isChange(style)) edits.replace(flow.entryOfWire(wire), this.nameOf(to))
+    if (isChange(style)) edits.replace(flow.links.entryOfWire(wire), this.nameOf(to))
     else this.retarget(edits, flow.entryOfRow(pinRow(from)), this.nameOf(to))
     return edits.finish()
   }
@@ -623,7 +611,7 @@ export class FlowActions {
     edits.rename(entry, name)
     if (flow.cardOf(tape.keyText(entry), kind === GROUP) === node)
       for (const wire of this.wiresTo(leftPin(graph.firstRow[node]!))) {
-        const mention = flow.entryOfWire(wire)
+        const mention = flow.links.entryOfWire(wire)
         if (mention !== NONE) edits.replace(mention, name)
       }
     return edits.finish()
@@ -681,7 +669,7 @@ export class FlowActions {
     const { graph } = flow
     const mentions = wires
       .map(wire => ({
-        entry: flow.entryOfWire(wire),
+        entry: flow.links.entryOfWire(wire),
         response: flow.entryOfRow(pinRow(graph.wireFrom(wire))),
         style: graph.wireStyle(wire)
       }))
@@ -703,25 +691,10 @@ export class FlowActions {
 
   /** Removes entries, leaving out those in others that are removed as well. */
   removeEntries(entries: readonly number[]): Changes | null {
-    const { tape } = this
-    const sorted = [...new Set(entries)].sort((a, b) => a - b)
-    const kept: number[] = []
-    let end = 0
-    for (const entry of sorted) {
-      if (entry < end) continue
-      kept.push(entry)
-      end = tape.after(entry)
-    }
-    if (!kept.length) return null
-    const edits = new Edits(tape)
-    this.removeFrom(edits, kept)
-    return edits.finish()
-  }
-
-  /** Removes entries that are in order, all of the same container at once. */
-  private removeFrom(edits: Edits, entries: readonly number[]): void {
-    const groups = Map.groupBy(entries, entry => this.tape.parent(entry))
-    for (const [parent, siblings] of groups) edits.removeAll(parent, siblings)
+    if (!entries.length) return null
+    const edits = new Edits(this.tape)
+    edits.removeEntries(entries)
+    return edits.isEmpty ? null : edits.finish()
   }
 
   /** Moves components to another group. Those that it has already stay where they are. */
@@ -749,7 +722,7 @@ export class FlowActions {
       container,
       moved.map(entry => [tape.keyText(entry), edits.copy(entry)] as const)
     )
-    this.removeFrom(edits, moved)
+    edits.removeEntries(moved)
     return edits.finish()
   }
 }
@@ -777,11 +750,10 @@ function wrap(path: readonly string[], value: unknown): unknown {
 
 /** A starter value of a component with a slot put into it. */
 function merged(starter: unknown, value: unknown): unknown {
-  const isObject = (part: unknown): part is Record<string, unknown> =>
-    !!part && typeof part === 'object' && !Array.isArray(part)
-  if (!isObject(starter) || !isObject(value)) return value
+  if (!isJsonObject(starter) || !isJsonObject(value)) return value
   const result = { ...starter }
-  for (const [key, part] of Object.entries(value)) result[key] = merged(result[key], part)
+  for (const [key, part] of Object.entries(value))
+    setJsonMember(result, key, Object.hasOwn(result, key) ? merged(result[key], part) : part)
   return result
 }
 
@@ -837,7 +809,7 @@ function renamed(
       })
     )
   }
-  if (section === 'component_groups' && value && typeof value === 'object' && !Array.isArray(value))
+  if (section === 'component_groups' && isJsonObject(value))
     return Object.fromEntries(
       Object.entries(value).map(([field, child]) => [field, visit(child, field)])
     )

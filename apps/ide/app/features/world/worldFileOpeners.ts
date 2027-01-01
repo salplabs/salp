@@ -1,9 +1,9 @@
-import type { FileOpenerDefinition, FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenerDefinition, FileOpenerHost } from '~/files/fileOpeners'
 import { projectRelativeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { createWorldTab } from './worldContracts'
 
 /** Open a configured world using a project-confined retained session. */
-export function openWorldPreview(host: FileOpenerHost, path: string): void {
+function openWorldPreview(host: FileOpenerHost, path: string): void {
   const opened = host.project()
   if (!opened) {
     host.warn('World preview unavailable', 'Open a project before previewing a world.')

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { openDocumentationUrl } from './externalLinks'
+import { openDocumentationUrl } from './externalUri'
 const native = vi.hoisted(() => ({ enabled: false, open: vi.fn(async () => {}) }))
 vi.mock('./runtimeKind', () => ({
   detectRuntimeKind: () => (native.enabled ? 'tauri' : 'browser')

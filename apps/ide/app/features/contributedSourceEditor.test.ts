@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createTabId, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 import { installEditor } from '../../test/editors'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
@@ -8,7 +8,7 @@ interface ExampleSourceTab extends IdeTabBase {
   sourceDocument: true
   path: string
 }
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'example-source'?: ExampleSourceTab
   }

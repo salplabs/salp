@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { Dialog, type DialogProps } from './overlays/dialog'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { ConfirmationDialog } from './confirmation-dialog'
 
 export type WindowHandle = {

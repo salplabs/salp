@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { ToggleButton } from './toggle-button'
 import { Tooltip } from './overlays/tooltip'
 import { SectionHeader } from './section'

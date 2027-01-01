@@ -1,13 +1,13 @@
-import { createMemo, onCleanup, onSettled, type Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
+import { createMemo, onCleanup, onSettled } from '@solidjs/signals'
+import type { IdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import type { useWorkspaceRecovery } from '~/project/useWorkspaceRecovery'
-import { Cell } from '~/utils/cell'
-import type { NotificationSink } from '~/utils/notifications'
-import type { ProjectLifetime } from '~/utils/projectOperation'
-import { describeError, reportSave } from '~/utils/reportSave'
-import type { UnsavedScope } from '~/workbench/editor/unsavedWork'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import type { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
+import { Cell } from '~/shared/cell'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectLifetime } from '~/project/projectOperation'
+import { describeError, reportSave } from './reportSave'
+import type { UnsavedScope } from '~/workbench/recovery/unsavedWork'
+import type { EditorFiles } from './editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
 
@@ -75,8 +75,8 @@ export type ClosingOptions = {
     'projectNow' | 'onFolderMissing' | 'onReplace'
   >
   documents: IdeDocuments
-  editor: Accessor<Pick<
-    EditorCommands,
+  editor: Pick<
+    EditorFiles,
     | 'captureRevert'
     | 'closeFile'
     | 'flushTab'
@@ -84,7 +84,7 @@ export type ClosingOptions = {
     | 'hasUnfinishedEditsNow'
     | 'inputsNow'
     | 'saveAll'
-  > | null>
+  >
   recovery: Pick<
     ReturnType<typeof useWorkspaceRecovery>,
     'checkpoint' | 'discard' | 'resumeDiscarded' | 'storeNow'
@@ -135,7 +135,7 @@ export function createClosing(options: ClosingOptions) {
 
   /** The input of panes that no file has, by tab ID. */
   function draftsNow(scope: UnsavedScope): ReadonlyMap<string, string> {
-    const inputs = editor()?.inputsNow() ?? new Map<string, string>()
+    const inputs = editor.inputsNow()
     if (scope === 'everything') return inputs
     const tabIds = 'tabs' in scope ? scope.tabs : []
     return new Map([...inputs].filter(([id]) => tabIds.includes(id)))
@@ -148,13 +148,13 @@ export function createClosing(options: ClosingOptions) {
     return { files, isEmpty: !files.length && !drafts.length }
   }
 
-  const hasUnfinishedEditsNow = () => editor()?.hasUnfinishedEditsNow() ?? false
+  const hasUnfinishedEditsNow = () => editor.hasUnfinishedEditsNow()
   const isDirtyNow = () => hasUnfinishedEditsNow() || unsavedWork.filesNow('everything').length > 0
 
   /** Passes the edits of all panes on to their files. */
   async function flushEdits(): Promise<void> {
     const tabs = documents.groupStore.listTabs()
-    await Promise.all(tabs.map(tab => editor()?.flushTab(tab.id)))
+    await Promise.all(tabs.map(tab => editor.flushTab(tab.id)))
     await documents.controller.flush()
   }
 
@@ -280,7 +280,7 @@ export function createClosing(options: ClosingOptions) {
     }
     async function flushTabs(): Promise<boolean> {
       for (const id of batch) {
-        await editor()?.flushTab(id)
+        await editor.flushTab(id)
         if (!isCurrent()) return false
       }
       return true
@@ -303,7 +303,7 @@ export function createClosing(options: ClosingOptions) {
           if (!(await flushTabs())) return false
           // As with File > Save.
           for (const path of unsavedWork.lostPathsNow(batch)) {
-            await editor()?.formatForSave(path)
+            await editor.formatForSave(path)
             if (!isCurrent()) return false
           }
           await unsavedWork.saveTabs(batch)
@@ -342,9 +342,7 @@ export function createClosing(options: ClosingOptions) {
         const [first] = open
         const id = [...open].find(other => !shown.has(other)) ?? first!
         open.delete(id)
-        const commands = editor()
-        if (commands) await commands.closeFile(id)
-        else documents.closeTab(id)
+        await editor.closeFile(id)
       }
     } finally {
       endClose()
@@ -363,13 +361,13 @@ export function createClosing(options: ClosingOptions) {
   // Files and the project
 
   /** Returns whether everything was saved. */
-  const saveAll = () => reportSave(toast, () => editor()?.saveAll())
+  const saveAll = () => reportSave(toast, editor.saveAll)
 
   /** Returns whether these files were saved. */
   const saveFiles = (files: () => readonly AnyEditorResource[]) =>
     reportSave(toast, async () => {
       for (const path of files().flatMap(file => file.sourcePaths ?? []))
-        await editor()?.formatForSave(path)
+        await editor.formatForSave(path)
       await documents.resources.save(files())
     })
 
@@ -471,7 +469,7 @@ export function createClosing(options: ClosingOptions) {
 
   /** Reverts the tab that is active now, even if another one is shown when the answer arrives. */
   async function revertActive(): Promise<void> {
-    const tab = editor()?.captureRevert()
+    const tab = editor.captureRevert()
     if (!tab) return
     const request = {
       title: 'Revert changes',

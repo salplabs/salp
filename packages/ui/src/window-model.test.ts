@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { filterSidebarElements, firstSelectableId, type SidebarWindowElement } from './window-model'
+import { filterSidebarElements, type SidebarWindowElement } from './window-model'
 
 const elements: SidebarWindowElement[] = [
   {
@@ -35,11 +35,5 @@ describe('filterSidebarElements', () => {
     if (filtered[0]?.type === 'category') {
       expect(filtered[0].items.map(i => i.id)).toEqual(['theme'])
     }
-  })
-})
-
-describe('firstSelectableId', () => {
-  it('picks the first enabled item', () => {
-    expect(firstSelectableId(elements)).toBe('theme')
   })
 })

@@ -2,7 +2,7 @@
 
 use salp_bedrock_catalog::{BedrockProjectSettings, Names, PackRoots};
 
-use std::cmp::Ordering;
+use crate::pack_spider::symbols::group_tables;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -13,8 +13,12 @@ use serde_json::Value;
 
 use salp_fs::normalize_slashes;
 
-use crate::lightning_cache::load_compiled_lightning_instructions_or_report;
-use crate::pack_spider::{LightningFileEntry, LightningStore};
+use crate::derived::{Derive, Fact};
+use crate::facts::{
+    Builds, Effect, Effects, Files, Languages, Outputs, Rows, SchemaContexts, Settings, UnusedKeys,
+};
+use crate::file_facts::{compiled_lightning, FileInput};
+use crate::pack_spider::{LightningFileEntry, LightningStore, EVENT_USES, GROUP_USES};
 use crate::{BedrockCatalog, Lookup};
 
 /// A Script API TypeScript module available for the current project settings.
@@ -289,23 +293,53 @@ impl ProjectTranslations {
     }
 }
 
-/// Shared parts of a [`BedrockProjectIndex`].
-pub(crate) struct BedrockProjectIndexParts {
-    pub(crate) settings: BedrockProjectSettings,
-    pub(crate) pack_roots: PackRoots,
-    pub(crate) known_files: Arc<BTreeSet<String>>,
-    pub(crate) custom_components: Arc<BTreeMap<String, BTreeSet<String>>>,
-    pub(crate) translations: Arc<ProjectTranslations>,
-    pub(crate) languages: Arc<BedrockLanguageInputs>,
-    pub(crate) lightning: Arc<LightningStore>,
-    pub(crate) context: Arc<crate::BedrockSchemaContext>,
-    pub(crate) keep: Arc<salp_project_config::keep::KeepList>,
-    pub(crate) entity_event_uses: Names,
-    pub(crate) component_group_uses: Names,
-    pub(crate) built_entity_properties: Arc<crate::SortedNames>,
-    pub(crate) unreferenced_translations: Arc<crate::SortedNames>,
-    pub(crate) unbuilt: Arc<crate::unbuilt::UnbuiltFiles>,
-    pub(crate) has_scripts: bool,
+impl Derive for BedrockProjectIndex {
+    type From<'a> = (
+        &'a PackRoots,
+        Files<'a>,
+        Rows<'a>,
+        Languages<'a>,
+        Settings<'a>,
+        Builds<'a>,
+        Fact<'a, SchemaContexts>,
+        Fact<'a, Outputs>,
+        Fact<'a, UnusedKeys>,
+    );
+
+    const REVISED_AFTER: Effects = Effect::Words.bit();
+
+    fn derive(from: Self::From<'_>) -> Self {
+        let (roots, files, rows, languages, settings, builds, contexts, outputs, unused) = from;
+        let store = rows.store();
+        let unbuilt = Arc::new(builds.unbuilt());
+        Self {
+            settings: settings.project().clone(),
+            pack_roots: roots.clone(),
+            known_files: Arc::clone(files.paths()),
+            custom_components: Arc::clone(rows.custom_components()),
+            translations: Arc::clone(languages.translations()),
+            languages: Arc::clone(languages.files()),
+            lightning: Arc::clone(store),
+            context: Arc::clone(&contexts.get().project.context),
+            keep: Arc::clone(settings.keep()),
+            entity_event_uses: store.names_in_all(EVENT_USES),
+            component_group_uses: store.names_in_all(GROUP_USES),
+            built_entity_properties: Arc::clone(&outputs.get().properties),
+            unreferenced_translations: Arc::clone(&unused.get().0),
+            event_uses_open: unbuilt.may_use(Some(crate::index_facts::EVENT_USE_KEYS)),
+            unbuilt,
+            has_scripts: files.has_scripts(),
+        }
+    }
+
+    /// Other words matter only if a key gained its first use or lost its last.
+    fn revise(last: Arc<Self>, from: Self::From<'_>) -> Arc<Self> {
+        let (.., unused) = &from;
+        if *last.unreferenced_translations() == *unused.get().0 {
+            return last;
+        }
+        Arc::new(Self::derive(from))
+    }
 }
 
 /// The index of no project, which cannot tell that a name does not exist.
@@ -363,44 +397,6 @@ pub struct PathOccurrence {
 }
 
 impl BedrockProjectIndex {
-    pub(crate) fn from_parts(parts: BedrockProjectIndexParts) -> Self {
-        let BedrockProjectIndexParts {
-            settings,
-            pack_roots,
-            known_files,
-            custom_components,
-            translations,
-            languages,
-            lightning,
-            context,
-            keep,
-            entity_event_uses,
-            component_group_uses,
-            built_entity_properties,
-            unreferenced_translations,
-            unbuilt,
-            has_scripts,
-        } = parts;
-        Self {
-            event_uses_open: unbuilt.may_use(Some(crate::index_facts::EVENT_USE_KEYS)),
-            unbuilt,
-            settings,
-            pack_roots,
-            known_files,
-            custom_components,
-            translations,
-            languages,
-            lightning,
-            context,
-            keep,
-            entity_event_uses,
-            component_group_uses,
-            built_entity_properties,
-            unreferenced_translations,
-            has_scripts,
-        }
-    }
-
     /// Whether any project file uses the entity event `name`: component and event
     /// triggers, `/event entity` and summon commands, `@s` animation strings,
     /// literal script `triggerEvent` calls, and events other files run on an
@@ -1001,16 +997,16 @@ impl BedrockProjectIndex {
             let catalog = crate::index_facts::indexing_catalog()?;
             let file_type =
                 catalog.classify_with_pack_roots(&active.path, &active.source, &self.pack_roots)?;
-            lightning_entry_for_file(
-                &active.path,
-                &active.source,
+            if active.source.is_empty() {
+                return None;
+            }
+            FileInput {
+                path: &active.path,
                 catalog,
-                file_type,
-                &self.pack_roots,
-                &self.known_files,
-                Some(root),
-                None,
-                &|node, source| {
+                kind: file_type,
+                roots: &self.pack_roots,
+                known_files: &self.known_files,
+                commands: &|node, source| {
                     let source = if node.is_none() {
                         source
                     } else {
@@ -1018,8 +1014,8 @@ impl BedrockProjectIndex {
                     };
                     Arc::new(salp_language_analysis::CommandDocument::new(source))
                 },
-                None,
-            )
+            }
+            .read(&active.source, Some(root), None, None, None)
         });
         let format_version = root
             .and_then(|root| root.get("format_version"))
@@ -1086,16 +1082,6 @@ pub(crate) fn controller_references<'a>(
         .map(|row| row.value)
 }
 
-pub(crate) fn compiled_lightning(
-    catalog: &BedrockCatalog,
-    file_type: &str,
-) -> Option<Arc<crate::lightning_cache::CompiledLightningInstructions>> {
-    match catalog.lightning_cache_file(file_type) {
-        Some(name) => load_compiled_lightning_instructions_or_report(name),
-        None => load_compiled_lightning_instructions_or_report(&format!("{file_type}.json")),
-    }
-}
-
 /// Keep catalog-derived values only after the bundle is available.
 fn catalog_values<T>(
     slot: &'static OnceLock<T>,
@@ -1136,139 +1122,6 @@ pub fn indexes_binary_contents(path: &str) -> bool {
     })
 }
 
-/// Extract a lightning-cache entry for one project file.
-///
-/// Binary asset stubs are kept in `known_files` for extension resolution. They
-/// do not need cache entries; PackSpider classifies their member paths through
-/// the same Bedrock catalog when it materializes a feature group.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lightning_entry_for_file(
-    path: &str,
-    source: &salp_revision::Revision,
-    catalog: &BedrockCatalog,
-    file_type: &'static str,
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
-    parsed: Option<salp_json::JsonNode<'_>>,
-    lang: Option<&crate::LangDocument>,
-    commands: &dyn Fn(
-        Option<salp_json::NodeId>,
-        &str,
-    ) -> Arc<salp_language_analysis::CommandDocument>,
-    bytes: Option<&[u8]>,
-) -> Option<LightningFileEntry> {
-    if source.is_empty() && bytes.is_none() {
-        return None;
-    }
-    let mut entry = crate::lightning_entry::EntryBuilder::default();
-    // Values that are the file's text at their range point into it.
-    entry.with_source(source);
-    let mut schemas = BTreeMap::new();
-    if let Some(instructions) = compiled_lightning(catalog, file_type) {
-        let embedded = parsed.and_then(|_| catalog.embedded_languages(file_type).ok());
-        let rules = crate::lightning_cache::Rules {
-            instructions: &instructions,
-            embedded: embedded.as_ref(),
-            file_path: path,
-            commands,
-            roots: pack_roots,
-            known_files,
-        };
-        schemas = rules.extract(parsed, lang, source, &mut entry);
-        // A binary file's NBT, read only by file types with nbt.values rules.
-        if let Some(bytes) = bytes.filter(|_| instructions.reads_nbt()) {
-            if let Ok(document) = salp_bedrock_formats::NbtDocument::parse(bytes) {
-                let root = document.root();
-                crate::lightning_cache::extract_nbt_data(&rules, root, &[], &mut entry);
-                // A compressed structure keeps its `structure` compound
-                // deflated; its rows read the same paths once inflated.
-                if let Ok(Some(inflated)) = salp_bedrock_formats::inflate_structure_payload(root) {
-                    if let Ok(inner) = salp_bedrock_formats::NbtDocument::parse(&inflated) {
-                        crate::lightning_cache::extract_nbt_data(
-                            &rules,
-                            inner.root(),
-                            &["structure"],
-                            &mut entry,
-                        );
-                    }
-                }
-            }
-        }
-    }
-    if let Some(value) = parsed {
-        entry.extend_distinct(&catalog.schema_index_values(file_type, value));
-        let transformed = match file_type {
-            "ui" => salp_bedrock_catalog::is_transformed_ui(source),
-            _ => salp_bedrock_catalog::is_transformed(source),
-        };
-        if transformed {
-            entry.mark(salp_bedrock_catalog::TRANSFORMED_KEY);
-        }
-    }
-    Some(entry.finish(file_type, schemas))
-}
-
-/// How many values an edit may change before the whole file is read.
-const MOST_PLACES: usize = 16;
-
-/// The rows of a JSON file after an edit of `old` made it `new`; see
-/// [`Rules::change`](crate::lightning_cache::Rules::change). `held` are those
-/// of `old`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn edited_lightning_entry(
-    path: &str,
-    held: &LightningFileEntry,
-    old: &salp_json::JsonDocument,
-    new: &salp_json::JsonDocument,
-    catalog: &BedrockCatalog,
-    pack_roots: &PackRoots,
-    known_files: &BTreeSet<String>,
-    commands: &dyn Fn(
-        Option<salp_json::NodeId>,
-        &str,
-    ) -> Arc<salp_language_analysis::CommandDocument>,
-) -> Result<Option<LightningFileEntry>, ()> {
-    if !old.is_tolerant() || !new.is_tolerant() {
-        return Err(());
-    }
-    let change = salp_json::DocumentChange::between(old, new);
-    let values = change.values(MOST_PLACES).ok_or(())?;
-    let kind = &*held.file_type;
-    let transformed = match kind {
-        "ui" => salp_bedrock_catalog::is_transformed_ui(new.source()),
-        _ => salp_bedrock_catalog::is_transformed_revision(new.revision()),
-    };
-    let marked = held.data(salp_bedrock_catalog::TRANSFORMED_KEY).is_some();
-    let instructions = compiled_lightning(catalog, kind).ok_or(())?;
-    if transformed != marked {
-        return Err(());
-    }
-    let embedded = catalog.embedded_languages(kind).ok();
-    let rules = crate::lightning_cache::Rules {
-        instructions: &instructions,
-        embedded: embedded.as_ref(),
-        file_path: path,
-        commands,
-        roots: pack_roots,
-        known_files,
-    };
-    let edited = rules.change(held, &change, &values)?;
-    // They come after the rows of rules, unless those have them already.
-    let (before, declared) = catalog.edited_schema_index_values(kind, &values);
-    if declared != before || edited.is_some() {
-        let entry = edited.as_ref().unwrap_or(held);
-        // One that is gone may have had a row of its own.
-        if !declared.iter().all(|row| entry.has_row(row))
-            || before
-                .iter()
-                .any(|row| !declared.contains(row) && entry.has_row(row))
-        {
-            return Err(());
-        }
-    }
-    Ok(edited)
-}
-
 /// Distinct indexed reference sites, ordered by file and JSON pointer.
 pub struct LensReferences<'a> {
     pub value: String,
@@ -1277,372 +1130,11 @@ pub struct LensReferences<'a> {
 }
 
 /// A kind of named thing plus its name. `group` is an index into the bundled
-/// symbol [`GroupTables`] (schema references ∪ PackSpider ownership).
+/// symbol [`crate::pack_spider::symbols::GroupTables`] (schema references ∪ PackSpider ownership).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypedSymbol {
     pub group: u32,
     pub value: String,
-}
-
-/// Flat SoA for the bundled catalog's symbol graph (~80 `(file type, cache key)`
-/// nodes). Process-static materialization of static catalog data — not a
-/// hit-rate cache over a slow query.
-///
-/// Layout: nodes sorted by `(file_type, cache_key)` for binary search; parallel
-/// `group` ids; CSR `group_nodes` for rename/find-refs; CSR `ownership_nodes`
-/// for undirected PackSpider ownership siblings (reverse/transitive).
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct GroupTables {
-    file_types: Vec<Box<str>>,
-    cache_keys: Vec<Box<str>>,
-    declarations: Vec<bool>,
-    group: Vec<u32>,
-    group_offs: Vec<u32>,
-    group_nodes: Vec<u32>,
-    ownership_offs: Vec<u32>,
-    ownership_nodes: Vec<u32>,
-}
-
-impl GroupTables {
-    fn lookup(&self, file_type: &str, cache_key: &str) -> Option<usize> {
-        let mut lo = 0;
-        let mut hi = self.file_types.len();
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            match cmp_node(
-                self.file_types[mid].as_ref(),
-                self.cache_keys[mid].as_ref(),
-                file_type,
-                cache_key,
-            ) {
-                Ordering::Less => lo = mid + 1,
-                Ordering::Greater => hi = mid,
-                Ordering::Equal => return Some(mid),
-            }
-        }
-        None
-    }
-
-    fn nodes_in_group(&self, group: u32) -> &[u32] {
-        let start = *self.group_offs.get(group as usize).unwrap_or(&0);
-        let end = *self.group_offs.get(group as usize + 1).unwrap_or(&start);
-        self.group_nodes
-            .get(start as usize..end as usize)
-            .unwrap_or(&[])
-    }
-
-    fn ownership_siblings(&self, node: usize) -> &[u32] {
-        let start = *self.ownership_offs.get(node).unwrap_or(&0);
-        let end = *self.ownership_offs.get(node + 1).unwrap_or(&start);
-        self.ownership_nodes
-            .get(start as usize..end as usize)
-            .unwrap_or(&[])
-    }
-}
-
-fn cmp_node(ft_a: &str, key_a: &str, ft_b: &str, key_b: &str) -> Ordering {
-    ft_a.cmp(ft_b).then_with(|| key_a.cmp(key_b))
-}
-
-/// The symbol groups `cargo bedrock-data` compiled into the installed bundle;
-/// empty without Bedrock data.
-fn group_tables() -> &'static GroupTables {
-    static TABLES: std::sync::OnceLock<GroupTables> = std::sync::OnceLock::new();
-    static EMPTY: GroupTables = GroupTables {
-        file_types: Vec::new(),
-        cache_keys: Vec::new(),
-        declarations: Vec::new(),
-        group: Vec::new(),
-        group_offs: Vec::new(),
-        group_nodes: Vec::new(),
-        ownership_offs: Vec::new(),
-        ownership_nodes: Vec::new(),
-    };
-    // Without data the groups are empty for now, and a later call retries.
-    let Ok(data) = salp_bedrock_data::BedrockDataHandle::current() else {
-        return &EMPTY;
-    };
-    TABLES.get_or_init(|| crate::compiled::decode(&data, crate::compiled::SYMBOL_GROUPS))
-}
-
-impl crate::compiled::Validate for GroupTables {
-    /// Every node and group id within the tables, nodes sorted for binary
-    /// search, and both CSRs well formed.
-    fn validate(&self) -> Result<(), String> {
-        let nodes = self.file_types.len();
-        if self.cache_keys.len() != nodes
-            || self.declarations.len() != nodes
-            || self.group.len() != nodes
-        {
-            return Err("symbol groups: node columns differ in length".into());
-        }
-        let sorted = (1..nodes).all(|node| {
-            cmp_node(
-                &self.file_types[node - 1],
-                &self.cache_keys[node - 1],
-                &self.file_types[node],
-                &self.cache_keys[node],
-            ) == Ordering::Less
-        });
-        if !sorted {
-            return Err("symbol groups: nodes out of order".into());
-        }
-        let csr = |offsets: &[u32], members: &[u32], rows: usize| {
-            offsets.len() == rows + 1
-                && offsets.first() == Some(&0)
-                && offsets.is_sorted()
-                && offsets
-                    .last()
-                    .is_some_and(|&last| last as usize == members.len())
-                && members.iter().all(|&member| (member as usize) < nodes)
-        };
-        let groups = self.group_offs.len().saturating_sub(1);
-        if !csr(&self.group_offs, &self.group_nodes, groups)
-            || !self.group.iter().all(|&group| (group as usize) < groups)
-        {
-            return Err("symbol groups: invalid group table".into());
-        }
-        if !csr(&self.ownership_offs, &self.ownership_nodes, nodes) {
-            return Err("symbol groups: invalid ownership table".into());
-        }
-        Ok(())
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// `(file type, symbolKey)` to the `(file type, cache key)` it references.
-pub(crate) type SymbolEdge = ((String, String), (String, String));
-
-#[cfg(any(test, feature = "compile"))]
-/// Groups of `(file type, cache key)` that name one symbol: the schema's
-/// reference edges plus one-per-feature PackSpider ownership.
-#[inline]
-pub(crate) fn compile_group_tables(
-    schema_edges: Vec<SymbolEdge>,
-    instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
-) -> GroupTables {
-    let ownership_edges = pack_spider_ownership_edges(instructions);
-    // Preserve declaration roles before grouping erases edge direction.
-    // Some targets supply suggestions from uses: event triggers suggest
-    // event names, and a flipbook's atlas_tile names a terrain texture.
-    let targets: BTreeSet<_> = schema_edges
-        .iter()
-        .map(|(_, target)| target)
-        .filter(|(kind, key)| {
-            !(crate::index_facts::EVENT_USE_KEYS.contains(&key.as_str())
-                || kind == "flipbookTexture" && key == "texture")
-        })
-        .cloned()
-        .collect();
-    let mut rename_edges = schema_edges;
-    rename_edges.extend(ownership_edges.iter().cloned());
-
-    let (nodes, rename_of) = union_find_nodes(rename_edges);
-
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|&a, &b| cmp_node(&nodes[a].0, &nodes[a].1, &nodes[b].0, &nodes[b].1));
-
-    let mut file_types = Vec::with_capacity(order.len());
-    let mut cache_keys = Vec::with_capacity(order.len());
-    let mut declarations = Vec::with_capacity(order.len());
-    let mut group = Vec::with_capacity(order.len());
-    for &old in &order {
-        file_types.push(nodes[old].0.clone().into_boxed_str());
-        cache_keys.push(nodes[old].1.clone().into_boxed_str());
-        declarations.push(
-            targets.contains(&nodes[old])
-                || nodes[old].1 == crate::pack_spider::declared_identifier_key(&nodes[old].0),
-        );
-        group.push(rename_of[old]);
-    }
-
-    let group_count = group.iter().copied().max().map_or(0, |g| g + 1);
-    let mut group_bucket: Vec<Vec<u32>> = vec![Vec::new(); group_count as usize];
-    for (sorted, &g) in group.iter().enumerate() {
-        group_bucket[g as usize].push(sorted as u32);
-    }
-    let mut group_offs = Vec::with_capacity(group_count as usize + 1);
-    let mut group_nodes = Vec::new();
-    group_offs.push(0);
-    for members in &group_bucket {
-        group_nodes.extend(members);
-        group_offs.push(group_nodes.len() as u32);
-    }
-
-    // Ownership components over the same sorted node ids (undirected).
-    let mut ownership_parent: Vec<u32> = (0..file_types.len() as u32).collect();
-    let find_root = |parent: &mut [u32], mut node: u32| {
-        while parent[node as usize] != node {
-            parent[node as usize] = parent[parent[node as usize] as usize];
-            node = parent[node as usize];
-        }
-        node
-    };
-    for ((ft_a, key_a), (ft_b, key_b)) in &ownership_edges {
-        let Some(a) = lookup_sorted(&file_types, &cache_keys, ft_a, key_a) else {
-            continue;
-        };
-        let Some(b) = lookup_sorted(&file_types, &cache_keys, ft_b, key_b) else {
-            continue;
-        };
-        let (a, b) = (
-            find_root(&mut ownership_parent, a as u32),
-            find_root(&mut ownership_parent, b as u32),
-        );
-        ownership_parent[a as usize] = b;
-    }
-    let mut ownership_comp = vec![0u32; file_types.len()];
-    // Roots are node indices; number them densely in first-seen order.
-    let mut remapped = vec![u32::MAX; file_types.len()];
-    let mut next_comp = 0u32;
-    for (node, comp) in ownership_comp.iter_mut().enumerate() {
-        let root = find_root(&mut ownership_parent, node as u32) as usize;
-        if remapped[root] == u32::MAX {
-            remapped[root] = next_comp;
-            next_comp += 1;
-        }
-        *comp = remapped[root];
-    }
-    let mut ownership_bucket: Vec<Vec<u32>> = vec![Vec::new(); next_comp as usize];
-    for (node, &comp) in ownership_comp.iter().enumerate() {
-        ownership_bucket[comp as usize].push(node as u32);
-    }
-    // Singleton components (no ownership edge) stay empty sibling lists.
-    let mut has_ownership_edge = vec![false; next_comp as usize];
-    for ((ft_a, key_a), (ft_b, key_b)) in &ownership_edges {
-        if let Some(a) = lookup_sorted(&file_types, &cache_keys, ft_a, key_a) {
-            has_ownership_edge[ownership_comp[a] as usize] = true;
-        }
-        if let Some(b) = lookup_sorted(&file_types, &cache_keys, ft_b, key_b) {
-            has_ownership_edge[ownership_comp[b] as usize] = true;
-        }
-    }
-    let mut ownership_offs = Vec::with_capacity(file_types.len() + 1);
-    let mut ownership_nodes = Vec::new();
-    ownership_offs.push(0);
-    for (node, &comp) in ownership_comp.iter().enumerate() {
-        let comp = comp as usize;
-        if has_ownership_edge[comp] {
-            for &member in &ownership_bucket[comp] {
-                if member as usize != node {
-                    ownership_nodes.push(member);
-                }
-            }
-        }
-        ownership_offs.push(ownership_nodes.len() as u32);
-    }
-
-    GroupTables {
-        file_types,
-        cache_keys,
-        declarations,
-        group,
-        group_offs,
-        group_nodes,
-        ownership_offs,
-        ownership_nodes,
-    }
-}
-
-#[cfg(any(test, feature = "compile"))]
-#[inline]
-fn lookup_sorted(
-    file_types: &[Box<str>],
-    cache_keys: &[Box<str>],
-    file_type: &str,
-    cache_key: &str,
-) -> Option<usize> {
-    let mut lo = 0;
-    let mut hi = file_types.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        match cmp_node(
-            file_types[mid].as_ref(),
-            cache_keys[mid].as_ref(),
-            file_type,
-            cache_key,
-        ) {
-            Ordering::Less => lo = mid + 1,
-            Ordering::Greater => hi = mid,
-            Ordering::Equal => return Some(mid),
-        }
-    }
-    None
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// Feature `connect` edges with `shouldFindMultiple: false`.
-#[inline]
-fn pack_spider_ownership_edges(
-    instructions: &BTreeMap<String, crate::pack_spider::PackSpiderInstruction>,
-) -> Vec<SymbolEdge> {
-    let mut edges = Vec::new();
-    for (file_type, instructions) in instructions {
-        for connect in &instructions.connect {
-            if connect.should_find_multiple != Some(false) {
-                continue;
-            }
-            let source = (file_type.clone(), connect.matches.clone());
-            for kind in connect.find.as_slice() {
-                edges.push((source.clone(), (kind.clone(), connect.where_key.clone())));
-            }
-        }
-    }
-    edges
-}
-
-#[cfg(any(test, feature = "compile"))]
-/// Union-find over string-pair nodes. Returns nodes in insertion order and a
-/// parallel group id per node. The id map is build-only; queries use
-/// [`GroupTables`].
-fn union_find_nodes(
-    edges: impl IntoIterator<Item = ((String, String), (String, String))>,
-) -> (Vec<(String, String)>, Vec<u32>) {
-    let mut nodes: Vec<(String, String)> = Vec::new();
-    let mut ids: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut parent: Vec<usize> = Vec::new();
-    let id = |node: (String, String),
-              nodes: &mut Vec<(String, String)>,
-              ids: &mut BTreeMap<(String, String), usize>,
-              parent: &mut Vec<usize>|
-     -> usize {
-        *ids.entry(node.clone()).or_insert_with(|| {
-            nodes.push(node);
-            parent.push(parent.len());
-            parent.len() - 1
-        })
-    };
-    let root = |parent: &mut [usize], mut node: usize| -> usize {
-        while parent[node] != node {
-            parent[node] = parent[parent[node]];
-            node = parent[node];
-        }
-        node
-    };
-    for (source, target) in edges {
-        let source = id(source, &mut nodes, &mut ids, &mut parent);
-        let target = id(target, &mut nodes, &mut ids, &mut parent);
-        let (source, target) = (root(&mut parent, source), root(&mut parent, target));
-        parent[source] = target;
-    }
-    let raw_groups: Vec<u32> = (0..nodes.len())
-        .map(|node| root(&mut parent, node) as u32)
-        .collect();
-    // Compact group ids to 0..count so CSR offsets stay dense; roots are
-    // node indices.
-    let mut remap = vec![u32::MAX; raw_groups.len()];
-    let mut next = 0u32;
-    let groups = raw_groups
-        .into_iter()
-        .map(|g| {
-            if remap[g as usize] == u32::MAX {
-                remap[g as usize] = next;
-                next += 1;
-            }
-            remap[g as usize]
-        })
-        .collect();
-    (nodes, groups)
 }
 
 pub(crate) fn file_contribution(
@@ -1971,12 +1463,11 @@ pub(crate) fn definitions_through(
                 }
                 // One-to-one ownership is expanded undirected below so reverse
                 // and transitive siblings match rename groups.
-                if connect.should_find_multiple == Some(false) {
+                if connect.same_as() {
                     continue;
                 }
-                let fetch_all = connect.should_find_multiple.unwrap_or(true);
                 for kind in connect.find.as_slice() {
-                    for path in reader.find(kind, &connect.where_key, &source_values, fetch_all) {
+                    for path in reader.find(kind, &connect.where_key, &source_values, true) {
                         if path != source_path {
                             targets.insert(DefinitionTargetPath {
                                 path,

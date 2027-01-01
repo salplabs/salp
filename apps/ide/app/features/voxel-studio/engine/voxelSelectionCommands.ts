@@ -1,10 +1,9 @@
-import type { Accessor, Setter } from '@solidjs/signals'
-import type { VoxelClipboard, VoxelClipboardBinding } from '~/shared/voxelClipboardModel'
+import { createSignal } from '@solidjs/signals'
+import type { VoxelClipboard, VoxelClipboardStore } from '~/workbench/editor/voxelClipboardModel'
 import type { BuilderTransform } from '~/features/shared/voxelBuilderTransforms'
-import type { StudioReadCell } from '../../studio/runtime/types'
 import type { VoxelStudioSource } from './studioSource'
-import type { StudioPersistedState, StudioPlacement } from './studioState'
-import type { StudioTool } from '../tools/toolTypes'
+import { placementBounds, type StudioPlacement } from './studioState'
+import { placeTarget, type ToolPointer, type StudioTool, type ToolHost } from '../tools/toolTypes'
 import { OperationTooLargeError } from './shapes'
 import {
   clipboardFromCells,
@@ -14,8 +13,7 @@ import {
   replaceEdits,
   stackEdits,
   transformClipboard,
-  wallEdits,
-  type ReadCell
+  wallEdits
 } from './selectionOps'
 import {
   boxSize,
@@ -23,34 +21,30 @@ import {
   cellKey,
   type Box,
   type Cell,
-  type StudioBlock,
-  type StudioEdit
+  type ReadCell,
+  type StudioBlock
 } from './studioTypes'
 
 /** Selection commands borrow one edit queue and one activation-scoped clipboard. */
 export function createVoxelSelectionCommands(options: {
-  source: VoxelStudioSource
-  persisted: StudioPersistedState
-  snapshotState(): StudioPersistedState
-  activeBlock: StudioReadCell<StudioBlock | null>
-  placement: Accessor<StudioPlacement | null>
-  setPlacement: Setter<StudioPlacement | null>
-  writeHint: Setter<string | null>
-  clipboard: VoxelClipboardBinding
-  commit(edits: StudioEdit[], label: string, operation?: 'move'): Promise<number>
-  notify(message: string, tone?: 'info' | 'error'): void
+  source: Pick<VoxelStudioSource, 'readBox' | 'canEdit'>
+  host: Pick<
+    ToolHost,
+    'selection' | 'setSelection' | 'activeBlock' | 'options' | 'commit' | 'notify' | 'setHint'
+  >
+  clipboard: VoxelClipboardStore
   tool(): StudioTool
   targetCell(): Cell
   lastPointer(): PointerEvent | null
-  followPointer(event: PointerEvent, placement?: StudioPlacement): void
-  setSelection(box: Box | null): void
+  sample(event: PointerEvent): ToolPointer | null
 }) {
-  const { source, activeBlock, placement, setPlacement, writeHint, commit, notify, setSelection } =
-    options
-  const { readVoxelClipboard, writeVoxelClipboard } = options.clipboard
+  const { source, sample, host } = options
+  const { commit } = host
+  const [placement, setPlacement] = createSignal<StudioPlacement | null>(null)
+  const { activeBlock, setHint, notify, setSelection, selection } = host
   const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
   async function readSelection(): Promise<{ box: Box; cells: ReadCell[] } | null> {
-    const box = options.snapshotState().selection
+    const box = selection()
     if (!box) {
       notify('Select a region first (M).', 'error')
       return null
@@ -78,14 +72,13 @@ export function createVoxelSelectionCommands(options: {
   const selectionOps = {
     fill: (block: StudioBlock | null = activeBlock()) =>
       run(async () => {
-        const box = options.snapshotState().selection
+        const box = selection()
         if (!box) return notify('Select a region first (M).', 'error')
         if (!block) return notify('Choose a block first.', 'error')
         await commit(fillEdits(box, block), 'Fill selection')
       }),
-    clear: () =>
+    clear: (box = selection()) =>
       run(async () => {
-        const box = options.snapshotState().selection
         if (!box) return notify('Select a region first (M).', 'error')
         await commit(
           fillEdits(box, null).map(edit => ({ ...edit, voxelData: {} })),
@@ -100,13 +93,13 @@ export function createVoxelSelectionCommands(options: {
       }),
     hollow: () =>
       run(async () => {
-        const box = options.snapshotState().selection
+        const box = selection()
         if (!box) return notify('Select a region first (M).', 'error')
         await commit(hollowEdits(box), 'Hollow')
       }),
     walls: () =>
       run(async () => {
-        const box = options.snapshotState().selection
+        const box = selection()
         if (!box) return notify('Select a region first (M).', 'error')
         const block = activeBlock()
         if (!block) return notify('Choose a block first.', 'error')
@@ -121,25 +114,68 @@ export function createVoxelSelectionCommands(options: {
           read.box,
           direction,
           Math.max(1, Math.min(64, count)),
-          options.snapshotState().options.paste.includeAir
+          host.options().paste.includeAir
         )
         await commit(edits, `Stack ×${count}`)
       })
   }
 
-  async function copySelection(): Promise<boolean> {
+  async function copySelection(cut = false): Promise<boolean> {
     const read = await readSelection()
     if (!read) return false
-    writeVoxelClipboard(clipboardFromCells(read.cells, read.box))
+    options.clipboard.set(clipboardFromCells(read.cells, read.box))
     const size = boxSize(read.box)
     notify(`Copied ${size.x} × ${size.y} × ${size.z}`)
+    if (cut) await selectionOps.clear(read.box)
     return true
   }
 
-  async function cutSelection(): Promise<boolean> {
-    if (!(await copySelection())) return false
-    await selectionOps.clear()
-    return true
+  function followPointer(event: PointerEvent, current = placement()) {
+    if (!current?.follow) return
+    const pointer = sample(event)
+    const target = pointer ? placeTarget(pointer) : null
+    if (!target) return
+    const size = current.clipboard.size
+    const anchor = {
+      x: target.x - Math.floor(size.x / 2),
+      y: target.y,
+      z: target.z - Math.floor(size.z / 2)
+    }
+    if (
+      anchor.x === current.anchor.x &&
+      anchor.y === current.anchor.y &&
+      anchor.z === current.anchor.z
+    )
+      return
+    setPlacement({ ...current, anchor })
+  }
+
+  function placementKey(event: KeyboardEvent, key: string) {
+    if (!placement()) return false
+    const step = event.shiftKey ? 8 : 1
+    const nudges: Record<string, Cell> = {
+      arrowleft: { x: -step, y: 0, z: 0 },
+      arrowright: { x: step, y: 0, z: 0 },
+      arrowup: { x: 0, y: 0, z: -step },
+      arrowdown: { x: 0, y: 0, z: step },
+      pageup: { x: 0, y: step, z: 0 },
+      pagedown: { x: 0, y: -step, z: 0 }
+    }
+    const plain = !event.ctrlKey && !event.metaKey
+    let handled = true
+    if (key === 'escape') cancelPlacement()
+    else if (key === 'enter') void commitPlacement()
+    else if (key === 'r' && plain) transformPlacement('rotate')
+    else if (key === 'x' && event.shiftKey && plain) transformPlacement('mirrorX')
+    else if (key === 'z' && event.shiftKey && plain) transformPlacement('mirrorZ')
+    else if (nudges[key]) nudgePlacement(nudges[key]!)
+    else handled = false
+    if (handled) {
+      event.preventDefault()
+      event.stopPropagation()
+      return true
+    }
+    return false
   }
 
   function startPlacement(
@@ -148,7 +184,7 @@ export function createVoxelSelectionCommands(options: {
     settings: { anchor?: Cell; clear?: Box | null; follow?: boolean } = {}
   ) {
     options.tool().cancel?.()
-    const anchor = settings.anchor ?? options.snapshotState().selection?.min ?? options.targetCell()
+    const anchor = settings.anchor ?? selection()?.min ?? options.targetCell()
     const placed: StudioPlacement = {
       clipboard,
       anchor: { ...anchor },
@@ -158,11 +194,11 @@ export function createVoxelSelectionCommands(options: {
     }
     setPlacement(placed)
     const pointer = options.lastPointer()
-    if (pointer) options.followPointer(pointer, placed)
+    if (pointer) followPointer(pointer, placed)
   }
 
   async function pasteClipboard(): Promise<boolean> {
-    const clipboard = readVoxelClipboard()
+    const clipboard = options.clipboard.get()
     if (!clipboard?.blocks.length) {
       notify('The clipboard is empty. Select a region and copy it first.', 'error')
       return false
@@ -213,11 +249,7 @@ export function createVoxelSelectionCommands(options: {
   async function commitPlacement(keep = false) {
     const current = placement()
     if (!current) return
-    const edits = placementEdits(
-      current.clipboard,
-      current.anchor,
-      options.snapshotState().options.paste.includeAir
-    )
+    const edits = placementEdits(current.clipboard, current.anchor, host.options().paste.includeAir)
     if (current.clear) {
       // Reverse twice to prepend the clears without shifting every edit for each cell.
       edits.reverse()
@@ -238,17 +270,9 @@ export function createVoxelSelectionCommands(options: {
     const outside = current.clear ? 0 : edits.filter(edit => !source.canEdit(edit)).length
     if (!keep) {
       setPlacement(null)
-      writeHint(null)
+      setHint(null)
     }
-    const size = current.clipboard.size
-    setSelection({
-      min: { ...current.anchor },
-      max: {
-        x: current.anchor.x + size.x - 1,
-        y: current.anchor.y + size.y - 1,
-        z: current.anchor.z + size.z - 1
-      }
-    })
+    setSelection(placementBounds(current))
     await commit(edits, current.label, current.clear ? 'move' : undefined)
     if (outside)
       notify(
@@ -260,19 +284,22 @@ export function createVoxelSelectionCommands(options: {
   function cancelPlacement() {
     if (!placement()) return false
     setPlacement(null)
-    writeHint(null)
+    setHint(null)
     return true
   }
 
   return {
     selectionOps,
-    copySelection,
-    cutSelection,
+    copySelection: () => copySelection(),
+    cutSelection: () => copySelection(true),
     pasteClipboard,
     moveSelection,
     duplicateSelection,
     transformPlacement,
-    nudgePlacement,
+    placement,
+    setPlacement,
+    followPointer,
+    placementKey,
     commitPlacement,
     cancelPlacement
   }

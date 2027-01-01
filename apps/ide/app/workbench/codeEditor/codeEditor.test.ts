@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
-import { setKeybindOverride } from '~/utils/actions'
-import { resetPreference, updatePreference } from '~/utils/idePreferences'
-import { useIdeWorkspace } from '../editor/useIdeWorkspace'
-import { createDocumentResource } from '../resources/documentResource'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
-import { commitDocumentTransaction } from '../resources/resourceCollection'
+import { setKeybindOverride } from '~/shell/actions/keybinds'
+import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
+import { createDocumentResource } from '~/workbench/resources/documentResource'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { commitDocumentTransaction } from '~/workbench/resources/resourceCollection'
 import { textureCardMarkdown, texturePreview, textureReferenceAt } from './texturePreview'
 
 const drawWithGpu = vi.hoisted(() => vi.fn())
@@ -460,7 +460,7 @@ it('restores nested folds only for the same live tab and text', () => {
 })
 
 it('colors an already open file on local discovery and keeps its edits without a server', async () => {
-  const { setEditorLanguages } = await import('../../extensions/languages')
+  const { setEditorLanguages } = await import('~/extensions/languages')
   const { editor, insert, text, press } = openEditor({
     filePath: 'sky.glsl',
     modelValue: 'uniform vec3 sky;'
@@ -499,4 +499,59 @@ it('reserves software keyboard space only for files on touch screens', () => {
   touch.flush()
   expect(touch.vertical.elementSize).toBe(touch.layout.height + touch.height - touch.lineHeight)
   expect(openEditor({ isField: true }).editor.view.options.scrollBeyondLastLine).toBe(false)
+})
+
+it('keeps unsaved text, history and selection when the host reuses its view', () => {
+  const first = openFile('first.txt', 'abc')
+  const second = openFile('second.txt', 'other')
+  let resource = first
+  const states = new Map<string, object>()
+  const shown = openEditor(
+    {},
+    {
+      document: () => resource,
+      viewState: () => {
+        const { path } = resource
+        return {
+          saved: () => states.get(path) ?? {},
+          connect: read => () => void states.set(path, read())
+        }
+      }
+    }
+  )
+  const { view } = shown.editor
+  shown.insert(3, '!')
+  shown.select(2)
+  shown.host.close()
+  resource = second
+  shown.host.mount(shown.parent)
+  expect(shown.editor.view).toBe(view)
+  expect(shown.text()).toBe('other')
+  resource = first
+  shown.host.update()
+  expect(shown.text()).toBe('abc!')
+  expect(shown.selection()).toEqual([2])
+  shown.editor.undo()
+  expect(shown.text()).toBe('abc')
+})
+
+it('keeps the language document open across changes of feature mode', async () => {
+  const { client, server } = await connectProject()
+  const shown = openEditor({
+    modelValue: '{}',
+    filePath: 'a.json',
+    lspClient: client,
+    lspUri: uriOf('a.json')
+  })
+  const file = shown.editor.file
+  expect(file).toBeTruthy()
+  shown.update({ lspFeatureMode: 'base' })
+  expect(shown.editor.features).toBeNull()
+  expect(client.documents.get(uriOf('a.json'))).toBe(file)
+  shown.update({ lspFeatureMode: 'interactive' })
+  expect(shown.editor.file).toBe(file)
+  expect(server.methods().filter(method => method === 'textDocument/didOpen')).toHaveLength(1)
+  expect(server.methods()).not.toContain('textDocument/didClose')
+  shown.host.close()
+  expect(client.documents.get(uriOf('a.json'))).toBeUndefined()
 })

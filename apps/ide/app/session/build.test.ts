@@ -1,6 +1,6 @@
 import { flush } from '@solidjs/signals'
 import { expect, it } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBuild } from './build'
 

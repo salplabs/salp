@@ -1,6 +1,6 @@
 import { editorServices } from '../../../../test/editorServices'
 import { savesText, savesWith } from '../../../../test/savedFiles'
-import { rememberEditorPanels } from '../../../workbench/panels/editorPanelLayoutCache'
+import { rememberEditorPanels } from '~/workbench/editorPanels/editorPanelLayoutCache'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
@@ -9,26 +9,26 @@ import { ModelStudioView } from './ModelEditor'
 import { createSignal, flush, Loading } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import { createEffect as observeEffect } from '@solidjs/signals'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import {
   animationEvents,
   parseAnimationDocument,
   parseGeometryDocument
 } from '@salplabs/editor-model'
-import { acquireLinkedFiles } from '../../../workbench/editor/linkedFiles'
-import { EditorResourceRegistry } from '../../../workbench/resources/editorResourceStore'
+import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import {
   createDocumentResource,
   createProjectDocumentResource,
   createPreviewResource
-} from '../../../workbench/resources/editorResources'
-import { acquireModelResource, snapshotModelResourceState } from '../modelEditorResource'
+} from '~/workbench/resources/editorResources'
+import { acquireModelResource } from '../modelEditorResource'
 import type { ModelPaneModel } from './contracts'
 import { createPartActions } from './partActions'
 import type { PartsSelection } from './partsSelection'
 import { loadModelViewer } from '../loadModelViewer'
-import { opens } from '../../studio/ui/opens.fixture'
+import { opens } from '~/workbench/studio/ui/opens.fixture'
 import { useModelRuntime } from './useModelRuntime'
 import { ModelViewport } from './ModelViewport'
 import type { ViewerHandle } from '../runtime/preview/types'
@@ -138,7 +138,7 @@ vi.mock('../previewAssets', () => ({
   resolvePreviewAssetsFromCache: async () => null,
   resolveGroupedPreviewAssets: vi.fn(async () => null)
 }))
-vi.mock('../../../utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
   bedrockFileType: (path: string) => (path.startsWith('BP/blocks/') ? 'block' : 'geometry')
 }))
@@ -309,7 +309,7 @@ async function fixture(
   const resource = owner.resource
   let openResource: typeof resource | undefined = resource
   await resource.load(
-    snapshotModelResourceState({
+    {
       geometry: parseGeometryDocument(JSON.parse(geometrySource)),
       geometrySourceSnapshot: geometrySource,
       geometryPath,
@@ -319,7 +319,7 @@ async function fixture(
       animationDirty: false,
       locks: {},
       selection: { geometry: 0, bone: 'root', cube: 0, locator: null, face: 'north' }
-    }),
+    },
     { publish: false }
   )
   const preview = createPreviewResource<ViewerHandle>('preview:model', value => value.dispose())
@@ -358,6 +358,8 @@ async function fixture(
     previewResource: preview,
     seedIdentifier: null,
     context: {
+      readBytes: async () => new Uint8Array(),
+      requestModelAssets: async () => ({ seedIdentifiers: [], owners: [] }),
       readText: async (path: string) => {
         const text = live(path)
         if (text === undefined && options.entity) throw new DOMException(path, 'NotFoundError')
@@ -379,10 +381,21 @@ async function fixture(
               disk.set(path, text)
             },
             requestFeatureVisual: async () => ({
-              type: 'model',
-              owner: { path: entityPath, texturePaths: [] }
-            }),
-            requestModelAssets: async () => ({ owners: [] })
+              type: 'model' as const,
+              owner: {
+                path: entityPath,
+                kind: 'clientEntity',
+                geometries: [],
+                texturePaths: [],
+                animationIdentifiers: [],
+                animationPaths: [],
+                unresolvedAnimationIdentifiers: [],
+                animationControllerPaths: [],
+                renderControllerIdentifiers: [],
+                renderControllerPaths: [],
+                unresolvedRenderControllerIdentifiers: []
+              }
+            })
           }
         : {}),
       ...(options.block
@@ -390,7 +403,6 @@ async function fixture(
             writeText: async (path: string, text: string) => {
               disk.set(path, text)
             },
-            requestModelAssets: async () => ({ owners: [] }),
             requestTextureFiles: async (references: string[]) =>
               references.map(path => `RP/${path}.png`),
             requestWorldBlocks: async () => ({
@@ -1297,4 +1309,48 @@ it('opens when the viewport cannot start', async () => {
   load.mockRejectedValue(new Error('no graphics card'))
   const f = await fixture(true, { entity: 'demo:test', isViewerBroken: true })
   await opens(() => f.result.queryByRole('status', { name: 'Loading Model Studio' }))
+})
+
+it('renames the requested outliner bone while another bone is selected', async () => {
+  const f = await fixture()
+  const api = f.runtime().api!
+  const actions = api.outlinerModel().actions
+  actions.addBone(false)
+  await api.exposed.flush()
+  await settledTick()
+  const history = f.resource.history.undoSize
+  const channels = () =>
+    Object.keys(f.resource.snapshot().value!.animation!.animations['animation.test']!.bones)
+  const other = api.currentBone()!.name
+  expect(other).not.toBe('root')
+  actions.rename({ kind: 'bone', bone: 'root' }, 'body')
+  await api.exposed.flush()
+  await settledTick()
+  expect(api.bones().map(bone => bone.name)).toEqual(['body', other])
+  expect(channels()).toEqual(['body'])
+  expect(f.resource.history.undoSize).toBe(history + 1)
+  expect(api.currentBone()?.name).toBe('body')
+  await api.exposed.undo()
+  await settledTick()
+  expect(api.bones().map(bone => bone.name)).toEqual(['root', other])
+  expect(channels()).toEqual(['root'])
+  await api.exposed.redo()
+  await settledTick()
+  expect(api.currentBone()?.name).toBe('body')
+  expect(channels()).toEqual(['body'])
+})
+
+it('renames the requested outliner locator while its bone is selected', async () => {
+  const f = await fixture()
+  const api = f.runtime().api!
+  const actions = api.outlinerModel().actions
+  const name = 'mouth'
+  actions.setSelection([], { kind: 'bone', bone: 'root' })
+  await settledTick()
+  expect(api.selectedLocatorName()).toBeNull()
+  actions.rename({ kind: 'locator', bone: 'root', name }, 'hand')
+  await api.exposed.flush()
+  await settledTick()
+  expect(Object.keys(api.currentBone()!.locators!)).toEqual(['hand'])
+  expect(api.selectedLocatorName()).toBe('hand')
 })

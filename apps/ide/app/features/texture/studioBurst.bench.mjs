@@ -1,20 +1,17 @@
 // Bundle this file for Node with esbuild, then run with --expose-gc.
-// Compare the previous flat implementation and the sparse one in the same engine.
 import { getHeapStatistics } from 'node:v8'
 import {
   createSprite,
   SpriteDocument,
   TiledImage,
   spriteToStrip,
-  spriteStripRegions,
-  patchSpriteStrip
+  spriteStripRegions
 } from '@salplabs/editor-texture/sprite'
 import { makeImageData } from '@salplabs/asset-source/imageData'
 import { StudioDelta } from './model/texturePixels'
 import { createPixelPatchHistory } from './pixelHistory'
 
 const linked = process.argv.includes('--linked')
-const sparse = process.argv[2] === 'sparse'
 for (const [size, count] of [
   [16, 1],
   [512, 4],
@@ -48,21 +45,9 @@ for (const [size, count] of [
     const gesture = doc.begin('brush')
     gesture.pixels('l0', 'f1').set(revision % size, 2, 0xff000000 + revision)
     const change = gesture.commit()
-    if (sparse) current = new StudioDelta(before, spriteStripRegions(doc.sprite, change), revision)
-    else {
-      const strip = patchSpriteStrip(
-        doc.sprite,
-        { width: size, height: size * frames.length, rgba: before.imageData.data },
-        change
-      )
-      history.hintPatch(revision - 1, revision, strip.dirty)
-      current = {
-        imageData: makeImageData(size, size * frames.length, strip.rgba),
-        contentRevision: revision
-      }
-    }
+    current = new StudioDelta(before, spriteStripRegions(doc.sprite, change), revision)
     history.push({ before, after: current })
-    if (linked && sparse) {
+    if (linked) {
       void current.readPixels().data[0]
       if (!current.previous) throw Error('Material read flattened the strip')
     }
@@ -95,12 +80,7 @@ for (const [size, count] of [
     await new Promise(resolve => setImmediate(resolve))
     global.gc()
     await new Promise(resolve => setImmediate(resolve))
-    console.log(
-      process.argv[2],
-      size,
-      'settled buffers',
-      process.memoryUsage().arrayBuffers - buffers
-    )
+    console.log('sparse', size, 'settled buffers', process.memoryUsage().arrayBuffers - buffers)
   }
   for (const [name, times] of [
     ['edit', samples],
@@ -108,7 +88,7 @@ for (const [size, count] of [
   ]) {
     times.sort((a, b) => a - b)
     console.log(
-      process.argv[2],
+      'sparse',
       size,
       name,
       ...[0.5, 0.95, 1].map(q => times[Math.ceil(times.length * q) - 1].toFixed(5)),

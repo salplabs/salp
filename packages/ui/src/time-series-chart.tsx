@@ -1,7 +1,7 @@
 import { createMemo, createSignal, createEffect, For, Show, onSettled } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { sampleAt, SeriesPlot, type TimeSeriesData, type TimeSeriesStyle } from './time-series'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 
 const palette = [
   '--color-sky-400',
@@ -15,7 +15,7 @@ const axis = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFrac
 export function formatMetric(value: number | string) {
   return typeof value === 'string' ? value : Number.isFinite(value) ? number.format(value) : '–'
 }
-export type TimeSeriesChartProps = {
+type TimeSeriesChartProps = {
   title: string
   icon?: string
   data: TimeSeriesData

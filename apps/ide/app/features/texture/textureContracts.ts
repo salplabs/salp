@@ -1,8 +1,8 @@
-import type { TextureSetupRequest } from '~/shared/assets/textureCreation'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
+import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import type { ToolId } from '@salplabs/editor-texture/sprite'
 import type { TgaViewMode } from '@salplabs/editor-texture'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeTextureTab extends IdeTabBase {
   kind: 'image'
@@ -10,7 +10,7 @@ export interface IdeTextureTab extends IdeTabBase {
   textureSetPath?: string
 }
 
-export type IdeTextureTabInput = {
+type IdeTextureTabInput = {
   id?: string
   path: string
   textureSetPath?: string | null
@@ -34,17 +34,13 @@ export function reuseTextureTab(tab: IdeTextureTab, input: IdeTextureTabInput): 
   if (input.textureSetPath !== undefined) tab.textureSetPath = input.textureSetPath ?? undefined
 }
 
-export type TextureEditorCapabilities = {
+type TextureEditorCapabilities = {
   setTool?: (tool: ToolId) => void
   openAdjustmentDialog?: (kind: 'hue' | 'saturation' | 'brightness' | 'contrast') => void
   openResizeCanvasDialog?: () => void
   flip?: (axis: 'horizontal' | 'vertical') => void
   rotate?: (turns: 1 | 2 | 3) => void
-  copySelection?: () => boolean | Promise<boolean> | undefined
-  cutSelection?: () => boolean | Promise<boolean> | undefined
-  pasteClipboard?: () => boolean | Promise<boolean> | undefined
   deleteSelection?: () => void
-  selectAll?: () => void
   deselect?: () => void
   invertSelection?: () => void
   toggleGrid?: () => void
@@ -54,7 +50,7 @@ export type TextureEditorCapabilities = {
   swapColors?: () => void
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     image: IdeTextureTab
   }

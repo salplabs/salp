@@ -1114,9 +1114,9 @@ mod tests {
 mod layered_tests {
     use crate::{
         BedrockProjectFile, BedrockProjectSettings, Layers, PackRoots, ProjectIndexSession,
-        VanillaLayer, WorldBlockSource,
+        VanillaLayer,
     };
-    use salp_protocol::{MinecraftEdition, VanillaVersion};
+    use salp_protocol::{MinecraftEdition, VanillaVersion, WorldBlockSource};
 
     fn file(path: &str, source: &str) -> BedrockProjectFile {
         BedrockProjectFile {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flush } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { salpDrag } from '../drag'
+import { salpDrag } from './drag'
 import { bindEditorDropTarget, installFileDropMonitor, salpDropHover } from './dnd'
 import { dragOnto } from './dndTesting'
 

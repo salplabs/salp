@@ -8,7 +8,7 @@ export interface PickerItem {
   readonly value: unknown
 }
 
-export interface PickerQuestion {
+interface PickerQuestion {
   readonly label: string
   /** Where the list goes. A sheet at the bottom of a phone doesn't need it. */
   readonly anchor: DOMRect

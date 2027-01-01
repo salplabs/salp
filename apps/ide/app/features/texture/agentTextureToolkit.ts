@@ -1,3 +1,13 @@
+import { packRgba, pixelView } from '@salplabs/editor-texture/sprite'
+import {
+  boneColors,
+  colorHistogram,
+  parsePalette,
+  resolveColor,
+  rgbaHex,
+  transparentShare,
+  uniqueColorCount
+} from './agentTextureColors'
 import { validateTextureOperation } from '@salplabs/agent-host/textureContracts'
 import { makeImageData } from '@salplabs/asset-source/imageData'
 import {
@@ -17,13 +27,7 @@ import type {
   TextureOperation,
   TextureToolkit,
   ToolkitGeometry
-} from '~/workbench/agent/textureToolkit'
-
-/**
- * Texture editing for the agent, on the same pixel helpers as the texture editor and the same box-UV
- * mapping as the model preview, so what the agent paints lands where the user sees it. Pure: images
- * come in decoded and go out as `ImageData`; reading, writing and rendering previews is the host's job.
- */
+} from '~/workbench/agent/tools/textureToolkit'
 
 /**
  * Every textured face of a geometry, in pixels of a texture `scale` times the geometry's
@@ -87,94 +91,6 @@ export function resolveFaces(
       : `No bone "${bone}". Bones: ${bones.join(', ')}.`
   }
   return found
-}
-
-function parseHex(value: string): Rgba | null {
-  const hex = value.trim().replace(/^#/, '')
-  if (!/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) return null
-  const channel = (index: number) => Number.parseInt(hex.slice(index, index + 2), 16)
-  return [channel(0), channel(2), channel(4), hex.length === 8 ? channel(6) : 255]
-}
-
-export function rgbaHex(rgba: Rgba | readonly number[]): string {
-  const hex = (value: number) => value.toString(16).padStart(2, '0')
-  const base = `#${hex(rgba[0]!)}${hex(rgba[1]!)}${hex(rgba[2]!)}`
-  return rgba[3] === 255 ? base : `${base}${hex(rgba[3]!)}`
-}
-
-export function parsePalette(value: unknown): Palette | string {
-  const palette: Palette = new Map()
-  if (value === undefined || value === null) return palette
-  if (typeof value !== 'object' || Array.isArray(value))
-    return 'palette must map names to #RRGGBB or #RRGGBBAA colors.'
-  for (const [name, color] of Object.entries(value as Record<string, unknown>)) {
-    const rgba = typeof color === 'string' ? parseHex(color) : null
-    if (!rgba) return `Palette color "${name}" must be #RRGGBB or #RRGGBBAA.`
-    palette.set(name, rgba)
-  }
-  return palette
-}
-
-/** A palette name, `#RRGGBB(AA)` or `transparent`. With a strict palette, only palette colors pass. */
-function resolveColor(value: unknown, palette: Palette, strict: boolean): Rgba | string {
-  if (typeof value !== 'string' || !value.trim()) return 'color must be a palette name or #RRGGBB.'
-  const named = palette.get(value)
-  if (named) return named
-  const rgba = value === 'transparent' ? ([0, 0, 0, 0] as Rgba) : parseHex(value)
-  if (!rgba) return `Unknown color "${value}". Use a palette name or #RRGGBB.`
-  if (
-    strict &&
-    rgba[3] > 0 &&
-    ![...palette.values()].some(entry => entry.every((channel, index) => channel === rgba[index]))
-  ) {
-    return `${value} is not in the palette. Use one of: ${[...palette.keys()].join(', ')}.`
-  }
-  return rgba
-}
-
-/** Most frequent colors first, for summaries and style references. */
-export function colorHistogram(image: ImageData, limit = 16): { hex: string; count: number }[] {
-  const counts = new Map<number, number>()
-  const data = image.data
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] === 0) continue
-    const key =
-      ((data[index]! << 24) |
-        (data[index + 1]! << 16) |
-        (data[index + 2]! << 8) |
-        data[index + 3]!) >>>
-      0
-    counts.set(key, (counts.get(key) ?? 0) + 1)
-  }
-  return [...counts]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([key, count]) => ({
-      hex: rgbaHex([(key >>> 24) & 255, (key >>> 16) & 255, (key >>> 8) & 255, key & 255]),
-      count
-    }))
-}
-
-export function uniqueColorCount(image: ImageData): number {
-  const seen = new Set<number>()
-  const data = image.data
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] === 0) continue
-    seen.add(
-      ((data[index]! << 24) |
-        (data[index + 1]! << 16) |
-        (data[index + 2]! << 8) |
-        data[index + 3]!) >>>
-        0
-    )
-  }
-  return seen.size
-}
-
-export function transparentShare(image: ImageData): number {
-  let clear = 0
-  for (let index = 3; index < image.data.length; index += 4) if (image.data[index] === 0) clear++
-  return clear / (image.width * image.height)
 }
 
 type Rect = { x: number; y: number; w: number; h: number }
@@ -392,23 +308,14 @@ function apply(state: State, operation: TextureOperation): string | null {
       for (const area of areas) {
         const sx = (local ? area.x : 0) + x
         const sy = (local ? area.y : 0) + y
-        const before = new Uint8ClampedArray(state.image.data)
         floodFill(state.image, sx, sy, rgba, {
           tolerance,
+          changed: state.changed,
           canPaint: (px, py) =>
             (!local ||
               (px >= area.x && py >= area.y && px < area.x + area.w && py < area.y + area.h)) &&
             (!state.selection || !!state.selection[py * state.image.width + px])
         })
-        for (let index = 0; index < before.length; index += 4) {
-          if (
-            before[index] !== state.image.data[index] ||
-            before[index + 1] !== state.image.data[index + 1] ||
-            before[index + 2] !== state.image.data[index + 2] ||
-            before[index + 3] !== state.image.data[index + 3]
-          )
-            state.changed.add(index / 4)
-        }
       }
       return null
     }
@@ -498,45 +405,17 @@ function apply(state: State, operation: TextureOperation): string | null {
         operation.add === true && state.selection
           ? state.selection
           : new Uint8Array(state.image.width * state.image.height)
-      if (operation.color !== undefined) {
-        const rgba = resolveColor(operation.color, state.palette, false)
-        if (typeof rgba === 'string') return rgba
-        const data = state.image.data
-        for (const area of areas) {
-          for (
-            let y = Math.max(0, area.y);
-            y < Math.min(state.image.height, area.y + area.h);
-            y++
-          ) {
-            for (
-              let x = Math.max(0, area.x);
-              x < Math.min(state.image.width, area.x + area.w);
-              x++
-            ) {
-              const offset = (y * state.image.width + x) * 4
-              if (
-                data[offset] === rgba[0] &&
-                data[offset + 1] === rgba[1] &&
-                data[offset + 2] === rgba[2] &&
-                data[offset + 3] === rgba[3]
-              )
-                mask[y * state.image.width + x] = 1
-            }
-          }
-        }
-      } else {
-        if (operation.face === undefined && operation.region === undefined)
-          return 'select needs region, face, color, or all: true.'
-        for (const area of areas) {
-          for (
-            let y = Math.max(0, area.y);
-            y < Math.min(state.image.height, area.y + area.h);
-            y++
-          ) {
-            for (let x = Math.max(0, area.x); x < Math.min(state.image.width, area.x + area.w); x++)
-              mask[y * state.image.width + x] = 1
-          }
-        }
+      const rgba =
+        operation.color === undefined ? null : resolveColor(operation.color, state.palette, false)
+      if (typeof rgba === 'string') return rgba
+      if (!rgba && !local) return 'select needs region, face, color, or all: true.'
+      const color = rgba && packRgba(...rgba)
+      const pixels = color === null ? null : pixelView(state.image.data)
+      for (const area of areas) {
+        eachPixel(state.image, area, (x, y) => {
+          const index = y * state.image.width + x
+          if (!pixels || pixels[index] === color) mask[index] = 1
+        })
       }
       state.selection = mask
       return null
@@ -635,46 +514,6 @@ export function blockOutTexture(
     }
   }
   return image
-}
-
-/** Distinct, muted colors for bones that have none given. */
-export function boneColors(bones: readonly string[], given: Palette): Map<string, Rgba> {
-  const colors = new Map<string, Rgba>()
-  bones.forEach((bone, index) => {
-    const named = given.get(bone)
-    if (named) {
-      colors.set(bone, named)
-      return
-    }
-    const hue = (index * 137.508) % 360
-    const [r, g, b] = hslToRgb(hue, 0.35, 0.55)
-    colors.set(bone, [r, g, b, 255])
-  })
-  return colors
-}
-
-function hslToRgb(hue: number, saturation: number, lightness: number): [number, number, number] {
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
-  const segment = hue / 60
-  const second = chroma * (1 - Math.abs((segment % 2) - 1))
-  const [r, g, b] =
-    segment < 1
-      ? [chroma, second, 0]
-      : segment < 2
-        ? [second, chroma, 0]
-        : segment < 3
-          ? [0, chroma, second]
-          : segment < 4
-            ? [0, second, chroma]
-            : segment < 5
-              ? [second, 0, chroma]
-              : [chroma, 0, second]
-  const match = lightness - chroma / 2
-  return [
-    Math.round((r + match) * 255),
-    Math.round((g + match) * 255),
-    Math.round((b + match) * 255)
-  ]
 }
 
 function geometryOf(geometry: EditableGeometry): ToolkitGeometry {

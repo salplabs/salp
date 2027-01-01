@@ -1,5 +1,5 @@
 import { useModelSelectionState } from './runtime/useModelSelectionState'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import {
   createMemo as createDerived,
   createSignal as createCell,
@@ -67,9 +67,8 @@ function createContext() {
     currentBone,
     currentLocator,
     selectedCubes,
-    setSelectedBoneName,
     selectedLocatorName,
-    setSelectedLocatorName,
+    applyOutlinerSelection: ({ name }) => setSelectedLocatorName(name),
     lockedElements,
     setLockedElements,
     animationDocument,
@@ -77,8 +76,8 @@ function createContext() {
     mutate: action => action(),
     isElementLocked: () => false,
     emitState: vi.fn(),
-    applyAnimationDocument: vi.fn(),
-    renameOutlinerKeys: vi.fn(),
+    applyAnimationDocument: (next, commit) => commit(next),
+    renameOutlinerKeys: (_, to) => setSelectedBoneName(to),
     locatorPatch: () => null,
     cubePatch: () => null,
     bonePatch: () => null

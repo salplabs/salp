@@ -1,7 +1,7 @@
 import { editorServices } from '../../../test/editorServices'
-import { layerFilePathFor } from '~/utils/studioFiles'
+import { layerFilePathFor } from '~/workbench/editor/studioFiles'
 import { savesBytes, savesText } from '../../../test/savedFiles'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   acquireTextureResource,
@@ -53,7 +53,6 @@ async function fixture(aliases = false) {
     })
   })
   store.bindServices(services)
-  store.bindServices(services)
   const handle = acquireTextureSetResource(path, store)
   expect(await handle.resource.ensureLoaded()).toBe(true)
   return {
@@ -72,12 +71,12 @@ async function fixture(aliases = false) {
 it('shares canonical pixels and chronological history across direct and set views even when pane revisions match', async () => {
   const f = await fixture()
   const direct = acquireTextureResource(f.color, f.store)
-  const version = f.resource.mapRevision.value
-  await f.resource.commit(state(7, 1))
+  const version = f.resource.revision.value
+  await f.resource.activeTexture.value!.commit(state(7, 1))
   await direct.resource.commit(state(9, 1))
   expect(f.resource.value.value).toBe(direct.resource.value.value)
   expect(f.resource.value.value?.imageData.data[0]).toBe(9)
-  expect(f.resource.mapRevision.value).toBeGreaterThan(version)
+  expect(f.resource.revision.value).toBeGreaterThan(version)
   expect(direct.resource.history.undoSize).toBe(2)
   await f.resource.undo()
   expect(direct.resource.value.value?.imageData.data[0]).toBe(7)
@@ -129,10 +128,10 @@ it('preflights every pixel peer before direct grouped undo and follows later dir
 it('retains detached dirty maps for canonical save/recovery and preserves unknown JSON when changing references', async () => {
   const f = await fixture()
   await f.resource.selectLayer('normal')
-  await f.resource.commit(state(8))
+  await f.resource.activeTexture.value!.commit(state(8))
   expect(await f.resource.updateTextureSetLayer('normal', 'other')).toBe(true)
   await whenSettled()
-  expect(f.resource.sourceDocument.value?.source.value).toContain('"unknown":{"keep":true}')
+  expect(f.resource.sourceDocument.source.value).toContain('"unknown":{"keep":true}')
   expect(f.resource.imageDataForLayer('normal')?.data[0]).toBe(3)
   const detached = f.store.forPath(f.normal).find(resource => resource.kind === 'binary')!
   expect(detached.dirty.value).toBe(true)
@@ -249,4 +248,19 @@ it('moves the rejected layers of a renamed texture to the trash', async () => {
   expect(deleteFile).toHaveBeenCalledExactlyOnceWith(layerFilePathFor('RP/moved/a.tga'))
   await whenSettled()
   expect(texture.rejectedLayers()).toBeNull()
+})
+
+it('saves the original map and its flipbook after switching to another map', async () => {
+  const f = await fixture()
+  const color = f.resource.activeTexture.value!
+  const sidecar = color.setFlipbookDocument('RP/textures/flipbook_textures.json')!
+  await sidecar.flush()
+  await sidecar.commit('[{"atlas_tile":"stone"}]', { allowInvalid: true })
+  await color.commit(state(7))
+  expect(await f.resource.selectLayer('normal')).toBe(true)
+  expect(await f.resource.save()).toBe(true)
+  expect(f.writes).toEqual([f.color])
+  expect(sidecar.snapshot().source).toBe('[{"atlas_tile":"stone"}]')
+  expect(sidecar.snapshot().dirty).toBe(false)
+  expect(f.resource.hasUnsavedChangesNow()).toBe(false)
 })

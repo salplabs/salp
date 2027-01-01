@@ -5,15 +5,15 @@ import type {
   TransactionResource,
   WorkspaceResource
 } from '@salplabs/ide-core/workspace'
-import type { ReadonlyPort } from '~/runtime/ports'
-import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
+import type { ReadonlyPort } from './ports'
+import type { PreviewRuntimeHost } from '~/workbench/editorPanels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
-import type { DocumentHistory } from '../editor/documentHistory'
+import type { DocumentHistory } from '~/workbench/editor/documentHistory'
 import type { EditorServices, FileServices } from './editorServices'
 import type { DiskRead } from './fileSync'
 import type { OpenFile } from './openFiles'
-import type { SavedBinary, SaveResult } from '~/utils/documentWriter'
-import type { HistorySelections, ReversibleHistory } from '../editor/history'
+import type { SavedBinary, SaveResult } from '~/files/documentWriter'
+import type { HistorySelections, ReversibleHistory } from '~/workbench/editor/history'
 
 export type EditorResourceKind =
   | 'document'

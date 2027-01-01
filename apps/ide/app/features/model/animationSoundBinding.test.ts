@@ -4,8 +4,8 @@ import {
   createSignal as createCell,
   createSignal as createShallowCell
 } from '@solidjs/signals'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import type { AnimationDocument } from '@salplabs/editor-model'
 import { captureOwnedOperation, WorkspaceController } from '@salplabs/ide-core/workspace'
@@ -72,14 +72,10 @@ function setup() {
     effects?.isCurrent() ? effects : (effects = createEntityEffectSet(context as never))
   const [sidePanel, setSidePanel] = createCell<'animate' | 'none' | 'texture'>('animate')
   const [tool, writeTool] =
-    createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>('select')
+    createCell<import('./runtime/modelViewSettings').ModelEditTool>('select')
   const [selectedBoneName, setSelectedBoneName] = createCell<string | null>(null)
-  const [, setSelectedBoneGroup] = createCell<string[]>([])
-  const [, setSelectedCubeIndex] = createCell<number | null>(null)
-  const [, setSelectedLocatorName] = createCell<string | null>(null)
   const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
   const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
-  const [animationIds, setAnimationIds] = createCell<string[]>(['walk'])
   const [selectedAnimation, setSelectedAnimation] = createCell<string | null>('walk')
   const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
   const options = {
@@ -94,10 +90,6 @@ function setup() {
     writeTool,
     bones: createDerived(() => []),
     selectedBoneName,
-    setSelectedBoneName,
-    setSelectedBoneGroup,
-    setSelectedCubeIndex,
-    setSelectedLocatorName,
     currentElementLocked: () => false,
     selectBoneByName: vi.fn(),
     activeGeometry: createDerived(() => null),
@@ -107,8 +99,6 @@ function setup() {
     setAnimationDocument,
     activeAnimationPath,
     setActiveAnimationPath,
-    animationIds,
-    setAnimationIds,
     selectedAnimation,
     setSelectedAnimation,
     animateStatus,
@@ -117,7 +107,9 @@ function setup() {
     emitState: vi.fn(),
     getPreviewPanel: () => ({ getViewer: () => viewer, getEffects }),
     isElementLocked: () => false,
-    selectBone: vi.fn(),
+    selectKeyBone: setSelectedBoneName,
+    selectPosedBone: setSelectedBoneName,
+    selectedBoneNameNow: selectedBoneName,
     applyAnimationEdit: (document: AnimationDocument) => {
       setAnimationDocument(document)
     },
@@ -149,6 +141,79 @@ function setup() {
 }
 
 describe('Animate audio binding', () => {
+  it('reads the selected duration before clamping the playhead on reload', async () => {
+    const { binding, options, viewer, dispose } = setup()
+    try {
+      options.setAnimationDocument({
+        ...empty,
+        animations: { ...empty.animations, jump: { bones: {}, animation_length: 5 } }
+      })
+      options.setSelectedAnimation('jump')
+      binding.clock.setAnimateTime(4)
+      await settledTick()
+      let selected: string | null = null
+      Object.assign(viewer, {
+        listAnimationIds: () => ['walk', 'jump'],
+        selectAnimation: (id: string) => {
+          selected = id
+        },
+        getAnimationState: () => ({ length: selected === 'jump' ? 5 : 1 })
+      })
+      await binding.reloadViewer()
+      await settledTick()
+      expect(binding.clock.duration()).toBe(5)
+      expect(binding.clock.animateTime()).toBe(4)
+    } finally {
+      dispose()
+    }
+  })
+
+  it.each(['particle_effects', 'sound_effects'])(
+    'keeps the paused stack when removing %s',
+    async track => {
+      const { binding, options, viewer, getEffects, dispose } = setup()
+      try {
+        options.setAnimationDocument({
+          ...empty,
+          animations: {
+            ...empty.animations,
+            jump: { bones: {}, extras: { [track]: { 0: { effect: 'step' } } } }
+          }
+        })
+        options.setSelectedAnimation('jump')
+        binding.clock.setPlayingAnimationIds(['walk', 'jump'])
+        binding.clock.setPausedAnimationIds(['walk', 'jump'])
+        await settledTick()
+        const requireEffects = vi.spyOn(getEffects(), 'require')
+        binding.replaceClip('jump', { bones: {} })
+        await vi.waitFor(() =>
+          expect(requireEffects).toHaveBeenCalledWith('document', { particles: [], sounds: [] })
+        )
+        expect(viewer.loadAnimations).not.toHaveBeenCalled()
+        expect(viewer.stopAnimation).not.toHaveBeenCalled()
+        expect(viewer.upsertAnimation).toHaveBeenCalledExactlyOnceWith('jump', expect.anything())
+      } finally {
+        dispose()
+      }
+    }
+  )
+
+  it('requests new particle aliases after a live clip edit', async () => {
+    const state = setup()
+    try {
+      const requireEffects = vi.spyOn(state.getEffects(), 'require')
+      state.binding.applyDocument({
+        ...empty,
+        animations: { walk: { bones: {}, extras: { particle_effects: { 0: { effect: 'dust' } } } } }
+      })
+      await vi.waitFor(() =>
+        expect(requireEffects).toHaveBeenCalledWith('document', { particles: ['dust'], sounds: [] })
+      )
+    } finally {
+      state.dispose()
+    }
+  })
+
   it('resolves only the added alias when live event edits change it, through one player', async () => {
     const state = setup()
     try {

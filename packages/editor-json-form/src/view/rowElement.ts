@@ -132,7 +132,7 @@ export class RowElement {
         classes += ' form-restore'
       } else classes += ' form-alone'
     } else if (kind === PROBLEM) {
-      label = form.problems[rows.detail[row]!]!.message.replaceAll('`', '')
+      label = form.problems[rows.detail[row]!]!.issue.message.replaceAll('`', '')
       classes += ' form-problem form-alone'
     } else {
       const control = form.control(row)

@@ -1,4 +1,4 @@
-import { flowSessionDefinition } from '~/features/flow/flowSessionDefinition'
+import { flowSessionDefinition } from '../flowSessionDefinition'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { FlowEditor } from './FlowEditor'
 import { flowPane } from './flowPane'

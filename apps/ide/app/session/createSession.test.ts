@@ -2,13 +2,19 @@
 import { editorServices } from '../../test/editorServices'
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
-import { resetPreference, updatePreference } from '~/utils/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/idePreferences'
+import { getContext, onCleanup } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
-import { setKeybindOverride } from '~/utils/actions'
-import { createSession } from './createSession'
+import { installIdeEditors } from '~/features/editors'
+import { FeatureStudioKey } from '~/features/featureStudio/featureStudio'
+import { AgentViewKey } from '~/workbench/agent/agentViewKey'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
+import { setKeybindOverride } from '~/shell/actions/keybinds'
+import { createSession, type Session } from './createSession'
+import { createUiExtensions } from '~/extensions/createUiExtensions'
+import { createWorkbenchHost } from '~/shell/host'
+import { mountWorkbenchSession } from '~/shell/mount'
 
 // Uses the real session. Only parsing and the background WASM download are mocked.
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
@@ -21,6 +27,21 @@ vi.mock('@salplabs/ide-runtime/browser/hub', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser/hub')>()),
   scheduleIdleBuildWasmPrefetch: vi.fn()
 }))
+
+const editors = vi.hoisted(() => ({ create: vi.fn(), release: vi.fn() }))
+vi.mock('./workbench/workspace', async importOriginal => {
+  const original = await importOriginal<typeof import('./workbench/workspace')>()
+  return {
+    createWorkbenchWorkspace(...input: Parameters<typeof original.createWorkbenchWorkspace>) {
+      onCleanup(editors.release)
+      editors.create({
+        agent: !!getContext(AgentViewKey),
+        createFeature: !!getContext(FeatureStudioKey)
+      })
+      return original.createWorkbenchWorkspace(...input)
+    }
+  }
+})
 
 it('constructs the empty IDE session before publishing its eager diagnostics and library projections', async () => {
   localStorage.clear()
@@ -35,6 +56,62 @@ it('constructs the empty IDE session before publishing its eager diagnostics and
     scope.dispose()
     await session.editor.documents.dispose()
   }
+})
+
+it('runs the command palette and settings through the mounted window', async () => {
+  localStorage.clear()
+  const owner = createWorkbenchHost(createUiExtensions(), mountWorkbenchSession)
+  const { state, commands, windows } = owner.host
+  try {
+    await whenSettled()
+    expect(state.commandBar.open()).toBe(false)
+    commands.runAction('work.commandPalette')
+    await whenSettled()
+    expect(state.commandBar.open()).toBe(true)
+    expect(state.commandBar.mode()).toBe('commands')
+    state.commandBar.close()
+    commands.runAction('work.settings')
+    await whenSettled()
+    expect(windows!.session.shell.dialogs.settingsOpen()).toBe(true)
+    const registry = windows!.session.shell.ideActions.registry
+    expect(registry.get('work.summonAgent')).toBeDefined()
+    expect(registry.list().some(action => action.id === 'work.summonAgent')).toBe(false)
+  } finally {
+    owner.dispose()
+    await windows!.session.editor.documents.dispose()
+  }
+})
+
+it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
+  localStorage.clear()
+  installIdeEditors()
+  const owner = createWorkbenchHost(createUiExtensions(), mountWorkbenchSession)
+  const session = owner.host.windows!.session as Session
+  const { documents } = session.editor
+  try {
+    expect(editors.create).not.toHaveBeenCalled()
+    const open = () =>
+      session.project.openedFiles.add({
+        id: 'note',
+        name: 'note.txt',
+        read: async () => new Uint8Array(),
+        write: async () => {}
+      })
+    const path = open()
+    documents.open({ path, content: '' })
+    await whenSettled()
+    expect(editors.create).toHaveBeenCalledExactlyOnceWith({ agent: true, createFeature: true })
+    documents.closeDeleted(path)
+    await whenSettled()
+    expect(editors.release).toHaveBeenCalledOnce()
+    documents.open({ path: open(), content: '' })
+    await whenSettled()
+    expect(editors.create).toHaveBeenCalledTimes(2)
+  } finally {
+    owner.dispose()
+    await documents.dispose()
+  }
+  expect(editors.release).toHaveBeenCalledTimes(2)
 })
 
 it('runs app chords from the session but not from form fields, and leaves editor chords to the editor', async () => {
@@ -262,16 +339,10 @@ it.each(['blur', 'leave'])(
     const scope = createLifetime()
     const session = scope.run(createSession)
     const { documents } = session.editor
-    const saveAll = vi.fn()
+    const saveAll = vi.spyOn(documents, 'saveAll').mockResolvedValue(undefined)
     try {
       await vi.waitFor(() => expect(session.library.visible()).toBe(true))
       updatePreference('autoSave', 'focusChange')
-      const commands: Partial<EditorCommands> = {
-        saveAll,
-        hasUnfinishedEditsNow: () => false,
-        inputsNow: () => new Map()
-      }
-      session.setEditor(commands as EditorCommands)
       documents.open({ path: 'first.txt', content: '' })
       await whenSettled()
       const file = documents.getResource('first.txt')!.document
@@ -280,6 +351,7 @@ it.each(['blur', 'leave'])(
       if (entry === 'blur') window.dispatchEvent(new Event('blur'))
       else {
         const leaving = session.shell.withDirtyGuard(vi.fn())
+        await vi.waitFor(() => expect(session.closing.questionNow()).not.toBeNull())
         session.closing.answer('save')
         await leaving
       }

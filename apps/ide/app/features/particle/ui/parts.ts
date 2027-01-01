@@ -1,19 +1,16 @@
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type {
-  IdeParticleEditTab,
-  IdeParticlePreviewTab
-} from '~/features/particle/particleContracts'
+import type { IdeParticleEditTab, IdeParticlePreviewTab } from '../particleContracts'
 import {
   particleEditSessionDefinition,
   particlePreviewSessionDefinition
-} from '~/features/particle/particleSessionDefinitions'
-import type { ParticleStudioProps } from '~/features/particle/runtime/createParticleStudio'
+} from '../particleSessionDefinitions'
+import type { ParticleStudioProps } from '../runtime/createParticleStudio'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { previewResourceFor } from '~/workbench/editor/editorBindings'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { linkedFilesOf } from '~/workbench/editor/linkedFiles'
 import type { SessionPane } from '~/workbench/editor/paneInput'
-import { documentStudioPane } from '../../studio/ui/documentStudioPane'
+import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 import { ParticleEditor } from './ParticleEditor'
 
 function particlePreviewProps(pane: SessionPane<IdeParticlePreviewTab>): ParticleStudioProps {

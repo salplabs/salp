@@ -1,8 +1,9 @@
+import { isToolId } from '@salplabs/editor-texture/sprite'
 import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
 import { markGroupsRequiresEditorFocus } from '~/workbench/editor/localActionSources'
 import { storedActionState } from '~/workbench/editor/editorActionAdapters'
-import { editorPanelsOf } from '~/workbench/panels/editorPanelLayoutCache'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
+import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import { textureCreateTargetForPath } from '~/workbench/creation/textureCreateTarget'
 import { isBiomeTintAlbedoPath } from '~/features/biome'
 import { createTextureEditorActions, type TextureActionState } from './textureActions'
 import { hasTextureClipboard } from '@salplabs/editor-texture'
@@ -17,7 +18,7 @@ export const textureActionAdapter: EditorActionAdapter<TextureActionState> = {
     const path = session?.tab.kind === 'image' ? session.tab.path : ''
     const blockTexture = !!path && textureCreateTargetForPath(path, 'file').mode === 'block'
     return {
-      tool: typeof view.tool === 'string' ? view.tool : 'pencil',
+      tool: isToolId(view.tool) ? view.tool : 'pencil',
       hasSelection: Boolean(view.hasSelection),
       clipboardReady: hasTextureClipboard(),
       showGrid: view.showGrid === undefined ? undefined : Boolean(view.showGrid),

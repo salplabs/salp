@@ -4,7 +4,7 @@ import {
   serializeFlipbookFile,
   type FlipbookEntry
 } from '@salplabs/editor-texture/flipbook-file'
-import type { NormalizedTextureCreateInput } from '~/shared/assets/textureCreation'
+import type { NormalizedTextureCreateInput } from '~/workbench/creation/textureCreation'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)

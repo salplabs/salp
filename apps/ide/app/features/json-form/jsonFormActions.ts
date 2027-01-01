@@ -1,5 +1,5 @@
 import { createJsonFormRowActionGroup } from './jsonFormCommands'
-import type { IdeActionGroup } from '~/utils/actions'
+import type { IdeActionGroup } from '~/shell/actions/actions'
 import type { EditorPaneCapabilities } from '~/workbench/editor/editorRegistry'
 
 /** Problems listed in the action bar's menu; the rest are reached with "next". */

@@ -2,7 +2,7 @@ import { type Jsonc } from '@salplabs/json-source'
 import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { MediaThumb } from '@salplabs/ui'
 import type { RenderControllerEdits, RenderControllerModel } from '@salplabs/editor-model'
-import { shallowEqual } from '../../../utils/shallowEqual'
+import { shallowEqual } from '~/shared/shallowEqual'
 import type { ModelPreviewController } from './useModelRuntime'
 
 export type Json = Record<string, unknown>

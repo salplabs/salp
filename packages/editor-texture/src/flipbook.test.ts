@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vite-plus/test'
 import {
   computeFlipbookLayout,
   expandPlaybackSequence,
-  extractFrameImageData,
-  frameRect,
   flipbookLayoutIsReadOnly,
   validateFlipbookLayout
 } from './flipbook'
@@ -63,25 +61,6 @@ describe('computeFlipbookLayout', () => {
     expect(layout.frameSize).toBe(16)
     expect(layout.slotCount).toBe(2)
     expect(layout.replicate).toBe(2)
-  })
-})
-
-describe('frameRect and extractFrameImageData', () => {
-  it('extracts a frame slot from a strip', () => {
-    const full = {
-      data: new Uint8ClampedArray([
-        255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 255, 255, 255, 255,
-        0, 255, 128, 128, 128, 255, 128, 128, 128, 255
-      ]),
-      width: 2,
-      height: 4
-    } as ImageData
-    const layout = computeFlipbookLayout(2, 4, { flipbook_texture: 't', frames: 2 })
-    expect(frameRect(1, layout)).toEqual({ x: 0, y: 2, width: 2, height: 2 })
-    const frame = extractFrameImageData(full, 1, layout)
-    expect(frame.width).toBe(2)
-    expect(frame.height).toBe(2)
-    expect(Array.from(frame.data.slice(0, 4))).toEqual([0, 0, 255, 255])
   })
 })
 

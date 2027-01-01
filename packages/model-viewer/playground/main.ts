@@ -4,7 +4,7 @@
  * frame, and pick latency, for each fixture rig. Run with
  * `pnpm -C packages/model-viewer dev` and press Run; results print as JSON.
  */
-import { ModelEditorViewport } from '../lib/main'
+import { ModelEditorViewport } from '../src/main'
 import { clipFixtures, RIG_SIZES, rigFixture } from '../bench/fixtures'
 
 type TimerQueryExtension = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }

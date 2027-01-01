@@ -6,7 +6,7 @@ import { overlayStyles } from '../overlays.styles'
 import { callEvent } from '../events'
 import { MorphSurface, type MorphPhase, type MorphSurfaceProps } from './surface'
 
-export type MorphPopoverProps = Omit<PopoverProps, 'children' | 'variant' | 'initialFocus'> & {
+type MorphPopoverProps = Omit<PopoverProps, 'children' | 'variant' | 'initialFocus'> & {
   /** Focused once the morph opens from its trigger. */
   initialFocus?: () => HTMLElement | undefined
 } & Pick<

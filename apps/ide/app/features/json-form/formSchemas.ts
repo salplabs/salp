@@ -17,7 +17,7 @@ import {
 import { ARRAY, NONE, OBJECT, STRING } from '@salplabs/json-source/tape'
 import type { Text } from '@salplabs/pegea/document'
 import type * as lsp from 'vscode-languageserver-protocol'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
 
 export interface FormServer {
   readonly connection?: LanguageServerConnection | null
@@ -102,7 +102,7 @@ export class FormSchemas {
       answered.uri === server.uri
     if (!isKnown) {
       this.hasAnswer = false
-      this.form.outdate()
+      this.form.values.outdate()
     }
     if (!server.connection || !server.uri) {
       this.wait(false)
@@ -131,7 +131,7 @@ export class FormSchemas {
       () => {
         if (signal.aborted) return
         this.readyConnection = connection
-        this.form.outdate()
+        this.form.values.outdate()
         this.askIn(0)
       },
       () => {}
@@ -220,10 +220,10 @@ export class FormSchemas {
     const ids: number[] = []
     const pointers: string[] = []
     for (const id of wanted) {
-      const entry = form.entryOf(id)
+      const entry = form.values.entryOf(id)
       const pointer = form.tape.pointer(entry)
       if (form.tape.kind(entry) !== ARRAY) pointers.push(pointer)
-      else if (form.schemaAt(entry)?.items) {
+      else if (form.values.schemaAt(entry)?.items) {
         known.push(id)
         continue
       } else pointers.push(`${pointer}/${form.tape.childCount(entry)}`)

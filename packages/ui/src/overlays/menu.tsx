@@ -1,15 +1,14 @@
 import { createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { useMenuGroup, type GroupedMenu } from '../menu-group'
-import { Button } from '../primitives'
+import { Button } from '../button'
 import { overlayStyles as o } from '../overlays.styles'
 import { classes } from '../classes'
-import { resolveMenuAction } from './menu-action'
 import { afterMenuClose } from './menu-close'
 import { MenuEntries } from './menu-entries'
 import { MenuPopup, type MenuFocus, type MenuRelease } from './menu-popup'
 import { placementSide } from './placement'
-import type { MenuItem, MenuProps } from './menu-types'
+import type { MenuProps } from './menu-types'
 
 /** How long a press on a trigger lasts before it can end on an item, in milliseconds. */
 const HOLD = 200
@@ -33,7 +32,6 @@ export function Menu(props: MenuProps) {
   })
   const open = createMemo(() => !props.disabled && (props.open ?? internalOpen()))
   let disposed = false
-  let pendingActionPath: readonly string[] | undefined
   /** The press that opened or closed it already; the click that ends it does nothing more. */
   let pressed = false
 
@@ -57,31 +55,14 @@ export function Menu(props: MenuProps) {
     const leave = group?.join(member)
     return () => {
       disposed = true
-      pendingActionPath = undefined
       leave?.()
     }
   })
-  afterMenuClose(open, member.trigger, () =>
-    untrack(() => {
-      const path = pendingActionPath
-      pendingActionPath = undefined
-      if (disposed) return
-      if (path && !props.disabled) {
-        const item = resolveMenuAction(props.groups, path)
-        item?.onSelect?.()
-        if (!disposed && item) props.onSelect?.(item.id)
-      }
-      if (!disposed) props.onAfterClose?.()
-    })
-  )
-  const dispatch = (path: readonly string[], item: MenuItem, run: () => void) => {
-    if (
-      (group || props.deferSelection !== false) &&
-      (item.closeOnSelect ?? item.checked === undefined)
-    )
-      pendingActionPath = [...path]
-    else run()
-  }
+  const defer = afterMenuClose(props, open, member.trigger, item => {
+    item?.onSelect?.()
+    if (!disposed && item) props.onSelect?.(item.id)
+    if (!disposed) props.onAfterClose?.()
+  })
 
   const attributes: TriggerAttributes = {
     ref: setTrigger,
@@ -165,7 +146,10 @@ export function Menu(props: MenuProps) {
           size={props.size}
           density={density()}
           onSelect={props.onSelect}
-          dispatch={dispatch}
+          dispatch={(path, closes, run) => {
+            if (closes) defer(path)
+            else run()
+          }}
           choosesOnRelease={choosesOnRelease}
           owner={target => (group?.contains(target) ?? trigger()?.contains(target)) || false}
           onClose={() => setOpen(false)}
@@ -177,5 +161,3 @@ export function Menu(props: MenuProps) {
     </>
   )
 }
-
-export const DropdownMenu = Menu

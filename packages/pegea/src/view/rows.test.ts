@@ -1,3 +1,4 @@
+import { RowPlan } from './rowPlan'
 // @vitest-environment jsdom
 import { expect, it } from 'vite-plus/test'
 import { json, jsonStateAfter } from '../language/json'
@@ -16,7 +17,7 @@ import {
 import { EditorDocument } from '../model/document'
 import { EditorModel } from '../model/editorModel'
 import { readFaces, SpanPainter, TOKEN_CSS } from './painter'
-import { Row, RowPlan } from './row'
+import { Row } from './row'
 import { Rows } from './rows'
 
 /** What a line has to look like, rendered from scratch as elements. */
@@ -120,9 +121,11 @@ it.each([
   const model = new EditorModel(new EditorDocument('{ "a": [1, 2], "b": "c" },\n'.repeat(60), json))
   const container = document.createElement('div')
   const rows = new Rows(container, new SpanPainter(usesGradients), {
-    language: () => json,
-    tabSize: () => 4,
-    colorsBrackets: () => false
+    model,
+    tabSize: 4,
+    colorsBrackets: false,
+    options: {},
+    layout: { hiddenBelow: () => 0 }
   })
   model.subscribe(update => rows.apply(update))
   const plan = new RowPlan()
@@ -150,8 +153,6 @@ it.each([
     const expected = [...shown].sort((a, b) => a - b)
     plan.clear()
     for (const line of expected) plan.add(line, 0, 0, -1, null, 0)
-    rows.pinned.first = firstPinned
-    rows.pinned.last = lastPinned
     rows.update(model.text, plan, changes > 0)
     expect(rows.all.map(row => row.line)).toEqual(expected)
     expect(rows.all.map(row => row.from)).toEqual(expected.map(line => model.text.lineStart(line)))

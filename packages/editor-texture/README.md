@@ -6,6 +6,7 @@ Layers, tools, undo and file formats of Texture Studio, without UI. [Pyrosome](.
 
 - The cost of an edit depends on its size, not on the image. An edit reports its changed rectangle, and each canvas collects rectangles until its next frame.
 - The document owns the pixels. Tools copy a 32 × 32 tile on first write. Undo stores the tiles from before and after and swaps them.
+- Each gesture carries a content revision. Undo and redo restore it. The IDE can replay several gestures for one file history step and drops older file steps when the document evicts their layers.
 - Canvases request frames only for a visible selection and during playback.
 - A revision is only flattened when all pixels are requested. The studio passes on the changed rectangle, and the material preview uploads only that. The preview may read the undo history directly during an upload if the revision matches. Otherwise it uploads everything.
 - Encoding starts 100 ms after an edit, or 400 ms while the user keeps drawing. Saving and closing start it immediately.

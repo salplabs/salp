@@ -4,12 +4,12 @@ import { parseProjectCapabilities, type AgentProjectCapabilities } from './proje
 
 /** Wire types shared by the Agent sidebar and the local Claude Code / Codex host. */
 
-export type AgentProviderId = 'claude' | 'codex'
+export const AGENT_PROVIDERS = ['claude', 'codex'] as const
+export type AgentProviderId = (typeof AGENT_PROVIDERS)[number]
 /** `ask` before commands, let a reviewer decide (`auto`), or `full` access. */
 export type AgentAccess = 'ask' | 'auto' | 'full'
 export type AgentEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
-export const AGENT_PROVIDERS: readonly AgentProviderId[] = ['claude', 'codex']
 export const AGENT_ACCESS: readonly AgentAccess[] = ['ask', 'auto', 'full']
 const AGENT_EFFORTS: readonly AgentEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 

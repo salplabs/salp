@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { computeFlipbookLayout } from '../flipbook'
-import { patchSpriteStrip, spriteFromTexture, spriteToStrip } from './flipbookStrip'
+import {
+  spriteStripRegions,
+  writeStripRegion,
+  spriteFromTexture,
+  spriteToStrip
+} from './flipbookStrip'
 import { packRgba } from './packedColor'
 import { SpriteDocument } from './spriteDocument'
 import { applySpriteEdit, createSprite } from './spriteEdits'
@@ -73,13 +78,18 @@ describe('flipbook strips', () => {
     edit.fillRect({ x: 5, y: 7, width: 4, height: 3 }, packRgba(250, 40, 10, 200))
     const change = gesture.commit()!
 
-    const patched = patchSpriteStrip(doc.sprite, beforeStrip, change)!
-    // Linked cel affects both frame 0 (y=7..9) and frame 1 (y=31..33).
-    expect(patched.dirty).toEqual({ x: 5, y: 7, width: 4, height: 27 })
-    expect(patched.rgba).toEqual(spriteToStrip(doc.sprite).rgba)
+    const regions = spriteStripRegions(doc.sprite, change)
+    expect(regions.map(region => region.rect)).toEqual([
+      { x: 5, y: 7, width: 4, height: 3 },
+      { x: 5, y: 31, width: 4, height: 3 }
+    ])
+    const pixels = new Uint32Array(beforeStrip.rgba.buffer)
+    for (const { rect, pixels: patch } of regions)
+      writeStripRegion(pixels, beforeStrip.width, rect, patch)
+    expect(beforeStrip.rgba).toEqual(spriteToStrip(doc.sprite).rgba)
   })
 
-  it('returns null dirty rect when only hidden or reference layers change and null on structural edits', () => {
+  it('keeps hidden edits out of the strip and flags structural edits for a full composite', () => {
     let sprite = createSprite(12, 12, [TiledImage.fromRgba(12, 12, randomRgba(12, 12, 12))])
     sprite = applySpriteEdit(sprite, { kind: 'addLayer', name: 'Hidden' })!
     const hiddenId = sprite.layers[1]!.id
@@ -100,11 +110,10 @@ describe('flipbook strips', () => {
     const gesture = doc.begin('Hidden stroke')
     gesture.pixels(hiddenId, 'f1')!.set(2, 3, packRgba(10, 20, 30, 255))
     const hiddenChange = gesture.commit()!
-    const patched = patchSpriteStrip(doc.sprite, beforeStrip, hiddenChange)!
-    expect(patched.dirty).toBeNull()
-    expect(patched.rgba).toEqual(beforeStrip.rgba)
+    expect(spriteStripRegions(doc.sprite, hiddenChange)).toEqual([])
+    expect(spriteToStrip(doc.sprite).rgba).toEqual(beforeStrip.rgba)
 
     const structural = doc.apply({ kind: 'addLayer', name: 'Extra' })!
-    expect(patchSpriteStrip(doc.sprite, patched, structural)).toBeNull()
+    expect(structural.structure).toBeTruthy()
   })
 })

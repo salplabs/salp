@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { ToolbarButton } from './toolbar'
 import { Input } from './controls'
 import { WindowNavigation } from './window-navigation'
@@ -12,7 +12,7 @@ import {
 } from './window-model'
 import { classes } from './classes'
 
-export type SidebarWindowProps = Omit<WindowProps, 'children' | 'bodyPadding'> & {
+type SidebarWindowProps = Omit<WindowProps, 'children' | 'bodyPadding'> & {
   elements: readonly SidebarWindowElement[]
   value: string | null
   onValueChange(value: string): void

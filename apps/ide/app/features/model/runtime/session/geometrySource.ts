@@ -1,6 +1,6 @@
 import { parseGeometryDocument, type GeometryDocument } from '@salplabs/editor-model'
 import { valueOf } from '@salplabs/json-source/tape'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type { ModelResource } from '../../modelEditorResource'
 import { canonicalModelSource } from '../../modelResourceSources'
 

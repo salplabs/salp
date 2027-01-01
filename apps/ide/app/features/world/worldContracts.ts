@@ -1,4 +1,4 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeWorldTab extends IdeTabBase {
   kind: 'world'
@@ -25,7 +25,7 @@ export function createWorldTab(input: IdeWorldTabInput): IdeWorldTab {
   }
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     world: IdeWorldTab
   }

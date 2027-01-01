@@ -1,6 +1,6 @@
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { createSignal } from '@solidjs/signals'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'

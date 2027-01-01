@@ -126,7 +126,7 @@ pub fn resolve_export(
                 error::invalid(format!(
                     "profile `{name}` has {} export(s); there is no export {}",
                     profile.exports.len(),
-                    index + 1
+                    u64::from(index) + 1
                 ))
             })?,
         // Asking for one format makes the profile's export of that format, with
@@ -1347,6 +1347,24 @@ mod tests {
             archive_packs(&root, Some(&naming), &built)[0].root,
             "p_behavior_release"
         );
+    }
+
+    #[test]
+    fn largest_export_index_reports_the_one_based_number() {
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"d","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let error = resolve_exports(
+            &config,
+            &ExportRequest {
+                item: Some(u32::MAX),
+                ..export_request()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, salp_protocol::ErrorCode::InvalidInput);
+        assert!(error.message.ends_with("there is no export 4294967296"));
     }
 
     #[test]

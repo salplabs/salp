@@ -1,9 +1,11 @@
 import { children, createMemo, For, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Skeleton, Spinner, type Size } from './primitives'
+import { Skeleton } from './progress'
+import { Spinner } from './spinner'
+import { type Size } from './appearance'
 import { classes } from './classes'
 
-export type LoadingStateProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children' | 'role'> & {
+type LoadingStateProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children' | 'role'> & {
   label?: string
   description?: JSX.Element
   variant?: 'inline' | 'block' | 'fill'
@@ -50,7 +52,7 @@ export function LoadingState(props: LoadingStateProps) {
     </div>
   )
 }
-export type SkeletonRowsProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children'> & {
+type SkeletonRowsProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children'> & {
   rows?: number
   variant?: 'text' | 'form'
 }

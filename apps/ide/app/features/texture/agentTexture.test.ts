@@ -1,20 +1,22 @@
+import { colorHistogram, parsePalette, rgbaHex } from './agentTextureColors'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { makeImageData } from '@salplabs/asset-source/imageData'
 import { parseGeometryDocument } from '@salplabs/editor-model'
-import type { TextureOperation } from '~/workbench/agent/textureToolkit'
+import type { TextureOperation } from '~/workbench/agent/tools/textureToolkit'
 import {
   describeLayout,
   type AgentTextureHost,
   type PreviewScene
-} from '~/workbench/agent/textureTools'
-import { executeIdeTool, scopeAgentWorkspace, type AgentWorkspace } from '~/workbench/agent/tools'
+} from '~/workbench/agent/tools/textureTools'
+import {
+  executeIdeTool,
+  scopeAgentWorkspace,
+  type AgentWorkspace
+} from '~/workbench/agent/tools/tools'
 import {
   applyOperations,
-  colorHistogram,
   geometryFaces,
-  parsePalette,
   resolveFaces,
-  rgbaHex,
   textureAgentToolkit
 } from './agentTextureToolkit'
 
@@ -595,4 +597,23 @@ it('does not load a toolkit for unrelated tools or publish after a cancelled pro
     output: expect.stringContaining('project changed')
   })
   expect(bytes).toEqual({})
+})
+
+it('counts distinct changed pixels across overlapping fills on a restricted atlas', () => {
+  const image = blank(64, 64)
+  image.data.set([1, 0, 0, 255], 4)
+  const result = run(
+    [
+      { op: 'select', region: { x: 0, y: 0, w: 4, h: 1 } },
+      { op: 'flood_fill', x: 0, y: 0, color: '#ff0000' },
+      { op: 'flood_fill', x: 0, y: 0, color: '#010000', tolerance: 255 },
+      { op: 'flood_fill', x: 0, y: 0, color: '#010000' }
+    ],
+    { image }
+  )
+  if (typeof result === 'string') throw new Error(result)
+  expect(result.changed).toBe(3)
+  expect(pixel(result.image, 3, 0)).toBe('#010000')
+  expect(pixel(result.image, 4, 0)).toBe('#00000000')
+  expect(pixel(image, 0, 0)).toBe('#00000000')
 })

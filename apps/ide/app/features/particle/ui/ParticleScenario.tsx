@@ -15,8 +15,8 @@ import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
 import { PARTICLE_PREVIEW_PARENT_MODES } from '../particleStudioData'
 import { particleQueryValue } from '../runtime/particleStageScene'
 import type { ParticlePreviewSettings } from '../types'
-import { SavedScenarios } from '../../studio/ui/SavedScenarios'
-import { ScenarioRow } from '../../studio/ui/ScenarioRow'
+import { SavedScenarios } from '~/workbench/studio/ui/SavedScenarios'
+import { ScenarioRow } from '~/workbench/studio/ui/ScenarioRow'
 import { useParticle } from './ParticleContext'
 
 type Movement = ParticlePreviewSettings['movement']

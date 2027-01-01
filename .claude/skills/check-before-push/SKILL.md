@@ -19,7 +19,7 @@ The areas are `tools`, `architecture`, `rust`, `ide`, `desktop` and `vscode`. Th
 | Rust crate | `cargo fmt --all`, `cargo lint`, `cargo test-crate` for it and the crates that use it |
 | `Cargo.toml`, features, a new crate or dependency | `cargo test -p salp_architecture`, and `pnpm verify full --area architecture` for builds with fewer features |
 | `crates/protocol` | `cargo protocol`, then typecheck `apps/ide` and `packages/ide-runtime` |
-| Solid code | test and typecheck of the package, `pnpm -C apps/ide test:solid-lint` |
+| Solid code | test and typecheck of the package, `pnpm -C apps/ide test:lint` |
 | `.github/scripts`, build scripts | `pnpm verify full --area tools` |
 | Docs | open the changed links |
 

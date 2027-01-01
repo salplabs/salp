@@ -1,10 +1,10 @@
 import type { BiomeTint, BiomeTintCategory, BiomeTintColor } from './biomeTint'
 
 /** Increment when the bundled approximation table changes. */
-export const VANILLA_BIOME_PALETTE_VERSION = 1
-export const VANILLA_BIOME_SOURCE_PATH = `builtin://minecraft/biomes/v${VANILLA_BIOME_PALETTE_VERSION}`
+const VANILLA_BIOME_PALETTE_VERSION = 1
+const VANILLA_BIOME_SOURCE_PATH = `builtin://minecraft/biomes/v${VANILLA_BIOME_PALETTE_VERSION}`
 
-const MAP_COLORS: Record<string, BiomeTintColor> = {
+export const BIOME_TINT_MAP_FALLBACKS: Record<string, BiomeTintColor> = {
   grass: { r: 121, g: 192, b: 90 },
   swamp_grass: { r: 110, g: 134, b: 74 },
   foliage: { r: 89, g: 173, b: 74 },
@@ -252,7 +252,7 @@ const FAMILIES: VanillaBiomeFamily[] = [
   }
 ]
 
-function colorHex(color: BiomeTintColor): string {
+export function biomeTintColorHex(color: BiomeTintColor): string {
   return `#${[color.r, color.g, color.b].map(channel => channel.toString(16).padStart(2, '0')).join('')}`
 }
 
@@ -267,16 +267,19 @@ function parseHex(value: string): BiomeTintColor {
 
 function addTint(tints: BiomeTint[], biomeId: string, category: BiomeTintCategory, value: string) {
   const isMap = !value.startsWith('#')
-  const color = isMap ? (MAP_COLORS[value] ?? MAP_COLORS.grass!) : parseHex(value)
+  const color = isMap
+    ? (BIOME_TINT_MAP_FALLBACKS[value] ?? BIOME_TINT_MAP_FALLBACKS.grass!)
+    : parseHex(value)
+  const colorHex = biomeTintColorHex(color)
   tints.push({
     id: `${VANILLA_BIOME_SOURCE_PATH}:${biomeId}:${category}`,
     biomeId,
     category,
     color,
-    colorHex: colorHex(color),
+    colorHex,
     sourcePath: VANILLA_BIOME_SOURCE_PATH,
     sourceKind: 'vanilla',
-    sourceValue: isMap ? `color_map:${value}` : colorHex(color),
+    sourceValue: isMap ? `color_map:${value}` : colorHex,
     approximate: true,
     ...(isMap ? { colorMap: value } : {})
   })

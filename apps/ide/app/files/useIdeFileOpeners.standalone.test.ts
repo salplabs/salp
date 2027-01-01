@@ -4,9 +4,9 @@ import { createMemo } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { clearBedrockFileTypeCache } from '~/utils/bedrockFileTypes'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { createOpenedFileStore } from './openedFiles'
+import { clearBedrockFileTypeCache } from './bedrockFileTypes'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 const resolveAnimationAssets = vi.hoisted(() => vi.fn(async () => null))
 vi.mock('~/features/model/previewAssets', async original => ({

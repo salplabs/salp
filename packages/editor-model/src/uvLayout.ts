@@ -1,13 +1,12 @@
+import { FACE_NAMES, type FaceName } from './geometrySchema'
 import { boxUvSpan, faceUvRegion, faceUvSize } from '@salplabs/model-viewer/core'
 import {
   cloneGeometryDocument,
-  FACE_NAMES,
   isFaceUv,
   promoteCubeField,
   promoteFaceField,
   promoteGeometryDescriptionField,
   type EditableGeometry,
-  type FaceName,
   type FaceUv,
   type Vec2
 } from './geometryEditor'

@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from '@solidjs/signals'
 import type { ParticlePreviewSettings } from '@salplabs/editor-particle'
 import { Box3, Matrix4, type Object3D } from '@salplabs/scene'
-import { createMissingAssets, missingGeometries } from '~/shared/preview/missingAssets'
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import type { StageEntity } from '../../model/featureModelPreview'
+import { createMissingAssets, missingGeometries } from '~/workbench/preview/missingAssets'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import type { StageEntity } from '~/features/model/featureModelPreview'
 import {
   PARTICLE_STAGE_STEP,
   particleStageScenario,
@@ -82,7 +82,7 @@ export function createParticleStageEntity(options: {
     }
     try {
       const [{ createStageEntity }, { decodeImageBytes }, assets] = await Promise.all([
-        import('../../model/featureModelPreview'),
+        import('~/features/model/featureModelPreview'),
         import('~/shared/image/imageCodec'),
         entities.requestModelAssets(path)
       ])

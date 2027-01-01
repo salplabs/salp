@@ -1,7 +1,8 @@
+import { PARTICLE_MOLANG_SLOTS } from '../particleSlots'
 /** @internal Per-particle update: curves, facing, kill plane, travel events, and collision. */
 import { Quaternion, Vector3 } from '@salplabs/pyrosome/spatial'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '../units'
-import { type CachedExpression, PARTICLE_MOLANG_SLOTS, number } from '../particleEvaluation'
+import { type CachedExpression, number } from '../particleEvaluation'
 import type { ParticleState } from '../arena'
 import type { Vec3 } from '../types'
 import type { ParticleEffectInstance } from '../emitter'
@@ -34,29 +35,6 @@ export type ResolvedCurve = {
   readonly arrayNodes?: readonly CachedExpression[]
   /** Keyed nodes sorted by input. */
   readonly keyedNodes?: readonly ResolvedCurveNode[]
-}
-
-export type TravelDistanceEventEntry = {
-  readonly distance: number
-  readonly names: string[]
-}
-
-export function resolveTravelDistanceEvents(
-  events: Record<string, unknown>
-): TravelDistanceEventEntry[] {
-  const entries: TravelDistanceEventEntry[] = []
-  for (const [rawDistance, value] of Object.entries(events)) {
-    const distance = Number(rawDistance)
-    if (!Number.isFinite(distance)) continue
-    const names = Array.isArray(value)
-      ? value.filter((entry): entry is string => typeof entry === 'string')
-      : typeof value === 'string'
-        ? [value]
-        : []
-    if (names.length > 0) entries.push({ distance, names })
-  }
-  entries.sort((left, right) => left.distance - right.distance)
-  return entries
 }
 
 export function normalizeBlockName(name: string): string {
@@ -126,19 +104,19 @@ export function resolveCurves(curves: Record<string, unknown>, compile: Compile)
 }
 
 export function updateCurves(host: ParticleEffectInstance, particle: ParticleState) {
-  const curves = host.resolvedCurves
+  const curves = host.program.resolvedCurves
   for (let index = 0; index < curves.length; index++) {
     const curve = curves[index]!
-    const rawInput = host.evaluateCompiledParticle(particle, curve.input)
+    const rawInput = host.expressions.evaluateCompiledParticle(particle, curve.input)
     const horizontalRange = Math.max(
       0.000001,
-      host.evaluateCompiledParticle(particle, curve.horizontalRange)
+      host.expressions.evaluateCompiledParticle(particle, curve.horizontalRange)
     )
     const input = Math.max(
       0,
       Math.min(1, curve.type === CurveType.BezierChain ? rawInput : rawInput / horizontalRange)
     )
-    host.setParticleVariableBySlot(
+    host.expressions.setParticleVariableBySlot(
       particle,
       curve.key,
       curve.slot,
@@ -160,7 +138,7 @@ function evaluateCurve(
     const scratch = host.curveScratchValues
     scratch.length = nodes.length
     for (let index = 0; index < nodes.length; index++)
-      scratch[index] = host.evaluateCompiledParticle(particle, nodes[index]!)
+      scratch[index] = host.expressions.evaluateCompiledParticle(particle, nodes[index]!)
     values = scratch
   }
   if (values) return sampleEvenCurve(type, values, input)
@@ -170,8 +148,10 @@ function evaluateCurve(
   if (entries.length === 0) return input
   const first = entries[0]!
   const last = entries[entries.length - 1]!
-  if (input <= first.input) return host.evaluateCompiledParticle(particle, first.rightValue)
-  if (input >= last.input) return host.evaluateCompiledParticle(particle, last.leftValue)
+  if (input <= first.input)
+    return host.expressions.evaluateCompiledParticle(particle, first.rightValue)
+  if (input >= last.input)
+    return host.expressions.evaluateCompiledParticle(particle, last.leftValue)
   for (let index = 1; index < entries.length; index++) {
     const left = entries[index - 1]!
     const right = entries[index]!
@@ -182,15 +162,15 @@ function evaluateCurve(
         return sampleChainSegment(
           t,
           span,
-          host.evaluateCompiledParticle(particle, left.rightValue),
-          host.evaluateCompiledParticle(particle, right.leftValue),
-          host.evaluateCompiledParticle(particle, left.rightSlope),
-          host.evaluateCompiledParticle(particle, right.leftSlope)
+          host.expressions.evaluateCompiledParticle(particle, left.rightValue),
+          host.expressions.evaluateCompiledParticle(particle, right.leftValue),
+          host.expressions.evaluateCompiledParticle(particle, left.rightSlope),
+          host.expressions.evaluateCompiledParticle(particle, right.leftSlope)
         )
       }
       const factor = (input - left.input) / Math.max(0.000001, right.input - left.input)
-      const leftValue = host.evaluateCompiledParticle(particle, left.rightValue)
-      const rightValue = host.evaluateCompiledParticle(particle, right.leftValue)
+      const leftValue = host.expressions.evaluateCompiledParticle(particle, left.rightValue)
+      const rightValue = host.expressions.evaluateCompiledParticle(particle, right.leftValue)
       return leftValue + (rightValue - leftValue) * factor
     }
   }
@@ -198,7 +178,9 @@ function evaluateCurve(
 }
 
 export function updateParticleOrientation(host: ParticleEffectInstance, particle: ParticleState) {
-  const facing = host.facingMode
+  const program = host.program
+  const { config } = program
+  const facing = program.facingMode
   const columns = host.arena.columns
   const slot = particle.slot
   if (facing === 'rotate_xyz') {
@@ -210,10 +192,10 @@ export function updateParticleOrientation(host: ParticleEffectInstance, particle
     return
   }
   let direction: Vector3
-  if (host.config.directionMode === 'custom_direction') {
-    const custom = host.evaluateParticleVectorBedrockInto(
+  if (config.directionMode === 'custom_direction') {
+    const custom = host.expressions.evaluateParticleVectorBedrockInto(
       particle,
-      host.compiledDirectionCustom,
+      program.directionCustom,
       host.tempSpawnDirection
     )
     direction = host.tempDirection.set(custom[0], custom[1], custom[2])
@@ -222,15 +204,15 @@ export function updateParticleOrientation(host: ParticleEffectInstance, particle
   }
   let facingQuaternion: Quaternion
   const minSpeed =
-    host.config.directionMode === 'derive_from_velocity'
+    config.directionMode === 'derive_from_velocity'
       ? number(
-          host.staticDirectionMinSpeed ??
-            host.evaluateCompiledParticle(particle, host.compiledDirectionMinSpeed),
+          program.directionMinSpeed.staticValue ??
+            host.expressions.evaluateCompiledParticle(particle, program.directionMinSpeed),
           0.01
         )
       : 0
   const hasDirection = direction.lengthSq() >= Math.max(minSpeed ** 2, 1e-8)
-  if (host.facingPlane) {
+  if (program.facingPlane) {
     // Emitter-transform billboards are planes in emitter space. They must
     // not acquire a camera orientation merely because the emitter is still.
     facingQuaternion = orientationForParticle(host, particle, direction)
@@ -259,12 +241,13 @@ function orientationForParticle(
   particle: ParticleState,
   velocity: Vector3
 ) {
-  const facing = host.facingMode
+  const program = host.program
+  const facing = program.facingMode
   if (facing === 'rotate_xyz') return host.camera ? host.cameraQuaternion : particle.spawnRotation
-  if (host.facingPlane)
+  if (program.facingPlane)
     return host.attachment?.transform
       ? host.emitterPlaneRotation
-      : host.tempEmitterQuaternion.copy(particle.spawnRotation).multiply(host.facingPlane)
+      : host.tempEmitterQuaternion.copy(particle.spawnRotation).multiply(program.facingPlane)
 
   const particlePosition = particle.worldPosition
   const direction = host.tempFacingDirection
@@ -323,7 +306,7 @@ export function resolveFacingPlane(facing: string): Quaternion | null {
 }
 
 export function killPlaneValue(host: ParticleEffectInstance, particle: ParticleState) {
-  const plane = host.compiledKillPlane
+  const plane = host.program.killPlane
   if (!plane) return undefined
   const origin = host.tempKillOrigin.setFromMatrixPosition(host.currentAttachmentMatrix())
   if (host.eventPosition) origin.add(host.eventPosition)
@@ -332,10 +315,10 @@ export function killPlaneValue(host: ParticleEffectInstance, particle: ParticleS
   // authored A/B/C coefficients.
   const position = host.tempKillPosition.copy(particle.worldPosition).sub(origin)
   const coefficients = host.tempKillPlaneCoefficients
-  coefficients[0] = host.evaluateCompiledParticle(particle, plane[0])
-  coefficients[1] = host.evaluateCompiledParticle(particle, plane[1])
-  coefficients[2] = host.evaluateCompiledParticle(particle, plane[2])
-  coefficients[3] = host.evaluateCompiledParticle(particle, plane[3])
+  coefficients[0] = host.expressions.evaluateCompiledParticle(particle, plane[0])
+  coefficients[1] = host.expressions.evaluateCompiledParticle(particle, plane[1])
+  coefficients[2] = host.expressions.evaluateCompiledParticle(particle, plane[2])
+  coefficients[3] = host.expressions.evaluateCompiledParticle(particle, plane[3])
   return (
     coefficients[0] * (position.x / BEDROCK_MODEL_UNITS_PER_BLOCK) +
     coefficients[1] * (position.y / BEDROCK_MODEL_UNITS_PER_BLOCK) +
@@ -483,13 +466,15 @@ export function simulateWorldInteractions(
   prevY: number,
   prevZ: number
 ) {
-  const hasTravelEvents = host.hasParticleTravelEvents
-  const hasKillPlane = host.compiledKillPlane !== undefined
+  const program = host.program
+  const { config } = program
+  const hasTravelEvents = program.hasParticleTravelEvents
+  const hasKillPlane = program.killPlane !== undefined
   const needsWorld =
-    host.config.expireInBlocks.length > 0 ||
-    host.config.expireNotInBlocks.length > 0 ||
-    Boolean(host.config.collision?.enabled)
-  if (!host.hasParticleWorldInteractions) return false
+    config.expireInBlocks.length > 0 ||
+    config.expireNotInBlocks.length > 0 ||
+    Boolean(config.collision?.enabled)
+  if (!program.hasParticleWorldInteractions) return false
 
   const offset = particle.slot * 3
   const positions = host.arena.columns.worldPosition
@@ -506,12 +491,12 @@ export function simulateWorldInteractions(
       dz = positions[offset + 2]! - prevZ
     particle.travelledDistance +=
       Math.sqrt(dx * dx + dy * dy + dz * dz) / BEDROCK_MODEL_UNITS_PER_BLOCK
-    const travelEvents = host.particleTravelDistanceEvents
+    const travelEvents = program.particleTravelDistanceEvents
     const travelled = particle.travelledDistance
     for (let index = 0; index < travelEvents.length; index++) {
       const entry = travelEvents[index]!
-      if (entry.distance <= previousDistance) continue
-      if (entry.distance > travelled) break
+      if (entry.at <= previousDistance) continue
+      if (entry.at > travelled) break
       host.triggerEvents(entry.names, particle)
     }
   }
@@ -535,8 +520,8 @@ export function simulateWorldInteractions(
   if (!isSolid && !getBlock && !resolveCollision) {
     host.addDiagnosticOnce({
       severity: 'warning',
-      code: host.config.collision?.enabled ? 'collision-query-required' : 'world-query-required',
-      component: host.config.collision?.enabled
+      code: config.collision?.enabled ? 'collision-query-required' : 'world-query-required',
+      component: config.collision?.enabled
         ? 'particle_motion_collision'
         : 'particle_expire_if_in_blocks',
       message: 'This particle component requires a ParticleRuntimeOptions.world query.'
@@ -545,10 +530,10 @@ export function simulateWorldInteractions(
   }
   const rawBlock = getBlock?.(current)
   const block = rawBlock ? normalizeBlockName(rawBlock) : undefined
-  const collision = host.config.collision
-  const expressions = host.compiledCollision
+  const collision = config.collision
+  const expressions = program.collision
   const collisionEnabled = Boolean(
-    expressions && host.evaluateCompiledParticle(particle, expressions.enabled) !== 0
+    expressions && host.expressions.evaluateCompiledParticle(particle, expressions.enabled) !== 0
   )
   let collisionHit: { position: Vec3; normal: Vec3 } | null = null
   if (collisionEnabled) {
@@ -557,7 +542,7 @@ export function simulateWorldInteractions(
     collisionFrom[1] = prevY / BEDROCK_MODEL_UNITS_PER_BLOCK
     collisionFrom[2] = prevZ / BEDROCK_MODEL_UNITS_PER_BLOCK
     const collisionRadius = expressions
-      ? Math.max(0, host.evaluateCompiledParticle(particle, expressions.radius))
+      ? Math.max(0, host.expressions.evaluateCompiledParticle(particle, expressions.radius))
       : 0
     collisionHit = resolveCollision
       ? resolveCollision(collisionFrom, current, collisionRadius)
@@ -575,10 +560,10 @@ export function simulateWorldInteractions(
     collisionHit !== null ||
     (isSolid ? Boolean(isSolid(current)) : Boolean(block && block !== 'air'))
   if (block) {
-    if (host.expireInBlockSet?.has(block)) return true
-    if (host.expireNotInBlockSet && !host.expireNotInBlockSet.has(block)) return true
+    if (program.expireInBlockSet?.has(block)) return true
+    if (program.expireNotInBlockSet && !program.expireNotInBlockSet.has(block)) return true
   }
-  if ((host.expireInBlockSet || host.expireNotInBlockSet) && !getBlock) {
+  if ((program.expireInBlockSet || program.expireNotInBlockSet) && !getBlock) {
     host.addDiagnosticOnce({
       severity: 'warning',
       code: 'block-query-required',
@@ -592,14 +577,17 @@ export function simulateWorldInteractions(
   for (const event of expressions.events) {
     if (
       velocityBeforeCollision >=
-      Math.max(0, host.evaluateCompiledParticle(particle, event.minSpeed))
+      Math.max(0, host.expressions.evaluateCompiledParticle(particle, event.minSpeed))
     ) {
       host.triggerEvents(event.names, particle)
     }
   }
   if (collision.expireOnContact) return true
-  const restitution = Math.max(0, host.evaluateCompiledParticle(particle, expressions.restitution))
-  const drag = Math.max(0, host.evaluateCompiledParticle(particle, expressions.drag))
+  const restitution = Math.max(
+    0,
+    host.expressions.evaluateCompiledParticle(particle, expressions.restitution)
+  )
+  const drag = Math.max(0, host.expressions.evaluateCompiledParticle(particle, expressions.drag))
   if (collisionHit) {
     particle.worldPosition.set(
       collisionHit.position[0] * BEDROCK_MODEL_UNITS_PER_BLOCK,
@@ -638,7 +626,7 @@ export function simulateWorldInteractions(
       particle.worldVelocity.z *= factor
     }
   }
-  if (host.config.emitterLocalSpace.position) {
+  if (config.emitterLocalSpace.position) {
     host.tempCollisionInverse.copy(host.currentAttachmentMatrix()).invert()
     particle.localPosition.copy(particle.worldPosition)
     if (host.eventPosition) particle.localPosition.sub(host.eventPosition)

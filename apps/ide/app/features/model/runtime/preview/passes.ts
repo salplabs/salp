@@ -1,9 +1,9 @@
 import { createSignal } from '@solidjs/signals'
-import { geometryEntryFromValue, type GeometryEntry } from '@salplabs/editor-model'
-import type { EntityPassRequest } from '@salplabs/model-viewer'
-import type { PreviewTextureAsset } from '~/shared/preview/assetStore'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { geometryEntryFromValue } from '@salplabs/editor-model'
+import type { EntityPassRequest, GeometryPass } from '@salplabs/model-viewer'
+import type { PreviewTextureAsset } from '~/workbench/preview/assetStore'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { restingTexturePath } from '../../entityStateSources'
 import { loadGeometryParents } from '../../geometryParents'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'
@@ -19,13 +19,6 @@ const WEARER_GEOMETRY = 'geometry.humanoid.custom'
 const WEARER_SKIN = 'textures/entity/steve'
 const WEARER_PASS = '#wearer'
 
-export type GeometryPass = {
-  controller: string
-  geometry: GeometryEntry
-  textureUrls: string[]
-  material: string | null
-  offset?: readonly [number, number, number]
-}
 /** Passes with the textures they hold. */
 type Passes = { passes: GeometryPass[]; assets: PreviewTextureAsset[] }
 const NONE: Passes = { passes: [], assets: [] }

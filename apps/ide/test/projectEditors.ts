@@ -6,8 +6,8 @@ import { useProjectFiles } from '~/files/useProjectFiles'
 import { useProjectOverlays } from '~/files/useProjectOverlays'
 import { useProjectSaves } from '~/files/useProjectSaves'
 import { createEditorServices } from '~/session/editor'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { createProjectLifetime, type FileChangeNotifications } from '~/utils/projectOperation'
+import { createOpenedFileStore } from '~/files/openedFiles'
+import { createProjectLifetime, type FileChangeNotifications } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from './projectWorkspace'
 
 type Options = Parameters<typeof createEditorServices>[0]
@@ -64,7 +64,7 @@ export function provideProjectEditors({
     refreshGitStatus
   })
   const { publisher } = projectFiles
-  const overlays = useProjectOverlays({ documents, lifetime, ...publisher })
+  const overlays = useProjectOverlays({ lifetime, ...publisher })
   const previews = useIdePreviewServices({
     workspace: project.workspace,
     lifetime,

@@ -10,9 +10,9 @@ use salp_cache::hash_revision;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
+use salp_analysis::WorkspaceInput;
 use salp_analysis::WorkspaceSnapshot;
 use salp_protocol::LintProfile;
-use salp_workspace::{classify_workspace_path_in, WorkspacePathKind};
 
 use crate::memo::LintMemo;
 use crate::text::TextMap;
@@ -108,11 +108,11 @@ pub(crate) async fn snapshot(
     sources: &crate::Sources,
     environment: &LintEnvironment,
     config_source: &str,
-    texts: &BTreeMap<String, Option<salp_revision::Revision>>,
-    assets: &[String],
+    pack: &crate::PackFiles<'_>,
     policy: (&RuleSet, &PathFilter),
 ) -> Result<(WorkspaceSnapshot, Vec<LintDiagnostic>, CompilerConfigs), LintError> {
     let (rules, filter) = policy;
+    let texts = &pack.texts;
     // Configurations and installed declarations usually live outside pack
     // roots. They affect both analysis and persisted diagnostic fingerprints.
     // Discovery still applies host exclusions and follows imports. It reuses
@@ -123,9 +123,24 @@ pub(crate) async fn snapshot(
         .filter(|(path, _)| salp_typescript::is_script(path) && !sources.is_overlay(path))
         .filter_map(|(path, text)| Some((path.clone(), text.clone()?)))
         .collect();
-    let (captured, languages) = futures_util::future::join(
+    let read_binaries = async {
+        let mut bytes = BTreeMap::new();
+        for chunk in pack.binaries.chunks(32) {
+            let reads = chunk.iter().map(|path| fs.read(path.as_str().into()));
+            for (path, result) in chunk
+                .iter()
+                .zip(futures_util::future::join_all(reads).await)
+            {
+                if let Ok(data) = result {
+                    bytes.insert(path.as_str(), data.into());
+                }
+            }
+        }
+        bytes
+    };
+    let (captured, mut binaries) = futures_util::future::join(
         salp_typescript::load_sources_with_captured(fs, None, Some(config_source), false, &scripts),
-        salp_workspace::ExtensionFiles::load(fs),
+        read_binaries,
     )
     .await;
     let mut captured = captured.map_err(|error| LintError::Language(error.to_string()))?;
@@ -145,28 +160,24 @@ pub(crate) async fn snapshot(
             captured.files.insert(path.clone(), source.clone().into());
         }
     }
-    let config = salp_project_config::parse_project_config(config_source);
-    let loaders = config
-        .as_ref()
-        .map(|config| salp_workspace::ProjectLoaders::new(config, &languages))
-        .unwrap_or_default();
     for (path, text) in texts {
-        let own = loaders.reads(path.as_str().into());
-        if !own
-            && classify_workspace_path_in(Utf8Path::new(path), &languages)
-                != WorkspacePathKind::Text
+        if WorkspaceInput::in_project(path.as_str().into(), pack.extensions, &pack.loaders)
+            != WorkspaceInput::Text
         {
             continue;
         }
         // A binary file is listed too: a loader may make names of it.
-        if let Some(text) = text.clone().or_else(|| own.then(|| "".into())) {
+        if let Some(text) = text
+            .clone()
+            .or_else(|| pack.loaders.reads(path.as_str().into()).then(|| "".into()))
+        {
             captured.files.insert(path.clone(), text);
         }
     }
     // A nonstandard CLI Salp config is supplied through the config overlay.
     // Its build targets are just as ineligible as config.json's outputs.
-    if let Ok(config) = config {
-        let roots = salp_project_config::output::project_output_roots(&config);
+    {
+        let roots = salp_project_config::output::project_output_roots(pack.config);
         captured.files.retain(|path, _| {
             !roots
                 .iter()
@@ -208,7 +219,7 @@ pub(crate) async fn snapshot(
         .collect();
     let authored = salp_typescript::configuration_paths(&captured);
     let mut files = captured.files;
-    for path in assets {
+    for path in pack.paths.iter().chain(&pack.binaries) {
         files.entry(path.clone()).or_insert_with(|| "".into());
     }
     Ok((
@@ -218,7 +229,7 @@ pub(crate) async fn snapshot(
             files: files
                 .into_iter()
                 .map(|(path, source)| salp_analysis::WorkspaceFileEntry {
-                    bytes: None,
+                    bytes: binaries.remove(path.as_str()),
                     path,
                     source,
                 })

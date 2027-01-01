@@ -702,7 +702,7 @@ pub(crate) fn extract_compiled_lightning_data_with_provenance(
         roots: pack_roots,
         known_files,
     }
-    .extract(document.root(), None, "", &mut entry);
+    .extract(document.root(), None, "", None, &mut entry);
     let entry = entry.finish("", BTreeMap::new());
     (
         entry.data_map(),
@@ -728,9 +728,30 @@ impl Rules<'_> {
         json: Option<JsonNode<'_>>,
         lang: Option<&crate::LangDocument>,
         source: &str,
+        bytes: Option<&[u8]>,
         entry: &mut EntryBuilder,
     ) -> BTreeMap<String, BTreeMap<String, Value>> {
-        extract_place(self, json.map(Place::root), lang, source, entry)
+        let schemas = extract_place(self, json.map(Place::root), lang, source, entry);
+        if let Some(bytes) = bytes.filter(|_| self.instructions.reads_nbt()) {
+            self.extract_nbt(bytes, entry);
+        }
+        schemas
+    }
+
+    fn extract_nbt(&self, bytes: &[u8], entry: &mut EntryBuilder) {
+        use salp_bedrock_formats::{inflate_structure_payload, NbtDocument};
+        let Ok(document) = NbtDocument::parse(bytes) else {
+            return;
+        };
+        let root = document.root();
+        extract_nbt_data(self, root, &[], entry);
+        // Compressed structures store a second document under `structure`.
+        let Ok(Some(inflated)) = inflate_structure_payload(root) else {
+            return;
+        };
+        if let Ok(inner) = NbtDocument::parse(&inflated) {
+            extract_nbt_data(self, inner.root(), &["structure"], entry);
+        }
     }
 }
 
@@ -1328,7 +1349,7 @@ impl CompiledLightningInstructions {
 /// file. Paths compile with the other rules: a compound's members are keys
 /// and a list's elements indexes, so `*` reads either. Packed number arrays
 /// (a structure's block indices) are leaves the walk never enters.
-pub(crate) fn extract_nbt_data(
+fn extract_nbt_data(
     rules: &Rules<'_>,
     root: salp_bedrock_formats::NbtNode<'_, '_>,
     at: &[&'static str],
@@ -2221,7 +2242,7 @@ mod tests {
             roots: pack_roots,
             known_files,
         }
-        .extract(json, lang, source, &mut entry);
+        .extract(json, lang, source, None, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         (
             entry.data_map(),
@@ -2884,7 +2905,7 @@ mod tests {
             roots: &PackRoots::default(),
             known_files: &BTreeSet::new(),
         }
-        .extract(document.root(), None, "", &mut entry);
+        .extract(document.root(), None, "", None, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         let rows: Vec<_> = entry.rows().map(|row| row.to_index_value()).collect();
         let (_, fresh, _) = extract_lightning_data_at(
@@ -3263,7 +3284,7 @@ mod tests {
             roots: &roots,
             known_files: &BTreeSet::new(),
         }
-        .extract(document.root(), None, "", &mut entry);
+        .extract(document.root(), None, "", None, &mut entry);
         let entry = entry.finish("", BTreeMap::new());
         assert_eq!(
             entry.data("functionPath").unwrap().to_vec(),

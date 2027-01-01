@@ -2,7 +2,7 @@ import { LabelSet, type EditorDocument, type EditorView } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { Completion, type CompletionOptions } from './completion'
 import { LspConnection, type ConnectionOptions, type Transport } from './connection'
-import { Diagnostics } from './diagnostics'
+import { Diagnostics, type FileDiagnostics } from './diagnostics'
 import { renderDocumentation, type DocumentationHost } from './documentation'
 import { LspDocuments, type OpenDocument } from './documents'
 import { FileCommands, requestFormat, type FormatOptions } from './edits'
@@ -14,7 +14,7 @@ import { SignatureHelp } from './signature'
 import { Snippets } from './snippet'
 
 /** Where a name comes from, and which part of the text the name is, if the server says so. */
-export type FoundLocation = lsp.Location & Pick<lsp.LocationLink, 'originSelectionRange'>
+type FoundLocation = lsp.Location & Pick<lsp.LocationLink, 'originSelectionRange'>
 
 /** What the application does for the features. */
 export interface LanguageHost
@@ -125,6 +125,7 @@ export class LanguageClient {
 
 /** Everything that a language server adds to one editor. */
 export class LanguageFeatures {
+  readonly diagnostics: FileDiagnostics
   readonly commands: FileCommands
   readonly snippets: Snippets
   readonly completion: Completion
@@ -148,10 +149,10 @@ export class LanguageFeatures {
     private readonly onDispose: () => void
   ) {
     const { connection, diagnostics, host } = client
-    const problems = diagnostics.of(file)
+    const problems = (this.diagnostics = diagnostics.of(file))
     const renderMarkup = (content: Parameters<typeof renderDocumentation>[0]) =>
       renderDocumentation(content, host)
-    this.commands = new FileCommands(file, connection, problems)
+    this.commands = new FileCommands(file, connection)
     this.snippets = new Snippets(view, file.uri)
     this.completion = new Completion(view, file, connection, this.snippets, {
       extra: options.extra,
@@ -179,7 +180,7 @@ export class LanguageFeatures {
     )
     this.hover = new Hover(textSurface(view), explanations)
     this.links = attachLinks(view, file, client, options)
-    this.#hideProblems = diagnostics.show(view, file)
+    this.#hideProblems = view.showMarks(problems.marks)
     view.keyHandlers.push(this.#onKey)
     view.textHandlers.push(this.#onText)
     view.onTyped = this.#onTyped
@@ -229,7 +230,7 @@ export class LanguageFeatures {
     const { keyHandlers, textHandlers } = this.view
     keyHandlers.splice(keyHandlers.indexOf(this.#onKey), 1)
     textHandlers.splice(textHandlers.indexOf(this.#onText), 1)
-    this.view.onTyped = undefined
+    if (this.view.onTyped === this.#onTyped) this.view.onTyped = undefined
     for (const part of [this.completion, this.signature, this.hover, this.links, this.snippets])
       part.dispose()
     this.#hideProblems()

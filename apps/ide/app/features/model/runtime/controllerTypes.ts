@@ -1,15 +1,15 @@
 import type { ContributedFileOpenOptions } from '@salplabs/ide-core'
 import type { ModelFocusPart } from '../modelContracts'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
-import type { FooterHintApi } from '~/workbench/panels/footerHints'
+import type { FooterHintApi } from '~/workbench/editorPanels/footerHints'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import type { ViewerHandle } from './preview/types'
-import type {
-  ModelCameraView,
-  ModelEditTool,
-  ModelViewportSettings
-} from './useModelSelectionState'
+import {
+  type ModelCameraView,
+  type ModelEditTool,
+  type ModelViewportSettings
+} from './modelViewSettings'
 
 export type ModelEditPanelInput = {
   readonly?: boolean

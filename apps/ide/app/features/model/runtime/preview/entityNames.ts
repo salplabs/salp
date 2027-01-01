@@ -1,5 +1,6 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 import { childPointer, Jsonc, jsoncNodeLocation, jsoncNodeValue } from '@salplabs/json-source'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { nameClipEdit, unnameClipEdit } from '../../entityTemplates'
 import {
   firesEffect,
@@ -34,7 +35,7 @@ export function createEntityNames(
     const context = props.context
     const owner = entityOwnerPath()
     if (!context?.writeText || !owner) return 'Nothing to rename here.'
-    const track = kind === 'particle' ? 'particle_effects' : 'sound_effects'
+    const track = EFFECT_TRACKS[kind]
     try {
       const entity = { path: owner, text: await context.readText(owner) }
       const ids = shortNameUsers(entity, kind)

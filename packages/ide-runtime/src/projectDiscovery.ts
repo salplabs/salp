@@ -1,5 +1,5 @@
 import type { OpenedProject } from './contracts'
-import { resolveWebProjectDirectoryHandle } from './webProjectHub'
+import { resolveWebProjectDirectoryHandle } from './webProjectLocation'
 
 /**
  * Return the authoritative authored-file set for an opened project.
@@ -19,6 +19,11 @@ export async function discoverProjectFiles(
   if (!handle) {
     throw new Error('Project folder permission is unavailable.')
   }
-  const { discoverWebProjectFiles } = await import('./webAdapter')
-  return discoverWebProjectFiles(handle)
+  const { languageService } = await import('./languageOps')
+  return (
+    await languageService(handle).request({
+      domain: 'fs',
+      request: { type: 'discoverFiles', rootPath: '' }
+    })
+  ).paths
 }

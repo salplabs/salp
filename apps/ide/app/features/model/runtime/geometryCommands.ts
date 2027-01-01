@@ -12,8 +12,7 @@ import {
   promoteGeometryBones,
   uniqueElementName,
   type ModelClipboardPayload,
-  type ModelElementRef,
-  type OutlinerElementRef
+  type ModelElementRef
 } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { IsElementLocked } from './edit/locks'
@@ -115,9 +114,8 @@ export function createGeometryCommands(bindings: Context) {
   function selectionRefs(): ModelElementRef[] {
     const bone = bindings.currentBone()
     if (!bone) return []
-    const selectedLocatorNameValue1 = bindings.selectedLocatorName()
-    if (selectedLocatorNameValue1 !== null)
-      return [{ kind: 'locator', bone: bone.name, name: selectedLocatorNameValue1 }]
+    const locatorName = bindings.selectedLocatorName()
+    if (locatorName !== null) return [{ kind: 'locator', bone: bone.name, name: locatorName }]
     if (bindings.selectedCubeIndex() !== null)
       return bindings
         .selectedCubes()
@@ -157,7 +155,7 @@ export function createGeometryCommands(bindings: Context) {
     cubes: Array<{ bone: string; index: number }>
     locators: Array<{ bone: string; name: string }>
   }) {
-    const refs: OutlinerElementRef[] =
+    const refs: ModelElementRef[] =
       inserted.bones.length > 0
         ? inserted.bones.map(name => ({ kind: 'bone', bone: name }))
         : inserted.cubes.length > 0

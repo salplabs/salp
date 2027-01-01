@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { moveTabPaths } from '~/workbench/editor/tabs'
+import { moveTabPaths } from '~/workbench/tabs/tabs'
 import {
   restoredTab,
   tabForDraft,
   type SerializedEditorTab
-} from '~/workbench/editor/editorTabRecovery'
+} from '~/workbench/tabs/editorTabRecovery'
 
 describe('feature-owned recovery tabs', () => {
   it('recreates the tabs of every editor from JSON metadata and preserves source associations', () => {

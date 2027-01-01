@@ -1,13 +1,10 @@
 import {
   createServerBlockPreviewTab,
   createServerEntityPreviewTab
-} from '~/features/serverPreview/serverPreviewContracts'
+} from '../serverPreviewContracts'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import {
-  serverBlockFileOpener,
-  serverEntityFileOpener
-} from '~/features/serverPreview/serverPreviewFileOpeners'
-import { serverPreviewSettingsActions } from '~/features/serverPreview/serverPreviewActions'
+import { serverBlockFileOpener, serverEntityFileOpener } from '../serverPreviewFileOpeners'
+import { serverPreviewSettingsActions } from '../serverPreviewActions'
 
 const tab = { icon: 'i-lucide-box', reloadable: true }
 

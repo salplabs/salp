@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyFeatureSettings,
-  featureSettingProblem,
   mergeFeatureSettings,
   scanFeatureSettings,
   validateFeatureSettings
@@ -177,9 +176,15 @@ describe('feature settings', () => {
       ['setting:health@elsewhere', expect.stringContaining('Health has no scope elsewhere')],
       ['setting:unknown', 'unknown is not a setting of this base.']
     ])
-    const color = { id: 'c', label: 'Map color', group: 'Appearance', type: 'color' as const }
-    expect(featureSettingProblem(color, '#8a5a2b')).toBeNull()
-    expect(featureSettingProblem(color, 'brown')).toBe('Map color takes a color like #8a5a2b.')
+    const block = byKey(
+      JSON.stringify({ 'minecraft:block': { components: { 'minecraft:map_color': '#112233' } } }),
+      'block'
+    )
+    const color = (mapColor: string) => validateFeatureSettings([block.mapColor!], { mapColor })
+    expect(color('#8a5a2b').issues).toEqual([])
+    expect(color('brown').issues).toEqual([
+      { field: 'setting:mapColor', message: 'Map color takes a color like #8a5a2b.' }
+    ])
   })
 
   it('merges the settings of several members', () => {

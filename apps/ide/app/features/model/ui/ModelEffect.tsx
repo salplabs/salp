@@ -1,3 +1,4 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 import { createEffect, createSignal, Show } from 'solid-js'
 import {
   TooltipArea,
@@ -10,10 +11,10 @@ import {
 } from '@salplabs/ui'
 import type { EffectKind } from '../shortNameRename'
 import { setDescriptionValue } from '../entityDescriptionEdits'
-import { EFFECT_TRACKS, playSound, type EffectItem, type PartsSelection } from './partsSelection'
-import type { ParticleOnEntity } from '../../particle/particleContracts'
-import { effectFirings } from '../../shared/effectFirings'
-import { FiredByList } from '../../studio/ui/FiredBy'
+import { playSound, type EffectItem, type PartsSelection } from './partsSelection'
+import type { ParticleOnEntity } from '~/features/particle/particleContracts'
+import { effectFirings } from '~/features/shared/effectFirings'
+import { FiredByList } from '~/features/shared/ui/FiredBy'
 import type { ModelPreviewController } from './useModelRuntime'
 import { createIdentifierChoices, IdentifierField } from './ModelIdentifierField'
 

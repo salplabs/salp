@@ -2,7 +2,6 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { defaultBezierHandles } from '@salplabs/editor-model'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ModelAnimationGraph } from '../runtime/useModelEditPanel'
 import type { ModelController } from './useModelRuntime'
 import { ModelGraph } from './ModelGraph'
 
@@ -12,9 +11,9 @@ function pointer(target: Element, type: string, values: Record<string, unknown> 
   fireEvent(target, event)
   flush()
 }
-function fixture(overrides: Partial<ModelAnimationGraph> = {}) {
+function fixture(overrides: Partial<ModelController['graph']> = {}) {
   const [clip, setClip] = createSignal('idle')
-  const graph: ModelAnimationGraph = {
+  const graph: ModelController['graph'] = {
     seek: vi.fn(),
     selectKey: vi.fn(),
     setChannel: vi.fn(),

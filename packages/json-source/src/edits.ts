@@ -198,7 +198,7 @@ export class Edits<T extends Lines = Text> {
     from: number,
     to: number,
     options?: { replacements?: ReadonlyMap<number, string>; separateLines?: boolean }
-  ): boolean {
+  ): false | { first: number; split: number; end: number } {
     const { tape } = this
     const { text } = tape
     const members: Member[] = []
@@ -225,6 +225,7 @@ export class Edits<T extends Lines = Text> {
       const tail = comma >= 0 ? comma + 1 : end
       const tailEnd = this.tailEnd(tail)
       members.push({
+        entry,
         valueStart: tape.start(entry),
         valueEnd: tape.end(entry),
         start: comment < 0 ? start : gap + comment,
@@ -273,7 +274,8 @@ export class Edits<T extends Lines = Text> {
             (blocked(source, index) ? '\n' + this.indentAt(old.start) : '')
         )
     })
-    return true
+    // A move swaps two consecutive runs of entries, including their descendants.
+    return { first: members[0]!.entry, split: members[order[0]!]!.entry, end: entry }
   }
 
   /** A final block comment before ] belongs to the item, like one before a comma. */
@@ -356,6 +358,21 @@ export class Edits<T extends Lines = Text> {
 
   remove(entry: number): void {
     this.removeAll(this.tape.parent(entry), [entry])
+  }
+
+  /** Remove each subtree once in document order, grouping siblings so they share the correct commas. */
+  removeEntries(entries: readonly number[]): void {
+    const groups = new Map<number, number[]>()
+    let end = 0
+    for (const entry of entries.toSorted((a, b) => a - b)) {
+      if (entry < end) continue
+      end = this.tape.after(entry)
+      const parent = this.tape.parent(entry)
+      const siblings = groups.get(parent)
+      if (siblings) siblings.push(entry)
+      else groups.set(parent, [entry])
+    }
+    for (const [parent, siblings] of groups) this.removeAll(parent, siblings)
   }
 
   /** Removes some of the members of a container, in the order of the file, with their commas and lines. */
@@ -444,6 +461,7 @@ export class Edits<T extends Lines = Text> {
 
 /** Where a member is with the comments that belong to it. */
 interface Member {
+  readonly entry: number
   readonly valueStart: number
   readonly valueEnd: number
   readonly start: number

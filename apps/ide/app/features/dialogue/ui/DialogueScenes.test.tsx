@@ -3,7 +3,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { createSignal } from 'solid-js'
 import { DialogueScenes } from './DialogueScenes'
-import type { DialogueController } from './DialogueChoices'
+import type { DialogueController } from '../runtime/createDialogueStudio'
 
 it('moves a scene in a filtered list to where the scene it landed on was', async () => {
   const reorderScenes = vi.fn()

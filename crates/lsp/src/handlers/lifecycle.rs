@@ -1,7 +1,7 @@
 //! Document lifecycle and watched-file events.
 
 use crate::outbound::Encoding;
-use crate::Dispatcher;
+use crate::{Dispatcher, DocumentEvent};
 use salp_analysis::PublishDiagnostics;
 
 use lsp_types::{
@@ -11,7 +11,10 @@ use lsp_types::{
 use serde_json::Value;
 
 impl Dispatcher {
-    pub(crate) fn did_open(&mut self, params: DidOpenTextDocumentParams) -> Vec<Value> {
+    pub(crate) fn did_open(
+        &mut self,
+        params: DidOpenTextDocumentParams,
+    ) -> (Vec<Value>, Option<DocumentEvent>) {
         let item = params.text_document;
         let uri = item.uri.to_string();
         if let Some(path) = self.analysis.project_relative_path(&uri) {
@@ -33,10 +36,13 @@ impl Dispatcher {
         } else {
             responses.extend(self.publish_diagnostics_at(&uri, Some(item.version)));
         }
-        responses
+        (responses, Some(DocumentEvent::Opened(item.uri)))
     }
 
-    pub(crate) fn did_change(&mut self, params: DidChangeTextDocumentParams) -> Vec<Value> {
+    pub(crate) fn did_change(
+        &mut self,
+        params: DidChangeTextDocumentParams,
+    ) -> (Vec<Value>, Option<DocumentEvent>) {
         let uri = params.text_document.uri.to_string();
         let version = params.text_document.version;
         let changes = params
@@ -56,19 +62,25 @@ impl Dispatcher {
             .analysis
             .prepare_document_change(&uri, version, changes)
         else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let mut responses = self.before_edit(&uri);
         self.analysis
             .apply_document_change(change, self.defer_diagnostics);
         responses.extend(self.after_edit(uri, version));
-        responses
+        (
+            responses,
+            Some(DocumentEvent::Changed(params.text_document.uri)),
+        )
     }
 
-    pub(crate) fn did_save(&mut self, params: DidSaveTextDocumentParams) -> Vec<Value> {
+    pub(crate) fn did_save(
+        &mut self,
+        params: DidSaveTextDocumentParams,
+    ) -> (Vec<Value>, Option<DocumentEvent>) {
         let uri = params.text_document.uri.to_string();
         let Some(document) = self.analysis.document_info(&uri) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let (language_id, version) = (document.language_id.clone(), document.version);
         let responses = match params.text {
@@ -86,7 +98,10 @@ impl Dispatcher {
         if self.analysis.record_saved_document(&uri) {
             self.project_changed();
         }
-        responses
+        (
+            responses,
+            Some(DocumentEvent::Saved(params.text_document.uri)),
+        )
     }
 
     /// Answer the token requests for the text before the edit.
@@ -138,11 +153,14 @@ impl Dispatcher {
             .collect()
     }
 
-    pub(crate) fn did_close(&mut self, params: DidCloseTextDocumentParams) -> Vec<Value> {
+    pub(crate) fn did_close(
+        &mut self,
+        params: DidCloseTextDocumentParams,
+    ) -> (Vec<Value>, Option<DocumentEvent>) {
         let uri = params.text_document.uri.to_string();
         self.forget_document(&uri);
         if !self.analysis.is_open(&uri) {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         // Cancel work for the overlay before publishing the disk version.
         self.diagnostics.cancel_document(&uri);
@@ -158,23 +176,29 @@ impl Dispatcher {
         }
         if language.is_supported() {
             let project_file = project_path
+                .as_deref()
                 .filter(|_| self.workspace_diagnostics.enabled())
-                .and_then(|path| Some((self.analysis.project_file_uri(&path)?, path)))
+                .and_then(|path| Some((self.analysis.project_file_uri(path)?, path)))
                 .filter(|(file, _)| self.analysis.contains_project_file(file));
-            if let Some((file, path)) = project_file {
-                self.workspace_diagnostics.document_closed(&path);
-                // The workspace can replace the editor's diagnostics only
-                // when it publishes under the same URI.
-                if file == uri {
-                    return responses;
-                }
+            // The workspace can replace diagnostics only under the same URI.
+            let replaced = project_file.is_some_and(|(file, path)| {
+                self.workspace_diagnostics.document_closed(path);
+                file == uri
+            });
+            if !replaced {
+                responses.push(
+                    Encoding::Value
+                        .publish(&uri, None, &PublishDiagnostics::default())
+                        .into_value(),
+                );
             }
-            responses.push(
-                Encoding::Value
-                    .publish(&uri, None, &PublishDiagnostics::default())
-                    .into_value(),
-            );
         }
-        responses
+        (
+            responses,
+            Some(DocumentEvent::Closed(
+                params.text_document.uri,
+                project_path,
+            )),
+        )
     }
 }

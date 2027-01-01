@@ -1,4 +1,4 @@
-import type { AnimationChannelValue, AnimationVec3 } from './animationEditor'
+import { type AnimationChannelValue, type AnimationVec3 } from './animationDocument'
 
 export type BezierVec3 = [number, number, number]
 export type BezierHandles = {

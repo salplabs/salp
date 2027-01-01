@@ -1,12 +1,14 @@
 import { children, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { STATUS_TONES, type AgentStatusTone } from './status-tone'
-import { Badge, Icon, Spinner } from './primitives'
+import { Badge } from './badge'
+import { Icon } from './icon'
+import { Spinner } from './spinner'
 import { TabAction, TabLabel, TabStatus, TabTrigger, type TabTriggerProps } from './tabs'
 import { tabStyles } from './tabs.styles'
 import { classes } from './classes'
 
-export type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
+type FileTabProps = Omit<TabTriggerProps, 'children' | 'as'> & {
   label: string
   /** Editor kind for non-text editors ("Visual", "Flow"); a quiet tag after the file name so names lead. */
   kind?: string

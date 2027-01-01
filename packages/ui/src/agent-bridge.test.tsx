@@ -4,7 +4,7 @@ import { flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
 import { exposeButtonsToAgents } from './agent-buttons'
 import { Tooltip } from './overlays/tooltip'
-import { Button } from './primitives'
+import { Button } from './button'
 import { ToolbarButton } from './toolbar'
 import { TooltipArea } from './tooltip-area'
 

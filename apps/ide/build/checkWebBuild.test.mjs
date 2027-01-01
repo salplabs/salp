@@ -9,19 +9,19 @@ function fixture() {
       file: 'assets/main-hash.js',
       dynamicImports: [
         '_editors-hash.js',
-        'solid/runtime/host.ts',
-        'solid/runtime/mount.ts',
-        'solid/shell/mountShell.tsx',
-        'solid/extensions/createUiExtensions.ts'
+        'app/shell/host.ts',
+        'app/shell/mount.ts',
+        'app/shell/ui/mountShell.tsx',
+        'app/extensions/createUiExtensions.ts'
       ]
     },
     '_editors-hash.js': { name: 'editors', file: 'assets/editors-hash.js' }
   }
   for (const source of [
-    'solid/runtime/host.ts',
-    'solid/runtime/mount.ts',
-    'solid/shell/mountShell.tsx',
-    'solid/extensions/createUiExtensions.ts'
+    'app/shell/host.ts',
+    'app/shell/mount.ts',
+    'app/shell/ui/mountShell.tsx',
+    'app/extensions/createUiExtensions.ts'
   ]) {
     manifest[source] = {
       src: source,
@@ -54,8 +54,8 @@ test('reads hashed shared entry keys from HTML and follows asynchronous Solid bo
   const result = checkIdeStartup(fixture())
   assert.equal(result.studios.length, 9)
   assert.equal(result.reachable.has('_editors-hash.js'), true)
-  assert.equal(result.reachable.has('solid/shell/mountShell.tsx'), true)
-  assert.equal(result.reachable.has('solid/extensions/createUiExtensions.ts'), true)
+  assert.equal(result.reachable.has('app/shell/ui/mountShell.tsx'), true)
+  assert.equal(result.reachable.has('app/extensions/createUiExtensions.ts'), true)
 })
 test('recognizes the workbench loader inlined into the HTML entry', () => {
   const input = fixture()
@@ -68,14 +68,14 @@ test('recognizes the workbench loader inlined into the HTML entry', () => {
   delete input.manifest['_main-hash.js']
   input.manifest['_other-main.js'] = { name: 'main', file: 'assets/other-main.js' }
   const { reachable } = checkIdeStartup(input)
-  assert.ok(reachable.has('solid/runtime/mount.ts'))
+  assert.ok(reachable.has('app/shell/mount.ts'))
 })
 
 test('detects a studio reached through an async shell bootstrap and through a new main async module', () => {
   for (const edge of ['shell', 'main']) {
     const input = fixture(),
       studio = 'app/features/flow/ui/parts.ts'
-    if (edge === 'shell') input.manifest['solid/shell/mountShell.tsx'].imports = [studio]
+    if (edge === 'shell') input.manifest['app/shell/ui/mountShell.tsx'].imports = [studio]
     else {
       input.manifest['new-bootstrap'] = { file: 'assets/new.js', imports: [studio] }
       input.manifest['_main-hash.js'].dynamicImports.push('new-bootstrap')
@@ -88,7 +88,7 @@ test('detects a studio reached through an async shell bootstrap and through a ne
 })
 test('rejects missing manifest references, absent bootstrap modules, and missing studios', () => {
   const input = fixture()
-  input.manifest['solid/runtime/mount.ts'].imports = ['missing-node']
+  input.manifest['app/shell/mount.ts'].imports = ['missing-node']
   assert.throws(() => checkIdeStartup(input), /manifest import missing-node is missing/)
   const missingBootstrap = fixture()
   missingBootstrap.manifest['_main-hash.js'].dynamicImports = missingBootstrap.manifest[
@@ -96,7 +96,7 @@ test('rejects missing manifest references, absent bootstrap modules, and missing
   ].dynamicImports.filter(key => key !== '_editors-hash.js')
   assert.throws(
     () => checkIdeStartup(missingBootstrap),
-    /startup bootstrap solid\/editors.ts is missing/
+    /startup bootstrap app\/features\/editors.ts is missing/
   )
   const missingStudio = fixture()
   delete missingStudio.manifest['app/features/flow/ui/parts.ts']
@@ -122,7 +122,7 @@ test('requires offline icons in the startup graph and rejects contribution HTML 
 test('requires the separately lazy server preview and rejects loading it through bootstrap', () => {
   const input = fixture(),
     source = 'app/features/serverPreview/ui/parts.ts'
-  input.manifest['solid/runtime/mount.ts'].imports = [source]
+  input.manifest['app/shell/mount.ts'].imports = [source]
   assert.throws(() => checkIdeStartup(input), /serverPreview\/ui\/parts.ts leaked/)
   delete input.manifest[source]
   assert.throws(() => checkIdeStartup(input), /exactly one server-preview studio/)
@@ -144,6 +144,6 @@ test('accepts reachable per-glyph registrations and rejects name-only icon inven
 
 test('keeps extension implementations out of the eager registration chunk', () => {
   const input = fixture()
-  input.manifest['solid/extensions/createUiExtensions.ts'].imports = [EXTENSION_IMPLEMENTATIONS[0]]
+  input.manifest['app/extensions/createUiExtensions.ts'].imports = [EXTENSION_IMPLEMENTATIONS[0]]
   assert.throws(() => checkIdeStartup(input), /unwrap.ts leaked/)
 })

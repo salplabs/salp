@@ -290,9 +290,9 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
     const hint = outlinerDropHint()
     clearOutlinerDropHint()
     if (!drag) return
-    const bonesValue1 = options.bones()
+    const bones = options.bones()
     if (drag.kind === 'bone') {
-      const target = bonesValue1[boneIndex]
+      const target = bones[boneIndex]
       const resolved =
         hint?.kind === 'bone' && hint.index === boneIndex
           ? hint
@@ -317,7 +317,7 @@ export function useModelOutlinerDnd(options: UseModelOutlinerDndOptions) {
           ? hint.edge === 'before'
             ? hint.index
             : hint.index + 1
-          : (bonesValue1.find(bone => bone.name === boneName)?.cubes.length ?? 0)
+          : (bones.find(bone => bone.name === boneName)?.cubes.length ?? 0)
       outlinerPending = {
         type: 'cube',
         fromBone: drag.bone,

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Text } from '@salplabs/pegea'
 import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
 
 import { createScriptDebugger } from './scriptDebugger'
-import { createCodeEditor } from '../codeEditor/codeEditor'
-import type { CodeEditorHost } from '../codeEditor/types'
+import { createCodeEditor } from '~/workbench/codeEditor/codeEditor'
+import type { CodeEditorHost } from '~/workbench/codeEditor/types'
 import { debuggerFeature, expressionAt } from './debuggerFeature'
 
 const hosts: CodeEditorHost[] = []

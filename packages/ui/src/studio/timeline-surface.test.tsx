@@ -245,3 +245,16 @@ it.each([1.03, 1.03678])('clamps a snapped insertion to the end of a %s second c
   fireEvent.dblClick(lane, { clientX: 499.6 })
   expect(f.callbacks.add).toHaveBeenCalledWith({ trackId: 'bone:root', time: duration })
 })
+
+it('ends a drag once without moving a marker replaced by its track', () => {
+  const f = fixture()
+  const key = f.handle.markerElement('key')!
+  pointer(key, 'pointerdown', { clientX: 200 })
+  pointer(key, 'pointermove', { clientX: 325 })
+  f.setId('replacement')
+  flush()
+  expect(f.callbacks.end).toHaveBeenCalledOnce()
+  pointer(f.ruler, 'pointerup', { clientX: 325 })
+  expect(f.callbacks.move).not.toHaveBeenCalled()
+  expect(f.callbacks.end).toHaveBeenCalledOnce()
+})

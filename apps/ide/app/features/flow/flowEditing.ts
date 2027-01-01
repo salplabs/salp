@@ -1,6 +1,6 @@
 import { NONE, kindOf, leftPin } from '@salplabs/catena/graph'
 import { DEFAULTS, EVENT, EVENT_IN, MENTIONED } from '@salplabs/editor-flow'
-import { showMessage } from '~/utils/showMessage'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { namesOf, titleOf } from './flowCards'
 import type { FlowOverlay } from './flowOverlays'
 import type { FlowPane } from './flowPane'

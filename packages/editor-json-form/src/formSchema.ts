@@ -8,9 +8,7 @@ import type {
   JsonEditorReference
 } from '@salplabs/protocol'
 
-export type FormJsonType = 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'object' | 'array'
-
-export const FORM_JSON_TYPES: readonly FormJsonType[] = [
+const FORM_JSON_TYPES = [
   'string',
   'number',
   'integer',
@@ -18,7 +16,9 @@ export const FORM_JSON_TYPES: readonly FormJsonType[] = [
   'null',
   'object',
   'array'
-]
+] as const
+
+export type FormJsonType = (typeof FORM_JSON_TYPES)[number]
 
 export type FormOption = {
   value: unknown

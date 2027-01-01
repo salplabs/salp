@@ -25,7 +25,9 @@ use salp_pipeline::{
     RegistrationKind, Source, TransformCx, Transformer, TransformerId,
 };
 use salp_pipeline::{AppliedTransformer, FileGlobs, FinalizedFile, Finalizer};
-use salp_project_config::extension::{ExtensionLoaders, ExtensionTransformer};
+use salp_project_config::extension::{
+    ExtensionFinalizer, ExtensionLoader, ExtensionLoaders, ExtensionRule, ExtensionTransformer,
+};
 use salp_script::ScriptError;
 #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
 use salp_script::ScriptValue;
@@ -245,22 +247,26 @@ impl PluginRegistry {
 
     pub async fn load(fs: &dyn ProjectFs) -> Result<Self, PipelineError> {
         // Discover project extensions while bundled hooks are already compiling.
-        let (plugins, bundled) =
-            join(discover_build_extensions(fs), prepare_bundled_plugins()).await;
+        let (plugins, bundled) = join(
+            discover_build_extensions(fs),
+            prepare_bundled_plugins(false),
+        )
+        .await;
         let plugins = plugins?;
         let bundled = bundled?;
-        let project = prepare_plugins(fs, &plugins, false).await?;
+        let project = prepare_plugins(fs, plugins, false, false).await?;
         Self::assemble(bundled, project)
     }
 
     pub async fn load_lint(fs: &dyn ProjectFs) -> Result<Self, PipelineError> {
-        let (plugins, bundled) = join(discover_build_extensions(fs), prepare_bundled_lint()).await;
+        let (plugins, bundled) =
+            join(discover_build_extensions(fs), prepare_bundled_plugins(true)).await;
         let plugins = plugins?;
-        let (bundled_plugins, bundled_lint) = bundled?;
-        let project_lint = prepare_lint_plugins(fs, &plugins, false).await?;
+        let bundled = bundled?;
+        let project = prepare_plugins(fs, plugins, false, true).await?;
         let mut registry = Self::default();
-        registry.apply_lint_plugins(&bundled_plugins, bundled_lint)?;
-        registry.apply_lint_plugins(&plugins, project_lint)?;
+        registry.apply_prepared_batch(bundled, true)?;
+        registry.apply_prepared_batch(project, false)?;
         registry.pipeline = registry
             .pipeline
             .clone()
@@ -309,8 +315,7 @@ impl PluginRegistry {
             require_languages(plugin, &batch.guests)?;
             project_global |= plugin.manifest.project_global;
             registry.push_metadata(plugin);
-            let mut js_loaders = prepared.js_loaders.into_iter();
-            for entry in &plugin.manifest.contributes.loaders {
+            for (entry, hook) in prepared.loaders {
                 // A later extension's loader replaces an earlier one.
                 registry.js_loaders.remove(&entry.name);
                 registry.wasm_loaders.remove(&entry.name);
@@ -318,27 +323,29 @@ impl PluginRegistry {
                     .language_loaders
                     .retain(|loader| loader.name != entry.name);
                 // A loader's format defaults to its name.
-                let format = entry.format.clone().unwrap_or_else(|| entry.name.clone());
-                if let Some(language) = &entry.language {
-                    let language =
-                        registry.take_language(plugin, language, bundled, &mut batch.guests)?;
-                    registry.language_loaders.push(LanguageLoaderEntry {
-                        name: entry.name.clone(),
-                        plugin: plugin.manifest.id.clone(),
-                        language,
-                        format: format.clone(),
-                    });
-                    continue;
-                }
-                let hook = entry
-                    .path
-                    .as_deref()
-                    .expect("manifest loaders have a path or language");
-                let path = resolve_plugin_path(&plugin.root, hook);
-                if path.extension() == Some("wasm") {
+                let format = entry.format.unwrap_or_else(|| entry.name.clone());
+                let (path, hook) = match hook {
+                    LoaderHook::File(path, hook) => (path, hook),
+                    LoaderHook::Language(language) => {
+                        let language = registry.take_language(
+                            plugin,
+                            &language,
+                            bundled,
+                            &mut batch.guests,
+                        )?;
+                        registry.language_loaders.push(LanguageLoaderEntry {
+                            name: entry.name,
+                            plugin: plugin.manifest.id.clone(),
+                            language,
+                            format,
+                        });
+                        continue;
+                    }
+                };
+                let FileHook::Script(script) = hook else {
                     let module = registry.take_guest(&path, &mut batch.guests)?;
                     registry.wasm_loaders.insert(
-                        entry.name.clone(),
+                        entry.name,
                         WasmLoaderEntry {
                             plugin: plugin.manifest.id.clone(),
                             encode: entry.encode,
@@ -347,17 +354,17 @@ impl PluginRegistry {
                         },
                     );
                     continue;
-                }
+                };
                 let HookSource {
                     source,
                     #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
                     exports,
                     ..
-                } = js_loaders.next().expect("prepared JS loader");
+                } = script;
                 registry.js_loaders.insert(
                     entry.name.clone(),
                     JavaScriptLoader {
-                        name: entry.name.clone(),
+                        name: entry.name,
                         plugin: plugin.manifest.id.clone(),
                         source,
                         #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
@@ -365,21 +372,19 @@ impl PluginRegistry {
                         #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
                         path,
                         #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-                        format: format.clone(),
+                        format,
                     },
                 );
             }
-            let mut js_transformers = prepared.js_transformers.into_iter();
-            for entry in &plugin.manifest.contributes.transformers {
-                let meta = TransformerMeta::new(&plugin.manifest.id, entry)?;
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
+            for (entry, path, hook) in prepared.transformers {
+                let meta = TransformerMeta::new(&plugin.manifest.id, &entry)?;
                 if !registry.transformer_order.contains(&entry.name) {
                     registry.transformer_order.push(entry.name.clone());
                 }
                 // A later extension's transformer replaces an earlier one.
                 registry.js_transformers.remove(&entry.name);
                 registry.wasm_transformers.remove(&entry.name);
-                if path.extension() == Some("wasm") {
+                let FileHook::Script(script) = hook else {
                     let module = registry.take_guest(&path, &mut batch.guests)?;
                     // Resolving no arguments only looks the transformer up,
                     // so a misspelled name fails here once, not per file.
@@ -394,17 +399,17 @@ impl PluginRegistry {
                     }
                     registry
                         .wasm_transformers
-                        .insert(entry.name.clone(), WasmTransformerEntry { meta, module });
+                        .insert(entry.name, WasmTransformerEntry { meta, module });
                     continue;
-                }
+                };
                 let HookSource {
                     source,
                     #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
                     exports,
                     ..
-                } = js_transformers.next().expect("prepared JS transformer");
+                } = script;
                 registry.js_transformers.insert(
-                    entry.name.clone(),
+                    entry.name,
                     JavaScriptTransformer {
                         meta,
                         source,
@@ -415,32 +420,31 @@ impl PluginRegistry {
                     },
                 );
             }
-            let mut js_finalizers = prepared.js_finalizers.into_iter();
-            for entry in &plugin.manifest.contributes.finalizers {
+            for (entry, path, hook) in prepared.finalizers {
                 let files = entry
                     .files
                     .as_deref()
                     .map(FileGlobs::new)
                     .transpose()?
                     .map(Arc::new);
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
-                let (hook, code) = if path.extension() == Some("wasm") {
-                    let module = registry.take_guest(&path, &mut batch.guests)?;
-                    let (_, digest) = &registry.guests[&path];
-                    (FinalizerHook::Wasm(module), digest.as_str().to_owned())
-                } else {
-                    let HookSource { source, .. } =
-                        js_finalizers.next().expect("prepared JS finalizer");
-                    let code = digest_hex(Sha256::digest(source.as_bytes()));
-                    (
-                        FinalizerHook::Script {
-                            #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-                            source,
-                            #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-                            path,
-                        },
-                        code,
-                    )
+                let (hook, code) = match hook {
+                    FileHook::Wasm => {
+                        let module = registry.take_guest(&path, &mut batch.guests)?;
+                        let (_, digest) = &registry.guests[&path];
+                        (FinalizerHook::Wasm(module), digest.as_str().to_owned())
+                    }
+                    FileHook::Script(HookSource { source, .. }) => {
+                        let code = digest_hex(Sha256::digest(source.as_bytes()));
+                        (
+                            FinalizerHook::Script {
+                                #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
+                                source,
+                                #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
+                                path,
+                            },
+                            code,
+                        )
+                    }
                 };
                 let globs = serde_json::to_string(&entry.files).expect("glob strings");
                 let revision = salp_cache::fingerprint([
@@ -452,7 +456,7 @@ impl PluginRegistry {
                 registry.cache_sources.push(Arc::new(revision.clone()));
                 // A later extension's finalizer replaces an earlier one.
                 registry.finalizers.insert(
-                    entry.name.clone(),
+                    entry.name,
                     FinalizerEntry {
                         revision,
                         plugin: plugin.manifest.id.clone(),
@@ -461,56 +465,37 @@ impl PluginRegistry {
                     },
                 );
             }
-            registry.apply_prepared_rules(plugin, prepared.js_rules, &mut batch.guests)?;
+            registry.apply_prepared_rules(plugin, prepared.rules, &mut batch.guests)?;
             registry.cache_sources.extend(prepared.sources);
         }
         Ok(project_global)
     }
 
-    fn apply_lint_plugins(
-        &mut self,
-        plugins: &[DiscoveredExtension],
-        mut batch: PreparedLintBatch,
-    ) -> Result<(), PipelineError> {
-        for (plugin, prepared) in plugins.iter().zip(batch.plugins) {
-            require_languages(plugin, &batch.guests)?;
-            self.push_metadata(plugin);
-            self.apply_prepared_rules(plugin, prepared.js_rules, &mut batch.guests)?;
-            self.cache_sources.extend(prepared.sources);
-        }
-        Ok(())
-    }
-
     fn apply_prepared_rules(
         &mut self,
         plugin: &DiscoveredExtension,
-        js_rules: Vec<Result<HookSource, String>>,
+        rules: Vec<PreparedRule>,
         prepared_guests: &mut HashMap<Utf8PathBuf, PreparedGuestResult>,
     ) -> Result<(), PipelineError> {
-        let mut js_rules = js_rules.into_iter();
-        for entry in &plugin.manifest.contributes.rules {
-            let path = resolve_plugin_path(&plugin.root, &entry.path);
-            let hook = if path.extension() == Some("wasm") {
-                self.take_guest(&path, prepared_guests)
+        for PreparedRule { entry, path, hook } in rules {
+            let hook = match hook {
+                Ok(FileHook::Wasm) => self
+                    .take_guest(&path, prepared_guests)
                     .map(LintHook::Wasm)
-                    .map_err(|error| error.to_string())
-            } else {
-                js_rules.next().expect("prepared JS rule").map(|hook| {
-                    // Without a JavaScript runtime the source is unused.
-                    let _ = &hook;
-                    LintHook::Script {
-                        #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
-                        source: hook.source,
-                    }
-                })
+                    .map_err(|error| error.to_string()),
+                Ok(FileHook::Script(_script)) => Ok(LintHook::Script {
+                    #[cfg(any(feature = "native-quickjs", feature = "wasm"))]
+                    source: _script.source,
+                }),
+                Err(error) => Err(error),
             };
             // A broken rule must not stop a build, which never lints.
             let hook = hook.unwrap_or_else(LintHook::Unavailable);
             self.rules.push(LintRuleEntry {
                 id: format!("{}/{}", plugin.manifest.id, entry.name),
-                name: entry.name.clone(),
+                name: entry.name,
                 path,
-                severity: entry.severity.clone().unwrap_or_else(|| "warning".into()),
+                severity: entry.severity.unwrap_or_else(|| "warning".into()),
                 files: entry
                     .files
                     .as_deref()
@@ -937,12 +922,28 @@ async fn bundled_plugins() -> Result<(salp_fs::MemFs, Vec<DiscoveredExtension>),
 
 type PreparedGuestResult = Result<(ExtensionModule, Arc<String>), String>;
 
+enum FileHook {
+    Wasm,
+    Script(HookSource),
+}
+
+enum LoaderHook {
+    Language(String),
+    File(Utf8PathBuf, FileHook),
+}
+
+struct PreparedRule {
+    entry: ExtensionRule,
+    path: Utf8PathBuf,
+    hook: Result<FileHook, String>,
+}
+
 struct PreparedPlugin {
     plugin: DiscoveredExtension,
-    js_loaders: Vec<HookSource>,
-    js_transformers: Vec<HookSource>,
-    js_finalizers: Vec<HookSource>,
-    js_rules: Vec<Result<HookSource, String>>,
+    loaders: Vec<(ExtensionLoader, LoaderHook)>,
+    transformers: Vec<(ExtensionTransformer, Utf8PathBuf, FileHook)>,
+    finalizers: Vec<(ExtensionFinalizer, Utf8PathBuf, FileHook)>,
+    rules: Vec<PreparedRule>,
     sources: Vec<Arc<String>>,
 }
 
@@ -951,26 +952,9 @@ struct PreparedPluginBatch {
     guests: HashMap<Utf8PathBuf, PreparedGuestResult>,
 }
 
-struct PreparedLintPlugin {
-    js_rules: Vec<Result<HookSource, String>>,
-    sources: Vec<Arc<String>>,
-}
-
-struct PreparedLintBatch {
-    plugins: Vec<PreparedLintPlugin>,
-    guests: HashMap<Utf8PathBuf, PreparedGuestResult>,
-}
-
-async fn prepare_bundled_plugins() -> Result<PreparedPluginBatch, PipelineError> {
-    let (bundled_fs, bundled) = bundled_plugins().await?;
-    prepare_plugins(&bundled_fs, &bundled, true).await
-}
-
-async fn prepare_bundled_lint(
-) -> Result<(Vec<DiscoveredExtension>, PreparedLintBatch), PipelineError> {
-    let (bundled_fs, bundled) = bundled_plugins().await?;
-    let batch = prepare_lint_plugins(&bundled_fs, &bundled, true).await?;
-    Ok((bundled, batch))
+async fn prepare_bundled_plugins(lint_only: bool) -> Result<PreparedPluginBatch, PipelineError> {
+    let (fs, bundled) = bundled_plugins().await?;
+    prepare_plugins(&fs, bundled, true, lint_only).await
 }
 
 /// The guest files of a plugin's languages.
@@ -996,56 +980,30 @@ fn require_languages(
     Ok(())
 }
 
-fn collect_guest_requests(
-    plugins: &[DiscoveredExtension],
-    bundled: bool,
-    lint_only: bool,
-) -> Vec<(Utf8PathBuf, String)> {
-    let mut seen = BTreeSet::new();
-    let mut requests = Vec::new();
-    let mut push = |path: Utf8PathBuf, extension: &str| {
-        if seen.insert(path.clone()) {
-            requests.push((path, extension.to_owned()));
-        }
-    };
-    for plugin in plugins {
-        let extension = &plugin.manifest.id;
-        // Bundled languages are linked into Salp.
-        if !bundled {
-            for path in language_guests(plugin) {
-                push(path, extension);
-            }
-        }
-        if !lint_only {
-            for entry in &plugin.manifest.contributes.loaders {
-                if let Some(hook) = entry.path.as_deref() {
-                    let path = resolve_plugin_path(&plugin.root, hook);
-                    if path.extension() == Some("wasm") {
-                        push(path, extension);
-                    }
-                }
-            }
-            for entry in &plugin.manifest.contributes.transformers {
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
-                if path.extension() == Some("wasm") {
-                    push(path, extension);
-                }
-            }
-            for entry in &plugin.manifest.contributes.finalizers {
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
-                if path.extension() == Some("wasm") {
-                    push(path, extension);
-                }
-            }
-        }
-        for entry in &plugin.manifest.contributes.rules {
-            let path = resolve_plugin_path(&plugin.root, &entry.path);
-            if path.extension() == Some("wasm") {
-                push(path, extension);
+/// Decide once which files need a guest and which scripts to bundle.
+/// The guest requests are collected before the script futures are polled.
+enum HookPath {
+    Wasm(Utf8PathBuf),
+    Script(Utf8PathBuf),
+}
+
+impl HookPath {
+    async fn prepare(
+        self,
+        fs: &dyn ProjectFs,
+        export: &str,
+        kind: &str,
+        name: &str,
+    ) -> (Utf8PathBuf, Result<FileHook, PipelineError>) {
+        match self {
+            Self::Wasm(path) => (path, Ok(FileHook::Wasm)),
+            Self::Script(path) => {
+                let script =
+                    prepare_hook(fs, &path, export, &format!("plugin {kind} `{name}`")).await;
+                (path, script.map(FileHook::Script))
             }
         }
     }
-    requests
 }
 
 async fn load_guests_concurrent(
@@ -1093,135 +1051,100 @@ async fn collect_plugin_sources(
     .await
 }
 
-async fn prepare_js_rules(
-    fs: &dyn ProjectFs,
-    plugin: &DiscoveredExtension,
-) -> Vec<Result<HookSource, String>> {
-    let entries: Vec<_> = plugin
-        .manifest
-        .contributes
-        .rules
-        .iter()
-        .filter_map(|entry| {
-            let path = resolve_plugin_path(&plugin.root, &entry.path);
-            (path.extension() != Some("wasm")).then_some((entry.name.clone(), path))
-        })
-        .collect();
-    join_all(entries.into_iter().map(|(name, path)| async move {
-        prepare_hook(fs, &path, "check", &format!("plugin rule `{name}`"))
-            .await
-            .map_err(|error| error.to_string())
-    }))
-    .await
-}
-
 async fn prepare_plugins(
     fs: &dyn ProjectFs,
-    plugins: &[DiscoveredExtension],
+    plugins: Vec<DiscoveredExtension>,
     bundled: bool,
+    lint_only: bool,
 ) -> Result<PreparedPluginBatch, PipelineError> {
-    let guest_requests = collect_guest_requests(plugins, bundled, false);
-    let guests_fut = load_guests_concurrent(fs, guest_requests);
-    let plugins_fut = try_join_all(plugins.iter().map(|plugin| async move {
-        let loader_specs: Vec<_> = plugin
-            .manifest
-            .contributes
-            .loaders
-            .iter()
-            .filter_map(|entry| {
-                if entry.language.is_some() {
-                    return None;
-                }
-                let hook = entry
-                    .path
-                    .as_deref()
-                    .expect("manifest loaders have a path or language");
-                let path = resolve_plugin_path(&plugin.root, hook);
-                (path.extension() != Some("wasm")).then_some((entry.name.clone(), path))
-            })
-            .collect();
-        let transformer_specs: Vec<_> = plugin
-            .manifest
-            .contributes
-            .transformers
-            .iter()
-            .filter_map(|entry| {
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
-                (path.extension() != Some("wasm")).then_some((entry.name.clone(), path))
-            })
-            .collect();
-        let finalizer_specs: Vec<_> = plugin
-            .manifest
-            .contributes
-            .finalizers
-            .iter()
-            .filter_map(|entry| {
-                let path = resolve_plugin_path(&plugin.root, &entry.path);
-                (path.extension() != Some("wasm")).then_some((entry.name.clone(), path))
-            })
-            .collect();
-
-        let loaders_fut = try_join_all(loader_specs.into_iter().map(|(name, path)| async move {
-            prepare_hook(fs, &path, "load", &format!("plugin loader `{name}`")).await
+    let mut seen = BTreeSet::new();
+    let mut requests = Vec::new();
+    let plugins = try_join_all(plugins.into_iter().map(|plugin| {
+        let mut guest = |path: Utf8PathBuf| {
+            if seen.insert(path.clone()) {
+                requests.push((path, plugin.manifest.id.clone()));
+            }
+        };
+        if !bundled {
+            for path in language_guests(&plugin) {
+                guest(path);
+            }
+        }
+        let mut classify = |relative: &str| {
+            let path = resolve_plugin_path(&plugin.root, relative);
+            if path.extension() == Some("wasm") {
+                guest(path.clone());
+                HookPath::Wasm(path)
+            } else {
+                HookPath::Script(path)
+            }
+        };
+        let entries = &plugin.manifest.contributes;
+        let empty = salp_project_config::extension::ExtensionContributions::default();
+        let build = if lint_only { &empty } else { entries };
+        let loaders = try_join_all(build.loaders.iter().cloned().map(|entry| {
+            let file = entry.path.as_deref().map(&mut classify);
+            async move {
+                let hook = match file {
+                    Some(file) => {
+                        let (path, hook) = file.prepare(fs, "load", "loader", &entry.name).await;
+                        LoaderHook::File(path, hook?)
+                    }
+                    None => LoaderHook::Language(
+                        entry.language.clone().expect("validated language loader"),
+                    ),
+                };
+                Ok::<_, PipelineError>((entry, hook))
+            }
         }));
-        let transformers_fut = try_join_all(transformer_specs.into_iter().map(
-            |(name, path)| async move {
-                prepare_hook(fs, &path, "apply", &format!("plugin transformer `{name}`")).await
-            },
-        ));
-        let finalizers_fut =
-            try_join_all(finalizer_specs.into_iter().map(|(name, path)| async move {
-                prepare_hook(fs, &path, "finalize", &format!("plugin finalizer `{name}`")).await
-            }));
-        let rules_fut = prepare_js_rules(fs, plugin);
-        let sources_fut = collect_plugin_sources(fs, plugin);
-
-        let (js_loaders, js_transformers, js_finalizers, js_rules, sources) = join5(
-            loaders_fut,
-            transformers_fut,
-            finalizers_fut,
-            rules_fut,
-            sources_fut,
-        )
-        .await;
-
-        Ok::<PreparedPlugin, PipelineError>(PreparedPlugin {
-            plugin: plugin.clone(),
-            js_loaders: js_loaders?,
-            js_transformers: js_transformers?,
-            js_finalizers: js_finalizers?,
-            js_rules,
-            sources: sources?,
-        })
+        let transformers = try_join_all(build.transformers.iter().cloned().map(|entry| {
+            let file = classify(&entry.path);
+            async move {
+                let (path, hook) = file.prepare(fs, "apply", "transformer", &entry.name).await;
+                Ok::<_, PipelineError>((entry, path, hook?))
+            }
+        }));
+        let finalizers = try_join_all(build.finalizers.iter().cloned().map(|entry| {
+            let file = classify(&entry.path);
+            async move {
+                let (path, hook) = file.prepare(fs, "finalize", "finalizer", &entry.name).await;
+                Ok::<_, PipelineError>((entry, path, hook?))
+            }
+        }));
+        let rules = join_all(entries.rules.iter().cloned().map(|entry| {
+            let file = classify(&entry.path);
+            async move {
+                let (path, hook) = file.prepare(fs, "check", "rule", &entry.name).await;
+                PreparedRule {
+                    entry,
+                    path,
+                    hook: hook.map_err(|error| error.to_string()),
+                }
+            }
+        }));
+        async move {
+            let (loaders, transformers, finalizers, rules, sources) = join5(
+                loaders,
+                transformers,
+                finalizers,
+                rules,
+                collect_plugin_sources(fs, &plugin),
+            )
+            .await;
+            Ok::<_, PipelineError>(PreparedPlugin {
+                plugin,
+                loaders: loaders?,
+                transformers: transformers?,
+                finalizers: finalizers?,
+                rules,
+                sources: sources?,
+            })
+        }
     }));
-    let (guests, prepared_plugins) = join(guests_fut, plugins_fut).await;
+    drop(seen);
+    let (guests, plugins) = join(load_guests_concurrent(fs, requests), plugins).await;
     Ok(PreparedPluginBatch {
-        plugins: prepared_plugins?,
-        guests,
-    })
-}
-
-async fn prepare_lint_plugins(
-    fs: &dyn ProjectFs,
-    plugins: &[DiscoveredExtension],
-    bundled: bool,
-) -> Result<PreparedLintBatch, PipelineError> {
-    let guest_requests = collect_guest_requests(plugins, bundled, true);
-    let guests_fut = load_guests_concurrent(fs, guest_requests);
-    let plugins_fut = try_join_all(plugins.iter().map(|plugin| async move {
-        let (js_rules, sources) = join(
-            prepare_js_rules(fs, plugin),
-            collect_plugin_sources(fs, plugin),
-        )
-        .await;
-        Ok::<PreparedLintPlugin, PipelineError>(PreparedLintPlugin {
-            js_rules,
-            sources: sources?,
-        })
-    }));
-    let (guests, prepared_plugins) = join(guests_fut, plugins_fut).await;
-    Ok(PreparedLintBatch {
-        plugins: prepared_plugins?,
+        plugins: plugins?,
         guests,
     })
 }
@@ -2048,6 +1971,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_broken_guest_between_scripts_keeps_each_rule_with_its_source() {
+        let fs = salp_fs::MemFs::with_files([
+            (
+                "salp/extensions/notes/manifest.json",
+                br#"{"id":"notes","name":"notes","version":"1.0.0","contributes":{"rules":[
+                    {"name":"first","path":"one.js"},
+                    {"name":"broken","path":"bad.wasm"},
+                    {"name":"last","path":"two.js"}
+                ]}}"#
+                    .as_slice(),
+            ),
+            (
+                "salp/extensions/notes/one.js",
+                br#"export function check() { return "one"; }"#,
+            ),
+            ("salp/extensions/notes/bad.wasm", b"invalid guest"),
+            (
+                "salp/extensions/notes/two.js",
+                br#"export function check() { return "two"; }"#,
+            ),
+        ]);
+        for registry in [
+            PluginRegistry::load(&fs).await.unwrap(),
+            PluginRegistry::load_lint(&fs).await.unwrap(),
+        ] {
+            let findings = registry.lint("BP/a.json", "{}").unwrap();
+            assert_eq!(findings.len(), 3);
+            assert_eq!(findings[0].rule_id, "notes/first");
+            assert_eq!(findings[0].message, "one");
+            assert_eq!(findings[1].rule_id, "std/plugin/error");
+            assert!(findings[1].message.contains("notes/broken"));
+            assert_eq!(findings[2].rule_id, "notes/last");
+            assert_eq!(findings[2].message, "two");
+        }
+    }
+
+    #[tokio::test]
     async fn invalid_utf8_in_a_lint_rule_does_not_abort_builds() {
         let fs = salp_fs::MemFs::with_files([
             ("salp/extensions/notes/manifest.json",
@@ -2079,6 +2039,7 @@ mod tests {
             PluginRegistry::load(&fs).await,
             Err(PipelineError::Fs(FsError::InvalidUtf8 { .. }))
         ));
+        PluginRegistry::load_lint(&fs).await.unwrap();
     }
 
     /// A rule with `files` is not called for other files, so they need not

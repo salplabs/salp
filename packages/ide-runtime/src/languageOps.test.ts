@@ -3,16 +3,25 @@ import { isBedrockDataMessage } from './bedrockDataShare'
 import {
   languageExport,
   languageImportMcaddon,
-  languageParseJsonc,
+  statelessLanguageService,
   languageService,
   resetLanguageOpsWorker
 } from './languageOps'
-import { openWebMcstructureSession } from './browserWeb'
+import { openMcstructureSession } from './mcstructure'
 import { createProjectSearch } from './projectSearch'
 import { searchMatchesFromColumns } from './searchMatchColumns'
 import { decodeFrame, encodeFrame, type Request } from '@salplabs/protocol'
 import { ownedBuffer } from './serviceFrames'
 import type { ServiceWorkerRequest } from './workerServiceTransport'
+
+async function languageParseJsonc(source: string) {
+  return (
+    await statelessLanguageService().request({
+      domain: 'language',
+      request: { type: 'parseJsonc', source }
+    })
+  ).buffer
+}
 
 // Fake workers answer every message; the share has its own tests.
 vi.mock('./wasmModuleShare', () => ({ shareWorkspaceWasmWithWorker: vi.fn() }))
@@ -106,9 +115,9 @@ afterEach(() => {
 })
 
 it('keeps structure sessions bound to their worker after remote IDs are reused', async () => {
-  const old = await openWebMcstructureSession(new Uint8Array())
+  const old = await openMcstructureSession(new Uint8Array())
   FakeWorker.instances[0]!.crash()
-  const current = await openWebMcstructureSession(new Uint8Array())
+  const current = await openMcstructureSession(new Uint8Array())
   await expect(old.applyEdits([])).rejects.toThrow('crashed')
   await old.close()
   await current.applyEdits([])
@@ -119,7 +128,7 @@ it('keeps structure sessions bound to their worker after remote IDs are reused',
 })
 
 it('invalidates a structure immediately when close is admitted', async () => {
-  const session = await openWebMcstructureSession(new Uint8Array())
+  const session = await openMcstructureSession(new Uint8Array())
   const active = FakeWorker.instances[0]!
   active.hold = true
   const close = session.close()

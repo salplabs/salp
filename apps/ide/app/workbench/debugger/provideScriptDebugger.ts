@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, onCleanup, setContext } from '@solidjs/signals'
-import { browserStorage } from '~/utils/persistentStorage'
+import { browserStorage } from '~/shared/persistentStorage'
 import { scriptDebuggerKey } from './debuggerContext'
 import { persistDebuggerSettings, readBreakpoints, writeBreakpoints } from './debuggerStorage'
 import type { OpenFile } from './inspection'
@@ -20,9 +20,9 @@ export function provideScriptDebugger(
       return tauriServiceRequest({ domain: 'debugger', request })
     },
     openFile,
-    context
+    context,
+    native
   )
-  session.available = native
   persistDebuggerSettings(session, storage)
   setContext(scriptDebuggerKey, session)
   let root: string | null = null

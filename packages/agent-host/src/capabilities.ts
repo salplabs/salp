@@ -14,43 +14,8 @@ export {
   type ToolRequirement
 } from './projectCapabilities'
 
-const REQUIREMENTS: Record<string, readonly ToolRequirement[]> = {
-  InspectFeature: ['analysis'],
-  FindSymbolReferences: ['analysis'],
-  PlanRename: ['analysis'],
-  ListCodeActions: ['analysis'],
-  ApplySemanticPlan: ['analysis'],
-  ListFeatures: ['features'],
-  CreateFeature: ['features'],
-  LookupSchema: ['analysis'],
-  ReadLints: ['analysis'],
-  BedrockDocs: ['knowledge'],
-  VanillaExample: ['knowledge'],
-  DraftFolder: ['native'],
-  GitStatus: ['git'],
-  GitDiff: ['git'],
-  ViewImage: ['rendering'],
-  ViewTexture: ['toolkit:texture', 'rendering'],
-  EditTexture: ['toolkit:texture', 'rendering'],
-  TextureLayout: ['toolkit:texture', 'rendering'],
-  CreateModelTexture: ['toolkit:texture', 'rendering'],
-  TextureReferences: ['toolkit:texture', 'rendering'],
-  EditModel: ['toolkit:model-commands'],
-  EditAnimation: ['toolkit:model-commands'],
-  EditParticle: ['toolkit:model-commands'],
-  InspectStructure: ['toolkit:structure'],
-  EditStructure: ['toolkit:structure'],
-  ViewStructure: ['toolkit:structure', 'rendering'],
-  InspectModel: ['toolkit:model'],
-  ViewModel: ['toolkit:model', 'rendering', 'gpu'],
-  PreviewParticle: ['toolkit:particle', 'rendering', 'gpu']
-}
-function toolRequirements(tool: IdeToolSpec): readonly ToolRequirement[] {
-  if (['GetCapabilities', 'GenerateUUID', 'AskUser'].includes(tool.name)) return tool.requires ?? []
-  return [
-    ...new Set<ToolRequirement>(['project', ...(tool.requires ?? REQUIREMENTS[tool.name] ?? [])])
-  ]
-}
+const PROJECT: readonly ToolRequirement[] = ['project']
+
 export function toolAvailability(
   tool: IdeToolSpec,
   capabilities?: AgentProjectCapabilities,
@@ -94,7 +59,7 @@ export function toolAvailability(
         capabilities.features.vanilla.reason ??
         'No vanilla release is downloaded; use source project.'
     }
-  for (const requirement of toolRequirements(tool)) {
+  for (const requirement of tool.requires ?? PROJECT) {
     const available = requirement.startsWith('toolkit:')
       ? (capabilities.toolkits.find(toolkit => toolkit.id === requirement.slice(8)) ?? {
           state: 'unavailable' as const,
@@ -127,7 +92,7 @@ export function capabilityReport(capabilities?: AgentProjectCapabilities) {
     tools: IDE_TOOLS.map(tool => ({
       name: tool.name,
       ...toolAvailability(tool, capabilities),
-      requires: toolRequirements(tool)
+      requires: tool.requires ?? PROJECT
     }))
   }
 }
@@ -136,17 +101,5 @@ export function unavailableToolResult(name: string, availability: CapabilityStat
     ok: false,
     output: `${name} is ${availability.state}: ${availability.reason ?? 'the captured project capability is not ready'}. GetCapabilities describes this turn; a new turn captures updated readiness.`,
     data: { version: 1 as const, error: { code: 'CAPABILITY_UNAVAILABLE', retryable: false } }
-  }
-}
-/** A deterministic size fixture, not a token estimate or a performance benchmark. */
-export function measureToolContext(
-  tools: readonly unknown[],
-  capabilities?: AgentProjectCapabilities
-) {
-  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
-  return {
-    toolCount: tools.length,
-    definitionBytes: bytes(tools),
-    capabilityBytes: bytes(capabilityReport(capabilities))
   }
 }

@@ -13,16 +13,16 @@ import {
   type EditorResourceHandle
 } from '~/workbench/resources/editorResourceStore'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
-import { acquireModelResource, snapshotModelResourceState } from './model/modelEditorResource'
+import { acquireModelResource } from '~/features/model/modelEditorResource'
 import {
   acquireJigsawPreviewResource,
   acquireStructureResource
-} from './structure/structureResource'
+} from '~/features/structure/structureResource'
 import {
   acquireTextureResource,
   acquireTextureSetResource,
   type TextureResourceState
-} from './texture/textureEditorResource'
+} from '~/features/texture/textureEditorResource'
 
 const TEXT = 'Pack/scripts/a.ts'
 const TEXTURE = 'Pack/textures/a.tga'
@@ -254,7 +254,7 @@ it('shows a model at the new path of its files', async () => {
   const f = await setup()
   const model = f.acquire.model(MODEL).resource
   await model.load(
-    snapshotModelResourceState({
+    {
       geometry: { formatVersion: '1.21.0', geometries: [], extras: {}, legacy: false },
       geometrySourceSnapshot: f.disk.get(MODEL) as string,
       geometryPath: MODEL,
@@ -264,7 +264,7 @@ it('shows a model at the new path of its files', async () => {
       animationDirty: false,
       locks: {},
       selection: { geometry: 0, bone: null, cube: null, locator: null, face: 'north' }
-    }),
+    },
     { publish: false }
   )
   model.bindSources({ geometryPath: MODEL, animationPath: ANIMATION })

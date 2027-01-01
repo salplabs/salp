@@ -1,5 +1,5 @@
-import { taskProgress } from '~/shared/taskProgress'
-import { Accessor, createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
+import { taskProgress } from '~/shell/taskProgress'
+import { createEffect, createMemo, createSignal, onCleanup } from '@solidjs/signals'
 import { HostFailure, hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 
 import type {
@@ -17,9 +17,9 @@ import {
   initialBuildState,
   isBusy,
   type BuildStateSnapshot
-} from '../utils/buildState'
-import { createBuildSessionControl } from './buildSessionControl'
-import type { ProjectSelection } from '~/utils/projectOperation'
+} from './buildState'
+import { Cell } from '~/shared/cell'
+import type { ProjectSelection } from '~/project/projectOperation'
 
 export type BuildState = BuildStateSnapshot & {
   stats: BuildStats | null
@@ -49,37 +49,26 @@ function parseDiagnosticMessage(message: string): SalpDiagnostic {
   return { kind: 'salpDiagnostic', message }
 }
 
+function idleBuild(trigger: BuildTrigger): BuildState {
+  return { ...initialBuildState(), stats: null, diagnostics: [], overwrite: null, trigger }
+}
+
 export function useBuildSession(options: {
   workspace: ProjectSelection
-  buildMode: Accessor<SalpBuildMode>
-  /** Switch the open session, which keeps its sources, to `mode`. */
-  setBuildMode?: (mode: SalpBuildMode) => Promise<void>
-  buildProfile?: Accessor<string>
   /** Switch the open session to `profile`, which compiles in `mode`. */
-  setBuildProfile?: (profile: string, mode: SalpBuildMode) => Promise<void>
+  setBuildProfile?: (profile: string, mode: SalpBuildMode, targets?: string[]) => Promise<void>
   /** Wait until editor commits and their host overlays have settled. */
   beforeBuild?: () => Promise<void>
   /** The session that builds, when not the project's own: that of a draft being tested. */
   source?: (opened: OpenedProject) => Promise<ProjectSession>
 }) {
-  let accepted: BuildState = {
-    ...initialBuildState(),
-    stats: null,
-    diagnostics: [],
-    overwrite: null,
-    trigger: 'manual'
-  }
-  const [state, setState] = createSignal<BuildState>(accepted)
-  const publishState = (update: (current: BuildState) => BuildState) => {
-    accepted = update(accepted)
-    setState(accepted)
-  }
+  const build = new Cell(idleBuild('manual'))
+  const watch = new Cell(false)
   const { projectNow, subscribeProjectChange } = options.workspace
-  let acceptedWatch = false
-  const [watchEnabled, writeWatchEnabled] = createSignal(false)
   let watchTimer: ReturnType<typeof setTimeout> | null = null
   let lastSavedAt = -Infinity
-  const control = createBuildSessionControl()
+  let profileRequest = 0
+  let disposed = false
   let sourceRevision = 0
   let scheduler: CoalescingTask<void> | null = null
   /** A build someone asked for is waiting; it wins over watch builds it coalesces with. */
@@ -119,7 +108,7 @@ export function useBuildSession(options: {
     }
   }
 
-  const isBuilding = createMemo(() => isBusy(state().phase))
+  const isBuilding = createMemo(() => isBusy(build.value.phase))
 
   const [now, setNow] = createSignal(0)
   createEffect(isBuilding, busy => {
@@ -129,12 +118,12 @@ export function useBuildSession(options: {
     return () => clearInterval(timer)
   })
   const elapsedMs = () => {
-    const { startedAt, finishedAt } = state()
+    const { startedAt, finishedAt } = build.value
     return startedAt ? Math.max(0, (finishedAt ?? now()) - startedAt) : 0
   }
 
-  async function executeBuild(opened: OpenedProject, generation: number) {
-    const isSessionCurrent = () => control.isSessionCurrent(generation)
+  async function executeBuild(opened: OpenedProject, queue: CoalescingTask<void>) {
+    const isSessionCurrent = () => scheduler === queue
     if (!isSessionCurrent()) return
     let revision = sourceRevision
     const cancelledBefore = cancelled
@@ -145,16 +134,13 @@ export function useBuildSession(options: {
     fullPending = false
 
     // IDE sessions compile saved files; drafts remain available to live previews.
-    publishState(() => ({
-      ...beginBuilding({
-        ...initialBuildState(),
-        startedAt: Date.now()
-      }),
+    build.set({
+      ...beginBuilding({ ...initialBuildState(), startedAt: Date.now() }),
       stats: null,
       diagnostics: [],
       overwrite: null,
       trigger
-    }))
+    })
 
     const task = taskProgress.start({
       label: 'Salp build',
@@ -165,7 +151,7 @@ export function useBuildSession(options: {
       await options.beforeBuild?.()
       if (!isSessionCurrent()) return
       const following = followed?.session === opened.session
-      if (acceptedWatch && !following) {
+      if (watch.now && !following) {
         await follow(opened.session)
         if (!isSessionCurrent()) return
       }
@@ -184,7 +170,7 @@ export function useBuildSession(options: {
         phase => {
           if (isCurrent()) {
             task.update({ detail: phase })
-            publishState(previous => ({ ...previous, progress: phase }))
+            build.set({ ...build.now, progress: phase })
           }
         },
         // A draft's session hears of no changes, so it reads its files again.
@@ -194,13 +180,13 @@ export function useBuildSession(options: {
         }
       )
       if (!isCurrent()) return
-      publishState(() => ({
-        ...accepted,
-        ...finishSuccess(accepted, Date.now()),
+      build.set({
+        ...build.now,
+        ...finishSuccess(build.now, Date.now()),
         stats,
         diagnostics: (stats.warnings ?? []).map(parseDiagnosticMessage),
         overwrite: null
-      }))
+      })
     } catch (err) {
       if (!isCurrent()) return
       const failure = hostErrorFromUnknown(err)
@@ -209,24 +195,16 @@ export function useBuildSession(options: {
         typeof err === 'object' && err && 'kind' in err
           ? (err as SalpDiagnostic)
           : parseDiagnosticMessage(message)
-      publishState(() => ({
-        ...accepted,
-        ...finishFailure(accepted, Date.now(), err),
+      build.set({
+        ...build.now,
+        ...finishFailure(build.now, Date.now(), err),
         diagnostics: [diagnostic],
         overwrite: failure.code === 'unmanaged-pack' ? (failure.overwrite ?? null) : null
-      }))
+      })
     } finally {
-      building = null
+      if (isSessionCurrent()) building = null
       task.finish()
-      if (isSessionCurrent() && revision !== sourceRevision) {
-        publishState(() => ({
-          ...initialBuildState(),
-          stats: null,
-          diagnostics: [],
-          overwrite: null,
-          trigger: accepted.trigger
-        }))
-      }
+      if (isSessionCurrent() && revision !== sourceRevision) build.set(idleBuild(trigger))
     }
   }
 
@@ -236,11 +214,13 @@ export function useBuildSession(options: {
    */
   async function runBuild(trigger: BuildTrigger = 'manual', full = false) {
     const opened = projectNow()
-    if (!opened) return
+    if (!opened || disposed) return
     if (trigger === 'manual') manualPending = true
     if (full) fullPending = true
-    const generation = control.sessionGeneration()
-    scheduler ??= new CoalescingTask(() => executeBuild(opened, generation))
+    if (!scheduler) {
+      const queue: CoalescingTask<void> = new CoalescingTask(() => executeBuild(opened, queue))
+      scheduler = queue
+    }
     try {
       await scheduler.request()
     } catch {
@@ -249,10 +229,13 @@ export function useBuildSession(options: {
     }
   }
 
-  function cancel() {
-    control.bumpWatch()
+  function stopTimer() {
     if (watchTimer) clearTimeout(watchTimer)
     watchTimer = null
+  }
+
+  function cancel() {
+    stopTimer()
     manualPending = false
     fullPending = false
     scheduler?.cancelPending()
@@ -263,23 +246,9 @@ export function useBuildSession(options: {
   }
 
   function scheduleWatchBuild() {
-    sourceRevision++
-    if (!isBusy(accepted.phase)) {
-      publishState(() => ({
-        ...initialBuildState(),
-        stats: null,
-        diagnostics: [],
-        overwrite: null,
-        trigger: accepted.trigger
-      }))
-    }
-    if (!acceptedWatch || !projectNow()) {
-      return
-    }
-    if (watchTimer) {
-      clearTimeout(watchTimer)
-    }
-    const generation = control.bumpWatch()
+    forgetLastBuild()
+    if (disposed || !watch.now || !projectNow()) return
+    stopTimer()
     // A save on its own builds at once. More of them right after it, as from
     // Save All, wait until no other comes and share one build.
     const savedAt = Date.now()
@@ -287,44 +256,22 @@ export function useBuildSession(options: {
     lastSavedAt = savedAt
     watchTimer = setTimeout(() => {
       watchTimer = null
-      if (!control.isWatchCurrent(generation) || !acceptedWatch) {
-        return
-      }
       void runBuild('watch')
     }, delay)
   }
 
   function setWatchEnabled(enabled: boolean) {
-    acceptedWatch = enabled
-    writeWatchEnabled(() => enabled)
-    if (!enabled) unfollow()
-    if (!enabled && watchTimer) {
-      clearTimeout(watchTimer)
-      watchTimer = null
+    watch.set(enabled)
+    if (!enabled) {
+      unfollow()
+      stopTimer()
     }
   }
 
-  async function setProfile(profile: string, mode: SalpBuildMode) {
-    const request = control.bumpMode()
-    if (
-      options.buildProfile?.() === profile &&
-      options.buildMode() === mode &&
-      projectNow()?.buildMode === mode &&
-      // Another project, or this one reopened, has a session of its own to configure.
-      projectNow()?.buildProfile === profile
-    )
-      return
-    await options.setBuildProfile?.(profile, mode)
-    if (control.isModeCurrent(request) && projectNow()) forgetLastBuild()
-  }
-
-  async function setMode(mode: SalpBuildMode) {
-    const request = control.bumpMode()
-    if (options.buildMode() === mode && projectNow()?.buildMode === mode) {
-      return
-    }
-    await options.setBuildMode?.(mode)
-    if (control.isModeCurrent(request) && projectNow()) forgetLastBuild()
+  async function setProfile(profile: string, mode: SalpBuildMode, targets?: string[]) {
+    const request = ++profileRequest
+    await options.setBuildProfile?.(profile, mode, targets)
+    if (request === profileRequest && !disposed && projectNow()) forgetLastBuild()
   }
 
   /**
@@ -338,58 +285,35 @@ export function useBuildSession(options: {
   }
 
   function retireProject() {
-    control.bumpSession()
+    profileRequest++
+    building = null
     void scheduler?.close()
     scheduler = null
     manualPending = false
     fullPending = false
     unfollow()
-    // Watch builds are a preference, not project state: drop only the old project's pending build.
-    if (watchTimer) {
-      clearTimeout(watchTimer)
-      watchTimer = null
-    }
-    publishState(() => ({
-      ...initialBuildState(),
-      stats: null,
-      diagnostics: [],
-      overwrite: null,
-      trigger: accepted.trigger
-    }))
+    stopTimer()
+    if (!disposed) build.set(idleBuild(build.now.trigger))
   }
   onCleanup(subscribeProjectChange(retireProject))
-
-  function clear() {
-    if (!isBusy(accepted.phase))
-      publishState(() => ({
-        ...initialBuildState(),
-        stats: null,
-        diagnostics: [],
-        overwrite: null,
-        trigger: accepted.trigger
-      }))
-  }
-
   onCleanup(() => {
-    unfollow()
-    control.bumpSession()
-    control.dispose()
-    void scheduler?.close()
-    if (watchTimer) {
-      clearTimeout(watchTimer)
-    }
+    disposed = true
+    retireProject()
   })
 
+  function clear() {
+    if (!isBusy(build.now.phase)) build.set(idleBuild(build.now.trigger))
+  }
+
   return {
-    state,
-    snapshot: () => accepted,
+    state: () => build.value,
+    snapshot: () => build.now,
     clear,
     isBuilding,
     elapsedMs,
-    watchEnabled,
+    watchEnabled: () => watch.value,
     runBuild,
     cancel,
-    setMode,
     setProfile,
     /** Another source builds from now on. */
     sourceChanged: forgetLastBuild,

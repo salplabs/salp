@@ -1,15 +1,14 @@
 import { provideProjectEditors } from '../../test/projectEditors'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createSignal, flush } from '@solidjs/signals'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createIdeDocuments } from './useIdeDocuments'
-import { noFeatureVisual } from '~/shared/preview/previewContext'
-import { createOpenedFileStore } from '~/utils/openedFiles'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { noFeatureVisual } from '~/workbench/preview/previewContext'
+import { createOpenedFileStore } from './openedFiles'
+import { captureProjectOperation } from '~/project/projectOperation'
 
 import { describe, expect, it, vi } from 'vitest'
-import { batchImageFilter } from './useIdePreviewServices'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({
@@ -23,6 +22,8 @@ function owned<T>(setup: () => T): T {
 }
 
 const requests = vi.hoisted(() => ({
+  discover: vi.fn(async () => ['new.json']),
+  blocks: vi.fn(),
   groups: vi.fn(
     async () =>
       [
@@ -38,7 +39,9 @@ const requests = vi.hoisted(() => ({
 }))
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
+  discoverProjectFiles: requests.discover,
   requestFeatureGroups: requests.groups,
+  requestBlockTextures: requests.blocks,
   requestLightningCacheData: requests.cache,
   requestLightningFind: requests.find,
   requestLightningFindMultiple: requests.findMultiple,
@@ -104,6 +107,18 @@ function indexedPreview(opened: ReturnType<typeof project>) {
   return { workspace, documents, languageService, services }
 }
 describe('useIdePreviewServices', () => {
+  it('keeps the refreshed file list when an earlier discovery fails', async () => {
+    const services = previewServices(createTestProjectWorkspace(project('refresh')))
+    requests.discover.mockClear().mockRejectedValueOnce(new Error('old discovery'))
+    const previous = services.editors().listFiles()
+    services.publisher.markProjectIndexDirty()
+    const refreshed = services.editors().listFiles()
+    await expect(previous).rejects.toThrow('old discovery')
+    expect(await refreshed).toEqual(['new.json'])
+    expect(await services.editors().listFiles()).toEqual(['new.json'])
+    expect(requests.discover).toHaveBeenCalledTimes(2)
+  })
+
   it('makes local IO available during indexing and keeps contexts stable when LSP attaches', async () => {
     const opened = project('cold')
     const workspace = createTestProjectWorkspace(opened)
@@ -189,7 +204,7 @@ describe('useIdePreviewServices', () => {
       services.contexts().texture
     ]
     const before = contexts.map(context => context.revision!())
-    const { previewReleaseChanged } = await import('~/shared/preview/previewReleaseRevision')
+    const { previewReleaseChanged } = await import('~/workbench/preview/previewReleaseRevision')
     previewReleaseChanged()
     await whenSettled()
     expect(contexts.map(context => context.revision!())).toEqual(before.map(value => value + 1))
@@ -976,19 +991,37 @@ describe('project resource createText', () => {
 })
 
 describe('block texture overlays', () => {
-  it('sends only the unsaved images a batch can resolve to', () => {
-    const accepts = batchImageFilter({
+  it('sends only the unsaved images a batch can resolve to', async () => {
+    const services = previewServices(createTestProjectWorkspace(project('textures')))
+    const expected = [
+      'RP/textures/blocks/stone.png',
+      'RP/textures/blocks/stone.tga',
+      'packs/RP/textures/blocks/leaves_oak_opaque.png',
+      'RP/textures/entity/sign.png'
+    ]
+    const others = [
+      'RP/textures/blocks/dirt.png',
+      'RP/textures/blocks/mossy_stone.png',
+      'RP/textures/blocks/stone.json'
+    ]
+    for (const path of [...expected, ...others])
+      services.documents.controller.sources.set(path, new Uint8Array([1]))
+    await services.contexts().model.requestBlockTextures!({
       frames: ['textures/blocks/stone', 'textures/blocks/leaves_oak'],
       sheets: ['textures/entity/sign.png'],
       tile: 64
     })
-    expect(accepts('RP/textures/blocks/stone.png')).toBe(true)
-    expect(accepts('RP/textures/blocks/stone.tga')).toBe(true)
-    expect(accepts('packs/RP/textures/blocks/leaves_oak_opaque.png')).toBe(true)
-    expect(accepts('RP/textures/entity/sign.png')).toBe(true)
-    expect(accepts('RP/textures/blocks/dirt.png')).toBe(false)
-    expect(accepts('RP/textures/blocks/mossy_stone.png')).toBe(false)
-    expect(accepts('RP/textures/blocks/stone.json')).toBe(false)
+    expect(requests.blocks).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        overlays: expected.map(path => ({
+          path,
+          kind: 'binary-overlay',
+          bytes: new Uint8Array([1])
+        }))
+      })
+    )
+    await services.documents.dispose()
   })
 })
 

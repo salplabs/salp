@@ -9,10 +9,10 @@ import type {
 import { nativeInvoke } from './nativeInvoke'
 
 /** Emitted when a device asks for the latest build. */
-export const DEVICE_REQUEST_EVENT = 'salp:device-link-request'
+const DEVICE_REQUEST_EVENT = 'salp:device-link-request'
 
 /** Emitted when the connection to Minecraft changes. */
-export const LIVE_RELOAD_EVENT = 'salp:live-reload-changed'
+const LIVE_RELOAD_EVENT = 'salp:live-reload-changed'
 
 /** Serve Send to Device on this computer's network. */
 export function startDeviceLink(): Promise<DeviceLinkStatus> {

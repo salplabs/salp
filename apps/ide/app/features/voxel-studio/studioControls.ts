@@ -1,4 +1,4 @@
-import type { ControlGroup } from '~/workbench/panels/controls'
+import type { ControlGroup } from '~/workbench/editorPanels/controls'
 import { STUDIO_KEYBINDS } from './studioKeybinds'
 import { STUDIO_TOOLS } from './studioToolList'
 

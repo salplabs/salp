@@ -2,10 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onCleanup } from '@solidjs/signals'
 import type * as lsp from 'vscode-languageserver-protocol'
-import { useToast } from '~/shell/useToast'
+import { useToast } from '~/shell/notifications/useToast'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
 import { EditorDocument } from '@salplabs/pegea'
-import { retainReadonlyResourcePath } from '../resources/resourceAccess'
 import { fileParts } from './fileRow'
 
 const speak = vi.hoisted(() => vi.fn())
@@ -329,26 +328,31 @@ describe('definitions and references', () => {
     expect(document.querySelectorAll('[data-peek]')).toHaveLength(1)
   })
 
-  it('peeks on modifier click and never edits read-only definitions', async () => {
-    const { answer, shown, project } = await openCode({ definitionProvider: true }, 'abc', {
-      'b.json': 'readonly'
-    })
-    const release = retainReadonlyResourcePath('b.json')
-    try {
+  it.each(['b.json', '__vanilla__/b.json'])(
+    'peeks on modifier click and never edits read-only definitions in %s',
+    async path => {
+      const { answer, shown, project, documents } = await openCode(
+        { definitionProvider: true },
+        'abc',
+        { [path]: 'readonly' }
+      )
+      if (path === 'b.json') {
+        const target = new EditorDocument('readonly')
+        target.canEdit = () => false
+        documents.set(path, target)
+      }
       shown.editor.view.canvas.dispatchEvent(
         new MouseEvent('mousedown', { ctrlKey: true, metaKey: true, clientX: 150, bubbles: true })
       )
       await settle()
-      await answer('textDocument/definition', { uri: uriOf('b.json'), range: range(0, 0, 1) })
+      await answer('textDocument/definition', { uri: uriOf(path), range: range(0, 0, 1) })
       await vi.waitFor(() => expect(preview()?.textContent).toContain('readonly'))
       preview()!.click()
       await settle()
       expect(preview()!.querySelector('textarea')!.readOnly).toBe(true)
       expect(project.openDocument).not.toHaveBeenCalled()
-    } finally {
-      release()
     }
-  })
+  )
 
   it('shortens a long path in its folder, not in the name of the file', async () => {
     await peekAt([at('BP/entities/cow.json', 0)], { 'BP/entities/cow.json': 'cow' })
@@ -749,4 +753,38 @@ it('names files like Quick Open does', () => {
     name: 'four.json',
     directory: '…/two/three'
   })
+})
+
+it('does not send an action from an old menu to a replacement client', async () => {
+  const { shown, commands, answer, dialog } = await openCode({ codeActionProvider: true }, '{}')
+  void commands.showActions()
+  await answer('textDocument/codeAction', [{ title: 'Run', command: 'old-command' }])
+  const menu = dialog()
+  if (menu?.kind !== 'actions') throw new Error('Expected actions')
+  const next = await connectProject({ codeActionProvider: true })
+  shown.update({ lspClient: next.client })
+  menu.actions[0]!.run()
+  expect(next.server.methods()).not.toContain('workspace/executeCommand')
+})
+
+it('does not apply a confirmed rename through a replacement client', async () => {
+  const { shown, commands, answer, dialog, submit } = await openCode(
+    { renameProvider: true },
+    'cow'
+  )
+  void commands.rename()
+  await settle()
+  await submit('pig')
+  await answer('textDocument/rename', {
+    changes: {
+      [uriOf('main.json')]: [{ range: range(0, 0, 3), newText: 'pig' }],
+      [uriOf('other.json')]: [{ range: range(0, 0, 3), newText: 'pig' }]
+    }
+  })
+  expect(dialog()).toMatchObject({ title: 'Apply rename' })
+  const next = await connectProject({ renameProvider: true })
+  const apply = vi.spyOn(next.client.edits, 'apply').mockResolvedValue(true)
+  shown.update({ lspClient: next.client })
+  await submit('Apply')
+  expect(apply).not.toHaveBeenCalled()
 })

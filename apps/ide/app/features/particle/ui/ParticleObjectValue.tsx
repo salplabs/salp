@@ -1,8 +1,8 @@
 import { Alert } from '@salplabs/ui'
 import { Show, createSignal } from 'solid-js'
-import type { CodeEditorInput } from '../../../workbench/codeEditor/types'
-import { EmbeddedCodeField } from '../../../../solid/editor/EmbeddedCodeField'
-import { JsonValueForm } from '../../json-form/ui/JsonValueForm'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
+import { EmbeddedCodeField } from '~/workbench/codeEditor/ui/EmbeddedCodeField'
+import { JsonValueForm } from '~/features/json-form/ui/JsonValueForm'
 
 export const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)

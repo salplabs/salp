@@ -5,14 +5,9 @@ export {
   formatStructuredCommand,
   isDialogueRawText,
   isDialogueText,
-  normalizeDialogueDocument,
   parseDialogueModel,
   parseLangFileKeys,
   parseStructuredCommand,
-  removeDialogueSceneReferences,
-  renameDialogueSceneReferences,
   renderDialogueText,
-  transitionsForButton,
-  transitionsForCommands,
   updateStructuredCommandTarget
 } from './dialogueModel'

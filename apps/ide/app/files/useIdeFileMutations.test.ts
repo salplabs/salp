@@ -1,4 +1,4 @@
-import { createProjectLifetime, turnsOf } from '~/utils/projectOperation'
+import { createProjectLifetime, turnsOf } from '~/project/projectOperation'
 import { listFiles } from '../../test/listFiles'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
@@ -450,4 +450,28 @@ it('forwards canonical Delete cancellation to retention before source removal', 
   expect(f.remove).not.toHaveBeenCalled()
   expect(f.applyChanges).not.toHaveBeenCalled()
   expect(f.close).not.toHaveBeenCalled()
+})
+
+it('puts the file back and releases every destination when moving its curves fails', async () => {
+  const f = fixture()
+  const curves = 'salp/animation-curves/old.ts'
+  const release = vi.fn()
+  Object.assign(f.documents.resources, { reserveMove: async () => release })
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => listFiles(['old.ts', curves], folder),
+    exists: async (path: string) => path === curves
+  })
+  f.rename.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('locked'))
+  await expect(
+    f.applyUserMutation({ kind: 'rename', path: 'old.ts', to: 'new.ts' })
+  ).rejects.toThrow('locked')
+  expect(f.rename.mock.calls).toEqual([
+    ['old.ts', 'new.ts'],
+    [curves, 'salp/animation-curves/new.ts'],
+    ['new.ts', 'old.ts']
+  ])
+  expect(release).toHaveBeenCalledTimes(3)
+  expect(f.remapPath).not.toHaveBeenCalled()
+  expect(f.updateReferences).not.toHaveBeenCalled()
+  expect(f.applyChanges).not.toHaveBeenCalled()
 })

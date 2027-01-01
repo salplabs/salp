@@ -12,7 +12,7 @@ import {
   ViewportBarDivider,
   ViewportBarLabel
 } from '@salplabs/ui'
-import { isDirectionalBlock } from '../../voxel-studio/engine/blockFacing'
+import { isDirectionalBlock } from '~/features/voxel-studio/engine/blockFacing'
 import type { SpatialRuntime } from './useSpatialRuntime'
 
 type Choice<T extends string> = { value: T; label: string; icon: string }

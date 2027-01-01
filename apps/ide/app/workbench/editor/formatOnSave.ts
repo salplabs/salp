@@ -1,4 +1,4 @@
-import { isScriptDocumentPath } from '../lsp/documentPathKinds'
+import { isScriptDocumentPath } from '~/language/client/documentPathKinds'
 
 type FormatOnSaveSettings = {
   json: boolean

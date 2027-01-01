@@ -4,14 +4,8 @@
  * Deep session/LSP/WASM adapters stay on `@salplabs/ide-runtime/browser`.
  */
 export {
-  EXTENSION_JSON_LIMIT,
-  EXTENSION_ROOT_PATH,
-  UI_THEME_ROLES,
-  EDITOR_SYNTAX_ROLES,
-  EDITOR_BRACKET_COLOR_COUNT,
   builtinThemeKey,
   createGlobalExtensionStore,
-  createWebGlobalExtensionStore,
   discoverExtensions,
   extensionThemeKey,
   mergeExtensionSnapshots,
@@ -43,7 +37,7 @@ export { decodeFileText } from './fileText'
 export { identifierSlug, isNamespacedIdentifier } from './identifiers'
 export { langValues, parseLangEntries, upsertLangEntries, type LangEntry } from './langFile'
 
-export { EXPLORER_IGNORED_FILE_NAMES, shouldShowExplorerEntry } from './explorerIgnore'
+export { shouldShowExplorerEntry } from './explorerIgnore'
 
 export {
   resolveFileIcon,
@@ -75,7 +69,7 @@ export {
   minecraftWorldUri,
   openMinecraftWorld
 } from './minecraft'
-export { openExternalUri } from './externalUri'
+export { openExternalUri, openDocumentationUrl } from './externalUri'
 
 export type {
   ExtensionRecord,
@@ -95,5 +89,3 @@ export type {
   FeatureViewPresentation,
   FeatureViewResolver
 } from './featureView'
-
-export { openDocumentationUrl } from './externalLinks'

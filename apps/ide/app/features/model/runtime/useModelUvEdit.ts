@@ -1,13 +1,13 @@
-import type { Accessor, Setter } from '@solidjs/signals'
-import { createMemo, createSignal } from '@solidjs/signals'
+import { createUvViewport, type UvViewportOptions } from './uvViewport'
+import { createMemo, createSignal, type Accessor } from '@solidjs/signals'
 import {
-  boxUvSpan,
   FACE_NAMES,
+  boxUvSpan,
   cubeUvRects,
   fitUv,
-  layoutUvTemplate,
   hideUv,
   isFaceUv,
+  layoutUvTemplate,
   makeBoxUv,
   makePerFace,
   maximizeUv,
@@ -26,10 +26,10 @@ import {
   type EditableGeometry,
   type FaceName,
   type GeometryDocument,
+  type UvFaces,
   type UvMove,
   type UvTemplate,
   type UvTemplateOptions,
-  type UvFaces,
   type Vec2
 } from '@salplabs/editor-model'
 import {
@@ -38,13 +38,10 @@ import {
   type FaceUvRect,
   type FaceUvRegion
 } from '@salplabs/model-viewer/core'
-import type { GeometryChange } from '@salplabs/model-viewer/editor'
-import type { CSSProperties } from './runtime'
+import { type GeometryChange } from '@salplabs/model-viewer/editor'
+import { type SelectedCube, type createFaceSelection } from './useModelSelectionState'
+import { type CSSProperties } from './runtime'
 
-/** Default zoom in CSS pixels per geometry texel, sized for readable large UV maps. */
-export const DEFAULT_UV_PX_PER_TEXEL = 4
-export const UV_PX_PER_TEXEL_MIN = 1
-export const UV_PX_PER_TEXEL_MAX = 32
 /** Texel steps a UV drag snaps to; Shift drags in sixteenths. */
 export const UV_SNAP_STEPS = [1, 0.5, 0.25] as const
 const FREE_STEP = 1 / 16
@@ -69,34 +66,24 @@ type UvFaceBox = {
   box: boolean
 }
 
-type SelectedCube = { bone: EditableBone; index: number; cube: EditableCube }
-
-type UseModelUvEditOptions = {
-  document: Accessor<GeometryDocument | null>
-  activeGeometry: Accessor<EditableGeometry | null>
-  selectedGeometryIndex: Accessor<number>
-  currentBone: Accessor<EditableBone | null>
-  currentCube: Accessor<EditableCube | null>
-  currentElementLocked: Accessor<boolean>
-  /** Every selected cube, primary first; the UV edits change all of them. */
-  selectedCubes?: Accessor<SelectedCube[]>
-  isElementLocked?: (bone: string, cube: number) => boolean
-  selectedFace: Accessor<FaceName>
-  setSelectedFace: Setter<FaceName>
-  textureWidth: Accessor<number>
-  textureHeight: Accessor<number>
-  /** Owned by the panel so view-state persistence can read it pre-instantiation. */
-  uvPxPerTexel: Accessor<number>
-  setUvPxPerTexel: Setter<number>
-  /** Resolves the scrollable UV viewport element for zoom/pant interactions. */
-  getViewport: () => HTMLElement | null
-  emitState: () => void
-  mutate: (action: () => void, label?: string, patch?: () => GeometryChange | null) => void
-  cubePatch: (kind?: 'cube-geometry' | 'cube-uv') => GeometryChange | null
-  beginGesture: (label?: string) => void
-  endGesture: (label?: string) => void
-  publish: (deferred?: boolean) => void
-}
+type UseModelUvEditOptions = ReturnType<typeof createFaceSelection> &
+  UvViewportOptions & {
+    document: Accessor<GeometryDocument | null>
+    activeGeometry: Accessor<EditableGeometry | null>
+    selectedGeometryIndex: Accessor<number>
+    currentBone: Accessor<EditableBone | null>
+    currentCube: Accessor<EditableCube | null>
+    currentElementLocked: Accessor<boolean>
+    /** Every selected cube, primary first; the UV edits change all of them. */
+    selectedCubes: Accessor<SelectedCube[]>
+    isElementLocked: (bone: string, cube: number) => boolean
+    emitState: () => void
+    mutate: (action: () => void, label?: string, patch?: () => GeometryChange | null) => void
+    cubePatch: (kind?: 'cube-geometry' | 'cube-uv') => GeometryChange | null
+    beginGesture: (label?: string) => void
+    endGesture: (label?: string) => void
+    publish: (deferred?: boolean) => void
+  }
 
 /**
  * The UV map: which faces of the selected cubes it edits, what it draws, and
@@ -105,7 +92,6 @@ type UseModelUvEditOptions = {
  */
 export function useModelUvEdit(options: UseModelUvEditOptions) {
   const uvPxPerTexel = options.uvPxPerTexel
-  const setUvPxPerTexel = options.setUvPxPerTexel
   /** Texel step a drag snaps to. */
   const [uvSnap, setUvSnap] = createSignal<number>(1)
   /** Whether faces of unselected cubes show, dimmed. */
@@ -119,49 +105,12 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
   /** The texels each dragged face covered when the drag began. */
   let dragRegions: { x: number; y: number; width: number; height: number }[] = []
 
-  // ── Selection ─────────────────────────────────────────────────────────
-
-  /**
-   * Faces picked together with the primary face (`selectedFace`). Picking a
-   * face anywhere else (the viewport, the face switch) starts over with it.
-   */
-  const [faceSet, setFaceSet] = createSignal<{ primary: FaceName; faces: FaceName[] }>({
-    primary: options.selectedFace(),
-    faces: [options.selectedFace()]
-  })
-  const selectedFaces = createMemo<FaceName[]>(() => {
-    const set = faceSet()
-    const primary = options.selectedFace()
-    return set.primary === primary ? set.faces : [primary]
-  })
-
-  /** Pick a face; `add` toggles it in the selection instead. */
-  function selectFace(face: FaceName, add = false) {
-    let faces = add
-      ? selectedFaces().includes(face)
-        ? selectedFaces().filter(entry => entry !== face)
-        : [...selectedFaces(), face]
-      : [face]
-    if (!faces.length) faces = [face]
-    const primary = faces.includes(face) ? face : faces.at(-1)!
-    setFaceSet({ primary, faces })
-    options.setSelectedFace(primary)
-    // Signals show the pick after the tick settles; a drag starting now uses this.
-    return faces
-  }
-
-  const cubes = (): SelectedCube[] => {
-    const listed = options.selectedCubes?.() ?? []
-    if (listed.length) return listed
-    const bone = options.currentBone()
-    const cube = options.currentCube()
-    return bone && cube ? [{ bone, index: bone.cubes.indexOf(cube), cube }] : []
-  }
+  const { selectedFaces, selectFace, selectedCubes } = options
   /** The faces the edits change, cube by cube; locked cubes are left out. */
   const targets = (faces: FaceName[] = selectedFaces()): UvFaces[] => {
     if (options.currentElementLocked()) return []
-    return cubes()
-      .filter(entry => !options.isElementLocked?.(entry.bone.name, entry.index))
+    return selectedCubes()
+      .filter(entry => !options.isElementLocked(entry.bone.name, entry.index))
       .map(({ bone, cube }) => ({ bone, cube, faces }))
   }
 
@@ -207,21 +156,6 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     return cube && isFaceUv(cube.uv) ? (cube.uv[options.selectedFace()] ?? null) : null
   })
 
-  // ── Drawing ───────────────────────────────────────────────────────────
-
-  const uvWorkspaceStyle = createMemo<CSSProperties>(() => ({
-    width: `${Math.max(1, options.textureWidth()) * uvPxPerTexel()}px`,
-    height: `${Math.max(1, options.textureHeight()) * uvPxPerTexel()}px`
-  }))
-  const uvGridStyle = createMemo<CSSProperties>(() => {
-    const cell = uvPxPerTexel()
-    return {
-      backgroundSize: `${cell}px ${cell}px`,
-      backgroundImage:
-        'linear-gradient(to right, rgb(136 136 136 / 0.28) 1px, transparent 1px), linear-gradient(to bottom, rgb(136 136 136 / 0.28) 1px, transparent 1px)'
-    }
-  })
-
   /** Where a texel region sits on the map; a flipped face still covers its texels. */
   function regionStyle(region: { x: number; y: number; width: number; height: number }) {
     return {
@@ -241,7 +175,7 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     () => {
       const geometry = options.activeGeometry()
       if (!geometry) return []
-      const picked = cubes()
+      const picked = selectedCubes()
       const pickedKeys = new Set(picked.map(entry => `${entry.bone.name}\u0000${entry.index}`))
       const primaryCube = options.currentCube()
       const faces = selectedFaces()
@@ -280,34 +214,6 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     { equals: false }
   )
 
-  // ── Zoom and pan ──────────────────────────────────────────────────────
-
-  function setUvZoom(next: number) {
-    const accepted = Math.min(UV_PX_PER_TEXEL_MAX, Math.max(UV_PX_PER_TEXEL_MIN, Math.round(next)))
-    setUvPxPerTexel(accepted)
-    return accepted
-  }
-
-  function zoomUv(delta: number) {
-    setUvZoom(uvPxPerTexel() + delta)
-  }
-
-  function resetUvZoom() {
-    setUvZoom(DEFAULT_UV_PX_PER_TEXEL)
-  }
-
-  /** Zoom so the whole texture fits the map as it is sized now. */
-  function fitUvZoom(viewport: HTMLElement | null = options.getViewport()) {
-    if (!viewport) return resetUvZoom()
-    const fit = Math.floor(
-      Math.min(
-        (viewport.clientWidth - 2) / Math.max(1, options.textureWidth()),
-        (viewport.clientHeight - 2) / Math.max(1, options.textureHeight())
-      )
-    )
-    setUvZoom(Math.max(UV_PX_PER_TEXEL_MIN, fit))
-  }
-
   /** Scroll the UV map so the selected cube (or face) rect is centered in the viewport. */
   function scrollUvSelectionIntoView(viewport: HTMLElement | null = options.getViewport()) {
     if (!viewport || !options.currentCube()) return
@@ -324,63 +230,6 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     const scrollTop = Math.max(0, Math.min(top + height / 2 - viewport.clientHeight / 2, maxTop))
     viewport.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'smooth' })
   }
-
-  /** Keep the texel under the cursor stable while ctrl/cmd-wheel zooming. */
-  let uvWheel = 0
-  function onUvWheel(event: WheelEvent) {
-    const viewport = options.getViewport()
-    if (!(event.metaKey || event.ctrlKey)) return
-    event.preventDefault()
-    const before = uvPxPerTexel()
-    // A pinch is many small steps, and a notch of a wheel is a single large one.
-    if (uvWheel * event.deltaY < 0) uvWheel = 0
-    uvWheel += event.deltaY
-    if (Math.abs(uvWheel) < (event.deltaMode ? 1 : 20)) return
-    const accepted = setUvZoom(before - Math.sign(uvWheel))
-    uvWheel = 0
-    if (!viewport || before === accepted) return
-    const rect = viewport.getBoundingClientRect()
-    const x = event.clientX - rect.left + viewport.scrollLeft
-    const y = event.clientY - rect.top + viewport.scrollTop
-    const scale = accepted / before
-    viewport.scrollLeft = x * scale - (event.clientX - rect.left)
-    viewport.scrollTop = y * scale - (event.clientY - rect.top)
-  }
-
-  let uvPanPointerId: number | null = null
-  let uvPanLast: { x: number; y: number } | null = null
-
-  function onUvViewportPointerDown(event: PointerEvent) {
-    // Middle mouse, or Alt+left, pans the zoomed UV map.
-    if (event.button === 1 || (event.button === 0 && event.altKey)) {
-      const viewport = options.getViewport()
-      if (!viewport) return
-      event.preventDefault()
-      uvPanPointerId = event.pointerId
-      uvPanLast = { x: event.clientX, y: event.clientY }
-      viewport.setPointerCapture(event.pointerId)
-    }
-  }
-
-  function onUvViewportPointerMove(event: PointerEvent) {
-    if (uvPanPointerId !== event.pointerId || !uvPanLast) return
-    const viewport = options.getViewport()
-    if (!viewport) return
-    viewport.scrollLeft -= event.clientX - uvPanLast.x
-    viewport.scrollTop -= event.clientY - uvPanLast.y
-    uvPanLast = { x: event.clientX, y: event.clientY }
-  }
-
-  function onUvViewportPointerUp(event: PointerEvent) {
-    if (uvPanPointerId !== event.pointerId) return
-    const viewport = options.getViewport()
-    if (viewport?.hasPointerCapture(event.pointerId))
-      viewport.releasePointerCapture(event.pointerId)
-    uvPanPointerId = null
-    uvPanLast = null
-  }
-
-  // ── Edits ─────────────────────────────────────────────────────────────
 
   /** Run an edit over every target as one undo step. */
   function editTargets(
@@ -463,8 +312,6 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
       () => options.cubePatch('cube-uv')
     )
   }
-
-  // ── Pointer ───────────────────────────────────────────────────────────
 
   // Drag state is intentionally plain identity — reactive updates at pointer-move
   // frequency would re-render the whole panel per pixel.
@@ -675,16 +522,8 @@ export function useModelUvEdit(options: UseModelUvEditOptions) {
     currentUvSize,
     currentFaceUv,
     selectedRect,
-    uvWorkspaceStyle,
-    uvGridStyle,
-    zoomUv,
-    resetUvZoom,
-    fitUvZoom,
+    ...createUvViewport(options),
     scrollUvSelectionIntoView,
-    onUvWheel,
-    onUvViewportPointerDown,
-    onUvViewportPointerMove,
-    onUvViewportPointerUp,
     setUvMode,
     fitFaces,
     maximizeFaces,

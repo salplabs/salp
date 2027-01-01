@@ -57,6 +57,9 @@ pub struct PendingOutputCommit {
     pub writes: Vec<(Utf8PathBuf, SharedSource)>,
     /// Also write files that already hold these bytes.
     pub rewrite: bool,
+    /// Merge the loaded part of the graph into the last build only after writing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) partial: Option<super::partial::PartialPlan>,
     /// Writes that copy a source unchanged and may be cloned from it.
     pub clones: BTreeMap<PathKey, CloneSource>,
     /// Every output this prepare encoded, by logical path, before any

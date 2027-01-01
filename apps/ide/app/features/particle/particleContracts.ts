@@ -1,5 +1,5 @@
-import type { ParticlePreviewContext } from '~/shared/preview/previewContext'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import type { ParticlePreviewContext } from '~/workbench/preview/previewContext'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeParticlePreviewTab extends IdeTabBase {
   kind: 'particle-preview'
@@ -51,7 +51,7 @@ declare module '@salplabs/ide-core' {
   }
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'particle-preview': IdeParticlePreviewTab
     'particle-edit': IdeParticleEditTab

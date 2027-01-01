@@ -11,8 +11,8 @@ import {
   type BlockPermutationMatch,
   type BlockVisualKind
 } from '~/features/voxel-studio/engine/blockModels'
-import { missingTexture } from '~/shared/preview/missingAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { missingTexture } from '~/workbench/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 import {
   cullBlockGeometry,
   cullingRules,

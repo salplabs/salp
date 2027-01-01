@@ -1,7 +1,7 @@
 import { codeLens } from '@salplabs/pegea/extensions/codeLens'
 import { offsetOf } from '@salplabs/pegea-lsp'
 import { fileRow } from './fileRow'
-import type { CodeEditor } from './codeEditor'
+import type { CodeEditor } from './documentEditor'
 
 export function attachLens(editor: CodeEditor) {
   const { view, model, panels } = editor

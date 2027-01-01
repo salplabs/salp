@@ -35,7 +35,7 @@ use salp_protocol::{
     LintCategory, LintDiagnostic, LintFixMode, LintProfile, LintReport, LintRunRequest,
     LintSeverity,
 };
-use salp_workspace::WorkspacePathKind;
+use salp_workspace::{ExtensionFiles, ProjectLoaders};
 use thiserror::Error;
 use web_time::Instant;
 
@@ -274,6 +274,65 @@ pub async fn run(
     Ok(rerun)
 }
 
+/// Files shared by the standalone language check, the build and plugin rules.
+struct PackFiles<'a> {
+    #[cfg(feature = "language")]
+    config: &'a salp_project_config::ProjectConfig,
+    extensions: &'a ExtensionFiles,
+    loaders: ProjectLoaders,
+    texts: BTreeMap<String, Option<salp_revision::Revision>>,
+    #[cfg(feature = "language")]
+    paths: Vec<String>,
+    #[cfg(feature = "language")]
+    binaries: Vec<String>,
+}
+
+impl<'a> PackFiles<'a> {
+    fn select(
+        config: &'a salp_project_config::ProjectConfig,
+        extensions: &'a ExtensionFiles,
+        discovered: &[camino::Utf8PathBuf],
+        #[cfg_attr(not(feature = "language"), allow(unused_variables))] standalone: bool,
+        plugin: &dyn Fn(&str) -> bool,
+    ) -> Self {
+        let loaders = ProjectLoaders::new(config, extensions);
+        let mut files = Self {
+            #[cfg(feature = "language")]
+            config,
+            extensions,
+            loaders,
+            texts: BTreeMap::new(),
+            #[cfg(feature = "language")]
+            paths: Vec::new(),
+            #[cfg(feature = "language")]
+            binaries: Vec::new(),
+        };
+        for path in discovered {
+            let key = normalize_path(path.as_str());
+            #[cfg(feature = "language")]
+            if standalone {
+                use salp_analysis::WorkspaceInput;
+                match WorkspaceInput::in_project(path, extensions, &files.loaders) {
+                    WorkspaceInput::Path => files.paths.push(key),
+                    WorkspaceInput::Bytes => files.binaries.push(key),
+                    WorkspaceInput::Skip if !plugin(&key) => {}
+                    WorkspaceInput::Text | WorkspaceInput::Skip => {
+                        files.texts.insert(key, None);
+                    }
+                }
+                continue;
+            }
+            if plugin(&key)
+                && files.loaders.classify(path, files.extensions)
+                    != salp_workspace::WorkspacePathKind::Asset
+            {
+                files.texts.insert(key, None);
+            }
+        }
+        files
+    }
+}
+
 async fn run_once(
     fs: &dyn ProjectFs,
     request: &LintRunRequest,
@@ -400,36 +459,27 @@ async fn run_once(
         .map(|path| normalize_path(path.as_str()))
         .collect::<BTreeSet<_>>();
     let standalone_language = run_language && backend.is_none();
-    let mut texts: BTreeMap<String, Option<salp_revision::Revision>> = BTreeMap::new();
-    let mut assets = Vec::new();
-    let loaders = salp_workspace::ProjectLoaders::new(&config, &manifests.files);
-    for path in &discovered {
-        let key = normalize_path(path.as_str());
-        let kind = salp_workspace::classify_workspace_path_in(path, &manifests.files);
-        let plugin = plugin_checks(&key);
-        let needed = match kind {
-            WorkspacePathKind::Text => standalone_language || plugin,
-            WorkspacePathKind::Skip => plugin || (standalone_language && loaders.reads(path)),
-            WorkspacePathKind::Asset => {
-                assets.push(key.clone());
-                false
-            }
-        };
-        if needed {
-            texts.insert(key, None);
-        }
-    }
-    if standalone_language {
-        // Outside every pack, yet it has a schema like the files in them.
-        texts.insert(project::CONFIG_PATH.into(), None);
-    }
-    for (path, error) in read_all(fs, &sources, &mut texts).await {
+    let mut files = PackFiles::select(
+        &config,
+        &manifests.files,
+        &discovered,
+        standalone_language,
+        &plugin_checks,
+    );
+    for (path, error) in read_all(fs, &sources, &mut files.texts).await {
         if plugin_checks(&path) {
             return Err(LintError::Discover(format!(
                 "cannot check `{path}`: {error}"
             )));
         }
     }
+    if standalone_language {
+        files.texts.insert(
+            project::CONFIG_PATH.into(),
+            Some(config_source.as_str().into()),
+        );
+    }
+    let texts = &files.texts;
     profile.load_ms = discover_ms.saturating_add(elapsed_ms(read_phase));
 
     #[cfg(feature = "language")]
@@ -456,7 +506,7 @@ async fn run_once(
                 let build = async {
                     Some(
                         builder?
-                            .build(&config_source, &texts)
+                            .build(&config_source, texts)
                             .await
                             .map_err(|error| build_error = Some(error))
                             .ok(),
@@ -468,11 +518,10 @@ async fn run_once(
                         &sources,
                         environment,
                         &config_source,
-                        &texts,
-                        &assets,
+                        &files,
                         (&rules, &filter),
                     ),
-                    salp_analysis::Languages::load(fs),
+                    salp_analysis::Languages::from_manifests(fs, &manifests),
                     build,
                 )
                 .await;
@@ -513,7 +562,7 @@ async fn run_once(
         profile.language_ms = elapsed_ms(phase);
     }
     #[cfg(not(feature = "language"))]
-    let _ = (backend, builder, &assets, environment);
+    let _ = (backend, builder, texts, environment);
 
     #[cfg(feature = "plugins")]
     if let Some(registry) = &registry {

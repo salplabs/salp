@@ -1,4 +1,4 @@
-import type { ActionKeybind } from '~/utils/actions'
+import type { ActionKeybind } from '~/shell/actions/actions'
 
 /** Shared by the model actions and the controls dialog. */
 export const MODEL_KEYBINDS = {

@@ -1,16 +1,11 @@
-import {
-  compileProgram,
-  evaluate,
-  finishResult,
-  installMathEnvironment,
-  markEnvironmentFlatKeys,
-  normalizeResult
-} from './runtime'
+import { compileProgram } from './runtime'
+import { evaluate, finishResult, normalizeResult } from './interpreter'
+import { prepareProgramEnvironment } from './environment'
 import { Compiler } from './compiler'
 import type { MolangEnvironment, MolangOptions, MolangValue } from './types'
 
 export type { MolangEnvironment, MolangOptions, MolangValue } from './types'
-export { onIndexedWrite } from './runtime'
+export { onIndexedWrite } from './environment'
 export { molangRandomBuiltins } from './math'
 
 const sharedProgramCache = new Map<string, MolangProgram>()
@@ -18,7 +13,6 @@ const sharedNestedProgramCache = new Map<string, MolangProgram>()
 const slottedProgramCaches = new WeakMap<object, Map<string, MolangProgram>>()
 const slottedNestedProgramCaches = new WeakMap<object, Map<string, MolangProgram>>()
 const sharedProgramCacheLimit = 4096
-const preparedProgramEnvironments = new WeakSet<object>()
 
 function sharedDynamicCache(
   allowFlatPaths: boolean,
@@ -32,13 +26,6 @@ function sharedDynamicCache(
     mapBySlots.set(slots, cache)
   }
   return cache
-}
-
-function prepareProgramEnvironment(environment: MolangEnvironment) {
-  if (preparedProgramEnvironments.has(environment)) return
-  markEnvironmentFlatKeys(environment)
-  installMathEnvironment(environment)
-  preparedProgramEnvironments.add(environment)
 }
 
 export type MolangProgram = {
@@ -100,7 +87,7 @@ export class Molang {
   executeIn(source: string, environment: MolangEnvironment): MolangValue {
     try {
       if (environment === this.environment) return this.execute(source)
-      this.prepareEnvironment(environment)
+      prepareProgramEnvironment(environment)
       // Static references bind the constructor's objects, even for an uncached parse.
       this.dynamicCompiler ??= new Compiler(this.environment, true, this.flatPaths, this.slots)
       return this.useCache
@@ -178,10 +165,6 @@ export class Molang {
       this.programCache[source] = program
     }
     return program
-  }
-
-  private prepareEnvironment(environment: MolangEnvironment) {
-    prepareProgramEnvironment(environment)
   }
 
   /**

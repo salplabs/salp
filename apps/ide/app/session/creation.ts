@@ -3,25 +3,25 @@ import { DEFAULT_WORLD_DIRECTORY } from '@salplabs/ide-runtime/browser/shell'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { createCreationDialog } from '~/runtime/creationDialog'
-import type { TextureCreateDraft } from '~/shared/assets/textureCreateTarget'
+import { createCreationDialog } from '~/workbench/creation/creationDialog'
+import type { TextureCreateDraft } from '~/workbench/creation/textureCreateTarget'
 import type {
   ExistingTextureSetMapSelection,
   TextureCreateInput,
   TextureSetupRequest
-} from '~/shared/assets/textureCreation'
-import type { NotificationSink } from '~/utils/notifications'
+} from '~/workbench/creation/textureCreation'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 import type {
   createProjectWorld,
   JigsawCreateInput,
   StructureCreateInput,
   WorldCreateInput
-} from '~/utils/voxelCreation'
-import type { Project } from './project'
+} from '~/workbench/creation/voxelCreation'
+import type { ProjectServices } from './project'
 import type { createWorldFolders } from './worlds'
 
 const loadTextures = () => import('~/features/texture/createTextures')
-const loadVoxels = () => import('~/utils/voxelCreation')
+const loadVoxels = () => import('~/workbench/creation/voxelCreation')
 type Textures = Awaited<ReturnType<typeof loadTextures>>
 type Voxels = Awaited<ReturnType<typeof loadVoxels>>
 
@@ -35,7 +35,7 @@ type WorldRequest = { directory: string; target: 'project' | 'server' }
 
 /** The dialogs that create textures, structures and worlds. */
 export function createCreation(options: {
-  project: Project
+  project: ProjectServices
   config: ProjectConfig
   publisher: ProjectFiles['publisher']
   fileOpeners: ReturnType<typeof useIdeFileOpeners>

@@ -1,7 +1,7 @@
+import type { VoxelPreviewContext } from '~/features/voxel-studio/studioContracts'
 import { describe, expect, it, vi } from 'vitest'
 import { createWorldTab } from './worldContracts'
-import { createWorldPreviewSession } from './worldSessionDefinition'
-import type { WorldPreviewContext } from './worldPreviewContext'
+import { worldSessionDefinition } from './worldSessionDefinition'
 
 describe('world preview session context', () => {
   it("passes the project's layered block library, block textures and index revision", () => {
@@ -21,14 +21,14 @@ describe('world preview session context', () => {
       indexReady,
       indexError
     }
-    const session = createWorldPreviewSession({
+    const session = worldSessionDefinition.createSession({
       tab: createWorldTab({ path: 'worlds/demo' }),
       resources: {
         acquire: () => ({ value: null, release() {} }),
         services: { contexts: { texture: preview } }
       }
-    } as unknown as Parameters<typeof createWorldPreviewSession>[0])
-    const context = session.context as WorldPreviewContext
+    } as unknown as Parameters<typeof worldSessionDefinition.createSession>[0])
+    const context = session.context as VoxelPreviewContext
     // Without these, worlds draw vanilla textures over the project's packs.
     expect(context.requestWorldBlocks).toBe(requestWorldBlocks)
     expect(context.requestBlockTextures).toBe(requestBlockTextures)

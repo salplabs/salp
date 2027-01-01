@@ -8,7 +8,7 @@ const LOAD_TIMEOUT_MS = 60_000
 
 // After each test file has installed its transport mocks. Most tests expect loaded editors.
 beforeAll(async () => {
-  const { installIdeEditors } = await import('../solid/editors')
+  const { installIdeEditors } = await import('~/features/editors')
   const catalog = installIdeEditors()
   await Promise.all(catalog.definitions.map(editor => catalog.ensure(editor.kind)))
 }, LOAD_TIMEOUT_MS)

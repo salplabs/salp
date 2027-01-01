@@ -915,7 +915,7 @@ pub enum Language {
 
 impl Language {
     pub fn detect(uri: &str, language_id: &str) -> Self {
-        let path = uri.split('?').next().unwrap_or(uri);
+        let path = document_uri_path(uri);
         let is = |id: &str, extensions: &[&str]| {
             language_id.eq_ignore_ascii_case(id)
                 || extensions.iter().any(|extension| path.ends_with(extension))
@@ -1971,6 +1971,24 @@ pub fn file_uri(path: &Path) -> String {
     }
 }
 
+/// Split before decoding so escaped delimiters remain part of the name.
+/// Language detection also receives plain paths, where a hash is literal.
+pub(crate) fn file_uri_without_suffix(uri: &str) -> &str {
+    if uri.starts_with("file:") {
+        uri.split_once(['?', '#']).map_or(uri, |(path, _)| path)
+    } else {
+        uri
+    }
+}
+
+pub(crate) fn document_uri_path(uri: &str) -> &str {
+    if uri.starts_with("file:") {
+        file_uri_without_suffix(uri)
+    } else {
+        uri.split_once('?').map_or(uri, |(path, _)| path)
+    }
+}
+
 /// Whether the first component names a UNC server, and the encoded path.
 pub(crate) fn file_uri_components(path: &str) -> (bool, &str) {
     let raw = path.split('/').next().unwrap_or_default();
@@ -1994,7 +2012,7 @@ pub(crate) fn file_uri_components(path: &str) -> (bool, &str) {
 }
 
 pub(crate) fn uri_path_string(uri: &str) -> String {
-    let path = uri.split('?').next().unwrap_or_default();
+    let path = document_uri_path(uri);
     let Some(path) = path.strip_prefix("file://") else {
         return percent_decode(path);
     };

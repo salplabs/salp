@@ -1,3 +1,4 @@
+import { type RowPlan } from './rowPlan'
 import type { Language } from '../language/language'
 import {
   AFTER_LABEL,
@@ -15,7 +16,7 @@ import { BracketList } from '../text/reading'
 import type { Text as DocumentText } from '../text/text'
 import type { Label, LabelSet } from './labels'
 import type { Painter } from './painter'
-import { LONGEST_WHOLE_LINE, Row, type RowPlan } from './row'
+import { LONGEST_WHOLE_LINE, Row } from './row'
 
 /** The rendered part of a long line starts and ends at multiples of this. */
 const PART_SIZE = 512
@@ -35,13 +36,12 @@ function swapRuns(): void {
   spareRuns = under
 }
 
-export interface RowOptions {
-  language(): Language
-  tabSize(): number
-  /** Whether brackets get colors by their depth. */
-  colorsBrackets(): boolean
-  /** How many lines are hidden below a line. */
-  hiddenBelow?(line: number): number
+interface RowOptions {
+  readonly model: { readonly language: Language }
+  readonly tabSize: number
+  readonly colorsBrackets: boolean
+  readonly options: { readonly folding?: boolean }
+  readonly layout: { hiddenBelow(line: number): number }
 }
 
 /** Keeps the rendered rows in document order and reuses them while scrolling. */
@@ -66,7 +66,7 @@ export class Rows {
   constructor(
     private readonly container: HTMLElement,
     private painter: Painter,
-    private readonly options: RowOptions
+    private readonly view: RowOptions
   ) {}
 
   /** Has another painter write all rows again. */
@@ -141,7 +141,7 @@ export class Rows {
     const { length } = row.text
     // Of a long line only a part is known. The rest counts as one column per character.
     if (!row.isWrapped)
-      this.widen(row.length - length + row.columnOf(length, this.options.tabSize(), true), row.line)
+      this.widen(row.length - length + row.columnOf(length, this.view.tabSize, true), row.line)
   }
 
   /** Moves rows along with their lines, so inserting a line does not rewrite those below it. */
@@ -241,9 +241,6 @@ export class Rows {
     }
   }
 
-  /** Lines at both ends of the native selection, which have to be in the DOM. */
-  readonly pinned = { first: -1, firstSegment: 0, last: -1, lastSegment: 0 }
-
   #paintRows(text: DocumentText, plan: RowPlan, isChanged: boolean): void {
     const live = this.#live,
       isOutdated = this.isOutdated
@@ -287,8 +284,8 @@ export class Rows {
   }
 
   #depthBelow(above: Row | undefined, text: DocumentText, row: Row): number {
-    const { findBrackets } = this.options.language()
-    if (!findBrackets || !this.options.colorsBrackets()) return 0
+    const { findBrackets } = this.view.model.language
+    if (!findBrackets || !this.view.colorsBrackets) return 0
     return above ? above.nextDepth : text.depthAt(row.from)
   }
 
@@ -357,7 +354,7 @@ export class Rows {
     row.start = start
     row.state = state
     row.depth = depth
-    const tabSize = this.options.tabSize()
+    const tabSize = this.view.tabSize
     const indent = content.search(/[^ \t]/)
     row.indent = indent > 0 && row.hasTabs ? columnAt(content, indent, tabSize) : indent
     this.#paint(row, text)
@@ -365,11 +362,11 @@ export class Rows {
 
   #paint(row: Row, document: DocumentText): void {
     const { text } = row
-    const language = this.options.language()
+    const language = this.view.model.language
     runs.reset()
     row.nextState = language.tokenize(text, row.state, runs, document, row)
     runs.finish(text.length)
-    if (language.findBrackets && this.options.colorsBrackets()) {
+    if (language.findBrackets && this.view.colorsBrackets) {
       brackets.count = 0
       language.findBrackets(text, 0, text.length, row.state, brackets)
       const { data, count } = brackets
@@ -420,7 +417,10 @@ export class Rows {
 
   #placeLabels(row: Row, to: number): void {
     row.clearLabels()
-    const isFolded = row.endsLine && !!this.options.hiddenBelow?.(row.line)
+    const isFolded =
+      row.endsLine &&
+      this.view.options.folding !== false &&
+      !!this.view.layout.hiddenBelow(row.line)
     if (!this.labels.length && !isFolded) return
     let labels: Label[] | undefined
     let offsets: number[] | undefined

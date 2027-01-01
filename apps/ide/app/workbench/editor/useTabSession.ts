@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from '@solidjs/signals'
 import type { EditorSession } from './editorDefinitions'
-import type { IdeTab } from './ideTabs'
-import type { TabHost, TabInstance } from './tabHost'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { TabHost } from './tabHost'
 
 /** The session of a tab, or why there is none yet. */
 export type TabSession = {
@@ -18,7 +18,7 @@ export function useTabSession(
   host: TabHost,
   resolveTab?: (published: IdeTab) => IdeTab | null
 ): TabSession {
-  const [acquired, setAcquired] = createSignal<TabInstance | null>(null)
+  const [acquired, setAcquired] = createSignal<EditorSession | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [attempt, setAttempt] = createSignal(0)
   const selection = createMemo(
@@ -56,7 +56,7 @@ export function useTabSession(
           setError(cause instanceof Error ? cause.message : String(cause))
         }
       }
-      if (host.isPrepared(tab)) acquire()
+      if (host.hasDefinition(tab.kind)) acquire()
       else
         void host
           .prepare(tab)

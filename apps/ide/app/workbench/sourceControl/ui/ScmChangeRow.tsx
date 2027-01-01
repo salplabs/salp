@@ -1,0 +1,110 @@
+import { createMemo, Show } from 'solid-js'
+import { TreeActionButton, TreeRow } from '@salplabs/ui'
+import type { ScmRow } from '../scmRows'
+import { baseName, gitDecorationFor, parentPath } from '~/workbench/explorer/fileTree'
+import { gitDecorationColor } from '~/shell/sidebar/decorations'
+import type { SourceControl } from '../sourceControl'
+
+export const scmRowPath = (row: ScmRow) =>
+  row.type === 'file' ? row.entry.path.replace(/\/$/, '') : row.type === 'folder' ? row.path : ''
+
+export function ScmChangeRow(props: {
+  row: ScmRow
+  selected: boolean
+  focused: boolean
+  scm: SourceControl
+}) {
+  const path = () => scmRowPath(props.row)
+  const decoration = () => (props.row.type === 'file' ? gitDecorationFor(props.row.entry) : null)
+  const icon = createMemo(() =>
+    props.row.type === 'group'
+      ? {
+          icon:
+            props.row.group === 'merge'
+              ? 'git-merge'
+              : props.row.group === 'staged'
+                ? 'archive'
+                : 'file-pen'
+        }
+      : props.scm.icon(
+          path(),
+          props.row.type === 'folder' || props.row.entry.directory,
+          props.row.type === 'folder' && props.row.expanded
+        )
+  )
+  return (
+    <TreeRow
+      label={
+        props.row.type === 'file'
+          ? `${baseName(path())}${props.row.entry.directory ? '/' : ''}`
+          : props.row.label
+      }
+      description={
+        props.row.type === 'file' && props.scm.viewMode() === 'list'
+          ? parentPath(path())
+          : undefined
+      }
+      icon={icon().icon}
+      iconColor={icon().color}
+      directory={props.row.type !== 'file'}
+      depth={props.row.type === 'group' ? 0 : props.scm.viewMode() === 'tree' ? props.row.depth : 0}
+      flat={props.row.type === 'file' && props.scm.viewMode() === 'list'}
+      expanded={props.row.type !== 'file' && props.row.expanded}
+      selected={props.selected}
+      focused={props.focused}
+      deleted={decoration()?.tone === 'deleted'}
+      labelTone={decoration() ? gitDecorationColor(decoration()!.tone) : undefined}
+      decorations={
+        <span
+          class="text-3xs"
+          style={{
+            color: decoration() ? gitDecorationColor(decoration()!.tone) : 'var(--salp-text-muted)'
+          }}
+        >
+          {props.row.type === 'group' ? props.row.count : decoration()?.letter}
+        </span>
+      }
+      actions={
+        <>
+          <Show
+            when={
+              props.row.type === 'file' &&
+              !props.row.entry.directory &&
+              decoration()?.tone !== 'deleted'
+            }
+          >
+            <TreeActionButton
+              icon="file-symlink"
+              label="Open File"
+              onClick={() => props.scm.openFile(path())}
+            />
+          </Show>
+          <Show when={props.row.group === 'changes'}>
+            <TreeActionButton
+              icon="undo-2"
+              label={
+                props.row.type === 'file' && props.row.entry.untracked
+                  ? 'Delete Untracked File'
+                  : 'Discard Changes…'
+              }
+              disabled={props.scm.busy()}
+              onClick={() => props.scm.discardRows([props.row.key])}
+            />
+          </Show>
+          <TreeActionButton
+            icon={props.row.group === 'staged' ? 'minus' : 'plus'}
+            label={
+              props.row.group === 'staged'
+                ? 'Unstage Changes'
+                : props.row.group === 'merge'
+                  ? 'Mark as Resolved'
+                  : 'Stage Changes'
+            }
+            disabled={props.scm.busy()}
+            onClick={() => props.scm.stageRows([props.row.key])}
+          />
+        </>
+      }
+    />
+  )
+}

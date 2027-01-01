@@ -1,10 +1,10 @@
 import type { Accessor } from '@solidjs/signals'
 import type { EditorPaneEvent, EditorPaneHandle, EditorPaneRenderContext } from './editorRegistry'
-import type { IdeTab } from './ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { EditorSession } from './editorDefinitions'
 import type { PaneModel, PaneStatus } from './editorPane'
 import type { MenuItem } from '@salplabs/ui'
-import type { CodeEditorSnapshot } from '../codeEditor/types'
+import type { CodeEditorSnapshot } from '~/workbench/codeEditor/types'
 
 /** A session as it shows in an editor group, until the group shows another one or closes it. */
 export type SessionPane<Tab extends IdeTab = IdeTab> = {

@@ -1,10 +1,10 @@
 import { lazy } from 'solid-js'
-import { createMediaTab } from '~/workbench/editor/ideTabs'
+import { createMediaTab } from '~/workbench/tabs/ideTabs'
 import { defineEditor, editorParts } from '~/workbench/editor/defineEditor'
 import { audioSessionDefinition } from '~/workbench/editor/builtinSessionDefinitions'
 import type { Sound } from '~/workbench/editor/editorSessionFactories'
 import type { ReadonlyResource } from '~/workbench/resources/editorResources'
-import { documentStudioPane } from '../../studio/ui/documentStudioPane'
+import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 
 const AudioEditor = lazy(() => import('./AudioEditor').then(m => ({ default: m.AudioEditor })))
 

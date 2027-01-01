@@ -278,3 +278,33 @@ it('reads dependency snapshots without a build and revokes access after disposal
   await closing
   await expect(session.dependencyGraph!()).rejects.toMatchObject({ code: 'closed' })
 })
+
+it('rejects saved-only drafts as soon as the worker starts closing', async () => {
+  FakeWorker.instances = []
+  vi.stubGlobal('Worker', FakeWorker)
+  const session = await openWorkerProjectSession({} as FileSystemDirectoryHandle, {
+    savedOnly: true
+  })
+  const worker = FakeWorker.instances[0]!
+  const closing = session.dispose()
+  const draft = session.applyChanges([{ path: 'a', kind: 'overlay', source: 'new' }])
+  worker.reply({ type: 'closed', requestId: worker.latest('close').requestId, session: 's1' })
+  await expect(draft).rejects.toMatchObject({ code: 'closed' })
+  await closing
+})
+
+it('keeps publication granted while closing with another build queued', async () => {
+  const { session, worker } = await setup()
+  const first = session.build()
+  const queued = session.build()
+  await started(worker)
+  worker.prepare()
+  expect(worker.latest('authorize')).toMatchObject({ granted: true })
+  const closing = session.dispose()
+  await expect(queued).rejects.toMatchObject({ code: 'closed' })
+  expect(worker.terminate).not.toHaveBeenCalled()
+  worker.finish()
+  worker.reply({ type: 'closed', requestId: worker.latest('close').requestId, session: 's1' })
+  await Promise.all([first, closing])
+  expect(worker.posts.filter(message => message.type === 'build')).toHaveLength(1)
+})

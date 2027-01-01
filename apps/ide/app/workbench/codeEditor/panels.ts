@@ -10,7 +10,7 @@ import {
   type Update
 } from '@salplabs/pegea'
 import { escapeForSearch, Search, type SearchQuery } from '@salplabs/pegea/extensions/search'
-import { showError } from '~/utils/showMessage'
+import { showError } from '~/shell/notifications/showMessage'
 
 export type EditorPanelAction = {
   title: string

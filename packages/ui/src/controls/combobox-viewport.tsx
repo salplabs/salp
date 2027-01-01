@@ -7,11 +7,12 @@ import {
   ComboboxItemIndicator,
   ComboboxList
 } from '@ui-sdk/solid/combobox'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { controlStyles as c } from '../controls.styles'
 import { PickerOptionLabel, pickerOptionName } from './picker-option-label'
 import type { ComboboxEntry } from './combobox'
 import type { ComboboxProps } from './picker-types'
+import { panelWindow } from '../panel-window'
 import { classes } from '../classes'
 
 /** The listbox, its status rows and the create option; fixed-height rows can render only those in view. */
@@ -133,16 +134,15 @@ function VirtualRows(props: {
   showDescriptions?: boolean
   renderOption?: ComboboxProps['renderOption']
 }) {
-  const range = createMemo(() => {
-    const overscan = Math.max(0, props.overscan ?? 3)
-    const count = props.items.length
-    const start = Math.max(
-      0,
-      Math.min(Math.floor(props.scrollTop / props.rowHeight) - overscan, Math.max(0, count - 1))
+  const range = createMemo(() =>
+    panelWindow(
+      props.items.length,
+      props.rowHeight,
+      props.scrollTop,
+      props.height,
+      Math.max(0, props.overscan ?? 3)
     )
-    const end = Math.min(count, start + Math.ceil(props.height / props.rowHeight) + overscan * 2)
-    return { start, end }
-  })
+  )
   return (
     <div
       role="presentation"

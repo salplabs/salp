@@ -6,8 +6,8 @@ import {
   createSignal as createCell,
   createSignal as createShallowCell
 } from '@solidjs/signals'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import type { Text } from '@salplabs/pegea/document'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
 import {
@@ -19,26 +19,22 @@ import {
   type AnimationDocument,
   type GeometryDocument
 } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import {
   createDocumentResource,
   type DocumentResource
 } from '~/workbench/resources/editorResources'
-import {
-  acquireModelResource,
-  snapshotModelResourceState,
-  type ModelResource
-} from './modelEditorResource'
+import { acquireModelResource, type ModelResource } from './modelEditorResource'
 import type { ModelEditSessionProps } from './runtime/session/types'
 import { useModelEditSession } from './runtime/session/useModelEditSession'
 import { useModelAnimationBinding } from './runtime/animation/useModelAnimationBinding'
 import { resolveGroupedPreviewAssets, resolvePreviewAssetsFromCache } from './previewAssets'
 import type { ModelAnimationBindingOptions } from './modelAnimationBindingTypes'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 vi.mock('@salplabs/editor-model', { spy: true })
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: async () => 'geometry',
   bedrockFileType: (path: string) => (path.includes('/entity/') ? 'clientEntity' : 'geometry')
 }))
@@ -103,7 +99,7 @@ async function setup(
     )
   const handle = acquireModelResource(geometryPath, null, store, acquireDocument, publish)
   await handle.resource.load(
-    snapshotModelResourceState({
+    {
       geometry: parseGeometryDocument(geometryJson)!,
       geometrySourceSnapshot: authored,
       geometryPath,
@@ -113,7 +109,7 @@ async function setup(
       animationDirty: false,
       locks: {},
       selection
-    }),
+    },
     { publish: false }
   )
   const [modelResource, setModelResource] = createShallowCell<ModelResource | undefined>(
@@ -131,7 +127,6 @@ async function setup(
     null
   )
   const [activeAnimationPath, setActiveAnimationPath] = createCell<string | null>(null)
-  const [animationIds, setAnimationIds] = createCell<string[]>([])
   const [selectedAnimation, setSelectedAnimation] = createCell<string | null>(null)
   const [animateStatus, setAnimateStatus] = createCell<string | null>(null)
   const [connectedAnimationPaths, setConnectedAnimationPaths] = createCell<string[]>([])
@@ -159,7 +154,6 @@ async function setup(
       setAnimationDocument,
       activeAnimationPath,
       setActiveAnimationPath,
-      setAnimationIds,
       selectedAnimation,
       setSelectedAnimation,
       setAnimateStatus,
@@ -175,8 +169,7 @@ async function setup(
       lockedElements,
       setLockedElements,
       captureSelection: () => selection,
-      restoreSelection: vi.fn(),
-      seedSelectionFromGeometry: vi.fn(),
+      restoreSelection: selection => selection.geometry,
       clearOutlinerVisibility: vi.fn(),
       stopAnimateTransport: vi.fn(),
       syncPreviewGeometry: vi.fn(),
@@ -198,11 +191,8 @@ async function setup(
     preview: ReturnType<ModelAnimationBindingOptions['getPreviewPanel']> = null
   ) => {
     const [tool, writeTool] =
-      createCell<import('~/features/model/runtime/useModelSelectionState').ModelEditTool>('select')
+      createCell<import('./runtime/modelViewSettings').ModelEditTool>('select')
     const [selectedBoneName, setSelectedBoneName] = createCell<string | null>('root')
-    const [, setSelectedBoneGroup] = createCell<string[]>([])
-    const [, setSelectedCubeIndex] = createCell<number | null>(0)
-    const [, setSelectedLocatorName] = createCell<string | null>(null)
     binding = scope.run(() =>
       useModelAnimationBinding({
         props,
@@ -217,8 +207,6 @@ async function setup(
         setAnimationDocument,
         activeAnimationPath,
         setActiveAnimationPath,
-        animationIds,
-        setAnimationIds,
         selectedAnimation,
         setSelectedAnimation,
         animateStatus,
@@ -229,17 +217,15 @@ async function setup(
         bones: createDerived(() => activeGeometry()?.bones ?? []),
         activeGeometry,
         selectedBoneName,
-        setSelectedBoneName,
-        setSelectedBoneGroup,
-        setSelectedCubeIndex,
-        setSelectedLocatorName,
         currentElementLocked: () => false,
         selectBoneByName: vi.fn(),
         persistModelEditLayout: vi.fn(),
         emitState: vi.fn(),
         getPreviewPanel: () => preview,
         isElementLocked: () => false,
-        selectBone: vi.fn(),
+        selectKeyBone: setSelectedBoneName,
+        selectPosedBone: setSelectedBoneName,
+        selectedBoneNameNow: selectedBoneName,
         applyAnimationEdit: session.applyAnimationEdit,
         bindAnimationSource: session.bindAnimationSource,
         readAnimationSource: session.readAnimationSource,
@@ -416,6 +402,7 @@ it('awaits source publication before allowing the save boundary to finish', asyn
   })
   const h = await setup({ overlay: async () => publication })
   h.setSize(2)
+  expect(h.session.hasPendingEdits()).toBe(true)
   let flushed = false
   const flushing = h.session.flush().then(() => {
     flushed = true
@@ -453,7 +440,8 @@ it('keeps the latest local geometry and combined history while an older publicat
 it('keeps an unsaved edit while another geometry of the entity is shown', async () => {
   const otherPath = 'RP/models/other.geo.json'
   const other = structuredClone(geometryJson)
-  other['minecraft:geometry'][0]!.description.identifier = 'geometry.other'
+  other['minecraft:geometry'].unshift(structuredClone(other['minecraft:geometry'][0]!))
+  other['minecraft:geometry'][1]!.description.identifier = 'geometry.other'
   vi.mocked(resolveGroupedPreviewAssets).mockResolvedValue({
     geometries: [
       { geometryId: 'geometry.test', geometryPath, texturePaths: [] },
@@ -480,7 +468,12 @@ it('keeps an unsaved edit while another geometry of the entity is shown', async 
   h.setSize(2)
   await h.session.switchSeedGeometry('geometry.other')
   await settledTick()
-  expect(h.document()?.geometries[0]?.description.identifier).toBe('geometry.other')
+  expect(h.resource.snapshot().value?.selection).toMatchObject({
+    geometry: 1,
+    bone: null,
+    cube: null
+  })
+  expect(h.document()?.geometries[1]?.description.identifier).toBe('geometry.other')
   expect(h.size()).toBe(1)
   expect(source.resource.dirty.value).toBe(true)
   expect(source.resource.snapshot().source).toBe(authored.replace(/("size": \[\s*)1/, '$12'))
@@ -759,6 +752,7 @@ function animationPickerViewer() {
       ids = Object.keys(clips)
     }),
     listAnimationIds: () => ids,
+    stopAnimation: vi.fn(() => true),
     selectAnimation: vi.fn(() => true),
     seekAnimation: vi.fn(() => true),
     playAnimation: vi.fn(() => true)
@@ -1197,4 +1191,44 @@ it('stages baked keys and authored curves together without touching neighboring 
   for (let i = 0; i < 3; i++) await h.session.undo()
   expect(file.snapshot().source).toBe(source)
   expect(sidecar.snapshot().source).toBe('')
+})
+
+it.each([['walk'], ['walk', 'look']].map(ids => ({ ids })))(
+  'stops polling immediately only when posing removes the last clip from $ids',
+  async ({ ids }) => {
+    const h = await pickerFixture(clipSource(...ids))
+    h.binding.clips.onAnimateClipChange('walk')
+    h.binding.clock.setPlayingAnimationIds(ids)
+    await settledTick()
+    vi.useFakeTimers()
+    try {
+      h.viewer.stopAnimation.mockClear()
+      h.binding.transport.startAnimateTransport()
+      const timers = vi.getTimerCount()
+      h.binding.applyViewportPose('body', 'move')
+      expect(h.viewer.stopAnimation).toHaveBeenCalledExactlyOnceWith('walk')
+      expect(vi.getTimerCount()).toBe(timers - (ids.length === 1 ? 1 : 0))
+      await settledTick()
+      expect(h.binding.clock.playingAnimationIds()).toEqual(ids.slice(1))
+    } finally {
+      h.binding.transport.stopAnimateTransport()
+      vi.useRealTimers()
+      h.scope.dispose()
+      h.store.clear()
+    }
+  }
+)
+
+it('lists clips when the animation source is bound before the panel opens', async () => {
+  const h = await pickerFixture(clipSource('walk', 'run'))
+  try {
+    expect(h.binding.clips.animationIds).toEqual(['walk', 'run'])
+    const ids = h.binding.clips.animationIds
+    h.binding.replaceClip('walk', { bones: {}, loop: true })
+    await settledTick()
+    expect(h.binding.clips.animationIds).toBe(ids)
+  } finally {
+    h.scope.dispose()
+    h.store.clear()
+  }
 })

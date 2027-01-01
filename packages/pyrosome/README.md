@@ -4,14 +4,14 @@ Salp's 3D renderer for models, particles, voxel worlds, items, texture sets, pre
 
 ## Related code
 
-| Part                                                          | Path                                            |
-| ------------------------------------------------------------- | ----------------------------------------------- |
-| Devices, shaders, uploads and drawing for both backends       | `packages/pyrosome`                             |
-| Transforms, bounds, ray casting and editor guides on the CPU  | `packages/scene`                                |
-| Model compilation, animation and the viewport of Model Studio | `packages/model-viewer`                         |
-| Particle simulation and sorting                               | `packages/particle-renderer`                    |
-| Streaming and drawing of voxel worlds                         | `apps/ide/app/features/voxel-studio/engine`     |
-| Applying text edits to previews once per frame                | `apps/ide/app/shared/preview/documentFrames.ts` |
+| Part                                                          | Path                                               |
+| ------------------------------------------------------------- | -------------------------------------------------- |
+| Devices, shaders, uploads and drawing for both backends       | `packages/pyrosome`                                |
+| Transforms, bounds, ray casting and editor guides on the CPU  | `packages/scene`                                   |
+| Model compilation, animation and the viewport of Model Studio | `packages/model-viewer`                            |
+| Particle simulation and sorting                               | `packages/particle-renderer`                       |
+| Streaming and drawing of voxel worlds                         | `apps/ide/app/features/voxel-studio/engine`        |
+| Applying text edits to previews once per frame                | `apps/ide/app/workbench/preview/documentFrames.ts` |
 
 ## Rules
 

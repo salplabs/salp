@@ -1,12 +1,5 @@
 /** Semantic decorations shared by trees, tabs, diagnostics and extension rows. */
-export type DecorationTone =
-  | 'muted'
-  | 'accent'
-  | 'success'
-  | 'warning'
-  | 'danger'
-  | 'info'
-  | 'conflict'
+type DecorationTone = 'muted' | 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'conflict'
 const decorationColors: Record<DecorationTone, string> = {
   muted: 'var(--salp-text-muted)',
   accent: 'var(--salp-accent)',

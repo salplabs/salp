@@ -5,6 +5,7 @@ import { normalizeMolangExpressions } from '@salplabs/molang/json'
 import {
   collectParticleEffectEdits,
   freeParticleRandomSlots,
+  particleRandomUses,
   particleField,
   particleValueContext,
   particleValueEdit,
@@ -17,13 +18,14 @@ import {
   type ParticleValue
 } from '@salplabs/editor-particle'
 import { parseParticleDocument, type ParticleConfig } from '@salplabs/particle-renderer/core'
-import { createAsyncGeneration } from '~/workbench/panels/previewRuntimeSession'
+import { createAsyncGeneration } from '~/workbench/editorPanels/previewRuntimeSession'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { missingFileError } from '~/workbench/resources/resourceAccess'
 import { createParticleMolangValidation } from '../particleMolangValidation'
 
 type Options = {
-  path: () => string
+  path: Accessor<string>
+  linked?: Accessor<{ path: string; resource: DocumentResource | undefined } | null>
   readonly: () => boolean
   resource: Accessor<DocumentResource | undefined>
   /** Runs after a committed edit, for texture and state refreshes. A drag changes neither. */
@@ -34,6 +36,23 @@ const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+
+function createParticleSource(
+  path: Accessor<string>,
+  resource: Accessor<DocumentResource | undefined>
+) {
+  const parsed = createMemo(() => object(resource()?.parsed.value))
+  const config = createMemo<ParticleConfig | null>(() => {
+    const value = parsed()
+    if (!value) return null
+    try {
+      return parseParticleDocument({ path: path(), source: value })
+    } catch {
+      return null
+    }
+  })
+  return { parsed, config, resource }
+}
 
 /**
  * The open particle file: its parsed effect for the studio, its renderer
@@ -51,34 +70,37 @@ export function createParticleDocument(options: Options) {
   let gesture: { group: string; latest: number } | null = null
   let gestureSerial = 0
 
-  const source = createMemo(() => options.resource()?.source.value ?? '')
-  const parsed = createMemo(() => object(options.resource()?.parsed.value))
+  const root = createParticleSource(options.path, options.resource)
+  const selected = createMemo(() => {
+    const part = options.linked?.()
+    return part
+      ? createParticleSource(
+          () => part.path,
+          () => part.resource
+        )
+      : root
+  })
+  const selectedResource = () => selected().resource()
+  const source = createMemo(() => selectedResource()?.source.value ?? '')
+  const parsed = () => selected().parsed()
+  const config = () => selected().config()
   /** Versioned Molang (`{ expression, version }`) reads as its expression. */
   const normalized = createMemo(() => normalizeMolangExpressions(parsed()))
   const effect = createMemo(() => {
     const value = parsed()
     return value ? readParticleEffect(value) : null
   })
-  const config = createMemo<ParticleConfig | null>(() => {
-    const value = parsed()
-    if (!value) return null
-    try {
-      return parseParticleDocument({ path: options.path(), source: value })
-    } catch {
-      return null
-    }
-  })
   const context = createMemo(() => particleValueContext(normalized()))
   const curveKeys = createMemo(() => effect()?.curves.map(curve => curve.key) ?? [])
 
-  const sourceError = createMemo(() => options.resource()?.sourceError.value ?? null)
+  const sourceError = createMemo(() => selectedResource()?.sourceError.value ?? null)
   const editError = createMemo(
-    () => missingFileError(options.resource()) ?? options.resource()?.editError.value ?? null
+    () => missingFileError(selectedResource()) ?? selectedResource()?.editError.value ?? null
   )
-  const sourceConflict = createMemo(() => options.resource()?.sourceConflict.value ?? false)
-  const dirty = createMemo(() => options.resource()?.dirty.value ?? false)
-  const canUndo = createMemo(() => options.resource()?.history.canUndo ?? false)
-  const canRedo = createMemo(() => options.resource()?.history.canRedo ?? false)
+  const sourceConflict = createMemo(() => selectedResource()?.sourceConflict.value ?? false)
+  const dirty = createMemo(() => selectedResource()?.dirty.value ?? false)
+  const canUndo = createMemo(() => selectedResource()?.history.canUndo ?? false)
+  const canRedo = createMemo(() => selectedResource()?.history.canRedo ?? false)
   const editable = () => !options.readonly() && !sourceConflict() && !sourceError()
 
   /** The authored JSON at a pointer, or `undefined` when absent. */
@@ -96,7 +118,7 @@ export function createParticleDocument(options: Options) {
   /** Apply one edit. `pointer` names the field that owns any failure. */
   async function edit(change: ParticleEffectEdit, pointer?: string): Promise<boolean> {
     if (!editable()) return false
-    const resource = options.resource()
+    const resource = selectedResource()
     if (!resource) return false
     const current = generation.generation()
     const token = gesture
@@ -117,7 +139,7 @@ export function createParticleDocument(options: Options) {
       {
         historyGroup: group,
         isCurrent: () =>
-          resource === options.resource() && generation.isCurrent(current) && editable()
+          resource === selectedResource() && generation.isCurrent(current) && editable()
       }
     )
     if (failed) {
@@ -234,8 +256,7 @@ export function createParticleDocument(options: Options) {
   /** Whether another field varies with the same per-particle random. */
   function sharesRandom(pointer: string, slot: ParticleRandomSlot): boolean {
     if (slot === null) return false
-    const pattern = new RegExp(`particle_random_${slot}\\b`, 'gi')
-    const count = (entry: unknown) => (JSON.stringify(entry ?? '').match(pattern) ?? []).length
+    const count = (entry: unknown) => particleRandomUses(JSON.stringify(entry ?? ''), slot)
     return count(normalized()) > count(value(pointer))
   }
 
@@ -256,19 +277,20 @@ export function createParticleDocument(options: Options) {
 
   async function undo() {
     const current = generation.generation()
-    await options.resource()?.undo({ isCurrent: () => generation.isCurrent(current) })
+    await selectedResource()?.undo({ isCurrent: () => generation.isCurrent(current) })
   }
   async function redo() {
     const current = generation.generation()
-    await options.resource()?.redo({ isCurrent: () => generation.isCurrent(current) })
+    await selectedResource()?.redo({ isCurrent: () => generation.isCurrent(current) })
   }
 
   async function resolveConflict(useExternal: boolean) {
     if (useExternal) generation.invalidate()
-    await options.resource()?.resolveConflict(useExternal)
+    await selectedResource()?.resolveConflict(useExternal)
   }
 
   return {
+    root,
     source,
     parsed,
     effect,
@@ -280,7 +302,7 @@ export function createParticleDocument(options: Options) {
     errors,
     sourceError,
     editError,
-    setEditError: (message: string | null) => options.resource()?.setEditError(message),
+    setEditError: (message: string | null) => selectedResource()?.setEditError(message),
     sourceConflict,
     dirty,
     canUndo,

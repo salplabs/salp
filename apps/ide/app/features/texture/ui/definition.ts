@@ -1,8 +1,8 @@
-import { createTextureTab } from '~/features/texture/textureContracts'
-import { isRecoveryPath } from '~/workbench/editor/editorTabRecovery'
+import { createTextureTab } from '../textureContracts'
+import { isRecoveryPath } from '~/workbench/tabs/editorTabRecovery'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import { textureFileOpeners } from '~/features/texture/textureFileOpener'
+import { textureFileOpeners } from '../textureFileOpener'
 
 const isImage = (path: string) => mediaKindForPath(path) === 'image'
 

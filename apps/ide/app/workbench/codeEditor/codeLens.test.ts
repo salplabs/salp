@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { closeEditors, connectProject, openEditor, uriOf } from '../../../test/codeEditor'
-import { updatePreference, resetPreference } from '~/utils/idePreferences'
+import { updatePreference, resetPreference } from '~/settings/idePreferences'
 
 afterEach(() => {
   closeEditors()

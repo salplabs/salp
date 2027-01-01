@@ -11,17 +11,18 @@ vi.mock('./languageOps', () => ({
       envelope.request.type === 'closeStructureSession' ? ports.close() : ports.open()
   })
 }))
-import { openNativeMcstructureSession } from './tauriAdapter'
-import { openWebMcstructureSession } from './webAdapter'
+import { installRuntimeKind, resetRuntimeKindForTests } from './runtimeKind'
+import { openMcstructureSession } from './mcstructure'
 
 afterEach(() => {
+  resetRuntimeKindForTests()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
 })
 
 it('does not close a structure session that never opened', async () => {
   ports.open.mockRejectedValue(new Error('open failed'))
-  await expect(openWebMcstructureSession(new Uint8Array())).rejects.toThrow('open failed')
+  await expect(openMcstructureSession(new Uint8Array())).rejects.toThrow('open failed')
   expect(ports.close).not.toHaveBeenCalled()
 })
 
@@ -31,7 +32,7 @@ it('awaits browser release when initial snapshot decoding fails', async () => {
   ports.close.mockImplementation(async () => {
     await gate
   })
-  const opening = openWebMcstructureSession(new Uint8Array())
+  const opening = openMcstructureSession(new Uint8Array())
   let settled = false
   void opening.then(
     () => {
@@ -71,7 +72,8 @@ it('preserves native decode and release failures when opening fails', async () =
       throw new Error(type)
     }
   )
-  await expect(openNativeMcstructureSession(new Uint8Array())).rejects.toMatchObject({
+  installRuntimeKind('tauri')
+  await expect(openMcstructureSession(new Uint8Array())).rejects.toMatchObject({
     errors: [expect.any(Error), expect.objectContaining({ message: 'close failed' })]
   })
   expect(ports.invoke).toHaveBeenCalledWith(

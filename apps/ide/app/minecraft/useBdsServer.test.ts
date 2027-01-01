@@ -3,8 +3,8 @@ import { createSignal } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { BdsSettings, BdsStatus, BdsVersions } from '@salplabs/ide-runtime/protocol'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { useBdsServer } from './useBdsServer'
 
 const server = vi.hoisted(() => ({

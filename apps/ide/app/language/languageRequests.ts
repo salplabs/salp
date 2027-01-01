@@ -3,10 +3,10 @@ import { isProjectTypesPath } from '@salplabs/ide-runtime/protocol'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import type { PeekLease } from '@salplabs/pegea/extensions/peek'
-import { releaseFor } from '~/shared/preview/layeredFiles'
-import { readVanillaFile } from '~/shared/vanillaSource'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
-import type { WorkspaceFiles, WorkspaceTextEdits } from '~/workbench/lsp/workspaceEdits'
+import { releaseFor } from '~/workbench/preview/layeredFiles'
+import { readVanillaFile } from '~/vanillaPacks/vanillaSource'
+import type { IdeLanguageClient } from './client/ideLanguageClient'
+import type { WorkspaceFiles, WorkspaceTextEdits } from './client/workspaceEdits'
 
 export type LanguageOperationOwner = {
   project: OpenedProject

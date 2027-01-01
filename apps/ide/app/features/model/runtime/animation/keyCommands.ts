@@ -11,7 +11,7 @@ import {
   type AnimationTransformChannel,
   type Vec3
 } from '@salplabs/editor-model'
-import { adjacentStudioTime } from '~/utils/studioInteractions'
+import { adjacentStudioTime } from '~/workbench/studio/studioInteractions'
 import type { ModelAnimationBindingOptions } from '../../modelAnimationBindingTypes'
 import type { ActiveClip } from './activeClip'
 import type { EditedAnimation } from './animationDocument'
@@ -26,7 +26,17 @@ const CHANNELS = ['position', 'rotation', 'scale'] as const
 
 /** Selects, moves and removes keys on the timeline. */
 export function createKeyCommands(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'selectKeyBone'
+    | 'isElementLocked'
+    | 'setAnimateStatus'
+    | 'emitState'
+    | 'animationDocument'
+    | 'selectedAnimation'
+    | 'bones'
+    | 'selectedBoneName'
+  >,
   {
     active,
     clock,
@@ -47,23 +57,7 @@ export function createKeyCommands(
     poses: AnimationPoses
   }
 ) {
-  const { isElementLocked, setAnimateStatus, emitState } = options
-
-  function selectKeyBone(name: string) {
-    keys.setTargetBone(name)
-    const bone = options.bones().find(entry => entry.name === name)
-    if (bone) {
-      options.selectBone(bone)
-      return
-    }
-    // Keep orphaned animation channels inspectable after a geometry bone is
-    // deleted; the channel remains editable as raw animation data.
-    options.setSelectedBoneName(name)
-    options.setSelectedBoneGroup([name])
-    options.setSelectedCubeIndex(null)
-    options.setSelectedLocatorName(null)
-    emitState()
-  }
+  const { selectKeyBone, isElementLocked, setAnimateStatus, emitState } = options
 
   function focusKey(time: number) {
     events.clear()

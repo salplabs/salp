@@ -4,7 +4,7 @@ import {
   resolveSoundEffects,
   type AnimationSoundPlayer
 } from '../animationSounds'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 /** The one sound Model Studio plays to let the artist hear an identifier. */
 export function createSoundPreview(context: () => ModelPreviewContext | null) {

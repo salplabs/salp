@@ -12,7 +12,7 @@ export const ModelExpressionField = (props: {
   <input
     aria-label={props.label}
     value={props.value}
-    readOnly={props.disabled}
+    readonly={props.disabled}
     onBlur={event => props.onCommit(event.currentTarget.value)}
   />
 )

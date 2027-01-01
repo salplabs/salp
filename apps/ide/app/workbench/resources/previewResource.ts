@@ -6,7 +6,7 @@ import {
   runWithOwner,
   until
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
 import type {
   ReadonlyResource,

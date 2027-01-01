@@ -5,50 +5,27 @@ import {
   findProfile,
   withServerTarget,
   type ProfileSummary
-} from '~/shared/buildProfiles'
-
-export type BuildConfiguration = ReturnType<typeof createBuildConfiguration>
-
-/** What a session builds with a profile while the project's Dedicated Server runs or not. */
-export function createBuildConfiguration(options: {
-  profiles: Accessor<readonly ProfileSummary[]>
-  /** Whether the project's Dedicated Server runs, so builds also publish to it. */
-  serverInUse: Accessor<boolean>
-}) {
-  /** The profile's targets plus `server` while the server is in use; null for the profile's own. */
-  const targets = (profile: string) =>
-    options.serverInUse()
-      ? withServerTarget(findProfile(options.profiles(), profile).targets)
-      : null
-  return {
-    targets,
-    /** The session configuration for `profile`, for commands. */
-    forProfile(profile: string): SessionConfiguration {
-      const withServer = untrack(() => targets(profile))
-      return withServer ? { profile, targets: withServer } : { profile }
-    }
-  }
-}
+} from './buildProfiles'
 
 type SessionProfileOptions = {
   /** The open project; a new object when its session is replaced. */
   project: Accessor<{ id: string; session: unknown } | null>
   /** The profile and mode the open session was last switched to. */
-  current: () => { buildProfile?: string; buildMode?: SalpBuildMode } | null
+  current: () => { session: unknown; buildProfile?: string; buildMode?: SalpBuildMode } | null
   profiles: Accessor<readonly ProfileSummary[]>
   /**
    * Whether `profiles` are the open project's own, from its `config.json`
    * (`loaded`), or still the built-ins because that file is invalid (`invalid`).
    */
   profilesState: Accessor<'loading' | 'loaded' | 'invalid'>
-  configuration: BuildConfiguration
+  serverInUse: Accessor<boolean>
   defaultProfile: Accessor<string>
   stored: {
     read(projectId: string): string | null
     write(projectId: string, profile: string): void
   }
   /** Switch the session to another profile or mode, with its `configuration`. */
-  setProfile(profile: string, mode: SalpBuildMode): Promise<void>
+  setProfile(profile: string, mode: SalpBuildMode, targets?: string[]): Promise<void>
   /** Change the session's targets in place. */
   configure(configuration: SessionConfiguration): Promise<void>
   /** Build once, so a server that just started gets the project's packs. */
@@ -128,7 +105,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
       return null
     const name = known ? picked : DEFAULT_PROFILE
     const profile = findProfile(profiles, name)
-    const targets = options.configuration.targets(name)
+    const targets = options.serverInUse() ? withServerTarget(profile.targets) : null
     // One config.json no longer defines falls back to the default. While the
     // file is invalid the default only stands in, and the choice stays.
     const provisional = !known && state === 'invalid'
@@ -163,7 +140,7 @@ export function useSessionProfile(options: SessionProfileOptions) {
     return resolve(project, pick.name, { pick }) ?? unpicked(project, pick.before)
   })
 
-  let applied: {
+  let latest: {
     session: unknown
     /** Empty after a failed change, so the next one is tried again. */
     key: string
@@ -177,8 +154,8 @@ export function useSessionProfile(options: SessionProfileOptions) {
   /** Bring the session to `want`; repeated calls for the same state share one request. */
   function apply(want: Wanted): Promise<void> {
     const { project } = want
-    const key = [want.name, want.mode, want.targets?.join('\n') ?? ''].join('\0')
-    const last = applied
+    const key = JSON.stringify([want.name, want.mode, want.targets])
+    const last = latest
     const sameSession = last !== null && last.session === project.session
     // A provisional fallback can become permanent without changing the session.
     // Limit automatic fallback to the choice this session was already using.
@@ -202,24 +179,28 @@ export function useSessionProfile(options: SessionProfileOptions) {
     // A server that just started, or a new session while it runs, needs a build.
     const reachesServer = want.targets !== null && !hadTargets
     // Changes apply in order, so each compares against what the last one switched to.
-    const previous = last?.configured.catch(() => {})
+    const previous = sameSession ? last.configured.catch(() => {}) : undefined
     const configured = (async () => {
       await previous
       // The project was closed or replaced meanwhile; its successor applies its own.
-      if (untrack(options.project)?.session !== project.session) return
       const current = options.current()
-      const switching = current?.buildProfile !== want.name || current?.buildMode !== want.mode
-      if (switching) await options.setProfile(want.name, want.mode)
+      if (!current || current.session !== project.session) return
+      const switching = current.buildProfile !== want.name || current.buildMode !== want.mode
+      if (switching) await options.setProfile(want.name, want.mode, want.targets ?? undefined)
       else if (want.targets || sameSession) {
         try {
-          await options.configure(options.configuration.forProfile(want.name))
+          await options.configure(
+            want.targets ? { profile: want.name, targets: want.targets } : { profile: want.name }
+          )
         } catch (cause) {
           options.onConfigureError(cause, want.targets !== null)
           throw cause
         }
       }
     })()
-    const done = configured.then(() => (reachesServer ? options.runBuild() : undefined))
+    const done = configured.then(() => {
+      if (reachesServer && options.current()?.session === project.session) return options.runBuild()
+    })
     const record = {
       session: project.session,
       key,
@@ -228,11 +209,11 @@ export function useSessionProfile(options: SessionProfileOptions) {
       configured,
       done
     }
-    applied = record
+    latest = record
     // A failed change is tried again on the next one, still as this session's.
     done.catch(() => {
-      if (applied === record)
-        applied = { ...record, key: '', targets: hadTargets, configured: Promise.resolve() }
+      if (latest === record)
+        latest = { ...record, key: '', targets: hadTargets, configured: Promise.resolve() }
     })
     return done
   }

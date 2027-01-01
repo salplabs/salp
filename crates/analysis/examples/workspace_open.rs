@@ -1,6 +1,6 @@
 //! Reproducible project capture and saved-source lifecycle. See docs/backend-performance.md.
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_analysis::{capture, Analysis, CapturePolicy};
+use salp_analysis::{capture, capture_config_only, Analysis, CapturePolicy};
 use salp_fs::{MemFs, NativeFs, PathKey, PathTable, ProjectFs};
 use salp_workspace::{SearchQuery, SourceContent, WorkspaceSources};
 use std::hint::black_box;
@@ -111,15 +111,9 @@ async fn run() {
     };
     phase!(
         "config",
-        capture(
-            &sources,
-            fs.as_ref(),
-            "file:///probe",
-            CapturePolicy::config_only(),
-            &|_, _| {}
-        )
-        .await
-        .unwrap()
+        capture_config_only(fs.as_ref(), "file:///probe", Utf8Path::new("config.json"))
+            .await
+            .unwrap()
     );
     let cold = phase!("open", open(&sources).await.unwrap());
     assert_eq!(cold.files.len(), count + 1);

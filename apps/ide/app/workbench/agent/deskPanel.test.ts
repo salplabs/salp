@@ -9,7 +9,7 @@ import {
   write
 } from '../../../test/agentSession'
 import { submitAgentTool } from './client'
-import { threadReference } from './references'
+import { threadReference } from './threads/references'
 
 vi.mock('./client', () => import('../../../test/agentClient'))
 

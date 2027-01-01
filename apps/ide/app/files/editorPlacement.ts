@@ -1,16 +1,23 @@
 import type { Accessor } from '@solidjs/signals'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import { whenSettled } from '~/runtime/settled'
-import type { EditorPlacement } from '~/shared/fileOpeners'
+import type { IdeDocuments } from './useIdeDocuments'
+import { whenSettled } from '~/shared/settled'
+import type { EditorPlacement } from './fileOpeners'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import { tabGroupMemberPath } from '~/workbench/editor/tabs'
-import type { ExplorerOpenOptions, OpenRequests } from './openRequests'
+import { tabGroupMemberPath } from '~/workbench/tabs/tabs'
+import {
+  canActivateExisting,
+  reuseAcrossGroups,
+  type StartedOpen,
+  type ExplorerOpenOptions,
+  type OpenRequests
+} from './openRequests'
 
 /** Decides in which group and tab a file shows, and keeps or moves the focus. */
 export function createEditorPlacement(
   documents: IdeDocuments,
   requests: OpenRequests,
-  editor: Accessor<{ focusEditor?: () => void } | null>
+  editor: Accessor<{ focusEditor?: () => void } | null>,
+  fail: (title: string, error: unknown) => void
 ) {
   function placeEditor({ beside, split }: EditorPlacement) {
     if (beside) {
@@ -78,14 +85,7 @@ export function createEditorPlacement(
     openOptions: ExplorerOpenOptions,
     kind?: Parameters<typeof documents.tabGroups.activatePath>[1]
   ): string | null {
-    if (
-      openOptions.editorType ||
-      openOptions.activate === false ||
-      openOptions.reuseExisting === false ||
-      openOptions.beside ||
-      openOptions.targetGroupId
-    )
-      return null
+    if (!canActivateExisting(openOptions)) return null
     const id = documents.tabGroups.activatePath(
       path,
       kind ?? (openOptions.forceText ? 'file' : undefined)
@@ -180,7 +180,70 @@ export function createEditorPlacement(
     return scoped
   }
 
+  /** Check readability before admitting a text or audio tab. A studio can open it during the read. */
+  async function openBasic(path: string, started: StartedOpen, kind: 'audio' | 'file') {
+    const { opened, isCurrent, readText, preview, activate, beside } = started
+    if (!isCurrent()) return null
+    try {
+      let content: string | undefined
+      if (kind === 'audio') await opened.fs.readBytes(path)
+      else if (!documents.getResource(path) || !preview) {
+        content = await documents.readResourceSource(path)
+        if (!isCurrent()) return null
+        if (content === undefined) {
+          content = await readText()
+          if (!isCurrent()) return null
+          content = (await documents.readResourceSource(path)) ?? content
+        }
+      }
+      if (!isCurrent()) return null
+      const active = activateExisting(path, started, kind)
+      if (active) await focusExisting(active, isCurrent, started)
+      else if (isCurrent()) {
+        admitRequestedEditor(
+          started,
+          () => {
+            if (kind === 'audio') documents.openMedia({ path, preview, activate })
+            else if (
+              activate !== false &&
+              preview &&
+              reuseAcrossGroups(started) &&
+              documents.groupStore.sourceTabs(path).length
+            )
+              documents.showFile(path)
+            else
+              documents.open({
+                path,
+                content,
+                preview,
+                activate,
+                readonly: started.readonly,
+                dirty: documents.getResource(path)?.dirty.value ?? false,
+                reuseAcrossGroups: reuseAcrossGroups(started)
+              })
+          },
+          { beside }
+        )
+        if (kind === 'file') {
+          await whenSettled()
+          if (
+            isCurrent() &&
+            activate !== false &&
+            !started.preserveFocus &&
+            !requests.preservesFocus()
+          )
+            editor()?.focusEditor?.()
+        }
+      }
+    } catch (error) {
+      if (isCurrent())
+        fail(kind === 'audio' ? 'Could not open media' : 'Could not open file', error)
+    }
+    return isCurrent() ? openedTabId(path, started) : null
+  }
+
   return {
+    openBasic,
     placeEditor,
     placeRequestedEditor,
     admitRequestedEditor,
@@ -191,5 +254,3 @@ export function createEditorPlacement(
     documentsFor
   }
 }
-
-export type EditorPlacements = ReturnType<typeof createEditorPlacement>

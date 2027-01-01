@@ -1,8 +1,8 @@
 import { beforeAll } from 'vitest'
-import type { FileOpenerDefinition } from '~/shared/fileOpeners'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import type { EditorDefinition, EditorParts } from '~/workbench/editor/defineEditor'
 import { EditorCatalog, editorCatalog, installEditors } from '~/workbench/editor/editorCatalog'
-import type { IdeTab } from '~/workbench/editor/ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { TabDefinition } from '~/workbench/editor/tabDefinition'
 
 /** Gives the app these editors in place of its openers. Returns what brings back those it had. */
@@ -50,10 +50,12 @@ export function openingEditor(
   }
 }
 
-type PaneParts = Pick<EditorParts, 'createPane'> | Pick<EditorParts, 'createText'>
+export type PaneParts<Tab extends IdeTab> =
+  | Pick<EditorParts<Tab>, 'createPane'>
+  | Pick<EditorParts<Tab>, 'createText'>
 
 /** Gives a kind of tab an editor with this pane. Returns what brings back its own. */
-export function replacePane(kind: string, pane: PaneParts) {
+export function replacePane<Tab extends IdeTab>(kind: string, pane: PaneParts<Tab>) {
   const parts = { component: () => null, ...pane } as unknown as EditorParts
   const others = editorCatalog().definitions.filter(other => other.kind !== kind)
   return replaceEditors([...others, { kind, tab: tabOf(kind), parts } as EditorDefinition])

@@ -2,12 +2,12 @@ import { createUniqueId, For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Button as UiButton } from '@ui-sdk/solid/button'
 import { Input as UiInput } from '@ui-sdk/solid/input'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { TooltipArea } from '../tooltip-area'
 import { controlStyles as c } from '../controls.styles'
 import { resolveControlSlots, type ControlChrome } from './shared'
 
-export type TagsInputProps = ControlChrome & {
+type TagsInputProps = ControlChrome & {
   value: readonly string[]
   onValueChange: (tags: string[]) => void
   query: string

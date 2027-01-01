@@ -1,8 +1,10 @@
+import { sameAuthoredBytes } from './authoredPreconditions'
+
 /** Structural transport capture consumed by build/lint adapters. */
 type WorkspaceBinaryOverlay = { path: string; kind: 'binary-overlay'; bytes: Uint8Array }
 
 export type WorkspaceAssetDocument = { path: string; source: Uint8Array }
-type SourceEntry = WorkspaceAssetDocument & { dirty: boolean }
+type SourceEntry = { source: Uint8Array; dirty: boolean }
 
 export const pathKey = (path: string) => path.replaceAll('\\', '/').replace(/^\.\//, '')
 
@@ -35,23 +37,38 @@ export class WorkspaceSources {
 
   setDocument(path: string, source: Uint8Array, dirty?: boolean): void {
     if (this.closed) return
+    this.setRevision(path, source.slice(), dirty)
+  }
+
+  /** Share an encoded file revision. Its owner replaces the array on each edit. */
+  setRevision(path: string, source: Uint8Array, dirty?: boolean): void {
+    if (this.closed) return
     const key = pathKey(path)
     this.sources.set(key, {
-      path: key,
-      source: source.slice(),
+      source,
       dirty: dirty ?? this.sources.get(key)?.dirty ?? false
     })
     this.notify(key)
   }
 
   get(path: string): WorkspaceAssetDocument | undefined {
-    const entry = this.sources.get(pathKey(path))
-    return entry ? { path: entry.path, source: entry.source.slice() } : undefined
+    const key = pathKey(path)
+    const source = this.sources.get(key)?.source
+    return source ? { path: key, source: source.slice() } : undefined
   }
 
   getBytes(path: string): Uint8Array | null {
     const source = this.sources.get(pathKey(path))?.source
     return source?.slice() ?? null
+  }
+
+  /** A host write can finish after the next edit. Only clean the revision it wrote. */
+  markSaved(path: string, saved: Uint8Array): void {
+    const key = pathKey(path)
+    const entry = this.sources.get(key)
+    if (!entry || !sameAuthoredBytes(entry.source, saved)) return
+    entry.dirty = false
+    this.notify(key)
   }
 
   /** Every editor/preview byte read sees the same effective source. */
@@ -93,7 +110,7 @@ export class WorkspaceSources {
       if (!isPathInside(key, prefix)) continue
       const next = `${destination}${key.slice(prefix.length)}`
       this.sources.delete(key)
-      this.sources.set(next, { ...entry, path: next })
+      this.sources.set(next, entry)
       this.notify(key)
       this.notify(next)
     }
@@ -140,7 +157,7 @@ export class WorkspaceSources {
   /** Dirty buffers as transport overlays; `include` skips paths before their bytes are copied. */
   capture(include?: (path: string) => boolean): WorkspaceBinaryOverlay[] {
     const overlays: WorkspaceBinaryOverlay[] = []
-    for (const { path, source, dirty } of this.sources.values())
+    for (const [path, { source, dirty }] of this.sources)
       if (dirty && (!include || include(path)))
         overlays.push({ path, kind: 'binary-overlay', bytes: source.slice() })
     return overlays

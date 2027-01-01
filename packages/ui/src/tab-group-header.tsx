@@ -1,6 +1,7 @@
 import { children, omit, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Button, Icon, type ButtonProps } from './primitives'
+import { Button, type ButtonProps } from './button'
+import { Icon } from './icon'
 import { callEvent } from './events'
 import { tabStyles as t } from './tabs.styles'
 import { classes } from './classes'

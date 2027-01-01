@@ -7,7 +7,7 @@ export type Toast = {
   description?: string
   tone?: 'default' | 'success' | 'warning' | 'danger'
 }
-export type ToastInput = Omit<Toast, 'id'> & { duration?: number }
+type ToastInput = Omit<Toast, 'id'> & { duration?: number }
 export type ToastApi = { add(input: ToastInput): number; dismiss(id: number): void }
 type ToastTimer = {
   timer?: ReturnType<typeof setTimeout>

@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { advance, settle } from '../../test/morph'
 import { MorphSurface } from './surface'
 import { MorphPopover } from './popover'
-import { Button } from '../primitives'
-import { AgentPanel } from '../agent'
+import { Button } from '../button'
+import { AgentPanel } from '../agent-panel'
 
 const { animate } = vi.hoisted(() => ({ animate: vi.fn() }))
 vi.mock('../animate', () => ({ animate }))

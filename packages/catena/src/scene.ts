@@ -1,5 +1,5 @@
 import { Visible } from './geometry'
-import { type Graph, NONE, SELECTED } from './graph'
+import { type Graph, GRID_STEP, NONE, SELECTED } from './graph'
 
 /** What is on the screen besides the graph. One object for the life of a view, changed in place. */
 export class Scene {
@@ -57,7 +57,7 @@ export class Scene {
 
 /** Device pixels between the dots of the background, shared by both renderers. */
 export function gridStep(scale: number, density: number): number {
-  let step = 20 * scale
+  let step = GRID_STEP * scale
   while (step > 0 && step < 10) step *= 2
   return step * density
 }

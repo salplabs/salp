@@ -1,4 +1,4 @@
-import type { FileOpenerDefinition } from '~/shared/fileOpeners'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
 import { mediaKindForPath } from './mediaKinds'
 
 export const textFileOpener: FileOpenerDefinition = {

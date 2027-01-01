@@ -1,6 +1,6 @@
 import { createContext, createSignal, merge, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { buttonElement, type ButtonKind, type IconButtonProps } from './primitives'
+import { buttonElement, type ButtonKind, type IconButtonProps } from './button'
 import { toggleElement, type IconToggleButtonProps } from './toggle-button'
 import { hintRef } from './overlays/hint'
 import type { OverlayPlacement } from './overlays/types'
@@ -15,7 +15,7 @@ type ToolbarHint = {
   placement?: OverlayPlacement
 }
 export type ToolbarButtonProps = IconButtonProps & ToolbarHint
-export type ToolbarToggleButtonProps = IconToggleButtonProps & ToolbarHint
+type ToolbarToggleButtonProps = IconToggleButtonProps & ToolbarHint
 
 type ButtonAttributes = JSX.ButtonHTMLAttributes<HTMLButtonElement>
 

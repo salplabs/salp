@@ -1,5 +1,5 @@
 import { joinProjectPath, normalizeProjectPath } from '@salplabs/ide-runtime/browser'
-import { textureReferenceForPath } from '~/shared/assets/textureCreation'
+import { textureReferenceForPath } from '~/workbench/creation/textureCreation'
 import { PARTICLE_SPRITE_LAYOUT, type ParticleStudioSprite } from './particleStudioData'
 import { decodeImageBytes, imageDataToPngBytes } from '~/shared/image/imageCodec'
 import { makeImageData } from '@salplabs/asset-source/imageData'

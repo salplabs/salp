@@ -39,7 +39,7 @@ describe('texture paint rasterization', () => {
 
   it('flood-fills only the allowed connected region', () => {
     const data = image(2, 2, [0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255])
-    floodFill(data, 0, 0, [255, 0, 0, 255], false, (x, y) => !(x === 1 && y === 1))
+    floodFill(data, 0, 0, [255, 0, 0, 255], { canPaint: (x, y) => !(x === 1 && y === 1) })
     expect(Array.from(data.data)).toEqual([
       255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255
     ])

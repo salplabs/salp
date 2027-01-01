@@ -22,6 +22,7 @@ use salp_fs::PathKey;
 pub(crate) use native::*;
 
 /// What a partial cold build reads, writes and may remove.
+#[derive(Debug, Clone)]
 pub(crate) struct ColdScope {
     /// Sources to read and load.
     pub(crate) load: BTreeSet<PathKey>,
@@ -51,6 +52,7 @@ mod native {
     use crate::cache::{CachedOutput, OutputTimes};
 
     /// A partial build's scope with the records it merges into afterwards.
+    #[derive(Debug, Clone)]
     pub(crate) struct PartialPlan {
         pub(crate) scope: ColdScope,
         pub(crate) checked_outputs: String,

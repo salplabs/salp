@@ -1,12 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Divider } from './layout'
+import { Divider } from './divider'
 import { Menu } from './overlays'
 import type { MenuItem } from './overlays/menu-types'
 import { Toolbar, ToolbarButton } from './toolbar'
 import { classes } from './classes'
 
-export type MenuToolbarProps = {
+type MenuToolbarProps = {
   /** The same descriptors a Menu takes; each group is separated by a divider. */
   groups: readonly (readonly MenuItem[])[]
   ariaLabel: string

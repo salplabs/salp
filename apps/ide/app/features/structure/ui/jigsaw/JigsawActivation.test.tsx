@@ -2,13 +2,12 @@ import { expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { deep, flush } from 'solid-js'
 import { EditorPanelHost } from '@salplabs/ui'
-import { createEditorPanelLayout } from '../../../../workbench/panels/createEditorPanelLayout'
-import { JIGSAW_PANEL_DESCRIPTORS } from '../../../voxel-studio/studioPanels'
-import { createLifetime } from '~/runtime/owner'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
+import { JIGSAW_PANEL_DESCRIPTORS } from '~/features/voxel-studio/studioPanels'
+import { createLifetime } from '~/shared/owner'
 import type { StructureResource } from '../../structureResource'
-import type { ToolPointer } from '../../../voxel-studio/tools/toolTypes'
-import type { SpatialPaneModel } from '../contracts'
-import { createJigsawRuntime } from './createJigsawRuntime'
+import type { ToolPointer } from '~/features/voxel-studio/tools/toolTypes'
+import { createJigsawPaneEditor, createJigsawRuntime } from './createJigsawRuntime'
 
 function fixture() {
   const scope = createLifetime()
@@ -57,21 +56,22 @@ function fixture() {
   } as unknown as StructureResource
   const open = vi.fn()
   const layout = scope.run(() => createEditorPanelLayout(() => JIGSAW_PANEL_DESCRIPTORS))
-  const model = { commands: { openPath: open } } as unknown as SpatialPaneModel
   const runtime = scope.run(() =>
     createJigsawRuntime({
-      resource: () => resource,
-      props: {
-        kind: 'structure',
-        path: 'BP/worldgen/structures/room.json',
-        resource,
-        viewState: {},
-        context: null,
-        worldRenderDistance: 4
-      },
+      editor: createJigsawPaneEditor(
+        () => ({
+          kind: 'structure',
+          path: 'BP/worldgen/structures/room.json',
+          resource,
+          viewState: {},
+          context: null,
+          worldRenderDistance: 4
+        }),
+        () => resource
+      ),
       viewState: {},
       layout,
-      model
+      openPath: open
     })
   )
   const pointer = {

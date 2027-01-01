@@ -7,7 +7,7 @@ import { createModelLoading } from './loading'
 import { createPublications } from './publications'
 import { createSessionState } from './state'
 import type { ModelEditSessionOptions } from './types'
-import { useModelResourceCapture, type CaptureResourceState } from './useModelResourceCapture'
+import { useModelResourceCapture } from './useModelResourceCapture'
 
 /**
  * Edits a model. The resource owns its files and history. The session has the geometry on screen,
@@ -17,17 +17,7 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
   const session = createSessionState()
   const edited = createEditedGeometry(options)
   const publications = createPublications(options, { session, edited })
-  const resourceCapture = useModelResourceCapture(options)
-  const capture: CaptureResourceState = (captureOptions = {}) => {
-    const accepted = publications.acceptedState()
-    return resourceCapture.captureResourceState({
-      geometryDocument: edited.draft()?.base,
-      ...(accepted
-        ? { animationDirty: accepted.animationDirty, animationDocument: accepted.animation }
-        : {}),
-      ...captureOptions
-    })
-  }
+  const capture = useModelResourceCapture(options, edited.draft, publications.acceptedState)
   const gestures = createGestures(options, { session, edited, publications, capture })
   const animation = createAnimationSource(options, { session, publications, capture, gestures })
   const linked = createLinkedAssets(options)
@@ -159,6 +149,11 @@ export function useModelEditSession(options: ModelEditSessionOptions) {
     attachableContext: linked.attachableContext,
     resolveTexturesForActiveGeometry: linked.resolveTexturesForActiveGeometry,
     restoreResourceState: edited.restore,
+    selectGeometry(index: number) {
+      const current = options.captureSelection()
+      if (current.geometry === index) return
+      edited.select({ geometry: index, bone: null, cube: null, locator: null, face: current.face })
+    },
     beginGesture: gestures.beginGesture,
     endGesture: gestures.endGesture,
     mutate: gestures.mutate,

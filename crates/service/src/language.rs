@@ -174,7 +174,7 @@ pub(crate) async fn handle<H: Host>(
             let mut batch = service
                 .state
                 .languages
-                .apply_file_change(&service.host, req.session_id.clone(), req.change)
+                .apply_file_changes(&service.host, req.session_id.clone(), vec![req.change])
                 .await?;
             service
                 .state
@@ -401,7 +401,5 @@ mod tests {
         assert_eq!(&*native.files[0].source, text);
         let source = native.files[0].source.clone();
         assert!(source.same(&native.clone().files[0].source));
-        assert!(native.bedrock_files()[0].source.same(&source));
-        assert!(native.into_bedrock_files()[0].source.same(&source));
     }
 }

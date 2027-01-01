@@ -32,8 +32,7 @@ type WorkspaceSourceReplacement = {
   replacements: number
 }
 
-/** Structural port implemented by editor resources, with no dependency on Vue. */
-export interface WorkspaceDocument extends TransactionResource {
+interface WorkspaceDocument extends TransactionResource {
   createTransaction(scope?: object): ResourceTransaction
   readonly source: { readonly value: string }
   readonly revision: { readonly value: number }
@@ -43,7 +42,7 @@ export interface WorkspaceDocument extends TransactionResource {
   publishSource(): Promise<void>
 }
 
-export type WorkspaceControllerPorts = {
+type WorkspaceControllerPorts = {
   isReadonly?(path: string): boolean
   resources(): ReadonlyArray<{
     readonly kind?: string
@@ -73,7 +72,7 @@ type ReplacementPlanner<Query> = (
 /** The same project has the same files, also after it got another name. */
 export type WorkspaceProjectIdentity = { readonly id: string; readonly fs: object }
 
-export type WorkspaceOperation = CapturedOperation & { readonly sources: WorkspaceSources }
+type WorkspaceOperation = CapturedOperation & { readonly sources: WorkspaceSources }
 
 /**
  * The open project, or the files that are open without one: unsaved sources, writes, and the undo

@@ -113,7 +113,7 @@ export function createParticleTraces(options: {
       return
     }
     const [{ Group }, { traceParticleEffect, traceParticlePath }] = await Promise.all([
-      import('~/shared/preview/scenePrimitives'),
+      import('~/workbench/preview/scenePrimitives'),
       import('@salplabs/particle-renderer')
     ])
     if (token !== generation) return

@@ -1,5 +1,5 @@
 import { onCleanup, onSettled } from '@solidjs/signals'
-import { isContentEditableTarget, isUiInputTarget } from '~/utils/keyboard'
+import { isContentEditableTarget, isUiInputTarget } from '~/shell/actions/keyboard'
 import type { ModelAnimationBinding } from '../animation/useModelAnimationBinding'
 import type { ModelRuntime } from '../runtime'
 import type { StudioHistory } from './history'

@@ -59,7 +59,6 @@ export function createSelectTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'select',
     pointerDown(pointer) {
       const handle = host.handleAt(pointer.clientX, pointer.clientY)
       const selection = host.selection()

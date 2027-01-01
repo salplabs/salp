@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { ModelParts } from './ModelParts'
 import { ModelPartsTitle } from './ModelPartsTitle'
 import type { PartsSelection } from './partsSelection'
-import { createClipPicker, type InspectorHeading } from './ModelStudioInspector'
+import { createClipPicker, type InspectorHeading } from './ModelInspectorHeading'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
 // The outliner has its own tests; Parts is about what sits around it.
@@ -78,7 +78,9 @@ function setup(
     activeClips: () => [],
     newPartTarget: () => null,
     playingSound: () => null,
-    controllerFile: vi.fn(async () => 'RP/animations/look.json'),
+    controllerFile: vi.fn<ModelPreviewController['exposed']['controllerFile']>(
+      async () => 'RP/animations/look.json'
+    ),
     canWriteProject: () => true,
     blockDocument: () => null,
     blockFile: () => null,
@@ -215,7 +217,7 @@ it('renames and opens a controller from its menu', async () => {
 
 it("leaves the selected clip alone when a menu's clip has no file", async () => {
   const { clips, exposed, selection } = setup()
-  exposed.controllerFile.mockResolvedValueOnce(null as never)
+  exposed.controllerFile.mockResolvedValueOnce(null)
   fireEvent.contextMenu(within(motion()).getByRole('button', { name: /^look/ }))
   flush()
   const menu = await screen.findByRole('menu', { name: 'Motion and behaviour actions' })

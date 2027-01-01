@@ -1,0 +1,115 @@
+import { createMemo } from '@solidjs/signals'
+import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
+import { sectionsOf, type TabGroupSection } from './tabGroups'
+import { keepUnchanged } from '~/shared/publication'
+import type { IdeTab } from './ideTabs'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { isEditableTab, tabIcon as definedIcon, tabTitlePrefix } from './tabs'
+import { useFeatureTabNavigation } from './useFeatureTabNavigation'
+import type { EditorGroupInput } from '~/workbench/editor/groupInput'
+
+export function createTabLabels(props: EditorGroupInput) {
+  const featureNavigation = useFeatureTabNavigation({
+    tabs: () => props.tabs,
+    tabsNow: () => props.store.listTabs(),
+    groupId: () => props.group.id,
+    activeTabId: () => props.group.activeTabId,
+    resolveFileIcon: path => props.resolveFileIcon?.(path) ?? fileIcon(path)
+  })
+  const { groupsByTab } = featureNavigation
+  const tabsById = createMemo(() => new Map(props.tabs.map(tab => [tab.id, tab])))
+  const tabSections = createMemo<TabGroupSection[]>(before => {
+    const { group } = props
+    const byId = tabsById()
+    return keepUnchanged(
+      before,
+      sectionsOf(group.tabIds, group.activeTabId, groupsByTab(), id => byId.get(id)),
+      'tabs'
+    )
+  })
+  const groupTabs = createMemo(() => tabSections().flatMap(section => section.tabs))
+  const tabGroup = (tab: IdeTab) => groupsByTab().get(tab.id) ?? null
+
+  function tabGroupDirty(ids: readonly string[]): boolean {
+    return ids.some(id => props.tabHost.isDirty(id))
+  }
+
+  function fileIcon(path: string): { icon: string; color?: string } {
+    const resolved = props.resolveFileIcon?.(path)
+    if (resolved?.icon) return resolved
+    const name = path.toLowerCase()
+    if (name.endsWith('.json') || name.endsWith('.jsonc')) return { icon: 'i-lucide-braces' }
+    if (/\.(?:ts|js|mjs|cjs)$/.test(name)) return { icon: 'i-lucide-file-code' }
+    if (name.endsWith('.molang') || name.endsWith('.lang')) return { icon: 'i-lucide-file-type' }
+    return { icon: 'i-lucide-file' }
+  }
+
+  /** The icon of a tab, from its file type or editor kind. */
+  function tabIcon(tab: IdeTab): { name: string; color?: string } {
+    if (isReadonlyTab(tab)) return { name: 'i-lucide-lock-keyhole' }
+    if (featureNavigation.available(tab)) {
+      const { icon, color } =
+        featureNavigation.appearance(tab) ?? fileIcon(featureNavigation.path(tab))
+      return { name: icon, color }
+    }
+    return { name: definedIcon(tab) }
+  }
+
+  function tabLabel(tab: IdeTab) {
+    const group = tabGroup(tab)
+    if (group && !group.expanded) return group.label
+    // The kind is shown as a separate label (see `tabKind`).
+    const prefix = tabKind(tab)
+    return prefix ? tab.title.slice(prefix.length + 3) : tab.title
+  }
+
+  function tabKind(tab: IdeTab): string | undefined {
+    const group = tabGroup(tab)
+    const prefix = tabTitlePrefix(tab)
+    return (!group || group.expanded) && prefix && tab.title.startsWith(`${prefix} · `)
+      ? prefix
+      : undefined
+  }
+
+  function tabBackIcon(tab: IdeTab) {
+    const group = tabGroup(tab)
+    if (!group || group.expanded) return null
+    const other = group.recentTabIds.find(id => id !== tab.id)
+    const member = other ? tabsById().get(other) : undefined
+    return member ? tabIcon(member) : null
+  }
+
+  function tabDirty(tab: IdeTab): boolean {
+    if (!isEditableTab(tab)) return false
+    const group = tabGroup(tab)
+    return (group && !group.expanded ? group.tabIds : [tab.id]).some(id =>
+      props.tabHost.isDirty(id)
+    )
+  }
+
+  function tabSaving(tab: IdeTab): boolean {
+    return !!props.tabHost.resources.savingPaths[normalizeDocumentPath(tabPath(tab))]
+  }
+
+  function tabPath(tab: IdeTab): string {
+    return featureNavigation.path(tab)
+  }
+
+  return {
+    featureNavigation,
+    fileIcon,
+    groupTabs,
+    tabSections,
+    tabGroup,
+    tabGroupDirty,
+    tabIcon,
+    tabLabel,
+    tabKind,
+    tabBackIcon,
+    tabDirty,
+    tabSaving,
+    tabPath
+  }
+}
+
+export type TabLabels = ReturnType<typeof createTabLabels>

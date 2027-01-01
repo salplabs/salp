@@ -1,8 +1,8 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLifetime as createOwnerScope } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime as createOwnerScope } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { useTabSession } from '~/workbench/editor/useTabSession'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { TabHost } from '~/workbench/editor/tabHost'
@@ -16,12 +16,12 @@ import {
   serializeAnimationDocument
 } from '@salplabs/editor-model'
 import { serializeAnimationEditorData } from '@salplabs/editor-model'
-import { animationEditorDataPath } from '~/utils/studioFiles'
+import { animationEditorDataPath } from '~/workbench/editor/studioFiles'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenerHost } from '~/files/fileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: (path: string) => (path.includes('/models/') ? 'geometry' : 'clientEntity'),
   resolveBedrockFileType: async (path: string) =>
     path.includes('/models/') ? 'geometry' : 'clientEntity'

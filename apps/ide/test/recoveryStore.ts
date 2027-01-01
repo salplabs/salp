@@ -1,12 +1,12 @@
 import { vi } from 'vitest'
-import { joinText } from '~/workbench/editor/indexedRecoveryStorage'
+import { joinText } from '~/workbench/recovery/indexedRecoveryStorage'
 import type {
   DraftId,
   RecoveredWork,
   RecoveryChange,
   RecoveryDraft,
   WorkspaceRecoveryStore
-} from '~/workbench/editor/workspaceRecovery'
+} from '~/workbench/recovery/workspaceRecovery'
 
 type Stored = { work: RecoveredWork; drafts: Map<DraftId, RecoveryDraft> }
 

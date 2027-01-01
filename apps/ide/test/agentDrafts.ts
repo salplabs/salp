@@ -5,8 +5,12 @@ import {
   draftIdOf,
   type AgentDraftHost,
   type DraftWorkspaceOptions
-} from '~/workbench/agent/drafts'
-import type { AgentDiagnostic, AgentProject, AgentWorkspace } from '~/workbench/agent/workspace'
+} from '~/workbench/agent/changes/drafts'
+import type {
+  AgentDiagnostic,
+  AgentProject,
+  AgentWorkspace
+} from '~/workbench/agent/changes/workspace'
 
 type Contents = string | Uint8Array
 type Change = { before: Contents | null; after: Contents | null }

@@ -111,22 +111,6 @@ export type CommandChange = {
   context?: SceneRows['tag']
   ids?: readonly object[]
 }
-export type Origins = Map<unknown[], readonly (number | null)[]>
-
-export function retainCommands(row: SceneRows, scene: DialogueScene, origins: Origins) {
-  const keep = (ids: object[], list?: string[]) =>
-    !list ? [] : (origins.get(list)?.map(at => ids[at!]!) ?? ids)
-  return {
-    ...row,
-    open: keep(row.open, scene.on_open_commands),
-    close: keep(row.close, scene.on_close_commands),
-    buttons: row.buttons.map((button, j) => ({
-      ...button,
-      commands: keep(button.commands, scene.buttons?.[j]?.commands)
-    }))
-  }
-}
-
 // A scene rename may finish while a command is being typed or waiting to commit.
 export function mergeCommandDraft(
   before: string,

@@ -22,13 +22,10 @@ import {
   isSidebarPaneId,
   onSidebarPanesChanged,
   type SidebarPaneId
-} from '../utils/sidebarPanes'
+} from './sidebar/sidebarPanes'
 
 /** Main content views (library hub, editor, build console, or a mobile sidebar pane). */
 export type ContentPanelId = 'library' | 'editor' | 'build' | SidebarPaneId
-
-/** Secondary sidebar panels driven by the activity rail. */
-type SidebarContentId = SidebarPaneId
 
 type IdePanelsStorage = {
   read: () => string | null
@@ -44,15 +41,17 @@ export function useIdePanels(
   options: { storage?: IdePanelsStorage | null; primarySide?: () => ShellRegionId } = {}
 ) {
   const primarySide = createMemo(() => options.primarySide?.() ?? 'left')
-  const defaultViews = IDE_SHELL_VIEWS.map(view => ({
+  let previousSide = options.primarySide?.() ?? 'left'
+  const defaultView = (view: (typeof IDE_SHELL_VIEWS)[number]) => ({
     ...view,
     defaultRegion:
-      options.primarySide?.() === 'right'
-        ? view.defaultRegion === 'right'
+      previousSide === 'left'
+        ? view.defaultRegion
+        : view.defaultRegion === 'right'
           ? ('left' as const)
           : ('right' as const)
-        : view.defaultRegion
-  }))
+  })
+  const defaultViews = IDE_SHELL_VIEWS.map(defaultView)
   const savedLayout = options.storage?.read()
   let initialized = false
   try {
@@ -73,7 +72,6 @@ export function useIdePanels(
   }
   const layout = createMemo(() => read().layout)
   const activePanel = createMemo(() => read().activePanel)
-  let previousSide = options.primarySide?.() ?? 'left'
   createEffect(primarySide, side => {
     if (side === previousSide) return
     previousSide = side
@@ -87,15 +85,7 @@ export function useIdePanels(
           current.layout[region].views.map(id => ({ id, defaultRegion: region }))
         )
         const known = new Set(retained.map(view => view.id))
-        const added = IDE_SHELL_VIEWS.filter(view => !known.has(view.id)).map(view => ({
-          ...view,
-          defaultRegion:
-            previousSide === 'right'
-              ? view.defaultRegion === 'right'
-                ? ('left' as const)
-                : ('right' as const)
-              : view.defaultRegion
-        }))
+        const added = IDE_SHELL_VIEWS.filter(view => !known.has(view.id)).map(defaultView)
         let next = restoreShellLayout(serializeShellLayout(current.layout), [...retained, ...added])
         for (const region of ['left', 'right'] as const) {
           const active = next[region].active
@@ -107,7 +97,6 @@ export function useIdePanels(
         commit()
       })
     )
-  const sidebarContent = createMemo(() => layout().left.active)
   const regionPanes = createMemo<Record<ShellRegionId, SidebarPaneId | null>>(() => ({
     left: layout().left.active,
     right: layout().right.active
@@ -126,12 +115,12 @@ export function useIdePanels(
     current.activePanel = id
     commit()
   }
-  function showSidebar(id: SidebarContentId) {
+  function showSidebar(id: SidebarPaneId) {
     if (!isSidebarPaneId(id)) return
     current.layout = showView(current.layout, id)
     showPanel(id)
   }
-  function hideSidebar(id?: SidebarContentId) {
+  function hideSidebar(id?: SidebarPaneId) {
     const hidden = id
       ? [id]
       : [current.layout.left.active, current.layout.right.active].filter(pane => pane !== null)
@@ -141,17 +130,13 @@ export function useIdePanels(
     if (hidden.some(pane => pane === current.activePanel)) current.activePanel = 'editor'
     commit()
   }
-  function toggleSidebar(id: SidebarContentId) {
-    if (isViewVisible(current.layout, id)) hideSidebar(id)
-    else showSidebar(id)
-  }
-  function regionReopenPane(region: ShellRegionId): SidebarContentId | null {
+  function regionReopenPane(region: ShellRegionId): SidebarPaneId | null {
     const state = current.layout[region]
     return state.last && state.views.includes(state.last) && isSidebarPaneId(state.last)
       ? state.last
       : (state.views.find(isSidebarPaneId) ?? null)
   }
-  function movePane(id: SidebarContentId, region: ShellRegionId, index?: number) {
+  function movePane(id: SidebarPaneId, region: ShellRegionId, index?: number) {
     current.layout = moveView(current.layout, id, region, index)
     commit()
   }
@@ -176,18 +161,16 @@ export function useIdePanels(
     primarySide,
     activePanel,
     layout,
-    sidebarContent,
     regionPanes,
     regionViews,
     snapshot: () => ({ ...current }),
-    isPaneVisible: (id: SidebarContentId) => isViewVisible(layout(), id),
-    paneRegion: (id: SidebarContentId): ShellRegionId => regionOf(current.layout, id) ?? 'left',
+    isPaneVisible: (id: SidebarPaneId) => isViewVisible(layout(), id),
+    paneRegion: (id: SidebarPaneId): ShellRegionId => regionOf(current.layout, id) ?? 'left',
     regionReopenPane,
     showPanel,
     showSidebar,
     hideSidebar,
     hideSidebarForLibrary,
-    toggleSidebar,
     movePane,
     onProjectOpened,
     onProjectClosed

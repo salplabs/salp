@@ -14,8 +14,8 @@ import type {
   ResolvedGroupedPreviewAssets,
   ResolvedPreviewAssets
 } from './types'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { missingGeometries, type MissingAsset } from '~/shared/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import { missingGeometries, type MissingAsset } from '~/workbench/preview/missingAssets'
 import {
   geometryIdentifiersFromValue,
   parseGeometryJson,

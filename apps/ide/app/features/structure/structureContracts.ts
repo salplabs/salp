@@ -1,4 +1,4 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeStructureTab extends IdeTabBase {
   kind: 'structure'
@@ -34,7 +34,7 @@ export function reuseStructureTab(tab: IdeStructureTab, input: IdeStructureTabIn
   return tab.mode === (input.mode ?? 'preview')
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     structure: IdeStructureTab
   }

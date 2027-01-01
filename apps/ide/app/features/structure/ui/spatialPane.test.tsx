@@ -1,16 +1,18 @@
 import { createSignal, setContext } from '@solidjs/signals'
-import { createVoxelClipboardStore, VoxelClipboardKey } from '../../../shared/voxelClipboardModel'
-import { whenSettled } from '../../../runtime/settled'
+import {
+  createVoxelClipboardStore,
+  VoxelClipboardKey
+} from '~/workbench/editor/voxelClipboardModel'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createEditorPanelLayoutState } from '@salplabs/ui/editor-panel-model'
-import { createEditorPanelLayout } from '../../../workbench/panels/createEditorPanelLayout'
-import { VOXEL_STUDIO_PANEL_DESCRIPTORS } from '../../voxel-studio/studioPanels'
-import type { EditorSession } from '../../../workbench/editor/editorDefinitions'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
+import { VOXEL_STUDIO_PANEL_DESCRIPTORS } from '~/features/voxel-studio/studioPanels'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { SpatialPaneModel } from './contracts'
-import { showSession } from '../../../../solid/runtime/editor/pane.fixture'
+import { showSession } from '~/workbench/editor/pane.fixture'
 import { spatialPane } from './spatialPane'
 
-vi.mock('../../../shell/useIdePrefs', () => ({
+vi.mock('~/settings/useIdePrefs', () => ({
   useIdePrefs: () => ({ worldRenderDistance: () => 12, worldFarDistance: () => 36 })
 }))
 const cleanups: Array<() => void> = []
@@ -59,7 +61,7 @@ async function fixture(ready = true, kind?: 'world' | 'structure') {
     throw new Error('The pane only passes this on.')
   }
   const result = showSession(
-    { createPane: pane => spatialPane(pane, createSource) },
+    { createPane: (pane: Parameters<typeof spatialPane>[0]) => spatialPane(pane, createSource) },
     ready ? first.session : null,
     {
       services: () => ({ readonly: readonly(), fontSize: fontSize() }),
@@ -82,10 +84,7 @@ async function fixture(ready = true, kind?: 'world' | 'structure') {
   }
 }
 function panels() {
-  return createEditorPanelLayout(
-    () => VOXEL_STUDIO_PANEL_DESCRIPTORS,
-    createEditorPanelLayoutState(VOXEL_STUDIO_PANEL_DESCRIPTORS)
-  )
+  return createEditorPanelLayout(() => VOXEL_STUDIO_PANEL_DESCRIPTORS)
 }
 
 it('opens other files from a world', async () => {
@@ -135,9 +134,10 @@ describe('the pane of a structure', () => {
 
   it('keeps the editor connected when the services of the workbench change', async () => {
     const f = await fixture()
-    const first = f.result.pane()!,
-      connectionId = first.connectionId,
-      model = f.model()
+    const first = f.result.pane()
+    if (first?.type !== 'feature') throw new Error('Expected the spatial editor')
+    const { connectionId } = first
+    const model = f.model()
     const presentation = { undo: vi.fn() }
     const disconnect = model.commands.connect(presentation, panels())
     cleanups.push(disconnect)
@@ -148,7 +148,7 @@ describe('the pane of a structure', () => {
       await whenSettled()
     }
     expect(f.result.pane()).toBe(first)
-    expect(f.result.pane()!.connectionId).toBe(connectionId)
+    expect(f.result.pane()).toMatchObject({ connectionId })
     expect(f.model()).toBe(model)
     expect(f.result.handle()).toBe(handle)
     model.commands.openPath('BP/structures/member.mcstructure')

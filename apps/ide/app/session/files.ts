@@ -16,13 +16,12 @@ import type { GitDiff } from '@salplabs/ide-runtime/browser/shell'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import { useIdeFileOpeners, type IdeFileOpenersOptions } from '~/files/useIdeFileOpeners'
 import type { useIdePanels } from '~/shell/useIdePanels'
-import type { NotificationSink } from '~/utils/notifications'
-import { formatBundledNotices, loadBundledNotices } from '~/utils/bundledNotices'
-import { retainReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import type { FooterHint } from '~/workbench/panels/footerHints'
-import { preferenceSnapshot } from '~/utils/idePreferences'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { formatBundledNotices, loadBundledNotices } from '~/shell/notifications/bundledNotices'
+import type { FooterHint } from '~/workbench/editorPanels/footerHints'
+import { preferenceSnapshot } from '~/settings/idePreferences'
 import type { createSavedGroups } from './documents'
-import type { Project } from './project'
+import type { ProjectServices } from './project'
 
 type ExtensionFileOptions = Parameters<typeof useExtensionProjectFiles>[0]
 
@@ -33,7 +32,7 @@ const SIDEBAR_OPEN_OPTIONS: Partial<Record<string, { preview?: boolean; split?: 
   image: { split: true }
 }
 
-export function trackFiles({ workspace, documents, openedFiles }: Project) {
+export function trackFiles({ workspace, documents, openedFiles }: ProjectServices) {
   const [explorerRevision, setExplorerRevision] = createSignal(0)
   const [cursor, setCursor] = createSignal<{ line: number; column: number } | null>(null)
   const [hints, setHints] = createSignal<FooterHint[]>([])
@@ -77,7 +76,7 @@ export function trackFiles({ workspace, documents, openedFiles }: Project) {
 }
 
 export function watchGit(
-  workspace: Project['workspace'],
+  workspace: ProjectServices['workspace'],
   panels: ReturnType<typeof useIdePanels>,
   startupSettled: () => boolean,
   refreshGitStatusQuietly: () => Promise<void>
@@ -102,7 +101,7 @@ export function createExtensionFiles({
   remove,
   imported
 }: Pick<ExtensionFileOptions, 'icon' | 'remove' | 'imported'> & {
-  project: Project
+  project: ProjectServices
   publisher: ProjectFiles['publisher']
   files: ReturnType<typeof createFileCommands>
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
@@ -128,7 +127,7 @@ export function createFileOpeners({
   savedTabGroups,
   ...options
 }: Pick<IdeFileOpenersOptions, 'panels' | 'languageService' | 'requestFeatureGroup' | 'editor'> & {
-  project: Project
+  project: ProjectServices
   config: ProjectConfig
   savedTabGroups: ReturnType<typeof createSavedGroups>
 }) {
@@ -151,7 +150,7 @@ export function createFileOpeners({
 }
 
 export function createFileCommands(options: {
-  project: Project
+  project: ProjectServices
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   panels: ReturnType<typeof useIdePanels>
   scheduleWatchBuild(): void
@@ -198,9 +197,8 @@ export function createFileCommands(options: {
           throw new Error('Third-party notices are read only')
         }
       })
-      retainReadonlyResourcePath(licensesPath)
     }
-    await fileOpeners.openExplorerFile(licensesPath, { preview: false })
+    await fileOpeners.openExplorerFile(licensesPath, { preview: false, readonly: true })
   }
   function openGitDiff(diff: GitDiff, originalPath?: string | null) {
     if (!diff.path) return
@@ -301,7 +299,7 @@ export function createFileCommands(options: {
 }
 
 export function createFileIntake(options: {
-  project: Project
+  project: ProjectServices
   fileOpeners: ReturnType<typeof useIdeFileOpeners>
   config: ProjectConfig
   publisher: ProjectFiles['publisher']

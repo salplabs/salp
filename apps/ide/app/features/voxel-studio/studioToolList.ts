@@ -1,14 +1,4 @@
-import type { StudioToolId } from './engine/studioTypes'
-
-type StudioToolDescriptor = {
-  id: StudioToolId
-  label: string
-  icon: string
-  key: string
-  description: string
-}
-
-export const STUDIO_TOOLS: StudioToolDescriptor[] = [
+export const STUDIO_TOOLS = [
   {
     id: 'select',
     label: 'Select',
@@ -67,4 +57,21 @@ export const STUDIO_TOOLS: StudioToolDescriptor[] = [
     key: 'I',
     description: 'Click a block to use it. Middle-click picks with any tool.'
   }
-]
+] as const
+
+export type StudioToolId = (typeof STUDIO_TOOLS)[number]['id']
+
+export function isStudioTool(value: unknown): value is StudioToolId {
+  return STUDIO_TOOLS.some(tool => tool.id === value)
+}
+
+export function needsEditableSource(id: StudioToolId) {
+  return id !== 'select' && id !== 'pick'
+}
+
+export function studioToolOf(viewState: Record<string, unknown>): StudioToolId {
+  const studio = viewState.studio
+  return studio && typeof studio === 'object' && 'tool' in studio && isStudioTool(studio.tool)
+    ? studio.tool
+    : 'pencil'
+}

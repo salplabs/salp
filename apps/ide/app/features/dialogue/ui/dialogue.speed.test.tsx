@@ -1,8 +1,8 @@
 import { singleSelection } from '@salplabs/pegea/document'
 import { it, expect } from 'vitest'
 import { createRoot, flush } from 'solid-js'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 import { createDialogueStudio } from '../runtime/createDialogueStudio'
 import { DialogueGraph } from './dialogueGraph'
 // SALP_DIALOGUE_BENCH=1 pnpm -C apps/ide test dialogue.speed --silent=false
@@ -43,8 +43,8 @@ it.runIf(!!mode)(
             api.filteredScenes()
             api.issueCount()
             api.sceneTargetItems()
-            api.langKeySuggestions()
-            api.selectedText()
+            api.preview.langKeySuggestions()
+            api.preview.selectedText()
           }
           function end(name: string) {
             if (i) (times[name] ??= []).push(performance.now() - start)

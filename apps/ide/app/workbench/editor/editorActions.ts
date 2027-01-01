@@ -1,6 +1,6 @@
-import type { IdeAction, IdeActionEntry, IdeActionGroup } from '~/utils/actions'
+import type { IdeAction, IdeActionEntry, IdeActionGroup } from '~/shell/actions/actions'
 import type { PaneCommands } from './editorRegistry'
-import type { IdeTab } from './ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 
 /** Editor-facing aliases for the app-wide Action API. */
 export type EditorAction = IdeAction
@@ -35,8 +35,8 @@ export function resolveEditorActionEntries(group: EditorActionGroup): EditorActi
 }
 
 export {
-  keybindParts,
   resolveActionGroups,
   resolveActionValue,
   flattenActionGroups
-} from '~/utils/actions'
+} from '~/shell/actions/actions'
+export { keybindParts } from '~/shell/actions/keybinds'

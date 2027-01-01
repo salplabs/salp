@@ -8,7 +8,7 @@ import {
   untrack
 } from '@solidjs/signals'
 
-import { isMacPlatform } from '~/utils/keyboard'
+import { isMacPlatform } from './actions/keyboard'
 
 type WindowChromeGeometry = {
   x: number
@@ -17,7 +17,7 @@ type WindowChromeGeometry = {
   height: number
 }
 
-export type WindowChromeOptions = {
+type WindowChromeOptions = {
   native?: boolean | Accessor<boolean>
 }
 
@@ -92,7 +92,7 @@ function toGeometry(rect: DOMRect): WindowChromeGeometry {
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
-function createWindowChrome(options: WindowChromeOptions = {}) {
+export function useWindowChrome(options: WindowChromeOptions = {}) {
   const native = createMemo(
     () => !!(typeof options.native === 'function' ? options.native() : options.native)
   )
@@ -165,17 +165,4 @@ function createWindowChrome(options: WindowChromeOptions = {}) {
   return {
     style
   }
-}
-
-let sharedWindowChrome: ReturnType<typeof createWindowChrome> | undefined
-
-/**
- * One client-wide source of truth for the titlebar height and WCO geometry.
- * The IDE root creates it first; AppMenu consumes that same reactive state.
- */
-export function useWindowChrome(options: WindowChromeOptions = {}) {
-  if (!sharedWindowChrome) {
-    sharedWindowChrome = createWindowChrome(options)
-  }
-  return sharedWindowChrome
 }

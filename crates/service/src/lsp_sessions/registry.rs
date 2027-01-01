@@ -48,8 +48,14 @@ pub(super) async fn seed_stamps(
                 version: meta.version(),
             });
         } else if file.source.is_empty()
-            && salp_workspace::classify_workspace_path_in(path, extension_files)
-                != salp_workspace::WorkspacePathKind::Text
+            && matches!(
+                salp_analysis::WorkspaceInput::in_project(
+                    path,
+                    extension_files,
+                    &Default::default()
+                ),
+                salp_analysis::WorkspaceInput::Path | salp_analysis::WorkspaceInput::Bytes
+            )
         {
             missing.push(path.to_owned());
         } else {
@@ -699,18 +705,14 @@ impl LanguageSessions {
         messages: Vec<salp_protocol::Blob>,
     ) -> Result<LspMessageBatch, HostError> {
         let messages = super::session::decode_messages(&messages)?;
-        let acquire = messages.iter().any(|message| {
-            message
-                .method()
-                .is_some_and(super::session::type_inputs_changed)
-        });
         let actor = self.lookup_actor(&session_id)?;
         // Reserve acquisition in the batch's own job: a second actor call would
         // queue the reply behind diagnostics jobs that arrived meanwhile. The
         // capture itself commits the project and walks every script, so the
         // worker runs it, outside this job's reply deadline.
-        let owner = acquire.then(|| actor.clone());
-        let (mut batch, reserved) = self
+        let owner = actor.clone();
+        #[cfg_attr(not(feature = "build"), allow(unused_variables))]
+        let (mut batch, reserved, edited) = self
             .call_actor(
                 &actor,
                 &session_id,
@@ -718,10 +720,13 @@ impl LanguageSessions {
                 Turn::Ordered,
                 move |state| {
                     Box::pin(async move {
-                        let batch = state.send_editor_batch(messages)?;
-                        let reserved =
-                            owner.and_then(|actor| WorkerReservation::reserve_types(actor, state));
-                        Ok::<_, HostError>((batch, reserved))
+                        let (batch, edited) = state.send_editor_batch(messages)?;
+                        let reserved = if edited {
+                            WorkerReservation::reserve_types(owner, state)
+                        } else {
+                            None
+                        };
+                        Ok::<_, HostError>((batch, reserved, edited))
                     })
                 },
             )
@@ -733,7 +738,7 @@ impl LanguageSessions {
         // thread: it delays requests while typing, and an endless project
         // script would stop the session, because nothing can interrupt it.
         #[cfg(feature = "build")]
-        if acquire && !cfg!(target_arch = "wasm32") {
+        if edited && !cfg!(target_arch = "wasm32") {
             self.speculate(host, &session_id).await;
             self.await_outputs(&session_id, &mut batch);
         }
@@ -1201,50 +1206,6 @@ impl LanguageSessions {
         Ok(batch)
     }
 
-    pub(crate) async fn apply_file_change<H: Host + ?Sized>(
-        &self,
-        host: &H,
-        session_id: String,
-        change: WorkspaceFileChangeDto,
-    ) -> Result<LspMessageBatch, HostError> {
-        #[cfg(feature = "build")]
-        let saved = crate::speculation::SavedChanges::files(std::slice::from_ref(&change));
-        #[cfg(feature = "build")]
-        self.outdate_outputs(&session_id, &saved);
-        if salp_analysis::indexes_binary_contents(&change.path) {
-            let (_, binaries) = self.load_binary_changes(&session_id, vec![change]).await?;
-            #[cfg_attr(not(feature = "build"), allow(unused_mut))]
-            let mut batch = self
-                .call_session(&session_id, "workspace binary update", move |state| {
-                    Box::pin(async move { state.apply_workspace_changes(Vec::new(), binaries) })
-                })
-                .await??;
-            #[cfg(feature = "build")]
-            self.note_saved(&session_id, saved, &mut batch);
-            return Ok(batch);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.note_own_saves(&session_id, std::slice::from_ref(&change))
-            .await;
-        let reload = is_extension_path(&change.path);
-        let (mut batch, retry) = self
-            .call_session(&session_id, "workspace update", move |state| {
-                Box::pin(async move {
-                    let retry = state.needs_reload(&change);
-                    let batch = state.apply_file_change(change)?;
-                    Ok::<_, HostError>((batch, retry))
-                })
-            })
-            .await??;
-        #[cfg(feature = "build")]
-        self.note_saved(&session_id, saved, &mut batch);
-        if reload || retry {
-            let reload = self.reload_languages(host, &session_id, &mut batch, false);
-            drop(reload.await?);
-        }
-        Ok(batch)
-    }
-
     /// Split off changes to binary files the index reads and load their
     /// bytes from the session's project files: hosts report only that such
     /// a file changed. A file that cannot be read counts as deleted.
@@ -1259,12 +1220,14 @@ impl LanguageSessions {
         ),
         HostError,
     > {
-        let (binary, text): (Vec<_>, Vec<_>) = changes
-            .into_iter()
-            .partition(|change| salp_analysis::indexes_binary_contents(&change.path));
-        if binary.is_empty() {
-            return Ok((text, Vec::new()));
+        let is_binary = |change: &WorkspaceFileChangeDto| {
+            salp_analysis::WorkspaceInput::builtin(change.path.as_str().into())
+                == salp_analysis::WorkspaceInput::Bytes
+        };
+        if !changes.iter().any(is_binary) {
+            return Ok((changes, Vec::new()));
         }
+        let (binary, text): (Vec<_>, Vec<_>) = changes.into_iter().partition(is_binary);
         let fs = {
             let handles = self
                 .sessions

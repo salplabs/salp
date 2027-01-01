@@ -2,20 +2,15 @@ import { createSignal, onCleanup, untrack } from '@solidjs/signals'
 import { exportProject } from '@salplabs/ide-runtime/browser'
 import { resolveWebProjectDirectoryHandle } from '@salplabs/ide-runtime/browser/hub'
 import type { ExportFormat, ProjectSession } from '@salplabs/ide-runtime/protocol'
-import type { PackArchiveFormat } from '~/shell/appActions/buildActions'
-import type { ExportStatus } from '~/builds/useExportStatus'
+import type { PackArchiveFormat } from '~/shell/actions/buildActions'
+import type { ExportStatus } from './useExportStatus'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
-import {
-  developmentProfile,
-  exportOf,
-  findProfile,
-  type ProfileSummary
-} from '~/shared/buildProfiles'
-import { taskProgress, type ProgressTask } from '~/shared/taskProgress'
-import type { NotificationSink } from '~/utils/notifications'
-import type { ProjectLifetime, ProjectOperation } from '~/utils/projectOperation'
-import type { TemplateExportTarget } from '~/utils/templateExport'
+import { developmentProfile, exportOf, findProfile, type ProfileSummary } from './buildProfiles'
+import { taskProgress, type ProgressTask } from '~/shell/taskProgress'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectLifetime, ProjectOperation } from '~/project/projectOperation'
+import type { TemplateExportTarget } from './templateExport'
 import { archivesOf, createExportDelivery } from './exportDelivery'
 
 /** One export from the menu or the Export window. */

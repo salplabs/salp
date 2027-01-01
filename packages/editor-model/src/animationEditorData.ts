@@ -3,7 +3,7 @@ import {
   animationDocumentValue,
   parseAnimationValue,
   type AnimationDocument
-} from './animationEditor'
+} from './animationDocument'
 import { numericAnimationVector, validBezierHandles, type BezierKeyframes } from './animationBezier'
 
 export const ANIMATION_CURVES_VERSION = 2

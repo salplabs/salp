@@ -1,21 +1,12 @@
+import { createJigsawSelection } from './jigsawSelection'
 import { valueOf } from '@salplabs/json-source/tape'
-import { createSignal, createMemo, createEffect, untrack } from '@solidjs/signals'
+import { createSignal, createMemo } from '@solidjs/signals'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
-import { documentPathSuffix, sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import type {
-  JigsawConnectorPatch,
-  JigsawGraphConnector,
-  JigsawPlacedConnector,
-  JigsawPlacedPiece
-} from '@salplabs/ide-runtime/protocol'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
+import type { JigsawConnectorPatch } from '@salplabs/ide-runtime/protocol'
 import type { HistoryDirection } from '@salplabs/ide-core/workspace'
 import type { LinkedFiles } from '~/workbench/editor/linkedFiles'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import {
-  acquireStructureResource,
-  type JigsawAssembly,
-  type StructureResource
-} from '../structureResource'
+import { acquireStructureResource, type StructureResource } from '../structureResource'
 import {
   addPoolElement,
   addSetStructure,
@@ -43,19 +34,11 @@ import {
   newStructureSetSource,
   setPathFor,
   toIdentifier,
-  worldgenKind,
   worldgenName,
   type LocationPreset,
   type RarityPreset
 } from './jigsawSetup'
-import {
-  JigsawModel,
-  samePosition,
-  selectionKey,
-  structureLocation,
-  type JigsawFix,
-  type JigsawSelection
-} from './jigsawModel'
+import { structureLocation, type JigsawFix } from './jigsawModel'
 
 /**
  * State and file edits for the jigsaw editor. An edit changes the linked
@@ -73,169 +56,13 @@ export function createJigsawEditor(options: {
   /** Bytes of a blank structure file. */
   blankStructure?: (size: { x: number; y: number; z: number }) => Promise<Uint8Array>
 }) {
-  const assembly = createMemo<JigsawAssembly | null>(
-    () => options.resource()?.value.value?.jigsaw ?? null
-  )
-  const model = createMemo(() => {
-    const current = assembly()
-    return current?.graph
-      ? new JigsawModel(current.graph, current.structurePath ?? options.path())
-      : null
+  const preview = createJigsawSelection({
+    resource: options.resource,
+    path: options.path,
+    namespace: options.namespace
   })
+  const { model, structure, namespace, selection, select, findConnector } = preview
   const [busy, setBusy] = createSignal(false)
-
-  /** Structure set opened directly, otherwise null. */
-  const structureSet = createMemo(
-    () => model()?.graph.structureSets.find(set => set.path === options.path()) ?? null
-  )
-  /** The definition selected by Rust, including weighted structure sets. */
-  const structure = createMemo(() => {
-    const current = model()
-    if (!current) return undefined
-    return current.structureByPath(assembly()?.structurePath ?? options.path())
-  })
-  /** The sets that place the current structure: the opened one, or every set listing it. */
-  const structureSets = createMemo(() => {
-    const opened = structureSet()
-    if (opened) return [opened]
-    const current = structure()
-    return current ? (model()?.setsOf(current.identifier) ?? []) : []
-  })
-  /** What the opened file still has to define before there is anything to edit. */
-  const undefinedKind = createMemo<'structure' | 'set' | null>(() => {
-    const current = model()
-    const path = options.path()
-    return !current || structureSet() || current.structureByPath(path) ? null : worldgenKind(path)
-  })
-  const namespace = createMemo(() => {
-    const graph = model()?.graph
-    const known =
-      structure()?.identifier ?? structureSet()?.identifier ?? options.namespace?.() ?? ''
-    return (
-      known.split(':')[0] ||
-      [...(graph?.structures ?? []), ...(graph?.pools ?? [])][0]?.identifier.split(':')[0] ||
-      'my_pack'
-    )
-  })
-  const issues = createMemo(() => model()?.issues(structure()) ?? [])
-
-  const [selection, setSelection] = createSignal<JigsawSelection | null>(null)
-  const [hovered, setHovered] = createSignal<JigsawSelection | null>(null)
-  createEffect(options.resource, resource => {
-    const stop = resource?.subscribePathRemap?.((from, to) => {
-      const remap = (path: string) => {
-        const suffix = documentPathSuffix(path, from)
-        return suffix === null ? path : `${to}${suffix}`
-      }
-      const remapSelection = (value: JigsawSelection | null): JigsawSelection | null => {
-        if (!value) return value
-        if ('path' in value) return { ...value, path: remap(value.path) }
-        if (value.kind === 'connector') return { ...value, template: remap(value.template) }
-        return value
-      }
-      setSelection(remapSelection(selection()))
-      setHovered(remapSelection(hovered()))
-    })
-    return stop
-  })
-  createEffect(
-    () => ({ value: structure(), set: structureSet() }),
-    ({ value, set }) => {
-      const current = untrack(selection)
-      if (!current && set) setSelection({ kind: 'set', path: set.path })
-      else if (!current && value) setSelection({ kind: 'structure', path: value.path })
-      else if (current?.kind === 'structure' && (!value || current.path !== value.path))
-        setSelection(value ? { kind: 'structure', path: value.path } : null)
-    }
-  )
-
-  // --- Preview options -----------------------------------------------------
-  const seed = createMemo(() => assembly()?.seed ?? options.resource()?.jigsawOptions?.().seed ?? 0)
-  const depthOverride = createMemo(() => assembly()?.maxDepth ?? null)
-  async function setSeed(value: number) {
-    await options.resource()?.configureJigsaw?.({ seed: value })
-  }
-  function reroll() {
-    return setSeed(Math.floor(Math.random() * 0xffffffff))
-  }
-  async function setDepthOverride(value: number | null) {
-    await options.resource()?.configureJigsaw?.({ maxDepth: value })
-  }
-
-  // --- Selection helpers ---------------------------------------------------
-  const pieces = createMemo<JigsawPlacedPiece[]>(() => assembly()?.pieces ?? [])
-  const connectors = createMemo<JigsawPlacedConnector[]>(() => assembly()?.connectors ?? [])
-
-  function pieceSelection(index: number): JigsawSelection | null {
-    const piece = pieces()[index]
-    if (!piece) return null
-    if (piece.pool && piece.element != null)
-      return { kind: 'element', pool: piece.pool, index: piece.element }
-    return { kind: 'template', path: piece.path }
-  }
-
-  function connectorSelection(connector: JigsawPlacedConnector): JigsawSelection | null {
-    const piece = pieces()[connector.piece]
-    return piece ? { kind: 'connector', template: piece.path, position: connector.local } : null
-  }
-
-  /** Template path behind a selection, if it has one. */
-  function selectionTemplate(value: JigsawSelection | null): string | null {
-    if (!value) return null
-    if (value.kind === 'template') return value.path
-    if (value.kind === 'connector') return value.template
-    if (value.kind === 'element') {
-      return (
-        model()
-          ?.pools.get(value.pool)
-          ?.elements.find(element => element.index === value.index)?.structurePath ?? null
-      )
-    }
-    return null
-  }
-
-  /** Whether a placed piece belongs to the current selection, for highlighting. */
-  function pieceMatches(piece: JigsawPlacedPiece, value: JigsawSelection | null): boolean {
-    if (!value) return false
-    switch (value.kind) {
-      case 'pool':
-        return piece.pool === value.identifier
-      case 'element':
-        return piece.pool === value.pool && piece.element === value.index
-      case 'template':
-      case 'connector':
-        return piece.path === selectionTemplate(value)
-      default:
-        return false
-    }
-  }
-
-  function connectorMatches(
-    connector: JigsawPlacedConnector,
-    value: JigsawSelection | null
-  ): boolean {
-    if (value?.kind !== 'connector') return false
-    const piece = pieces()[connector.piece]
-    return piece?.path === value.template && samePosition(connector.local, value.position)
-  }
-
-  function findConnector(
-    template: string,
-    position: readonly number[]
-  ): JigsawGraphConnector | undefined {
-    return model()
-      ?.templates.get(template)
-      ?.connectors.find(connector => samePosition(connector.position, position))
-  }
-
-  function select(value: JigsawSelection | null) {
-    setSelection(value)
-  }
-
-  function hover(value: JigsawSelection | null) {
-    setHovered(value)
-  }
-
   // --- Writes --------------------------------------------------------------
   let tail: Promise<unknown> = Promise.resolve()
   function enqueue<T>(work: () => Promise<T>): Promise<T | undefined> {
@@ -274,7 +101,7 @@ export function createJigsawEditor(options: {
   function editable(path: string) {
     const linked = options.files()
     if (!linked) throw new Error('This jigsaw preview cannot change project files.')
-    if (isReadonlyResourcePath(options.path())) throw new Error('This resource is read only')
+    if (linked.isReadonly(options.path())) throw new Error('This resource is read only')
     return { linked, path: files().resolvePath?.(path) ?? path }
   }
 
@@ -456,7 +283,7 @@ export function createJigsawEditor(options: {
         ],
         'structure setup'
       )
-      setSelection({ kind: 'pool', identifier: pool })
+      select({ kind: 'pool', identifier: pool })
       return identifier
     })
   }
@@ -477,7 +304,7 @@ export function createJigsawEditor(options: {
         ],
         'structure set setup'
       )
-      setSelection({ kind: 'set', path })
+      select({ kind: 'set', path })
       return identifier
     })
   }
@@ -497,7 +324,7 @@ export function createJigsawEditor(options: {
         if (missing.length) await linked.createAll(missing, label)
         else await linked.edit(blank, label)
       } else await linked.edit([{ path: place.path, edit: place.edit! }], 'add structure to set')
-      setSelection({ kind: 'set', path: place.path })
+      select({ kind: 'set', path: place.path })
       return place.path
     })
   }
@@ -577,7 +404,7 @@ export function createJigsawEditor(options: {
   function removeElement(pool: string, index: number) {
     const selected = selection()
     if (selected?.kind === 'element' && selected.pool === pool && selected.index === index) {
-      setSelection({ kind: 'pool', identifier: pool })
+      select({ kind: 'pool', identifier: pool })
     }
     return editPiece('remove piece', pool, index, removePoolElement)
   }
@@ -603,7 +430,7 @@ export function createJigsawEditor(options: {
       // One plan: refuses a file on disk or open in an editor, and writes all or nothing.
       await linked.create(path, newPoolSource(identifier, elements), `new pool ${identifier}`)
       options.notify(`Created ${identifier}`)
-      if (selects) setSelection({ kind: 'pool', identifier })
+      if (selects) select({ kind: 'pool', identifier })
       return path
     })
   }
@@ -630,7 +457,7 @@ export function createJigsawEditor(options: {
       if (positions.some(position => !findConnector(template, position)))
         throw new Error('This connector is no longer in the structure file.')
       const { linked, path } = editable(template)
-      if (isReadonlyResourcePath(path)) throw new Error('This resource is read only')
+      if (linked.isReadonly(path)) throw new Error('This resource is read only')
       const structure = linked.link(path, acquireStructureResource)
       try {
         if (!(await structure.ensureLoaded?.()))
@@ -669,36 +496,10 @@ export function createJigsawEditor(options: {
   }
 
   return {
-    assembly,
-    model,
-    structure,
-    structureSet,
-    structureSets,
-    undefinedKind,
-    namespace,
-    issues,
+    ...preview,
     busy,
-    setBusy,
-    selection,
-    hovered,
-    selectionKey: createMemo(() => selectionKey(selection())),
-    seed,
-    depthOverride,
-    pieces,
-    connectors,
     canUndo: createMemo(() => (options.files()?.history.undoSize ?? 0) > 0),
     canRedo: createMemo(() => (options.files()?.history.redoSize ?? 0) > 0),
-    setSeed,
-    reroll,
-    setDepthOverride,
-    select,
-    hover,
-    pieceSelection,
-    connectorSelection,
-    selectionTemplate,
-    pieceMatches,
-    connectorMatches,
-    findConnector,
     readJson,
     /** Changes with every edit of a linked file, before the graph follows. */
     fileRevision: () => options.files()?.linkedRevision() ?? 0,

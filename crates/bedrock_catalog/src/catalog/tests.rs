@@ -3271,7 +3271,7 @@ fn completion_collects_all_bundled_schema_keyword_shapes() {
     assert!(dynamic.property_name_values.contains(&"known".into()));
     assert_eq!(
         dynamic.property_name_patterns,
-        [crate::BedrockPropertyNamePattern {
+        [super::BedrockPropertyNamePattern {
             pattern: "^[a-z]+$".into(),
             message: None,
         }]
@@ -3887,6 +3887,72 @@ fn specialization_removes_empty_all_of_for_unmatched_versions() {
             .unwrap(),
     );
     assert_eq!(schema.to_value(), json!({"type": "object"}));
+}
+
+#[test]
+fn editor_and_validator_accept_the_same_constraint_values() {
+    let catalog = catalog();
+    for (schema, invalid, expected) in [
+        (
+            json!({"type":"string","minLength":2.0,"maxLength":5.0}),
+            json!("x"),
+            json!({"min_length":2,"max_length":5}),
+        ),
+        (
+            json!({"minItems":1.0,"maxItems":2.0,"uniqueItems":true}),
+            json!([1, 1]),
+            json!({"min_items":1,"max_items":2,"unique_items":true}),
+        ),
+        (
+            json!({"minProperties":1.0,"maxProperties":2.0}),
+            json!({}),
+            json!({"min_properties":1,"max_properties":2}),
+        ),
+        (
+            json!({"minimum":-1,"exclusiveMaximum":5,"multipleOf":0.5}),
+            json!(1.25),
+            json!({"minimum":-1,"exclusive_maximum":5,"multiple_of":0.5}),
+        ),
+        (
+            json!({"exclusiveMinimum":0,"maximum":2}),
+            json!(0),
+            json!({"exclusive_minimum":0,"maximum":2}),
+        ),
+        (
+            json!({"pattern":"^a","format":"uri"}),
+            json!("!"),
+            json!({"pattern":"^a","format":"uri"}),
+        ),
+    ] {
+        let property = catalog.schema_property(
+            "value",
+            ir(&schema).get(),
+            "bedrock/schema/animation/main.json",
+        );
+        assert!(
+            !TestValidator::new(&schema).findings(&invalid).is_empty(),
+            "{schema}"
+        );
+        assert_eq!(
+            serde_json::to_value(property.constraints).unwrap(),
+            expected,
+            "{schema}"
+        );
+    }
+}
+
+#[test]
+fn editor_ignores_invalid_limits_just_like_validation() {
+    let schema = json!({"minLength":1.5,"maxItems":-1,"multipleOf":0});
+    let property = catalog().schema_property(
+        "value",
+        ir(&schema).get(),
+        "bedrock/schema/animation/main.json",
+    );
+    for instance in [json!(""), json!([]), json!(1)] {
+        assert!(TestValidator::new(&schema).is_valid(&instance));
+    }
+    assert!(property.constraints.is_empty());
 }
 
 #[test]

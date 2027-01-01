@@ -1,6 +1,6 @@
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
-import { assetJsonPathCandidates } from '~/shared/preview/assetStore'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { assetJsonPathCandidates } from '~/workbench/preview/assetStore'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 type ParticleDocumentContext = Pick<ModelPreviewContext, 'readText' | 'parseJsonc' | 'assetStore'> &
   Partial<Pick<ModelPreviewContext, 'requestLightningFind'>>

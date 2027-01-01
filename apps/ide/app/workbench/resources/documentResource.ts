@@ -7,10 +7,10 @@ import {
   runWithOwner,
   until
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
-import { DocumentHistory } from '../editor/documentHistory'
-import { readSource, type SourceText } from '../editor/sourceText'
+import { DocumentHistory } from '~/workbench/editor/documentHistory'
+import { readSource, type SourceText } from '~/workbench/editor/sourceText'
 import { createDocumentEdits } from './documentEdits'
 import { DocumentText, type ChangesOf } from './documentText'
 import { validJsonSource } from './parsedValue'
@@ -25,8 +25,8 @@ import { createResourceLifecycle } from './resourceLifecycle'
 import { isReadonlyResourcePath } from './resourceAccess'
 import { resourcePort } from './resourcePort'
 import { createTypingPause } from './typingPause'
-import { isNotFound } from '~/utils/notFound'
-import { isJsonDocumentPath } from '../lsp/documentPathKinds'
+import { isNotFound } from '~/files/notFound'
+import { isJsonDocumentPath } from '~/language/client/documentPathKinds'
 
 /** Everything around the editor learns about its edits after the frame that shows them. */
 const PUBLISH_DELAY_MS = 16
@@ -52,7 +52,8 @@ export function createProjectDocumentResource(
   }
   const resource: DocumentResource = createDocumentResource({
     ...start,
-    readonly: () => isReadonly || isReadonlyResourcePath(options.file.path),
+    readonly: () =>
+      isReadonly || (options.file.readonly ?? isReadonlyResourcePath(options.file.path)),
     initialRead: options.initialSource === undefined ? () => read(options.file.path) : undefined,
     revert: () => read(options.file.path),
     onOverlay: ({ source, dirty }, isCurrent) => {

@@ -1,5 +1,5 @@
-import { isBinaryProjectAsset } from '~/utils/workspaceEvents'
-import { mediaKindForPath } from '../editor/mediaKinds'
+import { isBinaryProjectAsset } from '~/files/workspaceEvents'
+import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 
 export function isBinaryFile(path: string): boolean {
   return isBinaryProjectAsset(path) || mediaKindForPath(path) === 'audio'

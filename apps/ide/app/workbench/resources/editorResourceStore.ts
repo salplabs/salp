@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onCleanup, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
-import { createLifetime, type Lifetime } from '~/runtime/owner'
+import { createLifetime, type Lifetime } from '~/shared/owner'
 import {
   hasUnsavedResourceChangesNow,
   WorkspaceResourceRegistry,
@@ -10,7 +10,7 @@ import { createProjectDocumentResource } from './documentResource'
 import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
 import { noServices, type EditorServices } from './editorServices'
 import { OpenFiles, type OpenFile } from './openFiles'
-import { documentPathSuffix, normalizeDocumentPath } from '../editor/documentIdentity'
+import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
 export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T>
@@ -147,21 +147,26 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   acquireDocument(path: string, start?: DocumentStart): EditorResourceHandle<DocumentResource> {
     const identity = this.documentAt(path)?.identity ?? `document:${++this.openedDocuments}`
     const { project } = this
-    return this.acquire(identity, () =>
-      createProjectDocumentResource({
+    return this.acquire(identity, () => {
+      const { isReadonly, ...initial } = start ?? {}
+      return createProjectDocumentResource({
         identity,
-        file: this.file(path),
+        file: this.file(path, isReadonly),
         get services() {
           return project.services
         },
-        ...start
+        ...initial
       })
-    )
+    })
   }
 
+  readonly captureLocation = this.files.captureLocation
+  readonly removed = this.files.removed
+  readonly isReadonly = (path: string) => this.files.isReadonly(path)
+
   /** The file at `path`, for the resource that is being created. It is released with the resource. */
-  file(path: string): OpenFile {
-    const { file, release } = this.files.use(path)
+  file(path: string, readonly = false): OpenFile {
+    const { file, release } = this.files.use(path, readonly)
     onCleanup(release)
     return file
   }
@@ -187,9 +192,9 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   }
 
   /** A file or folder was renamed. Fails if that would give a file two documents. */
-  moveFiles(from: string, to: string): void {
+  moveFiles(from: string, to: string, adoptReadonly = false): void {
     this.assertCanMove(from, to)
-    this.files.move(from, to)
+    this.files.move(from, to, adoptReadonly)
     for (const resource of this.list()) resource.filesMoved?.(from, to)
     this.changed()
   }

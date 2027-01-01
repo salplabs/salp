@@ -7,7 +7,7 @@ export type CameraView =
   | 'top'
   | 'bottom'
   | 'side'
-export type OrientationBubble = {
+type OrientationBubble = {
   id: string
   label: string
   positive: boolean

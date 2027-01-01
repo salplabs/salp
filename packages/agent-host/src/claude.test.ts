@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import {
-  createAgentRunner,
-  createClaudeRunner,
-  type ClaudeQuery,
-  type ClaudeSession
-} from './runners'
+import { createAgentRunner } from './runners'
+import { createClaudeRunner, type ClaudeQuery, type ClaudeSession } from './claude'
 import type { CodexSession } from './codex'
 import { createWarmSessions } from './warmSessions'
 import { createPermissionBroker } from './permissions'
@@ -45,7 +41,7 @@ describe('Claude Code runner', () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', '/home/me/.claude-work')
     vi.stubEnv('CLAUDE_CODE_SESSION_ID', 'the session that started Salp')
     const { calls, query } = recordingQuery()
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker()
     })(request, () => {}, new AbortController().signal)
     const env = calls[0]!.env as Record<string, string>
@@ -61,7 +57,7 @@ describe('Claude Code runner', () => {
 
   it('gives the Desk its own instructions and nothing that acts on files or commands', async () => {
     const { calls, query } = recordingQuery()
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker()
     })({ ...request, desk: true, cwd: process.cwd() }, () => {}, new AbortController().signal)
     expect(calls[0]).toMatchObject({
@@ -79,7 +75,7 @@ describe('Claude Code runner', () => {
     ['full', 'bypassPermissions']
   ] as const)('gives %s access the permission mode %s', async (access, mode) => {
     const { calls, query } = recordingQuery()
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker()
     })({ ...request, access }, () => {}, new AbortController().signal)
     expect(calls[0]!.permissionMode).toBe(mode)
@@ -95,7 +91,7 @@ describe('Claude Code runner', () => {
         yield { type: 'result', subtype: 'success', session_id: 'thread-1', result: 'ok' }
       })()
     const asked: string[] = []
-    await createClaudeRunner(query, permissions, { permissions })(
+    await createClaudeRunner(query, { permissions })(
       request,
       event => {
         if (event.type !== 'permission') return
@@ -120,7 +116,7 @@ describe('Claude Code runner', () => {
         }
       })()
     }
-    await createClaudeRunner(recording, createPermissionBroker(), {
+    await createClaudeRunner(recording, {
       permissions: createPermissionBroker()
     })(
       { ...request, context: 'Open file: BP/entities/cow.json' },
@@ -154,7 +150,7 @@ describe('Claude Code runner', () => {
           else yield { type: 'result', subtype: 'success', session_id: 's', result: 'ok' }
         }
       })()
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker(),
       steering
     })(
@@ -200,7 +196,7 @@ describe('Claude Code runner', () => {
 
   it('resumes a session Salp still has', async () => {
     const { calls, query } = recordingQuery()
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker(),
       claudeSessionExists: async () => true
     })({ ...request, resumeSessionId: 'thread-1' }, () => {}, new AbortController().signal)
@@ -225,7 +221,7 @@ describe('Claude Code runner', () => {
       rendering: { state: 'unavailable' as const },
       gpu: { state: 'unavailable' as const }
     }
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker(),
       mcpOrigin: 'https://salp.test',
       openToolSession: () => toolSession('session-token')
@@ -258,7 +254,7 @@ describe('Claude Code runner', () => {
         sessions.add(session)
         yield { type: 'result', subtype: 'success', session_id: session, result: 'ok' }
       })()
-    const run = createClaudeRunner(query, createPermissionBroker(), {
+    const run = createClaudeRunner(query, {
       permissions: createPermissionBroker()
     })
     await run(request, () => {}, new AbortController().signal)
@@ -340,12 +336,13 @@ describe('Claude Code runner', () => {
         })(),
         { close }
       )
-    const run = createClaudeRunner(query, permissions, { permissions, warm })
+    const run = createClaudeRunner(query, { permissions, warm })
     try {
-      await run.prewarm(request)
-      const session = await run(request, () => {}, new AbortController().signal)
+      const turn = { ...request, suggestions: true }
+      await run.prewarm(turn)
+      const suggestion = await run(turn, () => {}, new AbortController().signal)
       expect(close).toHaveBeenCalledOnce()
-      expect(session).toBeNull()
+      expect(suggestion).toBeNull()
     } finally {
       warm.claude.closeAll()
     }
@@ -373,7 +370,7 @@ describe('Claude Code runner', () => {
       return Object.assign(messages, { close: closed })
     }
     const permissions = createPermissionBroker()
-    const run = createClaudeRunner(query, permissions, { permissions, warm })
+    const run = createClaudeRunner(query, { permissions, warm })
     const ask = (change: Partial<AgentTurnRequest> = {}) =>
       run({ ...request, ...change }, () => {}, new AbortController().signal)
     await run.prewarm(request)
@@ -423,7 +420,7 @@ describe('Claude Code runner', () => {
             yield { type: 'result', subtype: 'success', session_id: 'native', result: 'ok' }
           }
         })()
-      const run = createClaudeRunner(query, permissions, { permissions, warm, steering })
+      const run = createClaudeRunner(query, { permissions, warm, steering })
       try {
         await run.prewarm(request)
         await run({ ...request, clientTurnId }, () => {}, new AbortController().signal)
@@ -496,7 +493,7 @@ describe('Claude Code runner', () => {
   it('starts a fresh session when Claude Code no longer has the saved one', async () => {
     const { calls, query } = recordingQuery()
     const events: AgentEvent[] = []
-    await createClaudeRunner(query, createPermissionBroker(), {
+    await createClaudeRunner(query, {
       permissions: createPermissionBroker(),
       claudeSessionExists: async () => false
     })(

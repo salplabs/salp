@@ -1,4 +1,4 @@
-import type { ControlGroup } from '~/workbench/panels/controls'
+import type { ControlGroup } from '~/workbench/editorPanels/controls'
 import { FLOW_SHORTCUT_GROUPS } from './flowCommandCatalog'
 
 /** Flow shortcuts for the controls dialog; the hint API resolves keybinds against the user's bindings. */

@@ -13,7 +13,12 @@ import {
 import type { JSX } from '@solidjs/web'
 import {
   animateMorphBox,
+  animateCompanion,
+  sameMorphSize,
+  readMorphFrame,
+  type MorphFrame,
   createMorphMotion,
+  createMorphWait,
   measureMorphBox,
   morphBorders,
   morphTimings,
@@ -23,7 +28,6 @@ import {
 import { prefersReducedMotion } from '../motion'
 import { createMorphPresence } from './presence'
 import { morphOriginTransform, type MorphOrigin } from './origin'
-import { assertPhase } from '@salplabs/task-queue'
 import { classes } from '../classes'
 
 export type MorphPhase =
@@ -34,22 +38,8 @@ export type MorphPhase =
   | 'closing-companion'
   | 'closing-main'
 
-const MORPH_PHASES = [
-  'collapsed',
-  'opening-main',
-  'opening-companion',
-  'expanded',
-  'closing-companion',
-  'closing-main'
-] as const satisfies readonly MorphPhase[]
-
-function transitionMorphPhase(current: MorphPhase, next: MorphPhase, event: string): MorphPhase {
-  assertPhase(current, MORPH_PHASES, event)
-  assertPhase(next, MORPH_PHASES, `${event}:target`)
-  return next
-}
 /** `expanded` keeps the open header layout until the main has folded; `folding` lets expanded-only chrome fade first. */
-export type MorphSurfaceState = {
+type MorphSurfaceState = {
   readonly phase: MorphPhase
   readonly expanded: boolean
   readonly folding: boolean
@@ -181,8 +171,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
   let resizeRevision = 0
   let resizing = false
   let disposed = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let release: (() => void) | undefined
+  const delay = createMorphWait()
   let previousBox: MorphBox | undefined
   let observer: ResizeObserver | undefined
   let compactObserver: ResizeObserver | undefined
@@ -220,16 +209,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     return presence.present() && phase() === 'collapsed' ? lastCollapsed : undefined
   })
   const changePhase = (next: MorphPhase) => {
-    const current = untrack(phase)
-    const resolved = transitionMorphPhase(current, next, 'morph')
-    setPhase(resolved)
-    untrack(() => props.onPhaseChange)?.(resolved)
-  }
-  const cancelWait = () => {
-    clearTimeout(timer)
-    timer = undefined
-    release?.()
-    release = undefined
+    setPhase(next)
+    untrack(() => props.onPhaseChange)?.(next)
   }
   const animates = () => !prefersReducedMotion() && typeof surface?.animate === 'function'
   const originTransform = (element: HTMLElement) =>
@@ -237,17 +218,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       element,
       untrack(() => props.origin ?? props.anchor ?? 'top-start')
     )
-  const wait = (duration: number) =>
-    !animates()
-      ? Promise.resolve()
-      : new Promise<void>(resolve => {
-          release = resolve
-          timer = setTimeout(() => {
-            timer = undefined
-            release = undefined
-            resolve()
-          }, duration)
-        })
+  const wait = (duration: number) => (animates() ? delay.wait(duration) : Promise.resolve())
   const box = (expanded: boolean): MorphBox =>
     untrack(() => {
       const element = surface!
@@ -291,7 +262,6 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         lift: !hasCollapsed() && !header() && bottom() ? 8 : 0
       }
     })
-  type Frame = { opacity: number; transform: string }
   /** A panel without a shape before it has its full size at once: it fades in and settles from its origin. */
   async function appear(valid: () => boolean, hasActions: boolean) {
     const element = surface!
@@ -353,7 +323,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     expanded: boolean,
     preset: MorphPreset,
     valid: () => boolean,
-    from: { surface?: MorphBox; panel?: Frame; compact?: Frame },
+    from: { surface?: MorphBox; panel?: MorphFrame; compact?: MorphFrame },
     reversing: boolean
   ): Promise<MorphBox | undefined> {
     const element = surface!
@@ -367,14 +337,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
           ? `translateY(${start.lift}px) scale(0.96)`
           : originTransform(element)
     }
-    if (animates())
-      motion.pin(element, {
-        width: `${start.width}px`,
-        height: `${start.height}px`,
-        'border-radius': `${start.radius}px`,
-        opacity: `${start.opacity}`,
-        transform: start.transform ?? 'none'
-      })
+    if (animates()) motion.pinBox(element, start)
     setPrepared(true)
     void animateMorphBox(motion, element, start, target, preset, expanded)
     if (panelElement)
@@ -425,11 +388,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     if (expanded) {
       while (true) {
         const next = box(true)
-        if (
-          Math.abs(next.height - settled.height) <= 0.5 &&
-          Math.abs(next.width - settled.width) <= 0.5
-        )
-          break
+        if (sameMorphSize(next, settled)) break
         const current = measureMorphBox(element)
         motion.stop()
         await animateMorphBox(motion, element, current, next, preset, true)
@@ -444,7 +403,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     preset: MorphPreset,
     valid: () => boolean,
     hasActions: boolean,
-    sideFrame?: Frame
+    sideFrame?: MorphFrame
   ) {
     const timing = morphTimings[preset]
     changePhase(hasActions && companionElement ? 'opening-companion' : 'expanded')
@@ -457,20 +416,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       changePhase('opening-companion')
       await Promise.resolve()
       if (!valid() || !surface || !companionElement) return
-      const main = surface.getBoundingClientRect(),
-        side = companionElement.getBoundingClientRect()
-      void motion.play(
-        companionElement,
-        {
-          opacity: [sideFrame?.opacity ?? 0, 1],
-          transform: [
-            sideFrame?.transform ??
-              `translate(${main.x - side.x}px,${main.y - side.y}px) scale(${main.width / (side.width || 1)},${main.height / (side.height || 1)})`,
-            'none'
-          ]
-        },
-        { duration: 0.2, bounce: 0.06 }
-      )
+      animateCompanion(motion, surface, companionElement, sideFrame, preset, true)
       await wait(timing.companion + timing.settle)
       if (!valid()) return
       motion.stop()
@@ -486,16 +432,9 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     const previousPhase = mounting ? 'collapsed' : untrack(phase)
     const reversing = previousPhase !== 'collapsed' && previousPhase !== 'expanded'
     // Only an interrupted motion has frames to go on from. Settled shapes are known without a read.
-    const visual = (element: HTMLElement | undefined) =>
-      element && reversing
-        ? {
-            opacity: Number(getComputedStyle(element).opacity || 1),
-            transform: getComputedStyle(element).transform || 'none'
-          }
-        : undefined
-    const panelFrame = visual(panelElement),
-      compactFrame = visual(compactElement),
-      sideFrame = visual(companionElement)
+    const panelFrame = reversing ? readMorphFrame(panelElement) : undefined
+    const compactFrame = reversing ? readMorphFrame(compactElement) : undefined
+    const sideFrame = reversing ? readMorphFrame(companionElement) : undefined
     const sideWasVisible = untrack(companionVisible)
     compactBox = undefined
     if (!untrack(displayExpanded)) collapsedHeader = headerElement?.offsetHeight ?? 0
@@ -507,16 +446,9 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         : undefined
     resizeRevision++
     resizing = false
-    cancelWait()
+    delay.cancel()
     motion.stop()
-    if (surface && from && untrack(prepared))
-      motion.pin(surface, {
-        width: `${from.width}px`,
-        height: `${from.height}px`,
-        'border-radius': `${from.radius}px`,
-        opacity: `${from.opacity}`,
-        transform: from.transform ?? 'none'
-      })
+    if (surface && from && untrack(prepared)) motion.pinBox(surface, from)
     const valid = () => !disposed && current === revision
     const appears = expanded && preset === 'panel' && !untrack(prepared)
     setReshaping(!appears)
@@ -542,22 +474,8 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
       return withdraw(valid)
     if (!expanded && untrack(companionVisible)) {
       changePhase('closing-companion')
-      const side = companionElement
-      if (side) {
-        const mainBounds = surface.getBoundingClientRect(),
-          bounds = side.getBoundingClientRect()
-        void motion.play(
-          side,
-          {
-            opacity: [sideFrame?.opacity ?? 1, 0],
-            transform: [
-              sideFrame?.transform ?? 'none',
-              `translate(${mainBounds.x - bounds.x}px,${mainBounds.y - bounds.y}px) scale(${mainBounds.width / (bounds.width || 1)},${mainBounds.height / (bounds.height || 1)})`
-            ]
-          },
-          { duration: 0.16, bounce: 0.06 }
-        )
-      }
+      if (companionElement)
+        animateCompanion(motion, surface, companionElement, sideFrame, preset, false)
       await wait(morphTimings[preset].fold + morphTimings[preset].settle)
       if (!valid()) return
       setCompanionVisible(false)
@@ -634,11 +552,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
           previousBox = target
           return
         }
-        if (
-          previousBox &&
-          (Math.abs(target.height - previousBox.height) > 0.5 ||
-            Math.abs(target.width - previousBox.width) > 0.5)
-        ) {
+        if (previousBox && !sameMorphSize(target, previousBox)) {
           const current = ++resizeRevision
           const from = resizing ? measureMorphBox(surface) : previousBox
           motion.stop()
@@ -670,12 +584,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
         const target = box(false)
         const from = compactBox
         compactBox = target
-        if (
-          !from ||
-          (Math.abs(from.width - target.width) <= 0.5 &&
-            Math.abs(from.height - target.height) <= 0.5)
-        )
-          return
+        if (!from || sameMorphSize(from, target)) return
         const current = ++resizeRevision
         motion.stop()
         void animateMorphBox(
@@ -704,7 +613,7 @@ function MorphSurfaceContent(props: MorphSurfaceProps & { controller: Controller
     return () => {
       disposed = true
       revision++
-      cancelWait()
+      delay.cancel()
       observer?.disconnect()
       compactObserver?.disconnect()
       mutations?.disconnect()

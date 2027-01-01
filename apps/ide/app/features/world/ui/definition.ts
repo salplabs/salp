@@ -1,6 +1,6 @@
-import { createWorldTab, WORLD_DRAFT } from '~/features/world/worldContracts'
+import { createWorldTab, WORLD_DRAFT } from '../worldContracts'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import { worldFileOpeners } from '~/features/world/worldFileOpeners'
+import { worldFileOpeners } from '../worldFileOpeners'
 
 export const worldEditor = defineEditor({
   kind: 'world',

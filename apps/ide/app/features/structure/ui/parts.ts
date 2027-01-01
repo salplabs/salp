@@ -1,4 +1,4 @@
-import { structureSessionDefinition } from '~/features/structure/structureSessionDefinition'
+import { structureSessionDefinition } from '../structureSessionDefinition'
 import { createStructureStudioSource } from '~/features/voxel-studio/adapters/structureStudioSourceModel'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { SpatialEditor } from './SpatialEditor'

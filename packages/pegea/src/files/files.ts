@@ -7,7 +7,7 @@ const READ_SIZE = 1 << 20
 
 export type LineEnding = '\n' | '\r\n'
 
-export interface LoadOptions {
+interface LoadOptions {
   readonly signal?: AbortSignal
   onProgress?(loaded: number, total: number): void
 }

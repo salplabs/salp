@@ -7,7 +7,7 @@ export type EntityImage =
       height: number
       data: Uint8Array
     }
-export interface EditStream {
+interface EditStream {
   readonly version: number
   readonly rangeBase?: number
   readonly updateRanges: readonly { start: number; count: number }[]

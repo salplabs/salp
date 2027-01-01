@@ -4,7 +4,6 @@ import { bundledNotices } from './build/bundledNotices.mjs'
 import { defineConfig } from 'vite-plus'
 import { defaultClientConditions, searchForWorkspaceRoot, type Plugin } from 'vite'
 import solid from '@solidjs/vite-plugin'
-import { vueFreeIdeGraph } from './build/vueFreeGraph.mjs'
 import tailwindcss from '@tailwindcss/vite'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -14,7 +13,7 @@ import { checkPegeaRegistrations, startupPreloads } from './build/pegeaChunks.ts
 import { webAssetName, webWasm, webWasmPreview } from './build/webWasm.ts'
 import { webVersion } from './build/webVersion.ts'
 import { withStaticImports } from './build/startupModules.ts'
-import { solidIcons } from './build/solidIcons.mjs'
+import { iconPlugin } from './build/iconPlugin.mjs'
 import { inlineStartupScripts } from './build/inlineStartupAssets.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
@@ -31,7 +30,7 @@ let startupModules = new Set<string>()
 let workbenchModules = new Set<string>()
 /** The files that run before the app shows. */
 let startupFiles = new Set<string>()
-const iconGlyph = /virtual:salp-solid-glyph\//
+const iconGlyph = /virtual:salp-glyph\//
 const isStartupIcon = (id: string) => iconGlyph.test(id) && startupModules.has(id)
 
 /**
@@ -50,11 +49,11 @@ function bootChunkPreloads(): Plugin {
     buildEnd() {
       const ids = [...this.getModuleIds()]
       if (!desktopBuild) {
-        const boot = ids.find(id => id.endsWith('/solid/loadWorkbench.ts'))
+        const boot = ids.find(id => id.endsWith('/app/boot/loadWorkbench.ts'))
         const imports = boot ? (this.getModuleInfo(boot)?.dynamicallyImportedIds ?? []) : []
         bootImports = new Set(imports.filter(id => !id.includes('/node_modules/')))
       }
-      const entry = ids.filter(id => id.endsWith('/solid/main.tsx'))
+      const entry = ids.filter(id => id.endsWith('/app/boot/main.tsx'))
       const entryModules = withStaticImports(entry, id => this.getModuleInfo(id))
       startupModules = withStaticImports([...entry, ...bootImports], id => this.getModuleInfo(id))
       workbenchModules = startupModules.difference(entryModules)
@@ -65,7 +64,9 @@ function bootChunkPreloads(): Plugin {
         return output?.type === 'chunk' ? output : null
       }
       const first = Object.keys(bundle).filter(file =>
-        chunkOf(file)?.moduleIds.some(id => id.endsWith('/solid/main.tsx') || bootImports.has(id))
+        chunkOf(file)?.moduleIds.some(
+          id => id.endsWith('/app/boot/main.tsx') || bootImports.has(id)
+        )
       )
       startupFiles = withStaticImports(first, file => {
         const chunk = chunkOf(file)
@@ -108,7 +109,7 @@ export default defineConfig(({ mode, command }) => ({
     !desktopBuild && webWasmPreview(),
     !desktopBuild && webVersion({ root }),
     // Icon literals must be owned before the Solid compiler lowers their JSX props.
-    solidIcons({ root }),
+    iconPlugin({ root }),
     bundledNotices({ root: join(root, '../..') }),
     solid({
       performanceTracks:
@@ -117,7 +118,6 @@ export default defineConfig(({ mode, command }) => ({
           : false
     }),
     tailwindcss(),
-    vueFreeIdeGraph(),
     {
       name: 'salp-check-production-chunks',
       apply: 'build',
@@ -166,7 +166,7 @@ export default defineConfig(({ mode, command }) => ({
             this.error('Demo-only code in the IDE: ' + id)
           const host = id
             .replaceAll('\\', '/')
-            .match(/\/solid\/host\/(desktop|web|development)\//)?.[1]
+            .match(/\/app\/boot\/host\/(desktop|web|development)\//)?.[1]
           if (host && host !== target)
             this.error(`Unexpected ${host} module in ${target} build: ${id}`)
         }
@@ -225,7 +225,6 @@ export default defineConfig(({ mode, command }) => ({
       ...(buildReport ? { devtools: { mode: 'report' as const } } : {}),
       input: {
         app: join(root, 'index.html'),
-        solid: join(root, 'solid/index.html'),
         // The page phones open from Send to Device; the desktop app serves it.
         sidecar: join(root, 'sidecar/index.html')
       },
@@ -252,7 +251,7 @@ export default defineConfig(({ mode, command }) => ({
                   },
                   {
                     name: 'workbench',
-                    test: /\/solid\/loadWorkbench\.static\.ts$/
+                    test: /\/app\/boot\/loadWorkbench\.static\.ts$/
                   }
                 ]
               : [

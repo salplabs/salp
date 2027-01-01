@@ -1,4 +1,4 @@
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 /** A JSON file, from its editor if it is open. Nothing if it is missing or broken. */
 export async function readJson(context: ModelPreviewContext, path: string): Promise<unknown> {

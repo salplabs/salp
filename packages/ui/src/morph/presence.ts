@@ -1,9 +1,9 @@
-import { createEffect, createSignal, onSettled, untrack } from 'solid-js'
-import { createMorphMotion } from './animation'
+import { createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js'
+import { createMorphWait, type createMorphMotion } from './animation'
 import { prefersReducedMotion } from '../motion'
 import { morphOriginFrame, type MorphOrigin } from './origin'
 
-export type MorphPresenceStage = 'hidden' | 'entering' | 'present' | 'leaving'
+type MorphPresenceStage = 'hidden' | 'entering' | 'present' | 'leaving'
 type Options = {
   /** The surface mounts open, so there is no entry to wait for. */
   opens: boolean
@@ -21,26 +21,22 @@ type Options = {
 
 /** Entry must finish before expansion; exit starts only after the main has settled back into its pill. */
 export function createMorphPresence(options: Options) {
-  const [present, setPresent] = createSignal(options.opens)
-  const [entered, setEntered] = createSignal(options.opens)
   const [stage, setStage] = createSignal<MorphPresenceStage>(options.opens ? 'present' : 'hidden')
+  const present = createMemo(() => stage() !== 'hidden')
+  // An exit can interrupt either a fully entered pill or its first appearance.
+  const entered = createMemo<boolean>(before =>
+    stage() === 'leaving' ? !!before : stage() === 'present'
+  )
+  const delay = createMorphWait()
   let revision = 0
-  let disposed = false
   let target = options.opens
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let release: (() => void) | undefined
   const cancel = () => {
     revision++
-    clearTimeout(timer)
-    timer = undefined
-    release?.()
-    release = undefined
+    delay.cancel()
   }
   const hide = () => {
     cancel()
     const wasPresent = untrack(present)
-    setPresent(false)
-    setEntered(false)
     setStage('hidden')
     target = false
     if (wasPresent) options.onHidden()
@@ -64,8 +60,6 @@ export function createMorphPresence(options: Options) {
       if (show && !next.enabled) {
         cancel()
         target = false
-        setPresent(true)
-        setEntered(false)
         setStage('entering')
         return
       }
@@ -75,22 +69,19 @@ export function createMorphPresence(options: Options) {
       const interruptedExit = show && untrack(stage) === 'leaving'
       target = show
       if (show) {
-        setPresent(true)
         // No-pill summon, and any entry that may expand at once, starts directly from its
         // invisible origin slot; the morph owns the fade so content never waits on a pill.
         if (!next.compact || (next.expanded && !interruptedExit)) {
-          setEntered(true)
           setStage('present')
           return
         }
-        setEntered(false)
         setStage('entering')
       } else {
         if (!untrack(present)) return
         setStage('leaving')
       }
       void Promise.resolve().then(async () => {
-        if (disposed || current !== revision) return
+        if (current !== revision) return
         const element = options.element()
         if (!element) return
         options.motion.stop()
@@ -116,28 +107,15 @@ export function createMorphPresence(options: Options) {
           },
           { duration: duration / 1000, ease: show ? [0.32, 0.72, 0, 1] : 'easeIn' }
         )
-        if (animated)
-          await new Promise<void>(resolve => {
-            release = resolve
-            timer = setTimeout(() => {
-              timer = undefined
-              release = undefined
-              resolve()
-            }, duration)
-          })
-        if (disposed || current !== revision) return
+        if (animated) await delay.wait(duration)
+        if (current !== revision) return
         options.motion.stop()
         options.motion.restore()
-        if (show) {
-          setStage('present')
-          setEntered(true)
-        } else hide()
+        if (show) setStage('present')
+        else hide()
       })
     }
   )
-  onSettled(() => () => {
-    disposed = true
-    cancel()
-  })
+  onSettled(() => cancel)
   return { present, entered, stage, hide }
 }

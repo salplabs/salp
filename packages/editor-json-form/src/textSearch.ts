@@ -1,18 +1,20 @@
+import type { FormEntries } from './formEntries'
 import { forEachPiece, type Change, type Text } from '@salplabs/pegea/document'
 import { grown } from '@salplabs/columns'
-import { ARRAY, NONE, STRING, type Tape } from '@salplabs/json-source/tape'
+import { ARRAY, NONE, OBJECT, STRING, type Tape } from '@salplabs/json-source/tape'
+import type { Kind } from './shapes'
 import type { FormDocument } from './formDocument'
 
 /** Longer texts are compared with the whole file at once, because every piece would overlap. */
 const LONGEST_PIECEWISE = 1024
 
-export const literalPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const literalPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * Goes through a file in pieces, without a copy of it, to look for a text. A match belongs to the
  * piece it starts in, so `scan` leaves out those that start at `before` or behind it.
  */
-export function scanText(
+function scanText(
   text: Text,
   needle: string,
   scan: (piece: string, offset: number, before: number) => void
@@ -36,13 +38,140 @@ export function scanText(
 }
 
 /** The first entry from another one on that is not over at a position. Groups are where they start. */
-export function entryBehind(tape: Tape, entry: number, position: number): number {
+function entryBehind(tape: Tape, entry: number, position: number): number {
   const { count } = tape
   while (entry < count)
     if (tape.end(entry) <= position) entry = tape.after(entry)
     else if (tape.kind(entry) <= ARRAY && tape.start(entry) <= position) entry++
     else break
   return entry
+}
+
+const OWN = 1
+const OFFERS = 2
+const MOST_OFFERS = 200
+
+/** Matches in the JSON text and in the labels shown by the form. */
+export class FormMatches {
+  namePattern = /(?:)/
+  titlePattern = /(?:)/
+  private flags = new Uint8Array(0)
+  private before = new Int32Array(0)
+
+  constructor(private readonly values: Pick<FormEntries, 'tape' | 'tags' | 'models' | 'entries'>) {}
+
+  read(needle: string, held: number, labelOf: (key: number) => string): void {
+    const { tape } = this.values
+    const { count, text } = tape
+    if (this.flags.length < count) this.flags = new Uint8Array(count + (count >> 3))
+    else this.flags.fill(0)
+    const own = this.flags
+    const literal = literalPattern(needle)
+    const pattern = new RegExp(literal, 'gi')
+    const look = (letter?: string) => {
+      let entry = 0
+      let next = 0
+      scanText(text, needle, (piece, offset, before) => {
+        for (;;) {
+          let at = Math.max(0, next - offset)
+          if (letter) at = piece.indexOf(letter, at)
+          else {
+            pattern.lastIndex = at
+            at = pattern.test(piece) ? pattern.lastIndex - needle.length : NONE
+          }
+          if (at < 0 || (at += offset) >= before) return
+          entry = entryBehind(tape, entry, at)
+          if (entry === count) next = text.length
+          else if (tape.memberStart(entry) > at) next = at + 1
+          else {
+            own[entry] = OWN
+            next = tape.kind(entry) <= ARRAY ? tape.start(entry) + 1 : tape.end(entry)
+          }
+        }
+      })
+    }
+    // A single letter is almost everywhere, and a pattern takes longer to find the next one.
+    if (needle.length > 1 || needle > '~') look()
+    else for (const letter of new Set([needle, needle.toUpperCase()])) look(letter)
+    this.namePattern = new RegExp(literal.replaceAll(' ', '_'), 'i')
+    this.titlePattern = new RegExp(literal, 'i')
+    if (held !== NONE) own[held] = OWN
+    // Names look different in a form, but there are only a few hundred of them: 1 is found, 2 is not.
+    const names = new Uint8Array(tape.strings.size)
+    for (let at = 0; at < count; at++) {
+      const key = tape.key(at)
+      if (key < 0) continue
+      names[key] ||= this.titlePattern.test(labelOf(key)) ? 1 : 2
+      if (names[key] === 1) own[at] = OWN
+    }
+  }
+
+  /** Recount after schema changes without searching the text again. */
+  count(active: number): void {
+    const { flags } = this
+    const { tape, tags, entries, models } = this.values
+    let offers = 0
+    for (let id = 0; id < models.length; id++) {
+      const entry = entries[id]!
+      if (entry === NONE) continue
+      flags[entry]! &= OWN
+      if (active === NONE || !models[id] || offers > MOST_OFFERS) continue
+      const found = this.offersOf(entry, models[id])
+      if (found) flags[entry]! |= OFFERS
+      offers += found
+    }
+    // Too many suggestions hide actual matches. Keep those around the active row.
+    if (offers > MOST_OFFERS) {
+      for (let id = 0; id < models.length; id++)
+        if (entries[id] !== NONE) flags[entries[id]!]! &= OWN
+      for (let at = active; at !== NONE; at = tape.parent(at))
+        if (this.offersOf(at, models[tags.of(at)])) flags[at]! |= OFFERS
+    }
+    const { count } = tape
+    if (this.before.length <= count) this.before = new Int32Array(count + 1 + (count >> 3))
+    let sum = 0
+    for (let at = 0; at < count; at++) {
+      if (flags[at]) sum++
+      this.before[at + 1] = sum
+    }
+  }
+
+  includes(entry: number): boolean {
+    return this.before[this.values.tape.after(entry)]! > this.before[entry]!
+  }
+
+  inside(entry: number): boolean {
+    return (
+      this.before[this.values.tape.after(entry)]! > this.before[entry + 1]! || this.offers(entry)
+    )
+  }
+
+  own(entry: number): boolean {
+    return !!(this.flags[entry]! & OWN)
+  }
+
+  offers(entry: number): boolean {
+    return !!(this.flags[entry]! & OFFERS)
+  }
+
+  private offersOf(owner: number, kind: Kind | undefined): number {
+    const { tape } = this.values
+    if (!kind || kind.isList || tape.kind(owner) !== OBJECT) return 0
+    const { members } = kind
+    const places = members.suggested
+    if (!places.length) return 0
+    tape.visit(owner)
+    let count = 0
+    for (let i = 0; i < places.length; i++) {
+      const place = places[i]!
+      if (
+        !tape.has(members.keys[place]!) &&
+        members.matches(place, this.namePattern, this.titlePattern)
+      )
+        count++
+    }
+    return count
+  }
 }
 
 /**

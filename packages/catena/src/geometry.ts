@@ -90,18 +90,15 @@ const partAt = (height: number): number =>
  * long wires pass a view without getting near it.
  */
 function crosses(
-  graph: Graph,
-  start: number,
-  end: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
   left: number,
   top: number,
   right: number,
   bottom: number
 ): boolean {
-  const x0 = graph.pinX(start)
-  const x1 = graph.pinX(end)
-  const y0 = graph.pinY(start)
-  const y1 = graph.pinY(end)
   if ((y0 < top && y1 < top) || (y0 > bottom && y1 > bottom)) return false
   // Without a height, one is before the start and the other behind the end.
   const dy = y1 - y0 || 1e-9
@@ -132,11 +129,11 @@ export function wireAt(scene: Scene, x: number, y: number, reach: number): numbe
     const from = graph.wireFrom(wire)
     const to = graph.wireTo(wire)
     if (graph.isBusy(wire) && !scene.isActive(wire)) continue
-    if (!crosses(graph, from, to, x - reach, y - reach, x + reach, y + reach)) continue
     const y0 = graph.pinY(from)
     const y1 = graph.pinY(to)
     const x0 = graph.pinX(from)
     const x1 = graph.pinX(to)
+    if (!crosses(x0, y0, x1, y1, x - reach, y - reach, x + reach, y + reach)) continue
     const bend = wireReach(x1 - x0, y1 - y0)
     let px = x0
     let py = y0
@@ -348,7 +345,7 @@ export class Visible {
       if ((x0 < left - 240 && x1 < left - 240) || (x0 > right + 240 && x1 > right + 240)) continue
       // Both ends disappear into the same collapsed frame.
       if (a === b && graph.hasFlag(a / 4, COLLAPSED)) continue
-      if (!crosses(graph, from, to, left, top, right, bottom)) continue
+      if (!crosses(x0, graph.pinY(from), x1, graph.pinY(to), left, top, right, bottom)) continue
       if (end + 3 > data.length) data = grown(data, end + 3)
       data[end++] = graph.wire[wire * 2]!
       data[end++] = to

@@ -52,7 +52,15 @@ export function createKeyValues(
     animationDocument,
     setAnimateStatus,
     emitState
-  }: ModelAnimationBindingOptions,
+  }: Pick<
+    ModelAnimationBindingOptions,
+    | 'selectedBoneName'
+    | 'selectedAnimation'
+    | 'isElementLocked'
+    | 'animationDocument'
+    | 'setAnimateStatus'
+    | 'emitState'
+  >,
   { keys, seeking, animation }: { keys: KeySelection; seeking: Seeking; animation: EditedAnimation }
 ) {
   /** A change of the format that loses values, until the user confirms it. */
@@ -64,7 +72,7 @@ export function createKeyValues(
     edit: (clip: AnimationClip, bone: string, time: number) => AnimationClip | null
   ) {
     const selected = animation.selected()
-    const { bone, time } = keys.target()
+    const { bone, time } = keys.target
     if (!selected || !bone || time == null || isElementLocked(bone)) return
     const next = edit(selected.clip, bone, time)
     if (!next || next === selected.clip) return
@@ -102,7 +110,7 @@ export function createKeyValues(
 
     removeChannel() {
       const selected = animation.selected()
-      const { bone, time } = keys.target()
+      const { bone, time } = keys.target
       if (!selected || !bone || time == null || isElementLocked(bone)) return
       const next = removeBoneKeyframeChannelAt(selected.clip, bone, time, keys.channel())
       if (next === selected.clip) {
@@ -124,7 +132,7 @@ export function createKeyValues(
       }
       if (detail.format === format) return
       const selected = animation.selected()
-      const { bone, time } = keys.target()
+      const { bone, time } = keys.target
       if (!selected || !bone || time == null) return
       const channel = keys.channel()
       const { blockedReason, destructive } = convertBoneKeyframeChannelFormat(

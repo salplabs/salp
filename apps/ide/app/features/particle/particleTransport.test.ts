@@ -1,6 +1,6 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vite-plus/test'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createParticleTransport } from './runtime/particleTransport'
 import { copyParticlePreviewSettings, DEFAULT_PARTICLE_PREVIEW_SETTINGS } from './types'
 

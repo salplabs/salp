@@ -9,11 +9,11 @@ import {
   CommandItem,
   CommandList
 } from '@ui-sdk/solid/command'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { controlStyles as c } from './controls.styles'
 import { classes } from './classes'
 
-export type QuickPickItem = {
+type QuickPickItem = {
   id: string
   label: string
   icon?: string
@@ -26,7 +26,7 @@ export type QuickPickSection<TItem extends QuickPickItem = QuickPickItem> = {
   label: string
   items: readonly TItem[]
 }
-export type QuickPickProps<TItem extends QuickPickItem = QuickPickItem> = {
+type QuickPickProps<TItem extends QuickPickItem = QuickPickItem> = {
   /** Names the search field. */
   label: string
   /** Names the list of results. */

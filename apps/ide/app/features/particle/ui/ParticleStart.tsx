@@ -2,7 +2,7 @@ import { Combobox, Icon, prefersReducedMotion } from '@salplabs/ui'
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { createParticleGallery, type ParticleGallery } from '../runtime/particleGallery'
 import { PARTICLE_TEMPLATES, type ParticleStudioTemplate } from '../particleStudioData'
-import { previewReleaseRevision } from '../../../shared/preview/previewReleaseRevision'
+import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
 import { useParticle } from './ParticleContext'
 
 const TONES: Record<string, string> = {

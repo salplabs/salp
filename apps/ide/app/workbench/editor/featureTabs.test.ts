@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recoveryFeatureSlot } from './editorTabRecovery'
-import { tabGroupMemberPath } from './tabs'
+import { tabGroupMemberPath } from '~/workbench/tabs/tabs'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { EditorGroupStore } from './ideGroups'
-import { createFileTab } from './ideTabs'
+import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { createFeatureCompositeProbe, reuseFeatureCompositeProbe } from './featureTabTestFixtures'
 
 const workspaces: ReturnType<typeof useIdeWorkspace>[] = []
@@ -36,7 +35,7 @@ describe('feature tab slots', () => {
       child.id
     ])
     expect(slots.groupKey(child.id)).toBe('cow')
-    expect(child.featureSlot?.groupLabel).toBe('demo:cow')
+    expect(slots.groupForTab(child.id)?.label).toBe('demo:cow')
     expect(slots.isDirtyNow(child.id)).toBe(true)
     expect(workspace.getResource(first.path)).toBe(source)
     expect(workspace.tabState.get(first.id)).toEqual({ cursor: 23, scroll: 100 })
@@ -275,8 +274,7 @@ describe('feature tab slots', () => {
     const first = createFileTab({ id: 'first', path: 'a.json' })
     const child = createFileTab({ id: 'child', path: 'b.json' })
     const foreign = createFileTab({ id: 'foreign', path: 'c.json' })
-    for (const tab of [first, child, foreign])
-      tab.featureSlot = { id: 'slot', groupKey: 'cow', selected: true }
+    for (const tab of [first, child, foreign]) tab.groupMemberPath = tab.path
     store.restoreLayout(
       [
         { id: 'left', tabIds: ['first', 'child'], activeTabId: 'child' },
@@ -297,23 +295,8 @@ describe('feature tab slots', () => {
       ]
     )
     expect(store.tabGroups.visibleTabs('left').map(tab => tab.id)).toEqual(['child'])
-    expect(store.getTab('first')?.featureSlot?.selected).toBe(false)
-    expect(store.getTab('foreign')?.featureSlot).toBeUndefined()
+    expect(store.tabGroups.groupForTab('first')?.recentTabIds[0]).toBe('child')
+    expect(store.getTab('foreign')?.groupMemberPath).toBeUndefined()
     expect(store.tabGroups.visibleTabs('right').map(tab => tab.id)).toEqual(['foreign'])
-  })
-
-  it('accepts only bounded serializable slot records from recovery', () => {
-    expect(
-      recoveryFeatureSlot({ id: 'slot', groupKey: 'cow', selected: true, injected: 'ignored' })
-    ).toEqual({ id: 'slot', groupKey: 'cow', selected: true })
-    for (const invalid of [
-      null,
-      {},
-      { id: '', groupKey: null, selected: true },
-      { id: 'slot', selected: true },
-      { id: 'slot', groupKey: {}, selected: true }
-    ]) {
-      expect(recoveryFeatureSlot(invalid)).toBeUndefined()
-    }
   })
 })

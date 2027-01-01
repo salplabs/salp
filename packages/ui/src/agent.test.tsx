@@ -2,20 +2,12 @@ import { render, fireEvent } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vite-plus/test'
-import {
-  AgentComposerFrame,
-  AgentContextChip,
-  AgentMessage,
-  AgentPanel,
-  AgentPill,
-  AgentPrompt,
-  AgentToolRow,
-  AgentTranscriptFrame,
-  AgentTurn,
-  AgentWelcome,
-  AgentWorkspace,
-  AgentThreadHeader
-} from './agent'
+import { AgentComposerFrame, AgentContextChip } from './agent-composer'
+import { AgentMessage, AgentPrompt, AgentTranscriptFrame, AgentTurn } from './agent-transcript'
+import { AgentPanel } from './agent-panel'
+import { AgentPill } from './agent-pill'
+import { AgentToolRow } from './agent-tool'
+import { AgentWelcome, AgentWorkspace, AgentThreadHeader } from './agent-thread'
 import { Textarea } from './controls'
 
 it('keeps a busy agent pill actionable and renders shared keyboard hints without native titles', () => {

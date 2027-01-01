@@ -24,6 +24,7 @@ export interface Texts {
  */
 
 export const NONE = -1
+export const GRID_STEP = 20
 
 /** What a node is. The highest bits of {@link Graph.look}, next to its slot, so a pass over all nodes reads one array. */
 export const SLOT_BITS = 18

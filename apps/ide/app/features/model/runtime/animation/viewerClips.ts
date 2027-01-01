@@ -3,9 +3,8 @@ import {
   toViewerAnimationClips,
   type AnimationDocument
 } from '@salplabs/editor-model'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { collectParticleEffectNames, resolveParticleOwnerPaths } from '../../animationEffects'
-import { collectSoundEffectNames } from '../../animationSounds'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import { documentEffects, resolveParticleOwnerPaths } from '../../animationEffects'
 import type {
   ModelAnimationBindingOptions,
   ModelAnimationPreviewViewer
@@ -18,7 +17,18 @@ import type { TimelineViewer } from './viewer'
 
 /** Loads the clips of the document into the viewer, with their particles and sounds. */
 export function createViewerClips(
-  options: ModelAnimationBindingOptions,
+  options: Pick<
+    ModelAnimationBindingOptions,
+    | 'props'
+    | 'selectedAnimation'
+    | 'setSelectedAnimation'
+    | 'setAnimateStatus'
+    | 'emitState'
+    | 'sidePanel'
+    | 'getPreviewPanel'
+    | 'activeGeometry'
+    | 'animationDocument'
+  >,
   {
     requests,
     viewer: timelineViewer,
@@ -64,13 +74,27 @@ export function createViewerClips(
       // An earlier document's owners must not come back if the entity loses its owner.
       void effects.setOwners('document', null)
     }
-    await effects.require('document', {
-      particles: collectParticleEffectNames(document),
-      sounds: collectSoundEffectNames(document)
-    })
+    await effects.require('document', documentEffects(document))
     if (!isCurrent()) return
     // The player outlives this request, so its errors report only while Animate shows.
     effects.attach(viewer, 'editor', { onSoundError: reportSoundError })
+  }
+
+  // An alias edit can supersede an owner lookup while a reload restores the stack.
+  async function refreshEffects(viewer: ModelAnimationPreviewViewer, document: AnimationDocument) {
+    const source = requests.captureSource()
+    const { context, path } = source
+    if (!context) return
+    const operation = requests.begin('effects', source)
+    await requests.run(operation, () =>
+      attachEffects(
+        viewer,
+        document,
+        context,
+        path,
+        () => operation.isCurrent() && timelineViewer.current() === viewer
+      )
+    )
   }
 
   function reportMissing(id: string, playing: string[]) {
@@ -108,10 +132,9 @@ export function createViewerClips(
         return
       }
       if (!isCurrent()) return
-      if (source.context) {
-        await attachEffects(viewer, document, source.context, source.path, isCurrent)
-        if (!isCurrent()) return
-      }
+      setAnimateStatus(null)
+      await refreshEffects(viewer, document)
+      if (!isCurrent()) return
 
       let id = selectedAnimation()
       if (!id || !clipIds.includes(id)) {
@@ -123,8 +146,8 @@ export function createViewerClips(
       const playingBefore = clock.playingAnimationIds()
       if (!loadedIds.includes(id)) return reportMissing(id, playingBefore)
 
-      setAnimateStatus(null)
       const clip = document.animations[id]
+      viewer.selectAnimation?.(id)
       const viewerLength = viewer.getAnimationState?.()?.length ?? 0
       const length = viewerLength > 0 ? viewerLength : clip ? inferredAnimationLength(clip) : 0
       if (length > 0) clock.setAnimateLength(length)
@@ -137,7 +160,6 @@ export function createViewerClips(
       const paused = clock.pausedAnimationIds().filter(other => playing.includes(other))
       clock.setPlayingAnimationIds(playing)
       clock.setPausedAnimationIds(paused)
-      viewer.selectAnimation?.(id)
       for (const other of playing) viewer.setClipPlaying?.(other, true)
       viewer.seekAnimation?.(id, time)
       for (const other of paused) viewer.pauseAnimation?.(other)
@@ -151,6 +173,6 @@ export function createViewerClips(
     })
   }
 
-  return { reload }
+  return { reload, refreshEffects }
 }
 export type ViewerClips = ReturnType<typeof createViewerClips>

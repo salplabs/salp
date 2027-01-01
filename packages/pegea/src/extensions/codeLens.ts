@@ -7,13 +7,13 @@ import { installStyle } from '../view/style'
 import { afterPaint } from '../features/afterPaint'
 import { pause } from './pause'
 
-export interface LensPlaces {
+interface LensPlaces {
   /** Sorted and unique by line. Positions point to the definition, not the line start. */
   lines: Int32Array
   positions: Int32Array
   ids: Int32Array
 }
-export interface LensSource {
+interface LensSource {
   places(signal: AbortSignal): Promise<LensPlaces | undefined>
   counts(ids: number[], signal: AbortSignal): Promise<readonly (number | null)[] | undefined>
   label(count: number): string

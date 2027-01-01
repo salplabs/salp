@@ -39,7 +39,32 @@ pub use export::{
     resolve_exports, version_groups, ExportBuild, ExportContents, ExportFiles, ExportPack,
     ExportPlan,
 };
-use publication::{Phase, Publication};
+use publication::{Phase, Prepared, Publication};
+
+#[derive(Default)]
+struct NextBuild {
+    /// Taken before rereading any sources, for publishing editor outputs.
+    ticket: Option<u64>,
+    /// A full refresh writes every output again, for one build only.
+    uncached: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+    Tracked,
+    /// The watcher may have missed events.
+    Reread,
+    /// Known changes weren't applied. Even a pending commit will be stale.
+    Unread,
+}
+
+impl Refresh {
+    fn request_reread(&mut self) {
+        if *self == Self::Tracked {
+            *self = Self::Reread;
+        }
+    }
+}
 
 struct BuildSession {
     session: ProjectBuildHost,
@@ -52,15 +77,8 @@ struct BuildSession {
     config_source: Arc<str>,
     editor_config: bool,
     saved_only: bool,
-    /// Whether the next build has to read the whole project again: nothing
-    /// was read yet, or changes may have gone unreported.
-    reread: bool,
-    /// Whether files were reported that no build reads before that.
-    unread: bool,
-    /// Whether the next build writes every output again.
-    uncached: bool,
-    /// Taken before the files were last reread, for the outputs built next.
-    reread_ticket: Option<u64>,
+    refresh: Refresh,
+    next_build: NextBuild,
     /// What the session was told about its files, while it is being watched.
     #[cfg(not(target_arch = "wasm32"))]
     reported: Option<watch::Reported>,
@@ -95,18 +113,10 @@ impl BuildSession {
         Ok(())
     }
 
-    /// Bring the session up to date with every change it was told about.
-    async fn prepare_sources(&mut self) -> Result<(), HostError> {
-        self.run_dash().await?;
-        if self.saved_only {
-            self.session.trust_applied_changes();
-        }
-        Ok(())
-    }
-
-    /// Build without publishing, up to the permit to do so.
-    async fn prepare(&mut self) -> Result<(BuildStats, CommitPermit), HostError> {
-        let prepared = self.prepare_build().await;
+    /// Reconcile watcher reports even when preparation failed.
+    async fn prepare(&mut self) -> Result<Prepared, HostError> {
+        let next = std::mem::take(&mut self.next_build);
+        let prepared = self.prepare_build(next).await;
         #[cfg(not(target_arch = "wasm32"))]
         {
             if let Some(reported) = &mut self.reported {
@@ -115,27 +125,6 @@ impl BuildSession {
             self.check_reports();
         }
         prepared
-    }
-
-    async fn prepare_build(&mut self) -> Result<(BuildStats, CommitPermit), HostError> {
-        // Only this build, even when it fails.
-        let uncached = std::mem::take(&mut self.uncached);
-        // Cancelled while the session was refreshed.
-        if self.cancel.load(Ordering::Acquire) {
-            self.reread_ticket = None;
-            return Err(error::build(salp_project::BuildError::Cancelled));
-        }
-        let ticket = self.prepare_outputs().await?;
-        let prepared = self
-            .publication
-            .compute_and_request_permit(&mut self.session, &self.pipeline, uncached)
-            .await?;
-        // They were reported after the sources were refreshed for this build.
-        if self.unread {
-            self.publication.mark_graph_stale();
-        }
-        self.publish_effective_outputs(ticket);
-        Ok(prepared)
     }
 
     /// Tell the session about `changes` of its sources.
@@ -255,7 +244,7 @@ impl BuildSession {
         // up for. A large build into the project causes them too, so
         // they are no reason to build by themselves.
         if paths.iter().any(|changed| changed.path.as_str().is_empty()) {
-            self.reread = true;
+            self.refresh.request_reread();
             let mut changed = Vec::new();
             for event in paths {
                 if event.path.as_str().is_empty() {
@@ -270,7 +259,7 @@ impl BuildSession {
                 changed.push(event.path.into_string());
             }
             if !changed.is_empty() {
-                self.unread = true;
+                self.refresh = Refresh::Unread;
                 self.publication.mark_graph_stale();
             }
             return Ok(SourceDelta {
@@ -296,8 +285,7 @@ impl BuildSession {
             // These events don't come again, and an error would end the watch.
             // The next build reads everything and reports what is still wrong.
             Err(_) => {
-                self.reread = true;
-                self.unread = true;
+                self.refresh = Refresh::Unread;
                 self.publication.mark_graph_stale();
                 Ok(SourceDelta {
                     revision: self.session.revision(),
@@ -317,7 +305,8 @@ impl BuildSession {
     }
 
     /// `stats` with the warnings of every stage.
-    fn report(&self, mut stats: BuildStats) -> BuildStats {
+    fn report(&self, stats: &salp_project::BuildStats) -> BuildStats {
+        let mut stats = salp_project::build_stats_wire(stats);
         if let Some(dash) = &self.dash {
             dash.add_warnings(&mut stats.warnings);
         }
@@ -328,10 +317,12 @@ impl BuildSession {
     /// its outputs with, if editors read them, taken before anything is read.
     /// A session that does not reread its files has been told of a change
     /// before editors are.
-    async fn prepare_outputs(&mut self) -> Result<Option<u64>, HostError> {
-        let reread = self.reread_ticket.take();
+    async fn prepare_outputs(&mut self, reread: Option<u64>) -> Result<Option<u64>, HostError> {
         let ticket = reread.unwrap_or_else(|| self.artifacts.begin_outputs());
-        self.prepare_sources().await?;
+        self.run_dash().await?;
+        if self.saved_only {
+            self.session.trust_applied_changes();
+        }
         // Root-wide editor outputs come from the saved development view of
         // config.json.
         let published = self.editor_config
@@ -751,10 +742,12 @@ impl BuildSessions {
                         config_source,
                         editor_config,
                         saved_only,
-                        reread: saved_only,
-                        unread: false,
-                        uncached: false,
-                        reread_ticket: None,
+                        refresh: if saved_only {
+                            Refresh::Reread
+                        } else {
+                            Refresh::Tracked
+                        },
+                        next_build: NextBuild::default(),
                         #[cfg(not(target_arch = "wasm32"))]
                         reported: None,
                         cancel: cancel_for_init,
@@ -816,10 +809,12 @@ impl BuildSessions {
             .actor
             .call(move |entry| {
                 Box::pin(async move {
-                    entry.reread_ticket = Some(entry.artifacts.begin_outputs());
+                    entry.next_build.ticket = Some(entry.artifacts.begin_outputs());
                     let config_changed = observed.as_ref() != Some(&entry.config_source);
-                    entry.reread |= entry.saved_only && (!tracked || config_changed);
-                    (entry.reread, config_changed)
+                    if entry.saved_only && (!tracked || config_changed) {
+                        entry.refresh.request_reread();
+                    }
+                    (entry.refresh != Refresh::Tracked, config_changed)
                 })
             })
             .await?;
@@ -874,8 +869,8 @@ impl BuildSessions {
                             "Cannot refresh saved sources while output commit is in progress",
                         ));
                     }
-                    if reread {
-                        entry.unread = false;
+                    if reread && entry.refresh == Refresh::Unread {
+                        entry.refresh = Refresh::Reread;
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(reported) = entry.reported.as_mut().filter(|_| reread) {
@@ -905,24 +900,25 @@ impl BuildSessions {
                         entry.dash = dash;
                         if let Some(pipeline) = pipeline {
                             entry.pipeline = pipeline;
-                            entry.uncached = true;
+                            entry.next_build.uncached = true;
                         }
                         entry.config_source = config_source;
-                        entry.reread = false;
                         entry.publication.mark_graph_stale();
                     } else if let Some(dash) = entry.dash.as_mut().filter(|_| reread) {
                         dash.reread();
-                        entry.reread = false;
                     } else if reread {
                         let delta = entry
                             .session
                             .refresh_saved_sources()
                             .await
                             .map_err(error::build)?;
-                        entry.reread = false;
                         if !delta.changed.is_empty() {
                             entry.publication.mark_graph_stale();
                         }
+                    }
+                    // A config-only read can race a new request to rescan the packs.
+                    if reread {
+                        entry.refresh = Refresh::Tracked;
                     }
                     Ok(())
                 })
@@ -955,14 +951,15 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&id));
                     }
-                    let mut nodes = if entry.publication.graph_is_current() {
+                    let current = entry.publication.graph_is_current();
+                    let mut nodes = if current {
                         entry.session.dependency_nodes()
                     } else {
                         Vec::new()
                     };
                     nodes.sort_by(|left, right| left.path.cmp(&right.path));
                     Ok(salp_protocol::BuildDependencyGraph {
-                        current: entry.publication.graph_is_current(),
+                        current,
                         built: entry.publication.graph_is_built(),
                         nodes,
                     })
@@ -1018,7 +1015,7 @@ impl BuildSessions {
                     // Events for changes noted above are ignored from now on.
                     #[cfg(not(target_arch = "wasm32"))]
                     if applied.is_err() && entry.reported.is_some() {
-                        entry.reread = true;
+                        entry.refresh.request_reread();
                     }
                     applied
                 })
@@ -1052,7 +1049,7 @@ impl BuildSessions {
                         *handles.watch() = Some(watch);
                         entry.reported = Some(watch::Reported::default());
                         // Whatever happened before went unseen.
-                        entry.reread = true;
+                        entry.refresh.request_reread();
                     }
                     Ok(())
                 })
@@ -1127,7 +1124,7 @@ impl BuildSessions {
                 .lock()
                 .map(|guard| *guard)
                 .unwrap_or(Phase::Idle);
-            if Publication::allows_dispose_cancel(phase) {
+            if phase.allows_dispose_cancel() {
                 handles.cancel.store(true, Ordering::SeqCst);
             }
         }
@@ -1148,7 +1145,6 @@ impl BuildSessions {
                             Ok(())
                         };
                         entry.closed = true;
-                        entry.publication.reset_idle();
                         flushed
                     })
                 })
@@ -1214,8 +1210,6 @@ impl BuildSessions {
     ) -> Result<BuildStats, HostError> {
         let handles = self.lookup(session_id)?;
         let session_id = session_id.to_owned();
-        #[cfg(not(target_arch = "wasm32"))]
-        let root_path = handles.admitted.root_path().to_owned();
         let actor = handles.actor.clone();
         actor
             .call(move |entry| {
@@ -1226,19 +1220,12 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     _operation.ignore_outputs(entry);
-                    let (_stats, permit) = entry.prepare().await?;
+                    let permit = entry.prepare().await?.permit;
                     if entry.closed {
                         entry.publication.cancel_permit();
                         return Err(error::build(salp_project::BuildError::Cancelled));
                     }
-                    let stats = entry
-                        .publication
-                        .commit(&mut entry.session, &entry.pipeline, permit)
-                        .await?;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    after_commit(&root_path, &stats.published);
-                    entry.session.flush_cache().await;
-                    Ok(entry.report(salp_project::build_stats_wire(&stats)))
+                    entry.commit(permit, _operation.admitted.root_path()).await
                 })
             })
             .await?
@@ -1260,8 +1247,8 @@ impl BuildSessions {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     _operation.ignore_outputs(entry);
-                    let (stats, permit) = entry.prepare().await?;
-                    Ok((entry.report(stats), permit))
+                    let Prepared { stats, permit } = entry.prepare().await?;
+                    Ok((entry.report(&stats), permit))
                 })
             })
             .await?
@@ -1394,8 +1381,6 @@ impl BuildSessions {
     ) -> Result<BuildStats, HostError> {
         let handles = self.lookup(session_id)?;
         let session_id = session_id.to_owned();
-        #[cfg(not(target_arch = "wasm32"))]
-        let root_path = handles.admitted.root_path().to_owned();
         let actor = handles.actor.clone();
         actor
             .call(move |entry| {
@@ -1404,14 +1389,7 @@ impl BuildSessions {
                     if entry.closed {
                         return Err(closed_session(&session_id));
                     }
-                    let stats = entry
-                        .publication
-                        .commit(&mut entry.session, &entry.pipeline, permit)
-                        .await?;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    after_commit(&root_path, &stats.published);
-                    entry.session.flush_cache().await;
-                    Ok(entry.report(salp_project::build_stats_wire(&stats)))
+                    entry.commit(permit, _operation.admitted.root_path()).await
                 })
             })
             .await?
@@ -1570,19 +1548,7 @@ mod tests {
             )
             .await
             .expect("open");
-        let handles = sessions.lookup(&id).unwrap();
-        *handles.phase.lock().unwrap() = Phase::PermitRequested;
-        handles
-            .actor
-            .call(|entry| {
-                Box::pin(async move {
-                    entry
-                        .publication
-                        .force_phase_for_test(Phase::PermitRequested);
-                })
-            })
-            .await
-            .unwrap();
+        sessions.prepare_session(&id).await.unwrap();
         let error = sessions
             .apply_changes(
                 &id,
@@ -1596,7 +1562,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_code(error, ErrorCode::InvalidInput);
-        drop(handles);
         sessions.dispose_session(&id).await.unwrap();
     }
 
@@ -2843,12 +2808,14 @@ mod tests {
             }]
         };
 
-        sessions.prepare_session(&id).await.unwrap();
+        let (_, abandoned) = sessions.prepare_session(&id).await.unwrap();
         let refused = sessions.apply_changes(&id, edit("math.cos(1)")).await;
         assert_code(refused.unwrap_err(), ErrorCode::InvalidInput);
 
         sessions.abandon_prepared(&id).await.unwrap();
         sessions.abandon_prepared(&id).await.unwrap(); // idempotent
+        let rejected = sessions.commit_session(&id, abandoned).await.unwrap_err();
+        assert_code(rejected, ErrorCode::InvalidInput);
         sessions
             .apply_changes(&id, edit("math.cos(2)"))
             .await

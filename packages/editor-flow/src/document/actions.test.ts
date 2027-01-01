@@ -1,3 +1,4 @@
+import { changesFor } from '@salplabs/json-source/tape'
 import { eventSlots } from './slots'
 import { leftPin, NONE, rightPin } from '@salplabs/catena/graph'
 import { EditorDocument, type Changes } from '@salplabs/pegea/document'
@@ -396,27 +397,38 @@ describe('editing on a card', () => {
 
 describe('forms', () => {
   it('writes what a form changes, with everything on the way there', () => {
-    const { actions, apply } = open(ENTITY)
+    const { flow, apply } = open(ENTITY)
     const timer = '/minecraft:entity/components/minecraft:timer'
     expect(
       apply(
-        actions.edit({ kind: 'set', pointer: `${timer}/time_down_event/event`, value: 'a:one' })
+        changesFor(flow.tape, {
+          kind: 'set',
+          pointer: `${timer}/time_down_event/event`,
+          value: 'a:one'
+        })
       )
     ).toContain('"time": 5,\n        "time_down_event": {')
-    apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 1 }))
-    expect(apply(actions.edit({ kind: 'append', pointer: `${timer}/list`, value: 2 }))).toContain(
-      '"list": [1, 2]'
-    )
+    apply(changesFor(flow.tape, { kind: 'append', pointer: `${timer}/list`, value: 1 }))
     expect(
-      apply(actions.edit({ kind: 'rename', pointer: `${timer}/list`, key: 'other' }))
+      apply(changesFor(flow.tape, { kind: 'append', pointer: `${timer}/list`, value: 2 }))
+    ).toContain('"list": [1, 2]')
+    expect(
+      apply(changesFor(flow.tape, { kind: 'rename', pointer: `${timer}/list`, key: 'other' }))
     ).toContain('"other": [1, 2]')
-    expect(apply(actions.edit({ kind: 'remove', pointer: `${timer}/other` }))).not.toContain(
-      'other'
-    )
+    expect(
+      apply(changesFor(flow.tape, { kind: 'remove', pointer: `${timer}/other` }))
+    ).not.toContain('other')
   })
 })
 
 describe('copies', () => {
+  it('keeps an event named __proto__ on the clipboard', () => {
+    const { actions, flow } = open('{"events":{"__proto__":{"trigger":"start"}}}')
+    const clip = actions.copy([flow.cardOf('__proto__', false)])
+    expect(Object.keys(clip!.events!)).toEqual(['__proto__'])
+    expect(clip!.events!['__proto__']).toEqual({ trigger: 'start' })
+  })
+
   it('gives copies new names, also where they mention each other', () => {
     const { actions, flow, apply } = open(ENTITY)
     const clip = actions.copy([
@@ -542,7 +554,7 @@ it('draws and edits each selected rider event independently when the schema arri
   expect(graph.wireCount).toBe(4)
   for (const [index, rider] of riders.entries()) {
     expect(graph.wireTo(wire(index))).toBe(leftPin(pin(rider.spawn_event)))
-    expect(flow.tape.pointer(flow.entryOfWire(wire(index)))).toBe(
+    expect(flow.tape.pointer(flow.links.entryOfWire(wire(index)))).toBe(
       '/components/minecraft:addrider/riders/' + index + '/spawn_event'
     )
   }

@@ -1,5 +1,5 @@
 import { createMemo } from '@solidjs/signals'
-import type { ModelOutlinerTreeModel, OutlinerElementRef } from '@salplabs/editor-model'
+import type { ModelOutlinerTreeModel, ModelElementRef } from '@salplabs/editor-model'
 import type { createGeometryCommands } from '../geometryCommands'
 import { plainGeometry } from '../geometryDraft'
 import type { useModelEditSession } from '../session/useModelEditSession'
@@ -27,23 +27,23 @@ export function createOutliner({
   elements: ReturnType<typeof useModelElementCommands>
   geometry: ReturnType<typeof createGeometryCommands>
 }) {
-  function rename(target: OutlinerElementRef, name: string) {
+  function rename(target: ModelElementRef, name: string) {
     const bone = selection.boneByName().get(target.bone)
     if (!bone || !/^\S+$/.test(name)) return
     if (target.kind === 'bone') {
       if (name !== target.bone && selection.boneByName().has(name)) return
       selection.selectBone(bone)
-      elements.renameBone(name)
+      elements.renameBone(name, bone)
     } else if (target.kind === 'locator') {
       if (name !== target.name && bone.locators?.[name]) return
       selection.selectLocator(bone, target.name)
-      elements.renameLocator(name)
+      elements.renameLocator(name, bone, target.name)
     }
   }
 
   const actions: ModelOutlinerTreeModel['actions'] = {
     switchSeedGeometry: session.switchSeedGeometry,
-    selectGeometry: index => void selection.setSelectedGeometryIndex(index),
+    selectGeometry: session.selectGeometry,
     setSelection: selection.setOutlinerSelection,
     startOutlinerDrag: dragAndDrop.startOutlinerDrag,
     clearOutlinerDropHint: dragAndDrop.clearOutlinerDropHint,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { taskProgress } from '~/shared/taskProgress'
+import { taskProgress } from '~/shell/taskProgress'
 import { flush } from '@solidjs/signals'
 import { flushPromises, mountOwner } from '../../test/owner'
 import { opfsEntry as entry } from '../../test/projectCatalog'
@@ -14,10 +14,10 @@ import type {
 import { PROTOCOL_VERSION } from '@salplabs/ide-runtime/protocol'
 import { decodeFrame, encodeFrame } from '@salplabs/protocol'
 import { prebootNativeWorkspace } from '@salplabs/ide-runtime/desktop/startup'
-import { useProjectWorkspace, type ProjectWorkspaceOptions } from './useProjectWorkspace'
-import { createIdeDocuments } from '../files/useIdeDocuments'
-import { createOpenProject, type OpenProject } from '~/utils/openProject'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { useProjectWorkspace } from './useProjectWorkspace'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
+import type { ActiveProject } from './activeProject'
+import { captureProjectOperation } from './projectOperation'
 
 const ports = vi.hoisted(() => ({
   runtime: 'web' as 'web' | 'tauri',
@@ -77,7 +77,7 @@ vi.mock('@salplabs/ide-runtime/browser', async original => ({
   importProjectMcaddon: ports.importMcaddon
 }))
 
-vi.mock('~/utils/startupMarks', () => ({
+vi.mock('~/shared/startupMarks', () => ({
   STARTUP_MARKS: { catalogReady: 'catalog-ready' },
   markStartup: ports.markStartup
 }))
@@ -121,12 +121,12 @@ afterEach(() => {
 })
 
 type Workspace = ReturnType<typeof useProjectWorkspace>
-const openProjects = new WeakMap<Workspace, OpenProject>()
+const openProjects = new WeakMap<Workspace, ActiveProject>()
 
 function setup({
-  openProject = createOpenProject(createIdeDocuments()),
+  openProject = createIdeDocuments().activeProject,
   ...options
-}: Partial<ProjectWorkspaceOptions> = {}) {
+}: Partial<Parameters<typeof useProjectWorkspace>[0]> = {}) {
   let workspace!: Workspace
   mounted.push(
     mountOwner(() => {
@@ -568,7 +568,7 @@ it('marks a standalone native recent missing when its folder was deleted', async
 it('restores the remembered native project without repeating folder checks or the catalog scan', async () => {
   nativeCatalog()
   ports.libraries.mockResolvedValue([])
-  const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
+  const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const workspace = setup({ initialProjectId: 'native' })
   await expect(workspace.initialProjectPlan).resolves.toMatchObject({ id: 'native', valid: true })
@@ -658,7 +658,7 @@ it('points a missing standalone project at its new folder and moves its favorite
 it('closes the open native project when its folder is gone after the window regains focus', async () => {
   nativeCatalog()
   ports.libraries.mockResolvedValue([])
-  const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
+  const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const workspace = setup()
   await flushPromises()
@@ -679,7 +679,7 @@ it('closes the open native project when its folder is gone after the window rega
 it('keeps a project open when the user declines closing it and does not ask again', async () => {
   nativeCatalog()
   ports.libraries.mockResolvedValue([])
-  const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
+  const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const closeMissingProject = vi.fn(async () => false)
   const workspace = setup()
@@ -700,7 +700,7 @@ it('keeps a project open when the user declines closing it and does not ask agai
 it('keeps the open project when the folder check itself fails', async () => {
   nativeCatalog()
   ports.libraries.mockResolvedValue([])
-  const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
+  const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const workspace = setup()
   await flushPromises()
@@ -753,10 +753,10 @@ it('refuses to locate a project in a folder without config.json or used by anoth
 
 it('switches the build mode in place without replacing the project or its documents', async () => {
   nativeCatalog()
-  const session = { dispose: vi.fn(async () => {}), setMode: vi.fn(async () => {}) }
+  const session = { dispose: vi.fn(async () => {}), configure: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValueOnce(session)
   const documents = createIdeDocuments()
-  const workspace = setup({ openProject: createOpenProject(documents) })
+  const workspace = setup({ openProject: documents.activeProject })
   await flushPromises()
   await workspace.openProject('native')
   await flushPromises()
@@ -767,8 +767,8 @@ it('switches the build mode in place without replacing the project or its docume
   const resource = documents.getResource('shared.json')!
   await resource.commit('{"dirty":true}', { allowInvalid: true })
 
-  await workspace.setBuildMode('production')
-  expect(session.setMode).toHaveBeenCalledWith('production')
+  await workspace.setBuildProfile('release', 'production')
+  expect(session.configure).toHaveBeenCalledWith({ profile: 'release' })
   expect(ports.openSession).toHaveBeenCalledOnce()
   expect(session.dispose).not.toHaveBeenCalled()
   expect(projectChanged).not.toHaveBeenCalled()
@@ -785,7 +785,7 @@ it('keeps the active mode when the session cannot switch', async () => {
   nativeCatalog()
   const session = {
     dispose: vi.fn(async () => {}),
-    setMode: vi.fn(async () => {
+    configure: vi.fn(async () => {
       throw new Error('Cannot switch mode')
     })
   }
@@ -794,7 +794,9 @@ it('keeps the active mode when the session cannot switch', async () => {
   await flushPromises()
   await workspace.openProject('native')
   const active = workspace.projectNow()?.session
-  await expect(workspace.setBuildMode('production')).rejects.toThrow('Cannot switch mode')
+  await expect(workspace.setBuildProfile('release', 'production')).rejects.toThrow(
+    'Cannot switch mode'
+  )
   expect(shown(workspace).buildMode).toBe('debug')
   expect(shown(workspace).error).toBe('Cannot switch mode')
   expect(workspace.projectNow()?.session).toBe(active)
@@ -806,7 +808,7 @@ it('revokes project operations on unmount and drains canonical resources before 
   const session = { dispose: vi.fn(async () => {}) }
   ports.openSession.mockResolvedValue(session)
   const documents = createIdeDocuments()
-  const workspace = setup({ openProject: createOpenProject(documents) })
+  const workspace = setup({ openProject: documents.activeProject })
   await flushPromises()
   await workspace.openProject('native')
   documents.openInBackground({ path: 'shared.json', content: '{}' })
@@ -1204,6 +1206,8 @@ it('restores a browser project from one check and leaves the running scan alone'
   scan.resolve({ projects: [saved], libraries: [] })
   await flushPromises()
 
+  expect(shown(workspace).catalogProjects[0]!.lastOpenedAt).toBeGreaterThan(saved.lastOpenedAt)
+
   // The user opening it again is a new question.
   await workspace.openProject(saved.id)
   await flushPromises()
@@ -1366,3 +1370,49 @@ it.each(['folder', 'new project', 'import'])(
     expect(workspace.projectNow()?.id).toBe('native')
   }
 )
+
+it('ignores a folder picked after the window closes', async () => {
+  nativeCatalog()
+  const picked = Promise.withResolvers<string>()
+  ports.pickImport.mockReturnValueOnce(picked.promise)
+  ports.openSession.mockResolvedValueOnce({ dispose: vi.fn(async () => {}) })
+  const workspace = setup()
+  await flushPromises()
+  const opening = workspace.openFolder()
+  await vi.waitFor(() => expect(ports.pickImport).toHaveBeenCalledOnce())
+  mounted.pop()!.unmount()
+  picked.resolve('/packs/late')
+  await opening
+  expect(ports.openSession).not.toHaveBeenCalled()
+  expect(workspace.projectNow()).toBeNull()
+})
+
+it('keeps the mode a native session opened with if the current project changes meanwhile', async () => {
+  nativeCatalog()
+  const workspace = setup()
+  await flushPromises()
+  const first = preparedProject('first')
+  first.session.configure = vi.fn(async () => {})
+  await activate(workspace, first)
+  const pending = Promise.withResolvers<{ dispose(): Promise<void> }>()
+  ports.openSession.mockReturnValueOnce(pending.promise)
+  ports.pickImport.mockResolvedValueOnce('/packs/next')
+  const opening = workspace.openFolder()
+  await vi.waitFor(() => expect(ports.openSession).toHaveBeenCalledOnce())
+  expect(ports.openSession.mock.calls[0]![1]).toEqual({ mode: 'debug' })
+  await workspace.setBuildProfile('ship', 'production')
+  pending.resolve({ dispose: vi.fn(async () => {}) })
+  await opening
+  expect(workspace.projectNow()?.buildMode).toBe('debug')
+})
+
+it('shows only the profile applied to the newly opened project', async () => {
+  const workspace = setup()
+  const first = preparedProject('first')
+  first.session.configure = vi.fn(async () => {})
+  await activate(workspace, first)
+  await workspace.setBuildProfile('ship', 'production')
+  expect(shown(workspace).buildProfile).toBe('ship')
+  await activate(workspace, preparedProject('next'))
+  expect(shown(workspace)).toMatchObject({ buildProfile: 'dev', buildMode: 'debug' })
+})

@@ -169,15 +169,15 @@ fn sources_only_a_build_reads_may_define_the_name() {
 /// Discovery has to keep the files that turn a check off.
 #[test]
 fn captured_projects_keep_the_sources_only_a_build_reads() {
-    use crate::workspace::{classify_workspace_path, WorkspacePathKind};
+    use crate::WorkspaceInput;
     for path in [
         "BP/items/gems.gen.ts",
         "BP/entities/zombie.yaml",
         "RP/models/zombie.bbmodel",
     ] {
         assert_ne!(
-            classify_workspace_path(path.into()),
-            WorkspacePathKind::Skip,
+            WorkspaceInput::builtin(path.into()),
+            WorkspaceInput::Skip,
             "{path}"
         );
     }

@@ -1,9 +1,10 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 import { createMemo } from 'solid-js'
 import type { MenuItem, OutlineNavAction, OutlineNavGroup } from '@salplabs/ui'
 import type { EffectKind } from '../shortNameRename'
 import type { EntityParts } from './entityParts'
 import type { PartActions } from './partActions'
-import { EFFECT_TRACKS, fileName } from './partsSelection'
+import { fileName } from './partsSelection'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
 /** A header's add button, or a menu of what it can add. */

@@ -3,15 +3,15 @@ import {
   createMcstructure,
   openMcstructureSession
 } from '@salplabs/ide-runtime/browser'
-import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
-import { loadWorldBlockLibrary } from '../shared/worldBlocks'
+import { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
+import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
 import { applyStructureOperations, parseBlockSpec } from './agentStructureOps'
 import { renderStructureViews } from './agentStructureRender'
 import type {
   StructureGrid,
   StructureSize,
   StructureToolkit
-} from '~/workbench/agent/structureToolkit'
+} from '~/workbench/agent/tools/structureToolkit'
 
 /** 64 × 256 × 64; one bounded block read in the Rust engine. */
 const MAX_BLOCKS = 1_048_576

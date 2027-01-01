@@ -10,7 +10,7 @@ import {
   paintOf
 } from '@salplabs/pegea'
 import type { HoverSection } from '@salplabs/pegea-lsp'
-import type { EditorFeature } from '../codeEditor/types'
+import type { EditorFeature } from '~/workbench/codeEditor/types'
 import type { ScriptDebugger } from './scriptDebugger'
 
 const CSS_TEXT = `

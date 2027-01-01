@@ -1,6 +1,6 @@
 import { strips } from '../src/worldGl'
 import { expect, it } from 'vite-plus/test'
-import { compileBedrockGeometry } from '../../model-viewer/lib/core/geometryCompiler'
+import { compileBedrockGeometry } from '../../model-viewer/src/core/geometryCompiler'
 import { corners, masks } from '../src/entityUniforms'
 import { uploadRows } from '../src/program'
 

@@ -1,12 +1,13 @@
+import { EFFECT_TRACKS } from '@salplabs/editor-model'
 import { type MenuItem } from '@salplabs/ui'
 import { setDescriptionValue } from '../entityDescriptionEdits'
 import type { NewPartKind } from '../modelSetup'
 import type { EffectKind } from '../shortNameRename'
-import { sameDocumentPath } from '../../../workbench/editor/documentIdentity'
+import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { entityDescription } from './entityParts'
 import { isObject, type Json } from './ModelLookShared'
 import { PART_LABELS, type SetupCardState } from './ModelSetup'
-import { EFFECT_TRACKS, fileName, showPart, type PartsSelection } from './partsSelection'
+import { fileName, showPart, type PartsSelection } from './partsSelection'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
 /**

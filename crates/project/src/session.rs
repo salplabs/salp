@@ -166,10 +166,6 @@ pub struct ProjectBuildHost {
     /// editor sessions serve.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     reuse_unread: bool,
-    /// The plan of a partial build, whose result still has to be merged into
-    /// the previous graph.
-    #[cfg(not(target_arch = "wasm32"))]
-    pending_partial: Option<crate::build::partial::PartialPlan>,
 }
 
 impl ProjectBuildHost {
@@ -191,8 +187,6 @@ impl ProjectBuildHost {
             verified_saved_revision: None,
             warning_free: false,
             outputs: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            pending_partial: None,
             reuse_unread: true,
         })
     }
@@ -214,8 +208,6 @@ impl ProjectBuildHost {
                 verified_saved_revision: None,
                 warning_free: stats.warnings.is_empty(),
                 outputs: Default::default(),
-                #[cfg(not(target_arch = "wasm32"))]
-                pending_partial: None,
                 reuse_unread: true,
             },
         ))
@@ -607,10 +599,6 @@ impl ProjectBuildHost {
         self.pending_changes.clear();
         self.verified_saved_revision = None;
         self.warning_free = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.pending_partial = None;
-        }
         self.inner = inner;
         Ok(())
     }
@@ -719,7 +707,6 @@ impl ProjectBuildHost {
             } else {
                 StampCheck::Full
             };
-            self.drop_pending_partial();
             match check {
                 StampCheck::Reused(stats) => {
                     self.inner.discard_pending_output();
@@ -775,18 +762,7 @@ impl ProjectBuildHost {
     /// speculative evaluation. A permit for the dropped prepare no longer
     /// commits.
     pub fn discard_prepared_build(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.drop_pending_partial();
         self.inner.discard_pending_output();
-    }
-
-    /// Forget a partial prepare that won't commit. Its graph holds only what
-    /// it loaded, so the next build starts over.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn drop_pending_partial(&mut self) {
-        if self.pending_partial.take().is_some() {
-            self.inner.mark_cold();
-        }
     }
 
     /// Authorize then publish a pending prepare. `permit` must match the prepare
@@ -806,21 +782,13 @@ impl ProjectBuildHost {
                 .check_cancelled()
                 .map_err(BuildError::from)
         });
-        #[cfg(not(target_arch = "wasm32"))]
-        let uncached = self
-            .inner
-            .pending_output
-            .as_ref()
-            .is_some_and(|p| p.rewrite);
-        let mut stats = self.inner.commit_pending_output(&gate).await?;
+        let committed = self.inner.commit_pending_output(&gate).await?;
+        let mut stats = committed.stats;
         self.inner.flush_profiled_cache(&mut stats).await;
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(plan) = self.pending_partial.take() {
+        if let Some(plan) = committed.partial {
             crate::build::partial::record_partial(&self.inner, pipeline, &stats, plan).await;
-            // The graph holds only what this build loaded: the next build starts over.
-            self.inner.mark_cold();
-            self.warning_free = false;
-        } else if !uncached {
+        } else if !committed.rewrite && self.inner.is_warmed() {
             crate::build::stamp::record_session(&self.inner, pipeline, &stats).await;
         }
         Ok(stats)
@@ -864,6 +832,7 @@ impl ProjectBuildHost {
     fn may_build_partially(&self) -> bool {
         self.reuse_unread
             && !self.inner.is_warmed()
+            && self.inner.pending_output.is_none()
             && self.pending_changes.is_empty()
             && !self.inner.record.inputs().view.has_overlays()
     }
@@ -911,11 +880,13 @@ impl ProjectBuildHost {
             || crate::build::partial::outdated(&self.inner, &plan)
         {
             self.inner.discard_pending_output();
-            self.inner.mark_cold();
             return Ok(None);
         }
         self.inner.cache.observe_matching(observed);
-        self.pending_partial = Some(plan);
+        let pending = self.inner.pending_output.as_mut().ok_or_else(|| {
+            BuildError::Other("Prepare finished without a pending output commit".into())
+        })?;
+        pending.partial = Some(plan);
         Ok(Some(stats))
     }
 

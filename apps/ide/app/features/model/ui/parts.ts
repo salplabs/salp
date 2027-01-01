@@ -1,7 +1,7 @@
 import {
   modelEditSessionDefinition,
   modelPreviewSessionDefinition
-} from '~/features/model/modelSessionDefinitions'
+} from '../modelSessionDefinitions'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { ModelEditor } from './ModelEditor'
 import { modelPane } from './modelPane'

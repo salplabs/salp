@@ -2,7 +2,7 @@ import { canvasDataUrl } from '~/shared/image/canvasDataUrl'
 import { TINT_COLORS, type BlockTextureStore, type LoadedBlockTexture } from './blockTextures'
 import { blockKey, type Face, type StudioBlock } from './studioTypes'
 import { createBlockModelIconRenderer } from './blockModelIcons'
-import { createSlots } from '~/utils/concurrencySlots'
+import { createSlots } from '~/shared/concurrencySlots'
 
 /** Items drawn as flat sprites instead of cubes (plants, torches, rails…). */
 const FLAT_ICON =
@@ -191,9 +191,10 @@ export function createBlockIconCache(
       const key = blockKey(block)
       const known = colors.get(key)
       if (known !== undefined) return known
+      const { signal } = renders
       void store.load(block, isFlatIcon(block.name) ? 'north' : 'up').then(
         texture => {
-          if (!texture || colors.has(key)) return
+          if (signal.aborted || !texture || colors.has(key)) return
           colors.set(key, texture.color)
           onReady?.()
         },

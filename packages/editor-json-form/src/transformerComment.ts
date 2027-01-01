@@ -8,7 +8,7 @@
  */
 
 /** One statement as the language server reports it (UTF-16 offsets). */
-export type TransformerStatementSource = {
+type TransformerStatementSource = {
   name: string
   arguments: string[]
   options: Record<string, string>
@@ -96,13 +96,13 @@ export function formatTransformerStatement(
 }
 
 /** A text read in small slices: either a string or an editor's rope. */
-export type TransformerSource = {
+type TransformerSource = {
   readonly length: number
   slice(from: number, to?: number): string
 }
 
 /** One local replacement for a transformer comment edit, and where everything is after it. */
-export type TransformerTextChange = {
+type TransformerTextChange = {
   readonly from: number
   readonly to: number
   readonly insert: string

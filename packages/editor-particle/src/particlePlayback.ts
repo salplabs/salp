@@ -47,67 +47,48 @@ type ParticleSeekController = {
 export function createParticleSeekController(
   seek: (time: number) => Promise<void> | void
 ): ParticleSeekController {
-  let pending: number | null = null
-  let draining = false
-  let cancelled = false
-  let generation = 0
-  let waiters: Array<{
-    generation: number
-    resolve: (completed: boolean) => void
-    reject: (error: unknown) => void
-  }> = []
+  function batch(time: number) {
+    let resolve!: (completed: boolean) => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<boolean>((done, fail) => {
+      resolve = done
+      reject = fail
+    })
+    return { time, promise, resolve, reject }
+  }
+  let active: ReturnType<typeof batch> | null = null
+  let pending: ReturnType<typeof batch> | null = null
 
   async function drain() {
-    if (draining) return
-    draining = true
-    try {
-      while (!cancelled && pending !== null) {
-        const target = pending
-        const requestGeneration = generation
-        pending = null
-        let failure: unknown
-        let failed = false
-        try {
-          await seek(target)
-        } catch (error) {
-          failed = true
-          failure = error
-        }
-        // Settle every request represented by this target, even on failure.
-        // A newer pending target can still recover the preview.
-        const completed = waiters.filter(waiter => waiter.generation <= requestGeneration)
-        waiters = waiters.filter(waiter => waiter.generation > requestGeneration)
-        for (const waiter of completed) {
-          if (failed) waiter.reject(failure)
-          else waiter.resolve(true)
-        }
+    while (pending) {
+      active = pending
+      pending = null
+      try {
+        await seek(active.time)
+        active.resolve(true)
+      } catch (error) {
+        active.reject(error)
       }
-    } finally {
-      draining = false
-      if (cancelled) {
-        for (const waiter of waiters) waiter.resolve(false)
-        waiters = []
-      }
+      active = null
     }
   }
 
   return {
     request(time) {
-      cancelled = false
-      const requestGeneration = ++generation
-      pending = time
-      const promise = new Promise<boolean>((resolve, reject) =>
-        waiters.push({ generation: requestGeneration, resolve, reject })
-      )
-      void drain()
-      return promise
+      if (pending) {
+        pending.time = time
+        return pending.promise
+      }
+      const next = batch(time)
+      pending = next
+      if (!active) void drain()
+      return next.promise
     },
     cancel() {
-      cancelled = true
+      // The active seek must finish before the next one can start.
+      active?.resolve(false)
+      pending?.resolve(false)
       pending = null
-      generation++
-      for (const waiter of waiters) waiter.resolve(false)
-      waiters = []
     }
   }
 }

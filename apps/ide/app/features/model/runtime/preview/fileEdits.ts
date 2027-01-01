@@ -1,6 +1,5 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
 import { editJsonc, type Jsonc } from '@salplabs/json-source'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'
 import { createStudioFileHistory } from '../../studioFileHistory'
 import type { PreviewBlock } from './block'
@@ -12,7 +11,8 @@ import type { PreviewSubject } from './subject'
 import type { PreviewHost } from './types'
 
 /** The brush saves PNG bytes, so it paints PNG textures only (not TGA or JPEG). */
-export const paintablePath = (path: string) => /\.png$/i.test(path) && !isReadonlyResourcePath(path)
+export const paintablePath = (path: string, files: PreviewHost['props']['files']) =>
+  /\.png$/i.test(path) && !!files && !files.isReadonly(path)
 
 /** Edits of the project files beside the open one: each is one undo step, and what it changed is drawn again. */
 export function createFileEdits(
@@ -157,7 +157,7 @@ export function createFileEdits(
         change: (image: ImageData, scale: number) => ImageData | null,
         texelWidth?: number
       ): Promise<string | null> => {
-        if (!props.files || !paintablePath(path))
+        if (!props.files || !paintablePath(path, props.files))
           return 'Only PNG textures in the project can change here.'
         let next: ImageData | null = null
         try {

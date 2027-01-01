@@ -2,8 +2,8 @@ import type {
   EditorRecoveryDraft,
   RestoredTabInput,
   SerializedEditorTab
-} from './editorTabRecovery'
-import type { IdeTab } from './ideTabs'
+} from '~/workbench/tabs/editorTabRecovery'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 
 /** The same for all tabs of an editor, or a function of the tab. */
 type PerTab<Tab, Value> = Value | { of(tab: Tab): Value }['of']
@@ -16,6 +16,12 @@ type Field<Tab> = keyof Tab & string
  */
 export type TabDefinition<Tab extends IdeTab = any> = {
   icon: PerTab<Tab, string>
+  /** Match the full view in this pane or in the entire workspace. Defaults to kind and path. */
+  reuse?: 'view' | 'workspace'
+  /** Refresh the contents of a reused view without changing its ID or pin. */
+  refresh?(tab: Tab, incoming: Tab): void
+  /** Used for a new tab when opening it without a title. */
+  defaultTitle?: string
   /** Titles are `Prefix · file name` with it. The tab bar shows both parts separately. */
   titlePrefix?: PerTab<Tab, string>
   /** Whether the editor can change files. */

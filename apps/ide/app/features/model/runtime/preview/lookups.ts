@@ -1,5 +1,5 @@
-import { createMissingAssets, type MissingAsset } from '~/shared/preview/missingAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { createMissingAssets, type MissingAsset } from '~/workbench/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 /** What the preview could not find, and whether it has to look again. */
 export function createPreviewLookups(context: () => ModelPreviewContext | null) {

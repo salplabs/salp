@@ -19,7 +19,7 @@ type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 export const FONT_SMOOTHING = '-webkit-font-smoothing'
 
 /** A place that no glyph has, because a glyph is never empty. */
-export const NO_GLYPH = 0
+const NO_GLYPH = 0
 
 /**
  * A canvas for one line of glyphs. Chromium takes 50 ms to start the first canvas that could be in

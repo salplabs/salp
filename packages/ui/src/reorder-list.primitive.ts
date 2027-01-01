@@ -1,17 +1,9 @@
-import {
-  createChange,
-  createReorder,
-  definePrimitive,
-  type ChangeDetails,
-  type ReorderDraft,
-  type ReorderReason
-} from '@ui-sdk/core'
+import { createReorder, definePrimitive, type ReorderDraft } from '@ui-sdk/core'
+import { listMove, type MoveListItem } from './list-move'
 
 type ReorderListOptions = {
   value?: string[]
-  onValueChange?: (value: string[], details: ChangeDetails<ReorderReason>) => void
-  /** Runs just before `onValueChange` with the item that was dropped somewhere new. */
-  onItemMove?: (move: { key: string; from: number; to: number }) => void
+  onItemMove?: MoveListItem
   disabled?: boolean
   itemLabel?: (key: string) => string | undefined
 }
@@ -24,7 +16,6 @@ export const reorderList = definePrimitive({
   name: 'reorder-list',
   options: {
     value: 'list',
-    onValueChange: 'callback',
     onItemMove: 'callback',
     disabled: 'boolean',
     itemLabel: 'callback'
@@ -40,20 +31,14 @@ export const reorderList = definePrimitive({
     disabled: options.disabled ?? false
   }),
   api: context => {
-    const change = createChange(context)
     const reorder = createReorder(context, {
       slot: 'item',
       key: 'value',
       draft: 'moving',
-      set: (value, details) => {
-        const { moving, value: before } = context.store.get()
-        if (moving)
-          context.options().onItemMove?.({
-            key: moving.key,
-            from: before.indexOf(moving.key),
-            to: value.indexOf(moving.key)
-          })
-        return change('value', value, details)
+      set: value => {
+        const move = listMove(context.store.get(), value)
+        if (move) context.options().onItemMove?.(value, move)
+        return false
       },
       disabled: () => context.store.get().disabled,
       label: key => context.options().itemLabel?.(key)

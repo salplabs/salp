@@ -1,11 +1,11 @@
 import { createEffect, createSignal, markRaw, onCleanup } from '@solidjs/signals'
 import { heldWhileHidden } from '@salplabs/ui/view-shown'
-import { projectMetadataIo } from '~/utils/projectMetadata'
-import type { ProjectLifetime } from '~/utils/projectOperation'
+import { projectMetadataIo } from '~/project/projectMetadata'
+import type { ProjectLifetime } from '~/project/projectOperation'
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 import type { EditorServices, FileServices } from '~/workbench/resources/editorServices'
-import { releaseFor } from '~/shared/preview/layeredFiles'
-import { previewReleaseRevision } from '~/shared/preview/previewReleaseRevision'
+import { releaseFor } from '~/workbench/preview/layeredFiles'
+import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
 
 import type { WorkspaceSources } from '@salplabs/ide-core/workspace'
 import {
@@ -35,7 +35,7 @@ import {
 } from '@salplabs/ide-runtime/browser'
 import { IMAGE_EXTENSIONS, type LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
 import type { AssetChangeListener } from '@salplabs/asset-source'
-import { isOpenedFilePath, type OpenedFileStore } from '~/utils/openedFiles'
+import { isOpenedFilePath, type OpenedFileStore } from './openedFiles'
 
 import {
   noFeatureVisual,
@@ -43,17 +43,20 @@ import {
   type ModelPreviewContext,
   type ParticlePreviewContext,
   type ImageEditContext
-} from '~/shared/preview/previewContext'
-import { createTexturePaletteStore, TEXTURE_PALETTE_FILE } from '~/shared/assets/texturePalettes'
-import { PreviewAssetStore } from '~/shared/preview/assetStore'
+} from '~/workbench/preview/previewContext'
+import {
+  createTexturePaletteStore,
+  TEXTURE_PALETTE_FILE
+} from '~/workbench/creation/texturePalettes'
+import { PreviewAssetStore } from '~/workbench/preview/assetStore'
 import {
   parseVanillaResourcePath,
   vanillaResourcePath
 } from '@salplabs/ide-runtime/vanilla-resource'
 import type { IdeDocuments } from './useIdeDocuments'
-import type { useLanguageService } from '../language/useLanguageService'
+import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectFiles } from './useProjectFiles'
-import type { useProjectWorkspace } from '../project/useProjectWorkspace'
+import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 
 const IMAGE_PATH = new RegExp(`\\.(?:${IMAGE_EXTENSIONS.join('|')})$`, 'i')
 
@@ -63,7 +66,7 @@ const IMAGE_PATH = new RegExp(`\\.(?:${IMAGE_EXTENSIONS.join('|')})$`, 'i')
  * `textures/blocks/stone`), or its `_opaque`/`_carried` variant, as
  * `Layers::texture_file` tries them. Other buffers are never copied or sent.
  */
-export function batchImageFilter(batch: BlockTextureBatch): (path: string) => boolean {
+function batchImageFilter(batch: BlockTextureBatch): (path: string) => boolean {
   const stems = new Set<string>()
   for (const reference of [...batch.frames, ...batch.sheets]) {
     const stem = reference.replace(/^\/+/, '').replace(IMAGE_PATH, '')
@@ -231,7 +234,7 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
           const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
           return files.saveBytes({ path }, bytes)
         }
-        const { writeStudioFile } = await import('~/utils/filePlan')
+        const { writeStudioFile } = await import('./filePlan')
         if (await writeStudioFile(operation, documents, publisher, path, content))
           options.fileCreated()
       })

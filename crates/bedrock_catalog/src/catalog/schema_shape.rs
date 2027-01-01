@@ -130,9 +130,7 @@ impl<'s> Shape<'s> {
         // A shape is of a value that nobody has written yet, so conditions are those of an empty
         // object. The members of an event, for example, depend on a target that has a default.
         let way = catalog.format_branch(schema).unwrap_or_else(|| {
-            schema
-                .get("if")
-                .filter(|_| !base.ends_with("/filter.json"))
+            traversal::location_condition(schema, base, false)
                 .and_then(applies_to_empty_object)
                 .and_then(|applies| schema.get(if applies { "then" } else { "else" }))
         });

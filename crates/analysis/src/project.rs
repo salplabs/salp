@@ -21,9 +21,7 @@ use salp_json::Indent;
 use salp_project_config::{parse_project_config, RequiresContext, RuleSet, StandardProjectConfig};
 use salp_revision::Revision;
 use salp_source::{FileSources, OutputProvenance, OutputState, SourceChanges, SourceInputs};
-use salp_workspace::{
-    classify_workspace_path_in, ExtensionFiles, ProjectLoaders, WorkspacePathKind,
-};
+use salp_workspace::{ExtensionFiles, ProjectLoaders, WorkspacePathKind};
 use web_time::Instant;
 
 use crate::workspace::{join_workspace_uri, relative_path_in, WorkspaceSnapshot};
@@ -988,8 +986,7 @@ impl Project {
         let files = self.extension_files(db);
         let tracked = |path: &str| {
             self.sources.disk(path).is_some()
-                || ((classify_workspace_path_in(path.into(), &files) == WorkspacePathKind::Text
-                    || self.loaders.reads(path.into()))
+                || ((self.loaders.classify(path.into(), &files) == WorkspacePathKind::Text)
                     && roots
                         .iter()
                         .flatten()

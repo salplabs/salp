@@ -6,8 +6,8 @@ import {
   untrack,
   type Accessor
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { packFolder } from '~/shared/vanillaPackPaths'
+import { createLifetime } from '~/shared/owner'
+import { packFolder } from '~/vanillaPacks/vanillaPackPaths'
 import { IMAGE_EXTENSIONS } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { imageBytesToPreviewUrl } from '~/shared/image/imageCodec'

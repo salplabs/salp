@@ -5,21 +5,21 @@ import {
   createSignal as createShallowCell,
   createEffect as observe
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { createModelEditTab } from './modelContracts'
 import type { ModelResource } from './modelEditorResource'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import type { FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
 import type { ResolvedAnimationAssets } from './types'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: vi.fn(),
   bedrockFileType: vi.fn()
 }))
@@ -199,8 +199,11 @@ describe('Model feature file openers', () => {
     expect(close).not.toHaveBeenCalled()
     expect(f.documents.tabs().find(tab => tab.id === text.tab.id)).toMatchObject({
       kind: 'file',
-      path: animationPath,
-      featureSlot: { groupKey: 'feature:cow', groupLabel: 'demo:cow' }
+      path: animationPath
+    })
+    expect(f.documents.tabGroups.groupForTab(text.tab.id)).toMatchObject({
+      featureKey: 'feature:cow',
+      label: 'demo:cow'
     })
     expect(
       f.documents
@@ -464,9 +467,9 @@ it.each([undefined, 'animation'])(
         kind: 'model-edit',
         path: ownerPath,
         animationPath,
-        initialTool: 'animate',
-        featureSlot: { memberPath: animationPath }
+        initialTool: 'animate'
       })
+      expect(documents.tabGroups.memberPath(studio.id)).toBe(animationPath)
       expect(documents.tabHost.sourcePaths(studio)).toEqual([ownerPath])
       expect(documents.tabHost.representedPaths(studio)).toContain(animationPath)
       expect(documents.tabGroups.memberTabIds(anchor.id)).toContain(studio.id)

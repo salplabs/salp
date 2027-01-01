@@ -8,6 +8,7 @@ import { createBlockModelIconRenderer } from '~/features/voxel-studio/engine/blo
 import type { BlockModelDefinition } from '~/features/voxel-studio/engine/blockModels'
 import {
   createBlockTextureStore,
+  type BlockTextureContext,
   type BlockTextureStore
 } from '~/features/voxel-studio/engine/blockTextures'
 import type { Face, StudioBlock } from '~/features/voxel-studio/engine/studioTypes'
@@ -16,16 +17,9 @@ import {
   loadVanillaModelCatalog
 } from '~/features/shared/vanillaModelCatalog'
 import { loadWorldBlockLibrary, type WorldBlocks } from '~/features/shared/worldBlocks'
-import { DEFAULT_BLOCK_VERSION } from '~/utils/blockVersion'
+import { DEFAULT_BLOCK_VERSION } from '~/workbench/creation/blockVersion'
 
-/** Reads a block icon draws through (layered). */
-export type BlockIconContext = {
-  vanillaVersion?: import('@salplabs/ide-runtime/protocol').VanillaVersion
-  /** Layered reads, for images the service leaves to the client (JPEG, WebP). */
-  readBytes?: (path: string) => Promise<Uint8Array>
-  /** Block texture tiles for a batch of references, decoded by the service; the same path worlds draw with. */
-  requestBlockTextures?: import('@salplabs/ide-runtime/browser').RequestBlockTextures
-  /** The layered index's block library; without it, the release's alone. */
+export type BlockIconContext = BlockTextureContext & {
   requestWorldBlocks?: () => Promise<WorldBlocks>
 }
 
@@ -66,8 +60,7 @@ function iconCache(context: BlockIconContext): Promise<IconRenderer> {
       ([blocks]) => {
         const store = createBlockTextureStore({
           context: () => context,
-          library: () => blocks.library,
-          libraryReady: () => Promise.resolve()
+          library: () => blocks.library
         })
         return { store, models: createBlockModelIconRenderer(store), blocks }
       }

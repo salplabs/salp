@@ -1,4 +1,4 @@
-import { jsonFormSessionDefinition } from '~/features/json-form/jsonFormSessionDefinition'
+import { jsonFormSessionDefinition } from '../jsonFormSessionDefinition'
 import { editorParts } from '~/workbench/editor/defineEditor'
 import { jsonFormPane } from './jsonFormPane'
 import { JsonVisualEditor } from './JsonVisualEditor'

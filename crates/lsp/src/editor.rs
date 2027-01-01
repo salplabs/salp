@@ -69,9 +69,11 @@ impl EditorMessage {
         let (raw, text) = rest
             .split_at_checked(word(EDITOR_COMMAND_URI_LENGTH) as usize)
             .ok_or_else(invalid)?;
-        let uri = crate::escape_non_ascii_uri(std::str::from_utf8(raw).map_err(|_| invalid())?)
-            .parse()
-            .map_err(|_| invalid())?;
+        let uri = crate::dispatcher::escape_non_ascii_uri(
+            std::str::from_utf8(raw).map_err(|_| invalid())?,
+        )
+        .parse()
+        .map_err(|_| invalid())?;
         let id = word(EDITOR_COMMAND_ID);
         match header[EDITOR_COMMAND_KIND] {
             EDITOR_COMMAND_EDIT => Ok(Self::Edit(DidChangeTextDocumentParams {
@@ -113,51 +115,58 @@ impl EditorMessage {
             _ => Err(invalid()),
         }
     }
-    pub fn method(&self) -> Option<&str> {
-        match self {
-            Self::Rpc(v) => v.get("method")?.as_str(),
-            Self::Edit(_) => Some("textDocument/didChange"),
-            Self::Colors { .. } => Some("textDocument/semanticTokens/range"),
-            Self::Completion { .. } => Some(COMPLETION),
-        }
-    }
-    pub fn uri(&self) -> Option<&str> {
-        match self {
-            Self::Rpc(v) => v.pointer("/params/textDocument/uri")?.as_str(),
-            Self::Edit(p) => Some(p.text_document.uri.as_str()),
-            Self::Colors { uri, .. } => Some(uri.as_str()),
-            Self::Completion { params, .. } => {
-                Some(params.text_document_position.text_document.uri.as_str())
-            }
-        }
-    }
+}
+
+#[derive(Default)]
+pub struct EditorDispatch {
+    pub replies: Vec<EditorReply>,
+    pub document: Option<crate::DocumentEvent>,
+    pub initialized: bool,
+    pub reschedule: bool,
 }
 
 impl Dispatcher {
-    pub fn handle_editor(&mut self, message: EditorMessage) -> Vec<EditorReply> {
+    pub fn handle_editor(&mut self, message: EditorMessage) -> EditorDispatch {
+        let mut result = EditorDispatch::default();
         let replies = match message {
             EditorMessage::Completion { id, params } => {
                 let uri = &params.text_document_position.text_document.uri;
                 let language = self.analysis.supported_document(uri.as_str());
                 if !language.is_some_and(|(language, _)| language == Language::Script) {
-                    return vec![EditorReply::Menu(self.completion(params).pack(id))];
+                    result.replies = vec![EditorReply::Menu(self.completion(params).pack(id))];
+                    return result;
                 }
                 // The TypeScript compiler answers with JSON of its own.
                 self.handle_deferred_encoded(serde_json::json!({
                     "jsonrpc": crate::rpc::JSONRPC, "id": id, "method": COMPLETION, "params": params
                 }))
             }
-            EditorMessage::Rpc(v) => self.handle_deferred_encoded(v),
+            EditorMessage::Rpc(v) => {
+                let method = v.get("method").and_then(Value::as_str);
+                result.initialized = method == Some("initialize");
+                // Completion, resolve and hover leave all deadlines unchanged.
+                result.reschedule = !matches!(
+                    method,
+                    Some(COMPLETION | "completionItem/resolve" | "textDocument/hover")
+                );
+                let (out, accepted) = self.deferred(v, crate::outbound::Encoding::Json);
+                result.document = accepted;
+                out
+            }
             EditorMessage::Edit(params) => {
+                result.reschedule = true;
                 self.defer_diagnostics = true;
-                let out = self.did_change(params);
+                let (out, accepted) = self.did_change(params);
+                result.document = accepted;
                 self.defer_diagnostics = false;
                 out.into_iter().map(Outbound::value).collect()
             }
             EditorMessage::Colors { id, uri, range } => {
+                result.reschedule = true;
                 let uri = uri.to_string();
                 let Some((_, version)) = self.analysis.supported_document(&uri) else {
-                    return vec![EditorReply::Rpc(Outbound::colors(id, &[]))];
+                    result.replies = vec![EditorReply::Rpc(Outbound::colors(id, &[]))];
+                    return result;
                 };
                 if cfg!(target_arch = "wasm32") {
                     let data = self.analysis.semantic_token_data(
@@ -167,7 +176,8 @@ impl Dispatcher {
                             (range.end.line, range.end.character),
                         )),
                     );
-                    return vec![EditorReply::Rpc(Outbound::colors(id, &data))];
+                    result.replies = vec![EditorReply::Rpc(Outbound::colors(id, &data))];
+                    return result;
                 }
                 let due = self
                     .diagnostics
@@ -187,7 +197,8 @@ impl Dispatcher {
                 Vec::new()
             }
         };
-        replies.into_iter().map(EditorReply::Rpc).collect()
+        result.replies = replies.into_iter().map(EditorReply::Rpc).collect();
+        result
     }
 }
 

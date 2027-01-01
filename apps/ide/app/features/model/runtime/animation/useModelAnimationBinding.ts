@@ -21,22 +21,15 @@ import { clipsView, playbackView, timelineView } from './views'
 
 /** Connects the parts of the Animate panel: clips, keys, events and their playback. */
 export function useModelAnimationBinding(options: ModelAnimationBindingOptions) {
-  const viewer = createTimelineViewer(options)
+  const viewer = createTimelineViewer(options.getPreviewPanel)
   const active = createActiveClip(options)
   const clock = createAnimationClock(options, { active })
   const keys = createKeySelection(options, { active, clock })
   const onion = createOnionSkin(options, { viewer, active, clock, keys })
   const transport = useAnimationTransport({
     selectedAnimation: options.selectedAnimation,
-    playingAnimationIds: clock.playingAnimationIds,
-    setPlayingAnimationIds: clock.setPlayingAnimationIds,
-    pausedAnimationIds: clock.pausedAnimationIds,
-    setPausedAnimationIds: clock.setPausedAnimationIds,
-    animateTime: clock.animateTime,
-    setAnimateTime: clock.setAnimateTime,
-    setAnimateLength: clock.setAnimateLength,
+    clock,
     activeClip: active.clip,
-    duration: clock.duration,
     getViewer: viewer.current,
     shouldRefreshOnTick: onion.enabled,
     onRefresh: onion.refresh,
@@ -54,8 +47,21 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     viewerClips
   })
   const animation = createAnimationDocument(options, { viewer, clock, transport, viewerClips })
-  const events = createAnimationEvents(options, { active, clock, keys, seeking, animation })
-  const poses = createAnimationPoses(options, { viewer, clock, keys, animation })
+  const events = createAnimationEvents(options.setAnimateStatus, {
+    active,
+    clock,
+    keys,
+    seeking,
+    animation
+  })
+  const poses = createAnimationPoses(options, {
+    viewer,
+    clock,
+    keys,
+    animation,
+    transport,
+    seeking
+  })
   const keyCommands = createKeyCommands(options, {
     active,
     clock,
@@ -78,7 +84,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     animation,
     events
   })
-  const layout = createTimelineLayout(options)
+  const layout = createTimelineLayout(options.persistModelEditLayout)
   const panel = createAnimatePanel(options, {
     viewer,
     clock,
@@ -108,7 +114,7 @@ export function useModelAnimationBinding(options: ModelAnimationBindingOptions) 
     clock,
     keys,
     transport,
-    capturePoses: poses.capture,
+    applyViewportPose: poses.applyViewportPose,
     applyDocument: animation.apply,
     selectedClip: animation.selected,
     replaceClip: animation.replaceClip,

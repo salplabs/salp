@@ -1,9 +1,7 @@
 import { createMemo } from '@solidjs/signals'
 import {
   animationChannelLanes,
-  animationEventRows,
-  animationEventTimes,
-  animationEvents,
+  animationEventTimeline,
   keyframeTimesFromClip,
   type AnimationTransformChannel
 } from '@salplabs/editor-model'
@@ -15,7 +13,10 @@ export function createActiveClip({
   animationDocument,
   bones,
   isElementLocked
-}: ModelAnimationBindingOptions) {
+}: Pick<
+  ModelAnimationBindingOptions,
+  'selectedAnimation' | 'animationDocument' | 'bones' | 'isElementLocked'
+>) {
   const clip = createMemo(() => {
     const id = selectedAnimation()
     return (id && animationDocument()?.animations[id]) || null
@@ -57,9 +58,10 @@ export function createActiveClip({
         locked: isElementLocked(detail.bone)
       }))
   })
-  const eventTimes = createMemo(() => animationEventTimes(clip()))
-  const events = createMemo(() => animationEvents(clip()))
-  const eventRows = createMemo(() => animationEventRows(clip()))
+  const timeline = createMemo(() => animationEventTimeline(clip()))
+  const eventTimes = () => timeline().times
+  const events = () => timeline().events
+  const eventRows = () => timeline().rows
 
   return {
     clip,

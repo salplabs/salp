@@ -3,9 +3,9 @@ import { savesText } from '../../test/savedFiles'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { createLifetime } from '~/runtime/owner'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createIdeDocuments } from './useIdeDocuments'
+import { createLifetime } from '~/shared/owner'
+import type { EditorFiles } from './editorFiles'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import { createClosing } from './closing'
@@ -39,7 +39,7 @@ function fixture() {
     closeFile: vi.fn(async (tabId: string) => void documents.closeTab(tabId)),
     formatForSave: vi.fn(async (_path: string) => true),
     saveAll: vi.fn(),
-    captureRevert: (): ReturnType<EditorCommands['captureRevert']> => null
+    captureRevert: (): ReturnType<EditorFiles['captureRevert']> => null
   }
   const onFolderMissing = vi.fn<Workspace['onFolderMissing']>()
   const onReplace = vi.fn<Workspace['onReplace']>()
@@ -48,7 +48,7 @@ function fixture() {
       lifetime: { onEnd: documents.subscribeActivation },
       workspace: { projectNow: () => opened, onFolderMissing, onReplace },
       documents,
-      editor: () => editor,
+      editor,
       recovery,
       flushOverlays: async () => {},
       toast: { add: vi.fn() }
@@ -622,3 +622,21 @@ it.each(['discard', 'cancel'] as const)(
     expect(revert).toHaveBeenCalledTimes(answer === 'discard' ? 2 : 1)
   }
 )
+
+it('waits for the last tab edit before saving and closing the batch', async () => {
+  const { closing, editor, documents, tab, resource, edit } = await openFile()
+  await edit('first')
+  closing.request([tab.id])
+  await vi.waitFor(() => expect(closing.questionNow()?.files).toEqual(['a.ts']))
+  const gate = Promise.withResolvers<void>()
+  editor.flushTab.mockImplementationOnce(async () => {
+    await gate.promise
+    await edit('last')
+  })
+  const saving = closing.answer('save')
+  expect(documents.groupStore.getTab(tab.id)).toBe(tab)
+  gate.resolve()
+  await saving
+  expect(resource.diskBaseline()).toBe('last')
+  expect(documents.groupStore.getTab(tab.id)).toBeUndefined()
+})

@@ -1,4 +1,4 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeDialogueTab extends IdeTabBase {
   kind: 'dialogue'
@@ -24,13 +24,13 @@ export function createDialogueTab(input: IdeDialogueTabInput): IdeDialogueTab {
   }
 }
 
-export type DialogueEditorCapabilities = {
+type DialogueEditorCapabilities = {
   addScene?: () => void
   duplicateScene?: () => void
   deleteScene?: () => void
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     dialogue: IdeDialogueTab
   }

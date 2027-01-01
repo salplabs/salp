@@ -170,10 +170,10 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
     let planned = all_files
         .iter()
         .map(|path| {
-            let kind = salp_lsp::classify_workspace_path(path);
+            let kind = salp_analysis::WorkspaceInput::builtin(path);
             (path.clone(), Some(1), kind)
         })
-        .filter(|(_, _, kind)| !matches!(kind, salp_lsp::WorkspacePathKind::Skip))
+        .filter(|(_, _, kind)| !matches!(kind, salp_analysis::WorkspaceInput::Skip))
         .collect();
     let excluded = SourceExclusions::new(fs, Some(config)).await;
     scopes.push((
@@ -188,7 +188,7 @@ async fn admitted(fixture: &Fixture) -> Vec<(&'static str, BTreeSet<String>)> {
         )
         .await
         .into_iter()
-        .map(|(path, _)| path.to_string())
+        .map(|(path, _, _)| path.to_string())
         .collect(),
     ));
     scopes.push((

@@ -26,7 +26,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['app/**/*.test.ts'],
-          exclude: ['app/features/*/ui/**'],
+          exclude: ['app/**/ui/**'],
           setupFiles
         }
       },
@@ -52,10 +52,8 @@ export default defineConfig({
           name: 'dom',
           environment: 'jsdom',
           include: [
-            'app/features/*/ui/**/*.test.ts',
-            'app/features/*/ui/**/*.test.tsx',
-            'solid/**/*.test.ts',
-            'solid/**/*.test.tsx',
+            'app/**/ui/**/*.test.ts',
+            'app/**/*.test.tsx',
             'sidecar/**/*.test.ts',
             'sidecar/**/*.test.tsx'
           ],

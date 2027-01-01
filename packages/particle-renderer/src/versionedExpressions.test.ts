@@ -57,7 +57,11 @@ it('normalizes versioned sizes, custom directions, curves, colors and events', a
   try {
     const instance = await runtime.loadEffect({ path: 'versioned.json', source })
     expect(instance.particles).toHaveLength(1)
-    expect(instance.emitterVariables).toMatchObject({ created: 1, spawned: 1, ordinary: 1 })
+    expect(instance.expressions.emitterVariables).toMatchObject({
+      created: 1,
+      spawned: 1,
+      ordinary: 1
+    })
     runtime.advance(1 / 60)
     expect(instance.particles[0]!.variables.curve).toBeCloseTo(3)
   } finally {

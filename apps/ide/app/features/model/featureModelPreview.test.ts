@@ -7,9 +7,9 @@ import {
   copyParticlePreviewSettings,
   DEFAULT_PARTICLE_PREVIEW_SETTINGS
 } from '@salplabs/editor-particle'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import * as codec from '~/shared/image/imageCodec'
-import { createParticleStageEntity } from '../particle/runtime/particleStageEntity'
+import { createParticleStageEntity } from '~/features/particle/runtime/particleStageEntity'
 import { mountFeatureModelView } from './featureModelPreview'
 
 afterEach(() => vi.restoreAllMocks())

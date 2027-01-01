@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import { salpDrag, type SalpDragPayload } from '../drag'
+import { salpDrag, type SalpDragPayload } from './drag'
 
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
 

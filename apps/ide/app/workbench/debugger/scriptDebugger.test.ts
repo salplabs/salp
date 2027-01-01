@@ -1,5 +1,5 @@
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DebuggerRequest } from '@salplabs/ide-runtime/protocol'
@@ -89,6 +89,38 @@ const kinds = (requests: DebuggerRequest[]) =>
   requests.map(r => (r.type === 'command' ? `command:${r.command}` : r.type))
 
 describe('guided debugger session', () => {
+  it('cancels a restart while the previous debugger is detaching', async () => {
+    vi.useFakeTimers()
+    const detach = Promise.withResolvers<void>()
+    const mc = fakeMinecraft({ detach: () => detach.promise })
+    const build = vi.fn(async () => {})
+    const debug = createScriptDebugger(mc.send, vi.fn(), context({ build }))
+    await debug.start()
+    const restart = debug.start()
+    await debug.dispose()
+    detach.reject(new Error('old detach failed'))
+    await restart
+    expect(build).toHaveBeenCalledOnce()
+    expect(debug.snapshot()).toMatchObject({ status: 'idle', error: '' })
+  })
+
+  it('does not resume a replacement session when old breakpoint setup completes', async () => {
+    vi.useFakeTimers()
+    const pause = Promise.withResolvers<void>()
+    const mc = fakeMinecraft({ setPauseOnExceptions: () => pause.promise })
+    const debug = createScriptDebugger(mc.send, vi.fn(), context())
+    debug.configureSettings({ pauseOnExceptions: true })
+    const start = debug.start()
+    await vi.waitFor(() => expect(kinds(mc.requests)).toContain('setPauseOnExceptions'))
+    await debug.dispose()
+    debug.configureSettings({ pauseOnExceptions: false })
+    await debug.start()
+    pause.resolve()
+    await start
+    expect(kinds(mc.requests).filter(kind => kind === 'command:resume')).toHaveLength(1)
+    await debug.dispose()
+  })
+
   it('builds, waits for Minecraft, configures, sets saved breakpoints, then resumes', async () => {
     vi.useFakeTimers()
     let built = false

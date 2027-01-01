@@ -1,14 +1,14 @@
 import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { McStructurePreview, McStructureSession } from '@salplabs/ide-runtime/protocol'
 import { openWorldSession } from '@salplabs/ide-runtime/browser/world'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { isEditableTab } from '~/workbench/editor/tabs'
+import { isEditableTab } from '~/workbench/tabs/tabs'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { trackResourceWork } from '~/workbench/resources/resourcePendingWork'
@@ -20,9 +20,9 @@ import { structureSessionDefinition, structureActionAdapter } from './structureS
 import type { StructureResource } from './structureResource'
 import { createJigsawEditor } from './jigsaw/createJigsawEditor'
 import { acquireJigsawPreviewResource } from './structureResource'
-import { createWorldTab } from '../world/worldContracts'
-import { worldSessionDefinition, worldActionAdapter } from '../world/worldSessionDefinition'
-import type { WorldPreviewResource } from '../world/worldResource'
+import { createWorldTab } from '~/features/world/worldContracts'
+import { worldSessionDefinition, worldActionAdapter } from '~/features/world/worldSessionDefinition'
+import type { WorldPreviewResource } from '~/features/world/worldResource'
 
 vi.mock('@salplabs/ide-runtime/browser/world', async importOriginal => {
   const actual = await importOriginal<typeof import('@salplabs/ide-runtime/browser/world')>()
@@ -182,7 +182,7 @@ describe('Spatial feature ownership', () => {
     const first = workspace.openEditorTab(createWorldTab(input)).tab
     const firstSession = host.acquire(first)
     const resource = firstSession.resources[0] as WorldPreviewResource
-    await resource.listChunks()
+    await resource.open()
     workspace.createGroupBeside(workspace.focusedGroupId(), 'after')
     const second = workspace.openEditorTab(createWorldTab(input)).tab
     const secondSession = host.acquire(second)
@@ -199,7 +199,7 @@ describe('Spatial feature ownership', () => {
     const close = opened.close
     await host.close(first.id)
     expect(close).not.toHaveBeenCalled()
-    await resource.listChunks()
+    await resource.open()
     await host.close(second.id)
     expect(close).toHaveBeenCalledOnce()
   })

@@ -1,10 +1,11 @@
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createSignal } from '@solidjs/signals'
 
 import { describe, expect, it } from 'vitest'
-import { registerSidebarPane } from '../utils/sidebarPanes'
+import { useIdeSidebarLayout } from './sidebar/useIdeSidebarLayout'
+import { registerSidebarPane } from './sidebar/sidebarPanes'
 import { useIdePanels as createIdePanels } from './useIdePanels'
 const newLifetime = trackLifetimes()
 function useIdePanels(options?: Parameters<typeof createIdePanels>[0]) {
@@ -26,60 +27,63 @@ describe('useIdePanels', () => {
     const panels = useIdePanels()
     await whenSettled()
     expect(panels.activePanel()).toBe('library')
-    expect(panels.sidebarContent()).toBeNull()
+    expect(panels.regionPanes().left).toBeNull()
 
     panels.onProjectOpened()
     await whenSettled()
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
     expect(panels.activePanel()).toBe('editor')
 
     panels.showPanel('editor')
     await whenSettled()
     expect(panels.activePanel()).toBe('editor')
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
 
     panels.onProjectClosed()
     await whenSettled()
     expect(panels.activePanel()).toBe('library')
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
   })
 
   it('toggles sidebar content from the activity rail', async () => {
     const panels = useIdePanels()
     panels.onProjectOpened()
     await whenSettled()
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
 
-    panels.toggleSidebar('explorer')
+    const { toggleSidebarPane } = useIdeSidebarLayout({ panels, canOpen: () => true })
+    toggleSidebarPane('explorer')
     await whenSettled()
-    expect(panels.sidebarContent()).toBeNull()
+    expect(panels.regionPanes().left).toBeNull()
 
-    panels.toggleSidebar('explorer')
+    toggleSidebarPane('explorer')
     await whenSettled()
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
   })
 
   it('toggles worlds sidebar content from the activity rail', async () => {
     const panels = useIdePanels()
     panels.onProjectOpened()
-    panels.toggleSidebar('worlds')
+    const { toggleSidebarPane } = useIdeSidebarLayout({ panels, canOpen: () => true })
+    toggleSidebarPane('worlds')
     await whenSettled()
-    expect(panels.sidebarContent()).toBe('worlds')
+    expect(panels.regionPanes().left).toBe('worlds')
     expect(panels.activePanel()).toBe('worlds')
 
-    panels.toggleSidebar('worlds')
+    toggleSidebarPane('worlds')
     await whenSettled()
-    expect(panels.sidebarContent()).toBeNull()
+    expect(panels.regionPanes().left).toBeNull()
   })
 
   it('opens the agent in the right island next to the explorer', async () => {
     const panels = useIdePanels()
     panels.onProjectOpened()
-    panels.toggleSidebar('agent')
+    const { toggleSidebarPane } = useIdeSidebarLayout({ panels, canOpen: () => true })
+    toggleSidebarPane('agent')
     await whenSettled()
     expect(panels.regionPanes()).toEqual({ left: 'explorer', right: 'agent' })
 
-    panels.toggleSidebar('agent')
+    toggleSidebarPane('agent')
     await whenSettled()
     expect(panels.regionPanes()).toEqual({ left: 'explorer', right: null })
   })
@@ -114,7 +118,7 @@ describe('useIdePanels', () => {
 
     panels.onProjectOpened()
     await whenSettled()
-    expect(panels.sidebarContent()).toBe('explorer')
+    expect(panels.regionPanes().left).toBe('explorer')
     expect(panels.activePanel()).toBe('editor')
   })
 

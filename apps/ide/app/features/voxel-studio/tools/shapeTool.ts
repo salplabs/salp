@@ -116,7 +116,6 @@ export function createShapeTool(host: ToolHost): StudioTool {
   }
 
   return {
-    id: 'shape',
     pointerDown(pointer) {
       if (phase === 'height') {
         void build()

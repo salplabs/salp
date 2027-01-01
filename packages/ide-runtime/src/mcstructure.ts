@@ -1,10 +1,11 @@
+import { toStructureCreateRequest } from './structureRequests'
 import type {
   McStructureBlock,
   McStructureEdit,
   McStructurePreview,
   McStructureSize
 } from './contracts'
-import { detectRuntimeKind } from './runtimeKind'
+import { worldService } from './runtimeService'
 
 export type { McStructurePathOptions } from './mcstructurePath'
 export { validateMcstructurePath } from './mcstructurePath'
@@ -43,40 +44,45 @@ export type McStructureSession = {
 }
 
 export async function parseMcstructure(bytes: Uint8Array): Promise<McStructurePreview> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { parseNativeMcstructure } = await import('./tauriAdapter')
-    return parseNativeMcstructure(bytes)
-  }
-  const { parseWebMcstructure } = await import('./webAdapter')
-  return parseWebMcstructure(bytes)
+  const [client, { normalizeStructurePreview }] = await Promise.all([
+    worldService(),
+    import('./structureService')
+  ])
+  return normalizeStructurePreview(
+    await client.request({
+      domain: 'world',
+      request: { type: 'parseStructure', contents: bytes }
+    })
+  )
 }
 
 export async function createMcstructure(options: McStructureCreateOptions): Promise<Uint8Array> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { createNativeMcstructure } = await import('./tauriAdapter')
-    return createNativeMcstructure(options)
-  }
-  const { createWebMcstructure } = await import('./webAdapter')
-  return createWebMcstructure(options)
+  const client = await worldService()
+  return (
+    await client.request({
+      domain: 'world',
+      request: { type: 'createStructure', ...toStructureCreateRequest(options) }
+    })
+  ).contents
 }
 
 export async function applyMcstructureEdits(
   bytes: Uint8Array,
   edits: McStructureEdit[]
 ): Promise<Uint8Array> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { applyNativeMcstructureEdits } = await import('./tauriAdapter')
-    return applyNativeMcstructureEdits(bytes, edits)
-  }
-  const { applyWebMcstructureEdits } = await import('./webAdapter')
-  return applyWebMcstructureEdits(bytes, edits)
+  const client = await worldService()
+  return (
+    await client.request({
+      domain: 'world',
+      request: { type: 'applyStructureEdits', contents: bytes, edits }
+    })
+  ).contents
 }
 
 export async function openMcstructureSession(bytes: Uint8Array): Promise<McStructureSession> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { openNativeMcstructureSession } = await import('./tauriAdapter')
-    return openNativeMcstructureSession(bytes)
-  }
-  const { openWebMcstructureSession } = await import('./webAdapter')
-  return openWebMcstructureSession(bytes)
+  const [client, { openServiceStructureSession }] = await Promise.all([
+    worldService(),
+    import('./structureService')
+  ])
+  return openServiceStructureSession(client, bytes)
 }

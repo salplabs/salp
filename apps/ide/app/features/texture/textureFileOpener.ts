@@ -1,4 +1,4 @@
-import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/shared/fileOpeners'
+import type { FileOpenerDefinition, FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 

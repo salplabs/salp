@@ -1,6 +1,6 @@
 import { createRoot, getOwner, isDisposed } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createBinaryResource } from './binaryResource'
 
 const bytes = (value: number) => new Uint8Array([value])

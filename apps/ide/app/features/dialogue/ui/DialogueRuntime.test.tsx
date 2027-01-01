@@ -3,10 +3,10 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { flush } from 'solid-js'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { within } from '@testing-library/dom'
-import { whenSettled as settledTick } from '~/runtime/settled'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
+import { whenSettled as settledTick } from '~/shared/settled'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
 import { dialogueActionAdapter } from '../dialogueActionAdapter'
-import type { EditorSession } from '../../../workbench/editor/editorDefinitions'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import { DialogueEditor } from './DialogueEditor'
 
 beforeEach(() => {
@@ -121,6 +121,10 @@ it('opens a file with the panels as its last tab left them', async () => {
     })
     return {
       panels: f.adapter.handle()!.panels!,
+      mapVisible() {
+        const { open, collapsed } = f.adapter.handle()!.panels!.snapshot!()
+        return open.map === true && !collapsed.map
+      },
       close() {
         view.unmount()
         f.dispose()
@@ -128,12 +132,12 @@ it('opens a file with the panels as its last tab left them', async () => {
     }
   }
   const first = await open()
-  const wasOpen = first.panels.isVisible('map')
+  const wasOpen = first.mapVisible()
   first.panels.toggle('map')
   first.close()
   const again = await open()
   cleanups.push(again.close)
-  expect(again.panels.isVisible('map')).toBe(!wasOpen)
+  expect(again.mapVisible()).toBe(!wasOpen)
 })
 it('admits only after canonical context arrives and captures final handle state before revoking retired commands', async () => {
   const f = await documentStudioFixture(

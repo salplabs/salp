@@ -21,7 +21,7 @@ export interface Lexer {
   readonly findBrackets?: BracketFinder
 }
 
-export type BracketFinder = (
+type BracketFinder = (
   text: string,
   from: number,
   to: number,

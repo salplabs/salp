@@ -6,15 +6,15 @@ import {
   LOOK_PROPS,
   type ButtonKind,
   type ButtonProps,
-  type IconButtonProps,
-  type Tone
-} from './primitives'
+  type IconButtonProps
+} from './button'
+import { type Tone } from './appearance'
 import { ownProps } from './rest'
 import * as toggleStyles from './toggle-button.styles'
 import { joinToolbar, useInToolbar } from './toolbar-context'
 import { classes } from './classes'
 
-export type ToggleActiveAppearance = 'primary' | 'neutral'
+type ToggleActiveAppearance = 'primary' | 'neutral'
 type ToggleState = {
   /** Neutral raised chrome keeps semantic color on the active icon only. */
   activeAppearance?: ToggleActiveAppearance
@@ -24,7 +24,7 @@ type ToggleState = {
   pressed: boolean
   onPressedChange: (pressed: boolean) => void
 }
-export type ToggleButtonProps = Omit<ButtonProps, 'active' | 'aria-pressed'> & ToggleState
+type ToggleButtonProps = Omit<ButtonProps, 'active' | 'aria-pressed'> & ToggleState
 export type IconToggleButtonProps = Omit<IconButtonProps, 'active' | 'aria-pressed'> & ToggleState
 
 const STATE_PROPS = [

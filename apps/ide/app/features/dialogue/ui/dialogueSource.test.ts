@@ -1,7 +1,7 @@
 import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 import { createDialogueStudio } from '../runtime/createDialogueStudio'
 import { parseDialogueModel, type DialogueScene } from '../model'
 

@@ -1,7 +1,7 @@
 import { errorMessage } from './debuggerSession'
 import { createValues } from './debuggerValues'
 
-export type WatchResult = { value: string; type?: string; reference?: number; error?: boolean }
+type WatchResult = { value: string; type?: string; reference?: number; error?: boolean }
 
 /** Expressions that are evaluated at every pause. */
 export function createWatches(options: {

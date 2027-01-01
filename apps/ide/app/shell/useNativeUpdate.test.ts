@@ -1,9 +1,9 @@
 import { flush } from '@solidjs/signals'
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeUpdate } from '@salplabs/protocol'
-import { createTaskProgress } from '~/shared/taskProgress'
+import { createTaskProgress } from './taskProgress'
 import { createNativeUpdater, type NativeUpdaterOptions } from './useNativeUpdate'
-import { createToastQueue } from './useToast'
+import { createToastQueue } from './notifications/useToast'
 
 const update: NativeUpdate = {
   version: '0.2.0',

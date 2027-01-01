@@ -4,16 +4,17 @@ Development of the app in `apps/ide`. See the [Solid rules](solid-frontend.md) f
 
 ## Extension points
 
-Paths are relative to `apps/ide/app`, except `solid/`, which is in `apps/ide`.
+Paths are relative to `apps/ide/app`. The [Solid rules](solid-frontend.md#structure) list its folders.
 
 | To add | Edit |
 | --- | --- |
-| A command | An `IdeAction` in `utils/actions.ts`, used by menus, toolbars, shortcuts and command search |
-| A way to open a file | `shared/fileOpeners.ts`, also used by **Open With** |
-| A setting | `utils/idePreferences.ts`. Settings creates the control from the definition |
-| A sidebar pane | `utils/sidebarPanes.ts`, and a panel in `solid/panels/` |
+| A command | An `IdeAction` in `shell/actions/actions.ts`, used by menus, toolbars, shortcuts and command search |
+| A way to open a file | `files/fileOpeners.ts`, also used by **Open With** |
+| A setting | `settings/idePreferences.ts`. Settings creates the control from the definition |
+| A sidebar pane | Put the model in its area and call `definePanel` in `ui/sidebar.tsx` there. Give it the activity item, model factory, lazy view and any badge. Add the definition to `session/workbench/sidebarPanels.ts` in navigation order. Explorer loads at startup. |
+| An output tab | Export the view as the default in its area's `ui/` folder. Next to it, write an `OutputTab` with its label, scope, lazy import and any activity indicator. Add it to `session/workbench/outputTabs.ts` in tab order. |
 | A panel in an editor | `defineEditorPanels`. Change size and visibility through its layout controller |
-| An editor | `solid/editors.ts`, and a folder for it in `app/features/` |
+| An editor | `features/editors.ts`, and a folder for it in `features/` |
 
 ## Add an editor
 

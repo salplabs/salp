@@ -1,12 +1,23 @@
+import type { EditorActionAdapter } from '~/workbench/editor/editorDefinitions'
+import { editorPanelsOf } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import {
+  createRuntimeLocalActionGroups,
+  markGroupsRequiresEditorFocus
+} from '~/workbench/editor/localActionSources'
 import type { PaneCommands } from '~/workbench/editor/editorRegistry'
 import { STUDIO_KEYBINDS } from './studioKeybinds'
 import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorActions'
-import type { EditorPanelActionState } from '~/workbench/panels/editorPanels'
+import type { EditorPanelActionState } from '~/workbench/editorPanels/editorPanels'
 import { VOXEL_STUDIO_PANELS } from './studioPanels'
-import { STUDIO_TOOLS } from './studioToolList'
-import type { CameraView, StudioToolId } from './engine/studioTypes'
+import {
+  studioToolOf,
+  STUDIO_TOOLS,
+  needsEditableSource,
+  type StudioToolId
+} from './studioToolList'
+import type { CameraView } from './engine/studioTypes'
 
-export type VoxelStudioActionState = {
+type VoxelStudioActionState = {
   panels?: EditorPanelActionState
   tool: StudioToolId
   editable: boolean
@@ -14,6 +25,39 @@ export type VoxelStudioActionState = {
   layer?: 'primary' | 'secondary'
   /** Inspection-only documents (jigsaw previews) have no building tools. */
   inspectOnly?: boolean
+}
+
+export function voxelActionAdapter(
+  namespace: 'world' | 'structure'
+): EditorActionAdapter<VoxelStudioActionState> {
+  const getState: EditorActionAdapter<VoxelStudioActionState>['getState'] = (
+    viewState,
+    session
+  ) => {
+    const panels = editorPanelsOf(viewState)
+    const tool = studioToolOf(viewState)
+    const tab = session?.tab
+    if (namespace === 'world') return { panels, tool, editable: tab?.kind === 'world' }
+    return {
+      panels,
+      tool,
+      layer: viewState.selectedLayer === 'secondary' ? 'secondary' : 'primary',
+      editable: tab?.kind === 'structure' && tab.mode === 'edit',
+      inspectOnly: tab?.kind === 'structure' && !/\.mcstructure$/i.test(tab.path)
+    }
+  }
+  return {
+    getState,
+    writeState(viewState, state) {
+      if (namespace === 'structure') viewState.selectedLayer = state.layer
+    },
+    createGroups: (context, state) =>
+      markGroupsRequiresEditorFocus([
+        ...createRuntimeLocalActionGroups(context),
+        ...createVoxelStudioActions(namespace, state, context.pane ?? null)
+      ]),
+    createSettingsGroups: () => createVoxelStudioActions(namespace, getState({}), null)
+  }
 }
 
 const VIEWS: Array<{ id: CameraView; title: string; icon: string }> = [
@@ -54,7 +98,7 @@ export function createVoxelStudioActions(
     surfaces: { tabBar: false },
     control: 'toggle',
     pressed: () => activeTool() === tool.id,
-    disabled: () => !editable() && tool.id !== 'select' && tool.id !== 'pick',
+    disabled: () => !editable() && needsEditableSource(tool.id),
     run: run(() => {
       voxel()?.setTool?.(tool.id)
       voxel()?.focusViewport?.()

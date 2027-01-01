@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::FutureExt;
+use salp_analysis::WorkspaceInput;
 use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_project_config::extension::EXTENSION_ROOT;
 use salp_protocol::{HostError, LspOutsideChanges, WorkspaceFileChange};
 use salp_workspace::{
-    classify_workspace_path, classify_workspace_path_in, ExtensionFiles, ProjectLoaders,
-    SourceContent, SourceExclusions, WorkspacePathKind, WorkspaceSources,
+    ExtensionFiles, ProjectLoaders, SourceContent, SourceExclusions, WorkspaceSources,
 };
 
 use super::closed_lsp_session;
@@ -26,16 +26,13 @@ use crate::workspace_sources::WorkspaceRoots;
 
 const CONFIG: &str = "config.json";
 
-/// A file as it is on disk, without contents if it is gone.
-pub(super) type LoadedFile = (Utf8PathBuf, Option<SourceContent>);
-
 /// What other programs did to the files of the project.
 #[derive(Default)]
 pub(super) struct OutsideFiles {
     pub(super) removed: Vec<String>,
     /// Files the index knows only by name, or by other contents than text.
-    pub(super) assets: Vec<LoadedFile>,
-    pub(super) texts: Vec<LoadedFile>,
+    pub(super) assets: Vec<salp_lsp::WatchedFile>,
+    pub(super) texts: Vec<salp_lsp::WatchedFile>,
 }
 
 /// The files the index has at and below a path, with their saved text.
@@ -221,14 +218,17 @@ impl Plan {
             if !salp_analysis::accepts_workspace_change(path.as_str(), || false) {
                 continue;
             }
-            match classify_workspace_path_in(&path, extensions) {
-                WorkspacePathKind::Asset => assets.push(path),
-                WorkspacePathKind::Skip if !loaders.reads(&path) => {}
-                _ => texts.push((path, None, WorkspacePathKind::Text)),
+            match WorkspaceInput::in_project(&path, extensions, loaders) {
+                WorkspaceInput::Path | WorkspaceInput::Bytes => assets.push(path),
+                WorkspaceInput::Skip => {}
+                WorkspaceInput::Text => texts.push((path, None, WorkspaceInput::Text)),
             }
         }
         let assets = outside.news(fs, assets).await.into_iter();
-        let assets = assets.map(|path| (path, None, WorkspacePathKind::Asset));
+        let assets = assets.map(|path| {
+            let kind = WorkspaceInput::asset(path.as_str());
+            (path, None, kind)
+        });
         for path in &self.removed {
             outside.note(path.as_str().into(), None);
         }
@@ -423,7 +423,10 @@ impl LanguageSessions {
             .map(|change| salp_fs::normalize_slashes(change.path.trim_start_matches('/')))
             .filter(|path| {
                 is_extension_path(path)
-                    || classify_workspace_path(path.as_str().into()) == WorkspacePathKind::Asset
+                    || matches!(
+                        WorkspaceInput::builtin(path.as_str().into()),
+                        WorkspaceInput::Path | WorkspaceInput::Bytes
+                    )
             })
             .map(Utf8PathBuf::from)
             .collect::<Vec<_>>();

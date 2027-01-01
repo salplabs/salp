@@ -22,4 +22,4 @@ export type {
 } from './editorResourceTypes'
 export { createProjectDocumentResource, createDocumentResource } from './documentResource'
 export { createReadonlyResource, createPreviewResource } from './previewResource'
-export { historyControllerFor } from '../editor/history'
+export { historyControllerFor } from '~/workbench/editor/history'

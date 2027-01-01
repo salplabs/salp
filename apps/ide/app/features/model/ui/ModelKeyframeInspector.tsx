@@ -14,7 +14,8 @@ import {
   ToolbarButton,
   classes
 } from '@salplabs/ui'
-import { ANIMATION_EVENT_TRACK_NAMES } from '@salplabs/editor-model'
+import { eventTracks } from '../runtime/animation/eventTracks'
+import { ANIMATION_EVENT_TRACK_NAMES, isEventTrack } from '@salplabs/editor-model'
 import type { TimelinePoseDetail } from '../runtime/animation/useAnimationTimeline'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 import { IdentifierField } from './ModelIdentifierField'
@@ -31,11 +32,6 @@ const AXES = [
   ['Y', 'var(--salp-success)'],
   ['Z', 'var(--salp-info)']
 ] as const
-const TRACK_LABELS: Record<string, string> = {
-  timeline: 'Timeline',
-  sound_effects: 'Sound effects',
-  particle_effects: 'Particle effects'
-}
 export function ModelKeyframeInspector(props: {
   api: ModelController
   /** The entity, whose particle and sound short names an effect keyframe picks from. */
@@ -496,18 +492,12 @@ export function ModelKeyframeInspector(props: {
       >
         <header class="flex items-center gap-1.5 border-b border-[var(--salp-border)] px-2 py-1.5">
           <Icon
-            name={
-              t().eventDraftTrack === 'sound_effects'
-                ? 'volume-2'
-                : t().eventDraftTrack === 'particle_effects'
-                  ? 'sparkles'
-                  : 'flag'
-            }
+            name={eventTracks[t().eventDraftTrack].icon}
             size="xs"
             class="shrink-0 text-[var(--salp-accent)]"
           />
           <strong class="min-w-0 flex-1 truncate font-semibold text-[var(--salp-text-highlighted)]">
-            {TRACK_LABELS[t().eventDraftTrack] ?? t().eventDraftTrack} event
+            {eventTracks[t().eventDraftTrack].title} event
           </strong>
           <ToolbarButton
             label="Close event inspector"
@@ -524,12 +514,7 @@ export function ModelKeyframeInspector(props: {
               value={t().eventDraftTrack}
               options={ANIMATION_EVENT_TRACK_NAMES.map(value => ({ value, label: value }))}
               onValueChange={value => {
-                if (
-                  ANIMATION_EVENT_TRACK_NAMES.includes(
-                    value as (typeof ANIMATION_EVENT_TRACK_NAMES)[number]
-                  )
-                )
-                  t().setEventDraftTrack(value as (typeof ANIMATION_EVENT_TRACK_NAMES)[number])
+                if (isEventTrack(value)) t().setEventDraftTrack(value)
               }}
             />
             <Input

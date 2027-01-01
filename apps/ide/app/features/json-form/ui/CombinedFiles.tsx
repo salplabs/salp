@@ -17,8 +17,8 @@ import {
   type FileChoices
 } from '../buildSettings'
 import type { JsonPane } from '../jsonPane'
-import { baseName } from '../../../utils/fileTree'
-import { showMessage } from '../../../utils/showMessage'
+import { baseName } from '~/workbench/explorer/fileTree'
+import { showMessage } from '~/shell/notifications/showMessage'
 import { FormIssues } from './FormIssues'
 import { MOST_RESULTS, SearchButton } from './SearchButton'
 

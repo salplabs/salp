@@ -13,9 +13,9 @@ import {
   type QueryKind,
   type ScenarioQuery,
   type ScenarioValues
-} from '~/shared/scenario/scenario'
+} from '~/workbench/studio/scenario'
 
-export * from '~/shared/scenario/scenario'
+export * from '~/workbench/studio/scenario'
 
 /** Queries playback owns, or the runtime answers itself. */
 const RUNTIME_QUERIES = new Set([

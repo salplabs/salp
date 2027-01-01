@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import type { BlockTextureStore } from './blockTextures'
+import type { BlockTextureStore, LoadedBlockTexture } from './blockTextures'
 import { createBlockIconCache } from './blockIcons'
 import type { StudioBlock } from './studioTypes'
 
@@ -72,4 +72,18 @@ it('drops queued renders when cleared', async () => {
   test.held.shift()!()
   await settle()
   expect(test.fake.model).toHaveBeenCalledOnce()
+})
+
+it('ignores a delayed color from the previous block library', async () => {
+  const { store: textures } = store()
+  const previous = Promise.withResolvers<LoadedBlockTexture | null>()
+  vi.mocked(textures.load).mockReturnValueOnce(previous.promise)
+  const icons = createBlockIconCache(textures)
+  const redraw = vi.fn()
+  expect(icons.color(block('stone'), redraw)).toBeNull()
+  icons.clear()
+  previous.resolve({ color: 0xffffff } as LoadedBlockTexture)
+  await settle()
+  expect(redraw).not.toHaveBeenCalled()
+  expect(icons.color(block('stone'))).toBeNull()
 })

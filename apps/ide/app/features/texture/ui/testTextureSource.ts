@@ -1,8 +1,8 @@
 import { createSignal } from '@solidjs/signals'
-import type { EditorSession } from '../../../workbench/editor/editorDefinitions'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import type { ImageEditPanelProps } from '../texturePane'
 import type { TextureResource, TextureSetResource } from '../textureEditorResource'
-import { showSession } from '../../../../solid/runtime/editor/pane.fixture'
+import { showSession } from '~/workbench/editor/pane.fixture'
 import type { TexturePaneModel } from './contracts'
 import { texturePane } from './texturePane'
 

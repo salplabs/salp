@@ -17,7 +17,7 @@ export type IconRegistry = {
   register(collection: IconCollection): () => void
 }
 
-export type IconRegistryOptions = {
+type IconRegistryOptions = {
   /** Trusted local assets supplied by the host; the UI never chooses a remote provider. */
   load?(name: string): Promise<IconData | undefined>
 }

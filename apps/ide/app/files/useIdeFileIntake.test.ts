@@ -2,7 +2,7 @@ import { editorServices } from '../../test/editorServices'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { savesText } from '../../test/savedFiles'
 // @vitest-environment jsdom
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 
 import { flushPromises, mountOwner } from '../../test/owner'
@@ -10,9 +10,9 @@ import { flushPromises, mountOwner } from '../../test/owner'
 import { flush } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { classifyBedrockFile } from '@salplabs/ide-runtime/browser'
-import { createOpenedFileStore, type OpenedFile } from '~/utils/openedFiles'
-import { filesFromDrop } from '~/utils/browserOpenedFiles'
-import { listenFileLaunch, pickOpenedFiles } from '~/utils/fileLaunch'
+import { createOpenedFileStore, type OpenedFile } from './openedFiles'
+import { filesFromDrop } from './browserOpenedFiles'
+import { listenFileLaunch, pickOpenedFiles } from './fileLaunch'
 import { createIdeDocuments } from './useIdeDocuments'
 import {
   createEditorDefinitionRegistry,
@@ -24,11 +24,11 @@ vi.mock('@salplabs/ide-runtime/browser', async original => ({
   ...(await original<typeof import('@salplabs/ide-runtime/browser')>()),
   classifyBedrockFile: vi.fn()
 }))
-vi.mock('~/utils/fileLaunch', () => ({
+vi.mock('./fileLaunch', () => ({
   listenFileLaunch: vi.fn(async () => vi.fn()),
   pickOpenedFiles: vi.fn(async () => [])
 }))
-vi.mock('~/utils/browserOpenedFiles', () => ({ filesFromDrop: vi.fn(async () => []) }))
+vi.mock('./browserOpenedFiles', () => ({ filesFromDrop: vi.fn(async () => []) }))
 
 const cleanup: (() => Promise<void>)[] = []
 beforeEach(() => {

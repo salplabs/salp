@@ -38,11 +38,18 @@ const DOMAIN_CAPABILITY: Partial<Record<Request['domain'], HostCapability>> = {
 }
 
 /** Typed desktop request; negotiates the protocol and the domain's capability first. */
-export async function tauriServiceRequest<K extends Request>(req: K): Promise<ResponseFor<K>> {
+export async function tauriServiceRequest<K extends Request>(
+  req: K,
+  signal?: AbortSignal
+): Promise<ResponseFor<K>> {
+  signal?.throwIfAborted()
   if (!(req.domain === 'project' && req.request.type === 'protocolInfo')) {
     const { ensureNativeProtocol } = await import('./nativeProtocol')
-    const capability = DOMAIN_CAPABILITY[req.domain]
+    const capability =
+      req.domain === 'project' && req.request.type === 'parseConfig'
+        ? 'build'
+        : DOMAIN_CAPABILITY[req.domain]
     await ensureNativeProtocol(capability ? [capability] : [])
   }
-  return createDesktopServiceClient().request(req)
+  return createDesktopServiceClient().request(req, signal)
 }

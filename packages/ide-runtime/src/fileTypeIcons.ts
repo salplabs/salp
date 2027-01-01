@@ -7,8 +7,31 @@
 
 import fileTypeIconsData from './generated/fileTypeIcons.json'
 import packTypesData from './generated/packTypes.json'
-import { toIconName } from './iconify'
 import { normalizeProjectPath } from './paths'
+
+/** Convert Bridge / Iconify collection names to Salp `i-collection-name` icon ids. */
+export function toIconName(name: string | null | undefined): string {
+  const raw = (name ?? '').trim()
+  if (!raw) {
+    return 'i-lucide-file'
+  }
+  if (raw.startsWith('i-')) {
+    return raw
+  }
+  // Bridge stores `mdi-cube-outline`; the icon id is `i-mdi-cube-outline`.
+  if (raw.startsWith('mdi-') || raw.startsWith('lucide-') || raw.startsWith('simple-icons-')) {
+    return `i-${raw}`
+  }
+  // Bare Iconify `collection:name` → `i-collection-name`
+  if (raw.includes(':')) {
+    const [collection, ...rest] = raw.split(':')
+    const icon = rest.join(':')
+    if (collection && icon) {
+      return `i-${collection}-${icon}`
+    }
+  }
+  return 'i-lucide-file'
+}
 
 export type FileIconAppearance = {
   /** Iconify id, e.g. `i-mdi-cube-outline`. */

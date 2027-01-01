@@ -6,7 +6,7 @@ import {
   ColorModeButton,
   ConfirmationDialog,
   Count,
-  DropdownMenu,
+  Menu,
   MenuToolbar,
   TabGroupHeader,
   type ConfirmationTicket
@@ -30,7 +30,7 @@ export function CommandExample() {
             <Button tone="primary" variant="solid" icon="hammer">
               Build pack
             </Button>
-            <DropdownMenu
+            <Menu
               ariaLabel="More build actions"
               groups={[
                 [

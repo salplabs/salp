@@ -6,7 +6,7 @@ import {
   type ResolveConnectedAnimationPathsOptions
 } from './modelResourceSources'
 import * as previewAssets from './previewAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
 vi.mock('./previewAssets', () => ({
   resolvePreviewAssetsFromCache: vi.fn()

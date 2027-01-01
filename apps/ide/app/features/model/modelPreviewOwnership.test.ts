@@ -7,7 +7,7 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import type { PreviewResource } from '~/workbench/resources/editorResources'
 import { createModelEditTab, createModelPreviewTab } from './modelContracts'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => 'geometry',
   resolveBedrockFileType: async () => 'geometry'
 }))

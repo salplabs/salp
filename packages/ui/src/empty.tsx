@@ -1,9 +1,9 @@
 import { children, createUniqueId, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { classes } from './classes'
 
-export type EmptyProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'> & {
+type EmptyProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'title'> & {
   title?: JSX.Element
   description?: JSX.Element
   icon?: string

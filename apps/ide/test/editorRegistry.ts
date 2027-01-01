@@ -1,19 +1,19 @@
 import type {
   SessionDefinition,
   EditorDefinitionRegistry
-} from '../app/workbench/editor/editorDefinitions'
+} from '~/workbench/editor/editorDefinitions'
 import {
   agentReviewSessionDefinition,
   agentSessionDefinition
-} from '../app/workbench/agent/agentSessionDefinition'
-import { featureStudioSessionDefinition } from '../app/featureStudio/featureStudioSessionDefinition'
-import { extensionSessionDefinition } from '../app/extensions/uiExtensionTabs'
+} from '~/workbench/agent/agentSessionDefinition'
+import { featureStudioSessionDefinition } from '~/features/featureStudio/featureStudioSessionDefinition'
+import { extensionSessionDefinition } from '~/extensions/uiExtensionTabs'
 import {
   audioSessionDefinition,
   diffSessionDefinition,
   fileSessionDefinition
-} from '../app/workbench/editor/builtinSessionDefinitions'
-import { editorCatalog } from '../app/workbench/editor/editorCatalog'
+} from '~/workbench/editor/builtinSessionDefinitions'
+import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 export const workbenchSessionDefinitions: readonly SessionDefinition[] = [
   agentSessionDefinition,

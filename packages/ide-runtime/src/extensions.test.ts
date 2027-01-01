@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
+import { EXTENSION_JSON_LIMIT } from './extensionJson'
 import {
-  EXTENSION_JSON_LIMIT,
   discoverExtensions,
   scopedExtensionStore,
   type ExtensionSnapshot,
@@ -353,19 +353,9 @@ describe('extension discovery', () => {
       'salp/extensions/demo/manifest.json': manifest('demo'),
       'salp/extensions/demo/themes/theme.json': theme
     })
-    const scoped = scopedExtensionStore({
-      list: path => backing.list(`salp/extensions/${path}`),
-      readText: path => backing.readText(path),
-      remove: path => backing.remove(path),
-      readBytes: async () => new Uint8Array(),
-      writeText: async () => {},
-      writeBytes: async () => {},
-      createFile: async () => {},
-      createDirectory: async () => {},
-      rename: async () => {},
-      copy: async () => {},
-      exists: async () => true
-    })
+    const scoped = scopedExtensionStore(backing)
+    expect(await scoped.list()).toEqual([{ name: 'demo', path: 'demo', kind: 'directory' }])
+    expect(await scoped.readText('demo/manifest.json')).toBe(manifest('demo'))
     await scoped.remove('demo')
     await expect(backing.readText('salp/extensions/demo/manifest.json')).rejects.toThrow()
   })

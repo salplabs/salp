@@ -26,7 +26,7 @@ const FEWEST_HIDDEN = 4
 /** A block has at most this many removed lines, so that long ones appear in parts. */
 const LINES_PER_BLOCK = 50
 
-export interface DiffViewOptions extends EditorViewOptions {
+interface DiffViewOptions extends EditorViewOptions {
   readonly language: Language
   /** Lets the user comment on a line of the new text. Lines count from 1. */
   onComment?(line: number, text: string): void

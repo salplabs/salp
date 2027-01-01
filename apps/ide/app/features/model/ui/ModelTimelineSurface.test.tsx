@@ -2,7 +2,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
 import { ModelTimelineSurface } from './ModelTimelineSurface'
-import type { TimelineSurfaceTrack } from '../../timeline/timelineContracts'
+import type { TimelineSurfaceTrack } from '~/features/timeline/timelineContracts'
 
 function pointer(target: Element, type: string, values: Record<string, unknown>) {
   const event = new Event(type, { bubbles: true, cancelable: true })

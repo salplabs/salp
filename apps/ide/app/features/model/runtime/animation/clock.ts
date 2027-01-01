@@ -5,7 +5,10 @@ import type { ActiveClip } from './activeClip'
 
 /** Where the playhead is, how long the clip is, and which clips play. */
 export function createAnimationClock(
-  { storedModelView, sidePanel }: ModelAnimationBindingOptions,
+  {
+    storedModelView,
+    sidePanel
+  }: Pick<ModelAnimationBindingOptions, 'storedModelView' | 'sidePanel'>,
   { active }: { active: ActiveClip }
 ) {
   const storedTime = storedModelView.animateTime

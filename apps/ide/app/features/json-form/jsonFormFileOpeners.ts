@@ -1,6 +1,6 @@
 import { createJsonFormTab } from './jsonFormContracts'
-import { openSourceDocument } from '~/shared/documentOpeners'
-import type { FileOpenerDefinition } from '~/shared/fileOpeners'
+import { openSourceDocument } from '~/files/documentOpeners'
+import type { FileOpenerDefinition } from '~/files/fileOpeners'
 
 export const jsonFormFileOpeners: readonly FileOpenerDefinition[] = [
   {

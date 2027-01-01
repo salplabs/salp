@@ -1,3 +1,4 @@
+import { createDialoguePreview } from './dialoguePreview'
 import { createEffect, getContext } from '@solidjs/signals'
 import { ViewShown } from '@salplabs/ui/view-shown'
 import { EditorDocument } from '@salplabs/pegea/document'
@@ -5,22 +6,17 @@ import { Edits } from '@salplabs/json-source/tape'
 import { DialogueSource, type RowPatch } from './dialogueSource'
 import { type SceneRows } from './dialogueRows'
 import { createSignal, createMemo, onCleanup, untrack } from '@solidjs/signals'
-import { requestTranslationFiles } from '@salplabs/ide-runtime/browser'
 import { loadScaffoldCatalog } from '@salplabs/ide-runtime/browser/hub'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/protocol'
-import { whenSettled } from '~/runtime/settled'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
+import { whenSettled } from '~/shared/settled'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
 
-import type { FeatureRuntime } from '../../studio/runtime/featureRuntime'
+import type { FeatureRuntime } from '~/workbench/studio/runtime/featureRuntime'
 import type { DialogueEditorActionState } from '../dialogueActions'
 import { DIALOGUE_PANEL_DESCRIPTORS } from '../dialoguePanels'
 import {
-  DEFAULT_DIALOGUE_FORMAT_VERSION,
   formatStructuredCommand,
-  parseLangFileKeys,
   parseStructuredCommand,
-  renderDialogueText,
-  transitionsForButton,
   updateStructuredCommandTarget,
   type DialogueButton,
   type DialogueDiagnostic,
@@ -50,7 +46,6 @@ export function createDialogueStudio({
   runtime: FeatureRuntime
   callbacks(): DialogueStudioProps | undefined
 }) {
-  const toast = { add: runtime.notify }
   const documentResource = runtime.document
   const actionState = createMemo(
     () => props.actionState as DialogueEditorActionState | null | undefined
@@ -60,7 +55,6 @@ export function createDialogueStudio({
   const [commandTab, setCommandTab] = createSignal<'open' | 'close'>('open')
   const [sourceError, setSourceError] = createSignal<string | null>(null)
   const [selectedDiagnosticButton, setSelectedDiagnosticButton] = createSignal<number | null>(null)
-  const [previewInitiator, setPreviewInitiator] = createSignal('Player')
   const [referenceStatus, setReferenceStatus] = createSignal<string | null>(null)
   type PlainTextRequest =
     | { scope: 'scene'; field: 'npc_name' | 'text' }
@@ -87,7 +81,6 @@ export function createDialogueStudio({
   }
   const scenes = () => snapshot().scenes
   const tagRevision = createMemo(() => snapshot().tagRevision)
-  const keyRevision = createMemo(() => snapshot().keyRevision)
   const issueRevision = createMemo(() => snapshot().issueRevision)
   const [selection, select] = createSignal<{ index: number; owner?: object }>({
     index: actionState()?.selectedSceneIndex ?? 0
@@ -133,54 +126,13 @@ export function createDialogueStudio({
   const selectedSceneDiagnostics = createMemo(
     () => snapshot().items[selectedSceneIndex()]?.issues ?? []
   )
-  const documentLangKeys = createMemo(() => {
-    keyRevision()
-    return [...file().keys.keys()]
+  const preview = createDialoguePreview(props, runtime, {
+    file,
+    snapshot,
+    selectedScene,
+    selectedSceneIndex,
+    setSelectedSceneIndex
   })
-  const previewTranslationValues = createMemo(() =>
-    documentLangKeys().map(translate => ({ translate }))
-  )
-  const previewLocale = runtime.previewLocale
-  const { translations: previewTranslations } = runtime.translations({
-    values: () => previewTranslationValues(),
-    connection: () => props.lspConnection,
-    uri: () => props.lspUri,
-    locale: () => previewLocale()
-  })
-  const previewContext = createMemo(() => ({
-    initiator: previewInitiator() || 'Player',
-    keybinds: { 'key.jump': 'Space' },
-    translations: previewTranslations()
-  }))
-  const projectLangKeys = createMemo(
-    async () => {
-      const connection = props.lspConnection,
-        uri = props.lspUri,
-        readText = props.modelPreviewContext?.readText
-      if (!connection || !uri || !readText) return [] as string[]
-      try {
-        const result = await requestTranslationFiles(connection)
-        const keys = await Promise.all(
-          result.files
-            .filter(file => file.path)
-            .map(async file => {
-              try {
-                return parseLangFileKeys(await readText(file.path!))
-              } catch {
-                return []
-              }
-            })
-        )
-        return [...new Set(keys.flat())].sort()
-      } catch {
-        return [] as string[]
-      }
-    },
-    { loadingValue: [] }
-  )
-  const langKeySuggestions = createMemo(() =>
-    [...new Set([...documentLangKeys(), ...projectLangKeys()])].sort()
-  )
   const formatVersion = createMemo(() => snapshot().format)
   /** The format versions the vendored Bedrock data lists (`formatVersions.json`), as New Project offers them. */
   const knownFormatVersions = createMemo(
@@ -199,20 +151,7 @@ export function createDialogueStudio({
     if (current && !versions.includes(current)) versions.unshift(current)
     return versions.map(value => ({ label: value, value }))
   })
-  const selectedText = createMemo(
-    () => renderDialogueText(selectedScene()?.text, previewContext()) || 'Start writing the scene…'
-  )
-  const selectedName = createMemo(
-    () => renderDialogueText(selectedScene()?.npc_name, previewContext()) || 'Unnamed NPC'
-  )
-  const sceneTransitions = createMemo(() =>
-    (selectedScene()?.buttons ?? []).map(button => transitionsForButton(button))
-  )
-  /**
-   * Structured `/dialogue` parses for each button of the selected scene,
-   * memoized once per document change instead of ~10 template calls per button
-   * per render.
-   */
+  // Selector targets can be edited even though they have no scene link.
   const buttonStructuredCommands = createMemo(() =>
     (selectedScene()?.buttons ?? []).map(button => {
       for (const command of button.commands ?? []) {
@@ -382,59 +321,6 @@ export function createDialogueStudio({
     event.stopPropagation()
   }
 
-  function goToScene(tag: string) {
-    const index = file().first(tag)?.index ?? -1
-    if (index >= 0) setSelectedSceneIndex(index)
-  }
-
-  function previewButton(buttonIndex: number) {
-    const button = selectedScene()?.buttons?.[buttonIndex]
-    if (!button) return
-    const transition = button ? transitionsForButton(button)[0] : undefined
-    if (transition) {
-      if (file().tags.has(transition.target)) {
-        goToScene(transition.target)
-        return
-      }
-      toast.add({
-        title: 'Scene target not found',
-        description: `This choice targets “${transition.target}”, which is not present in this file.`,
-        color: 'warning',
-        icon: 'i-lucide-triangle-alert'
-      })
-      return
-    }
-    if (button.url !== undefined) {
-      const url = renderDialogueText(button.url, previewContext())
-      toast.add({
-        title: 'Link action',
-        description: url || 'This choice would open a link.',
-        color: 'primary',
-        icon: 'i-lucide-external-link'
-      })
-      return
-    }
-    if (button.commands?.length) {
-      toast.add({
-        title: 'Command action',
-        description: button.commands.join('\n'),
-        color: 'neutral',
-        icon: 'i-lucide-terminal'
-      })
-      return
-    }
-    toast.add({
-      title: 'Dialogue closes',
-      description: 'This choice has no command or URL.',
-      color: 'neutral',
-      icon: 'i-lucide-check'
-    })
-  }
-
-  function buttonTransition(buttonIndex: number) {
-    return sceneTransitions()[buttonIndex]?.[0] ?? null
-  }
-
   function buttonMode(button: DialogueButton): 'commands' | 'url' | 'close' {
     if (button.url !== undefined) return 'url'
     if (button.commands !== undefined) return 'commands'
@@ -573,8 +459,7 @@ export function createDialogueStudio({
 
   return {
     exposed,
-    renderDialogueText,
-    DEFAULT_DIALOGUE_FORMAT_VERSION,
+    preview,
     layout,
     selectedSceneIndex,
     setSelectedSceneIndex,
@@ -584,9 +469,6 @@ export function createDialogueStudio({
     setCommandTab,
     sourceError,
     selectedDiagnosticButton,
-    previewLocale,
-    previewInitiator,
-    setPreviewInitiator,
     referenceStatus,
     plainTextRequest,
     setPlainTextRequest,
@@ -598,12 +480,8 @@ export function createDialogueStudio({
     filteredScenes,
     diagnostics,
     selectedSceneDiagnostics,
-    previewContext,
-    langKeySuggestions,
     formatVersion,
     formatVersionItems,
-    selectedText,
-    selectedName,
     buttonStructuredCommands,
     issueCount,
     sceneTargetItems,
@@ -628,11 +506,11 @@ export function createDialogueStudio({
     requestPlainText,
     confirmPlainText,
     keepBrowserClipboardShortcut,
-    previewButton,
-    buttonTransition,
     buttonMode,
     updateButtonCommandTarget,
     updateButtonCommandField,
     selectDiagnostic
   }
 }
+
+export type DialogueController = ReturnType<typeof createDialogueStudio>

@@ -29,14 +29,14 @@ type Entry = HistorySelections & {
   transaction?: ResourceTransaction
 }
 
-export interface RecordOptions extends HistorySelections {
+interface RecordOptions extends HistorySelections {
   /** Edits of the same group extend the last entry. */
   readonly group?: DocumentEdit['group']
   readonly transaction?: ResourceTransaction
 }
 
 /** What the history needs to know of the resource that owns it. */
-export interface DocumentHistoryHost {
+interface DocumentHistoryHost {
   readonly document: EditorDocument
   source(): SourceText
   createTransaction(): ResourceTransaction
@@ -48,7 +48,7 @@ export interface DocumentHistoryHost {
   moved(selection: unknown): void
 }
 
-export interface HistoryMove {
+interface HistoryMove {
   /** The selection that was saved with the entry. */
   readonly selection: unknown
   /** Where the last change ends, for entries from editors without a selection. */

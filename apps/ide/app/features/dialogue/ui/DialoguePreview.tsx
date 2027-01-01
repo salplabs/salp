@@ -11,40 +11,41 @@ import {
   classes
 } from '@salplabs/ui'
 import { createSignal, For, Show } from 'solid-js'
-import type { DialogueButton } from '../model'
-import type { DialogueController } from './DialogueChoices'
+import { renderDialogueText, type DialogueButton } from '../model'
+import type { DialogueController } from '../runtime/createDialogueStudio'
 
 /** The NPC dialogue screen as players see it; choices follow scene links so writers can walk a conversation. */
 export function DialoguePreview(props: { api: DialogueController }) {
   const api = props.api
   const [trail, setTrail] = createSignal<string[]>([])
-  const sceneIndex = (tag: string) => api.scenes().findIndex(scene => scene.scene_tag === tag)
   const choose = (index: number) => {
-    const target = api.buttonTransition(index)?.target
+    const target = api.preview.buttonTransition(index)?.target
     const current = api.selectedScene()?.scene_tag
-    if (target && current !== undefined && sceneIndex(target) >= 0)
+    if (target && current !== undefined && api.hasTarget(target))
       setTrail(previous => [...previous.slice(-11), current])
-    api.previewButton(index)
+    api.preview.choose(index)
   }
   const back = () => {
     const previous = trail().at(-1)
     if (previous === undefined) return
     setTrail(trail().slice(0, -1))
-    const index = sceneIndex(previous)
-    if (index >= 0) api.setSelectedSceneIndex(index)
+    const scene = api.file().first(previous)
+    if (scene) api.setSelectedSceneIndex(scene.index)
   }
   const restart = () => {
     setTrail([])
     api.setSelectedSceneIndex(0)
   }
   const outcome = (button: DialogueButton, index: number) => {
-    const transition = api.buttonTransition(index)
-    if (transition)
+    const transition = api.preview.buttonTransition(index)
+    if (transition) {
+      const missing = !api.hasTarget(transition.target)
       return {
-        icon: sceneIndex(transition.target) >= 0 ? 'corner-down-right' : 'circle-alert',
+        icon: missing ? 'circle-alert' : 'corner-down-right',
         label: transition.target,
-        missing: sceneIndex(transition.target) < 0
+        missing
       }
+    }
     if (button.url !== undefined)
       return { icon: 'external-link', label: 'Opens link', missing: false }
     if (button.commands?.length)
@@ -111,14 +112,14 @@ export function DialoguePreview(props: { api: DialogueController }) {
             placeholder="Player"
             size="xs"
             class="w-28"
-            value={api.previewInitiator()}
-            onValueChange={value => api.setPreviewInitiator(value)}
+            value={api.preview.initiator()}
+            onValueChange={value => api.preview.setInitiator(value)}
           />
           <Badge
             size="xs"
             variant="outline"
-            label={api.previewLocale() || 'en_US'}
-            aria-label={`Preview locale ${api.previewLocale() || 'en_US'}`}
+            label={api.preview.locale() || 'en_US'}
+            aria-label={`Preview locale ${api.preview.locale() || 'en_US'}`}
           />
         </ViewportBar>
       </ViewportSlot>
@@ -140,7 +141,7 @@ export function DialoguePreview(props: { api: DialogueController }) {
               >
                 <header class="flex items-center gap-2 border-b-2 border-[#0c0c0d] bg-[#48494a] px-4 py-2 shadow-[inset_0_2px_0_#6d6e70]">
                   <MinecraftText
-                    text={api.selectedName()}
+                    text={api.preview.selectedName()}
                     class="min-w-0 flex-1 truncate text-base font-semibold tracking-wide [text-shadow:2px_2px_0_#3e3e3e]"
                   />
                   <span
@@ -163,7 +164,7 @@ export function DialoguePreview(props: { api: DialogueController }) {
                   <div class="flex min-w-0 flex-col gap-3">
                     <div class="min-h-24 rounded-sm border-2 border-[#0c0c0d] bg-[#1e1e1f] px-4 py-3 shadow-[inset_0_2px_0_#000]">
                       <MinecraftText
-                        text={api.selectedText()}
+                        text={api.preview.selectedText()}
                         class="whitespace-pre-wrap text-base leading-7 [text-shadow:1px_1px_0_#2a2a2a]"
                       />
                     </div>
@@ -192,7 +193,7 @@ export function DialoguePreview(props: { api: DialogueController }) {
                               </span>
                               <MinecraftText
                                 text={
-                                  api.renderDialogueText(button().name, api.previewContext()) ||
+                                  renderDialogueText(button().name, api.preview.context()) ||
                                   `Choice ${index + 1}`
                                 }
                                 base="#1e1e1f"

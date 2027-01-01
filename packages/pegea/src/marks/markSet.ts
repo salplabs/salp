@@ -9,7 +9,7 @@ const ROOMY = 192
 /** Numbers per mark: start and end, both relative to the chunk, and the value. */
 const FIELDS = 3
 
-export interface MarkOptions {
+interface MarkOptions {
   /** Whether text typed directly behind a mark becomes part of it. */
   readonly grows?: boolean
 }

@@ -1,4 +1,4 @@
-import type { ActionKeybind } from '~/utils/actions'
+import type { ActionKeybind } from '~/shell/actions/actions'
 
 export const FLOW_KEYBINDS = {
   search: { key: 'f', primary: true },

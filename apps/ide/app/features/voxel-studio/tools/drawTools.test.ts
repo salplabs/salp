@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createLineTool, createPencilTool } from './drawTools'
-import { normalizeToolOptions, type PencilMode, type ToolHost, type ToolPointer } from './toolTypes'
+import {
+  normalizeToolOptions,
+  type StudioToolOptions,
+  type ToolHost,
+  type ToolPointer
+} from './toolTypes'
 import { boxContains, type Cell, type StudioBlock } from '../engine/studioTypes'
 
 const stone: StudioBlock = { name: 'minecraft:stone', states: {}, version: 18168865 }
 const dirt: StudioBlock = { name: 'minecraft:dirt', states: {}, version: 18168865 }
 
-function setup(mode: PencilMode = 'place') {
+function setup(mode: StudioToolOptions['pencil']['mode'] = 'place') {
   const options = normalizeToolOptions({ pencil: { mode } })
   const host: ToolHost = {
     options: () => options,
@@ -60,7 +65,7 @@ describe('pencil placement', () => {
     tool.pointerDown!(pointer(from))
     tool.pointerMove!(pointer(to), true)
     tool.pointerUp!(pointer(to))
-    expect(host.commit).toHaveBeenCalledExactlyOnceWith([{ ...to, block: dirt }], 'Place')
+    expect(host.commit).toHaveBeenCalledExactlyOnceWith([{ ...to, block: dirt }], 'Place', 'place')
   })
 
   it('preserves occupied cells along Shift-click placement lines', () => {
@@ -73,7 +78,8 @@ describe('pencil placement', () => {
     tool.pointerUp!(to)
     expect(host.commit).toHaveBeenCalledExactlyOnceWith(
       [{ x: 1, y: 0, z: 0, block: dirt }],
-      'Place'
+      'Place',
+      'place'
     )
   })
 

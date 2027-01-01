@@ -1,13 +1,10 @@
+import { handleErrorName } from './directoryHandles'
+import { directoryListings, sameDirectory, type DirectoryEntriesHandle } from './directoryListings'
 import { mapConcurrent } from '@salplabs/task-queue'
-import type { FsEntry, ProjectFileSystem } from './contracts'
+import type { ProjectFileSystem } from './contracts'
 import { decodeFileText } from './fileText'
-import { joinProjectPath, normalizeProjectPath, splitProjectPath } from './paths'
+import { normalizeProjectPath, splitProjectPath } from './paths'
 import { PROJECT_IGNORE_CONTENTS, PROJECT_IGNORE_FILE, PROJECT_INTERNAL_DIR } from './projectLayout'
-
-/** Narrow helper — DOM lib typings omit async iterators on directory handles. */
-export type DirectoryEntriesHandle = FileSystemDirectoryHandle & {
-  entries: () => AsyncIterableIterator<[string, FileSystemHandle]>
-}
 
 /** Chromium File System Access `move` (not in all TS DOM libs). */
 type MovableHandle = FileSystemHandle & {
@@ -15,15 +12,6 @@ type MovableHandle = FileSystemHandle & {
 }
 
 type DirectoryCache = Map<string, FileSystemDirectoryHandle>
-
-// A handle may reject with a DOMException from a different realm.
-function handleErrorName(error: unknown) {
-  return typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined
-}
-
-function directoryCacheKey(path: string): string {
-  return normalizeProjectPath(path)
-}
 
 async function resolveDirectory(
   root: FileSystemDirectoryHandle,
@@ -36,19 +24,19 @@ async function resolveDirectory(
     return root
   }
   if (!create && cache) {
-    const cached = cache.get(directoryCacheKey(normalized))
+    const cached = cache.get(normalized)
     if (cached) return cached
   }
   let current = root
   let walked = ''
-  for (const segment of splitProjectPath(normalized)) {
+  for (const segment of normalized.split('/')) {
     walked = walked ? `${walked}/${segment}` : segment
     if (create && walked === PROJECT_INTERNAL_DIR) {
       current = await openInternal(root, current, segment)
       continue
     }
     current = await current.getDirectoryHandle(segment, { create })
-    if (!create && cache) cache.set(directoryCacheKey(walked), current)
+    if (!create && cache) cache.set(walked, current)
   }
   return current
 }
@@ -99,168 +87,8 @@ async function ignoreInternal(internal: FileSystemDirectoryHandle): Promise<void
   }
 }
 
-function foldCase(name: string): string {
-  return name.toLowerCase().toUpperCase()
-}
-
-export function aliasKey(name: string): string {
-  return foldCase(name.normalize())
-}
-
-type AuthoredDirectory = { handle: FileSystemDirectoryHandle; path: string }
-type DirectoryListing = {
-  entries: Array<[string, FileSystemHandle]>
-  byName: Map<string, FileSystemHandle>
-  iterator: AsyncIterableIterator<[string, FileSystemHandle]>
-  complete: boolean
-  pending?: Promise<void>
-}
-
-/** Share ancestor traversal only while list requests overlap (an Explorer refresh).
- * Dropping the scope between requests keeps external renames and casing visible.
- */
-function createListingScope(root: FileSystemDirectoryHandle, requireAuthoredName = false) {
-  const directories = new Map<string, Promise<AuthoredDirectory>>()
-  const listings = new Map<string, DirectoryListing>()
-  directories.set('', Promise.resolve({ handle: root, path: '' }))
-
-  function remember<K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
-    const existing = cache.get(key)
-    if (existing) return existing
-    const pending = load().catch(error => {
-      if (cache.get(key) === pending) cache.delete(key)
-      throw error
-    })
-    cache.set(key, pending)
-    return pending
-  }
-
-  function getListing(directory: AuthoredDirectory): DirectoryListing {
-    const existing = listings.get(directory.path)
-    if (existing) return existing
-    const listing: DirectoryListing = {
-      entries: [],
-      byName: new Map(),
-      iterator: (directory.handle as DirectoryEntriesHandle).entries(),
-      complete: false
-    }
-    listings.set(directory.path, listing)
-    return listing
-  }
-
-  function advance(directory: AuthoredDirectory, listing: DirectoryListing): Promise<void> {
-    if (listing.pending) return listing.pending
-    const pending = (async () => {
-      try {
-        const next = await listing.iterator.next()
-        if (next.done) listing.complete = true
-        else {
-          listing.entries.push(next.value)
-          listing.byName.set(...next.value)
-        }
-      } catch (error) {
-        if (listings.get(directory.path) === listing) listings.delete(directory.path)
-        try {
-          await listing.iterator.return?.()
-        } catch {
-          /* Preserve the enumeration error. */
-        }
-        throw error
-      } finally {
-        listing.pending = undefined
-      }
-    })()
-    listing.pending = pending
-    return pending
-  }
-
-  async function list(directory: AuthoredDirectory) {
-    const listing = getListing(directory)
-    while (!listing.complete) await advance(directory, listing)
-    return listing
-  }
-
-  async function authoredName(
-    parent: AuthoredDirectory,
-    child: FileSystemDirectoryHandle,
-    segment: string
-  ) {
-    const listing = getListing(parent)
-    const compare = requireAuthoredName ? aliasKey : (name: string) => name.toLowerCase()
-    const requested = compare(segment)
-    const matches = (name: string) => compare(name) === requested
-    const candidates: string[] = []
-    let scanned = 0
-    // Stop as soon as an exact name or a matching case alias is known. This
-    // keeps individual expansion cheap while concurrent callers share next().
-    while (true) {
-      if (listing.byName.get(segment)?.kind === 'directory') return segment
-      while (scanned < listing.entries.length) {
-        const [name, handle] = listing.entries[scanned++]!
-        if (handle.kind !== 'directory' || !matches(name)) continue
-        candidates.push(name)
-        if (typeof handle.isSameEntry === 'function' && (await handle.isSameEntry(child)))
-          return name
-      }
-      if (listing.complete) break
-      await advance(parent, listing)
-    }
-    // Handle aliases unrelated to casing without paying an identity round trip
-    // for every sibling during ordinary, exactly spelled directory lookups.
-    for (const [name, handle] of listing.entries) {
-      if (
-        handle.kind === 'directory' &&
-        !matches(name) &&
-        typeof handle.isSameEntry === 'function' &&
-        (await handle.isSameEntry(child))
-      )
-        return name
-    }
-    // Some hosts compare handles by spelling even on case-insensitive volumes.
-    if (candidates.length === 1) return candidates[0]!
-    if (requireAuthoredName) {
-      // If two normalization forms actually coexist, the volume distinguishes
-      // them. Only a case alias of the requested form can be the target.
-      if (new Set(candidates.map(name => name.normalize())).size < candidates.length) {
-        const sameForm = candidates.filter(name => foldCase(name) === foldCase(segment))
-        if (sameForm.length === 1) return sameForm[0]!
-      }
-      throw new Error(`Cannot determine the directory name for ${segment}.`)
-    }
-    return child.name || segment
-  }
-
-  async function dispose() {
-    await Promise.all(
-      [...listings.values()].map(async listing => {
-        if (!listing.complete) await listing.iterator.return?.()
-      })
-    )
-  }
-
-  function resolve(path: string): Promise<AuthoredDirectory> {
-    const normalized = normalizeProjectPath(path)
-    return remember(directories, normalized, async () => {
-      const parts = splitProjectPath(normalized)
-      const segment = parts.pop()!
-      const parent = await resolve(parts.join('/'))
-      // Lookup must still succeed before accepting a case alias: a differently
-      // spelled sibling can be a distinct directory on a case-sensitive volume.
-      const child = await parent.handle.getDirectoryHandle(segment)
-      let name = child.name || segment
-      if (typeof (parent.handle as DirectoryEntriesHandle).entries === 'function') {
-        name = await authoredName(parent, child, segment)
-      }
-      return { handle: child, path: joinProjectPath(parent.path, name) }
-    })
-  }
-
-  return { resolve, list, dispose, users: 0 }
-}
-
-function invalidateDirectoryCache(cache: DirectoryCache | undefined, path: string): void {
-  if (!cache) return
-  const normalized = directoryCacheKey(path)
+function invalidateDirectoryCache(cache: DirectoryCache, path: string): void {
+  const normalized = normalizeProjectPath(path)
   if (!normalized) {
     cache.clear()
     return
@@ -271,11 +99,11 @@ function invalidateDirectoryCache(cache: DirectoryCache | undefined, path: strin
     }
   }
   // Also drop parents so list/metadata of ancestors refresh after mutations.
-  const parts = splitProjectPath(normalized)
+  const parts = normalized.split('/')
   while (parts.length > 0) {
     parts.pop()
     const parent = parts.join('/')
-    if (parent) cache.delete(directoryCacheKey(parent))
+    if (parent) cache.delete(parent)
   }
 }
 
@@ -463,25 +291,6 @@ async function assertDestinationMissing(
   throw new Error(`Cannot write to an existing destination: ${path}`)
 }
 
-async function sameDirectory(
-  root: FileSystemDirectoryHandle,
-  source: FileSystemDirectoryHandle,
-  sourcePath: string,
-  ancestor: FileSystemDirectoryHandle,
-  prefix: string
-): Promise<boolean> {
-  if (sourcePath === prefix || (await source.isSameEntry(ancestor))) return true
-  // Some hosts compare handles by spelling. If two possible aliases both
-  // resolved, require a listing that proves they are distinct siblings.
-  if (aliasKey(sourcePath) !== aliasKey(prefix)) return false
-  const scope = createListingScope(root, true)
-  try {
-    return (await scope.resolve(sourcePath)).path === (await scope.resolve(prefix)).path
-  } finally {
-    await scope.dispose()
-  }
-}
-
 async function transferEntry(
   root: FileSystemDirectoryHandle,
   from: string,
@@ -531,14 +340,14 @@ async function transferEntry(
 
 export function createHandleFileSystem(root: FileSystemDirectoryHandle): ProjectFileSystem {
   const directories: DirectoryCache = new Map()
-  let listingScope: ReturnType<typeof createListingScope> | undefined
+  const listings = directoryListings(root)
 
   async function mutate<T>(paths: string[], action: () => Promise<T>): Promise<T> {
-    listingScope = undefined
+    listings.invalidate()
     try {
       return await action()
     } finally {
-      listingScope = undefined
+      listings.invalidate()
       for (const path of paths) invalidateDirectoryCache(directories, path)
     }
   }
@@ -554,29 +363,7 @@ export function createHandleFileSystem(root: FileSystemDirectoryHandle): Project
   }
 
   return {
-    async list(path = ''): Promise<FsEntry[]> {
-      const scope = (listingScope ??= createListingScope(root))
-      scope.users++
-      try {
-        const directory = await scope.resolve(path)
-        const listing = await scope.list(directory)
-        const entries: FsEntry[] = listing.entries.map(([name, handle]) => ({
-          name,
-          path: joinProjectPath(directory.path, name),
-          kind: handle.kind === 'directory' ? 'directory' : 'file'
-        }))
-        entries.sort((a, b) => {
-          if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1
-          return a.name.localeCompare(b.name)
-        })
-        return entries
-      } finally {
-        if (--scope.users === 0) {
-          if (listingScope === scope) listingScope = undefined
-          await scope.dispose()
-        }
-      }
-    },
+    list: listings.list,
 
     async readText(path: string): Promise<string> {
       const { parent, name } = await resolveParent(root, path, false, directories)
@@ -713,44 +500,5 @@ export function createHandleFileSystem(root: FileSystemDirectoryHandle): Project
         throw error
       }
     }
-  }
-}
-
-export async function getOpfsRoot(): Promise<FileSystemDirectoryHandle> {
-  if (!navigator.storage?.getDirectory) {
-    throw new Error('Origin Private File System is not available in this browser.')
-  }
-  try {
-    return await navigator.storage.getDirectory()
-  } catch (cause) {
-    // Safari fails with `UnknownError` in a private window and Firefox with `SecurityError`.
-    const name = handleErrorName(cause)
-    if (name !== 'UnknownError' && name !== 'SecurityError') throw cause
-    throw new Error(
-      "Salp can't store files in this window. Private windows don't allow it, so open Salp in a normal window.",
-      { cause }
-    )
-  }
-}
-
-export async function getOpfsProjectsDir(create = true): Promise<FileSystemDirectoryHandle> {
-  const root = await getOpfsRoot()
-  return root.getDirectoryHandle('projects', { create })
-}
-
-export async function getOrCreateChildDirectory(
-  parent: FileSystemDirectoryHandle,
-  name: string
-): Promise<FileSystemDirectoryHandle> {
-  return parent.getDirectoryHandle(name, { create: true })
-}
-
-export async function directoryHasConfig(root: FileSystemDirectoryHandle): Promise<boolean> {
-  try {
-    await root.getFileHandle('config.json')
-    return true
-  } catch (error) {
-    if (error instanceof Error && error.name === 'NotFoundError') return false
-    throw error
   }
 }

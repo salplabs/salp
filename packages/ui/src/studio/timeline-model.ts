@@ -12,7 +12,7 @@ export type TimelineMarker = {
   previewGroup?: string
 }
 /** A stretch of time drawn behind a track's markers, such as an emitter's active window. */
-export type TimelineSpan = {
+type TimelineSpan = {
   id: string
   start: number
   end: number
@@ -59,7 +59,7 @@ const TONES: Record<string, string> = {
 export function timelineToneColor(color: string | undefined): string {
   return color ? (TONES[color] ?? color) : 'var(--salp-text-muted)'
 }
-export function clampTimelineTime(time: number, duration: number): number {
+function clampTimelineTime(time: number, duration: number): number {
   const value = Number.isFinite(time) ? time : 0
   if (!Number.isFinite(duration) || duration <= 0) return Math.max(0, value)
   return Math.min(duration, Math.max(0, value))

@@ -121,7 +121,7 @@ it('withholds registered semantic and verification families until analysis is re
     'ListCodeActions',
     'ApplySemanticPlan'
   ]) {
-    const tool = { name, description: '', mutating: name === 'ApplySemanticPlan', inputSchema: {} }
+    const tool = IDE_TOOLS.find(tool => tool.name === name)!
     expect(
       toolAvailability(tool, browser, undefined, [{ ...tool, name: 'ApplyEdits' }]).state
     ).toBe('pending')

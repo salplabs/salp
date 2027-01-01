@@ -1,6 +1,6 @@
-import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
+import { HISTORY_KEYBINDS } from '~/shell/actions/historyKeybinds'
 import { PARTICLE_KEYBINDS } from './particleKeybinds'
-import type { FooterHint } from '~/workbench/panels/footerHints'
+import type { FooterHint } from '~/workbench/editorPanels/footerHints'
 
 /** What the pointer and keys do right now: with a particle picked or handles shown. */
 export function particleEditorFooterHints(options: {

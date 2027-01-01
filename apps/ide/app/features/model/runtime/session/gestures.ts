@@ -1,3 +1,4 @@
+import type { AnimationDocument } from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import type { ModelResourceState } from '../../modelEditorResource'
 import { plainGeometry } from '../geometryDraft'
@@ -39,7 +40,7 @@ export function createGestures(
     if (before) gesture = { before, label, published: false }
   }
 
-  function finishGesture(label?: string) {
+  function finishGesture(label?: string, animation?: AnimationDocument) {
     const current = gesture
     const draft = edited.draft()
     gesture = null
@@ -50,7 +51,8 @@ export function createGestures(
         publications.preview(current.before, options.modelResource()?.dirty.value ?? false)
       return false
     }
-    const after = capture()
+    if (animation) options.setAnimationDocument(animation)
+    const after = capture(animation ? { animation, animationDirty: true } : undefined)
     if (after) void publications.commit(current.before, after, label ?? current.label, fields)
     return true
   }
@@ -79,13 +81,19 @@ export function createGestures(
     else publishPreview()
   }
 
-  function mutate(action: () => void, label = 'Edit model', change?: () => GeometryChange | null) {
+  function mutate(
+    action: () => void,
+    label = 'Edit model',
+    change?: () => GeometryChange | null,
+    animation?: AnimationDocument
+  ) {
     const draft = edited.draft()
     if (!session.isActive() || !draft) return
+    if (animation && gesture) endGesture()
     const standalone = !gesture
     if (standalone) beginGesture(label)
     action()
-    if (standalone && !finishGesture()) return
+    if (standalone && !finishGesture(label, animation)) return
     options.setDocument(draft.view)
     options.applyPreviewChange(change?.() ?? null)
     if (!standalone) return
@@ -119,7 +127,8 @@ export function createGestures(
     mutate,
     mutateMetadata,
     flush,
-    hasPendingEdits: () => !!(gesture && edited.draft()?.changes().length),
+    hasPendingEdits: () =>
+      publications.hasPending() || !!(gesture && edited.draft()?.changes().length),
     /** Ends the gesture without an edit. */
     drop() {
       cancelDeferredPublish()

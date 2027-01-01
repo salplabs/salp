@@ -3,7 +3,7 @@ import { startDragCopy, type DragPoint } from './drag-copy'
 
 /** Where the pointer is, and the element under it. */
 export type DropPoint = DragPoint & { el: Element }
-export type DropTarget<T, Hint = unknown> = {
+type DropTarget<T, Hint = unknown> = {
   /**
    * What dropping `payload` here would do, or `undefined` when this target doesn't take it at this
    * point, so the target around it is asked instead.
@@ -13,7 +13,6 @@ export type DropTarget<T, Hint = unknown> = {
   /** The pointer moved to another target, or the drag ended. */
   leave?(): void
 }
-export type DragSession<T> = ReturnType<typeof createDragSession<T>>
 
 const TARGET = Symbol('drop target')
 type Bound<T> = Element & { [TARGET]?: DropTarget<T> }

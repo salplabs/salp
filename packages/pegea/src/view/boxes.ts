@@ -1,4 +1,4 @@
-import { BLINKING, colorVariable, paintColor, paintOf, shapeName } from './palette'
+import { colorVariable, paintColor, shapeName } from './palette'
 
 /** Room for the fold buttons behind the line numbers. */
 export const FOLD_WIDTH = 16
@@ -77,5 +77,3 @@ export class Shapes implements Boxes {
     elements.length = this.#texts.length = count
   }
 }
-
-export const caretPaint = (color: number): number => paintOf(color, BLINKING)

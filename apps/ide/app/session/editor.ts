@@ -1,5 +1,4 @@
-import type { useEditorPrefs } from '~/shell/useEditorPrefs'
-import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { useIdeExtensions } from '~/extensions/useIdeExtensions'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { useProjectDocumentServices } from '~/files/useProjectDocumentServices'
@@ -11,21 +10,21 @@ import { createMemo, setContext } from '@solidjs/signals'
 import { openMcstructureSession, parseJsonc, parseTextureSet } from '@salplabs/ide-runtime/browser'
 import { createFileServices } from '~/files/fileServices'
 import { featureContexts } from '~/features/featureComposition'
-import { projectFormatter } from '~/utils/projectFormatting'
+import { projectFormatter } from '~/files/projectFormatting'
 import type { GitEditorContext } from '~/workbench/editor/gitDiffSelection'
 import type { EditorServices, FileServices } from '~/workbench/resources/editorServices'
 import type { PreviewServices } from '~/files/useIdePreviewServices'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import { useTexturePreviews } from '~/files/useTexturePreviews'
 import { TexturePreviewKey } from '~/workbench/codeEditor/texturePreviewKey'
 import { GitChangesKey } from '~/workbench/codeEditor/gitChangesKey'
-import { useGitChangesSource } from '~/project/useGitChangesSource'
-import type { TextureSetupRequest } from '~/shared/assets/textureCreation'
+import { useGitChangesSource } from '~/workbench/sourceControl/useGitChangesSource'
+import type { TextureSetupRequest } from '~/workbench/creation/textureCreation'
 import type { Closing } from '~/files/closing'
-import type { Project } from './project'
+import type { ProjectServices } from './project'
 
 const STRUCTURE_PATH = /\.mcstructure$/i
 
@@ -74,7 +73,7 @@ function createGitContext(
 
 /** Gives every project what its editors need, and the files that are open without one as well. */
 export function createEditorServices(options: {
-  project: Project
+  project: ProjectServices
   config: ProjectConfig
   projectFiles: ProjectFiles
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
@@ -165,7 +164,7 @@ export function createEditorServices(options: {
 }
 
 export function provideEditorPreviews(
-  workspace: Project['workspace'],
+  workspace: ProjectServices['workspace'],
   git: ReturnType<typeof useIdeGitStatus>,
   { packRoots }: ProjectConfig
 ) {
@@ -186,9 +185,8 @@ export function provideEditorPreviews(
 
 /** The getters keep the inputs of the editor workspace reactive. */
 export function createEditor(options: {
-  project: Project
+  project: ProjectServices
   editorPrefs: ReturnType<typeof useEditorPrefs>
-  idePrefs: ReturnType<typeof useIdePrefs>
   extensions: ReturnType<typeof useIdeExtensions>
   previewServices: PreviewServices
   config: ProjectConfig
@@ -213,7 +211,6 @@ export function createEditor(options: {
     featureGroups: previewServices.extensionFeatureGroups,
     references: previewServices.extensionReferences,
     prefs: { ...options.editorPrefs, indentSpaces: options.config.indentSpaces },
-    idePrefs: options.idePrefs,
     documents: project.documents,
     get colorMode() {
       return colorMode()

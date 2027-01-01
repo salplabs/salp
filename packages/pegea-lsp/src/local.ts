@@ -16,7 +16,7 @@ import type { LanguageClient, LanguageFeatures } from './client'
 import { showDefinitions } from './definitionLinks'
 import { showFolds } from './folds'
 import { ServerLabels } from './labels'
-import { offsetOf, positionOf, rangeOf } from './positions'
+import { offsetOf, positionOf } from './positions'
 import type { Call } from './connection'
 
 const same = defineColorMark('text', 'same-text')
@@ -118,14 +118,10 @@ export class Local {
         })
       }
       if (caps.codeActionProvider && options.quickFix) {
-        const problems = diagnostics.of(file).forServer(head, head)
+        const problems = editor.diagnostics.forServer(head, head)
         if (problems.length)
           void wait(
-            connection.request('textDocument/codeAction', {
-              textDocument,
-              range: rangeOf(text, head, head),
-              context: { diagnostics: problems, only: ['quickfix'] }
-            })
+            editor.commands.codeActions(head, head, { diagnostics: problems, only: ['quickfix'] })
           ).then(actions => {
             if (
               signal.aborted ||

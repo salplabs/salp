@@ -2,9 +2,8 @@
 import { parseJsonc } from '@salplabs/ide-runtime/browser'
 import { afterEach, expect, it, vi } from 'vitest'
 import { opfsEntry } from '../../test/projectCatalog'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
-import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { createSession } from './createSession'
 
 const projects = vi.hoisted(() => new Map<string, unknown>())
@@ -94,19 +93,15 @@ async function openFirst() {
   })
   /** What the user typed that the pane hasn't passed on yet. */
   let typed: string | null = null
-  const editor: Partial<EditorCommands> = {
-    hasUnfinishedEditsNow: () => typed !== null,
-    inputsNow: () =>
-      new Map(typed === null ? [] : documents.groupStore.listTabs().map(tab => [tab.id, ''])),
-    flushTab: async () => {
+  const pane = {
+    hasPendingEdits: () => typed !== null,
+    flush: async () => {
       if (typed === null) return
       const text = typed
       typed = null
       await documents.getResource(PATH)!.commit(text)
-    },
-    saveAll: () => documents.saveAll()
+    }
   }
-  session.setEditor(editor as EditorCommands)
   const opens = (id: string) =>
     vi.waitFor(() => {
       expect(workspace.projectNow()?.id).toBe(id)
@@ -116,7 +111,8 @@ async function openFirst() {
   await workspace.openProject('one')
   await opens('one')
   const openNotes = async (from = one) => {
-    documents.open({ path: PATH, content: from.files.get(PATH)! })
+    const { tab } = documents.open({ path: PATH, content: from.files.get(PATH)! })
+    documents.tabHost.connectPane(tab.id, () => pane)
     await whenSettled()
     return documents.getResource(PATH)!
   }
@@ -187,6 +183,8 @@ it('asks and finishes a running save when a switch skips the first question', as
   f.one.held.write = write.promise
   const saving = notes.save()
   await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+  // The write has started before its pending flag reaches the guard.
+  vi.spyOn(notes, 'hasPendingWork').mockReturnValueOnce(false)
   const switching = f.workspace.openProject('two')
   await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
   f.session.closing.answer('discard')
@@ -211,6 +209,8 @@ it.each(['save', 'discard'] as const)(
     f.one.held.write = write.promise
     const saving = notes.save()
     await vi.waitFor(() => expect(f.one.writing).toHaveBeenCalledWith(PATH))
+    // The write has started before its pending flag reaches the guard.
+    vi.spyOn(notes, 'hasPendingWork').mockReturnValueOnce(false)
     f.session.library.openRecent('two')
     await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
     f.session.closing.answer(decision)
@@ -314,6 +314,8 @@ it('finishes a running save of a file that was opened by itself before the proje
   loose.disk.write = write.promise
   const saving = loose.document.save()
   await vi.waitFor(() => expect(loose.writing).toHaveBeenCalled())
+  // The write has started before its pending flag reaches the guard.
+  vi.spyOn(loose.document, 'hasPendingWork').mockReturnValueOnce(false)
   const switching = f.workspace.openProject('two')
   await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
   void f.session.closing.answer('discard')
@@ -358,4 +360,37 @@ it('does not show a build in the next project that ends after the switch', async
   await running
   await vi.waitFor(() => expect(f.session.output.build.state().phase).toBe('idle'))
   expect(f.session.output.build.state().stats).toBeNull()
+})
+
+it.each(['file.save', 'file.saveAll', 'file.saveWithoutFormatting', 'guard'])(
+  'writes the edited file through %s without a mounted editor',
+  async command => {
+    const f = await openFirst()
+    const notes = await f.openNotes()
+    await notes.commit('without a pane')
+    await whenSettled()
+    if (command === 'guard') expect(await f.session.closing.saveAll()).toBe(true)
+    else await f.session.shell.ideActions.run(command)
+    await vi.waitFor(() => expect(f.one.files.get(PATH)).toBe('without a pane'))
+    expect(notes.snapshot().dirty).toBe(false)
+  }
+)
+
+it('formats an open document before an editor mounts and keeps the edit undoable', async () => {
+  const f = await openFirst()
+  const { active } = f.documents.open({
+    path: 'config.json',
+    content: f.one.files.get('config.json')!
+  })
+  await active.flush()
+  const before = active.snapshot().source
+  const formatted = '{\n  "namespace": "one"\n}'
+  const format = vi.spyOn(f.documents.resources.services, 'formatText').mockResolvedValue(formatted)
+  await whenSettled()
+  await f.session.shell.ideActions.run('work.format')
+  await vi.waitFor(() => expect(format).toHaveBeenCalledWith('config.json', before))
+  await active.flush()
+  expect(active.snapshot().source).toBe(formatted)
+  await active.undo()
+  expect(active.snapshot().source).toBe(before)
 })

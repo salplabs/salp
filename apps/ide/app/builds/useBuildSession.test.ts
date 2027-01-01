@@ -1,7 +1,6 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
-import { createSignal } from '@solidjs/signals'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,9 +19,7 @@ function pendingBuild(first: Promise<BuildStats>) {
     .mockResolvedValue(stats)
   const opened = createTestProjectWorkspace<OpenedProject | null>(project(build))
   const scope = createLifetime()
-  const state = scope.run(() =>
-    useBuildSession({ workspace: opened, buildMode: () => 'debug' as const })
-  )
+  const state = scope.run(() => useBuildSession({ workspace: opened }))
   return { build, setOpened: opened.select, scope, state }
 }
 
@@ -50,8 +47,7 @@ describe('build session lifecycle', () => {
       const scope = createLifetime()
       const state = scope.run(() =>
         useBuildSession({
-          workspace: createTestProjectWorkspace(project(vi.fn().mockRejectedValue(error))),
-          buildMode: () => 'debug' as const
+          workspace: createTestProjectWorkspace(project(vi.fn().mockRejectedValue(error)))
         })
       )
       try {
@@ -73,7 +69,6 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         workspace: createTestProjectWorkspace(project(own)),
-        buildMode: () => 'debug' as const,
         source: async opened =>
           testing ? ({ build: draft, cancel: vi.fn() } as never) : opened.session
       })
@@ -101,7 +96,6 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         workspace: createTestProjectWorkspace(project(vi.fn())),
-        buildMode: () => 'debug' as const,
         source: () => opening.promise
       })
     )
@@ -122,7 +116,6 @@ describe('build session lifecycle', () => {
     const state = scope.run(() =>
       useBuildSession({
         workspace: createTestProjectWorkspace(project(build)),
-        buildMode: () => 'debug' as const,
         beforeBuild: () => barrier.promise
       })
     )
@@ -141,8 +134,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        workspace: createTestProjectWorkspace(project(vi.fn(() => done.promise))),
-        buildMode: () => 'debug' as const
+        workspace: createTestProjectWorkspace(project(vi.fn(() => done.promise)))
       })
     )
     expect(state.elapsedMs()).toBe(0)
@@ -164,8 +156,7 @@ describe('build session lifecycle', () => {
     const scope = createLifetime()
     const state = scope.run(() =>
       useBuildSession({
-        workspace: createTestProjectWorkspace(project(build)),
-        buildMode: () => 'debug' as const
+        workspace: createTestProjectWorkspace(project(build))
       })
     )
     state.setWatchEnabled(true)
@@ -255,9 +246,7 @@ describe('build session lifecycle', () => {
       })
     )
     const scope = createLifetime()
-    const state = scope.run(() =>
-      useBuildSession({ workspace: opened, buildMode: () => 'debug' as const })
-    )
+    const state = scope.run(() => useBuildSession({ workspace: opened }))
     const running = state.runBuild()
     await vi.waitFor(() => expect(progress).toBeTypeOf('function'))
     opened.select(() => project(vi.fn().mockResolvedValue(stats), 'new-project'))
@@ -284,8 +273,7 @@ it('ignores progress and results after a newer edit in the same session', async 
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      workspace: createTestProjectWorkspace(project(host)),
-      buildMode: () => 'debug' as const
+      workspace: createTestProjectWorkspace(project(host))
     })
   )
   const pending = build.runBuild()
@@ -304,8 +292,7 @@ it('clears completed diagnostics when their source changes without watch mode', 
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      workspace: createTestProjectWorkspace(project(vi.fn().mockResolvedValue(stats))),
-      buildMode: () => 'debug' as const
+      workspace: createTestProjectWorkspace(project(vi.fn().mockResolvedValue(stats)))
     })
   )
   await build.runBuild()
@@ -318,23 +305,19 @@ it('clears completed diagnostics when their source changes without watch mode', 
 
 it('switches the open session in place without building, forgetting the last result', async () => {
   vi.useFakeTimers()
-  const [mode, writeMode] = createSignal<'debug' | 'production'>('debug')
   const host = vi.fn().mockResolvedValue(stats)
-  const setBuildMode = vi.fn(async (next: 'debug' | 'production') => {
-    writeMode(() => next)
-  })
+  const setBuildProfile = vi.fn(async () => {})
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       workspace: createTestProjectWorkspace(project(host)),
-      buildMode: mode,
-      setBuildMode
+      setBuildProfile
     })
   )
   await build.runBuild()
   build.setWatchEnabled(true)
-  await build.setMode('production')
-  expect(setBuildMode).toHaveBeenCalledWith('production')
+  await build.setProfile('release', 'production')
+  expect(setBuildProfile).toHaveBeenCalledWith('release', 'production', undefined)
   // The debug build no longer describes the session's outputs.
   expect(build.snapshot().stats).toBeNull()
   expect(build.state().phase).toBe('idle')
@@ -349,45 +332,41 @@ it('switches the open session in place without building, forgetting the last res
 
 it('drops the result of a build a switch overtook, but builds a save made around it', async () => {
   vi.useFakeTimers()
-  const [mode, writeMode] = createSignal<'debug' | 'production'>('debug')
   const running = Promise.withResolvers<BuildStats>()
   const host = vi.fn().mockReturnValueOnce(running.promise).mockResolvedValue(stats)
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       workspace: createTestProjectWorkspace(project(host)),
-      buildMode: mode,
-      setBuildMode: async next => void writeMode(() => next)
+      setBuildProfile: async () => {}
     })
   )
   build.setWatchEnabled(true)
   const pending = build.runBuild()
   await vi.waitFor(() => expect(host).toHaveBeenCalledTimes(1))
-  await build.setMode('production')
+  await build.setProfile('release', 'production')
   running.resolve(stats)
   await pending
   // The development build doesn't show as the release one.
   expect(build.snapshot().phase).toBe('idle')
   build.scheduleWatchBuild()
-  await build.setMode('debug')
+  await build.setProfile('dev', 'debug')
   await vi.advanceTimersByTimeAsync(250)
   expect(host).toHaveBeenCalledTimes(2)
   scope.dispose()
 })
 
 it('reports a failed build mode switch', async () => {
-  const [mode] = createSignal<'debug' | 'production'>('debug')
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
       workspace: createTestProjectWorkspace(project(vi.fn())),
-      buildMode: mode,
-      setBuildMode: async () => {
+      setBuildProfile: async () => {
         throw new Error('cannot switch')
       }
     })
   )
-  await expect(build.setMode('production')).rejects.toThrow('cannot switch')
+  await expect(build.setProfile('release', 'production')).rejects.toThrow('cannot switch')
   scope.dispose()
 })
 
@@ -401,8 +380,7 @@ it('guards clear and captures protocol progress before native publication', asyn
   })
   const build = scope.run(() =>
     useBuildSession({
-      workspace: createTestProjectWorkspace(opened),
-      buildMode: () => 'debug'
+      workspace: createTestProjectWorkspace(opened)
     })
   )
   // Keep one canonical project identity throughout the admitted build.
@@ -429,8 +407,7 @@ it('keeps watch builds on for the next project', async () => {
   const scope = createLifetime()
   const build = scope.run(() =>
     useBuildSession({
-      workspace: opened,
-      buildMode: () => 'debug' as const
+      workspace: opened
     })
   )
   build.setWatchEnabled(true)
@@ -460,8 +437,7 @@ it('builds saved changes only after one full build while watching', async () => 
   const scope = createLifetime()
   const state = scope.run(() =>
     useBuildSession({
-      workspace: createTestProjectWorkspace(opened),
-      buildMode: () => 'debug' as const
+      workspace: createTestProjectWorkspace(opened)
     })
   )
   const tracked = () => build.mock.calls.map(([, options]) => options.tracked)
@@ -529,9 +505,7 @@ it('retries a failed project watcher and tracks only after a successful full rea
     .mockResolvedValue(() => {})
   opened.session.watch = watch
   const scope = createLifetime()
-  const state = scope.run(() =>
-    useBuildSession({ workspace: createTestProjectWorkspace(opened), buildMode: () => 'debug' })
-  )
+  const state = scope.run(() => useBuildSession({ workspace: createTestProjectWorkspace(opened) }))
   try {
     state.setWatchEnabled(true)
     await state.runBuild('watch')
@@ -552,9 +526,7 @@ it('preserves a full manual request submitted immediately after cancelling the w
     .mockResolvedValue(stats)
   const opened = project(build)
   const scope = createLifetime()
-  const state = scope.run(() =>
-    useBuildSession({ workspace: createTestProjectWorkspace(opened), buildMode: () => 'debug' })
-  )
+  const state = scope.run(() => useBuildSession({ workspace: createTestProjectWorkspace(opened) }))
   try {
     const running = state.runBuild()
     await vi.waitFor(() => expect(build).toHaveBeenCalledOnce())
@@ -576,8 +548,7 @@ it('builds the new project synchronously announced before reactive publication',
   const scope = createLifetime()
   const state = scope.run(() =>
     useBuildSession({
-      workspace,
-      buildMode: () => 'debug'
+      workspace
     })
   )
   try {
@@ -587,5 +558,89 @@ it('builds the new project synchronously announced before reactive publication',
     expect(second.session.build).toHaveBeenCalledOnce()
   } finally {
     scope.dispose()
+  }
+})
+
+it('keeps the active draft cancellable when a previous project finishes building', async () => {
+  const first = Promise.withResolvers<BuildStats>()
+  const second = Promise.withResolvers<BuildStats>()
+  const previous = project(vi.fn(() => first.promise))
+  const draft = project(vi.fn(() => second.promise))
+  const workspace = createTestProjectWorkspace(previous)
+  const scope = createLifetime()
+  const state = scope.run(() =>
+    useBuildSession({
+      workspace,
+      source: async opened => (opened === previous ? previous.session : draft.session)
+    })
+  )
+  try {
+    const old = state.runBuild()
+    await vi.waitFor(() => expect(previous.session.build).toHaveBeenCalledOnce())
+    workspace.select(project(vi.fn(), 'next'))
+    const active = state.runBuild()
+    await vi.waitFor(() => expect(draft.session.build).toHaveBeenCalledOnce())
+    first.resolve(stats)
+    await old
+    state.cancel()
+    second.resolve(stats)
+    await active
+    expect(draft.session.cancel).toHaveBeenCalledOnce()
+  } finally {
+    first.resolve(stats)
+    second.resolve(stats)
+    scope.dispose()
+  }
+})
+
+it('ignores a mode change that finishes after the next project builds', async () => {
+  const change = Promise.withResolvers<void>()
+  const workspace = createTestProjectWorkspace(project(vi.fn()))
+  const scope = createLifetime()
+  const state = scope.run(() =>
+    useBuildSession({
+      workspace,
+      setBuildProfile: () => change.promise
+    })
+  )
+  try {
+    const switching = state.setProfile('release', 'production')
+    workspace.select(project(vi.fn().mockResolvedValue(stats), 'next'))
+    await state.runBuild()
+    change.resolve()
+    await switching
+    expect(state.snapshot().phase).toBe('success')
+  } finally {
+    scope.dispose()
+  }
+})
+
+it('keeps the latest mode and watch timer independent of an earlier mode change', async () => {
+  vi.useFakeTimers()
+  const change = Promise.withResolvers<void>()
+  const build = vi.fn().mockResolvedValue(stats)
+  const scope = createLifetime()
+  const state = scope.run(() =>
+    useBuildSession({
+      workspace: createTestProjectWorkspace(project(build)),
+      setBuildProfile: (_, mode) => (mode === 'production' ? change.promise : Promise.resolve())
+    })
+  )
+  try {
+    const earlier = state.setProfile('release', 'production')
+    await state.setProfile('dev', 'debug')
+    state.setWatchEnabled(true)
+    state.scheduleWatchBuild()
+    state.scheduleWatchBuild()
+    await vi.advanceTimersByTimeAsync(250)
+    change.resolve()
+    await earlier
+    expect(build).toHaveBeenCalledOnce()
+    expect(state.snapshot().phase).toBe('success')
+    scope.dispose()
+    await state.runBuild()
+    expect(build).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
   }
 })

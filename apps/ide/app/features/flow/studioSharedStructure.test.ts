@@ -16,7 +16,7 @@ import {
   updateFlipbookEntryChanges
 } from '~/features/texture/flipbookDocument'
 import { TransformerFile } from '~/features/json-form/transformerFile'
-import { PreviewAssetStore } from '~/shared/preview/assetStore'
+import { PreviewAssetStore } from '~/workbench/preview/assetStore'
 import { DialogueSource } from '~/features/dialogue/runtime/dialogueSource'
 
 const updates = vi.spyOn(Tape.prototype, 'update')

@@ -1,13 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { createRoot, flush } from '@solidjs/signals'
+import { expect, it } from 'vitest'
 import { packRgba } from '@salplabs/editor-texture/sprite'
-import { pushRecentColor } from './studioRecentColors'
+import { recentColors } from './studioRecentColors'
 
-describe('recent colors', () => {
-  it('moves a reused color to the front and keeps the newest', () => {
-    const red = packRgba(255, 0, 0)
-    const green = packRgba(0, 255, 0)
-    const blue = packRgba(0, 0, 255)
-    expect(pushRecentColor([red, green], green)).toEqual([green, red])
-    expect(pushRecentColor([red, green], blue, 2)).toEqual([blue, red])
+it('shares the newest sixteen distinct colors after the first tab closes', () => {
+  const palette = Array.from({ length: 17 }, (_, i) => packRgba(i, 0, 0))
+  const close = createRoot(dispose => {
+    const first = recentColors()
+    palette.forEach(first.remember)
+    return dispose
   })
+  const second = recentColors()
+  flush()
+  expect(second.colors()).toEqual(palette.slice(1).reverse())
+  close()
+  second.remember(palette[1]!)
+  flush()
+  expect(second.colors()).toEqual([palette[1], ...palette.slice(2).reverse()])
 })

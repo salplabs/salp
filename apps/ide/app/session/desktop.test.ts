@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClosing } from '~/files/closing'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createDesktopClose } from './desktop'
 
 const disposers: Array<() => Promise<void>> = []
@@ -34,7 +34,7 @@ function fixture(pending = false) {
       lifetime: { onEnd: documents.subscribeActivation },
       workspace: { projectNow: () => null, onFolderMissing() {}, onReplace() {} },
       documents,
-      editor: () => ({
+      editor: {
         async flushTab(id) {
           events.push(id === one!.id ? 'one' : 'two')
           if (id === one!.id) await document.commit(await typing.promise)
@@ -49,7 +49,7 @@ function fixture(pending = false) {
           saved = document.snapshot().source
           document.markClean()
         }
-      }),
+      },
       recovery: {
         checkpoint: async () => {},
         discard: async () => {},

@@ -4,8 +4,8 @@ import { createRoot, flush } from 'solid-js'
 import { expect, it } from 'vitest'
 import { createDialogueStudio } from '../runtime/createDialogueStudio'
 import { DialogueSource } from '../runtime/dialogueSource'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
 import { DialogueGraph } from './dialogueGraph'
 
 const TAGS = ['a', 'b', 'c', 'd', 'e', 'nowhere']

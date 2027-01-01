@@ -1,6 +1,6 @@
 import { isVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import { openerSupports } from '~/shared/fileOpeners'
-import { isOpenedFilePath } from '~/utils/openedFiles'
+import { openerSupports } from '~/files/fileOpeners'
+import { isOpenedFilePath } from '~/files/openedFiles'
 import { editorCatalog } from './editorCatalog'
 import type {
   EditorAction,

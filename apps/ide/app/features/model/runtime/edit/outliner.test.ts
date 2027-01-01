@@ -1,7 +1,7 @@
 import { createSignal } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import type { GeometryDocument, ModelClipboardPayload } from '@salplabs/editor-model'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { makeBone } from '../../../../../test/modelBone'
 import { createGeometryCommands } from '../geometryCommands'
 import { useModelSelectionState } from '../useModelSelectionState'

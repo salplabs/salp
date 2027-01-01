@@ -5,8 +5,8 @@ import {
   type FeatureGenerator,
   type FeatureKind,
   type FeatureSource
-} from '~/shared/featurePlanning'
-import { isVanillaSourcePath } from '~/shared/vanillaPackPaths'
+} from '~/project/featurePlanning'
+import { isVanillaSourcePath } from '~/vanillaPacks/vanillaPackPaths'
 
 /** The kinds that copy a base, then those that a generator writes. */
 export function plannedKinds(generators: readonly FeatureGenerator[]): FeatureKind[] {

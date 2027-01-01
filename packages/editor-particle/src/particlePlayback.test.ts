@@ -40,6 +40,31 @@ describe('particle playback helpers', () => {
     expect(seen).toEqual([1, 2])
   })
 
+  it('settles all waiting requests with the newest target after a cancellation', async () => {
+    let finish!: () => void
+    const seek = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            finish = resolve
+          })
+      )
+      .mockRejectedValueOnce(new Error('newest failed'))
+    const controller = createParticleSeekController(seek)
+    const active = controller.request(1)
+    const dropped = controller.request(2)
+    controller.cancel()
+    const first = controller.request(3)
+    const last = controller.request(4)
+    expect(await Promise.all([active, dropped])).toEqual([false, false])
+    expect(seek.mock.calls).toEqual([[1]])
+    finish()
+    await expect(first).rejects.toThrow('newest failed')
+    await expect(last).rejects.toThrow('newest failed')
+    expect(seek.mock.calls).toEqual([[1], [4]])
+  })
+
   it('does not keep pending work alive after cancellation', async () => {
     const resolvers: Array<() => void> = []
     const seek = vi.fn(() => new Promise<void>(resolve => resolvers.push(resolve)))

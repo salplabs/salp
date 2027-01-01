@@ -1,4 +1,4 @@
-import { bedrockFileType, resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { bedrockFileType, resolveBedrockFileType } from '~/files/bedrockFileTypes'
 
 export type ModelPreviewSeedKind = 'geometry' | 'clientEntity' | 'block' | 'entity' | 'attachable'
 

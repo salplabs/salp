@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { applyStructureScenePatch, structureSceneFromSnapshot } from './structureScene'
-import {
-  EMPTY_STRUCTURE_VOXEL_CHANGES,
-  structureVoxelChanges,
-  type StructureSceneSnapshot
-} from './contracts'
+import { EMPTY_STRUCTURE_VOXEL_CHANGES, type StructureSceneSnapshot } from './contracts'
 
 const emptyMesh = () => ({
   quads: new Uint32Array(),
@@ -75,7 +71,7 @@ describe('structure scene patches', () => {
     const next = applyStructureScenePatch(initial, {
       generation: 1,
       paletteAppend: [{ name: 'minecraft:stone', states: {}, version: 1 }],
-      voxels: structureVoxelChanges([{ index: 7, primary: 1, secondary: -1 }]),
+      voxels: { index: Uint32Array.of(7), primary: Int32Array.of(1), secondary: Int32Array.of(-1) },
       removedRegions: [],
       regions: [region(0, [{ x: 0, y: 0, z: 0, paletteIndex: 1 }])]
     })
@@ -111,7 +107,11 @@ describe('structure scene patches', () => {
     expect(hydrated.preview.primaryBlockIndices).toBe(initial.preview.primaryBlockIndices)
     const edited = applyStructureScenePatch(hydrated, {
       generation: 1,
-      voxels: structureVoxelChanges([{ index: 0, primary: -1, secondary: -1 }]),
+      voxels: {
+        index: Uint32Array.of(0),
+        primary: Int32Array.of(-1),
+        secondary: Int32Array.of(-1)
+      },
       regions: []
     })
     expect(
@@ -124,7 +124,11 @@ describe('structure scene patches', () => {
     expect(
       applyStructureScenePatch(edited, {
         generation: 1,
-        voxels: structureVoxelChanges([{ index: 0, primary: 0, secondary: -1 }]),
+        voxels: {
+          index: Uint32Array.of(0),
+          primary: Int32Array.of(0),
+          secondary: Int32Array.of(-1)
+        },
         regions: [region(0)]
       })
     ).toBe(edited)

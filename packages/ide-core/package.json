@@ -7,7 +7,6 @@
     ".": "./src/index.ts",
     "./workspace": "./src/workspace/index.ts",
     "./file-plan": "./src/workspace/filePlanExecutor.ts",
-    "./contributions": "./src/contributions/index.ts",
     "./layout": "./src/layout/index.ts"
   },
   "scripts": {

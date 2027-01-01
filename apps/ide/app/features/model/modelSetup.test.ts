@@ -1,11 +1,10 @@
 import { Jsonc } from '@salplabs/json-source'
 import { onTexts } from '@salplabs/json-source/testing'
 import { describe, expect, it } from 'vite-plus/test'
+import { blockGeometrySetupPlan, blockSetupPlan, terrainTextureEdit } from './blockSetup'
 import {
   attachableSetupPlan,
   freePath,
-  blockGeometrySetupPlan,
-  blockSetupPlan,
   entityIdentifierIssue,
   entitySetupPlan,
   geometrySetupPlan,
@@ -16,14 +15,15 @@ import {
   newPartPlan,
   resourcePackOf,
   suggestEntityIdentifier,
-  terrainTextureEdit,
   textureReference,
   VANILLA_ITEM_RENDER_CONTROLLER,
   VANILLA_RENDER_CONTROLLER
 } from './modelSetup'
 import * as modelSetup from './modelSetup'
+import * as blockSetup from './blockSetup'
 
-const { blockGeometryId, blockTextureEdit, linkRenderControllerEdit } = onTexts(modelSetup)
+const { blockGeometryId, blockTextureEdit } = onTexts(blockSetup)
+const { linkRenderControllerEdit } = onTexts(modelSetup)
 
 const entity = (description: Record<string, unknown>) =>
   `${JSON.stringify({ format_version: '1.10.0', 'minecraft:client_entity': { description } }, null, 2)}\n`

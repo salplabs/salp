@@ -1,7 +1,10 @@
 import { createMemo, createUniqueId, For, Show, untrack, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { overlayStyles as o } from '../overlays.styles'
-import { Badge, Icon, Kbd, Spinner } from '../primitives'
+import { Badge } from '../badge'
+import { Icon } from '../icon'
+import { Kbd } from '../kbd'
+import { Spinner } from '../spinner'
 import { MenuContext, MenuPopup } from './menu-popup'
 import type { MenuItem } from './menu-types'
 
@@ -91,7 +94,7 @@ export function useMenuItem(props: { item: MenuItem; path: readonly string[] }) 
         })
       // Read before the command, which can replace the item or close the menu.
       const closes = item.closeOnSelect ?? !checkable()
-      if (menu.dispatch) menu.dispatch(props.path, item, run)
+      if (menu.dispatch) menu.dispatch(props.path, closes, run)
       else run()
       if (closes) menu.close()
     })

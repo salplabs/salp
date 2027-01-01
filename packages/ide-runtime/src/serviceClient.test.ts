@@ -56,3 +56,18 @@ describe('service client transports', () => {
     })
   })
 })
+
+it('does not dispatch a request that was cancelled before it reached the client', async () => {
+  const signal = AbortSignal.abort()
+  let calls = 0
+  const client = createServiceClient({
+    invoke: async () => {
+      calls++
+      return { domain: 'project', response: { type: 'version', version: 'test' } }
+    }
+  })
+  await expect(
+    client.request({ domain: 'project', request: { type: 'version' } }, signal)
+  ).rejects.toBe(signal.reason)
+  expect(calls).toBe(0)
+})

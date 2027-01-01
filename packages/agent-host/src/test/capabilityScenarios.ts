@@ -31,8 +31,9 @@ export function capabilityScenarios(): Record<
 }
 
 export async function measureCapabilityScenarios() {
-  const { availableTools, measureToolContext } = await import('../capabilities')
+  const { availableTools, capabilityReport } = await import('../capabilities')
   const { handleMcpRpc } = await import('../mcp')
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
   const measurements = []
   for (const [scenario, capabilities] of Object.entries(capabilityScenarios())) {
     const session = {
@@ -50,7 +51,9 @@ export async function measureCapabilityScenarios() {
     measurements.push({
       scenario,
       protocolVersion: initialized.result.protocolVersion,
-      ...measureToolContext(listed.result.tools, capabilities)
+      toolCount: listed.result.tools.length,
+      definitionBytes: bytes(listed.result.tools),
+      capabilityBytes: bytes(capabilityReport(capabilities))
     })
   }
   return measurements

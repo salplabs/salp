@@ -6,29 +6,27 @@ import {
   type DraftSource
 } from '@salplabs/ide-runtime/protocol'
 import { createLatestValueQueue, type LatestValueQueue } from '@salplabs/task-queue'
-import { assetKindOf } from '~/utils/projectAssetWriter'
+import { assetKindOf } from './projectAssetWriter'
 import {
   turnsOf,
   type CaptureFileChangeNotifications,
   type FileChangeNotifications,
   type ProjectLifetime,
   type ProjectOperation
-} from '~/utils/projectOperation'
-import { describeError } from '~/utils/reportSave'
-import { normalizeDocumentPath, sameDocumentPath } from '~/workbench/editor/documentIdentity'
-import type { IdeDocuments } from './useIdeDocuments'
-import { useToast } from '../shell/useToast'
+} from '~/project/projectOperation'
+import { describeError } from './reportSave'
+import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
+import { useToast } from '~/shell/notifications/useToast'
 
 /** What an editor shows of a file. It is the same as on disk again if it isn't `dirty`. */
 export type Overlay = { path: string; dirty: boolean } & (
   | { source: DraftSource }
-  | { bytes: Uint8Array }
+  | { bytes: Uint8Array; ownership?: 'shared' }
 )
 type Edit = Overlay & { operation: ProjectOperation; notify: FileChangeNotifications }
 
 export type ProjectOverlaysOptions = {
   lifetime: ProjectLifetime
-  documents: Pick<IdeDocuments, 'groupStore' | 'pinTab'>
   captureFileChangeNotifications: CaptureFileChangeNotifications
   emitAssetChange: (change: Omit<AssetChange, 'revision'>) => void
 }
@@ -88,7 +86,7 @@ function createFileQueues(
  * that builds and diagnostics include unsaved edits.
  */
 export function useProjectOverlays(options: ProjectOverlaysOptions) {
-  const { documents, lifetime } = options
+  const { lifetime } = options
   const toast = useToast()
   let isDisposed = false
 
@@ -108,13 +106,13 @@ export function useProjectOverlays(options: ProjectOverlaysOptions) {
     else void languageQueue.push(edit)
   }, report)
 
-  function showBytes({ path, bytes, dirty }: Overlay & { bytes: Uint8Array }): void {
-    options.emitAssetChange({ path, kind: assetKindOf(path), content: bytes, isOverlay: true })
-    if (!dirty) return
-    const tab = documents.groupStore
-      .listTabs()
-      .find(other => other.kind === 'image' && sameDocumentPath(other.path, path))
-    if (tab?.preview) documents.pinTab(tab.id)
+  function showBytes({ path, bytes }: Overlay & { bytes: Uint8Array }): void {
+    options.emitAssetChange({
+      path,
+      kind: assetKindOf(path),
+      content: bytes.slice(),
+      isOverlay: true
+    })
   }
 
   function report(edit: Edit, error: unknown): void {
@@ -145,8 +143,8 @@ export function useProjectOverlays(options: ProjectOverlaysOptions) {
       notify: options.captureFileChangeNotifications(operation)
     }
     if ('bytes' in edit) {
-      edit.bytes = edit.bytes.slice()
-      operation.sources.setDocument(edit.path, edit.bytes, edit.dirty)
+      if (!edit.ownership) edit.bytes = edit.bytes.slice()
+      operation.sources.setRevision(edit.path, edit.bytes, edit.dirty)
     }
     return sessionQueue.push(edit)
   }

@@ -1,7 +1,7 @@
 import { action, createEffect, createOptimistic, createSignal, For, Show, untrack } from 'solid-js'
 import { Alert, Button, InspectorSection, VectorField } from '@salplabs/ui'
 import type { StructureResource } from '../structureResource'
-import type { WorldPreviewResource } from '../../world/worldResource'
+import type { WorldPreviewResource } from '~/features/world/worldResource'
 import type { SpatialRuntime } from './useSpatialRuntime'
 
 const generatorLabel = (value: number | null | undefined) =>

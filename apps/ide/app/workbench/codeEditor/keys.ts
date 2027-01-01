@@ -1,13 +1,9 @@
 import { editorCommands } from '@salplabs/pegea/commands'
 import { runCommand, type EditorView } from '@salplabs/pegea'
-import {
-  onKeybindChange,
-  pressedKeys,
-  pressesKeybind,
-  type ActionKeybind
-} from '../../utils/actions'
-import { isMacPlatform, normalizedKeyboardEvent } from '../../utils/keyboard'
-import type { CodeEditor } from './codeEditor'
+import type { ActionKeybind } from '~/shell/actions/actions'
+import { onKeybindChange, pressedKeys, pressesKeybind } from '~/shell/actions/keybinds'
+import { isMacPlatform, normalizedKeyboardEvent } from '~/shell/actions/keyboard'
+import type { CodeEditor } from './documentEditor'
 import {
   activeEditorKeybinds,
   configurableEditorCommandMetadata,
@@ -18,7 +14,6 @@ import type { EditorPanels } from './panels'
 /** A command and one of its shortcuts, in one flat list that every key goes through. */
 interface BoundCommand {
   readonly meta: ConfigurableEditorCommandMeta
-  readonly name: keyof typeof editorCommands
   readonly keybind: ActionKeybind
 }
 
@@ -34,7 +29,6 @@ function boundCommands(): readonly BoundCommand[] {
   return (bound ??= configurableEditorCommandMetadata.flatMap(meta =>
     activeEditorKeybinds(meta).map(keybind => ({
       meta,
-      name: meta.id.slice('editor.'.length) as BoundCommand['name'],
       keybind
     }))
   ))
@@ -45,10 +39,10 @@ function runConfigured(view: EditorView, event: KeyboardEvent, mac: boolean): bo
   const pressed = pressedKeys(event, mac)
   const commands = boundCommands()
   for (let index = 0; index < commands.length; index++) {
-    const { meta, name, keybind } = commands[index]!
+    const { meta, keybind } = commands[index]!
     if (!pressesKeybind(pressed, keybind)) continue
     // The second stroke of a chord is never text, even if the command has nothing to do.
-    return runCommand(view, editorCommands[name]) || !!meta.preventDefault || !!keybind.second
+    return runCommand(view, editorCommands[meta.name]) || !!meta.preventDefault || !!keybind.second
   }
   return false
 }

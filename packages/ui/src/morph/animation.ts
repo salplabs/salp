@@ -21,11 +21,13 @@ const cssProperty = (property: string) =>
 export function measureMorphBox(element: HTMLElement): MorphBox {
   const rect = element.getBoundingClientRect()
   const style = getComputedStyle(element)
+  let lift = 0
   let scaleX = 1,
     scaleY = 1
   if (style.transform && style.transform !== 'none') {
     if (typeof DOMMatrixReadOnly === 'function') {
       const matrix = new DOMMatrixReadOnly(style.transform)
+      lift = matrix.m42
       scaleX = Math.hypot(matrix.a, matrix.b) || 1
       scaleY = Math.hypot(matrix.c, matrix.d) || 1
     } else {
@@ -48,10 +50,7 @@ export function measureMorphBox(element: HTMLElement): MorphBox {
     radius: parseFloat(style.borderRadius) || 12,
     opacity: Number(style.opacity || 1),
     transform: style.transform || 'none',
-    lift:
-      style.transform && style.transform !== 'none' && typeof DOMMatrixReadOnly === 'function'
-        ? new DOMMatrixReadOnly(style.transform).m42
-        : 0
+    lift
   }
 }
 
@@ -67,22 +66,10 @@ export function morphBorders(element: HTMLElement) {
 export function createMorphMotion() {
   const originals = new Map<HTMLElement, Map<string, { value: string; priority: string }>>()
   const playing = new Set<Playback>()
-  function pin(element: HTMLElement, values: Record<string, string>) {
+  function remember(element: HTMLElement, values: Record<string, unknown>, camelCase: boolean) {
     const styles = originals.get(element) ?? new Map<string, { value: string; priority: string }>()
-    for (const [property, value] of Object.entries(values)) {
-      if (!styles.has(property))
-        styles.set(property, {
-          value: element.style.getPropertyValue(property),
-          priority: element.style.getPropertyPriority(property)
-        })
-      element.style.setProperty(property, value)
-    }
-    originals.set(element, styles)
-  }
-  function play(element: HTMLElement, frames: Frames, options: AnimationTiming): Promise<void> {
-    const styles = originals.get(element) ?? new Map<string, { value: string; priority: string }>()
-    for (const property in frames) {
-      const css = cssProperty(property)
+    for (const property in values) {
+      const css = camelCase ? cssProperty(property) : property
       if (!styles.has(css))
         styles.set(css, {
           value: element.style.getPropertyValue(css),
@@ -90,6 +77,22 @@ export function createMorphMotion() {
         })
     }
     originals.set(element, styles)
+  }
+  function pin(element: HTMLElement, values: Record<string, string>) {
+    remember(element, values, false)
+    for (const property in values) element.style.setProperty(property, values[property]!)
+  }
+  function pinBox(element: HTMLElement, box: MorphBox) {
+    pin(element, {
+      width: px(box.width),
+      height: px(box.height),
+      'border-radius': px(box.radius),
+      opacity: String(box.opacity),
+      transform: box.transform ?? 'none'
+    })
+  }
+  function play(element: HTMLElement, frames: Frames, options: AnimationTiming): Promise<void> {
+    remember(element, frames, true)
     if (prefersReducedMotion() || typeof element.animate !== 'function') return Promise.resolve()
     const { transform } = frames
     const playback = animate(
@@ -112,6 +115,7 @@ export function createMorphMotion() {
   return {
     play,
     pin,
+    pinBox,
     stop() {
       for (const entry of playing) entry.stop()
       playing.clear()
@@ -127,6 +131,42 @@ export function createMorphMotion() {
   }
 }
 
+export function sameMorphSize(a: MorphBox, b: MorphBox) {
+  return Math.abs(a.height - b.height) <= 0.5 && Math.abs(a.width - b.width) <= 0.5
+}
+
+export type MorphFrame = { opacity: number; transform: string }
+
+export function readMorphFrame(element: HTMLElement | undefined): MorphFrame | undefined {
+  if (!element) return
+  const style = getComputedStyle(element)
+  return { opacity: Number(style.opacity || 1), transform: style.transform || 'none' }
+}
+
+export function animateCompanion(
+  motion: ReturnType<typeof createMorphMotion>,
+  surface: HTMLElement,
+  companion: HTMLElement,
+  from: MorphFrame | undefined,
+  preset: MorphPreset,
+  opening: boolean
+) {
+  const main = surface.getBoundingClientRect()
+  const side = companion.getBoundingClientRect()
+  const folded =
+    opening && from
+      ? from.transform
+      : `translate(${main.x - side.x}px,${main.y - side.y}px) scale(${main.width / (side.width || 1)},${main.height / (side.height || 1)})`
+  void motion.play(
+    companion,
+    {
+      opacity: [from?.opacity ?? (opening ? 0 : 1), opening ? 1 : 0],
+      transform: [from?.transform ?? (opening ? folded : 'none'), opening ? 'none' : folded]
+    },
+    { duration: morphTimings[preset][opening ? 'companion' : 'fold'] / 1000, bounce: 0.06 }
+  )
+}
+
 export function animateMorphBox(
   motion: ReturnType<typeof createMorphMotion>,
   element: HTMLElement,
@@ -135,6 +175,7 @@ export function animateMorphBox(
   preset: MorphPreset,
   opening: boolean
 ) {
+  const duration = morphTimings[preset][opening ? 'open' : 'close'] / 1000
   if (preset === 'panel')
     return motion.play(
       element,
@@ -148,7 +189,7 @@ export function animateMorphBox(
           : {})
       },
       {
-        duration: morphTimings.panel[opening ? 'open' : 'close'] / 1000,
+        duration,
         bounce: 0.12
       }
     )
@@ -170,14 +211,14 @@ export function animateMorphBox(
           : {})
       },
       {
-        duration: 0.38,
+        duration,
         ease: [0.3, 0, 0.2, 1],
         // Per-property transitions do not inherit the shared duration.
-        width: { duration: 0.38, times: [0, 0.55, 1], ease: [[0.3, 0, 0.2, 1], 'linear'] },
+        width: { duration, times: [0, 0.55, 1], ease: [[0.3, 0, 0.2, 1], 'linear'] },
         height: unfolding
-          ? { duration: 0.38, times: [0, 0.2, 1], ease: ['linear', [0.25, 0.8, 0.25, 1]] }
-          : { duration: 0.38, ease: [0.25, 0.8, 0.25, 1] },
-        borderRadius: { duration: 0.38, times: [0, 0.55, 1], ease: [[0.3, 0, 0.2, 1], 'linear'] }
+          ? { duration, times: [0, 0.2, 1], ease: ['linear', [0.25, 0.8, 0.25, 1]] }
+          : { duration, ease: [0.25, 0.8, 0.25, 1] },
+        borderRadius: { duration, times: [0, 0.55, 1], ease: [[0.3, 0, 0.2, 1], 'linear'] }
       }
     )
   }
@@ -199,11 +240,11 @@ export function animateMorphBox(
         : {})
     },
     {
-      duration: 0.28,
+      duration,
       ease: [0.45, 0, 0.55, 1],
-      width: { duration: 0.28, times: [0, 0.25, 1], ease: ['linear', [0.5, 0, 0.3, 1]] },
+      width: { duration, times: [0, 0.25, 1], ease: ['linear', [0.5, 0, 0.3, 1]] },
       height: {
-        duration: 0.28,
+        duration,
         times: [0, 0.6, 1],
         ease: [
           [0.45, 0, 0.55, 1],
@@ -211,7 +252,7 @@ export function animateMorphBox(
         ]
       },
       borderRadius: {
-        duration: 0.28,
+        duration,
         times: [0, 0.6, 1],
         ease: [
           [0.45, 0, 0.55, 1],
@@ -220,4 +261,27 @@ export function animateMorphBox(
       }
     }
   )
+}
+
+/** Interrupting a transition releases its waiter so it can check whether it still owns the frame. */
+export function createMorphWait() {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let release: (() => void) | undefined
+  function finish() {
+    timer = undefined
+    release?.()
+    release = undefined
+  }
+  return {
+    wait(duration: number) {
+      return new Promise<void>(resolve => {
+        release = resolve
+        timer = setTimeout(finish, duration)
+      })
+    },
+    cancel() {
+      clearTimeout(timer)
+      finish()
+    }
+  }
 }

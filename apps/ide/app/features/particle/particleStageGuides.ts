@@ -6,9 +6,9 @@ import {
   type ParticleStageHandle
 } from '@salplabs/editor-particle'
 import { BEDROCK_MODEL_UNITS_PER_BLOCK } from '@salplabs/particle-renderer/core'
-import type { PreviewColorMode } from '~/shared/preview/previewColorMode'
+import type { PreviewColorMode } from '~/workbench/preview/previewColorMode'
 
-type ThreeModule = typeof import('~/shared/preview/scenePrimitives')
+type ThreeModule = typeof import('~/workbench/preview/scenePrimitives')
 
 const GIZMO_COLOR = 0x38bdf8
 const ACCELERATION_COLOR = 0xf59e0b

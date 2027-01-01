@@ -1,5 +1,5 @@
 import type { PixelRect } from '@salplabs/editor-texture'
-import { StudioDelta, textureEdit, type EditedImage } from './texturePixels'
+import { StudioDelta } from './texturePixels'
 import { openMaterial, type MaterialPass, type Pixels } from '@salplabs/pyrosome/material'
 import { frameLoop, orbit } from '@salplabs/pyrosome/orbit'
 import { parseBedrockHexColorOrDefault } from '@salplabs/particle-renderer/core'
@@ -238,15 +238,7 @@ export function createTextureSetRenderer(
             uploaded[i] = image
             continue
           }
-        } else if (!(old instanceof StudioDelta)) {
-          if (old.data === image.data) continue
-          const edit = (image as EditedImage)[textureEdit]
-          if (edit?.base.deref() === old.data) {
-            if (edit.rect) patch(i, image, edit.rect)
-            uploaded[i] = image
-            continue
-          }
-        }
+        } else if (!(old instanceof StudioDelta) && old.data === image.data) continue
       }
       if (slot < 0) pass.upload(i, pixels)
       else pass.upload(i, pixels, slot)

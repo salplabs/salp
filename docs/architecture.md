@@ -76,12 +76,12 @@ Previews, studios and go-to-definition resolve a file in this order:
 2. The saved project file
 3. The selected vanilla pack
 
-Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/shared/preview/layeredFiles.ts` does the same for images and other binary files in the app.
+Use `salp_bedrock::Layers` for this. The paths it returns are final and need no further lookup. `apps/ide/app/workbench/preview/layeredFiles.ts` does the same for images and other binary files in the app.
 
 ## App
 
 - `packages/ide-core` contains the workspace without UI. `packages/editor-*` and `packages/ui` don't import the app, `ide-core` or `ide-runtime`. They use wire types from `@salplabs/protocol`.
-- `apps/ide/app/features` has one folder for each feature, with its components in `ui/`. `apps/ide/solid/editors.ts` lists the editors. Studios are loaded when they are opened.
+- Each folder of `apps/ide/app` owns one area, with its components in `ui/`. `apps/ide/app/features` has one folder for each studio, and `editors.ts` in it lists the editors. Studios are loaded when they are opened. The [Solid rules](solid-frontend.md#structure) list the folders.
 - Each open file has one document with its unsaved changes and undo history, shared by all views. An edit of several files is one undo step.
 - Closing a project cancels its pending work. A write that has started finishes, and its result is discarded.
 - `apps/site` is independent of the app.

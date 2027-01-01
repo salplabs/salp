@@ -604,51 +604,29 @@ impl LspSessionState {
                 .map(salp_lsp::EditorMessage::Rpc)
                 .collect(),
         )
+        .map(|(batch, _)| batch)
     }
 
-    pub(crate) fn send_editor_batch(
+    pub(super) fn send_editor_batch(
         &mut self,
         messages: Vec<salp_lsp::EditorMessage>,
-    ) -> Result<LspMessageBatch, HostError> {
+    ) -> Result<(LspMessageBatch, bool), HostError> {
         self.ensure_open()?;
         let mut responses = Vec::new();
         let mut shown: Vec<String> = Vec::new();
         let mut reschedule = false;
         for value in messages {
-            let method = value.method();
-            // The common completion/resolve pair changes no deadlines.
-            reschedule |= !matches!(
-                method,
-                Some("textDocument/completion" | "completionItem/resolve" | "textDocument/hover")
-            );
-            let type_input = method
-                .filter(|method| type_inputs_changed(method))
-                .and_then(|_| value.uri())
-                .map(|uri| salp_lsp::escape_non_ascii_uri(uri).into_owned());
-            if let Some(uri) = type_input.as_ref().filter(|uri| shown.last() != Some(*uri)) {
-                shown.push(uri.clone());
-            }
-            let closing_path = type_input
-                .as_deref()
-                .filter(|_| method == Some("textDocument/didClose"))
-                .and_then(|uri| self.server.analysis().project_document_revision(uri))
-                .map(|(path, _)| path.to_owned());
-            // Keep didOpen/didChange lightweight — diagnostics are drained by
-            // the client poll loop.
-            let saved = method == Some("textDocument/didSave");
-            let initializing = method == Some("initialize");
-            if saved {
-                self.invalidate_startup_snapshot();
-            }
+            let dispatch = self.server.handle_editor(value);
+            reschedule |= dispatch.reschedule;
             responses.extend(
-                self.server
-                    .handle_editor(value)
+                dispatch
+                    .replies
                     .into_iter()
                     .map(|message| Blob::from(message.into_editor_bytes())),
             );
-            if initializing && self.server.workspace_diagnostics_declined() {
+            if dispatch.initialized && self.server.workspace_diagnostics_declined() {
                 self.invalidate_startup_snapshot();
-            } else if initializing {
+            } else if dispatch.initialized {
                 if !self.pending_cached_diagnostics.is_empty() {
                     let entries = std::mem::take(&mut self.pending_cached_diagnostics);
                     let emitted = self.server.seed_cached_workspace_diagnostics(entries);
@@ -660,44 +638,54 @@ impl LspSessionState {
                 }
                 self.finish_verified_startup();
             }
-            if let Some(uri) = type_input.as_deref() {
-                self.note_type_input(uri, closing_path);
-            }
-            if let Some(uri) = type_input.filter(|_| saved) {
-                if let (Some(path), Some(document)) = (
-                    self.server
-                        .analysis()
-                        .workspace_relative_path(&self.root_uri, &uri),
-                    self.server.analysis().document_info(&uri),
-                ) {
-                    if self.seed.is_collecting() || self.reloading() {
-                        if self.server.analysis().case_insensitive_paths() {
-                            self.update_journals(|journal| journal.save(&path, &document.text));
-                        } else {
-                            self.journal_file_change(
-                                path.clone(),
-                                Some(salp_workspace::SourceContent::Text(document.text.clone())),
-                            );
-                        }
-                    }
-                    if let Some((sources, _)) = &self.sources {
-                        let path = document_path(self.server.analysis(), &self.root_uri, &uri)
-                            .unwrap_or(path);
-                        sources.set_saved(
-                            path.into(),
-                            Some(salp_workspace::SourceContent::Text(document.text.clone())),
-                        );
-                    }
+            use salp_lsp::DocumentEvent;
+            let (uri, closing_path) = match dispatch.document {
+                None => continue,
+                Some(DocumentEvent::Opened(uri) | DocumentEvent::Changed(uri)) => (uri, None),
+                Some(DocumentEvent::Closed(uri, path)) => (uri, path),
+                Some(DocumentEvent::Saved(uri)) => {
+                    self.invalidate_startup_snapshot();
+                    self.save_document(uri.as_str());
+                    (uri, None)
                 }
+            };
+            self.note_type_input(uri.as_str(), closing_path);
+            if shown.last().is_none_or(|last| last != uri.as_str()) {
+                shown.push(uri.to_string());
             }
         }
         // Share all documents of the batch at once, so that builds see one
         // change.
+        let edited = !shown.is_empty();
         self.share_documents(shown);
         if reschedule {
             self.server.background_wake().notify();
         }
-        Ok(self.batch(responses))
+        Ok((self.batch(responses), edited))
+    }
+
+    fn save_document(&mut self, uri: &str) {
+        let analysis = self.server.analysis();
+        let Some(path) = analysis.workspace_relative_path(&self.root_uri, uri) else {
+            return;
+        };
+        let Some(text) = analysis.document_revision(uri).cloned() else {
+            return;
+        };
+        if self.seed.is_collecting() || self.reloading() {
+            if analysis.case_insensitive_paths() {
+                self.update_journals(|journal| journal.save(&path, &text));
+            } else {
+                self.journal_file_change(
+                    path.clone(),
+                    Some(salp_workspace::SourceContent::Text(text.clone())),
+                );
+            }
+        }
+        if let Some((sources, _)) = &self.sources {
+            let path = document_path(self.server.analysis(), &self.root_uri, uri).unwrap_or(path);
+            sources.set_saved(path.into(), Some(salp_workspace::SourceContent::Text(text)));
+        }
     }
 
     pub(crate) fn poll(&mut self, force: bool) -> Result<LspMessageBatch, HostError> {
@@ -782,6 +770,7 @@ impl LspSessionState {
             .map_err(crate::error::internal)
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_file_change(
         &mut self,
         change: WorkspaceFileChangeDto,
@@ -886,6 +875,7 @@ impl LspSessionState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_file_changes(
         &mut self,
         changes: Vec<WorkspaceFileChangeDto>,
@@ -1415,7 +1405,9 @@ impl LspSessionState {
         path: &str,
         source: &Journaled,
     ) {
-        if salp_analysis::indexes_binary_contents(path) {
+        if salp_analysis::WorkspaceInput::builtin(path.into())
+            == salp_analysis::WorkspaceInput::Bytes
+        {
             let bytes = source
                 .as_ref()
                 .map(salp_workspace::SourceContent::shared_bytes);
@@ -1481,8 +1473,8 @@ impl LspSessionState {
                 );
             }
             for file in captured.files {
-                if salp_workspace::classify_workspace_path(camino::Utf8Path::new(&file.path))
-                    == salp_workspace::WorkspacePathKind::Text
+                if salp_analysis::WorkspaceInput::builtin(file.path.as_str().into())
+                    == salp_analysis::WorkspaceInput::Text
                 {
                     sources.set_saved(
                         file.path.into(),
@@ -1531,14 +1523,17 @@ impl LspSessionState {
             mut texts,
         } = files;
         let analysis = self.server.analysis();
-        texts.retain(|(path, text)| {
+        texts.retain(|(path, _, text)| {
             let held = analysis.saved_project_source(path.as_str());
             match text.as_ref().and_then(salp_workspace::SourceContent::text) {
                 Some(text) => !held.is_some_and(|held| held.equals(text)),
                 None => held.is_some(),
             }
         });
-        let removed = removed.into_iter().map(|path| (path.into(), None));
+        let removed = removed.into_iter().map(|path| {
+            let kind = salp_analysis::WorkspaceInput::builtin(path.as_str().into());
+            (path.into(), kind, None)
+        });
         // First what is gone: a file can have made way for a folder.
         let news = removed.chain(assets).chain(texts).collect::<Vec<_>>();
         if news.is_empty() {
@@ -1546,12 +1541,12 @@ impl LspSessionState {
         }
         let mut batch = salp_analysis::WorkspaceChanges::default();
         let paths = news.iter();
-        let paths = paths.map(|(path, content)| (path.to_string(), content.is_none()));
+        let paths = paths.map(|(path, _, content)| (path.to_string(), content.is_none()));
         let paths = paths.collect::<Vec<_>>();
         note(&paths);
-        for (path, content) in news {
+        for (path, kind, content) in news {
             let path = path.as_str();
-            if salp_analysis::indexes_binary_contents(path) {
+            if kind == salp_analysis::WorkspaceInput::Bytes {
                 let bytes = content
                     .as_ref()
                     .map(salp_workspace::SourceContent::shared_bytes);
@@ -1606,16 +1601,6 @@ fn document_path(analysis: &salp_analysis::Analysis, root: &str, uri: &str) -> O
         Some((path, _)) => Some(path.to_owned()),
         None => analysis.workspace_relative_path(root, uri),
     }
-}
-
-pub(super) fn type_inputs_changed(method: &str) -> bool {
-    matches!(
-        method,
-        "textDocument/didOpen"
-            | "textDocument/didChange"
-            | "textDocument/didClose"
-            | "textDocument/didSave"
-    )
 }
 
 /// Parse a whole batch before mutating the server, so a malformed trailing

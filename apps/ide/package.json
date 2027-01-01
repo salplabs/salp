@@ -4,13 +4,13 @@
   "type": "module",
   "imports": {
     "#host/*": {
-      "salp-desktop": "./solid/host/desktop/*.ts",
-      "salp-web": "./solid/host/web/*.ts",
-      "default": "./solid/host/development/*.ts"
+      "salp-desktop": "./app/boot/host/desktop/*.ts",
+      "salp-web": "./app/boot/host/web/*.ts",
+      "default": "./app/boot/host/development/*.ts"
     },
     "#workbench-loader": {
-      "salp-desktop": "./solid/loadWorkbench.static.ts",
-      "default": "./solid/loadWorkbench.ts"
+      "salp-desktop": "./app/boot/loadWorkbench.static.ts",
+      "default": "./app/boot/loadWorkbench.ts"
     }
   },
   "scripts": {
@@ -22,9 +22,7 @@
     "test": "node ../../packages/molang/scripts/build-compiler.mjs && node ../../packages/image-codec/scripts/build.mjs && vp test --fsModuleCachePath=node_modules/.cache/vitest",
     "bench:ui": "node bench/ui.mjs",
     "check:studio-data": "vp test --fsModuleCachePath=node_modules/.cache/vitest app/features/particle/particleStudioData.test.ts",
-    "dev:solid": "pnpm -C ../../packages/salp-wasm build && vp dev --host 127.0.0.1 --port 3001 --open /solid/",
-    "typecheck:solid": "tsc --noEmit",
-    "test:solid-lint": "vp test --project tooling build/solidLint.test.mjs",
+    "test:lint": "vp test --project tooling build/lint.test.mjs",
     "test:attribution": "node ../../packages/molang/scripts/build-compiler.mjs && node ../../packages/image-codec/scripts/build.mjs && vp test --fsModuleCachePath=node_modules/.cache/vitest --config vitest.attribution.config.ts"
   },
   "dependencies": {

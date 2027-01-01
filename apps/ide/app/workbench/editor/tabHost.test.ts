@@ -8,20 +8,20 @@ import {
   onCleanup,
   type Setter
 } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 
-import { createFileTab } from './ideTabs'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
 import { TabHost } from './tabHost'
-import { TabStateStore } from './tabState'
+import { TabStateStore } from '~/workbench/tabs/tabState'
 import {
   createDocumentResource,
   createReadonlyResource,
   type DocumentResource
-} from '../resources/editorResources'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
-import { createAgentTab } from '../agent/agentContracts'
+} from '~/workbench/resources/editorResources'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
+import { createAgentTab } from '~/workbench/agent/agentContracts'
 
 describe('TabHost', () => {
   it('keeps contributed agent thread identities distinct even though their project paths are empty', () => {

@@ -2,15 +2,15 @@ import { fireEvent, render, within } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import { afterEach, expect, it, vi } from 'vitest'
-import { whenSettled as settledTick } from '~/runtime/settled'
+import { whenSettled as settledTick } from '~/shared/settled'
 import { createParticleEditorActions, type ParticleEditorActionState } from '../particleActions'
-import { previewReleaseChanged } from '../../../shared/preview/previewReleaseRevision'
+import { previewReleaseChanged } from '~/workbench/preview/previewReleaseRevision'
 import {
   createDocumentResource,
   createPreviewResource
-} from '../../../workbench/resources/editorResources'
-import { documentStudioFixture } from '../../studio/ui/documentStudioFixture'
-import { opens } from '../../studio/ui/opens.fixture'
+} from '~/workbench/resources/editorResources'
+import { documentStudioFixture } from '~/workbench/studio/ui/documentStudioFixture'
+import { opens } from '~/workbench/studio/ui/opens.fixture'
 import { ParticleEditor } from './ParticleEditor'
 
 const counts = vi.hoisted(() => ({ renderer: 0, dispose: 0 }))
@@ -26,7 +26,7 @@ vi.mock('@salplabs/model-viewer/orbit', async original => {
     }
   }
 })
-vi.mock('~/features/particle/runtime/particleViewport', async () => {
+vi.mock('../runtime/particleViewport', async () => {
   const { mockParticleRenderer } = await import('../../../../test/particleRenderer')
   const Renderer = mockParticleRenderer(counts, 'dispose')
   return { openParticleViewport: vi.fn(async () => new Renderer()) }

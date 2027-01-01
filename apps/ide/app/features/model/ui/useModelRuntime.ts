@@ -1,11 +1,11 @@
 import { createMemo, merge, onCleanup, onSettled, untrack, useContext } from 'solid-js'
-import { isKeyForEditorGroup } from '~/utils/keyboard'
-import { shallowEqual } from '~/utils/shallowEqual'
+import { isKeyForEditorGroup } from '~/shell/actions/keyboard'
+import { shallowEqual } from '~/shared/shallowEqual'
 import { ViewShown } from '@salplabs/ui'
-import { createEditorPanelLayout } from '../../../workbench/panels/createEditorPanelLayout'
-import { useFooterHintBinding } from '../../../workbench/panels/useFooterHintBinding'
-import { useBiomeTintPreviewState } from '../../biome/ui'
-import { usePreviewResourceBinding } from '../../../workbench/resources/usePreviewResourceBinding'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
+import { useFooterHintBinding } from '~/workbench/editorPanels/useFooterHintBinding'
+import { useBiomeTintPreviewState } from '~/features/biome/ui'
+import { usePreviewResourceBinding } from '~/workbench/resources/usePreviewResourceBinding'
 import { useModelEditPanel } from '../runtime/useModelEditPanel'
 import type { ModelPreviewPanelInput } from '../runtime/preview/types'
 import { useModelPreviewPanel } from '../runtime/useModelPreviewPanel'
@@ -66,7 +66,7 @@ function createModelRuntime(source: ModelPaneModel) {
       return api?.attachableContext()
     },
     get editTool() {
-      return props.readonly ? undefined : api?.viewportEditTool()
+      return props.readonly ? undefined : api?.tool()
     },
     get editSelection() {
       return api?.editSelection()

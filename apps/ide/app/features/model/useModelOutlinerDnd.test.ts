@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { createSignal as createCell } from '@solidjs/signals'
 import { createGeometryCommands } from './runtime/geometryCommands'
@@ -41,14 +41,7 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
     }),
     writeSessionModelView: vi.fn()
   })
-  const {
-    selectedBoneName,
-    setSelectedBoneName,
-    selectedCubeIndex,
-    setSelectedCubeIndex,
-    selectedLocatorName,
-    setSelectedLocatorName
-  } = selection
+  const { selectedBoneName, selectedCubeIndex, selectedLocatorName } = selection
   const mutateLabels: string[] = []
   const setBoneExpanded = vi.fn()
 
@@ -69,11 +62,8 @@ function createHarness(boneList: EditableBone[] = [makeBone('body')]) {
     geometry,
     bones: boneList,
     selectedBoneName,
-    setSelectedBoneName,
     selectedCubeIndex,
-    setSelectedCubeIndex,
     selectedLocatorName,
-    setSelectedLocatorName,
     setBoneExpanded,
     mutateLabels
   }

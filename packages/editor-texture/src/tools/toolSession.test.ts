@@ -1,3 +1,4 @@
+import type { ToolId } from './textureTools'
 import { describe, expect, it } from 'vite-plus/test'
 import { compositeFrame } from '../sprite/composite'
 import { packRgba, type PackedColor } from '../sprite/packedColor'
@@ -8,7 +9,6 @@ import {
   DEFAULT_TOOL_SETTINGS,
   ToolSession,
   type ToolHost,
-  type ToolId,
   type ToolPointer,
   type ToolSettings
 } from './toolSession'

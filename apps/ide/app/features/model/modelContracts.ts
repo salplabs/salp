@@ -1,6 +1,6 @@
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import type { PreviewCameraView } from '~/shared/preview/previewContracts'
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import type { PreviewCameraView } from '~/workbench/preview/previewContracts'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeModelPreviewTab extends IdeTabBase {
   kind: 'model-preview'
@@ -79,7 +79,7 @@ export function reuseModelEditTab(tab: IdeModelEditTab, input: IdeModelEditTabIn
   if (input.initialTool === 'animate') tab.animateLaunchId = (tab.animateLaunchId ?? 0) + 1
 }
 
-export type ModelEditorCapabilities = {
+type ModelEditorCapabilities = {
   setTool?: (tool: string) => void
   setSnap?: (enabled: boolean) => void
   focusSelection?: () => void
@@ -113,7 +113,7 @@ export type ModelEditorCapabilities = {
   selectTexture?: (path: string) => void | Promise<void>
 }
 
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'model-preview': IdeModelPreviewTab
     'model-edit': IdeModelEditTab

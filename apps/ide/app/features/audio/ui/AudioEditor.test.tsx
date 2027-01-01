@@ -1,23 +1,23 @@
 import { Blob as NodeBlob } from 'node:buffer'
-import { makeFsb } from '../../../workbench/audio/fsbTestFixtures'
-import { parseFsb, decodeFsbSample } from '../../../workbench/audio/fsb'
-import { whenSettled as settledTick } from '~/runtime/settled'
-import { createReadonlyResource } from '../../../workbench/resources/editorResources'
-import { showSession } from '../../../../solid/runtime/editor/pane.fixture'
-import { documentStudioPane } from '../../studio/ui/documentStudioPane'
+import { makeFsb } from '../fsbTestFixtures'
+import { parseFsb, decodeFsbSample } from '../fsb'
+import { whenSettled as settledTick } from '~/shared/settled'
+import { createReadonlyResource } from '~/workbench/resources/editorResources'
+import { showSession } from '~/workbench/editor/pane.fixture'
+import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 import type { EditorSession } from '~/workbench/editor/editorDefinitions'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { screen } from '@testing-library/dom'
 import { createSignal, flush, type ComponentProps } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createMediaTab } from '~/workbench/editor/ideTabs'
+import { createMediaTab } from '~/workbench/tabs/ideTabs'
 import { createAudioSession } from '~/workbench/editor/editorSessionFactories'
 import { editorServices } from '../../../../test/editorServices'
 import type { ReadonlyResource } from '~/workbench/resources/editorResources'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { AudioEditor } from './AudioEditor'
 import { audioEditor } from './definition'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
 import type { Sound } from '~/workbench/editor/editorSessionFactories'
 import type { PaneStatus } from '~/workbench/editor/editorPane'
 
@@ -25,8 +25,8 @@ type Props =
   ComponentProps<typeof AudioEditor>['model'] extends DocumentStudioModel<infer P> ? P : never
 const parse = vi.mocked(parseFsb),
   decode = vi.mocked(decodeFsbSample)
-vi.mock('../../../workbench/audio/fsb', async importOriginal => {
-  const codec = await importOriginal<typeof import('../../../workbench/audio/fsb')>()
+vi.mock('../fsb', async importOriginal => {
+  const codec = await importOriginal<typeof import('../fsb')>()
   return {
     ...codec,
     parseFsb: vi.fn(codec.parseFsb),
@@ -201,7 +201,7 @@ function twoSounds() {
 async function chooseSecond(view: ReturnType<typeof render>) {
   fireEvent.keyDown(view.getByRole('combobox', { name: 'Sound in bank' }), { key: 'ArrowDown' })
   flush()
-  const option = await waitFor(() => screen.getByRole('option', { name: 'second', exact: true }))
+  const option = await waitFor(() => screen.getByRole('option', { name: 'second' }))
   fireEvent.click(option)
   flush()
 }

@@ -1,7 +1,7 @@
 import { installEditor } from '../../../test/editors'
 import type { SessionDefinition } from './editorDefinitions'
-import { isRecoveryPath } from './editorTabRecovery'
-import { createTabId, type IdeTabBase } from './ideTabs'
+import { isRecoveryPath } from '~/workbench/tabs/editorTabRecovery'
+import { createTabId, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 /** Cold composite editor used to verify shell ownership without feature dependencies. */
 export interface FeatureCompositeProbeTab extends IdeTabBase {
@@ -10,7 +10,7 @@ export interface FeatureCompositeProbeTab extends IdeTabBase {
   memberSource: string
 }
 
-declare module './ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'feature-composite-probe'?: FeatureCompositeProbeTab
   }

@@ -7,7 +7,7 @@ vi.mock('./nativeInvoke', async () => ({
     ports.invoke(...args)
   )
 }))
-import { createNativeGit } from './tauriAdapter'
+import { createNativeGit } from './nativeGit'
 afterEach(() => vi.resetAllMocks())
 it('sends service envelopes including explicit nullable Git paths', async () => {
   ports.invoke.mockImplementation(async (_command, args) => {

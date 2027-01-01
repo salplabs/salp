@@ -12,8 +12,9 @@ import type { ModelAnimationBinding } from '../animation/useModelAnimationBindin
 import type { IsElementLocked } from './locks'
 import type { useModelPreviewPanel } from '../useModelPreviewPanel'
 import { assertPhase } from '@salplabs/task-queue'
-import { storedRecord, useModelSelectionState } from '../useModelSelectionState'
-import { DEFAULT_UV_PX_PER_TEXEL } from '../useModelUvEdit'
+import { storedRecord } from '../modelViewSettings'
+import { useModelSelectionState } from '../useModelSelectionState'
+import { DEFAULT_UV_PX_PER_TEXEL } from '../uvViewport'
 
 type Host = {
   runtime: ModelRuntime

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenerHost } from '~/files/fileOpeners'
 import { textureFileOpeners } from './textureFileOpener'
 
 afterEach(() => {

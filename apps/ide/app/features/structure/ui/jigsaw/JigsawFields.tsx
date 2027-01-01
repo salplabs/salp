@@ -9,7 +9,7 @@ import {
   type SelectOption
 } from '@salplabs/ui'
 import { toIdentifier } from '../../jigsaw/jigsawSetup'
-import { useObservedValue } from '../../../../../solid/utils/useObservedValue'
+import { useObservedValue } from '~/shared/useObservedValue'
 import { poolItems, type InspectorScope } from './inspectorModel'
 
 /** A label beside its control, with an optional line that explains it. */

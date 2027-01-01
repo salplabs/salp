@@ -1,8 +1,8 @@
-import { problemsOf } from '~/utils/problemTable'
-import { whenSettled } from '~/runtime/settled'
+import { problemsOf } from '~/workbench/problems/problemTable'
+import { whenSettled } from '~/shared/settled'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { trackLifetimes } from '../../test/lifetimes'
-import type { ProjectSelection } from '~/utils/projectOperation'
+import type { ProjectSelection } from '~/project/projectOperation'
 import { flush } from '@solidjs/signals'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 
@@ -11,7 +11,7 @@ import {
   LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
   useLanguageService as createService
 } from './useLanguageService'
-import type { LanguageRequests } from '~/language/languageRequests'
+import type { LanguageRequests } from './languageRequests'
 import {
   LanguageServerReleaseError,
   openLanguageServer,
@@ -83,7 +83,7 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
   })
 }))
 
-vi.mock('~/workbench/lsp/ideLanguageClient', () => ({
+vi.mock('./client/ideLanguageClient', () => ({
   IdeLanguageClient: class {
     readonly disconnect = vi.fn()
     readonly stored = vi.fn()
@@ -831,4 +831,16 @@ it('leaves out the text of files whose edits the server gets anyway', async () =
   expect(connection.applyWorkspaceFileChange).toHaveBeenCalledOnce()
   expect(client!.stored).toHaveBeenCalledWith('file:///workspace/BP/a.json')
   await service.disconnect()
+})
+
+it('releases index waiters on disconnect even when the server never finishes indexing', async () => {
+  mocks.nextSeed = new Promise(() => {})
+  const service = nativeService('unfinished')
+  await vi.waitFor(() => expect(service.status()).toBe('ready'))
+  const rejected = vi.fn()
+  void service.waitForIndex().catch(rejected)
+  await service.disconnect()
+  await vi.waitFor(() =>
+    expect(rejected).toHaveBeenCalledWith(new Error('Workspace operation is stale'))
+  )
 })

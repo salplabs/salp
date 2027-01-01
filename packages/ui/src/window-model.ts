@@ -15,7 +15,7 @@ export type SidebarWindowItem = {
   badge?: string | number
 }
 
-export type SidebarWindowCategory = {
+type SidebarWindowCategory = {
   type: 'category'
   id: string
   label: string
@@ -57,19 +57,4 @@ export function filterSidebarElements(
     }
   }
   return out
-}
-
-export function firstSelectableId(elements: SidebarWindowElement[]): string | null {
-  for (const element of elements) {
-    if (element.type === 'item' && !element.disabled) {
-      return element.id
-    }
-    if (element.type === 'category') {
-      const item = element.items.find(entry => !entry.disabled)
-      if (item) {
-        return item.id
-      }
-    }
-  }
-  return null
 }

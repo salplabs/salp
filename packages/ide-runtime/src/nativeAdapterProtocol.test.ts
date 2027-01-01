@@ -85,10 +85,10 @@ it('requires language support before asking the native host to classify files', 
   ports.invoke.mockResolvedValue(
     protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION, capabilities: ['build'] })
   )
-  const { classifyNativeBedrockFiles } = await import('./tauriAdapter')
-  await expect(
-    classifyNativeBedrockFiles([{ path: 'BP/blocks/stone.json', source: '{}' }])
-  ).rejects.toMatchObject({
+  const { installRuntimeKind } = await import('./runtimeKind')
+  installRuntimeKind('tauri')
+  const { classifyBedrockFile } = await import('./bedrockCatalog')
+  await expect(classifyBedrockFile('BP/blocks/stone.json', '{}')).rejects.toMatchObject({
     code: 'protocol-mismatch'
   })
   expect(ports.invoke.mock.calls.map(([command]) => command)).toEqual(['salp_dispatch'])

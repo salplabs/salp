@@ -1,7 +1,7 @@
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
 import { untrack } from '@solidjs/signals'
-import type { SaveResult } from '~/utils/documentWriter'
-import type { ReversibleHistory } from '../editor/history'
+import type { SaveResult } from '~/files/documentWriter'
+import type { ReversibleHistory } from '~/workbench/editor/history'
 import type { KeptFiles } from './editorResourceTypes'
 import type { ResourceLifecycle } from './resourceLifecycle'
 
@@ -9,7 +9,7 @@ import type { ResourceLifecycle } from './resourceLifecycle'
 export type DiskRead<C> = C | null | undefined
 
 /** What a kind of file supplies. `C` is how its contents are stored. */
-export type FileContents<C> = {
+type FileContents<C> = {
   readonly history: Pick<ReversibleHistory<unknown>, 'dirty' | 'markClean' | 'startSave' | 'reset'>
   /** Changes with every edit. */
   revision(): number

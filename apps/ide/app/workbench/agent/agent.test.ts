@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SALP_INSTRUCTIONS } from '@salplabs/agent-host/instructions'
-import { clipContent, createMentionFiles, filterMentionPaths, turnContext } from './context'
+import { clipContent, createMentionFiles, filterMentionPaths, turnContext } from './threads/context'
 import { readNdjson } from './ndjson'
 import { defaultModel, effortsFor, modelsFor } from './models'
-import { sanitizeThread, titleFromPrompt } from './threads'
-import { applyAgentEvent, toUiMessages } from './transcript'
+import { sanitizeThread, titleFromPrompt } from './threads/threads'
+import { applyAgentEvent } from './threads/transcript'
+import { toMessageViews } from './threads/outcomes'
 
 describe('agent models', () => {
   it('lists Claude Code aliases and Codex model ids', () => {
@@ -80,7 +81,7 @@ describe('agent transcript', () => {
       { type: 'tool', id: 't', name: 'Bash', summary: 'pwd', status: 'running' },
       4
     )
-    const folded = toUiMessages(
+    const folded = toMessageViews(
       applyAgentEvent(
         tool,
         { type: 'tool', id: 't', name: 'Bash', summary: 'pwd', output: '/pack', status: 'done' },
@@ -88,7 +89,7 @@ describe('agent transcript', () => {
       )
     )
     expect(folded).toHaveLength(1)
-    expect(folded[0]?.parts.map(part => part.type)).toEqual(['text', 'tool'])
+    expect(folded[0]?.parts.map(part => part.type)).toEqual(['text', 'command'])
     expect(
       applyAgentEvent(
         tool,
@@ -99,6 +100,32 @@ describe('agent transcript', () => {
       status: 'done',
       text: 'pwd\n/pack'
     })
+  })
+
+  it('keeps nested work and original timestamps when tools finish', () => {
+    const parent = {
+      type: 'tool',
+      id: 'a',
+      name: 'Agent',
+      summary: 'Inspect',
+      status: 'running'
+    } as const
+    const step = { ...parent, id: 'b', parentId: 'a', name: 'Read', summary: 'cow.json' }
+    const started = applyAgentEvent([], parent, 1)
+    const working = applyAgentEvent(started, step, 2)
+    const read = applyAgentEvent(working, { ...step, status: 'done' }, 3)
+    const finished = applyAgentEvent(read, { ...parent, output: 'Ready', status: 'done' }, 4)
+    expect(started[0]?.steps).toBeUndefined()
+    expect(working[0]?.steps?.[0]?.status).toBe('running')
+    expect(finished[0]).toMatchObject({ createdAt: 1, steps: [{ createdAt: 2, status: 'done' }] })
+    expect(toMessageViews(finished)[0]?.parts).toMatchObject([
+      {
+        type: 'agent',
+        title: 'Inspect',
+        report: 'Ready',
+        steps: [{ type: 'explore', files: ['cow.json'] }]
+      }
+    ])
   })
 
   it('keeps stored threads and titles bounded', () => {

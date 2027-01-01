@@ -6,12 +6,12 @@ import {
   type WorldEntry
 } from '@salplabs/ide-runtime/browser/shell'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import type { NotificationSink } from '~/utils/notifications'
-import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/utils/templateExport'
-import type { Project } from './project'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { TemplateExportTarget, WorldDiscoveryStatus } from '~/builds/templateExport'
+import type { ProjectServices } from './project'
 
 export function createWorldDiscovery(
-  { workspace, documents, lifetime }: Project,
+  { workspace, documents, lifetime }: ProjectServices,
   allowed: () => boolean
 ) {
   const [installed, setInstalled] = createSignal<WorldEntry[]>([])
@@ -107,7 +107,7 @@ export function createWorldDiscovery(
 }
 
 export function createWorldFolders(
-  { workspace, documents, lifetime }: Project,
+  { workspace, documents, lifetime }: ProjectServices,
   toast: NotificationSink
 ) {
   const [roots, setRoots] = createSignal<string[]>([DEFAULT_WORLD_DIRECTORY])

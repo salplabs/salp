@@ -1,5 +1,4 @@
 import { STORAGE_AREAS } from '@salplabs/protocol'
-import { transactionComplete } from './indexedDb'
 
 const DB_NAME = STORAGE_AREAS.projectLibrary.path
 const DB_VERSION = 1
@@ -121,29 +120,11 @@ export async function updateCatalogMeta(
   })
 }
 
-export async function putDirectoryHandle(
-  id: string,
-  kind: 'project' | 'library',
-  handle: FileSystemDirectoryHandle
-): Promise<void> {
-  const db = await openDb()
-  const tx = db.transaction(HANDLE_STORE, 'readwrite')
-  tx.objectStore(HANDLE_STORE).put({ id, kind, handle } satisfies StoredHandleRecord)
-  await transactionComplete(tx)
-}
-
 export async function getDirectoryHandle(id: string): Promise<FileSystemDirectoryHandle | null> {
   const db = await openDb()
   const tx = db.transaction(HANDLE_STORE, 'readonly')
   const record = (await req(tx.objectStore(HANDLE_STORE).get(id))) as StoredHandleRecord | undefined
   return record?.handle ?? null
-}
-
-export async function deleteDirectoryHandle(id: string): Promise<void> {
-  const db = await openDb()
-  const tx = db.transaction(HANDLE_STORE, 'readwrite')
-  tx.objectStore(HANDLE_STORE).delete(id)
-  await transactionComplete(tx)
 }
 
 export async function queryHandlePermission(

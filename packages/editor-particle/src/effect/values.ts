@@ -1,4 +1,7 @@
 import {
+  particleAge,
+  particleLifetime,
+  particleRandom,
   readParticleCurveShape,
   sampleParticleCurve,
   type ParticleCurveShape
@@ -25,7 +28,8 @@ export type ParticleValue =
   | { kind: 'molang'; source: string }
 
 /** `math.random` (a new number at every read), or a stable `v.particle_random_N`. */
-export type ParticleRandomSlot = null | 1 | 2 | 3 | 4
+type RandomOrdinal = (typeof particleRandom)[number]['ordinal']
+export type ParticleRandomSlot = null | RandomOrdinal
 export type ParticleValueKind = ParticleValue['kind']
 
 export const PARTICLE_VALUE_KINDS: readonly ParticleValueKind[] = [
@@ -223,12 +227,12 @@ function valueOfTerms(terms: Terms, context: ParticleValueContext): ParticleValu
 }
 
 /** How far a particle is through its life, from 0 to 1. */
-export const PARTICLE_LIFE_SHARE = 'v.particle_age / v.particle_lifetime'
+export const PARTICLE_LIFE_SHARE = `v.${particleAge.name} / v.${particleLifetime.name}`
 
 const ramp = (from: number, to: number, slot: ParticleRandomSlot) =>
   slot === null
     ? `math.random(${roundParticleNumber(from)}, ${roundParticleNumber(to)})`
-    : `math.lerp(${roundParticleNumber(from)}, ${roundParticleNumber(to)}, v.particle_random_${slot})`
+    : `math.lerp(${roundParticleNumber(from)}, ${roundParticleNumber(to)}, v.${particleRandom[slot - 1]!.name})`
 
 /** The JSON value to author. Reading it back gives the same value. */
 export function writeParticleValue(value: ParticleValue): number | string {
@@ -295,13 +299,26 @@ export function formatParticleValue(read: ParticleReadValue | null, unit = ''): 
   }
 }
 
+const randomNames = new Map<string, RandomOrdinal>()
+for (const slot of particleRandom) {
+  randomNames.set(slot.name, slot.ordinal)
+  randomNames.set(slot.alias, slot.ordinal)
+}
+const randomPattern = new RegExp(`(?:${[...randomNames.keys()].join('|')})\\b`, 'gi')
+
 /** Random slots no expression in the effect reads yet, lowest first. */
-export function freeParticleRandomSlots(text: string): (1 | 2 | 3 | 4)[] {
-  const used = new Set(Array.from(text.matchAll(/particle_random_([1-4])\b/gi), match => match[1]))
-  return ([1, 2, 3, 4] as const).filter(slot => !used.has(String(slot)))
+export function freeParticleRandomSlots(text: string): RandomOrdinal[] {
+  const used = new Set(
+    (text.match(randomPattern) ?? []).map(name => randomNames.get(name.toLowerCase()))
+  )
+  return particleRandom.flatMap(slot => (used.has(slot.ordinal) ? [] : slot.ordinal))
 }
 
-// ---------------------------------------------------------------- recognition
+export function particleRandomUses(text: string, slot: RandomOrdinal) {
+  return (text.match(randomPattern) ?? []).filter(
+    name => randomNames.get(name.toLowerCase()) === slot
+  ).length
+}
 
 const EPSILON = 1e-6
 const near = (left: number, right: number) => Math.abs(left - right) < 1e-5
@@ -524,12 +541,13 @@ function parseTerms(
   const variable = (name: string): Terms | null => {
     const aged = when === 'frame' || when === 'particleFrame'
     const perParticle = aged || when === 'birth' || when === 'lifetime'
-    const random = /^particle_random_([1-4])$/.exec(name)
-    if (random)
-      return perParticle ? terms({ r: 1, slot: Number(random[1]) as ParticleRandomSlot }) : null
+    const random = randomNames.get(name)
+    if (random) return perParticle ? terms({ r: 1, slot: random }) : null
     // At birth the age is always 0, so a formula over it is not a change over life.
-    if (name === 'particle_age') return aged ? terms({ a: 1 }) : null
-    if (name === 'particle_lifetime') return aged ? terms({ life: 1 }) : null
+    if (name === particleAge.name || name === particleAge.alias)
+      return aged ? terms({ a: 1 }) : null
+    if (name === particleLifetime.name || name === particleLifetime.alias)
+      return aged ? terms({ life: 1 }) : null
     if (context.curves.has(name)) return aged ? terms({ k: 1, curve: name }) : null
     const assignment = context.variables.get(name)
     if (!assignment || assignment.order >= before || when === 'constant') return null

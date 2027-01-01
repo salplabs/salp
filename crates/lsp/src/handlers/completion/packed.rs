@@ -587,15 +587,21 @@ mod tests {
                 assert!(EditorMessage::decode(&invalid).is_err());
             }
             let message = EditorMessage::decode(&request(2, u32::from('"'))).unwrap();
-            assert_eq!(message.method(), Some("textDocument/completion"));
-            assert_eq!(message.uri(), Some(URI));
             let EditorMessage::Completion { params, .. } = &message else {
                 unreachable!()
             };
+            assert_eq!(
+                params.text_document_position.text_document.uri.as_str(),
+                URI
+            );
             let reply = server.completion(params.clone());
             assert!(!reply.items.is_empty(), "{text}");
             let expected = check(reply).0;
-            let mut packed = server.handle_editor(message).remove(0).into_editor_bytes();
+            let mut packed = server
+                .handle_editor(message)
+                .replies
+                .remove(0)
+                .into_editor_bytes();
             // The second request has the next handle.
             let handle = EDITOR_MENU_HANDLE..EDITOR_MENU_COUNT;
             packed[handle.clone()].copy_from_slice(&expected[handle]);

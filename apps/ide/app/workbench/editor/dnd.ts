@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import type { DropPoint } from '@salplabs/ui'
-import { hasExternalFiles, salpDrag, type SalpDragPayload } from '../drag'
+import { hasExternalFiles, salpDrag, type SalpDragPayload } from './drag'
 
 /** Live editor drop hover (open / split) while dragging a tab or explorer file. */
 export type SalpDropHover = {

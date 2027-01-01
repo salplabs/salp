@@ -15,19 +15,19 @@ import {
   type FlowEventResponseCatalogEntry
 } from '@salplabs/editor-flow'
 import type { EditorDocument } from '@salplabs/pegea/document'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
 import {
   syncHeadlessLspDocument,
   type HeadlessLspDocument
-} from '~/workbench/lsp/headlessLspDocument'
-import { lspScratchUri } from '~/workbench/lsp/lspScratch'
-import { Cell } from '~/utils/cell'
+} from '~/language/client/headlessLspDocument'
+import { lspScratchUri } from '~/language/client/lspScratch'
+import { Cell } from '~/shared/cell'
 
 const ENTITY = '/minecraft:entity'
 const PROBE = `${ENTITY}/events/salp:probe`
 const RETRIES = 3
 
-export interface FlowServer {
+interface FlowServer {
   readonly connection?: LanguageServerConnection | null
   readonly client?: IdeLanguageClient | null
   readonly uri?: string | null

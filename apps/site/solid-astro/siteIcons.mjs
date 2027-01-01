@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { semanticIconNames } from '../../ide/build/semanticIcons.mjs'
-import { selectedSolidIconCollections } from '../../ide/build/solidIcons.mjs'
+import { selectedIconCollections } from '../../ide/build/iconPlugin.mjs'
 
 const PUBLIC_ID = 'virtual:site-icons'
 const RESOLVED_ID = `\0${PUBLIC_ID}`
@@ -60,12 +60,12 @@ export function siteIcons({ root }) {
       // Bare semantic strings can be labels; only names with real glyphs are kept.
       const known = names.filter((name) => {
         try {
-          return selectedSolidIconCollections(ideRoot, [name]).length > 0
+          return selectedIconCollections(ideRoot, [name]).length > 0
         } catch {
           return false
         }
       })
-      return `export default ${JSON.stringify(selectedSolidIconCollections(ideRoot, known))}`
+      return `export default ${JSON.stringify(selectedIconCollections(ideRoot, known))}`
     }
   }
 }

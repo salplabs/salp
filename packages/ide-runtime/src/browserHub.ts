@@ -2,11 +2,14 @@
  * Narrow browser hub entry for Library / Open Folder cold path.
  * Catalog, FSA hub, and capabilities — no session/LSP/WASM adapters.
  */
+export { resolveWebProjectDirectoryHandle, catalogProjectFileSystem } from './webProjectLocation'
 export {
   listWebCatalog,
   checkWebCatalogProject,
   takeWebStartup,
-  type CheckedWebProject,
+  type CheckedWebProject
+} from './webCatalog'
+export {
   chooseProjectFolder,
   openDirectFolder,
   createOpfsProject,
@@ -18,8 +21,6 @@ export {
   removeCatalogProject,
   renameCatalogProject,
   setCatalogProjectFavorite,
-  resolveWebProjectDirectoryHandle,
-  catalogProjectFileSystem,
   webHubCapabilities
 } from './webProjectHub'
 
@@ -32,13 +33,7 @@ export {
   type SalpRuntimeKind
 } from './runtimeKind'
 export { hubCapabilities, loadCapabilities } from './hostCapabilities'
-export {
-  createProjectSessionPort,
-  createHostRuntimePorts,
-  type HostRuntimePorts,
-  type ProjectSessionPort,
-  type RuntimeSessionLocation
-} from './runtimePorts'
+export { createHostRuntimePorts } from './runtimePorts'
 export {
   scheduleIdleBuildWasmPrefetch,
   shouldSkipBuildWasmPrefetch,
@@ -47,7 +42,7 @@ export {
 } from './buildWasmPrefetch'
 export { setUpFolder, type ConfirmFolderSetup, type FolderSetup } from './folderSetup'
 export { getDirectoryHandle } from './catalogStore'
-export { aliasKey as projectPathAliasKey } from './handleFs'
+export { aliasKey as projectPathAliasKey } from './directoryListings'
 export { dataServerFromQuery, followDataServer } from './dataDevServer'
 export { prebootLastWebProject } from './webPreboot'
 export { pickProjectDirectory } from './directoryPicker'

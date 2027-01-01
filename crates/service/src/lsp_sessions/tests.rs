@@ -1399,14 +1399,14 @@ async fn repeated_dialogue_edits_autosaves_and_highlighting_stay_responsive() {
             .expect("schedule diagnostics");
         record(&batch, &mut terminal_ids);
         sessions
-            .apply_file_change(
+            .apply_file_changes(
                 &host,
                 session_id.clone(),
-                WorkspaceFileChangeDto {
+                vec![WorkspaceFileChangeDto {
                     revision: None,
                     path: "BP/dialogue/stress.json".into(),
                     source: Some(source),
-                },
+                }],
             )
             .await
             .expect("autosave update");
@@ -1518,7 +1518,9 @@ async fn binary_changes_count_towards_the_limit_before_any_are_applied() {
         .insert_test_session(id.clone(), actor.clone())
         .unwrap();
     let path = "BP/structures/demo/root.mcstructure";
-    assert!(salp_analysis::indexes_binary_contents(path));
+    assert!(
+        salp_analysis::WorkspaceInput::builtin(path.into()) == salp_analysis::WorkspaceInput::Bytes
+    );
     let binary = WorkspaceFileChangeDto {
         path: path.into(),
         source: None,
@@ -2801,14 +2803,14 @@ async fn all_feature_groups_query_observes_native_seed_and_incremental_session_c
         .iter()
         .any(|group| group.seed_identifier.as_deref() == Some("demo:native")));
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             session_id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: "BP/entities/demo.json".into(),
                 source: Some(source.replace("demo:native", "demo:updated")),
                 revision: Some(1),
-            },
+            }],
         )
         .await
         .unwrap();
@@ -3789,14 +3791,14 @@ async fn a_new_loader_brings_in_the_files_it_reads() {
         .await
         .unwrap();
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: "config.json".into(),
                 source: Some(config.into()),
                 revision: None,
-            },
+            }],
         )
         .await
         .unwrap();
@@ -3851,14 +3853,14 @@ async fn extension_reload_reports_failed_recapture_and_retries_after_config_repa
         .await
         .unwrap();
     sessions
-        .apply_file_change(
+        .apply_file_changes(
             &host,
             id.clone(),
-            WorkspaceFileChangeDto {
+            vec![WorkspaceFileChangeDto {
                 path: path.into(),
                 source: Some(manifest),
                 revision: None,
-            },
+            }],
         )
         .await
         .unwrap();
@@ -3895,7 +3897,7 @@ async fn extension_reload_reports_failed_recapture_and_retries_after_config_repa
         revision: None,
     };
     let batch = sessions
-        .apply_file_change(&host, id.clone(), unrelated.clone())
+        .apply_file_changes(&host, id.clone(), vec![unrelated.clone()])
         .await
         .unwrap();
     assert!(!batch.pending, "unrelated file change restarted the reload");
@@ -4422,8 +4424,8 @@ fn check_folded_save(watcher: Option<&str>) {
     let uri = "file:///work/Pack/BP/scripts/Main.ts";
     state.send_batch(vec![
         serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen",
-            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"const saved = true;"}}}),
-        serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}}),
+            "params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"const draft = true;"}}}),
+        serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":"const saved = true;"}}),
         serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}})
     ]).unwrap();
     if let Some(text) = watcher {
@@ -4500,6 +4502,59 @@ fn folded_root_deleting_the_old_spelling_keeps_a_new_save() {
 }
 
 #[test]
+fn rejected_notifications_leave_the_batch_without_edits() {
+    use serde_json::json;
+    let mut state = test_state();
+    let uri = "file:///salp/test/BP/main.ts";
+    state.send_batch(vec![json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"typescript","version":2,"text":"original"}}})]).unwrap();
+    let (_,edited) = state.send_editor_batch(vec![
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":1},"contentChanges":[{"text":"stale"}]}}),
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":3}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///other"}}}),
+    ].into_iter().map(salp_lsp::EditorMessage::Rpc).collect()).unwrap();
+    assert!(!edited);
+    assert_eq!(
+        state
+            .server
+            .analysis()
+            .document_revision(uri)
+            .unwrap()
+            .as_ref(),
+        "original"
+    );
+}
+
+#[test]
+fn rejected_save_does_not_replace_the_seed_or_the_saved_source() {
+    use serde_json::json;
+    let root = "file:///salp/test";
+    let path = "BP/scripts/main.ts";
+    let uri = format!("{root}/{path}");
+    let mut state = LspSessionState::new(Dispatcher::try_new().unwrap(), root.into());
+    let sources = Arc::new(salp_workspace::WorkspaceSources::default());
+    state.bind_sources(Arc::clone(&sources), "editor".into());
+    state.send_batch(vec![
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"export {};"}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"draft"}]}}),
+        json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":3}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+    ]).unwrap();
+    state
+        .install_seed(
+            test_snapshot(root, &[(path, "export {};")]),
+            salp_lsp::Languages::bundled(),
+            Default::default(),
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        state.server.typescript_sources().unwrap().files[path].as_ref(),
+        "export {};"
+    );
+    assert!(sources.saved_text(path.into()).is_none());
+}
+
+#[test]
 fn raw_unicode_document_uris_propagate_saves_to_the_session() {
     let path = "BP/entities/bär.json";
     let uri = "file:///salp/test/BP/entities/bär.json";
@@ -4555,7 +4610,7 @@ fn editor_frames_are_atomic_and_match_json_even_with_cancelled_waiters() {
         rpc(json!({"id":9,"method":"textDocument/semanticTokens/range",
             "params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":11}}}})),
     ]).unwrap();
-    let mut replies = state.send_editor_batch(batch).unwrap().messages;
+    let mut replies = state.send_editor_batch(batch).unwrap().0.messages;
     assert_eq!(
         state
             .server

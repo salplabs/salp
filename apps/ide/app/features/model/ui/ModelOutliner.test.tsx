@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import type { ModelOutlinerTreeModel, OutlinerElementRef } from '@salplabs/editor-model'
+import type { ModelOutlinerTreeModel, ModelElementRef } from '@salplabs/editor-model'
 import { ModelOutliner } from './ModelOutliner'
 import type { ModelController } from './useModelRuntime'
 
@@ -19,8 +19,8 @@ function fixture(
   actions: Record<string, unknown> = {},
   locator: string | null = null
 ) {
-  const [selection, setSelection] = createSignal<OutlinerElementRef[]>([])
-  const changed = vi.fn((refs: OutlinerElementRef[], _primary: OutlinerElementRef | null) =>
+  const [selection, setSelection] = createSignal<ModelElementRef[]>([])
+  const changed = vi.fn((refs: ModelElementRef[], _primary: ModelElementRef | null) =>
     setSelection(refs)
   )
   const model = (): ModelOutlinerTreeModel =>
@@ -79,7 +79,7 @@ it.each([false, true])(
   cubes => {
     const view = fixture(cubes)
     const keys = cubes ? ['cube:root:0', 'cube:root:1'] : ['bone:first', 'bone:second']
-    const refs: OutlinerElementRef[] = cubes
+    const refs: ModelElementRef[] = cubes
       ? [
           { kind: 'cube', bone: 'root', index: 0 },
           { kind: 'cube', bone: 'root', index: 1 }

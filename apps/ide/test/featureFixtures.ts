@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import type { ProjectFileSystem } from '@salplabs/ide-runtime/protocol'
-import type { FeatureGenerator, FeatureBase } from '~/shared/featurePlanning'
+import type { FeatureGenerator, FeatureBase } from '~/project/featurePlanning'
 import { listFiles } from './listFiles'
 
 export const encode = (text: string) => new TextEncoder().encode(text)

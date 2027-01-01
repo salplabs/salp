@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createUiExtensionHost, useTabs } from '@salplabs/ide-extension-api'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { TabHost } from '~/workbench/editor/tabHost'
-import { isReloadableTab } from '~/workbench/editor/tabs'
+import { isReloadableTab } from '~/workbench/tabs/tabs'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createExtensionTabs, extensionSessionDefinition } from './uiExtensionTabs'
 

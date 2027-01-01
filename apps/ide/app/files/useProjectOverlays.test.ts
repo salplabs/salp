@@ -8,7 +8,7 @@ import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { acquireLinkedFiles } from '~/workbench/editor/linkedFiles'
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 beforeEach(() => void toastAdd.mockClear())
 
 it.each([false, true])(

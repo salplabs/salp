@@ -32,3 +32,11 @@ export { ParticleDrawList } from './particleDrawList'
 export { SeededRandom } from './prng'
 export { curveType, CurveType, readParticleCurveShape, sampleParticleCurve } from './particleCurve'
 export type { ParticleCurveShape } from './particleCurve'
+export {
+  particleBuiltins,
+  particleAge,
+  particleLifetime,
+  particleRandom,
+  emitterAge,
+  emitterLifetime
+} from './particleSlots'

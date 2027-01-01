@@ -23,6 +23,14 @@ Set `jsxImportSource` to `@solidjs/web`.
 
 Extensions ship their own compiled CSS, because the app doesn't know their Tailwind classes. They may use Salp's components and the `--salp-*` colors.
 
+## Choosing a component
+
+Import from `@salplabs/ui` in the IDE and extensions. Inside the library, import the component file directly, such as `./button`, `./icon` or `./agent-panel`.
+
+- Use `Menu` for a button, `ContextMenu` for a right click and `AnchoredMenu` for a point such as the caret. Use `TreeContextMenu` when the tree owns focus. It restores focus before running a closing command. Pass `groups` as an expression so closed menus can skip building their items.
+- Use `SortableList` when arrow keys select rows. Use `ReorderList` and `ReorderHandle` for rows with their own controls. Both report the proposed order and the moved key with its old and new positions. The caller applies the order.
+- Use `Tree` for virtual rows that can reuse elements. Use `TreeOutline` when the caller renders the hierarchy and its inline controls. Command results and trees share `createRowPool`. The combobox and metric table use `panelWindow` for a contiguous slice in DOM order.
+
 ## Sizes
 
 | Text              | Use for            |
@@ -53,7 +61,6 @@ Extensions ship their own compiled CSS, because the app doesn't know their Tailw
 ## Checks
 
 ```sh
-pnpm -C packages/ui check:architecture
 pnpm -C packages/ui typecheck
 pnpm -C packages/ui test
 ```

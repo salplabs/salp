@@ -1,5 +1,4 @@
 import type { EffectKind } from '../shortNameRename'
-import type { EffectTrack } from '../../shared/effectFirings'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
 /** What the inspector and dock show for the Look and Behaviour groups. */
@@ -21,12 +20,6 @@ export type PartsSelection = {
   setController: (id: string | null) => void
   /** Tells the artist something, such as why a rename or template did not fit. Null is no news. */
   tell: (message: string | null) => void
-}
-
-/** Where the entity names each kind of effect. */
-export const EFFECT_TRACKS: Record<EffectKind, EffectTrack> = {
-  particle: 'particle_effects',
-  sound: 'sound_effects'
 }
 
 /** Play a sound event, telling the artist why it cannot play. */

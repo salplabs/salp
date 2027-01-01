@@ -2,8 +2,8 @@ import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import { AssetChangeBus } from '@salplabs/asset-source'
 import { createEffect } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import type {
   McStructureEdit,
   McStructurePreview,

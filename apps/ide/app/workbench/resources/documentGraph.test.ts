@@ -1,5 +1,5 @@
 import { savesWith } from '../../../test/savedFiles'
-import { whenSettled as settled } from '~/runtime/settled'
+import { whenSettled as settled } from '~/shared/settled'
 import { createEffect, createRoot } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createDocumentResource } from './documentResource'

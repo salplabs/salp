@@ -1,6 +1,6 @@
 import { vi } from 'vite-plus/test'
-import { useToast } from '~/shell/useToast'
-import type { SidebarHost } from '~/shared/sidebarHost'
+import { useToast } from '~/shell/notifications/useToast'
+import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import type { AgentEvent } from '@salplabs/agent-host/protocol'
 import {
   decideAgentPermission,
@@ -8,11 +8,14 @@ import {
   streamAgentTurn,
   submitAgentTool
 } from '~/workbench/agent/client'
-import { createMemoryThreadStore, type ThreadStore } from '~/workbench/agent/threadStore'
-import { createMemoryToolImageStore, type ToolImageStore } from '~/workbench/agent/toolImageStore'
-import type { AgentWorkspace } from '~/workbench/agent/tools'
+import { createMemoryThreadStore, type ThreadStore } from '~/workbench/agent/threads/threadStore'
+import {
+  createMemoryToolImageStore,
+  type ToolImageStore
+} from '~/workbench/agent/tools/toolImageStore'
+import type { AgentWorkspace } from '~/workbench/agent/tools/tools'
 import { createAgentController, type AgentController } from '~/workbench/agent/agentController'
-import { runView } from '~/workbench/agent/run'
+import { runView } from '~/workbench/agent/threads/run'
 import { withDrafts, type DraftStore, type MemoryDraftOptions } from './agentDrafts'
 import { mountOwner } from './owner'
 

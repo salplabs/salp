@@ -1,7 +1,7 @@
 import { createEffect, createSignal, untrack } from '@solidjs/signals'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { sameDocumentPath } from '~/workbench/editor/documentIdentity'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'
 import { resolveGroupedPreviewAssets } from '../../previewAssets'
@@ -59,7 +59,6 @@ export function createModelLoading(
     options.setAnimationDocument(null)
     options.setActiveAnimationPath(null)
     options.setConnectedAnimationPaths([])
-    options.setAnimationIds([])
     options.setSelectedAnimation(null)
     options.setAnimateStatus(null)
     options.stopAnimateTransport()
@@ -133,13 +132,17 @@ export function createModelLoading(
     loadOptions?: { publish?: boolean }
   ) {
     edited.install(document)
-    options.seedSelectionFromGeometry(
-      geometryIndexOf(document, geometryId),
-      document.geometries.length
-    )
+    const selection = {
+      geometry: geometryIndexOf(document, geometryId),
+      bone: null,
+      cube: null,
+      locator: null,
+      face: options.captureSelection().face
+    }
+    edited.select(selection)
     const state = capture({
+      selection,
       geometrySourceSnapshot: text,
-      geometryDocument: document,
       geometryPath: path
     })
     if (state) await options.modelResource()?.load(state, loadOptions)
@@ -200,7 +203,6 @@ export function createModelLoading(
       if (existing?.geometry && sameDocumentPath(existing.geometryPath, path))
         edited.restore(existing)
       else await show(path, geometryId, source, { publish: false })
-      options.syncPreviewGeometry()
       // Geometry ownership is enough to edit and render. Connected textures
       // and animations are optional enrichment, even when the index is warm.
       options.setLoading(false)
@@ -253,7 +255,6 @@ export function createModelLoading(
     const existing = resource?.value.value
     if (existing?.geometry) {
       edited.restore(existing)
-      if (!existing.selection.bone) options.seedSelectionFromGeometry(existing.selection.geometry)
       options.setLoading(false)
       options.emitState()
       void options.preloadAnimationData()
@@ -291,7 +292,6 @@ export function createModelLoading(
       options.setTexturePath(entry.texturePaths[0] ?? null)
       await show(entry.geometryPath, geometryId, source)
       if (!isCurrent()) return
-      options.syncPreviewGeometry()
       options.reloadPreview()
       if (options.sidePanel() === 'animate' && options.animationDocument()) {
         // Model remount clears clips; re-bind after preview rebuilds.

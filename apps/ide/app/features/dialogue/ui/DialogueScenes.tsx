@@ -8,7 +8,7 @@ import {
   ViewportBar
 } from '@salplabs/ui'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import type { DialogueController } from './DialogueChoices'
+import type { DialogueController } from '../runtime/createDialogueStudio'
 import { DialogueCanvas } from './dialogueCanvas'
 
 const HEIGHT = 30

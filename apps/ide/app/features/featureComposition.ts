@@ -1,9 +1,12 @@
-import { createTextureHostContext, type TextureHostActions } from './texture/textureContracts'
+import {
+  createTextureHostContext,
+  type TextureHostActions
+} from '~/features/texture/textureContracts'
 import type {
   ImageEditContext,
   ModelPreviewContext,
   ParticlePreviewContext
-} from '~/shared/preview/previewContext'
+} from '~/workbench/preview/previewContext'
 import type { EditorContexts } from '~/workbench/resources/editorServices'
 
 /** What the studios read, for the services of a project. It keeps the features out of the session. */

@@ -1,52 +1,41 @@
-import { extractServerBlockOverlays } from '~/features/serverPreview/serverBlockPreview'
-import { extractServerEntityOverlays } from '~/features/serverPreview/serverEntityPreview'
-import type { IdeServerPreviewTab } from '~/features/serverPreview/serverPreviewContracts'
+import { extractServerBlockOverlays } from '../serverBlockPreview'
+import { extractServerEntityOverlays } from '../serverEntityPreview'
+import type { IdeServerPreviewTab } from '../serverPreviewContracts'
 import {
   serverBlockSessionDefinition,
   serverEntitySessionDefinition
-} from '~/features/serverPreview/serverPreviewSessionDefinitions'
-import { editorParts } from '~/workbench/editor/defineEditor'
+} from '../serverPreviewSessionDefinitions'
+import type { SessionDefinition } from '~/workbench/editor/editorDefinitions'
 import { previewResourceFor } from '~/workbench/editor/editorBindings'
 import { editorSessionContext } from '~/workbench/editor/editorDefinitions'
-import type { SessionPane } from '~/workbench/editor/paneInput'
-import { documentStudioPane } from '../../studio/ui/documentStudioPane'
+import { documentParts } from '~/workbench/studio/ui/documentEditor'
 import { ServerCoordinateEditor, type ServerCoordinateProps } from './ServerCoordinateEditor'
 
-const serverPane = (
-  pane: SessionPane<IdeServerPreviewTab>,
+function serverParts<Tab extends IdeServerPreviewTab>(
+  session: SessionDefinition<Tab>,
   shown: Pick<ServerCoordinateProps, 'extractor' | 'title' | 'description'>
-) =>
-  documentStudioPane(pane, (): ServerCoordinateProps => {
-    const { tab, session } = pane.context()
-    return {
+) {
+  return documentParts(session, {
+    component: ServerCoordinateEditor,
+    props: ({ tab, session }, emit): ServerCoordinateProps => ({
       path: tab.path,
       context: editorSessionContext(session),
       previewResource: previewResourceFor(session, ':data:'),
       viewerResource: previewResourceFor(session, ':viewer:'),
       ...shown,
-      onSelectionChange: state => pane.emit({ type: 'state-change', state })
-    }
+      onSelectionChange: state => emit({ type: 'state-change', state })
+    })
   })
-
-export const serverEntityParts = editorParts({
-  session: serverEntitySessionDefinition,
-  createPane: pane =>
-    serverPane(pane, {
-      extractor: extractServerEntityOverlays,
-      title: 'Server entity overlays',
-      description:
-        'Read-only coordinates from the behavior-pack JSON. They update as the source changes.'
-    }),
-  component: ServerCoordinateEditor
+}
+export const serverEntityParts = serverParts(serverEntitySessionDefinition, {
+  extractor: extractServerEntityOverlays,
+  title: 'Server entity overlays',
+  description:
+    'Read-only coordinates from the behavior-pack JSON. They update as the source changes.'
 })
-export const serverBlockParts = editorParts({
-  session: serverBlockSessionDefinition,
-  createPane: pane =>
-    serverPane(pane, {
-      extractor: extractServerBlockOverlays,
-      title: 'Server block overlays',
-      description:
-        'Read-only collision and selection boxes from the behavior-pack JSON. They update as the source changes.'
-    }),
-  component: ServerCoordinateEditor
+export const serverBlockParts = serverParts(serverBlockSessionDefinition, {
+  extractor: extractServerBlockOverlays,
+  title: 'Server block overlays',
+  description:
+    'Read-only collision and selection boxes from the behavior-pack JSON. They update as the source changes.'
 })

@@ -1,127 +1,96 @@
-import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 /// <reference lib="webworker" />
 
-/**
- * Browser build worker: open/apply/build/cancel/close over Slice B messages.
- * Pack builds run here (not on the UI thread). Output publication uses the
- * Rust commit permit; the worker only coordinates authorization and draining.
- *
- * Session mutations go through WASM `dispatch` + the generated service client
- * (`OpenSession` / `PrepareSession` / `CommitSession`).
- *
- * Cancellation is a control-plane message: it is never queued behind an active
- * build. During computation the worker may be terminated after cancel; once
- * commit begins, close drains writes/rollback instead of abandoning publication.
- *
- * FSA recovery limits: the File System Access backend cannot claim crash-atomic
- * multi-file transactions. A mid-commit crash may leave a partial pack on disk;
- * rollback is best-effort within the same JS heap and is reported as
- * recovery-failed when restore cannot complete.
- */
-
+import type { BuildRequest, SessionChange } from '@salplabs/protocol'
+import { SerialQueue } from '@salplabs/task-queue'
 import { isBedrockDataMessage } from './bedrockDataShare'
 import {
   createBrowserServiceClientFromModule,
   registerBrowserProjectRoot,
   type WasmServiceModule
 } from './browserWasmService'
-import { assertPhase } from '@salplabs/task-queue'
+import type { WorkerMessage, WorkerRequest } from './buildWorkerProtocol'
 import { assertProtocol, hostErrorFromUnknown } from './protocol'
-import type { ServiceClient } from './serviceClient'
+import { servicePayload } from './serviceClient'
+import { trackDrafts, type DraftEdit } from './sessionChanges'
 import { loadWorkspaceWasm } from './wasmArtifacts'
 import { reportWorkerPanics } from './workerPanic'
 import { fromWorkerRoot, type WorkerRoot } from './workerRoots'
-import { trackDrafts, type DraftEdit } from './sessionChanges'
-import type { BuildStats, SessionChange } from '@salplabs/protocol'
 
 reportWorkerPanics()
 
-/** Browser build worker compute/commit phase. */
-type BuildWorkerPhase = 'idle' | 'computing' | 'authorizing' | 'committing'
+type Incoming = WorkerRequest & { root?: WorkerRoot }
 
-function beginCompute(current: BuildWorkerPhase): BuildWorkerPhase {
-  assertPhase(current, ['idle'] as const, 'beginCompute')
-  return 'computing'
-}
-
-function beginAuthorize(current: BuildWorkerPhase): BuildWorkerPhase {
-  assertPhase(current, ['computing'] as const, 'beginAuthorize')
-  return 'authorizing'
-}
-
-function beginCommit(current: BuildWorkerPhase): BuildWorkerPhase {
-  assertPhase(current, ['authorizing'] as const, 'beginCommit')
-  return 'committing'
-}
-
-function isPublishing(current: BuildWorkerPhase): boolean {
-  return current === 'authorizing' || current === 'committing'
-}
-
-function isComputing(current: BuildWorkerPhase): boolean {
-  return current === 'computing'
-}
-
-type SalpWasmModule = Awaited<ReturnType<typeof loadWorkspaceWasm>> & WasmServiceModule
-
-type OpenRequest = Extract<WorkerRequest, { type: 'open' }> & {
-  root?: WorkerRoot
-}
-
-type Incoming = (WorkerRequest | OpenRequest) & { root?: WorkerRoot }
-
-let wasmPromise: Promise<SalpWasmModule> | null = null
-let serviceClient: ServiceClient | null = null
-let sessionId: string | null = null
-let rootPath: string | null = null
-let revision = 0
-/** The text of every draft that the session has, so that the page only sends what is new. */
-const drafts = new Map<string, SessionChange>()
-let phase: BuildWorkerPhase = 'idle'
-let closed = false
-let cancelled = false
-/** Set when an apply arrives during computation; denies the post-prepare permit. */
-let publicationInvalidated = false
-let requestQueue = Promise.resolve()
-let authorization: {
+type Build = {
   requestId: number
-  session: string
-  revision: number
-  resolve: (granted: boolean) => void
-} | null = null
-
-async function loadWasm(): Promise<SalpWasmModule> {
-  if (!wasmPromise) {
-    wasmPromise = loadWorkspaceWasm().then(mod => {
-      assertProtocol(mod.protocolInfo(), ['build', 'binary-overlays'])
-      const serviceMod = mod as SalpWasmModule
-      if (typeof serviceMod.dispatch !== 'function') {
-        throw new Error('Build WASM artifact is missing dispatch(bytes)')
-      }
-      serviceClient = createBrowserServiceClientFromModule(serviceMod)
-      return serviceMod
-    })
-  }
-  return wasmPromise
+  phase: 'computing' | { authorize: (granted: boolean) => void } | 'committing'
+  invalid?: 'cancelled' | 'stale-revision'
 }
 
-function requireServiceClient(): ServiceClient {
-  if (!serviceClient) throw new Error('Build WASM is not loaded')
-  return serviceClient
+type Session = {
+  host: Awaited<ReturnType<typeof loadHost>>
+  id: string
+  rootPath: string
+  revision: number
+  drafts: Map<string, SessionChange>
+  build?: Build
+}
+
+const queue = new SerialQueue({ defer: true })
+let loading: ReturnType<typeof loadHost> | undefined
+let session: Session | undefined
+
+async function loadHost() {
+  const wasm = await loadWorkspaceWasm()
+  assertProtocol(wasm.protocolInfo(), ['build', 'binary-overlays'])
+  const mod = wasm as typeof wasm & WasmServiceModule
+  if (typeof mod.dispatch !== 'function')
+    throw new Error('Build WASM artifact is missing dispatch(bytes)')
+  const client = createBrowserServiceClientFromModule(mod)
+  return {
+    mod,
+    client,
+    build: <R extends BuildRequest>(request: R) => client.request({ domain: 'build', request })
+  }
 }
 
 function post(message: WorkerMessage): void {
   self.postMessage(message)
 }
 
-function requireSession(): string {
-  if (!sessionId || closed)
-    throw Object.assign(new Error('Build session is not open'), { code: 'closed' })
-  return sessionId
+function stale(message: string) {
+  return Object.assign(new Error(message), { code: 'stale-revision' })
 }
 
-/** The change with the whole text, which is what the session reads. */
-function withWholeText(change: SessionChange | DraftEdit): SessionChange {
+function checkRevision(active: Session, expected: number) {
+  if (active.revision !== expected)
+    throw stale(`stale commit permit for session \`${active.id}\` revision ${expected}`)
+}
+
+async function open(request: Extract<Incoming, { type: 'open' }>) {
+  if (!request.root)
+    throw Object.assign(new Error('Build worker open requires a directory handle'), {
+      code: 'invalid-input'
+    })
+  const [host, root] = await Promise.all([(loading ??= loadHost()), fromWorkerRoot(request.root)])
+  if (session) {
+    const previous = session
+    session = undefined
+    await previous.host
+      .build({ type: 'disposeSession', sessionId: previous.id })
+      .catch(() => undefined)
+  }
+  const rootPath = request.projectId || 'browser-project'
+  registerBrowserProjectRoot(host.mod, rootPath, root)
+  const { sessionId } = await host.build({
+    type: 'openSession',
+    path: rootPath,
+    options: request.options ?? {}
+  })
+  session = { host, id: sessionId, rootPath, revision: 0, drafts: new Map() }
+  post({ type: 'opened', requestId: request.requestId, session: sessionId, revision: 0 })
+}
+
+function wholeText(drafts: Session['drafts'], change: SessionChange | DraftEdit): SessionChange {
   if (typeof change === 'string' || !('edit' in change)) return change
   const { path, kind, edit } = change
   const draft = drafts.get(path)
@@ -131,280 +100,170 @@ function withWholeText(change: SessionChange | DraftEdit): SessionChange {
   return { path, kind, source: source.slice(0, edit.from) + edit.insert + source.slice(edit.to) }
 }
 
-function handleCancel(request: Extract<WorkerRequest, { type: 'cancel' }>): void {
-  const requestId = request.requestId
-  if (sessionId && request.session === sessionId) {
-    cancelled = true
-    void requireServiceClient().request({
-      domain: 'build',
-      request: { type: 'cancelSession', sessionId }
-    })
-    post({ type: 'cancelled', requestId, session: request.session })
-    return
-  }
-  post({
-    type: 'error',
-    requestId,
-    error: {
-      code: 'stale-revision',
-      message: 'Cancel targeted an unknown build session',
-      paths: [],
-      causes: []
-    }
-  })
+async function apply(active: Session, request: Extract<WorkerRequest, { type: 'apply' }>) {
+  if (request.expectedRevision !== undefined) checkRevision(active, request.expectedRevision)
+  const { requestId } = request
+  post({ type: 'progress', requestId, progress: { phase: 'changes-start' } })
+  const changes = request.changes.map(change => wholeText(active.drafts, change))
+  const delta = await active.host.build({ type: 'applyChanges', sessionId: active.id, changes })
+  // Only acknowledged text can be the base of a later splice. Binary data stays in Rust.
+  trackDrafts(
+    active.drafts,
+    changes.map(change =>
+      typeof change === 'string' || !change.bytes
+        ? change
+        : { path: change.path, kind: change.kind }
+    )
+  )
+  active.revision = delta.revision
+  post({ type: 'progress', requestId, progress: { phase: 'changes-complete' } })
+  post({ type: 'applied', requestId, delta })
 }
 
-/**
- * Release a prepared build that will not be published. Rust holds its session
- * in "permit requested" until then and would reject the edit that superseded
- * the build. Unpublished outputs carry over into the next prepare.
- */
-async function abandonPrepared(activeSession: string): Promise<void> {
+async function build(active: Session, request: Extract<WorkerRequest, { type: 'build' }>) {
+  checkRevision(active, request.revision)
+  const { requestId, tracked, full } = request
+  const { host, id: sessionId } = active
+  const attempt: Build = { requestId, phase: 'computing' }
+  active.build = attempt
   try {
-    await requireServiceClient().request({
-      domain: 'build',
-      request: { type: 'abandonPrepared', sessionId: activeSession }
-    })
-  } catch (error) {
-    // A closed or disposed session has nothing left to release.
-    if (hostErrorFromUnknown(error).code !== 'closed') throw error
-  }
-}
-
-async function runPreparedBuild(
-  activeSession: string,
-  requestId: number,
-  options: { tracked?: boolean; full?: boolean },
-  progress: (phase: string) => void
-): Promise<BuildStats> {
-  const assertCurrent = () => {
-    if (cancelled || closed || publicationInvalidated || prepared.permit.revision !== revision) {
-      throw Object.assign(
-        new Error(
-          `stale commit permit for session \`${activeSession}\` revision ${prepared.permit.revision}`
-        ),
-        { code: cancelled ? 'cancelled' : closed ? 'closed' : 'stale-revision' }
-      )
+    post({ type: 'progress', requestId, progress: { phase: 'build-prepare' } })
+    const prepared = await host.build({ type: 'prepareSession', sessionId, tracked, full })
+    const { permit } = prepared
+    active.revision = prepared.stats.inputRevision
+    const checkPermit = () => {
+      if (attempt.invalid || permit.revision !== active.revision) {
+        throw Object.assign(
+          new Error(`stale commit permit for session \`${sessionId}\` revision ${permit.revision}`),
+          { code: attempt.invalid ?? 'stale-revision' }
+        )
+      }
     }
+    try {
+      checkPermit()
+      const granted = await new Promise<boolean>(authorize => {
+        attempt.phase = { authorize }
+        post({ type: 'prepared', requestId, session: sessionId, revision: active.revision })
+      })
+      if (!granted) throw stale('Publication was superseded')
+      checkPermit()
+    } catch (error) {
+      // Rust retains the prepared outputs until released. The next edit needs the session back.
+      try {
+        await host.build({ type: 'abandonPrepared', sessionId })
+      } catch (cleanup) {
+        if (hostErrorFromUnknown(cleanup).code !== 'closed') throw cleanup
+      }
+      throw error
+    }
+    attempt.phase = 'committing'
+    post({ type: 'progress', requestId, progress: { phase: 'output-commit' } })
+    const stats = await host.build({ type: 'commitSession', sessionId, permit })
+    active.revision = stats.inputRevision
+    post({ type: 'built', requestId, stats })
+  } finally {
+    active.build = undefined
   }
-
-  progress('build-prepare')
-  const prepared = await requireServiceClient().request({
-    domain: 'build',
-    request: { type: 'prepareSession', sessionId: activeSession, ...options }
-  })
-  revision = prepared.stats.inputRevision
-  try {
-    assertCurrent()
-    phase = beginAuthorize(phase)
-    const granted = await new Promise<boolean>(resolve => {
-      // The page can reject this request. Rust checks the original permit when it commits.
-      authorization = { requestId, session: activeSession, revision, resolve }
-      post({ type: 'prepared', requestId, session: activeSession, revision })
-    })
-    if (!granted)
-      throw Object.assign(new Error('Publication was superseded'), { code: 'stale-revision' })
-    assertCurrent()
-  } catch (error) {
-    await abandonPrepared(activeSession)
-    throw error
-  }
-  phase = beginCommit(phase)
-  progress('output-commit')
-  const stats = await requireServiceClient().request({
-    domain: 'build',
-    request: { type: 'commitSession', sessionId: activeSession, permit: prepared.permit }
-  })
-  revision = stats.inputRevision
-  return stats
 }
 
-async function dispatch(request: Incoming): Promise<void> {
-  const requestId = request.requestId
+async function cancel(active: Session) {
+  if (active.build) active.build.invalid = 'cancelled'
+  await active.host.build({ type: 'cancelSession', sessionId: active.id })
+}
+
+async function close(request: Extract<WorkerRequest, { type: 'close' }>) {
+  const active = session
+  if (active && active.id === request.session) {
+    session = undefined
+    const failures: unknown[] = []
+    const computing = active.build?.phase === 'computing'
+    try {
+      await cancel(active)
+    } catch (error) {
+      failures.push(error)
+    }
+    // A script may never finish. Only flush after computation has ended.
+    if (!computing) {
+      try {
+        await active.host.build({ type: 'flushSession', sessionId: active.id })
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+    try {
+      await active.host.build({ type: 'disposeSession', sessionId: active.id })
+    } catch (error) {
+      failures.push(error)
+    }
+    if (failures.length) throw new AggregateError(failures, 'Could not close build worker')
+  }
+  post({ type: 'closed', requestId: request.requestId, session: request.session })
+}
+
+async function dispatch(request: Exclude<Incoming, { type: 'authorize' }>) {
+  const { requestId } = request
   try {
     switch (request.type) {
       case 'warm': {
-        // Idle prefetch: compile/load build WASM (+ Bedrock init) before Open Folder.
         const started = performance.now()
-        await loadWasm()
+        await (loading ??= loadHost())
         post({ type: 'warmed', requestId, elapsedMs: performance.now() - started })
         return
       }
-      case 'open': {
-        if (!request.root) {
-          throw Object.assign(new Error('Build worker open requires a directory handle'), {
-            code: 'invalid-input'
-          })
-        }
-        const [wasm, root] = await Promise.all([loadWasm(), fromWorkerRoot(request.root)])
-        if (sessionId) {
-          try {
-            await requireServiceClient().request({
-              domain: 'build',
-              request: { type: 'disposeSession', sessionId }
-            })
-          } catch {
-            /* release prior session */
-          }
-        }
-        closed = false
-        cancelled = false
-        phase = 'idle'
-        publicationInvalidated = false
-        revision = 0
-        drafts.clear()
-        rootPath = request.projectId || 'browser-project'
-        registerBrowserProjectRoot(wasm, rootPath, root)
-        const opened = await requireServiceClient().request({
-          domain: 'build',
-          request: {
-            type: 'openSession',
-            path: rootPath,
-            options: request.options ?? {}
-          }
-        })
-        sessionId = opened.sessionId
-        post({
-          type: 'opened',
-          requestId,
-          session: sessionId,
-          revision
-        })
+      case 'open':
+        await open(request)
         return
-      }
-      case 'apply': {
-        const active = requireSession()
-        if (request.session !== active) {
-          throw Object.assign(new Error('Wrong build session'), { code: 'stale-revision' })
-        }
-        if (isPublishing(phase)) {
-          throw Object.assign(
-            new Error('Cannot apply source changes while output commit is in progress'),
-            { code: 'commit-failed' }
-          )
-        }
-        if (request.expectedRevision !== undefined && request.expectedRevision !== revision) {
-          throw Object.assign(
-            new Error(
-              `stale commit permit for session \`${request.session}\` revision ${request.expectedRevision}`
-            ),
-            { code: 'stale-revision' }
-          )
-        }
-        post({ type: 'progress', requestId, progress: { phase: 'changes-start' } })
-        const changes = request.changes.map(withWholeText)
-        const result = await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'applyChanges', sessionId: active, changes }
-        })
-        // The page does the same with the reply, so both always have the same drafts.
-        trackDrafts(
-          drafts,
-          changes.map(change =>
-            typeof change === 'string' || !change.bytes
-              ? change
-              : { path: change.path, kind: change.kind }
-          )
-        )
-        revision = result.revision
-        post({ type: 'progress', requestId, progress: { phase: 'changes-complete' } })
-        post({ type: 'applied', requestId, delta: result })
+      case 'close':
+        await close(request)
         return
-      }
-      case 'build': {
-        const active = requireSession()
-        cancelled = false
-        publicationInvalidated = false
-        if (request.session !== active || request.revision !== revision) {
-          throw Object.assign(
-            new Error(
-              request.session !== active
-                ? 'Wrong build session'
-                : `stale commit permit for session \`${active}\` revision ${request.revision}`
-            ),
-            { code: 'stale-revision' }
-          )
-        }
-        phase = beginCompute(phase)
-        try {
-          const stats = await runPreparedBuild(
-            active,
-            requestId,
-            { tracked: request.tracked, full: request.full },
-            progressPhase => {
-              post({ type: 'progress', requestId, progress: { phase: progressPhase } })
-            }
-          )
-          post({ type: 'built', requestId, stats })
-        } finally {
-          phase = 'idle'
-        }
+      case 'cancel':
+        if (!session || session.id !== request.session)
+          throw stale('Cancel targeted an unknown build session')
+        await cancel(session)
+        post({ type: 'cancelled', requestId, session: request.session })
         return
-      }
-      case 'setMode': {
-        const active = requireSession()
-        if (request.session !== active)
-          throw Object.assign(new Error('Wrong build session'), { code: 'stale-revision' })
-        await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'setMode', sessionId: active, mode: request.mode }
-        })
+    }
+
+    const active = session
+    if (!active?.id) throw Object.assign(new Error('Build session is not open'), { code: 'closed' })
+    const { host, id: sessionId, rootPath } = active
+    if ('session' in request && request.session !== sessionId) throw stale('Wrong build session')
+    switch (request.type) {
+      case 'apply':
+        await apply(active, request)
+        return
+      case 'build':
+        await build(active, request)
+        return
+      case 'setMode':
+        await host.build({ type: 'setMode', sessionId, mode: request.mode })
         post({ type: 'modeSet', requestId })
         return
-      }
-      case 'configure': {
-        const active = requireSession()
-        if (request.session !== active)
-          throw Object.assign(new Error('Wrong build session'), { code: 'stale-revision' })
-        await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'setProfile', sessionId: active, ...request.configuration }
-        })
+      case 'configure':
+        await host.build({ type: 'setProfile', sessionId, ...request.configuration })
         post({ type: 'configured', requestId })
         return
-      }
       case 'export': {
-        const active = requireSession()
-        if (request.session !== active)
-          throw Object.assign(new Error('Wrong build session'), { code: 'stale-revision' })
-        const { type: _type, ...result } = await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'export', ...request.request, path: rootPath ?? '', sessionId: active }
+        const result = await host.build({
+          type: 'export',
+          ...request.request,
+          path: rootPath,
+          sessionId
         })
-        post({ type: 'exported', requestId, result })
+        post({ type: 'exported', requestId, result: servicePayload(result) })
         return
       }
       case 'dependencyGraph': {
-        const active = requireSession()
-        if (request.session !== active)
-          throw Object.assign(new Error('Wrong build session'), { code: 'stale-revision' })
-        const { type: _type, ...graph } = await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'dependencyGraph', sessionId: active }
-        })
-        post({ type: 'dependencyGraph', requestId, graph })
+        const graph = await host.build({ type: 'dependencyGraph', sessionId })
+        post({ type: 'dependencyGraph', requestId, graph: servicePayload(graph) })
         return
       }
       case 'lint': {
-        requireSession()
-        // The build artifact lints project setup and plugin rules over the
-        // registered directory handle; overlays carry unsaved editor text.
-        const report = await requireServiceClient().request({
+        const report = await host.client.request({
           domain: 'lint',
-          request: { type: 'run', ...request.lint, rootPath: rootPath! }
+          request: { type: 'run', ...request.lint, rootPath }
         })
-        const { type: _type, ...payload } = report
-        post({ type: 'linted', requestId, report: payload })
-        return
-      }
-      case 'authorize':
-        return
-      case 'cancel': {
-        handleCancel(request)
-        return
-      }
-      case 'close': {
-        await closeSession(request)
+        post({ type: 'linted', requestId, report: servicePayload(report) })
         return
       }
     }
@@ -413,92 +272,41 @@ async function dispatch(request: Incoming): Promise<void> {
       type: 'error',
       requestId,
       error: hostErrorFromUnknown(error),
-      revision: sessionId ? revision : undefined
+      revision: session?.revision
     })
   }
-}
-
-async function closeSession(request: Extract<Incoming, { type: 'close' }>): Promise<void> {
-  closed = true
-  // Interrupt computation; once committing, drain writes/rollback instead of
-  // abandoning output mutation mid-write.
-  if (phase !== 'committing' && sessionId) {
-    cancelled = true
-    void requireServiceClient().request({
-      domain: 'build',
-      request: { type: 'cancelSession', sessionId }
-    })
-  }
-  const failures: unknown[] = []
-  if (sessionId && request.session === sessionId) {
-    // Skip flush while a compute is still running — the client will terminate
-    // the worker after this ack. Flush only when idle or after commit drains.
-    if (!isComputing(phase)) {
-      try {
-        await requireServiceClient().request({
-          domain: 'build',
-          request: { type: 'flushSession', sessionId }
-        })
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-    try {
-      await requireServiceClient().request({
-        domain: 'build',
-        request: { type: 'disposeSession', sessionId }
-      })
-    } catch (error) {
-      failures.push(error)
-    } finally {
-      sessionId = null
-      rootPath = null
-      phase = 'idle'
-    }
-  }
-  if (failures.length) throw new AggregateError(failures, 'Could not close build worker')
-  post({ type: 'closed', requestId: request.requestId, session: request.session })
 }
 
 self.onmessage = (event: MessageEvent<Incoming>) => {
-  // Main-thread catalog share also fires `onmessage` (receiver uses addEventListener).
-  if (isBedrockDataMessage(event.data)) return
   const request = event.data
+  if (isBedrockDataMessage(request)) return
+  const attempt = session?.build
   if (request.type === 'authorize') {
-    const pending = authorization
     if (
-      pending &&
-      pending.requestId === request.requestId &&
-      pending.session === request.session &&
-      pending.revision === request.revision
-    ) {
-      authorization = null
-      pending.resolve(request.granted)
-    }
-    return
-  }
-  // Control plane: cancel never waits behind computation.
-  if (request.type === 'cancel') {
-    handleCancel(request)
-    return
-  }
-  // Close during computation must not sit behind the build queue (infinite
-  // scripts never finish). During commit, queue close so writes can drain.
-  if (request.type === 'close') {
-    if (isPublishing(phase)) {
-      requestQueue = requestQueue.then(() => dispatch(request)).catch(() => undefined)
-      return
-    }
-    void closeSession(request).catch(error =>
-      post({ type: 'error', requestId: request.requestId, error: hostErrorFromUnknown(error) })
+      attempt &&
+      typeof attempt.phase === 'object' &&
+      attempt.requestId === request.requestId &&
+      session?.id === request.session &&
+      session.revision === request.revision
     )
+      attempt.phase.authorize(request.granted)
     return
   }
-  // Edits during computation invalidate the pending publication without racing
-  // the in-flight WASM prepare (queued apply runs after the build settles).
-  // Authorization still precedes output mutation.
-  if (request.type === 'apply' && (isComputing(phase) || phase === 'authorizing')) {
-    publicationInvalidated = true
+  // Cancel can interrupt a script. Once authorization starts, close waits for
+  // publication or rollback to finish before flushing and disposing the session.
+  if (
+    request.type === 'cancel' ||
+    (request.type === 'close' && (!attempt || attempt.phase === 'computing'))
+  ) {
+    void dispatch(request)
+    return
   }
-  requestQueue = requestQueue.then(() => dispatch(request)).catch(() => undefined)
+  if (
+    request.type === 'apply' &&
+    request.session === session?.id &&
+    attempt &&
+    attempt.phase !== 'committing'
+  )
+    attempt.invalid ??= 'stale-revision'
+  void queue.enqueue(() => dispatch(request))
 }

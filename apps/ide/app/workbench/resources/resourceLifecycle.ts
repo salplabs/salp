@@ -1,14 +1,8 @@
-import { assertPhase, SerialQueue } from '@salplabs/task-queue'
+import { SerialQueue } from '@salplabs/task-queue'
 import { flushResourceWork, hasRunningWorkNow, trackResourceWork } from './resourcePendingWork'
 
 /** Lifetime phase; reservation stays a flag because it can overlap closing. */
 type ResourcePhase = 'open' | 'closing' | 'disposed'
-
-type ResourceLifecycleState = Readonly<{
-  phase: ResourcePhase
-  pendingEdits: number
-  failed: boolean
-}>
 
 export type ResourceLifecycle = ReturnType<typeof createResourceLifecycle>
 
@@ -16,35 +10,26 @@ export type ResourceLifecycle = ReturnType<typeof createResourceLifecycle>
 export function createResourceLifecycle(options: {
   readonly?(): boolean
   setError(error: string | null): void
-  onStateChange?(state: ResourceLifecycleState): void
+  onStateChange?(state: { readonly failed: boolean }): void
   onEditAdmission?(): void
   dispose(): void
   pending?(): Promise<unknown> | null
   flushPending?(): Promise<void>
 }) {
-  let phase: ResourcePhase = 'open'
-  let pendingEdits = 0
-  let failed = false
-  const snapshotState = (): ResourceLifecycleState => ({
-    phase,
-    pendingEdits,
-    failed
-  })
-  function publishState(): void {
-    options.onStateChange?.(snapshotState())
-  }
-  function updateCounters(next: { pendingEdits?: number; failed?: boolean }): void {
-    if (next.pendingEdits !== undefined) pendingEdits = next.pendingEdits
-    if (next.failed !== undefined) failed = next.failed
-    publishState()
-  }
-  function setPhase(next: ResourcePhase): void {
-    phase = next
-    publishState()
-  }
+  // A save waits for the edits it writes. New edits can continue during the disk write.
   const mutations = new SerialQueue()
   const saves = new SerialQueue()
-  const preparations = { flush: flushMutations }
+  const state = {
+    phase: 'open' as ResourcePhase,
+    pendingEdits: 0,
+    failed: false,
+    flush: flushMutations,
+    hasPendingWork: () => Boolean(mutations.pending || saves.pending || options.pending?.())
+  }
+  function setFailed(value: boolean): void {
+    state.failed = value
+    options.onStateChange?.(state)
+  }
   let closeTail: Promise<void> | null = null
   let reserved = false
 
@@ -55,8 +40,8 @@ export function createResourceLifecycle(options: {
     continuation = false
   ): Promise<T> {
     if (
-      phase === 'disposed' ||
-      (phase !== 'open' && !continuation) ||
+      state.phase === 'disposed' ||
+      (state.phase !== 'open' && !continuation) ||
       (edit && options.readonly?.())
     )
       return Promise.resolve(rejected)
@@ -66,14 +51,16 @@ export function createResourceLifecycle(options: {
       } catch (cause) {
         return Promise.reject(cause)
       }
-      updateCounters({ pendingEdits: pendingEdits + 1 })
+      state.pendingEdits++
+      options.onStateChange?.(state)
     }
     const task = mutations.enqueue(() =>
-      phase === 'disposed' || (edit && options.readonly?.()) ? rejected : operation()
+      state.phase === 'disposed' || (edit && options.readonly?.()) ? rejected : operation()
     )
     if (edit) {
       const release = () => {
-        updateCounters({ pendingEdits: pendingEdits - 1 })
+        state.pendingEdits--
+        options.onStateChange?.(state)
       }
       void task.then(release, release)
     }
@@ -81,9 +68,9 @@ export function createResourceLifecycle(options: {
   }
 
   function enqueueSave<T>(operation: () => Promise<T>, rejected: T): Promise<T> {
-    if (phase !== 'open' || options.readonly?.()) return Promise.resolve(rejected)
+    if (state.phase !== 'open' || options.readonly?.()) return Promise.resolve(rejected)
     return saves.enqueue(() =>
-      phase === 'disposed' || options.readonly?.() ? rejected : operation()
+      state.phase === 'disposed' || options.readonly?.() ? rejected : operation()
     )
   }
 
@@ -96,17 +83,9 @@ export function createResourceLifecycle(options: {
 
   /** A batch reserves the same queue as direct edits, then stages all peers synchronously. */
   function reserve(before?: () => Promise<void>) {
-    let ready!: () => void
-    let reject!: (cause: unknown) => void
-    let release!: () => void
-    const admitted = new Promise<void>((resolve, fail) => {
-      ready = resolve
-      reject = fail
-    })
-    const gate = new Promise<void>(resolve => {
-      release = resolve
-    })
-    if (phase !== 'open') {
+    const { promise: admitted, resolve: ready, reject } = Promise.withResolvers<void>()
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+    if (state.phase !== 'open') {
       ready()
     } else {
       void enqueue(async () => {
@@ -127,17 +106,17 @@ export function createResourceLifecycle(options: {
     operation: (isCurrent: () => boolean) => void | Promise<void>,
     current: () => boolean = () => true
   ): Promise<void> {
-    const isCurrent = () => phase !== 'disposed' && current()
+    const isCurrent = () => state.phase !== 'disposed' && current()
     if (!isCurrent()) return
     try {
       await operation(isCurrent)
       if (isCurrent()) {
-        updateCounters({ failed: false })
+        setFailed(false)
         options.setError(null)
       }
     } catch (cause) {
       if (isCurrent()) {
-        updateCounters({ failed: true })
+        setFailed(true)
         options.setError(cause instanceof Error ? cause.message : String(cause))
       }
       throw cause
@@ -145,11 +124,11 @@ export function createResourceLifecycle(options: {
   }
 
   function prepare<T>(operation: () => T | Promise<T>): Promise<T> {
-    return trackResourceWork(preparations, new Promise<T>(resolve => resolve(operation())))
+    return trackResourceWork(state, new Promise<T>(resolve => resolve(operation())))
   }
 
   async function flush(): Promise<void> {
-    const results = await Promise.allSettled([flushResourceWork(preparations), saves.flush()])
+    const results = await Promise.allSettled([flushEdits(), saves.flush()])
     const failures = results
       .filter(result => result.status === 'rejected')
       .map(result => result.reason)
@@ -159,7 +138,7 @@ export function createResourceLifecycle(options: {
 
   /** Settle accepted edits and parses without waiting for disk writes. */
   function flushEdits(): Promise<void> {
-    return flushResourceWork(preparations)
+    return flushResourceWork(state)
   }
 
   async function flushMutations(): Promise<void> {
@@ -172,16 +151,17 @@ export function createResourceLifecycle(options: {
   }
 
   function dispose() {
-    if (phase === 'disposed') return
-    setPhase('disposed')
+    if (state.phase === 'disposed') return
+    state.phase = 'disposed'
+    options.onStateChange?.(state)
     options.dispose()
   }
 
   function close(): Promise<void> {
     if (!closeTail) {
-      if (phase === 'open') {
-        assertPhase(phase, ['open'] as const, 'close')
-        setPhase('closing')
+      if (state.phase === 'open') {
+        state.phase = 'closing'
+        options.onStateChange?.(state)
       }
       closeTail = flush().finally(dispose)
     }
@@ -190,13 +170,13 @@ export function createResourceLifecycle(options: {
 
   return {
     get pendingEdits() {
-      return pendingEdits
+      return state.pendingEdits
     },
     get failed() {
-      return failed
+      return state.failed
     },
     set failed(value: boolean) {
-      updateCounters({ failed: value })
+      setFailed(value)
     },
     get reserved() {
       return reserved
@@ -207,13 +187,10 @@ export function createResourceLifecycle(options: {
     get pendingSave() {
       return Boolean(saves.pending)
     },
-    hasPendingWork: () =>
-      Boolean(
-        mutations.pending || saves.pending || options.pending?.() || hasRunningWorkNow(preparations)
-      ),
-    isOpen: () => phase === 'open',
-    isDisposed: () => phase === 'disposed',
-    canAdmit: () => phase === 'open',
+    hasPendingWork: () => hasRunningWorkNow(state),
+    isOpen: () => state.phase === 'open',
+    isDisposed: () => state.phase === 'disposed',
+    canAdmit: () => state.phase === 'open',
     isReadonly: () => options.readonly?.() === true,
     enqueue,
     enqueueSave,

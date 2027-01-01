@@ -17,19 +17,7 @@ import type { PixelEdit } from '../sprite/tiledImage'
 import { matchColorRegion } from './fill'
 import { combineSelection, Selection, type SelectionMode } from './selection'
 
-export type ToolId =
-  | 'pencil'
-  | 'eraser'
-  | 'bucket'
-  | 'pick'
-  | 'line'
-  | 'rectangle'
-  | 'ellipse'
-  | 'marquee'
-  | 'lasso'
-  | 'wand'
-  | 'move'
-  | 'gradient'
+import { textureTools, type ToolId } from './textureTools'
 
 /** How a painting tool combines its color with the pixel under it. */
 export type InkId = 'simple' | 'lockAlpha' | 'shading'
@@ -92,15 +80,6 @@ export type ToolHost = {
    */
   painted?(blended: PackedColor, color: PackedColor): PackedColor
 }
-
-const PAINT_TOOLS: readonly ToolId[] = [
-  'pencil',
-  'eraser',
-  'bucket',
-  'line',
-  'rectangle',
-  'ellipse'
-]
 
 type Drag =
   | {
@@ -181,7 +160,7 @@ export class ToolSession {
     this.cancel()
     this.pressed = pointer.button
     const point = texel(pointer)
-    if (tool === 'pick' || (pointer.alt && PAINT_TOOLS.includes(tool))) {
+    if (tool === 'pick' || (pointer.alt && textureTools[tool].paint)) {
       this.pick(point, pointer.button)
       return false
     }
@@ -199,7 +178,7 @@ export class ToolSession {
       this.wand(point, selectionMode(pointer))
       return false
     }
-    const gesture = this.host.document.begin(labelOf(tool))
+    const gesture = this.host.document.begin(textureTools[tool].label)
     const edit = gesture.pixels(this.host.layerId(), this.host.frameId())
     if (!edit) {
       gesture.cancel()
@@ -682,29 +661,6 @@ function rectBetween(a: PaintPoint, b: PaintPoint): PixelRect {
 
 function selectionMode(pointer: ToolPointer): SelectionMode {
   return pointer.alt ? 'subtract' : pointer.shift ? 'add' : 'replace'
-}
-
-function labelOf(tool: ToolId): string {
-  switch (tool) {
-    case 'pencil':
-      return 'Pencil'
-    case 'eraser':
-      return 'Eraser'
-    case 'bucket':
-      return 'Fill'
-    case 'line':
-      return 'Line'
-    case 'rectangle':
-      return 'Rectangle'
-    case 'ellipse':
-      return 'Ellipse'
-    case 'move':
-      return 'Move'
-    case 'gradient':
-      return 'Gradient'
-    default:
-      return tool
-  }
 }
 
 /** Ordered-dither thresholds for a 4×4 Bayer matrix, in (0, 1). */

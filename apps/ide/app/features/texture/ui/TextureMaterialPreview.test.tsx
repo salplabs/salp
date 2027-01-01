@@ -146,10 +146,7 @@ it('stands still while hidden, and goes on from the same frame', async () => {
     },
     animation: {
       sourcePath: material.sourcePath,
-      resolved: buildResolvedFlipbook(entry, 2, 4),
-      activeSlot: 0,
-      viewMode: 'single',
-      previewPlaying: false
+      resolved: buildResolvedFlipbook(entry, 2, 4)
     }
   } as unknown as TextureMaterialSnapshot
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })

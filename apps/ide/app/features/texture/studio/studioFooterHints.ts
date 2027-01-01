@@ -1,6 +1,6 @@
-import type { ToolId } from '@salplabs/editor-texture/sprite'
-import type { FooterHint } from '~/workbench/panels/footerHints'
-import { HISTORY_KEYBINDS } from '~/utils/historyKeybinds'
+import { textureTools, type ToolId } from '@salplabs/editor-texture/sprite'
+import type { FooterHint } from '~/workbench/editorPanels/footerHints'
+import { HISTORY_KEYBINDS } from '~/shell/actions/historyKeybinds'
 import { TEXTURE_KEYBINDS } from '../textureKeybinds'
 
 export type StudioHintState = {
@@ -37,9 +37,9 @@ const SUBTRACT_SELECTION: FooterHint = {
 /** Status bar hints for the studio's active tool, then its general keys. */
 export function studioFooterHints(state: StudioHintState): FooterHint[] {
   const hints: FooterHint[] = []
-  switch (state.tool) {
-    case 'pencil':
-    case 'eraser':
+  const tool = textureTools[state.tool]
+  switch (tool.gesture) {
+    case 'stroke':
       hints.push(
         {
           id: 'texture.line',
@@ -49,17 +49,14 @@ export function studioFooterHints(state: StudioHintState): FooterHint[] {
         },
         PICK
       )
-      if (state.tool === 'pencil') hints.push(SECONDARY)
+      if (tool.recentColor) hints.push(SECONDARY)
       hints.push({ id: 'texture.brush-size', label: 'Brush size', keys: ['[', ']'], priority: 100 })
       break
-    case 'line':
-    case 'rectangle':
-    case 'ellipse':
+    case 'shape':
       hints.push(
         {
           id: 'texture.constrain',
-          label:
-            state.tool === 'line' ? 'Snap angle' : state.tool === 'rectangle' ? 'Square' : 'Circle',
+          label: tool.constraint,
           keys: ['shift'],
           priority: 120
         },
@@ -68,7 +65,7 @@ export function studioFooterHints(state: StudioHintState): FooterHint[] {
         { id: 'texture.brush-size', label: 'Stroke width', keys: ['[', ']'], priority: 100 }
       )
       break
-    case 'bucket':
+    case 'fill':
       hints.push(PICK, SECONDARY)
       break
     case 'gradient':
@@ -87,9 +84,7 @@ export function studioFooterHints(state: StudioHintState): FooterHint[] {
         priority: 110
       })
       break
-    case 'marquee':
-    case 'lasso':
-    case 'wand':
+    case 'select':
       hints.push(ADD_SELECTION, SUBTRACT_SELECTION)
       break
     case 'move':

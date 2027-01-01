@@ -1,12 +1,7 @@
 export * from './document/actions'
 export * from './document/alignment'
-export {
-  CARD_WIDTH,
-  FlowDocument,
-  type FlowNames,
-  type FlowPositions,
-  type Point
-} from './document/flowDocument'
+export { FlowDocument, type FlowNames } from './document/flowDocument'
+export { CARD_WIDTH, type FlowPositions, type Point } from './document/flowLayout'
 export * from './document/kinds'
 export * from './document/layoutFile'
 export * from './document/slots'

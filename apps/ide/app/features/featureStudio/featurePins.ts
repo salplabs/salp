@@ -3,8 +3,8 @@
  * (`salp/tab-groups.json`), so pins travel with the project, survive reloads
  * and never leak into another project.
  */
-import type { FeatureBaseRef } from '~/shared/featurePlanning'
-import { createVersionedJsonFile, type ProjectMetadataIo } from '~/utils/projectMetadata'
+import type { FeatureBaseRef } from '~/project/featurePlanning'
+import { createVersionedJsonFile, type ProjectMetadataIo } from '~/project/projectMetadata'
 
 export const FEATURE_PINS_FILE = 'salp/feature-pins.json'
 /** More than anyone pins by hand; bounds a hand-edited file. */

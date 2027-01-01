@@ -5,10 +5,10 @@ import type {
   FeatureGroup,
   OpenedProject
 } from '@salplabs/ide-runtime/protocol'
-import { vanillaPacks } from '~/shared/vanillaPacks'
-import { readVanillaFile, vanillaFeatureGroup } from '~/shared/vanillaSource'
-import type { ProjectFilePublisher } from '~/utils/projectFiles'
-import { Cell } from '~/utils/cell'
+import { vanillaPacks } from '~/vanillaPacks'
+import { readVanillaFile, vanillaFeatureGroup } from '~/vanillaPacks/vanillaSource'
+import type { ProjectFilePublisher } from '~/files/projectFiles'
+import { Cell } from '~/shared/cell'
 import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
 import type {
@@ -17,8 +17,8 @@ import type {
   FeatureGenerator,
   FeaturePlan,
   FeatureVanillaSource
-} from '~/shared/featurePlanning'
-import type { FeatureThumbnails, Thumbnail } from '~/shared/preview/featureThumbnails'
+} from '~/project/featurePlanning'
+import type { FeatureThumbnails, Thumbnail } from '~/workbench/preview/featureThumbnails'
 import { createLateFeaturePlanner } from './lateFeaturePlanner'
 
 /** An Explorer duplicate; `name` is absent for kinds without a display name. */

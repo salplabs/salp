@@ -1,14 +1,17 @@
-import { whenSettled } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createEditorPane } from '../../../solid/runtime/editor/pane'
+import { createEditorPane } from './pane'
 import { replacePane } from '../../../test/editors'
-import { createDocumentResource, type DocumentResource } from '../resources/editorResources'
+import {
+  createDocumentResource,
+  type DocumentResource
+} from '~/workbench/resources/editorResources'
 import type { SessionDefinition, EditorSessionFactoryContext } from './editorDefinitions'
 import type { EditorPaneActionBridge, EditorPaneHandle, EditorPaneServices } from './editorRegistry'
-import { createFileTab, type IdeFileTab } from './ideTabs'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
+import { createFileTab, type IdeFileTab } from '~/workbench/tabs/ideTabs'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
 
@@ -71,7 +74,7 @@ async function mountPane(
       return readTab()
     },
     session: owner.run(() => useTabSession(readTab, tabHost)),
-    isCurrentTab: (tab: import('~/workbench/editor/ideTabs').IdeTab) => acceptedTab === tab,
+    isCurrentTab: (tab: import('~/workbench/tabs/ideTabs').IdeTab) => acceptedTab === tab,
     services,
     actions: actionBridge,
     tabHost

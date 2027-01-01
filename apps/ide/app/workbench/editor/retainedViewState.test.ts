@@ -1,9 +1,9 @@
-import { whenSettled as settled } from '~/runtime/settled'
+import { whenSettled as settled } from '~/shared/settled'
 import { createEffect, onCleanup, untrack } from '@solidjs/signals'
 import { expect, it } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createRetainedViewState } from './retainedViewState'
-import { TabStateStore } from './tabState'
+import { TabStateStore } from '~/workbench/tabs/tabState'
 
 it('advances the canonical draft before native view publication without flushing', async () => {
   const state = createRetainedViewState(() => ({ zoom: 1, scroll: { top: 0 } }))

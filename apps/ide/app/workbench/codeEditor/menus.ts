@@ -6,7 +6,7 @@ import {
   hasSelection,
   pasteFromClipboard
 } from '@salplabs/pegea/features'
-import type { CodeEditor } from './codeEditor'
+import type { CodeEditor } from './documentEditor'
 import type { EditorMenuGroup } from './types'
 
 /** What the context menu of an editor offers at the moment. */

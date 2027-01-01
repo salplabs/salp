@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { createHostRuntimePorts, createProjectSessionPort } from './runtimePorts'
+import { createHostRuntimePorts } from './runtimePorts'
 import { detectRuntimeKind, resetRuntimeKindForTests } from './runtimeKind'
 
 const adapters = vi.hoisted(() => ({ native: vi.fn(), web: vi.fn() }))
@@ -12,17 +12,18 @@ describe('project session ports', () => {
   })
 
   it('rejects locations owned by another runtime', async () => {
-    const web = createProjectSessionPort('web')
-    const tauri = createProjectSessionPort('tauri')
+    const web = createHostRuntimePorts('web').projectSession
 
     await expect(web.open({ kind: 'native', path: '/tmp/project' })).rejects.toThrow(/web runtime/i)
+    resetRuntimeKindForTests()
+    const tauri = createHostRuntimePorts('tauri').projectSession
     await expect(
       tauri.open({ kind: 'web', root: {} as FileSystemDirectoryHandle })
     ).rejects.toThrow(/native runtime/i)
   })
 
   it('opens lazy IDE sessions with saved sources in both runtimes', async () => {
-    await createProjectSessionPort('tauri').open(
+    await createHostRuntimePorts('tauri').projectSession.open(
       { kind: 'native', path: '/project' },
       { mode: 'production', savedOnly: false }
     )
@@ -32,7 +33,11 @@ describe('project session ports', () => {
       lazy: true
     })
     const root = {} as FileSystemDirectoryHandle
-    await createProjectSessionPort('web').open({ kind: 'web', root }, { mode: 'debug' })
+    resetRuntimeKindForTests()
+    await createHostRuntimePorts('web').projectSession.open(
+      { kind: 'web', root },
+      { mode: 'debug' }
+    )
     expect(adapters.web).toHaveBeenCalledWith(root, {
       mode: 'debug',
       savedOnly: true,

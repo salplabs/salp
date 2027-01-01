@@ -293,6 +293,11 @@ it('sets values on the way to which something is missing', () => {
   expect(() => setJsoncPath('{"a": 1}', ['a', 'b'], 1)).toThrow('Could not write /a/b.')
 })
 
+it('appends to a list only if the path has a number', () => {
+  expect(setJsoncPath('{"a": []}', ['a', 0], 1)).toBe('{"a": [1]}')
+  expect(() => setJsoncPath('{"a": []}', ['a', '0'], 1)).toThrow('Could not write /a/0.')
+})
+
 it('leaves out members without a value, like JSON does', () => {
   expect(replaceJsoncValue('{"a": 1}', '/a', { b: undefined, c: 2 })).toBe('{"a": {\n  "c": 2\n}}')
 })

@@ -1,21 +1,21 @@
 import { untrack } from '@solidjs/signals'
 import { scriptDebugging } from '#host/debugger'
-import { useIdeAppActions, type IdeAppActionsOptions } from '~/shell/useIdeAppActions'
-import type { useCommandBarSearch } from '~/shell/useCommandBarSearch'
-import type { useProjectSearch } from '~/project/useProjectSearch'
+import { useIdeAppActions, type IdeAppActionsOptions } from '~/shell/actions/useIdeAppActions'
+import type { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
+import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
 import type { useProjectExport } from '~/builds/useProjectExport'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import type { createFeatureTabs } from './documents'
 import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { SidebarRequests } from '~/shell/useSidebarRequests'
+import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import type { useLanguageService } from '~/language/useLanguageService'
-import type { SidebarHost } from '~/shared/sidebarHost'
+import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { agentToolkits } from '~/features/featureComposition'
 import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
-import { updatePreference } from '~/utils/idePreferences'
-import type { Project, createLibrary } from './project'
+import { updatePreference } from '~/settings/idePreferences'
+import type { ProjectServices, createLibrary } from './project'
 import type {
   createLayout,
   createPanelLayout,
@@ -40,28 +40,16 @@ export function commandSources(
     mode: dialogs.commandBarMode,
     setOpen: dialogs.setCommandBarOpen,
     setMode: dialogs.setCommandBarMode,
-    featureGroups: featureTabProject.groups,
-    featureGroupsReady: featureTabProject.ready,
-    featureGroupsRevision: featureTabProject.revision,
-    featureGroupsLoading: featureTabProject.loading,
-    featureGroupsError: featureTabProject.error,
-    refreshFeatureGroups: featureTabProject.refresh,
+    features: featureTabProject,
+    search: commandBar,
     openFeatureGroup: (key: string, path: string) => explorerFeatureGroups.open(path, key),
     resolveProjectFileIcon: config.resolveProjectFileIcon,
-    commandFiles: commandBar.commandFiles,
-    commandFilesLoading: commandBar.commandFilesLoading,
-    commandSymbols: commandBar.commandSymbols,
-    commandSymbolsLoading: commandBar.commandSymbolsLoading,
-    workspaceSymbols: commandBar.workspaceSymbols,
-    workspaceSymbolsLoading: commandBar.workspaceSymbolsLoading,
-    searchWorkspaceSymbols: commandBar.searchWorkspaceSymbols,
-    openCommandSymbol: commandBar.openCommandSymbol,
     openFile
   }
 }
 
 type ActionSources = {
-  project: Project
+  project: ProjectServices
   layout: ReturnType<typeof createLayout>
   config: ProjectConfig
   targets: BuildTargets
@@ -70,17 +58,10 @@ type ActionSources = {
 
 export function createActions(
   options: ActionSources &
-    Pick<
-      IdeAppActionsOptions,
-      | 'navigation'
-      | 'editor'
-      | 'toast'
-      | 'withDirtyGuard'
-      | 'revertActive'
-      | 'restartLanguageServer'
-      | 'lint'
-      | 'agentActions'
-    > & {
+    Pick<IdeAppActionsOptions['view'], 'navigation' | 'restartLanguageServer'> &
+    Pick<IdeAppActionsOptions['file'], 'editor' | 'toast' | 'withDirtyGuard' | 'revertActive'> &
+    Pick<IdeAppActionsOptions['build'], 'lint'> &
+    Pick<IdeAppActionsOptions, 'agentActions'> & {
       builds: Builds
       projectExport: ReturnType<typeof useProjectExport>
       panelLayout: ReturnType<typeof createPanelLayout>
@@ -117,7 +98,7 @@ export function createActions(
   const { toggleConsole, showLibrary, openConsole, showLanguageServerLog, showProblems } =
     panelLayout
   const { openCommandBar, openProfileSettings, openServerSettings } = dialogs
-  const { toggleSidebar, toggleSecondarySidebar, focusOrToggleSidebarPane } = sidebarLayout
+  const { focusOrToggleSidebarPane } = sidebarLayout
   const { bdsServer } = options.builds.server
   const { selectProfile } = options.builds.profile
   const { minecraftSync, deviceLink, liveReload, buildMethod, userBuild, launchDedicatedServer } =
@@ -128,59 +109,27 @@ export function createActions(
     const text = typeof document === 'undefined' ? '' : (document.getSelection()?.toString() ?? '')
     return text && !text.includes('\n') && text.length <= 200 ? text : null
   }
-  const { ideActions, actionContext } = useIdeAppActions({
-    agentActions: options.agentActions,
-    clipboardTarget: sidebarLayout.clipboardTarget,
-    navigation: options.navigation,
-    workspace,
-    hasEditor,
-    openFiles: () => fileIntake.pick(),
-    importFiles: () => fileIntake.pickImport(),
-    workspaceHistory: direction =>
-      documents.controller.ownsHistory(direction, activeFilePath())
-        ? documents.controller
-        : undefined,
-    editor,
-    dirtyCount,
-    // These change when the availability of an editor action, such as undo, can change.
-    editorRevision: () => documents.tabState.revision() + documents.historyRevision(),
-    discoveredWorlds: worlds.installed,
-    toast,
-    withDirtyGuard,
-    revertActive: options.revertActive,
-    openProjectCreation: library.openProjectCreation,
-    toggleSidebarPane: focusOrToggleSidebarPane,
-    sidebarContent: panels.sidebarContent,
-    isSidebarPaneActive: panels.isPaneVisible,
-    toggleSidebar,
-    toggleSecondarySidebar,
-    openRecentProject: library.openRecent,
-    toggleConsole,
-    showLibrary,
-    openCommandBar,
-    openConsole,
-    restartLanguageServer,
-    showLanguageServerLog,
-    showProblems,
-    build: userBuild,
+  const desktop = untrack(workspace.runtimeKind) === 'tauri'
+  const active = { editor, hasEditor, toast }
+  const targetsForBuild = {
     profile: {
       current: workspace.buildProfile,
-      async choose(name) {
+      async choose(name: string) {
         await selectProfile(name)
         // The user has chosen where to test, so Build no longer asks.
         updatePreference('askBuildProfile', false)
       },
       edit: openProfileSettings
     },
-    lint: options.lint,
-    dedicatedServer: {
-      available: bdsServer.available,
-      running: bdsServer.active,
-      launch: launchDedicatedServer,
-      stop: () => void bdsServer.stop(),
-      restart: () => void bdsServer.restart(),
-      showOptions: openServerSettings
-    },
+    buildProfiles: config.buildProfiles,
+    sendToDeviceAction: desktop ? () => void deviceLink.show() : undefined,
+    sendToDeviceAvailable: () => deviceLink.available() && workspace.project() !== null
+  }
+  return useIdeAppActions({
+    workspace,
+    dirtyCount,
+    editorRevision: () => documents.tabState.revision() + documents.historyRevision(),
+    agentActions: options.agentActions,
     debuggerActions:
       scriptDebugger &&
       (() =>
@@ -192,37 +141,84 @@ export function createActions(
           },
           { connected: liveReload.connected, reloadScripts: () => void liveReload.reload('reload') }
         )),
-    newFile: () => options.sidebarRequests.requestCreate('file'),
-    findInFiles: () => options.sidebarRequests.focusSearch({ seed: selectionSearchSeed() }),
-    exportPackAction,
-    developmentExportAction: projectExport.developmentExportAction,
-    openExportDialog: projectExport.openExportDialog,
-    sendToDeviceAction:
-      untrack(workspace.runtimeKind) === 'tauri' ? () => void deviceLink.show() : undefined,
-    sendToDeviceAvailable: () => deviceLink.available() && workspace.project() !== null,
-    connectMinecraftAction:
-      untrack(workspace.runtimeKind) === 'tauri' ? () => liveReload.show() : undefined,
-    connectMinecraftAvailable: () => liveReload.available(),
-    reloadMinecraftAction:
-      untrack(workspace.runtimeKind) === 'tauri' ? () => void liveReload.reload() : undefined,
-    leaveMinecraftWorldAction:
-      untrack(workspace.runtimeKind) === 'tauri' ? () => void liveReload.leaveWorld() : undefined,
-    leaveMinecraftWorldAvailable: () => liveReload.canLeaveWorld(),
-    exportProfileAction: projectExport.exportProfileAction,
-    buildProfiles: config.buildProfiles,
-    buildDownloads: buildMethod.exports,
-    templateWorlds: worlds.targets,
-    worldDiscovery: worlds.status,
-    exportTemplateAction,
-    exportWorldAction,
-    refreshProjectContext: config.refreshProjectContext,
-    openFeatureStudio: kind => featureStudio.open({ kind }),
-    openSettings: dialogs.openSettings,
-    openAbout: () => dialogs.setAboutOpen(true),
-    minecraftSync,
-    startGuidedTour: dialogs.startGuidedTour
+    edit: {
+      ...active,
+      clipboardTarget: sidebarLayout.clipboardTarget,
+      workspaceHistory: direction =>
+        documents.controller.ownsHistory(direction, activeFilePath())
+          ? documents.controller
+          : undefined,
+      findInFiles: () => options.sidebarRequests.focusSearch({ seed: selectionSearchSeed() })
+    },
+    file: {
+      ...active,
+      workspace,
+      openRecentProject: library.openRecent,
+      showLibrary,
+      openFiles: () => fileIntake.pick(),
+      importFiles: () => fileIntake.pickImport(),
+      withDirtyGuard,
+      revertActive: options.revertActive,
+      openProjectCreation: library.openProjectCreation,
+      newFile: () => options.sidebarRequests.requestCreate('file'),
+      refreshProjectContext: config.refreshProjectContext,
+      openFeatureStudio: kind => featureStudio.open({ kind }),
+      openSettings: dialogs.openSettings
+    },
+    view: {
+      editor,
+      hasEditor,
+      navigation: options.navigation,
+      toggleSidebarPane: focusOrToggleSidebarPane,
+      isSidebarPaneActive: panels.isPaneVisible,
+      toggleSidebarRegion: panelLayout.toggleSidebarRegion,
+      toggleConsole,
+      openCommandBar,
+      restartLanguageServer,
+      showLanguageServerLog,
+      showProblems
+    },
+    build: {
+      ...targetsForBuild,
+      workspace,
+      openConsole,
+      build: userBuild,
+      lint: options.lint,
+      exportPackAction,
+      developmentExportAction: projectExport.developmentExportAction,
+      openExportDialog: projectExport.openExportDialog,
+      exportProfileAction: projectExport.exportProfileAction,
+      buildDownloads: buildMethod.exports,
+      templateWorlds: worlds.targets,
+      worldDiscovery: worlds.status,
+      exportTemplateAction,
+      exportWorldAction
+    },
+    run: {
+      ...targetsForBuild,
+      toast,
+      discoveredWorlds: worlds.installed,
+      minecraftSync,
+      dedicatedServer: {
+        available: bdsServer.available,
+        running: bdsServer.active,
+        launch: launchDedicatedServer,
+        stop: () => void bdsServer.stop(),
+        restart: () => void bdsServer.restart(),
+        showOptions: openServerSettings
+      },
+      connectMinecraftAction: desktop ? () => liveReload.show() : undefined,
+      connectMinecraftAvailable: () => liveReload.available(),
+      reloadMinecraftAction: desktop ? () => void liveReload.reload() : undefined,
+      leaveMinecraftWorldAction: desktop ? () => void liveReload.leaveWorld() : undefined,
+      leaveMinecraftWorldAvailable: () => liveReload.canLeaveWorld()
+    },
+    help: {
+      ...active,
+      openAbout: () => dialogs.setAboutOpen(true),
+      startGuidedTour: dialogs.startGuidedTour
+    }
   })
-  return { ideActions, actionContext }
 }
 
 export function connectAgent(

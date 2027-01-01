@@ -6,15 +6,19 @@ import { formatSource, parseJsonc } from './parseJsonc'
 const runtime = vi.hoisted(() => ({
   kind: 'browser',
   request: vi.fn(),
-  parse: vi.fn(),
   ensure: vi.fn()
 }))
 vi.mock('./runtimeKind', () => ({ detectRuntimeKind: () => runtime.kind }))
-vi.mock('./tauriServiceTransport', () => ({ tauriServiceRequest: runtime.request }))
+vi.mock('./nativeInvoke', () => ({
+  nativeInvoke: async (_cmd: string, request: unknown) => runtime.request(request)
+}))
+vi.mock('./serviceFrames', () => ({
+  encodeRequestFrame: (value: unknown) => value,
+  decodeResponseFrame: (response: unknown) => ({ domain: 'language', response })
+}))
 vi.mock('./nativeProtocol', () => ({ ensureNativeProtocol: runtime.ensure }))
 vi.mock('./languageOps', () => ({
-  languageParseJsonc: runtime.parse,
-  languageVanilla: runtime.request
+  statelessLanguageService: () => ({ request: runtime.request })
 }))
 afterEach(() => vi.clearAllMocks())
 
@@ -23,7 +27,6 @@ it.each(['browser', 'tauri'])(
   async kind => {
     runtime.kind = kind
     const fixture = jsonBufferFixtures['ascii.jsonc']!
-    runtime.parse.mockResolvedValue(fixture.bytes)
     runtime.request.mockResolvedValue({ type: 'jsonBuffer', buffer: fixture.bytes })
     const value = (await parseJsonc(fixture.source)) as Record<string, unknown>
     expect(isJsonView(value)).toBe(true)
@@ -31,14 +34,12 @@ it.each(['browser', 'tauri'])(
     expect(value['minecraft:entity']).toEqual(
       (fixture.expected as Record<string, unknown>)['minecraft:entity']
     )
-    if (kind === 'browser') expect(runtime.parse).toHaveBeenCalledWith(fixture.source)
-    else {
-      expect(runtime.ensure).toHaveBeenCalledWith(['language'])
-      expect(runtime.request).toHaveBeenCalledWith({
-        domain: 'language',
-        request: { type: 'parseJsonc', source: fixture.source }
-      })
-    }
+    expect(runtime.ensure).toHaveBeenCalledTimes(kind === 'tauri' ? 1 : 0)
+    if (kind === 'tauri') expect(runtime.ensure).toHaveBeenCalledWith(['language'])
+    expect(runtime.request.mock.calls.at(-1)?.[0]).toEqual({
+      domain: 'language',
+      request: { type: 'parseJsonc', source: fixture.source }
+    })
   }
 )
 
@@ -46,7 +47,7 @@ it.each(['browser', 'tauri'])('formats with the project config on %s', async kin
   runtime.kind = kind
   runtime.request.mockResolvedValueOnce({ type: 'formatted', text: '{}\n' })
   await expect(formatSource({ path: 'a.json', source: '{ }', config: '{}' })).resolves.toBe('{}\n')
-  expect(runtime.request).toHaveBeenCalledWith({
+  expect(runtime.request.mock.calls.at(-1)?.[0]).toEqual({
     domain: 'language',
     request: { type: 'formatSource', path: 'a.json', source: '{ }', config: '{}' }
   })

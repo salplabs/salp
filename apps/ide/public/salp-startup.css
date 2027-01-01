@@ -1,7 +1,7 @@
 /*
  * First paint before the workbench mounts. There is no splash: the page shows the
  * shell's own backdrop until the shell renders over it, so the hand-off is seamless.
- * The canvas values mirror --salp-canvas in solid/app-shell.tokens.css.
+ * The canvas values mirror --salp-canvas in app/boot/app-shell.tokens.css.
  */
 :root {
   --salp-shell-glow: color-mix(in oklab, #efaa22 26%, transparent);
@@ -36,7 +36,7 @@ body {
   inset: 0;
 }
 
-/* The solid title bar of iOS, see solid/app-shell.tokens.css. */
+/* The solid title bar of iOS, see app/boot/app-shell.tokens.css. */
 @supports (-webkit-touch-callout: none) {
   :root {
     --salp-shell-top: oklab(

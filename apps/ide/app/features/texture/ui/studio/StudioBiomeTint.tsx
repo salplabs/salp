@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 import { Alert, Checkbox, Combobox, Select, Switch, TooltipArea } from '@salplabs/ui'
-import { tintCategoryLabel } from '../../../biome/ui'
+import { tintCategoryLabel } from '~/features/biome/ui'
 import type { TextureStudio } from '../../studio/createTextureStudio'
 
 const CATEGORIES = ['grass', 'foliage', 'dry_foliage', 'water'] as const

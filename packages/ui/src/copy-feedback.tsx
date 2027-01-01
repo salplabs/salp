@@ -2,10 +2,10 @@ import { createSignal, onSettled } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { writeClipboardText } from './clipboard'
 
-export type CopyOutcome = 'copied' | 'failed'
+type CopyOutcome = 'copied' | 'failed'
 
 /** Words for a copy action in each state; `copied` and `failed` default to `Copied` and `Not copied`. */
-export type CopyLabels = { idle: string; copied?: string; failed?: string }
+type CopyLabels = { idle: string; copied?: string; failed?: string }
 
 export type CopyFeedback = {
   /** The last copy's outcome until it fades, else null. */

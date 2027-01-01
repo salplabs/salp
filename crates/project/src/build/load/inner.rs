@@ -325,7 +325,8 @@ pub(super) async fn prepare_captured(
         output_registry: OutputRegistry::default(),
         finalizer_runs: Default::default(),
         built: Default::default(),
-        warmed: true,
+        // A scoped graph lacks dependents outside the loaded set.
+        warmed: scope.is_none(),
         output_session_id,
         pending_output: None,
         record: crate::queries::BuildRecord::new(std::mem::take(capture)),

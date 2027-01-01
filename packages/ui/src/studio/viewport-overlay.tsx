@@ -1,14 +1,15 @@
 import { classes } from '../classes'
 import { Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon, type Tone } from '../primitives'
+import { Icon } from '../icon'
+import { type Tone } from '../appearance'
 import { Toolbar, ToolbarTooltipPlacement } from '../toolbar'
 import { MorphToolbar, type MorphToolbarTool } from '../morph/toolbar'
 
 export const VIEWPORT_GLASS =
   'pointer-events-auto border border-[var(--salp-border)]/60 bg-[var(--salp-surface)]/94 shadow-[0_4px_16px_-6px_rgb(0_0_0/0.35)]'
 
-export type ViewportBarProps = {
+type ViewportBarProps = {
   ariaLabel: string
   children: JSX.Element
   /** `toolbar` gives arrow-key semantics to assistive technology; `group` for mixed content. */
@@ -73,7 +74,7 @@ export function ViewportBarLabel(props: {
 /** Every studio places viewport chrome in the same spots so moving between studios never means hunting for controls:
  * view controls top-start, orientation top-end, tool options top-center, tool rail start (ViewportToolRail),
  * transport or hotbar bottom-center, readouts bottom-start/end (ViewportStatus). */
-export type ViewportSlotPosition =
+type ViewportSlotPosition =
   | 'top-start'
   | 'top-center'
   | 'top-end'
@@ -111,7 +112,7 @@ export function ViewportSlot(props: {
   )
 }
 
-export type ViewportTool = MorphToolbarTool & { description?: string }
+type ViewportTool = MorphToolbarTool & { description?: string }
 
 /** The one tool surface of a canvas studio: a vertical glass rail on the viewport's leading edge.
  * Mode-specific options (snap, gizmo space, brush shape…) go in `children`; choosing a tool morphs the rail into them. */
@@ -149,7 +150,7 @@ type ViewportToolRailProps = {
   class?: string
 }
 
-export type ViewportNoticeProps = {
+type ViewportNoticeProps = {
   icon?: string
   tone?: Tone
   children: JSX.Element

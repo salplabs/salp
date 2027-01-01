@@ -6,7 +6,6 @@
     "dev": "node scripts/prepare-dev.mjs && tauri dev",
     "build": "tauri build",
     "generate:macos-icon": "node scripts/generate-macos-icon.mjs",
-    "dev:solid": "node scripts/dev-solid.mjs",
     "test": "vp test"
   },
   "devDependencies": {

@@ -1,19 +1,19 @@
 import { expect, it } from 'vitest'
-import type { IdeTabBase } from './ideTabs'
+import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
 import { documentPathSuffix } from './documentIdentity'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { installEditor } from '../../../test/editors'
 import { TabHost } from './tabHost'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { createBinaryResource } from '../resources/binaryResource'
-import type { BinaryResource } from '../resources/editorResources'
+import { createBinaryResource } from '~/workbench/resources/binaryResource'
+import type { BinaryResource } from '~/workbench/resources/editorResources'
 
 interface ProbeTab extends IdeTabBase {
   kind: 'binary-probe'
   path: string
   indexPath: string
 }
-declare module './ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'binary-probe'?: ProbeTab
   }

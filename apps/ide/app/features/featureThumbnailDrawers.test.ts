@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { recordingContext, type ThumbnailContext } from '~/shared/preview/featureThumbnails'
+import { recordingContext, type ThumbnailContext } from '~/workbench/preview/featureThumbnails'
 import { blockContext, recordBlockSources } from './featureThumbnailDrawers'
 
 describe('block thumbnail contexts', () => {

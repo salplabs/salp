@@ -1,9 +1,5 @@
 import { createMemo, createSignal, onSettled, Show } from 'solid-js'
-import {
-  buildOutlinerRows,
-  type OutlinerElementRef,
-  type OutlinerRow
-} from '@salplabs/editor-model'
+import { buildOutlinerRows, type ModelElementRef, type OutlinerRow } from '@salplabs/editor-model'
 import {
   IconButton,
   Input,
@@ -18,7 +14,7 @@ import {
 } from '@salplabs/ui'
 import type { ModelController } from './useModelRuntime'
 
-const reference = (row: OutlinerRow): OutlinerElementRef =>
+const reference = (row: OutlinerRow): ModelElementRef =>
   row.kind === 'bone'
     ? { kind: 'bone', bone: row.bone.name }
     : row.kind === 'cube'

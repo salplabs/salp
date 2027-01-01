@@ -1,9 +1,9 @@
 import type { Selection } from '@salplabs/pegea'
 import type { HoverSection } from '@salplabs/pegea-lsp'
-import type { ActionKeybind } from '../../utils/actions'
-import type { IdeLanguageClient } from '../lsp/ideLanguageClient'
-import type { DocumentResource } from '../resources/editorResources'
-import type { CodeEditor } from './codeEditor'
+import type { ActionKeybind } from '~/shell/actions/actions'
+import type { IdeLanguageClient } from '~/language/client/ideLanguageClient'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import type { CodeEditor } from './documentEditor'
 import type { EditorLanguage } from './editorLanguage'
 import type { EditorPanelsSnapshot } from './panels'
 import type { TexturePreviewResolver } from './texturePreviewKey'
@@ -67,7 +67,7 @@ export interface CodeEditorSnapshot {
   readonly error: string | null
 }
 
-export interface EditorMenuAction {
+interface EditorMenuAction {
   id: string
   title: string
   icon: string

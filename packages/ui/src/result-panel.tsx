@@ -1,11 +1,11 @@
 import { children, createUniqueId, onSettled, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { createCopyFeedback } from './copy-feedback'
-import { Icon } from './primitives'
+import { Icon } from './icon'
 import { ToolbarButton } from './toolbar'
 import { classes } from './classes'
 
-export type ResultPanelProps = {
+type ResultPanelProps = {
   tone?: 'success' | 'warning' | 'danger'
   icon?: string
   title: JSX.Element
@@ -80,7 +80,7 @@ export function ResultPanel(props: ResultPanelProps) {
   )
 }
 
-export type CommandRowProps = {
+type CommandRowProps = {
   /** What the command does, such as `Summon it`. */
   label: JSX.Element
   command: string

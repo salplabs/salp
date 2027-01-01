@@ -1,12 +1,12 @@
 import { createUniqueId, For, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { controlStyles as c } from '../controls.styles'
 import { classes } from '../classes'
 import { radioTabStop, stepRadio } from './radio'
 import { ControlMessages, describedBy, resolveControlSlots, type ControlChrome } from './shared'
 
-export type CheckboxProps = Omit<ControlChrome, 'name'> & {
+type CheckboxProps = Omit<ControlChrome, 'name'> & {
   checked: boolean
   indeterminate?: boolean
   onCheckedChange: (checked: boolean) => void
@@ -81,7 +81,7 @@ export function Checkbox(source: CheckboxProps) {
   )
 }
 
-export type SwitchProps = Omit<CheckboxProps, 'indeterminate'>
+type SwitchProps = Omit<CheckboxProps, 'indeterminate'>
 
 export function Switch(source: SwitchProps) {
   const props = resolveControlSlots(source)
@@ -92,7 +92,7 @@ export function Switch(source: SwitchProps) {
   )
 }
 
-export type RadioOption = {
+type RadioOption = {
   value: string
   label: JSX.Element
   /** Shown after the label, like an identifier or a badge. */
@@ -100,7 +100,7 @@ export type RadioOption = {
   disabled?: boolean
 }
 
-export type RadioGroupProps = {
+type RadioGroupProps = {
   label: JSX.Element
   options: readonly RadioOption[]
   value: string | null

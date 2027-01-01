@@ -8,9 +8,20 @@ const require = createRequire(import.meta.url)
 
 // Import boundaries. Overrides replace a rule's options, so each scope lists every
 // restriction that applies to it.
-const vueFree = {
-  group: ['vue', '@vue/*', '@vueuse/*', '@nuxt/*', 'nuxt', '*.vue'],
-  message: 'The IDE owns state and presentation in Solid.'
+const examples = {
+  group: [
+    '@salplabs/example-ui-extension',
+    '@salplabs/example-ui-extension/**',
+    '**/example-ui-extension/**',
+    '**/ui/gallery',
+    '**/ui/gallery/**',
+    '**/example-ui-extension'
+  ],
+  message: 'Keep gallery and example modules out of the application.'
+}
+const publicUi = {
+  group: ['@ui-sdk/**', '**/packages/ui/src/**'],
+  message: 'Use the public components from @salplabs/ui.'
 }
 const hostRegistration = {
   group: [
@@ -75,6 +86,63 @@ export default defineConfig({
     settings: { solid: { version: 2, moduleSources: ['@solidjs/signals'] } },
     overrides: [
       {
+        files: ['packages/*/src/**/*.{ts,tsx}', 'apps/ide/**/*.{ts,tsx}'],
+        rules: { 'no-restricted-imports': restrictedImports([examples]) }
+      },
+      {
+        files: ['packages/ide-core/src/**/*.ts'],
+        rules: {
+          'no-restricted-imports': restrictedImports([
+            examples,
+            {
+              group: [
+                '@tauri-apps/**',
+                '@salplabs/**',
+                '!@salplabs/task-queue',
+                'solid-js',
+                'solid-js/**',
+                '@solidjs/**'
+              ],
+              message: 'Keep workspace models independent of UI and host implementations.'
+            }
+          ])
+        }
+      },
+      {
+        files: ['packages/ide-core/src/layout/**/*.ts'],
+        rules: {
+          'no-restricted-imports': restrictedImports([
+            examples,
+            {
+              group: ['@tauri-apps/**', '@salplabs/**', 'solid-js', 'solid-js/**', '@solidjs/**'],
+              message: 'Layout is a standalone model.'
+            }
+          ])
+        }
+      },
+      {
+        files: ['packages/ui/{src,gallery}/**/*.{ts,tsx}'],
+        rules: {
+          'salp/no-native-tooltip': 'error',
+          'no-restricted-imports': restrictedImports([
+            examples,
+            {
+              group: [
+                '**/gallery/**',
+                '**/gallery',
+                '@salplabs/ide-*',
+                '@salplabs/ide-*/**',
+                '@salplabs/editor-*',
+                '@salplabs/editor-*/**',
+                '~/**',
+                '**/apps/**'
+              ],
+              message: 'Shared UI components must stay independent of the application and editors.'
+            }
+          ])
+        }
+      },
+      {
         files: ['packages/**/*.{ts,tsx}'],
         rules: {
           'no-debugger': 'error',
@@ -90,22 +158,22 @@ export default defineConfig({
           'typescript/no-unused-vars': [
             'error',
             { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }
-          ],
-          'no-restricted-imports': restrictedImports([vueFree])
+          ]
         }
       },
       {
-        files: ['apps/ide/app/**/*.{ts,tsx}', 'apps/ide/solid/**/*.{ts,tsx}'],
+        files: ['apps/ide/app/**/*.{ts,tsx}'],
         rules: {
-          'no-restricted-imports': restrictedImports([vueFree], [runtimeBarrel]),
+          'no-restricted-imports': restrictedImports([examples, publicUi], [runtimeBarrel]),
+          'salp/no-native-tooltip': 'error',
           'salp/no-eager-desktop-import': 'error',
           'salp/no-signal-tuple': 'error',
-          'salp/no-solid-in-app': 'error',
+          'salp/no-component-in-model': 'error',
           'salp/no-state-copy': 'error'
         }
       },
       {
-        files: ['apps/ide/app/session/**/*.{ts,tsx}'],
+        files: ['apps/ide/app/session/*.ts'],
         rules: {
           'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }],
           // Also reports callbacks that use a part of the session before it exists.
@@ -118,12 +186,16 @@ export default defineConfig({
       },
       {
         // Tests inspect mocked desktop spies outside the production browser graph and copy state on purpose.
-        files: ['apps/ide/app/**/*.test.{ts,tsx}', 'apps/ide/solid/**/*.test.{ts,tsx}'],
-        rules: { 'salp/no-eager-desktop-import': 'off', 'salp/no-state-copy': 'off' }
+        files: ['apps/ide/app/**/*.test.{ts,tsx}'],
+        rules: {
+          'no-restricted-imports': restrictedImports([publicUi], [runtimeBarrel]),
+          'salp/no-eager-desktop-import': 'off',
+          'salp/no-state-copy': 'off'
+        }
       },
       {
         files: ['apps/ide/app/**/*.{test,fixture}.{ts,tsx}', 'apps/ide/app/**/*Fixture{,s}.ts'],
-        rules: { 'salp/no-solid-in-app': 'off' }
+        rules: { 'salp/no-component-in-model': 'off' }
       },
       {
         // Feature models may reach other feature models and libraries, never the application.
@@ -131,7 +203,8 @@ export default defineConfig({
         rules: {
           'no-restricted-imports': restrictedImports(
             [
-              vueFree,
+              examples,
+              publicUi,
               hostRegistration,
               { group: ['../*', '!../../*/model/*'], message: hostRegistration.message }
             ],
@@ -143,6 +216,7 @@ export default defineConfig({
         files: ['packages/editor-*/src/**/*.{ts,tsx}'],
         rules: {
           'no-restricted-imports': restrictedImports([
+            examples,
             hostRegistration,
             {
               group: ['@salplabs/ide-runtime', '@salplabs/ide-runtime/**'],
@@ -157,7 +231,7 @@ export default defineConfig({
         rules: { 'typescript/triple-slash-reference': 'off' }
       },
       {
-        files: ['apps/ide/app/**/*.{ts,tsx}', 'apps/ide/solid/**/*.{ts,tsx}'],
+        files: ['apps/ide/app/**/*.{ts,tsx}'],
         rules: {
           ...Object.fromEntries(
             Object.entries(solidV2.rules).filter(([, severity]) => severity === 2)
@@ -168,11 +242,11 @@ export default defineConfig({
       {
         // Reactivity analysis requires destructured signal pairs; retain the pilot scope.
         files: [
-          'apps/ide/app/project/*SearchRead.ts',
-          'apps/ide/app/components/sidebar/views/scm/*Read.ts',
+          'apps/ide/app/workbench/search/*SearchRead.ts',
+          'apps/ide/app/workbench/sourceControl/*Read.ts',
           'apps/ide/app/features/flow/runtime/schemas.ts',
           'apps/ide/app/features/json-form/ui/useJsonSchemas.ts',
-          'apps/ide/solid/library/ProjectLibrary.tsx'
+          'apps/ide/app/project/library/ui/ProjectLibrary.tsx'
         ],
         rules: {
           'solid/reactivity': 'error',

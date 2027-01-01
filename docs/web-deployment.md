@@ -66,7 +66,7 @@ To roll back an update, restore the previous working version under the Worker's 
 
 ## How browsers update the IDE
 
-Each build of the IDE is a version with its own service worker, `sw.js`. `apps/ide/build/webVersion.ts` lists the files in it, and `apps/ide/solid/host/web/serviceWorker.js` stores them.
+Each build of the IDE is a version with its own service worker, `sw.js`. `apps/ide/build/webVersion.ts` lists the files in it, and `apps/ide/app/boot/host/web/serviceWorker.js` stores them.
 
 - The first visit downloads the whole app in the background, including the engines. From then on it opens from storage and works offline.
 - After a deployment, the app still opens in the stored version and downloads the changed files in the background. The next time it opens or reloads, it uses the new version. A notification offers to reload. Pages that stay open check every hour.

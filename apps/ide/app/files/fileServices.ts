@@ -1,5 +1,4 @@
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import { isOpenedFilePath, type OpenedFileStore } from '~/utils/openedFiles'
+import { isOpenedFilePath, type OpenedFileStore } from './openedFiles'
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 import type { FileServices } from '~/workbench/resources/editorServices'
 import { createOpenedFileServices } from './openedFileServices'
@@ -12,11 +11,10 @@ import { createProjectFileServices, type ProjectFileDependencies } from './proje
 export function createFileServices(
   controller: ProjectController,
   options: ProjectFileDependencies & {
-    documents: Pick<IdeDocuments, 'getResource' | 'pinFile' | 'openInBackground'>
     openedFiles: OpenedFileStore
   }
 ): FileServices {
-  const { documents, openedFiles } = options
+  const { openedFiles } = options
   const opened = createOpenedFileServices(openedFiles, controller)
   const project =
     controller.project && createProjectFileServices(controller.project, controller, options)
@@ -31,14 +29,9 @@ export function createFileServices(
     readExternalBytes: path => run(() => at(path).readExternalBytes(path)),
     subscribeBytes: (path, listener) => own(at(path).subscribeBytes(path, listener)),
     publishOverlay: (path, source, dirty) =>
-      runWrite(() => {
-        // An editor can change a file that isn't open as text. Saves and builds need its document.
-        if (documents.getResource(path)) documents.pinFile(path)
-        else documents.openInBackground({ path, content: source.toString(), dirty })
-        return at(path).publishOverlay(path, source, dirty)
-      }),
-    publishBinaryOverlay: (path, bytes, dirty) =>
-      runWrite(() => at(path).publishBinaryOverlay(path, bytes, dirty)),
+      runWrite(() => at(path).publishOverlay(path, source, dirty)),
+    publishBinaryOverlay: (path, bytes, dirty, ownership) =>
+      runWrite(() => at(path).publishBinaryOverlay(path, bytes, dirty, ownership)),
     saveText: (document, text) => runWrite(() => at(document.path).saveText(document, text)),
     saveBytes: (file, bytes) => runWrite(() => at(file.path).saveBytes(file, bytes)),
     createText: (path, text) => runWrite(() => at(path).createText(path, text)),

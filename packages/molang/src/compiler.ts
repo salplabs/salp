@@ -1,5 +1,5 @@
 import { NodeKind, type Node } from './instructions'
-import { createDynamicPath, resolvePath } from './runtime'
+import { createDynamicPath, resolvePath } from './environment'
 import { previewCompilerModule } from './previewCompilerModule'
 import type { MolangEnvironment } from './types'
 

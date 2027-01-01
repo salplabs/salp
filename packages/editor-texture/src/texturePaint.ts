@@ -1,3 +1,5 @@
+import { colorDistance, scanRegion } from './tools/fill'
+import { pixelView } from './sprite/packedColor'
 import type { Rgba } from './color'
 
 export type PaintShape = 'line' | 'rectangle' | 'ellipse'
@@ -53,6 +55,8 @@ export function paintPixel(
 }
 
 export type FloodFillOptions = {
+  /** Accumulate distinct changed indices across several operations. */
+  changed?: Set<number>
   /** Composite onto existing alpha instead of replacing transparent texels. */
   lockAlpha?: boolean
   /** Restrict the editable area, e.g. to the active flipbook frame. */
@@ -65,113 +69,14 @@ export type FloodFillOptions = {
   dither?: boolean
 }
 
-/**
- * Mark texels matching the color at (x, y). Contiguous matching walks
- * 4-connected neighbors with a scanline stack; global matching compares
- * every texel. Returns null when the seed is outside the image.
- */
-function matchColorRegion(
-  data: ImageData,
-  x: number,
-  y: number,
-  options: Pick<FloodFillOptions, 'canPaint' | 'contiguous' | 'tolerance'>,
-  coverage?: Uint32Array
-): Uint8Array | null {
-  const { width, height } = data
-  if (x < 0 || y < 0 || x >= width || y >= height) return null
-  const canPaint = options.canPaint
-  if (canPaint && !canPaint(x, y)) return null
-  const pixels = data.data
-  const seed = (y * width + x) * 4
-  const r = pixels[seed]!
-  const g = pixels[seed + 1]!
-  const b = pixels[seed + 2]!
-  const a = pixels[seed + 3]!
-  const tolerance = Math.max(0, Math.min(255, Math.round(options.tolerance ?? 0)))
-  const matches = (index: number) => {
-    const offset = index * 4
-    if (tolerance === 0) {
-      return (
-        pixels[offset] === r &&
-        pixels[offset + 1] === g &&
-        pixels[offset + 2] === b &&
-        pixels[offset + 3] === a
-      )
-    }
-    return (
-      Math.abs(pixels[offset]! - r) <= tolerance &&
-      Math.abs(pixels[offset + 1]! - g) <= tolerance &&
-      Math.abs(pixels[offset + 2]! - b) <= tolerance &&
-      Math.abs(pixels[offset + 3]! - a) <= tolerance
-    )
-  }
-  const editable = (index: number) =>
-    !canPaint || canPaint(index % width, Math.floor(index / width))
-  const mask = new Uint8Array(width * height)
-
-  if (options.contiguous === false) {
-    for (let index = 0; index < mask.length; index++) {
-      if (matches(index) && editable(index)) mask[index] = 1
-    }
-    return mask
-  }
-
-  // Scanline fill: each popped seed expands to a full horizontal run, then
-  // pushes at most one seed per run above and below.
-  const stack: number[] = [y * width + x]
-  const fillable = (index: number) => !mask[index] && matches(index) && editable(index)
-  while (stack.length > 0) {
-    const index = stack.pop()!
-    if (!fillable(index)) continue
-    const row = Math.floor(index / width)
-    const rowStart = row * width
-    let left = index
-    while (left > rowStart && fillable(left - 1)) left--
-    let right = index
-    while (right < rowStart + width - 1 && fillable(right + 1)) right++
-    mask.fill(1, left, right + 1)
-    if (coverage) {
-      // Store indices plus one: zero denotes a row with no matching run.
-      const offset = row * 2
-      if (!coverage[offset] || left + 1 < coverage[offset]!) coverage[offset] = left + 1
-      if (right + 1 > coverage[offset + 1]!) coverage[offset + 1] = right + 1
-    }
-    for (const neighborRow of [row - 1, row + 1]) {
-      if (neighborRow < 0 || neighborRow >= height) continue
-      const offset = (neighborRow - row) * width
-      let inRun = false
-      for (let i = left; i <= right; i++) {
-        const neighbor = i + offset
-        if (fillable(neighbor)) {
-          if (!inRun) {
-            stack.push(neighbor)
-            inRun = true
-          }
-        } else {
-          inRun = false
-        }
-      }
-    }
-  }
-  return mask
-}
-
-/**
- * Flood-fill a region. Returns the dirty bounds, or null when nothing was
- * painted. The legacy positional `lockAlpha`/`canPaint` signature is kept.
- */
+/** Paint the matching region and report the bounds of changed pixels. */
 export function floodFill(
   data: ImageData,
   x: number,
   y: number,
   rgba: Rgba,
-  lockAlphaOrOptions: boolean | FloodFillOptions = false,
-  canPaint?: (x: number, y: number) => boolean
+  options: FloodFillOptions = {}
 ): { x: number; y: number; width: number; height: number } | null {
-  const options: FloodFillOptions =
-    typeof lockAlphaOrOptions === 'boolean'
-      ? { lockAlpha: lockAlphaOrOptions, canPaint }
-      : lockAlphaOrOptions
   if (x < 0 || y < 0 || x >= data.width || y >= data.height) return null
   const seed = (y * data.width + x) * 4
   if (
@@ -191,40 +96,46 @@ export function floodFill(
     options.contiguous === false || data.width * data.height < 1024
       ? undefined
       : new Uint32Array(data.height * 2)
-  const mask = matchColorRegion(data, x, y, options, coverage)
-  if (!mask) return null
+  const { width, height } = data
+  const { canPaint } = options
+  if (canPaint && !canPaint(x, y)) return null
+  const pixels = pixelView(data.data)
+  const target = pixels[y * width + x]!
+  const tolerance = Math.max(0, Math.min(255, Math.round(options.tolerance ?? 0)))
+  const mask = scanRegion(
+    width,
+    height,
+    x,
+    y,
+    options.contiguous !== false,
+    (px, py) => {
+      const pixel = pixels[py * width + px]!
+      return (
+        (tolerance === 0 ? pixel === target : colorDistance(pixel, target) <= tolerance) &&
+        (!canPaint || canPaint(px, py))
+      )
+    },
+    coverage
+  )
   let left = data.width
   let top = data.height
   let right = -1
   let bottom = -1
-  if (!coverage) {
-    for (let index = 0; index < mask.length; index++) {
+  for (let py = 0; py < height; py++) {
+    const row = py * width
+    const start = coverage ? coverage[py * 2]! - 1 : row
+    if (start < 0) continue
+    const end = coverage ? coverage[py * 2 + 1]! : row + width
+    for (let index = start; index < end; index++) {
       if (!mask[index]) continue
-      const px = index % data.width
-      const py = (index - px) / data.width
+      const px = index - row
       if (options.dither && !ditherAllows(px, py)) continue
       if (!paintPixel(data, px, py, rgba, options.lockAlpha ?? false)) continue
+      options.changed?.add(index)
       if (px < left) left = px
       if (px > right) right = px
       if (py < top) top = py
       if (py > bottom) bottom = py
-    }
-  } else {
-    for (let py = 0; py < data.height; py++) {
-      const row = py * data.width
-      const start = coverage[py * 2]! - 1
-      if (start < 0) continue
-      const end = coverage[py * 2 + 1]!
-      for (let index = start; index < end; index++) {
-        if (!mask[index]) continue
-        const px = index - row
-        if (options.dither && !ditherAllows(px, py)) continue
-        if (!paintPixel(data, px, py, rgba, options.lockAlpha ?? false)) continue
-        if (px < left) left = px
-        if (px > right) right = px
-        if (py < top) top = py
-        if (py > bottom) bottom = py
-      }
     }
   }
   return right >= left

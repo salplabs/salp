@@ -160,7 +160,7 @@ export class TapeReader {
    * `listener` runs after every edit of the text. {@link Tape.damage} says what is new if the text
    * can be read, unless `isWhole` says that there was more than that. When `!isWhole`, `changes`
    * holds the exact spans of that edit (or empty if inferred). The numbers of entries that are
-   * gone wait in {@link Tags.lost} until it has seen to them.
+   * gone are released by {@link Tags.follow}.
    */
   constructor(
     document: Owner,

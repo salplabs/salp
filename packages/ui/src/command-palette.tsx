@@ -15,7 +15,9 @@ import { announce } from './announce'
 import { commandField } from './command-palette.primitive'
 import { Dialog } from './overlays'
 import { PanelListFrame, panelListStyles as p, PANEL_LIST_ROW_HEIGHT } from './panel-list'
-import { Icon, Kbd, Spinner } from './primitives'
+import { Icon } from './icon'
+import { Kbd } from './kbd'
+import { Spinner } from './spinner'
 import { createRowPool } from './row-pool'
 import { classes } from './classes'
 
@@ -70,9 +72,9 @@ export type CommandPaletteProps<TItem extends CommandItem = CommandItem> = {
 
 const NO_RESULTS: CommandResultList<never> = []
 const ROW_HEIGHT = PANEL_LIST_ROW_HEIGHT
-export const COMMAND_RESULTS_HEIGHT = 336
+const COMMAND_RESULTS_HEIGHT = 336
 
-export type CommandRootProps<TItem extends CommandItem> = Pick<
+type CommandRootProps<TItem extends CommandItem> = Pick<
   CommandPaletteProps<TItem>,
   'open' | 'query' | 'onQueryChange' | 'items' | 'onSelect' | 'onOpenChange' | 'closeOnSelect'
 > & {
@@ -217,7 +219,7 @@ function useCommandView() {
   return view
 }
 
-export type CommandSearchFieldProps = {
+type CommandSearchFieldProps = {
   disabled?: boolean
   expanded: boolean
   label: string
@@ -323,7 +325,7 @@ export function CommandSearchField(props: CommandSearchFieldProps) {
   )
 }
 
-export type CommandResultsProps<TItem extends CommandItem> = Pick<
+type CommandResultsProps<TItem extends CommandItem> = Pick<
   CommandPaletteProps<TItem>,
   | 'loading'
   | 'error'

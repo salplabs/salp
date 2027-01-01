@@ -1,11 +1,12 @@
 import { For, omit } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { createParts } from '@ui-sdk/solid/primitive'
+import type { ListMove } from './list-move'
 import { sortable } from './sortable'
 
 const { Root, Item } = createParts(sortable, { root: 'div', item: 'div' })
 
-export type SortableListProps = Omit<
+type SortableListProps = Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'role' | 'aria-label' | 'onChange' | 'children'
 > & {
@@ -16,7 +17,7 @@ export type SortableListProps = Omit<
    * An item was dropped somewhere new: `moved.key` went from index `from` to `to` of `value`.
    * Return `false` when the move was not taken; it is then announced as put back.
    */
-  onValueChange(value: string[], moved: { key: string; from: number; to: number }): boolean | void
+  onValueChange(value: string[], moved: ListMove): boolean | void
   selected: string | null
   onSelectedChange(key: string): void
   orientation?: 'horizontal' | 'vertical' | 'grid'
@@ -46,26 +47,14 @@ export function SortableList(props: SortableListProps) {
     'children',
     'style'
   )
-  let moved: { key: string; from: number; to: number } | undefined
   return (
     <Root
       {...rest}
       style={props.style || undefined}
       aria-label={props.ariaLabel}
       value={[...props.value]}
-      onItemMove={(move: { key: string; from: number; to: number }) => {
-        // The host applies the move here, so a refusal is known before the drop is announced.
-        const value = [...props.value]
-        value.splice(move.to, 0, ...value.splice(move.from, 1))
-        const taken = props.onValueChange(value, move) !== false
-        moved = taken ? move : undefined
-        return taken
-      }}
-      onValueChange={(_: string[], details: { cancel(): void }) => {
-        details.cancel()
-        const move = moved
-        moved = undefined
-        if (!move) return
+      onItemMove={(value: string[], move: ListMove) => {
+        if (props.onValueChange(value, move) === false) return false
         const root = document.activeElement?.closest('[data-slot="sortable"]')
         // Hosts that key items by position keep the old element at the old index.
         if (root)
@@ -87,7 +76,7 @@ export function SortableList(props: SortableListProps) {
   )
 }
 
-export type SortableItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role'> & {
+type SortableItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role'> & {
   value: string
 }
 

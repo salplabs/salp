@@ -109,6 +109,16 @@ pub struct Dispatcher {
     pub(crate) exiting: bool,
 }
 
+/// A document notification that changed the session. A close retains the
+/// project spelling that was bound to the document before it disappeared.
+#[derive(Debug)]
+pub enum DocumentEvent {
+    Opened(lsp_types::Uri),
+    Changed(lsp_types::Uri),
+    Saved(lsp_types::Uri),
+    Closed(lsp_types::Uri, Option<String>),
+}
+
 impl Dispatcher {
     pub fn try_new() -> Result<Self, AnalysisError> {
         let wake = crate::BackgroundWake::default();
@@ -580,22 +590,26 @@ impl Dispatcher {
 
     pub fn handle(&mut self, message: Value) -> Vec<Value> {
         self.defer_diagnostics = false;
-        self.dispatch(message)
+        values_of(self.dispatch_with(message, Encoding::Value).0)
     }
 
     /// [`Self::handle_deferred`] for transports that write JSON as it is:
     /// typed results serialize straight to their body, without a `Value` tree.
     pub fn handle_deferred_encoded(&mut self, message: Value) -> Vec<Outbound> {
-        self.deferred(message, Encoding::Json)
+        self.deferred(message, Encoding::Json).0
     }
 
     /// Dispatch one decoded JSON-RPC payload using the deferred stdio path:
     /// keep text-change handling lightweight and schedule background analysis.
     pub fn handle_deferred(&mut self, message: Value) -> Vec<Value> {
-        values_of(self.deferred(message, Encoding::Value))
+        values_of(self.deferred(message, Encoding::Value).0)
     }
 
-    fn deferred(&mut self, message: Value, encoding: Encoding) -> Vec<Outbound> {
+    pub(crate) fn deferred(
+        &mut self,
+        message: Value,
+        encoding: Encoding,
+    ) -> (Vec<Outbound>, Option<DocumentEvent>) {
         let method = message.get("method").and_then(Value::as_str);
         let defer = method.is_some_and(|method| {
             matches!(
@@ -782,16 +796,16 @@ impl Dispatcher {
             || self.analysis.has_index_warmup()
     }
 
-    fn dispatch(&mut self, message: Value) -> Vec<Value> {
-        values_of(self.dispatch_with(message, Encoding::Value))
-    }
-
-    fn dispatch_with(&mut self, message: Value, encoding: Encoding) -> Vec<Outbound> {
+    pub(crate) fn dispatch_with(
+        &mut self,
+        message: Value,
+        encoding: Encoding,
+    ) -> (Vec<Outbound>, Option<DocumentEvent>) {
         let Value::Object(mut message) = message else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let Some(Value::String(method)) = message.remove("method") else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         // Take ownership of document text instead of deep-cloning the entire
         // params tree on every open/change and completion request.
@@ -802,9 +816,9 @@ impl Dispatcher {
                 // Synchronous requests have already completed by the time a
                 // cancellation can arrive. Unknown IDs must not become
                 // tombstones that accumulate or cancel a later reused ID.
-                return outbound(self.semantic_tokens.cancel(cancelled_id));
+                return (outbound(self.semantic_tokens.cancel(cancelled_id)), None);
             }
-            return Vec::new();
+            return (Vec::new(), None);
         }
         if method == "completionItem/resolve" {
             self.expand_script_item(&mut params);
@@ -817,17 +831,20 @@ impl Dispatcher {
             }
         }
         if let Some(result) = self.analysis.typescript_request(&method, &params) {
-            return outbound(match result {
-                Ok(mut result) => {
-                    if method == "textDocument/completion" {
-                        self.compact_script_items(&mut result);
+            return (
+                outbound(match result {
+                    Ok(mut result) => {
+                        if method == "textDocument/completion" {
+                            self.compact_script_items(&mut result);
+                        }
+                        response(id, result)
                     }
-                    response(id, result)
-                }
-                Err(message) => error_response(id, -32603, &message),
-            });
+                    Err(message) => error_response(id, -32603, &message),
+                }),
+                None,
+            );
         }
-        match method.as_str() {
+        let replies = match method.as_str() {
             "initialize" => outbound(self.initialize(id, params)),
             "initialized" | "workspace/didChangeConfiguration" => Vec::new(),
             "shutdown" => outbound(response(id, Value::Null)),
@@ -835,12 +852,12 @@ impl Dispatcher {
                 self.exiting = true;
                 Vec::new()
             }
-            "textDocument/didOpen" => outbound(notify(params, |p| self.did_open(p))),
-            "textDocument/didChange" => outbound(notify(params, |p| self.did_change(p))),
-            "textDocument/didSave" => outbound(notify(params, |p| self.did_save(p))),
+            "textDocument/didOpen" => return notify(params, |p| self.did_open(p)),
+            "textDocument/didChange" => return notify(params, |p| self.did_change(p)),
+            "textDocument/didSave" => return notify(params, |p| self.did_save(p)),
             // Hosts feed captured changes through apply_workspace_file_change.
             "workspace/didChangeWatchedFiles" => Vec::new(),
-            "textDocument/didClose" => outbound(notify(params, |p| self.did_close(p))),
+            "textDocument/didClose" => return notify(params, |p| self.did_close(p)),
             "textDocument/completion" => match decode(params) {
                 Ok(params) => self.completion(params).response(id, encoding),
                 Err(_) => outbound(invalid_params(id)),
@@ -943,7 +960,8 @@ impl Dispatcher {
             }),
             _ if id.is_some() => outbound(error_response(id, -32601, "method not found")),
             _ => Vec::new(),
-        }
+        };
+        (replies, None)
     }
 
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -986,13 +1004,17 @@ fn with_params<P: DeserializeOwned>(
 }
 
 /// Notifications ignore malformed params; the result is outgoing notifications.
-fn notify<P: DeserializeOwned>(params: Value, handler: impl FnOnce(P) -> Vec<Value>) -> Vec<Value> {
-    decode::<P>(params).map(handler).unwrap_or_default()
+fn notify<P: DeserializeOwned>(
+    params: Value,
+    handler: impl FnOnce(P) -> (Vec<Value>, Option<DocumentEvent>),
+) -> (Vec<Outbound>, Option<DocumentEvent>) {
+    let (responses, event) = decode::<P>(params).map(handler).unwrap_or_default();
+    (outbound(responses), event)
 }
 
 /// Escape raw UTF-8 bytes before decoding a typed LSP document URI.
 /// Delimiters and existing escapes retain their spelling.
-pub fn escape_non_ascii_uri(uri: &str) -> Cow<'_, str> {
+pub(crate) fn escape_non_ascii_uri(uri: &str) -> Cow<'_, str> {
     use std::fmt::Write;
     if uri.is_ascii() {
         return Cow::Borrowed(uri);

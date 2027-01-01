@@ -4,7 +4,7 @@ import type { Text } from '../text/text'
 import type { TokenRuns } from './tokens'
 
 /** Location of the rendered substring in its logical line and document. */
-export interface LinePart {
+interface LinePart {
   readonly start: number
   readonly length: number
   readonly from: number

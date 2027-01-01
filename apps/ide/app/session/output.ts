@@ -1,16 +1,17 @@
+import { outputTabs } from './workbench/outputTabs'
 import { createEffect, createMemo, runWithOwner, untrack } from '@solidjs/signals'
 import { openExternalUri } from '@salplabs/ide-runtime/browser/shell'
-import { useIdePanelHost } from '~/shell/useIdePanelHost'
+import { useIdePanelHost } from '~/workbench/output/panelHost'
 import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { SidebarRequests } from '~/shell/useSidebarRequests'
+import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
 import type { ProjectConfig } from '~/project/useProjectConfig'
 import type { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { scriptDebugging } from '#host/debugger'
 import { debuggerPath } from '~/workbench/debugger/scriptModules'
-import { StaleProjectOperation } from '~/utils/projectOperation'
-import type { BottomPanelDescriptor } from '~/utils/bottomPanels'
-import type { NotificationSink } from '~/utils/notifications'
-import type { Project } from './project'
+import { StaleProjectOperation } from '~/project/projectOperation'
+import type { BottomPanelDescriptor } from '~/workbench/output/bottomPanels'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectServices } from './project'
 import type { createPanelLayout } from './layout'
 import type { Build, Builds, BuildTargets } from './build'
 import type { createFileCommands } from './files'
@@ -19,7 +20,7 @@ type PanelLayout = ReturnType<typeof createPanelLayout>
 type OpenProblem = ReturnType<typeof createFileCommands>['openProblem']
 
 export function createDebugger(options: {
-  project: Project
+  project: ProjectServices
   projectFiles: ProjectFiles
   bottomPanel: PanelLayout['bottomPanel']
   files: ReturnType<typeof createFileCommands>
@@ -121,7 +122,7 @@ export function createOutputPanel(
     | 'restartLanguageServer'
     | 'copyLanguageServerReport'
   > & {
-    workspace: Project['workspace']
+    workspace: ProjectServices['workspace']
     builds: Builds
     targets: BuildTargets
     build: PanelOptions['build']
@@ -167,83 +168,6 @@ export function createOutputPanel(
       'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'
     )
   }
-  function selectBottomTab(id: string) {
-    bottomPanel.selectTab(id)
-    if (id === 'terminal') {
-      void terminal.ensureSession()
-    }
-  }
-  /** The tabs of the bottom panel with their counts and status. */
-  const panelTabs = createMemo<BottomPanelDescriptor[]>(() => {
-    const { errors, warnings, infos } = projectDiagnostics.counts()
-    const phase = build.state().phase
-    const sessions = terminal.sessions().length
-    const lsp = languageService.status()
-    return bottomPanel.available().map((tab): BottomPanelDescriptor => {
-      switch (tab.id) {
-        case 'compiler':
-          return {
-            ...tab,
-            status:
-              phase === 'building' || phase === 'saving'
-                ? 'busy'
-                : phase === 'error'
-                  ? 'error'
-                  : phase === 'success'
-                    ? 'success'
-                    : null
-          }
-        case 'problems':
-          return {
-            ...tab,
-            badge: errors + warnings + infos,
-            badgeColor: errors ? 'error' : warnings ? 'warning' : 'neutral'
-          }
-        case 'terminal':
-          return { ...tab, badge: sessions > 1 ? sessions : undefined }
-        case 'language':
-          return {
-            ...tab,
-            status:
-              lsp === 'error'
-                ? 'error'
-                : lsp === 'connecting' || lsp === 'recovering'
-                  ? 'busy'
-                  : null
-          }
-        case 'server': {
-          const server = bdsServer.status()?.state
-          return {
-            ...tab,
-            status:
-              server === 'running'
-                ? 'success'
-                : server === 'failed'
-                  ? 'error'
-                  : server === 'installing' || server === 'starting' || server === 'stopping'
-                    ? 'busy'
-                    : null
-          }
-        }
-        case 'debugger': {
-          const debug = scriptDebugger?.status() ?? 'idle'
-          return {
-            ...tab,
-            status:
-              debug === 'paused'
-                ? 'warning'
-                : debug === 'running'
-                  ? 'success'
-                  : debug === 'idle'
-                    ? null
-                    : 'busy'
-          }
-        }
-        default:
-          return tab
-      }
-    })
-  })
   const panelHost = useIdePanelHost({
     projectOpen: workspace.hasProject,
     terminalAvailable: createMemo(
@@ -279,6 +203,24 @@ export function createOutputPanel(
       void buildMethod.build()
     }
   })
+  const sources = {
+    host: panelHost,
+    counts: projectDiagnostics.counts,
+    debugger: scriptDebugger ?? null
+  }
+  const panelTabs = createMemo<BottomPanelDescriptor[]>(() =>
+    bottomPanel.available().map(({ id, label, icon, available, activity }) => ({
+      id,
+      label,
+      icon,
+      available,
+      ...activity?.(sources)
+    }))
+  )
+  function selectBottomTab(id: string) {
+    bottomPanel.selectTab(id)
+    outputTabs.find(tab => tab.id === id)?.select?.(terminal)
+  }
   return {
     host: panelHost,
     debugger: scriptDebugger ?? null,

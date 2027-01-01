@@ -1,6 +1,6 @@
 import { createSignal } from '@solidjs/signals'
 import {
-  ANIMATION_EVENT_TRACK_NAMES,
+  isEventTrack,
   eventDraftBoolean,
   eventDraftField,
   eventValueText,
@@ -20,12 +20,9 @@ import type { Seeking } from './seeking'
 type EventPlace = { track: AnimationEventTrackName; time: number }
 type Event = EventPlace & { value: AnimationEventValue }
 
-const isEventTrack = (track: string): track is AnimationEventTrackName =>
-  (ANIMATION_EVENT_TRACK_NAMES as readonly string[]).includes(track)
-
 /** Particles, sounds and commands of the clip, and the form that edits the selected one. */
 export function createAnimationEvents(
-  { setAnimateStatus }: ModelAnimationBindingOptions,
+  setAnimateStatus: ModelAnimationBindingOptions['setAnimateStatus'],
   {
     active,
     clock,

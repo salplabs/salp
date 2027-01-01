@@ -82,7 +82,7 @@ async function draftServices(
   }
   const [{ resolveWebProjectDirectoryHandle }, { languageService }, { browserRootPath }] =
     await Promise.all([
-      import('./webProjectHub'),
+      import('./webProjectLocation'),
       import('./languageOps'),
       import('./serviceFrames')
     ])

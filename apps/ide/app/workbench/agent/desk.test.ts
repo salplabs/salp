@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { deskReport, newsOf, startTime } from './desk'
-import { createAgentThread, type AgentThread } from './threads'
+import { createAgentThread, type AgentThread } from './threads/threads'
 
 const thread = (patch: Partial<AgentThread>): AgentThread => ({
   ...createAgentThread({ provider: 'claude', model: 'sonnet', effort: 'medium' }),

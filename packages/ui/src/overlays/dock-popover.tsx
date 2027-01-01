@@ -51,7 +51,7 @@ export function createDockPopover(props: {
   }
 }
 
-export type DockPopoverState = ReturnType<typeof createDockPopover>
+type DockPopoverState = ReturnType<typeof createDockPopover>
 
 export function DockPopover(props: {
   popover: DockPopoverState

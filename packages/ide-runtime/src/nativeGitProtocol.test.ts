@@ -16,7 +16,7 @@ it('rejects the previous flat-envelope host before every Git operation', async (
   invoke.mockResolvedValue(
     protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION - 1, capabilities: [] })
   )
-  const { createNativeGit } = await import('./tauriAdapter')
+  const { createNativeGit } = await import('./nativeGit')
   const git = createNativeGit('/tmp/project')
   const calls = [
     () => git.status(),
@@ -60,7 +60,7 @@ it('checks the version once before dispatching generated Git envelopes', async (
       ? protocolInfoEnvelope({ protocolVersion: PROTOCOL_VERSION, capabilities: [] })
       : { domain: 'git', response: { type: 'operation', output: '' } }
   )
-  const { createNativeGit } = await import('./tauriAdapter')
+  const { createNativeGit } = await import('./nativeGit')
   const git = createNativeGit('/tmp/project')
   await git.init()
   await git.commit('message')

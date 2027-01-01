@@ -1,9 +1,13 @@
+import type { Seeking } from './seeking'
+import type { AnimationTransport } from './useAnimationTransport'
 import {
   animationChannelLanes,
   keyframeTimesFromClip,
+  roundedAnimationTime,
   previewToModelPositionDelta,
   previewToModelRotationDelta,
   setPoseKeyframesWithResult,
+  setBoneKeyframeTransformChannel,
   type AnimationTransformChannel,
   type Vec3
 } from '@salplabs/editor-model'
@@ -21,7 +25,7 @@ type PosedModel = {
     { rotation: Vector; position: Vector; scale: Vector; userData: Record<string, unknown> }
   >
 }
-export type BonePoses = Record<string, Record<AnimationTransformChannel, Vec3>>
+type BonePoses = Record<string, Record<AnimationTransformChannel, Vec3>>
 
 const TOOL_CHANNELS: Record<string, AnimationTransformChannel | undefined> = {
   move: 'position',
@@ -34,20 +38,33 @@ export function createAnimationPoses(
   {
     isElementLocked,
     selectedBoneName,
+    selectPosedBone,
     bones,
     tool,
     setAnimateStatus
-  }: ModelAnimationBindingOptions,
+  }: Pick<
+    ModelAnimationBindingOptions,
+    | 'isElementLocked'
+    | 'selectedBoneName'
+    | 'selectPosedBone'
+    | 'bones'
+    | 'tool'
+    | 'setAnimateStatus'
+  >,
   {
     viewer,
     clock,
     keys,
-    animation
+    animation,
+    transport,
+    seeking
   }: {
     viewer: TimelineViewer
     clock: AnimationClock
     keys: KeySelection
     animation: EditedAnimation
+    transport: AnimationTransport
+    seeking: Seeking
   }
 ) {
   /** What the bones that aren't locked add to their pose at rest. Null without a model. */
@@ -179,6 +196,49 @@ export function createAnimationPoses(
     clock.setAnimateLength(length)
   }
 
-  return { capture, addKeyAt }
+  /** The gizmo has already moved the scene. Write the pose relative to the bone at rest. */
+  function applyViewportPose(bone: string, mode: 'move' | 'rotate' | 'scale') {
+    transport.stopForPose()
+    const posed = keys.posedBoneNames()
+    if (!posed.includes(bone)) keys.setPosedBoneNames([...posed, bone])
+    selectPosedBone(bone)
+
+    const time = keys.time() ?? roundedAnimationTime(clock.animateTime())
+    const selected = animation.selected()
+    if (!selected) return
+    const pose = capture([bone])?.[bone]
+    if (!pose) return
+    const channel = TOOL_CHANNELS[mode]!
+    const result = setBoneKeyframeTransformChannel(
+      selected.clip,
+      bone,
+      time,
+      channel,
+      pose[channel],
+      {
+        materializeStart: true,
+        locked: isElementLocked(bone)
+      }
+    )
+    if (result.blockedReason) {
+      setAnimateStatus(result.blockedReason)
+      return
+    }
+    if (!result.changed) return
+    clock.setAnimateTime(time)
+    keys.setTime(time)
+    keys.setChannel(channel)
+    keys.setMarker(
+      markerAt(animationChannelLanes(result.clip), channel, time) ?? {
+        channel,
+        time,
+        bones: [bone]
+      }
+    )
+    animation.replaceClip(selected.id, result.clip)
+    seeking.seek(time)
+  }
+
+  return { capture, addKeyAt, applyViewportPose }
 }
 export type AnimationPoses = ReturnType<typeof createAnimationPoses>

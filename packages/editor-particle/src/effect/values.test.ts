@@ -243,3 +243,9 @@ it('finds random slots nothing reads', () => {
     2, 4
   ])
 })
+
+it('keeps compact random names occupied and reads their slot numbers', () => {
+  expect(freeParticleRandomSlots('v.ParticleRandom2 + variable.particle_random_4')).toEqual([1, 3])
+  expect(read('v.ParticleRandom2')).toEqual({ kind: 'random', min: 0, max: 1, slot: 2 })
+  expect(read('v.ParticleAge / v.ParticleLifetime')).toEqual(life(0, 1))
+})

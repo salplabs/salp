@@ -1,59 +1,24 @@
 import type { BuildOptions, ProjectSession } from './contracts'
-import type { SalpRuntimeKind } from './runtimeKind'
-import { detectRuntimeKind, installRuntimeKind } from './runtimeKind'
+import { detectRuntimeKind, installRuntimeKind, type SalpRuntimeKind } from './runtimeKind'
 
-export type RuntimeSessionLocation =
+type SessionLocation =
   | { kind: 'native'; path: string }
   | { kind: 'web'; root: FileSystemDirectoryHandle }
 
-export type ProjectSessionPort = {
-  open: (location: RuntimeSessionLocation, options?: BuildOptions) => Promise<ProjectSession>
-}
-
-/** Boot-time host ports: explicit runtime kind plus adapters keyed off it. */
-export type HostRuntimePorts = {
-  kind: SalpRuntimeKind
-  projectSession: ProjectSessionPort
-}
-
-/**
- * Runtime-neutral session port. UI orchestration should choose a location;
- * only this adapter knows whether the session is native Rust/Tauri or WASM.
- */
-export function createProjectSessionPort(runtime: SalpRuntimeKind): ProjectSessionPort {
-  if (runtime === 'tauri') {
-    return {
-      async open(location, options) {
-        if (location.kind !== 'native') {
-          throw new Error('A native runtime requires a native project path.')
-        }
-        const { openNativeProjectSession } = await import('./tauriAdapter')
-        return openNativeProjectSession(location.path, { ...options, savedOnly: true, lazy: true })
-      }
-    }
-  }
-
-  return {
-    async open(location, options) {
-      if (location.kind !== 'web') {
-        throw new Error('A web runtime requires a File System Access directory.')
-      }
-      const { openWebProjectSession } = await import('./webAdapter')
-      return openWebProjectSession(location.root, { ...options, savedOnly: true, lazy: true })
-    }
-  }
-}
-
-/**
- * Construct host ports from an explicit kind (or the current detected kind) and
- * install that kind so later `detectRuntimeKind()` call sites stop re-sniffing.
- */
-export function createHostRuntimePorts(
-  kind: SalpRuntimeKind = detectRuntimeKind()
-): HostRuntimePorts {
+/** The IDE opens saved files lazily. Each runtime accepts only its own kind of root. */
+export function createHostRuntimePorts(kind: SalpRuntimeKind = detectRuntimeKind()) {
   installRuntimeKind(kind)
-  return {
-    kind,
-    projectSession: createProjectSessionPort(kind)
+  async function open(location: SessionLocation, options?: BuildOptions): Promise<ProjectSession> {
+    if (kind === 'tauri') {
+      if (location.kind !== 'native')
+        throw new Error('A native runtime requires a native project path.')
+      const { openNativeProjectSession } = await import('./tauriAdapter')
+      return openNativeProjectSession(location.path, { ...options, savedOnly: true, lazy: true })
+    }
+    if (location.kind !== 'web')
+      throw new Error('A web runtime requires a File System Access directory.')
+    const { openWebProjectSession } = await import('./webAdapter')
+    return openWebProjectSession(location.root, { ...options, savedOnly: true, lazy: true })
   }
+  return { kind, projectSession: { open } }
 }

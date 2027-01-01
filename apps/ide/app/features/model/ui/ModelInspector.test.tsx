@@ -5,9 +5,10 @@ import type { EditableGeometry } from '@salplabs/editor-model'
 import {
   useModelElementCommands,
   type ModelElementCommandContext
-} from '~/features/model/runtime/useModelElementCommands'
+} from '../runtime/useModelElementCommands'
 import { ModelInspector } from './ModelInspector'
-import { ModelStudioInspector, type InspectorHeading } from './ModelStudioInspector'
+import { type InspectorHeading } from './ModelInspectorHeading'
+import { ModelStudioInspector } from './ModelStudioInspector'
 import type { PartsSelection } from './partsSelection'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 
@@ -19,8 +20,8 @@ async function openInspector() {
   const [activeGeometry, selectGeometry] = createSignal(geometry)
   const { updateTextureSize } = useModelElementCommands({
     activeGeometry,
-    mutate: action => action()
-  } as ModelElementCommandContext)
+    mutate: (action: () => void) => action()
+  } as unknown as ModelElementCommandContext)
   const api = {
     activeGeometry,
     updateTextureSize,

@@ -1,9 +1,8 @@
 import { SourceText } from '~/workbench/editor/sourceText'
-import { isReadonlyResourcePath } from '~/workbench/resources/resourceAccess'
-import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/utils/projectOperation'
-import { fileEvents, writeEntries } from '~/utils/projectFiles'
-import type { IdeDocuments } from '../files/useIdeDocuments'
-import type { LanguageOperationOwner, LanguageRequests } from '~/language/languageRequests'
+import type { CaptureFileChangeNotifications, ProjectLifetime } from '~/project/projectOperation'
+import { fileEvents, writeEntries } from '~/files/projectFiles'
+import type { IdeDocuments } from '~/files/useIdeDocuments'
+import type { LanguageOperationOwner, LanguageRequests } from './languageRequests'
 
 type LanguageCallbacks = Pick<
   LanguageRequests,
@@ -46,7 +45,7 @@ export function createProjectLanguageOperations(options: {
         yield [path, document] as const
     },
     acquirePeek(path, content, owner) {
-      if (!owner.isCurrent() || isReadonlyResourcePath(path)) return null
+      if (!owner.isCurrent() || documents.resources.isReadonly(path)) return null
       // An open target already has its text and undo history. Never recreate
       // it if it closed between showing the preview and acquiring this lease.
       if (content === undefined && !documents.getResource(path)) return null
@@ -69,7 +68,7 @@ export function createProjectLanguageOperations(options: {
       }
     },
     async openDocument(path, text, owner) {
-      if (isReadonlyResourcePath(path)) return null
+      if (documents.resources.isReadonly(path)) return null
       const operation = capture(owner)
       if (!operation?.isCurrent()) return null
       try {
@@ -109,7 +108,8 @@ export function createProjectLanguageOperations(options: {
       return operation.isCurrent() && count === edits.size
     },
     async renameFile(oldPath, newPath, content, owner) {
-      if (isReadonlyResourcePath(oldPath) || isReadonlyResourcePath(newPath)) return false
+      if (documents.resources.isReadonly(oldPath) || documents.resources.isReadonly(newPath))
+        return false
       const operation = capture(owner)
       if (!operation?.isCurrent()) return false
       try {
@@ -122,7 +122,7 @@ export function createProjectLanguageOperations(options: {
       }
     },
     async createFile(path, input, owner) {
-      if (isReadonlyResourcePath(path)) return false
+      if (documents.resources.isReadonly(path)) return false
       const operation = capture(owner)
       if (!operation?.isCurrent()) return false
       const { publish } = fileEvents(operation, options.captureFileChangeNotifications)
@@ -153,7 +153,7 @@ export function createProjectLanguageOperations(options: {
       }
     },
     async deleteFile(path, input, owner) {
-      if (isReadonlyResourcePath(path)) return false
+      if (documents.resources.isReadonly(path)) return false
       const operation = capture(owner)
       if (!operation?.isCurrent()) return false
       const { publish } = fileEvents(operation, options.captureFileChangeNotifications)

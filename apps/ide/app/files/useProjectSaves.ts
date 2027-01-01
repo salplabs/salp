@@ -5,21 +5,21 @@ import {
   type SavedBinary,
   type SavedDocument,
   type SaveResult
-} from '~/utils/documentWriter'
-import { nullIfMissing } from '~/utils/notFound'
+} from './documentWriter'
+import { nullIfMissing } from './notFound'
 import {
   assetKindOf,
   ensureProjectParentDirectories,
   writeProjectAsset
-} from '~/utils/projectAssetWriter'
+} from './projectAssetWriter'
 import {
   StaleProjectOperation,
   turnsOf,
   type CaptureFileChangeNotifications,
   type ProjectLifetime,
   type ProjectOperation
-} from '~/utils/projectOperation'
-import { dispatchWorkspaceMutations } from '~/utils/workspaceEvents'
+} from '~/project/projectOperation'
+import { dispatchWorkspaceMutations } from './workspaceEvents'
 
 export type ProjectSavesOptions = {
   lifetime: ProjectLifetime

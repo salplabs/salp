@@ -5,7 +5,6 @@ import {
   MarkSet,
   markValue,
   WAVE,
-  type EditorView,
   type Text
 } from '@salplabs/pegea'
 import type * as lsp from 'vscode-languageserver-protocol'
@@ -129,10 +128,6 @@ export class Diagnostics {
     let found = this.#files.get(file)
     if (!found) this.#files.set(file, (found = new FileDiagnostics(file)))
     return found
-  }
-
-  show(view: EditorView, file: OpenDocument): () => void {
-    return view.showMarks(this.of(file).marks)
   }
 
   /** Called with the problems of every file, also of those that are not open. */

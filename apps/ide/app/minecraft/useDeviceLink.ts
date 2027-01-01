@@ -2,7 +2,7 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from '@
 import type { BuildStats, DeviceBuild, DeviceLinkStatus, DeviceProject } from '@salplabs/protocol'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
-import type { BuildTrigger } from '../builds/useBuildSession'
+import type { BuildTrigger } from '~/builds/useBuildSession'
 
 const STATUS_POLL_MS = 2_000
 

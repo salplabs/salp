@@ -1,22 +1,20 @@
 import { expect, it } from 'vite-plus/test'
 import { Molang } from '@salplabs/molang'
-import {
-  compileExpression,
-  compiledExpressionCache,
-  compiledExpressionCacheLimit,
-  isSpawnConstantExpression
-} from './particleEvaluation'
+import { compileExpression, isSpawnConstantExpression } from './particleEvaluation'
 
 it('bounds shared expression storage even when every expression is a literal', () => {
   const molang = new Molang()
-  compiledExpressionCache.clear()
-  for (let index = 0; index <= compiledExpressionCacheLimit; index++) {
-    expect(compileExpression(molang, index).literal).toBe(index)
+  const first = compileExpression(molang, 0)
+  const second = compileExpression(molang, 1)
+  for (let index = 2; index < 8192; index++) {
+    expect(compileExpression(molang, index).staticValue).toBe(index)
   }
-  expect(compiledExpressionCache.size).toBe(compiledExpressionCacheLimit)
-  expect(compiledExpressionCache.has('0')).toBe(false)
-  expect(compileExpression(molang, '0').literal).toBe(0)
-  compiledExpressionCache.clear()
+  expect(compileExpression(molang, '0')).toBe(first)
+  expect(compileExpression(molang, 8192).staticValue).toBe(8192)
+  expect(compileExpression(molang, '1')).toBe(second)
+  const again = compileExpression(molang, '0')
+  expect(again).not.toBe(first)
+  expect(again.staticValue).toBe(0)
 })
 
 it('conservatively identifies spawn-constant particle expressions', () => {

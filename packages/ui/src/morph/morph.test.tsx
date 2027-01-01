@@ -7,7 +7,7 @@ import { MorphSurface, useMorphFit, useMorphSurface } from './surface'
 import { MorphPopover } from './popover'
 import { morphOriginFrame, morphOriginTransform } from './origin'
 import { measureMorphBox } from './animation'
-import { Button } from '../primitives'
+import { Button } from '../button'
 
 const { animate } = vi.hoisted(() => ({
   animate: vi.fn((_element: HTMLElement, _frames: unknown, _options: unknown) => ({

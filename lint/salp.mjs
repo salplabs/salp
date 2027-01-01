@@ -168,15 +168,15 @@ const noTrackedNow = defineRule({
 })
 
 const APP = '/apps/ide/app/'
-const SOLID = '/apps/ide/solid/'
 
-// State and logic must work without the components that show them. The components of a feature are in
-// its `ui` folder.
-const noSolidInApp = defineRule({
+// State and logic must work without the components that show them, which are in `ui` folders.
+// What puts the app together loads them: its start, a window's session and the list of editors.
+const noComponentInModel = defineRule({
   meta: {
     messages: {
-      solid:
-        '`app/` holds state and logic and knows no components. Move this code to `solid/` or to the `ui` folder of the feature, or pass in what it needs.'
+      component:
+        'State and logic know no components. Move this code into a `ui` folder, or pass in what it needs.',
+      place: 'Components belong into a `ui` folder.'
     }
   },
   create(context) {
@@ -184,20 +184,22 @@ const noSolidInApp = defineRule({
     const start = file.lastIndexOf(APP)
     if (start < 0) return {}
     const app = file.slice(0, start + APP.length)
-    const solid = file.slice(0, start) + SOLID
-    const isComponent = path =>
-      path.startsWith(solid) ||
-      (path.startsWith(app) && /^features\/[^/]+\/ui\//.test(path.slice(app.length)))
-    if (isComponent(file)) return {}
+    const isComponent = path => path.startsWith(app) && path.includes('/ui/', app.length)
+    if (
+      isComponent(file) ||
+      /^(?:boot\/|session\/workbench\/|features\/editors\.ts$)/.test(file.slice(app.length))
+    )
+      return {}
     const check = node => {
       const path = node.source?.value
-      if (typeof path !== 'string') return
+      if (typeof path !== 'string' || !/^(?:[~@]\/|\.)/.test(path)) return
       const target = /^[~@]\//.test(path)
         ? posix.join(app, path.slice(2))
         : posix.join(posix.dirname(file), path)
-      if (isComponent(target)) context.report({ node, messageId: 'solid' })
+      if (isComponent(target)) context.report({ node, messageId: 'component' })
     }
     return {
+      JSXElement: node => context.report({ node, messageId: 'place' }),
       ImportDeclaration: check,
       ExportNamedDeclaration: check,
       ExportAllDeclaration: check,
@@ -227,15 +229,57 @@ const directEditorCommands = defineRule({
   }
 })
 
+const noNativeTooltip = defineRule({
+  meta: {
+    messages: { title: 'Use the shared Tooltip or toolbar control for keyboard and pointer hints.' }
+  },
+  create(context) {
+    const controls = new Set([
+      'Button',
+      'IconButton',
+      'IconToggleButton',
+      'ToggleButton',
+      'ToolbarButton',
+      'ToolbarToggleButton',
+      'TreeRow',
+      'FileTab',
+      'Badge',
+      'TabAction',
+      'Kbd'
+    ])
+    return {
+      Program(node) {
+        for (const statement of node.body) {
+          if (statement.type !== 'ImportDeclaration') continue
+          for (const specifier of statement.specifiers)
+            if (controls.has(specifier.imported?.name)) controls.add(specifier.local.name)
+        }
+      },
+      JSXAttribute(node) {
+        if (node.name.name !== 'title') return
+        const tag = node.parent.name
+        const name = tag.name ?? tag.property?.name
+        if (name && (/^[a-z]/.test(name) || controls.has(name)))
+          context.report({ node, messageId: 'title' })
+      },
+      CallExpression(node) {
+        if (node.callee.property?.name === 'setAttribute' && node.arguments[0]?.value === 'title')
+          context.report({ node, messageId: 'title' })
+      }
+    }
+  }
+})
+
 export default definePlugin({
   meta: { name: 'salp' },
   rules: {
     'direct-editor-commands': directEditorCommands,
+    'no-native-tooltip': noNativeTooltip,
     'no-class-list': noClassList,
+    'no-component-in-model': noComponentInModel,
     'no-eager-desktop-import': noEagerDesktopImport,
     'no-row-spread': noRowSpread,
     'no-signal-tuple': noSignalTuple,
-    'no-solid-in-app': noSolidInApp,
     'no-state-copy': noStateCopy,
     'no-tracked-now': noTrackedNow
   }

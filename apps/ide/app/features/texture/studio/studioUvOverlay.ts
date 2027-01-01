@@ -6,8 +6,8 @@ import {
 } from '@salplabs/editor-model'
 import type { PixelRect } from '@salplabs/editor-texture'
 import { loadGeometryParents } from '~/features/model/geometryParents'
-import { missingGeometries, type MissingAsset } from '~/shared/preview/missingAssets'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
+import { missingGeometries, type MissingAsset } from '~/workbench/preview/missingAssets'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import { geometryFaceTexels, type GeometryFace } from '../geometryFaces'
 
 /** A geometry that draws the texture, and the faces it draws with it. */

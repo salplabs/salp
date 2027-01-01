@@ -1,5 +1,5 @@
-import { assetPathCandidates, type PreviewTextureAsset } from '~/shared/preview/assetStore'
-import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
+import { assetPathCandidates, type PreviewTextureAsset } from '~/workbench/preview/assetStore'
+import { missingTexture, type MissingAsset } from '~/workbench/preview/missingAssets'
 import type { ModelPreviewPanelProps } from './types'
 
 const FALLBACK_TEXTURE =

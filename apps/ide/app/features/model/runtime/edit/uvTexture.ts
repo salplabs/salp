@@ -1,8 +1,8 @@
 import { createEffect, createMemo, onCleanup, untrack } from '@solidjs/signals'
-import { viewAssetListener } from '~/shared/preview/assetListener'
+import { viewAssetListener } from '~/workbench/preview/assetListener'
 import { normalizeAssetPath } from '~/workbench/editor/documentIdentity'
 import type { ModelEditPanelProps } from '../controllerTypes'
-import { DEFAULT_UV_PX_PER_TEXEL } from '../useModelUvEdit'
+import { DEFAULT_UV_PX_PER_TEXEL } from '../uvViewport'
 import { useModelUvTexture } from '../useModelUvTexture'
 import type { ModelEditState } from './state'
 

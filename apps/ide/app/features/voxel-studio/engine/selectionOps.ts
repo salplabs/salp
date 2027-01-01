@@ -1,5 +1,5 @@
-import type { VoxelClipboard } from '~/shared/voxelClipboardModel'
-import { transformVoxelData } from '~/shared/voxelClipboardModel'
+import type { VoxelClipboard } from '~/workbench/editor/voxelClipboardModel'
+import { transformVoxelData } from '~/workbench/editor/voxelClipboardModel'
 import {
   transformBuilderBlock,
   type BuilderTransform
@@ -13,15 +13,11 @@ import {
   sameBlock,
   type Box,
   type Cell,
+  type ReadCell,
   type StudioBlock,
   type StudioEdit
 } from './studioTypes'
 import { MAX_OPERATION_CELLS, OperationTooLargeError } from './shapes'
-
-export type ReadCell = Cell & {
-  block: StudioBlock
-  voxelData?: import('@salplabs/ide-runtime/protocol').VoxelCellData
-}
 
 function ensureOperationSize(box: Box) {
   const volume = boxVolume(box)

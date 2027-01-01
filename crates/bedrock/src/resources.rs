@@ -83,16 +83,15 @@ pub(crate) fn bundled_lightning_resources(
     Ok(RESOURCES.get_or_init(|| LightningResources::new(data)))
 }
 
-/// Validate release bytes and decode every lightning rule before installation.
-pub fn validate_bedrock_bundle(bytes: Box<[u8]>, version: &str) -> Result<(), BedrockSchemaError> {
-    let data = BedrockData::from_versioned_bundle(bytes, version)?;
-    LightningResources::new(Arc::new(data)).validate_lightning_caches()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    fn validate_bedrock_bundle(bytes: Box<[u8]>, version: &str) -> Result<(), BedrockSchemaError> {
+        let data = BedrockData::from_versioned_bundle(bytes, version)?;
+        LightningResources::new(Arc::new(data)).validate_lightning_caches()
+    }
+
     fn source() -> LightningResources {
         LightningResources::new(Arc::new(salp_bedrock_data::checkout::bundle().unwrap()))
     }

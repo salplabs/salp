@@ -15,7 +15,7 @@ export const STUDIO_PARTS = {
   texture: 'app/features/texture/ui/parts.ts',
   model: 'app/features/model/ui/parts.ts',
   particle: 'app/features/particle/ui/parts.ts',
-  dialogue: 'app/features/dialogue/ui/parts.ts',
+  dialogue: 'app/features/dialogue/ui/DialogueEditor.tsx',
   'server-preview': 'app/features/serverPreview/ui/parts.ts'
 }
 
@@ -59,7 +59,7 @@ function startupManifestGraph(manifest, html) {
   const mains = [...reachable].filter(key =>
     manifest[key].dynamicImports?.some(dependency => {
       const entry = manifest[dependency]
-      return entry?.src === 'solid/shell/mountShell.tsx' || entry?.name === 'mountShell'
+      return entry?.src === 'app/shell/ui/mountShell.tsx' || entry?.name === 'mountShell'
     })
   )
   assert.equal(mains.length, 1, 'the HTML must reach exactly one Solid main entry')
@@ -68,11 +68,11 @@ function startupManifestGraph(manifest, html) {
   // galleries and examples have their own entry and cannot hide behind this graph.
   for (const key of main.dynamicImports ?? []) visit(key)
   for (const [source, name] of [
-    ['solid/editors.ts', 'editors'],
-    ['solid/runtime/host.ts', 'host'],
-    ['solid/runtime/mount.ts', 'mount'],
-    ['solid/shell/mountShell.tsx', 'mountShell'],
-    ['solid/extensions/createUiExtensions.ts', 'createUiExtensions']
+    ['app/features/editors.ts', 'editors'],
+    ['app/shell/host.ts', 'host'],
+    ['app/shell/mount.ts', 'mount'],
+    ['app/shell/ui/mountShell.tsx', 'mountShell'],
+    ['app/extensions/createUiExtensions.ts', 'createUiExtensions']
   ]) {
     assert.ok(
       [...reachable].some(

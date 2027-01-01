@@ -9,19 +9,8 @@ const ideRoot = join(appRoot, '..')
 const EDITOR_PACKAGE = /@salplabs\/editor-[a-z0-9-]+/
 const FEATURES_IMPORT = /(?:from|import)\s*(?:\(\s*)?['"]~\/features\//
 
-/** Shell code may import this module, but no studio directly. */
-const COMPOSITION_ENTRY_IMPORT = /['"]~\/features\/featureComposition['"]/
-/** Only the session may import this, because it loads `@salplabs/editor-texture`. */
-const TEXTURE_CREATION_HOST_IMPORT = /['"]~\/features\/texture\/createTextures['"]/
-/** Only the session may import this. Other shell code uses `~/shared/featurePlanning`. */
-const FEATURE_STUDIO_HOST_IMPORT = /['"]~\/features\/featureStudio\/featureStudioWiring['"]/
-const COMPOSITION_WIRE_FILES = new Set([
-  // App context wiring uses the same composition entry point as feature registration.
-  'session/editor.ts',
-  'session/actions.ts',
-  'session/features.ts',
-  'session/creation.ts'
-])
+/** The start of the app and the session of a window put the features together. */
+const COMPOSITION = /^(?:features|boot|session)\//
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -37,44 +26,23 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
-function isUnderFeatures(relFromApp: string): boolean {
-  return relFromApp === 'features' || relFromApp.startsWith('features/')
-}
-
 describe('IDE composition boundary', () => {
   it('imports @salplabs/editor-* only from feature packages', () => {
     const offenders: string[] = []
     for (const file of walk(appRoot)) {
       const rel = relative(appRoot, file)
-      if (isUnderFeatures(rel)) continue
+      if (rel.startsWith('features/')) continue
       const source = readFileSync(file, 'utf8')
       if (EDITOR_PACKAGE.test(source)) offenders.push(rel)
     }
     expect(offenders).toEqual([])
   })
 
-  it('forbids ~/features/ imports outside features/ (except composition wiring)', () => {
-    const offenders: string[] = []
-    for (const file of [...walk(appRoot), ...walk(join(ideRoot, 'test'))]) {
-      const relFromApp = relative(appRoot, file)
-      if (isUnderFeatures(relFromApp)) continue
-      if (COMPOSITION_WIRE_FILES.has(relFromApp)) {
-        const source = readFileSync(file, 'utf8')
-        // Composition wiring may import only the composition entry point.
-        const lines = source.split('\n').filter(line => FEATURES_IMPORT.test(line))
-        const bad = lines.filter(
-          line =>
-            !(relFromApp === 'session/creation.ts'
-              ? TEXTURE_CREATION_HOST_IMPORT.test(line)
-              : COMPOSITION_ENTRY_IMPORT.test(line) ||
-                (relFromApp === 'session/features.ts' && FEATURE_STUDIO_HOST_IMPORT.test(line)))
-        )
-        if (bad.length > 0) offenders.push(relFromApp)
-        continue
-      }
-      const source = readFileSync(file, 'utf8')
-      if (FEATURES_IMPORT.test(source)) offenders.push(relFromApp)
-    }
+  it('lets only the start and the session import features', () => {
+    const offenders = walk(appRoot)
+      .map(file => [relative(appRoot, file), readFileSync(file, 'utf8')] as const)
+      .filter(([path, source]) => !COMPOSITION.test(path) && FEATURES_IMPORT.test(source))
+      .map(([path]) => path)
     expect(offenders).toEqual([])
   })
 
@@ -112,17 +80,14 @@ describe('IDE composition boundary', () => {
     {
       name: 'keeps spatial tab, capability and opening policy inside the Structure and World features',
       files: [
-        'ideTabs.ts',
-        'ideGroups.ts',
         'tabHost.ts',
         'editorRegistry.ts',
         'localActionSources.ts',
-        'tabDrag.ts',
-        'tabLabels.ts',
-        'tabMenu.ts',
         'useIdeWorkspace.ts',
         'groupInput.ts'
-      ].map(name => join(appRoot, 'workbench/editor', name)),
+      ]
+        .map(name => join(appRoot, 'workbench/editor', name))
+        .concat(walk(join(appRoot, 'workbench/tabs'))),
       pattern:
         /\b(?:IdeStructureTab|IdeWorldTab|IdeSpatialTab|VoxelStudioCapabilities|createStructureTab|createWorldTab|openStructure|openWorldPreview|isIdeSpatialTab)\b|['"](?:structure|world)['"]/
     }
@@ -164,7 +129,7 @@ it('keeps the parts of the studios out of the list of editors', () => {
   const visited = new Set<string>()
   const pending = [
     join(appRoot, 'features/featureComposition.ts'),
-    join(ideRoot, 'solid/editors.ts')
+    join(ideRoot, 'app/features/editors.ts')
   ]
   const bodies: string[] = []
   while (pending.length) {
@@ -193,10 +158,10 @@ it('keeps studio controllers and presentations outside every native startup impo
   const configuration = ts.readConfigFile(join(ideRoot, 'tsconfig.json'), ts.sys.readFile)
   const options = ts.parseJsonConfigFileContent(configuration.config, ts.sys, ideRoot).options
   const cache = ts.createModuleResolutionCache(ideRoot, value => value, options)
-  const main = join(ideRoot, 'solid/main.tsx')
+  const main = join(ideRoot, 'app/boot/main.tsx')
   // The desktop entry links the workbench that the web entry imports before mounting the IDE.
   // Component examples have a separate entry outside the IDE graph.
-  const pending = [main, join(ideRoot, 'solid/loadWorkbench.static.ts')]
+  const pending = [main, join(ideRoot, 'app/boot/loadWorkbench.static.ts')]
   const collectStartup = (file: string) => {
     const visit = (node: ts.Node) => {
       if (
@@ -212,7 +177,7 @@ it('keeps studio controllers and presentations outside every native startup impo
     }
     visit(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest))
   }
-  for (const file of [main, join(ideRoot, 'solid/loadWorkbench.ts')]) collectStartup(file)
+  for (const file of [main, join(ideRoot, 'app/boot/loadWorkbench.ts')]) collectStartup(file)
   const visited = new Set<string>(),
     forbidden: string[] = []
   const repository = join(ideRoot, '../..')
@@ -246,7 +211,7 @@ it('keeps studio controllers and presentations outside every native startup impo
       if (resolved) pending.push(resolved)
     }
   }
-  expect(visited.has(join(ideRoot, 'solid/runtime/editor/pane.ts'))).toBe(true)
-  expect(visited.has(join(ideRoot, 'solid/editor/FeatureEditorPane.tsx'))).toBe(true)
+  expect(visited.has(join(ideRoot, 'app/workbench/editor/pane.ts'))).toBe(true)
+  expect(visited.has(join(ideRoot, 'app/workbench/editor/ui/FeatureEditorPane.tsx'))).toBe(true)
   expect(forbidden).toEqual([])
 })

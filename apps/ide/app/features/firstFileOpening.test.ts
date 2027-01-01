@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { modelFileOpeners } from './model/modelFileOpeners'
-import { particleEditFileOpener, particlePreviewFileOpener } from './particle/particleFileOpeners'
-import { serverEntityFileOpener } from './serverPreview/serverPreviewFileOpeners'
+import { modelFileOpeners } from '~/features/model/modelFileOpeners'
+import {
+  particleEditFileOpener,
+  particlePreviewFileOpener
+} from '~/features/particle/particleFileOpeners'
+import { serverEntityFileOpener } from '~/features/serverPreview/serverPreviewFileOpeners'
 import { WorkspaceSources } from '@salplabs/ide-core/workspace'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
+import type { FileOpenerHost } from '~/files/fileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   resolveBedrockFileType: vi.fn(async (path: string) =>
     path.includes('particle') ? 'particle' : path.includes('entities') ? 'entity' : 'geometry'
   ),

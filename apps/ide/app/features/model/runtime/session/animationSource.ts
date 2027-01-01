@@ -1,5 +1,5 @@
 import type { AnimationDocument } from '@salplabs/editor-model'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { canonicalModelSource } from '../../modelResourceSources'
 import type { Gestures } from './gestures'
 import type { Publications } from './publications'
@@ -50,7 +50,7 @@ export function createAnimationSource(
     const state = capture({
       animationSourceSnapshot: source,
       animationDirty: false,
-      animationDocument: next,
+      animation: next,
       animationPath: path
     })
     if (state)
@@ -79,7 +79,7 @@ export function createAnimationSource(
     gestures.endGesture()
     const before = capture()
     options.setAnimationDocument(next)
-    const after = capture({ animationDirty: true, animationDocument: next })
+    const after = capture({ animationDirty: true, animation: next })
     if (before && after) void publications.commit(before, after, 'Edit animation')
   }
 

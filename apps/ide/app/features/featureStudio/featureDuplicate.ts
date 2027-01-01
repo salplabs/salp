@@ -1,11 +1,11 @@
 import { createSignal } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { FeatureDuplicateRequest, SidebarFeatureDuplicate } from '~/shared/sidebarHost'
+import type { FeatureDuplicateRequest, SidebarFeatureDuplicate } from '~/shell/sidebar/sidebarHost'
 import { fileTypeDuplicateLabel, isTextFilePath } from '@salplabs/ide-runtime/browser/shell'
-import { createCreationDialog } from '~/runtime/creationDialog'
-import type { CreatedFeature, FeatureInspection, FeaturePlanner } from '~/shared/featurePlanning'
-import type { NotificationSink } from '~/utils/notifications'
-import type { ProjectOperation } from '~/utils/projectOperation'
+import { createCreationDialog } from '~/workbench/creation/creationDialog'
+import type { CreatedFeature, FeatureInspection, FeaturePlanner } from '~/project/featurePlanning'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectOperation } from '~/project/projectOperation'
 import type { FeatureDuplicate } from './useFeatureStudio'
 
 /**

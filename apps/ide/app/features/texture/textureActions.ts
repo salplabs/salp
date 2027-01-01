@@ -4,14 +4,14 @@ import type { EditorAction, EditorActionGroup } from '~/workbench/editor/editorA
 import {
   createEditorPanelActionGroup,
   type EditorPanelActionState
-} from '~/workbench/panels/editorPanels'
+} from '~/workbench/editorPanels/editorPanels'
 import { studioPanelDescriptors } from './studio/studioPanels'
-import type { ToolId } from '@salplabs/editor-texture/sprite'
+import { textureTools, toolIds, type ToolId } from '@salplabs/editor-texture/sprite'
 import type { TgaViewMode } from '@salplabs/editor-texture'
 
 export type TextureActionState = {
   /** The studio's active tool (`pencil`, `marquee`, …). */
-  tool: string
+  tool: ToolId
   hasSelection: boolean
   clipboardReady: boolean
   showGrid?: boolean
@@ -35,42 +35,24 @@ export function createTextureEditorActions(
   state: TextureActionState | null,
   image: PaneCommands | null
 ): EditorActionGroup[] {
-  const tool = (
-    name: ToolId,
-    title: string,
-    icon: string,
-    keybind: { key: string; shift?: boolean }
-  ): EditorAction => ({
-    id: `texture.tool.${name}`,
-    title,
-    icon,
-    category: 'Texture Studio',
-    defaultKeybind: keybind,
-    control: 'toggle',
-    // Paint tools live on the canvas tool rail; they stay commands with shortcuts.
-    surfaces: { tabBar: false },
-    pressed: () => state?.tool === name,
-    run: image ? () => image()?.capabilities?.texture?.setTool?.(name) : undefined
-  })
-
   const groups: EditorActionGroup[] = [
     {
       id: 'texture.tools',
       label: 'Texture Studio',
-      actions: [
-        tool('pencil', 'Pencil', 'i-lucide-pencil', { key: 'b' }),
-        tool('eraser', 'Eraser', 'i-lucide-eraser', { key: 'e' }),
-        tool('bucket', 'Fill', 'i-lucide-paint-bucket', { key: 'g' }),
-        tool('gradient', 'Gradient', 'i-lucide-blend', { key: 'g', shift: true }),
-        tool('pick', 'Pick color', 'i-lucide-pipette', { key: 'i' }),
-        tool('line', 'Line', 'i-lucide-minus', { key: 'l' }),
-        tool('rectangle', 'Rectangle', 'i-lucide-square', { key: 'u' }),
-        tool('ellipse', 'Ellipse', 'i-lucide-circle', { key: 'o' }),
-        tool('marquee', 'Rectangle select', 'i-lucide-square-dashed', { key: 'm' }),
-        tool('lasso', 'Lasso', 'i-lucide-lasso', { key: 'q' }),
-        tool('wand', 'Magic wand', 'i-lucide-wand-sparkles', { key: 'w' }),
-        tool('move', 'Move', 'i-lucide-move', { key: 'v' })
-      ]
+      actions: toolIds.map((name): EditorAction => {
+        const tool = textureTools[name]
+        return {
+          id: `texture.tool.${name}`,
+          title: tool.actionTitle ?? tool.label,
+          icon: tool.actionIcon ?? `i-lucide-${tool.icon}`,
+          category: 'Texture Studio',
+          defaultKeybind: tool.keybind,
+          control: 'toggle',
+          surfaces: { tabBar: false },
+          pressed: () => state?.tool === name,
+          run: image ? () => image()?.capabilities?.texture?.setTool?.(name) : undefined
+        }
+      })
     },
     {
       id: 'texture.selection',
@@ -86,7 +68,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.hasSelection,
           run: image
             ? () => {
-                void image()?.capabilities?.texture?.copySelection?.()
+                void image()?.copySelection?.()
               }
             : undefined
         },
@@ -100,7 +82,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.hasSelection,
           run: image
             ? () => {
-                void image()?.capabilities?.texture?.cutSelection?.()
+                void image()?.cutSelection?.()
               }
             : undefined
         },
@@ -114,7 +96,7 @@ export function createTextureEditorActions(
           disabled: () => !state?.clipboardReady,
           run: image
             ? () => {
-                void image()?.capabilities?.texture?.pasteClipboard?.()
+                void image()?.pasteClipboard?.()
               }
             : undefined
         },
@@ -125,7 +107,7 @@ export function createTextureEditorActions(
           category: 'Texture Studio',
           surfaces: { tabBar: false },
           defaultKeybind: TEXTURE_KEYBINDS.selectAll,
-          run: image ? () => image()?.capabilities?.texture?.selectAll?.() : undefined
+          run: image ? () => image()?.selectAll?.() : undefined
         },
         {
           id: 'texture.deselect',

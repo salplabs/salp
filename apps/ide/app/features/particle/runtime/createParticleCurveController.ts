@@ -8,7 +8,7 @@ import {
   particleCurveSlopeFromHandle,
   particleValueIdentity
 } from '@salplabs/editor-particle'
-import { studioGraphNudge, studioLiteralNumber } from '~/utils/studioInteractions'
+import { studioGraphNudge, studioLiteralNumber } from '~/workbench/studio/studioInteractions'
 import { PARTICLE_CURVE_TYPES } from '../particleStudioData'
 
 type CurveRecord = Record<string, unknown>

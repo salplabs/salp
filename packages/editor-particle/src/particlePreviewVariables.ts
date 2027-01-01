@@ -1,21 +1,6 @@
-/**
- * Variables Bedrock assigns on every emitter or particle. They never need a
- * preview placeholder because the runtime always provides them.
- */
-export const PARTICLE_BUILTIN_VARIABLES: ReadonlySet<string> = new Set([
-  'emitter_age',
-  'emitter_lifetime',
-  'emitter_random_1',
-  'emitter_random_2',
-  'emitter_random_3',
-  'emitter_random_4',
-  'particle_age',
-  'particle_lifetime',
-  'particle_random_1',
-  'particle_random_2',
-  'particle_random_3',
-  'particle_random_4'
-])
+import { particleBuiltins } from '@salplabs/particle-renderer/core'
+
+const builtins = new Set(particleBuiltins.flatMap(slot => [slot.name, slot.alias]))
 
 type ParticleVariableUsage = {
   /** Lower-case name without the `variable.`/`v.` prefix. */
@@ -89,9 +74,7 @@ export function particleVariableReport(
         asked.add(match[1]!.toLowerCase())
     for (const name of asked) queries.set(name, (queries.get(name) ?? 0) + 1)
   }
-  const external = [...reads].filter(
-    ([name]) => !assigned.has(name) && !PARTICLE_BUILTIN_VARIABLES.has(name)
-  )
+  const external = [...reads].filter(([name]) => !assigned.has(name) && !builtins.has(name))
   return {
     external: usages(external),
     internal: [...assigned].sort(),

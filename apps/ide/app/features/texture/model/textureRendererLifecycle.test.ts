@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StudioDelta, StudioSnapshot } from './texturePixels'
+import { StudioDelta } from './texturePixels'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createTextureSetRenderer } from './textureSetRenderer'
 import { openMaterial } from '@salplabs/pyrosome/material'
@@ -157,13 +157,20 @@ it('advances all strip layers by offset without copying pixels or resending repe
 
 it('only patches a matching material frame, falling back after skipped edits or frame changes', async () => {
   const { renderer } = await setup()
-  function show(pixels: ImageData) {
+  const cursor = image(4, 12) as ImageData
+  const owner = { pixelsFor: () => cursor }
+  function show(pixels: ImageData | StudioDelta) {
     renderer.update({ frame: 1, color: { imageData: pixels } })
     renderer.render()
   }
-  function paint(previous: ImageData, y: number) {
-    const next = image(4, 12) as ImageData
-    return new StudioSnapshot(next, 3, previous.data, { x: 1, y, width: 2, height: 3 }).imageData
+  function paint(previous: ImageData | StudioDelta, y: number) {
+    const next = new StudioDelta(
+      previous instanceof StudioDelta ? previous : { imageData: previous },
+      [{ rect: { x: 1, y, width: 2, height: 3 }, pixels: new Uint32Array(6) }],
+      3
+    )
+    next.bindCursor(owner)
+    return next
   }
   const start = image(4, 12) as ImageData
   show(start)
@@ -172,13 +179,14 @@ it('only patches a matching material frame, falling back after skipped edits or 
   expect(upload).toHaveBeenCalledOnce()
   const clipped = paint(outside, 3)
   show(clipped)
-  expect(upload).toHaveBeenLastCalledWith(0, clipped, 1, { left: 1, top: 0, right: 3, bottom: 2 })
-  const skipped = paint(paint(clipped, 5), 6)
+  expect(upload).toHaveBeenLastCalledWith(0, cursor, 1, { left: 1, top: 0, right: 3, bottom: 2 })
+  // Once an intermediate edit is flattened, ancestry cannot prove a partial upload safe.
+  const skipped = paint(paint(clipped, 5).imageData, 6)
   show(skipped)
-  expect(upload).toHaveBeenLastCalledWith(0, skipped, 1)
+  expect(upload).toHaveBeenLastCalledWith(0, cursor, 1)
   renderer.setFrame(0)
   renderer.render()
-  expect(upload).toHaveBeenLastCalledWith(0, skipped, 0)
+  expect(upload).toHaveBeenLastCalledWith(0, cursor, 0)
   renderer.dispose()
 })
 

@@ -1,14 +1,10 @@
-import { createSignal, onSettled, Show, untrack } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { MenuBody } from './context-menu'
-import { resolveMenuAction } from './menu-action'
 import { afterMenuClose } from './menu-close'
 import { MenuPopup } from './menu-popup'
-import type { MenuHeader, MenuItem, MenuProps } from './menu-types'
+import type { MenuHeader, MenuProps } from './menu-types'
 
-export type AnchoredMenuProps = Pick<
-  MenuProps,
-  'groups' | 'onSelect' | 'size' | 'density' | 'class'
-> & {
+type AnchoredMenuProps = Pick<MenuProps, 'groups' | 'onSelect' | 'size' | 'density' | 'class'> & {
   ariaLabel: string
   header?: MenuHeader
   /** A name above each group, by its index in `groups`. */
@@ -27,32 +23,19 @@ export type AnchoredMenuProps = Pick<
  */
 export function AnchoredMenu(props: AnchoredMenuProps) {
   const [open, setOpen] = createSignal<boolean>(() => !!props.at)
-  let pending: readonly string[] | undefined
-  let disposed = false
-  onSettled(() => () => {
-    disposed = true
-  })
-  afterMenuClose(
+  const defer = afterMenuClose(
+    props,
     open,
     () => props.returnFocus?.(),
-    () =>
-      untrack(() => {
-        if (disposed) return
-        const path = pending
-        pending = undefined
-        // Read before onClose, which may unmount the menu with its descriptors.
-        const item = path && resolveMenuAction(props.groups, path)
-        const onSelect = props.onSelect
-        props.onClose()
-        if (!item) return
-        item.onSelect?.()
-        onSelect?.(item.id)
-      })
+    item => {
+      // Capture the callback before onClose can unmount the menu.
+      const onSelect = props.onSelect
+      props.onClose()
+      if (!item) return
+      item.onSelect?.()
+      onSelect?.(item.id)
+    }
   )
-  const dispatch = (path: readonly string[], item: MenuItem, run: () => void) => {
-    if (item.closeOnSelect ?? item.checked === undefined) pending = [...path]
-    else run()
-  }
   return (
     <Show when={open() && props.at} keyed>
       {at => (
@@ -65,7 +48,10 @@ export function AnchoredMenu(props: AnchoredMenuProps) {
           size={props.size}
           density={props.density}
           onSelect={props.onSelect}
-          dispatch={dispatch}
+          dispatch={(path, closes, run) => {
+            if (closes) defer(path)
+            else run()
+          }}
           onClose={() => setOpen(false)}
         >
           <MenuBody header={props.header} groups={props.groups} labels={props.groupLabels} />

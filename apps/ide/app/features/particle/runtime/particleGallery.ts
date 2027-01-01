@@ -99,7 +99,7 @@ export function createParticleGallery(options: { still: boolean }) {
     let runtime: ParticleRuntime | null = null
     try {
       const [three, particles] = await Promise.all([
-        import('~/shared/preview/scenePrimitives'),
+        import('~/workbench/preview/scenePrimitives'),
         import('@salplabs/particle-renderer')
       ])
       const isCurrent = () => !disposed && examples.has(example)

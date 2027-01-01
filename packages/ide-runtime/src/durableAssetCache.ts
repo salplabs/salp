@@ -2,7 +2,7 @@
  * Durable Cache Storage for large hashed IDE assets (Bedrock catalog + WASM engines).
  *
  * Survives page reloads within the same origin. The service worker of the web app
- * (`apps/ide/solid/host/web/serviceWorker.js`) fills the same caches for a new
+ * (`apps/ide/app/boot/host/web/serviceWorker.js`) fills the same caches for a new
  * version and removes what no version needs. In-session Bedrock sharing /
  * transferable delivery stays in `bedrockDataShare`; this module only persists
  * URL → bytes.

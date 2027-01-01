@@ -1,11 +1,11 @@
 import { neighbour, type GraphView } from '@salplabs/catena'
 import { NONE, SELECTED } from '@salplabs/catena/graph'
 import type { FlowDocument } from '@salplabs/editor-flow'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import { kindName, titleOf } from './flowCards'
 import { markRow, markWire, rowOf, wireOf, type RowMark, type WireMark } from './flowMarks'
 
-export interface SelectedCards {
+interface SelectedCards {
   readonly count: number
   /** The only card that is selected. */
   readonly node: number

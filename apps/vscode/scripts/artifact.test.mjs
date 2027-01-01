@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -7,6 +7,17 @@ import manifest from '../package.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { onTestFinished, test } from 'vite-plus/test'
 import { binaryTarget, cliVersion, filename, isPreRelease, targets } from './artifact.mjs'
+
+test('the packaging matrix builds every published target exactly once', async () => {
+  const workflow = await readFile(
+    new URL('../../../.github/workflows/vscode.yml', import.meta.url),
+    'utf8'
+  )
+  const matrix = workflow.match(/^      matrix:\s*\n((?: {8}.*\n)+)/m)
+  assert.ok(matrix, 'Missing package matrix')
+  const platforms = Array.from(matrix[1].matchAll(/\btarget:\s*['"]?([\w-]+)/g), match => match[1])
+  assert.deepEqual(platforms.sort(), targets.toSorted())
+})
 
 function headers() {
   const pe = Buffer.alloc(128)

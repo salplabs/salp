@@ -8,11 +8,11 @@ export default defineConfig({
   build: {
     lib: {
       entry: {
-        index: resolve(__dirname, 'lib/main.ts'),
-        core: resolve(__dirname, 'lib/core/index.ts'),
-        scene: resolve(__dirname, 'lib/scene/index.ts'),
-        orbit: resolve(__dirname, 'lib/viewportOrbit.ts'),
-        editor: resolve(__dirname, 'lib/editor/index.ts')
+        index: resolve(__dirname, 'src/main.ts'),
+        core: resolve(__dirname, 'src/core/index.ts'),
+        scene: resolve(__dirname, 'src/scene/index.ts'),
+        orbit: resolve(__dirname, 'src/viewportOrbit.ts'),
+        editor: resolve(__dirname, 'src/editor/index.ts')
       },
       formats: ['es']
     }

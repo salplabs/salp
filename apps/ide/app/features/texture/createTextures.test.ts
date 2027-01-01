@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
 import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { captureProjectOperation } from '~/utils/projectOperation'
+import { captureProjectOperation } from '~/project/projectOperation'
 import { createTexture, createTextureSet } from './createTextures'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', async importOriginal => ({

@@ -6,15 +6,12 @@ import {
   parseDialogueModel,
   parseLangFileKeys,
   quoteCommandArg,
-  removeDialogueSceneReferences,
-  renameDialogueSceneReferences,
   renderDialogueText,
   tokenizeCommand,
   transitionFromCommand,
   updateStructuredCommandTarget,
   validateDialogueDocument
 } from './dialogueModel'
-import type { DialogueDocument } from './types'
 
 describe('dialogue model', () => {
   it('normalizes scenes and preserves Bedrock raw text components', () => {
@@ -73,6 +70,24 @@ describe('dialogue model', () => {
       commandIndex: 2
     })
     expect(transitionFromCommand('/say hello', 0)).toBeNull()
+  })
+
+  it('locates identical missing targets in the scene and in each choice', () => {
+    const commands = ['/dialogue open @s @initiator missing']
+    const model = parseDialogueModel({
+      format_version: '1.20.80',
+      'minecraft:npc_dialogue': {
+        scenes: [
+          {
+            scene_tag: 'intro',
+            on_open_commands: commands,
+            on_close_commands: commands,
+            buttons: [{ commands }, { commands }]
+          }
+        ]
+      }
+    })
+    expect(model.diagnostics.map(issue => issue.buttonIndex)).toEqual([undefined, undefined, 0, 1])
   })
 
   it('reports duplicate tags, invalid targets, and the button limit', () => {
@@ -254,35 +269,5 @@ describe('dialogue model', () => {
       'dialogue.hello',
       'dialogue.bye'
     ])
-  })
-
-  it('keeps new choices in commands mode across unrelated tag edits', () => {
-    const scene = { scene_tag: 'intro', buttons: [{ name: 'New choice', commands: [] }] }
-    const document = { 'minecraft:npc_dialogue': { scenes: [scene] } }
-    renameDialogueSceneReferences(document, 'shop', 'store')
-    expect(scene.buttons[0]?.commands).toEqual([])
-    removeDialogueSceneReferences(document, 'store')
-    expect(scene.buttons[0]?.commands).toEqual([])
-  })
-
-  it('renames and removes scene references without touching unrelated commands', () => {
-    const document = {
-      'minecraft:npc_dialogue': {
-        scenes: [
-          {
-            scene_tag: 'intro',
-            on_open_commands: ['/dialogue open @s @initiator shop'],
-            buttons: [{ commands: ['/dialogue change @s intro @initiator', '/say keep'] }]
-          },
-          { scene_tag: 'shop' }
-        ]
-      }
-    } as DialogueDocument
-    expect(renameDialogueSceneReferences(document, 'intro', 'start')).toBe(1)
-    expect(document['minecraft:npc_dialogue'].scenes?.[0]?.buttons?.[0]?.commands?.[0]).toBe(
-      '/dialogue change @s start @initiator'
-    )
-    expect(removeDialogueSceneReferences(document, 'shop')).toBe(1)
-    expect(document['minecraft:npc_dialogue'].scenes?.[0]?.on_open_commands).toBeUndefined()
   })
 })

@@ -7,9 +7,9 @@ import {
   type BiomeTintColor,
   type BiomeTintLayerSelection
 } from '~/features/biome/model/biomeTint'
-import { textureCreateTargetForPath } from '~/shared/assets/textureCreateTarget'
+import { textureCreateTargetForPath } from '~/workbench/creation/textureCreateTarget'
 import { isTgaPath } from '~/shared/image/imageCodec'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 
 const ALL_LAYERS: BiomeTintLayerSelection = { normal: true, colorable: true }
 

@@ -27,7 +27,7 @@ export const isJson = (languageId: string) => languageId === 'json' || languageI
  */
 export const onlyNarrows = (languageId: string) => languageId in TRIGGERS
 
-export type TriggerKind = 'character' | 'word' | null
+type TriggerKind = 'character' | 'word' | null
 
 /** What typing a character means for suggestions. `more` has triggers of an extension's language. */
 export function triggerOf(

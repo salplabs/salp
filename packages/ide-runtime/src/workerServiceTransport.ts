@@ -19,7 +19,7 @@ export type ServiceWorkerRequest = ServiceFrameCall & {
 type RootField = 'rootPath' | 'path' | 'projectPath'
 
 /** Posts still waiting on a root, per worker; later posts queue behind them. */
-const queues = new WeakMap<WorkerRpc, { waiting: number; tail: Promise<void> }>()
+const queues = new WeakMap<WorkerRpc, Promise<void>>()
 
 /**
  * Post in call order. A root resolves to its portable form asynchronously the
@@ -31,21 +31,17 @@ function postInOrder<R, T>(
   root: R | Promise<R>,
   post: (root: R) => Promise<T>
 ): Promise<T> {
-  let queue = queues.get(rpc)
-  if (!queue?.waiting && !(root instanceof Promise)) return post(root)
-  if (!queue) queues.set(rpc, (queue = { waiting: 0, tail: Promise.resolve() }))
-  const active = queue
-  const previous = active.tail
-  let release!: () => void
-  active.tail = new Promise<void>(resolve => (release = resolve))
-  active.waiting++
+  const previous = queues.get(rpc)
+  if (!previous && !(root instanceof Promise)) return post(root)
+  const { promise, resolve } = Promise.withResolvers<void>()
+  queues.set(rpc, promise)
   return (async () => {
     try {
       await previous
       return post(await root)
     } finally {
-      active.waiting--
-      release()
+      if (queues.get(rpc) === promise) queues.delete(rpc)
+      resolve()
     }
   })()
 }
@@ -71,14 +67,20 @@ export function createWorkerServiceClient(
       rootPath
     }
   }
-  const send = <T>(request: Request, decode?: 'worldChunks' | 'worldRegions'): Promise<T> => {
+  const send = <T>(
+    request: Request,
+    decode?: 'worldChunks' | 'worldRegions',
+    signal?: AbortSignal
+  ): Promise<T> => {
     const portable = root && rootField in request.request ? toWorkerRoot(root) : undefined
     return postInOrder(rpc, portable, value => {
+      signal?.throwIfAborted()
       const call = frameCall(request, value)
       return rpc.request<T>(decode ? { ...call, decode } : call, [call.frame])
     })
   }
-  const invoke = async (request: Request) => decodeResponseFrame(await send<ArrayBuffer>(request))
+  const invoke = async (request: Request, signal?: AbortSignal) =>
+    decodeResponseFrame(await send<ArrayBuffer>(request, undefined, signal))
   return {
     isClosed: () => rpc.closed,
     ...createServiceClient({ invoke }),

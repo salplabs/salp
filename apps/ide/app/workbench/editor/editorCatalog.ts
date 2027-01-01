@@ -1,16 +1,18 @@
+import type { EditorFileCategory } from '~/files/editorDefaults'
 import type { FileOpenTarget } from '@salplabs/ide-core'
-import type { FileOpenerDefinition } from '~/shared/fileOpeners'
-import type { IdeActionGroup } from '~/utils/actions'
+import { canOpen, type FileOpenerDefinition } from '~/files/fileOpeners'
+import type { IdeActionGroup } from '~/shell/actions/actions'
 import type { EditorDefinition, EditorParts } from './defineEditor'
 import type { EditorDefinitionRegistry, SessionDefinition } from './editorDefinitions'
-import type { IdeTab } from './ideTabs'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { TabDefinition } from './tabDefinition'
 
 /** An opener with the kind of the tabs that it opens. */
-export type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
+type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
 
 /** All editors of the app. Those with `load` have their sessions and panes once they are loaded. */
 export class EditorCatalog implements EditorDefinitionRegistry {
+  readonly categories: readonly EditorFileCategory[]
   readonly openers: readonly CatalogOpener[]
   private readonly byKind: ReadonlyMap<string, EditorDefinition>
   private readonly loaded = new Map<string, EditorParts>()
@@ -18,6 +20,9 @@ export class EditorCatalog implements EditorDefinitionRegistry {
   constructor(readonly definitions: readonly EditorDefinition[]) {
     this.byKind = new Map(definitions.map(editor => [editor.kind, editor]))
     for (const { kind, parts } of definitions) if (parts) this.loaded.set(kind, parts)
+    this.categories = definitions
+      .flatMap(editor => editor.categories ?? [])
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     this.openers = definitions.flatMap(editor =>
       (editor.openers ?? []).map(opener => ({
         ...opener,
@@ -60,12 +65,8 @@ export class EditorCatalog implements EditorDefinitionRegistry {
     return !!this.byKind.get(kind)?.load
   }
 
-  findFileOpener(id: string): CatalogOpener | undefined {
-    return this.openers.find(opener => opener.id === id)
-  }
-
-  defaultFileOpener(target: FileOpenTarget): CatalogOpener | undefined {
-    return this.openers.find(opener => opener.opensByDefault?.(target))
+  findFileOpener(id: string, target?: FileOpenTarget): CatalogOpener | undefined {
+    return this.openers.find(opener => opener.id === id && (!target || canOpen(opener, target)))
   }
 
   /** The commands of all editors, as far as they are known without opening one. */

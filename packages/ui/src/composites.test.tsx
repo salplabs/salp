@@ -1,7 +1,8 @@
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { ChatMessages, ChatReasoning, ColorPicker, type ChatMessage } from './composites'
+import { ChatMessages, ChatReasoning, type ChatMessage } from './chat'
+import { ColorPicker } from './color-picker'
 
 const NativeMutationObserver = globalThis.MutationObserver
 

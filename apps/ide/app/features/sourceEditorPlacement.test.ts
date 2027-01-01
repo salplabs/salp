@@ -5,17 +5,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { openingEditor, replaceEditors } from '../../test/editors'
-import { jsonFormFileOpeners } from './json-form/jsonFormFileOpeners'
+import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
 
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/files/bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
   knownBedrockFileType: () => 'probe',
   resolveBedrockFileType: async () => 'probe'
 }))
 // Leave the choice to the contributed rule; the Settings default for plain
 // JSON would otherwise open the text editor before any contributed opener.
-vi.mock('~/utils/editorDefaults', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/utils/editorDefaults')>()),
+vi.mock('~/files/editorDefaults', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/files/editorDefaults')>()),
   defaultEditorFor: () => undefined
 }))
 

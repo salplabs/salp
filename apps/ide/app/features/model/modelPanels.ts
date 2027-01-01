@@ -1,4 +1,4 @@
-import type { EditorPanelDescriptor } from '~/workbench/panels/editorPanels'
+import type { EditorPanelDescriptor } from '~/workbench/editorPanels/editorPanels'
 
 /**
  * What the artist is working on: the model's shape, its look (textures and

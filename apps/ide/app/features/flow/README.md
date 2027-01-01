@@ -26,7 +26,7 @@ An edit is processed in these steps:
 
 1. Pegea's document passes the changed range to `FlowDocument`.
 2. `Tape.update` rereads the smallest enclosing object and shifts the entries after it.
-3. `FlowDocument` updates the rows and wires of that object.
+3. `FlowDocument` rebuilds the affected rows. Once a card has pins, `FlowLinks` connects its references. After all definitions are known, `FlowDocument` creates cards for names that still have no definition.
 4. Catena uploads the changed slots in the next frame and reads the text of visible nodes from `FlowDocument`.
 
 While the text has a syntax error, the graph keeps its last state and is read-only.

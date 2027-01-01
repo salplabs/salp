@@ -1,10 +1,10 @@
 import { savesWith } from '../../../test/savedFiles'
 import { describe, expect, it, vi } from 'vitest'
-import { createDocumentResource } from '../resources/editorResources'
-import { createResourceCollection } from '../resources/resourceCollection'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
+import { createResourceCollection } from '~/workbench/resources/resourceCollection'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
-import { createFileTab } from './ideTabs'
+import { createFileTab } from '~/workbench/tabs/ideTabs'
 import { TabHost } from './tabHost'
 
 async function setup(outsideView: boolean | 'cold' | 'composite' = false) {

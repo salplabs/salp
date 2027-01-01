@@ -92,7 +92,7 @@ export async function imageDataToPngBytes(imageData: ImageData): Promise<Uint8Ar
   return (await codec()).encodeImage('png', imageData)
 }
 
-export async function imageDataToPreviewUrl(imageData: ImageData): Promise<string> {
+async function imageDataToPreviewUrl(imageData: ImageData): Promise<string> {
   const bytes = await imageDataToPngBytes(imageData)
   return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
 }

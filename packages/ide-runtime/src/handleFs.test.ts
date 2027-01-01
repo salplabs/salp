@@ -1,5 +1,6 @@
+import type { DirectoryEntriesHandle } from './directoryListings'
 import { describe, expect, it, vi } from 'vite-plus/test'
-import { createHandleFileSystem, type DirectoryEntriesHandle } from './handleFs'
+import { createHandleFileSystem } from './handleFs'
 import {
   directory,
   file,

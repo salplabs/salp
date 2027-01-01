@@ -1,11 +1,5 @@
 import { openJsonBuffer, type FormatSourceRequest } from '@salplabs/protocol'
-import { detectRuntimeKind } from './runtimeKind'
-
-async function nativeRequest() {
-  const { ensureNativeProtocol } = await import('./nativeProtocol')
-  await ensureNativeProtocol(['language'])
-  return (await import('./tauriServiceTransport')).tauriServiceRequest
-}
+import { statelessRequest } from './runtimeService'
 
 /**
  * Parse Minecraft-oriented JSONC (comments) with the shared `salp_json`
@@ -17,17 +11,11 @@ async function nativeRequest() {
  * `jsonTransfer` from `@salplabs/protocol` rather than `structuredClone`.
  */
 export async function parseJsonc(source: string): Promise<unknown> {
-  if (detectRuntimeKind() === 'tauri') {
-    const request = await nativeRequest()
-    const result = await request({
-      domain: 'language',
-      request: { type: 'parseJsonc', source }
-    })
-    return openJsonBuffer(result.buffer, source)
-  }
-
-  const { languageParseJsonc } = await import('./languageOps')
-  return openJsonBuffer(await languageParseJsonc(source), source)
+  const result = await statelessRequest({
+    domain: 'language',
+    request: { type: 'parseJsonc', source }
+  })
+  return openJsonBuffer(result.buffer, source)
 }
 
 /**
@@ -36,10 +24,8 @@ export async function parseJsonc(source: string): Promise<unknown> {
  * Null when the path has no formatter; rejects text that does not parse.
  */
 export async function formatSource(input: FormatSourceRequest): Promise<string | null> {
-  const message = { domain: 'language', request: { type: 'formatSource', ...input } } as const
-  const request =
-    detectRuntimeKind() === 'tauri'
-      ? await nativeRequest()
-      : (await import('./languageOps')).languageVanilla
-  return (await request(message)).text ?? null
+  return (
+    (await statelessRequest({ domain: 'language', request: { type: 'formatSource', ...input } }))
+      .text ?? null
+  )
 }

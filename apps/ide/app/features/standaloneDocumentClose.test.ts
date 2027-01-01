@@ -1,17 +1,17 @@
 import { editorServices } from '../../test/editorServices'
 import { createDocumentServices } from '../../test/documentServices'
 import { savesText } from '../../test/savedFiles'
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { Lifetime, createLifetime } from '~/runtime/owner'
+import { Lifetime, createLifetime } from '~/shared/owner'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createOpenedFileStore } from '~/utils/openedFiles'
+import { createOpenedFileStore } from '~/files/openedFiles'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 
 const fixtures: Array<{ documents: ReturnType<typeof useIdeWorkspace>; scope: Lifetime }> = []
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     fixture.scope.dispose()

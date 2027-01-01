@@ -7,6 +7,15 @@ use salp_fs::{
 };
 use salp_project_config::target::BrandedPack;
 
+#[derive(Debug)]
+pub(crate) struct CommittedOutput {
+    pub stats: BuildStats,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub partial: Option<crate::build::partial::PartialPlan>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub rewrite: bool,
+}
+
 pub(crate) struct OutputChanges<'a> {
     pub(super) dirty: &'a BTreeSet<FileId>,
     pub(super) changed_resolved: &'a BTreeSet<PathKey>,
@@ -727,6 +736,8 @@ impl BuildHost {
             stats: stats.clone(),
             writes,
             rewrite: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            partial: None,
             clones,
             built,
             complete: false,
@@ -750,7 +761,7 @@ impl BuildHost {
                 .check_cancelled()
                 .map_err(BuildError::from)
         });
-        self.commit_pending_output(&gate).await
+        Ok(self.commit_pending_output(&gate).await?.stats)
     }
 
     /// Publish a previously prepared output commit after the host authorizes.
@@ -761,7 +772,7 @@ impl BuildHost {
     pub(crate) async fn commit_pending_output(
         &mut self,
         permit: &OutputCommitPermit<'_>,
-    ) -> Result<BuildStats, BuildError> {
+    ) -> Result<CommittedOutput, BuildError> {
         {
             let pending = self.pending_output.as_ref().ok_or_else(|| {
                 BuildError::Other("No prepared output commit is waiting for publication".into())
@@ -874,7 +885,13 @@ impl BuildHost {
                     profile.write_ms = write_started.elapsed().as_millis();
                     profile.emit_write_ms = profile.write_ms;
                 }
-                Ok(stats)
+                Ok(CommittedOutput {
+                    stats,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    partial: pending.partial,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    rewrite: pending.rewrite,
+                })
             }
             Err(error) => {
                 // Keep prepared outputs for a subsequent permit after cancel,
@@ -953,6 +970,8 @@ impl BuildHost {
             stats: stats.clone(),
             writes: Vec::new(),
             rewrite: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            partial: None,
             clones: BTreeMap::new(),
             built: BTreeMap::new(),
             complete: false,

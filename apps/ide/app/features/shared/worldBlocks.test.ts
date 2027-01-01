@@ -3,7 +3,7 @@ import {
   requestWorldBlocks as requestReleaseWorldBlocks,
   vanillaQueries
 } from '@salplabs/ide-runtime/browser'
-import { loadVanillaCatalog } from '~/shared/vanillaSource'
+import { loadVanillaCatalog } from '~/vanillaPacks/vanillaSource'
 import {
   blockFaceTexture,
   faceTextureFor,
@@ -136,13 +136,13 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
 
 const vanillaVersion = { edition: 'stable' as const, version: '1.21.0', revision: 'abc' }
 
-vi.mock('~/shared/vanillaSource', () => ({
+vi.mock('~/vanillaPacks/vanillaSource', () => ({
   loadVanillaCatalog: vi.fn()
 }))
 
 // Previews read the installed release the Vanilla Packs settings select.
-vi.mock('~/shared/vanillaPacks', async () => {
-  const source = await import('~/shared/vanillaSource')
+vi.mock('~/vanillaPacks', async () => {
+  const source = await import('~/vanillaPacks/vanillaSource')
   return {
     vanillaPacks: {
       installedRelease: async () => {

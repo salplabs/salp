@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test'
-import { toolEffects } from './tools'
+import { IDE_TOOLS, toolEffects } from './tools'
 import { toolAnnotations, handleMcpRpc, MCP_PROTOCOL_VERSIONS, type McpToolSession } from './mcp'
 import type { ToolResult } from './toolBroker'
 import { RESULT_TEXT_PREFIX } from './toolResults'
@@ -105,7 +105,7 @@ it('reports execution errors with readable metadata and truthful effect annotati
 })
 
 it('declares isolated visual execution separately from project writes and output publication', () => {
-  const tool = { name: 'PreviewParticle', mutating: false, inputSchema: {}, description: 'Preview' }
+  const tool = IDE_TOOLS.find(tool => tool.name === 'PreviewParticle')!
   expect(toolEffects(tool)).toEqual(['project_read', 'project_execute'])
   expect(toolAnnotations(tool)).toMatchObject({
     readOnlyHint: true,

@@ -9,12 +9,12 @@ import {
   untrack
 } from 'solid-js'
 import { Alert, Empty, LoadingState, Select } from '@salplabs/ui'
-import type { ReadonlyResource } from '../../../workbench/resources/editorResources'
-import type { FsbBank } from '../../../workbench/audio/fsb'
-import type { Sound } from '../../../workbench/editor/editorSessionFactories'
-import { extensionOf } from '../../../workbench/editor/mediaKinds'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
+import type { ReadonlyResource } from '~/workbench/resources/editorResources'
+import type { FsbBank } from '../fsb'
+import type { Sound } from '~/workbench/editor/editorSessionFactories'
+import { extensionOf } from '~/workbench/editor/mediaKinds'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
 
 type AudioProps = {
   path: string
@@ -22,7 +22,7 @@ type AudioProps = {
 }
 type BankState = {
   bank: FsbBank | null
-  decode?: (typeof import('../../../workbench/audio/fsb'))['decodeFsbSample']
+  decode?: (typeof import('../fsb'))['decodeFsbSample']
   error: string | null
   loading: boolean
 }
@@ -76,7 +76,7 @@ function AudioContent(props: { model: DocumentStudioModel<AudioProps> }) {
       const source = bytes()
       if (!source) return { bank: null, error: null, loading: true }
       try {
-        const codec = await import('../../../workbench/audio/fsb')
+        const codec = await import('../fsb')
         return {
           bank: codec.parseFsb(source),
           decode: codec.decodeFsbSample,

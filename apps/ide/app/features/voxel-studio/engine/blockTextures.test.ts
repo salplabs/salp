@@ -25,7 +25,7 @@ vi.mock('@salplabs/ide-runtime/browser', () => ({
   vanillaQueries: { ready: Promise.resolve(), query: vi.fn() },
   requestBlockTextures: vi.fn()
 }))
-vi.mock('~/shared/preview/layeredFiles', () => ({
+vi.mock('~/workbench/preview/layeredFiles', () => ({
   previewRelease: vi.fn(async () => release),
   layeredFiles: (sources: object) => sources
 }))
@@ -108,8 +108,7 @@ const block = (name: string): StudioBlock => ({ name, states: {}, version: 1 })
 function store(requestBlockTextures?: ReturnType<typeof answer>) {
   return createBlockTextureStore({
     context: () => (requestBlockTextures ? { requestBlockTextures } : null),
-    library: () => library,
-    libraryReady: () => null
+    library: () => library
   })
 }
 
@@ -269,8 +268,7 @@ describe('client-decoded formats', () => {
           stone: 'textures/blocks/photo',
           leaves: 'textures/blocks/broken'
         }
-      }),
-      libraryReady: () => null
+      })
     })
     const [photo, broken] = await Promise.all([
       textures.load(block('minecraft:stone'), 'up'),
@@ -324,8 +322,7 @@ it.each([
         'demo:plain': project('demo:plain')
       },
       textures: { ...library.textures, lamp: 'textures/blocks/lamp' }
-    }),
-    libraryReady: () => null
+    })
   })
   expect(textures.missing(block(name), 'north')).toEqual(missing)
 })

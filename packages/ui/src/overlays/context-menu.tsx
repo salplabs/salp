@@ -1,8 +1,9 @@
-import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { overlayStyles as o } from '../overlays.styles'
-import { Icon } from '../primitives'
-import { afterMenuClose } from './menu-close'
+import { Icon } from '../icon'
+import { resolveMenuAction } from './menu-action'
+import { afterMenuClose, restoreMenuFocus } from './menu-close'
 import { MenuEntries, MenuSeparator, useMenuItem } from './menu-entries'
 import { MenuPopup, type MenuFocus } from './menu-popup'
 import { Tooltip } from './tooltip'
@@ -10,10 +11,7 @@ import type { PopupAnchor } from './place-popup'
 import type { MenuHeader, MenuItem, MenuProps } from './menu-types'
 import { classes } from '../classes'
 
-export type ContextMenuProps = Omit<
-  MenuProps,
-  'label' | 'trigger' | 'renderTrigger' | 'placement'
-> & {
+type ContextMenuProps = Omit<MenuProps, 'label' | 'trigger' | 'renderTrigger' | 'placement'> & {
   children: JSX.Element
   /** The area stays keyboard reachable: Shift+F10 or the Context Menu key opens the menu. */
   ariaLabel: string
@@ -23,8 +21,6 @@ export type ContextMenuProps = Omit<
   triggerTabIndex?: number
   /** Restore focus to a composite widget's native focus owner after dismissal. */
   returnFocus?: () => HTMLElement | undefined
-  /** Run follow-up actions after the menu releases keyboard focus. */
-  onAfterClose?: () => void
 }
 
 /**
@@ -32,6 +28,15 @@ export type ContextMenuProps = Omit<
  * Items marked `quick` leave the list for an icon bar under the optional header.
  */
 export function ContextMenu(props: ContextMenuProps) {
+  return contextMenu(props, false)
+}
+
+/** The tree owns keyboard focus. Closing actions run once focus returns to its row. */
+export function TreeContextMenu(props: ContextMenuProps) {
+  return contextMenu(props, true)
+}
+
+function contextMenu(props: ContextMenuProps, tree: boolean) {
   const [internalOpen, setInternalOpen] = createSignal(false)
   const [at, setAt] = createSignal<{ anchor: PopupAnchor; focus: MenuFocus }>()
   let trigger!: HTMLDivElement
@@ -42,11 +47,9 @@ export function ContextMenu(props: ContextMenuProps) {
       setInternalOpen(next)
       props.onOpenChange?.(next)
     })
-  afterMenuClose(
-    open,
-    () => props.returnFocus?.() ?? trigger,
-    () => props.onAfterClose?.()
-  )
+  const returnFocus = () => props.returnFocus?.() ?? trigger
+  const dispatch = tree ? treeSelection(props, open, returnFocus) : undefined
+  if (!tree) restoreMenuFocus(open, returnFocus, () => props.onAfterClose?.())
   return (
     <>
       <div
@@ -55,8 +58,12 @@ export function ContextMenu(props: ContextMenuProps) {
         }}
         role="group"
         aria-label={props.ariaLabel}
-        tabindex={props.disabled ? undefined : (props.triggerTabIndex ?? 0)}
-        class={classes(o.contextTrigger, props.triggerClass)}
+        tabindex={props.disabled ? undefined : (props.triggerTabIndex ?? (tree ? -1 : 0))}
+        class={classes(
+          o.contextTrigger,
+          tree && 'flex min-h-0 flex-1 flex-col',
+          props.triggerClass
+        )}
         data-menu-disabled={props.disabled ? '' : undefined}
         data-open={open() ? '' : undefined}
         onContextMenu={event => {
@@ -91,6 +98,7 @@ export function ContextMenu(props: ContextMenuProps) {
               class={props.class}
               size={props.size}
               density={props.density}
+              dispatch={dispatch}
               onSelect={props.onSelect}
               onClose={() => setOpen(false)}
             >
@@ -101,6 +109,32 @@ export function ContextMenu(props: ContextMenuProps) {
       </Show>
     </>
   )
+}
+
+function treeSelection(
+  props: ContextMenuProps,
+  open: () => boolean,
+  returnFocus: () => HTMLElement | undefined
+) {
+  let disposed = false
+  onSettled(() => () => {
+    disposed = true
+  })
+  const select = (item: MenuItem | undefined) => {
+    if (!item) return
+    const onSelect = props.onSelect
+    item.onSelect?.()
+    onSelect?.(item.id)
+  }
+  const defer = afterMenuClose(props, open, returnFocus, item => {
+    select(item)
+    if (!disposed) props.onAfterClose?.()
+  })
+  return (path: readonly string[], closes: boolean) => {
+    if (disposed || props.disabled) return
+    if (closes) defer(path, true)
+    else select(resolveMenuAction(props.groups, path))
+  }
 }
 
 /** A menu's contents: the optional header and icon bar of `quick` items, then the list. */

@@ -1,8 +1,8 @@
 import type { NativeUpdate, NativeUpdateProgress, UpdateChannel } from '@salplabs/protocol'
 import { createSignal } from '@solidjs/signals'
 import { formatFileSize } from '@salplabs/ui'
-import type { createTaskProgress } from '~/shared/taskProgress'
-import type { createToastQueue } from './useToast'
+import type { createTaskProgress } from './taskProgress'
+import type { createToastQueue } from './notifications/useToast'
 
 const TOAST_ID = 'native-update'
 

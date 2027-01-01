@@ -5,6 +5,7 @@ export {
   FRAME,
   FRAME_HEADER,
   Graph,
+  GRID_STEP,
   grown,
   heightOf,
   HIDDEN,
@@ -24,6 +25,6 @@ export {
 } from './graph'
 export { neighbour, nodeAt } from './geometry'
 export type { Scene, Surface, Theme } from './scene'
-export { GRID_STEP, GraphView, type Host } from './view'
+export { GraphView, type Host } from './view'
 export { Minimap } from './minimap'
 export { prepareGraph } from './gpu/gpuSurface'

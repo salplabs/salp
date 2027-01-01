@@ -1,0 +1,87 @@
+import { onCleanup, untrack } from '@solidjs/signals'
+import type {
+  DebuggerRequest,
+  DebuggerResponse,
+  MinecraftLinkState,
+  MinecraftSetup
+} from '@salplabs/ide-runtime/protocol'
+import { writeClipboardText } from '@salplabs/ui'
+
+import type { PanelHost } from './panelHost'
+import type { ScriptDebugger } from '~/workbench/debugger/scriptDebugger'
+
+/** Minecraft on this computer, which live reload, the debugger and Performance share. */
+type MinecraftLink = {
+  link(): MinecraftLinkState | null
+  setup(): MinecraftSetup | null
+  /** The Minecraft editions the setup changes, by name. */
+  games(): readonly string[]
+  connected(): boolean
+  /** The world reloads once the user returns to Minecraft. */
+  reloadWaits(): boolean
+  error(): string | null
+  /** Turn on the settings in Minecraft that connect its worlds to Salp. Resolves once tried. */
+  setUp(): Promise<void>
+  /** Answer the debugger passcode Minecraft asks for. */
+  unlock(passcode: string): unknown
+}
+
+async function performance(
+  request: Extract<DebuggerRequest, { type: 'diagnostics' }>
+): Promise<Extract<DebuggerResponse, { type: 'diagnostics' }>> {
+  const { tauriServiceRequest } = await import('@salplabs/ide-runtime/desktop')
+  const result = await tauriServiceRequest({ domain: 'debugger', request })
+  if (result.type === 'diagnostics') return result
+  throw new Error('Unexpected diagnostics response')
+}
+
+/** What the output panels show: the services themselves, whose state they read where they show it. */
+export function createOutput(options: {
+  host: PanelHost
+  debugger: ScriptDebugger | null
+  minecraft: MinecraftLink
+  project: () => unknown
+  /** The project now, before readers of `project` heard of a change. */
+  projectNow: () => unknown
+  reportError: (cause: unknown) => void
+}) {
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  /** Reports a failure, unless the project it belongs to is gone by then. */
+  const reporter = () => {
+    const project = options.projectNow()
+    return (cause: unknown) => {
+      if (!disposed && options.projectNow() === project) options.reportError(cause)
+    }
+  }
+  return {
+    host: options.host,
+    debugger: options.debugger,
+    minecraft: options.minecraft,
+    /** The panels start over with another project. */
+    project: options.project,
+    performance,
+    run(operation: () => unknown) {
+      const report = reporter()
+      try {
+        void Promise.resolve(untrack(operation)).catch(report)
+      } catch (cause) {
+        report(cause)
+      }
+    },
+    /** Whether the clipboard took it. */
+    async copy(text: string) {
+      const report = reporter()
+      try {
+        await writeClipboardText(text)
+        return true
+      } catch (cause) {
+        report(cause)
+        return false
+      }
+    }
+  }
+}
+export type Output = ReturnType<typeof createOutput>

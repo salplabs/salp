@@ -4,10 +4,10 @@ import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { openingEditor, replaceEditors } from '../../test/editors'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners } from './useIdeFileOpeners'
-import { resetPreference, updatePreference } from '~/utils/idePreferences'
+import { resetPreference, updatePreference } from '~/settings/idePreferences'
 
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: vi.fn() }) }))
+vi.mock('./bedrockFileTypes', () => ({
   bedrockFileType: () => 'particle',
   knownBedrockFileType: () => 'particle',
   resolveBedrockFileType: async () => 'particle'

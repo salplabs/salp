@@ -1,7 +1,7 @@
 import { FlowDocument, FlowLayoutFile, type FlowNames, type Point } from '@salplabs/editor-flow'
 import { EditorDocument, type Changes } from '@salplabs/pegea/document'
 import type { ResourceTransaction } from '@salplabs/ide-core/workspace'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import { normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 
@@ -56,9 +56,9 @@ export class FlowFiles {
   edit(changes: Changes | null, group: string | undefined, place: Point): boolean {
     if (!changes?.length || !this.canEdit) return false
     this.nudged = ''
-    this.flow.nextPlace = place
+    this.flow.layout.nextPlace = place
     const isApplied = this.source.document.edit({ changes, group })
-    this.flow.nextPlace = null
+    this.flow.layout.nextPlace = null
     return isApplied
   }
 
@@ -77,8 +77,8 @@ export class FlowFiles {
     const { flow, layoutFile, key, hasPlaces } = this
     this.layoutError.set(layoutFile.error)
     const saved = layoutFile.read(key)
-    if (saved) flow.restore(saved)
-    else if (hasPlaces) flow.arrange()
+    if (saved) flow.layout.restore(saved)
+    else if (hasPlaces) flow.layout.arrange()
     this.hasPlaces = !!saved
     this.layoutSource = layoutFile.sourceOf(key)
     this.onPlaces?.(!!saved && !hasPlaces)
@@ -91,8 +91,8 @@ export class FlowFiles {
     this.hasPlaces = true
     this.nudged = ''
     const changes =
-      (moved && layoutFile.move(key, flow.placesOf(moved))) ??
-      layoutFile.write(key, flow.positions())
+      (moved && layoutFile.move(key, flow.layout.placesOf(moved))) ??
+      layoutFile.write(key, flow.layout.positions())
     if (!changes.length) return
     this.isSavingLayout = true
     try {
@@ -117,11 +117,11 @@ export class FlowFiles {
   async flush(): Promise<void> {
     const { flow, layout, layoutFile, key } = this
     if (this.isReadonly.now || this.isClosing || !this.hasPlaces || flow.isBroken) return
-    let places = flow.positions()
+    let places = flow.layout.positions()
     let error: string | null = null
     // Other panes write their entries too, so this one looks at the file when it is its turn.
     const write = (): Changes => {
-      if (!this.isDisposed) places = flow.positions()
+      if (!this.isDisposed) places = flow.layout.positions()
       const file = this.isDisposed ? new FlowLayoutFile(layout.document) : layoutFile
       try {
         ;({ error } = file)

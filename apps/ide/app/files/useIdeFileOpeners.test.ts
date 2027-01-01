@@ -1,5 +1,5 @@
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { createEffect, createMemo, createRoot, createSignal } from '@solidjs/signals'
 
 import { expect, it, vi } from 'vite-plus/test'
@@ -7,8 +7,8 @@ import { openingEditor, replaceEditors } from '../../test/editors'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners, type IdeFileOpenersOptions } from './useIdeFileOpeners'
 import { bindUiFileContributions } from '~/extensions/uiFileContributions'
-import { createPreferenceStore } from '~/utils/idePreferences'
-import type { FileOpenRequest, FileOpenerHost } from '~/shared/fileOpeners'
+import { createPreferenceStore } from '~/settings/idePreferences'
+import type { FileOpenRequest, FileOpenerHost } from './fileOpeners'
 import {
   createFeatureCompositeProbe,
   reuseFeatureCompositeProbe
@@ -24,13 +24,13 @@ vi.mock('~/workbench/editor/openingFocus', () => ({
 }))
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 
 const fileTypes = vi.hoisted(() => ({
   known: (_path: string): string | null | undefined => 'probe',
   resolve: async (_path: string, _source?: string): Promise<string | null> => 'probe'
 }))
-vi.mock('~/utils/bedrockFileTypes', () => ({
+vi.mock('./bedrockFileTypes', () => ({
   bedrockFileType: () => 'probe',
   knownBedrockFileType: (path: string) => fileTypes.known(path),
   resolveBedrockFileType: (path: string, source?: string) => fileTypes.resolve(path, source)
@@ -39,7 +39,7 @@ vi.mock('~/utils/bedrockFileTypes', () => ({
 function fileOpeners<T>(
   project: ReturnType<typeof createTestProjectWorkspace<T>>,
   documents: IdeFileOpenersOptions['documents'],
-  options: Partial<Pick<IdeFileOpenersOptions, 'editor' | 'savedGroups'>> = {}
+  options: Partial<Pick<IdeFileOpenersOptions, 'editor' | 'savedGroups' | 'structureRoot'>> = {}
 ) {
   return useIdeFileOpeners({
     workspace: project as never,
@@ -101,9 +101,11 @@ it.each([
 it.each([
   ['text', 'project'],
   ['text', 'activation'],
+  ['text', 'ending'],
+  ['audio', 'ending'],
   ['audio', 'project'],
   ['audio', 'activation']
-] as const)('does not open delayed %s storage reads in a later %s owner', async (kind, change) => {
+] as const)('drops delayed %s reads when ownership changes (%s)', async (kind, change) => {
   toastAdd.mockClear()
   const documents = createIdeDocuments()
   const { promise: gate, resolve: finish } = Promise.withResolvers<void>()
@@ -126,6 +128,7 @@ it.each([
     await vi.waitFor(() => expect(kind === 'text' ? readText : readBytes).toHaveBeenCalled())
     if (change === 'project')
       project.select(() => ({ id: 'replacement', fs: { readText, readBytes } }))
+    else if (change === 'ending') documents.controller.end()
     else await documents.disposeActivation()
     finish()
     await pending
@@ -1443,5 +1446,29 @@ it('reports a file that cannot be read once', async () => {
     expect(f.documents.resources.documents()).toEqual([])
   } finally {
     await f.documents.dispose()
+  }
+})
+
+it('offers and opens jigsaw previews under the configured behavior pack', async () => {
+  const documents = createIdeDocuments()
+  const project = createTestProjectWorkspace({
+    id: 'custom-root',
+    fs: { readText: async () => '{}' }
+  })
+  const openers = fileOpeners(project, documents, { structureRoot: () => 'packs/main' })
+  const path = 'packs/main/worldgen/structures/foo.json'
+  try {
+    await openers.openExplorerFile(path)
+    expect(documents.groupStore.getActiveTab()).toMatchObject({
+      kind: 'structure',
+      mode: 'preview',
+      path
+    })
+    expect(openers.fileEditorChoices(path).map(choice => choice.id)).toContain('structure-preview')
+    expect(
+      openers.fileEditorChoices('BP/worldgen/structures/foo.json').map(choice => choice.id)
+    ).not.toContain('structure-preview')
+  } finally {
+    await documents.dispose()
   }
 })

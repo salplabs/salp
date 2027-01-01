@@ -1,6 +1,6 @@
-import { createFlowTab } from '~/features/flow/flowContracts'
+import { createFlowTab } from '../flowContracts'
 import { defineEditor } from '~/workbench/editor/defineEditor'
-import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
+import { flowFileOpeners } from '../flowFileOpeners'
 
 export const flowEditor = defineEditor({
   kind: 'flow',

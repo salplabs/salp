@@ -1,10 +1,10 @@
 import { createUniqueId, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Tooltip } from '../overlays/tooltip'
-import { Icon } from '../primitives'
+import { Icon } from '../icon'
 import { classes } from '../classes'
 
-export type PanelIdentityProps = {
+type PanelIdentityProps = {
   icon: string
   title: JSX.Element
   /** A second line, such as the kind of thing and its file or id. */

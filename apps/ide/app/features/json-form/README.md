@@ -14,6 +14,8 @@ Connects [`@salplabs/editor-json-form`](../../../../../packages/editor-json-form
 
 `app/features/json-form/ui` contains the toolbars, `JsonFormSurface` mounts a form, and `JsonValueForm` is a form for a single value.
 
+`jsonFormCommands.ts` adds IDE titles and action IDs to the commands and default shortcuts from `FORM_COMMANDS`. Both the shortcut settings and the row menu use these actions.
+
 ## Schemas and problems
 
 The language server resolves schemas and validates. To show more information in the form, extend the editor model in the Rust catalog.
@@ -33,5 +35,5 @@ The language server resolves schemas and validates. To show more information in 
 
 ```sh
 pnpm --dir packages/editor-json-form test
-pnpm -C apps/ide test app/features/json-form app/features/json-form/ui solid/runtime/editor/json-form
+pnpm -C apps/ide test app/features/json-form
 ```

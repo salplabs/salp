@@ -1260,3 +1260,16 @@ it('expands a selection then restores its direction and exact range', async () =
   await features.local!.select(false)
   expect(model.selection).toEqual(singleSelection(2, 1))
 })
+
+it('keeps typing in the replacement language after the previous attachment ends', async () => {
+  const { client, view, features, type } = await open('')
+  const next = client.attach(view, URI, 'jsonc', { openLocations: vi.fn() })
+  const typed = vi.spyOn(next.completion, 'onTyped')
+  features.dispose()
+  type('a')
+  expect(typed).toHaveBeenCalledWith('a')
+  next.dispose()
+  expect(view.onTyped).toBeUndefined()
+  view.dispose()
+  client.disconnect()
+})

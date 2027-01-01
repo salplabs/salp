@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { toIconName } from './iconify'
 import {
+  toIconName,
   packTypeForPath,
   resolveFileIcon,
   fileImportDirectory,

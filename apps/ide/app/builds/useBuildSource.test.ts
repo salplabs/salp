@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject, ProjectSession } from '@salplabs/ide-runtime/protocol'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { useBuildSource } from './useBuildSource'
 
 function setup() {

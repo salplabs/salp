@@ -5,7 +5,7 @@ import type { Text } from '../text/text'
 import type { Language } from './language'
 
 /** How Enter works in a language whose blocks are lines with the same indentation, like YAML. */
-export interface BlockIndentation {
+interface BlockIndentation {
   /** Spaces per level. */
   readonly width: number
   /** What a line ends with if the ones below belong to it. */
@@ -24,7 +24,7 @@ export interface BlockIndentation {
   }
 }
 
-export interface BlockLanguageOptions {
+interface BlockLanguageOptions {
   readonly name: string
   readonly lineComment?: string
   readonly indentation?: BlockIndentation

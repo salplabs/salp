@@ -1,7 +1,7 @@
 import { editorServices } from '../../test/editorServices'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createProbedServices } from '../../test/documentServices'
-import { isNotFound } from '~/utils/notFound'
+import { isNotFound } from './notFound'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -12,7 +12,7 @@ import type { FlowResource } from '~/features/flow/flowEditorResource'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 
 const toastAdd = vi.hoisted(() => vi.fn())
-vi.mock('~/shell/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
+vi.mock('~/shell/notifications/useToast', () => ({ useToast: () => ({ add: toastAdd }) }))
 beforeEach(() => void toastAdd.mockClear())
 
 it.each([false, true])(

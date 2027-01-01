@@ -1,24 +1,14 @@
 import type { AnimationDocument } from '@salplabs/editor-model'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import type { MissingAsset } from '~/shared/preview/missingAssets'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import type { MissingAsset } from '~/workbench/preview/missingAssets'
 import type { ParticleDocument } from '@salplabs/particle-renderer/core'
 
-/** Collect unique particle effect short names referenced by clip particle_effects stamps. */
-export function collectParticleEffectNames(document: AnimationDocument): string[] {
-  const names = new Set<string>()
-  for (const clip of Object.values(document.animations)) {
-    const stamps = clip.extras?.particle_effects
-    if (!stamps || typeof stamps !== 'object' || Array.isArray(stamps)) continue
-    for (const entry of Object.values(stamps as Record<string, unknown>)) {
-      const list = Array.isArray(entry) ? entry : [entry]
-      for (const item of list) {
-        if (!item || typeof item !== 'object') continue
-        const effect = (item as { effect?: unknown }).effect
-        if (typeof effect === 'string' && effect.trim()) names.add(effect.trim())
-      }
-    }
-  }
-  return [...names]
+import { AnimationEffectNames } from '@salplabs/model-viewer/core'
+
+export function documentEffects(document: AnimationDocument) {
+  const names = new AnimationEffectNames()
+  for (const clip of Object.values(document.animations)) if (clip.extras) names.addClip(clip.extras)
+  return names.values()
 }
 
 export type ParticleEffectsContext = Pick<
@@ -67,17 +57,6 @@ export function particleIdentifierFromJson(json: unknown): string | null {
     .particle_effect
   const id = effect?.description?.identifier
   return typeof id === 'string' ? id : null
-}
-
-export async function resolveParticlePath(
-  context: Pick<
-    ModelPreviewContext,
-    'requestLightningFind' | 'readText' | 'parseJsonc' | 'assetStore'
-  >,
-  effectName: string,
-  ownerPaths: string[] = []
-): Promise<string | null> {
-  return particlePath(context, await particleIdentifiers(context, effectName, ownerPaths))
 }
 
 /** The identifiers the owners' `particle_effects` give a short name. */

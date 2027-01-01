@@ -1,21 +1,21 @@
 import { createMemo, createSignal } from '@solidjs/signals'
-import { useToast } from '~/shell/useToast'
-import { useEditorPrefs } from '~/shell/useEditorPrefs'
-import { useIdePrefs } from '~/shell/useIdePrefs'
-import { useIdeGitStatus } from '~/project/useIdeGitStatus'
+import { useToast } from '~/shell/notifications/useToast'
+import { useEditorPrefs } from '~/settings/useEditorPrefs'
+import { useIdePrefs } from '~/settings/useIdePrefs'
+import { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import { useIdeExtensions } from '~/extensions/useIdeExtensions'
 import { useProjectConfig } from '~/project/useProjectConfig'
 import { useProjectFiles } from '~/files/useProjectFiles'
 import { useIdePreviewServices } from '~/files/useIdePreviewServices'
 import { useIdeFileMutations } from '~/files/useIdeFileMutations'
 import { useLanguageService } from '~/language/useLanguageService'
-import { useSidebarRequests } from '~/shell/useSidebarRequests'
-import { useTerminalSessions } from '~/shell/useTerminalSessions'
-import { useProjectSearch } from '~/project/useProjectSearch'
-import { useCommandBarSearch } from '~/shell/useCommandBarSearch'
+import { useSidebarRequests } from '~/shell/sidebar/useSidebarRequests'
+import { useTerminalSessions } from '~/workbench/terminal/useTerminalSessions'
+import { useProjectSearch } from '~/workbench/search/useProjectSearch'
+import { useCommandBarSearch } from '~/shell/commandBar/useCommandBarSearch'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
-import { browserStorage } from '~/utils/persistentStorage'
-import { isOpenedFilePath } from '~/utils/openedFiles'
+import { browserStorage } from '~/shared/persistentStorage'
+import { isOpenedFilePath } from '~/files/openedFiles'
 import { createProject, createLibrary, restoreProject, watchProject } from './project'
 import {
   createLayout,
@@ -126,11 +126,13 @@ export function createSession() {
     syncMode: idePrefs.savedTabGroupSync,
     refreshGitStatus: refreshGitStatusQuietly
   })
-  const { projectDocuments, restorePhase, configEditor } = restoreProject({
+  const { projectDocuments, restorePhase, configEditor, editorFiles } = restoreProject({
     project,
     config,
     publisher,
-    editor,
+    languageService,
+    editorPrefs,
+    idePrefs,
     toast,
     refreshExplorer
   })
@@ -315,7 +317,7 @@ export function createSession() {
     onGitWorktreeChanged: files.onGitWorktreeChanged,
     openSource: path => fileOpeners.openExplorerFileAsText(path, { preview: false })
   })
-  const sidebarHost = createSidebar({
+  const sidebar = createSidebar({
     project,
     requests: sidebarRequests,
     status,
@@ -350,7 +352,7 @@ export function createSession() {
     ...sources,
     projectSearch,
     ready: () => hasProject() && !initialRestore.pending(),
-    sidebarHost,
+    sidebarHost: sidebar.host,
     languageService,
     projectFiles
   })
@@ -367,7 +369,7 @@ export function createSession() {
     debugging,
     status,
     fileIntake,
-    editor,
+    editor: createMemo(() => ({ ...editorFiles, ...editor() })),
     toast,
     withDirtyGuard,
     revertActive: closing.revertActive,
@@ -425,7 +427,6 @@ export function createSession() {
   const editors = createEditor({
     project,
     editorPrefs,
-    idePrefs,
     extensions,
     previewServices,
     config,
@@ -450,7 +451,6 @@ export function createSession() {
     status,
     git,
     projectDiagnostics,
-    language,
     navigation,
     sidebarLayout,
     output,
@@ -477,7 +477,7 @@ export function createSession() {
       dialogs
     },
     library: { ...library, recovery, visible: libraryVisible },
-    sidebar: { savedGroups: savedTabGroups, host: sidebarHost },
+    sidebar: { savedGroups: savedTabGroups, ...sidebar },
     setEditor,
     editor: editors,
     command,

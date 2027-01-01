@@ -13,12 +13,13 @@ import {
   packRgba,
   spriteToStrip
 } from '@salplabs/editor-texture/sprite'
-import { layerFilePathFor } from '~/utils/studioFiles'
+import { layerFilePathFor } from '~/workbench/editor/studioFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import { acquireTextureResource } from '../textureEditorResource'
 import { createTextureStudio } from './createTextureStudio'
-import { commitSidecar, createStudioDocument } from './studioDocument'
+import { commitSidecar } from './studioLayerWriter'
+import { createStudioDocument } from './studioDocument'
 
 function image(fill: number): ImageData {
   return { width: 1, height: 1, data: new Uint8ClampedArray([fill, 0, 0, 255]) } as ImageData
@@ -122,6 +123,37 @@ async function openStudio(
 }
 
 describe('studio side files', () => {
+  it('hands pending layers to recovery before it lists unsaved files', async () => {
+    const { texture, studioDoc, stopRoot } = await openStudio(new Map())
+    try {
+      const doc = studioDoc.document()!
+      studioDoc.commit(doc.apply({ kind: 'addLayer', name: 'Detail' })!)
+      if (studioDoc.hasPendingEdits?.()) await studioDoc.flush()
+      expect(texture.resource.layerDocument.value?.snapshot().source).toContain('Detail')
+      expect(studioDoc.hasPendingEdits()).toBe(false)
+    } finally {
+      studioDoc.dispose()
+      stopRoot()
+      texture.release()
+    }
+  })
+
+  it('saves the last layer edit after the pane closes before the debounce', async () => {
+    const disk = new Map<string, string>()
+    const { texture, studioDoc, layersPath, stopRoot } = await openStudio(disk)
+    const doc = studioDoc.document()!
+    studioDoc.commit(doc.apply({ kind: 'addLayer', name: 'Detail' })!)
+    studioDoc.dispose()
+    stopRoot()
+    try {
+      expect(await texture.resource.save()).toBe(true)
+      const restored = await decodeLayerFile(disk.get(layersPath)!, spriteToStrip(doc.sprite))
+      expect(restored?.layers.map(layer => layer.name)).toEqual(['Layer 1', 'Detail'])
+    } finally {
+      texture.release()
+    }
+  })
+
   it('is clean after undo rewrites the side file to its saved text', async () => {
     const { texture, layers } = await open()
     await texture.resource.commit(state(2))

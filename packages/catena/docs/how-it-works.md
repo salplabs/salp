@@ -1,14 +1,16 @@
 # How Catena works
 
-| File           | Contents                                               |
-| -------------- | ------------------------------------------------------ |
-| `graph.ts`     | Graph data and change subscriptions                    |
-| `geometry.ts`  | Hit testing                                            |
-| `view.ts`      | Pointer and wheel input, camera and selection          |
-| `scene.ts`     | View state besides the graph, and the draw list        |
-| `shapes.ts`    | Rectangles and curves for the canvas, grouped by style |
-| `gpu/`, `dom/` | The two renderers                                      |
-| `minimap.ts`   | The minimap                                            |
+| File               | Contents                                                 |
+| ------------------ | -------------------------------------------------------- |
+| `graph.ts`         | Graph data and change subscriptions                      |
+| `geometry.ts`      | Hit testing                                              |
+| `view.ts`          | Pointer and wheel input, selection and rendering         |
+| `camera.ts`        | Viewport, zoom, fitting and animated movement            |
+| `dragSelection.ts` | Selection snapshots, grid snapping and drag cancellation |
+| `scene.ts`         | View state besides the graph, and the draw list          |
+| `shapes.ts`        | Rectangles and curves for the canvas, grouped by style   |
+| `gpu/`, `dom/`     | The two renderers                                        |
+| `minimap.ts`       | The minimap                                              |
 
 ## Data
 

@@ -1,7 +1,7 @@
 import { Matrix4 } from '@salplabs/scene'
 import type { BillboardSurface } from '@salplabs/pyrosome/billboards'
 import { openBillboardSurface } from '@salplabs/pyrosome/billboardSurface'
-import { VisualPreviewError } from '~/workbench/agent/visualToolkit'
+import { VisualPreviewError } from '~/workbench/agent/tools/visualToolkit'
 import {
   ParticleDrawList,
   ParticleRuntime,
@@ -9,11 +9,11 @@ import {
 } from '@salplabs/particle-renderer'
 import { SeededRandom } from '@salplabs/particle-renderer/core'
 import { DEFAULT_PARTICLE_PREVIEW_SETTINGS, readParticleEffect } from '@salplabs/editor-particle'
-import type { ParticleRecipeReport, ParticleToolkit } from '~/workbench/agent/visualToolkit'
-import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
+import type { ParticleRecipeReport, ParticleToolkit } from '~/workbench/agent/tools/visualToolkit'
+import { renderAgentFrames } from '~/workbench/preview/agentPreviewRenderer'
 import { releaseAll } from '~/workbench/resources/resourceOwnership'
-import { parseJsonc } from '~/workbench/agent/jsonc'
-import { resolveParticleDocument } from '../shared/particleDocuments'
+import { parseJsonc } from '~/workbench/agent/tools/jsonc'
+import { resolveParticleDocument } from '~/features/shared/particleDocuments'
 import { createParticleStageRun } from './runtime/particleStageScene'
 
 type Input = Parameters<ParticleToolkit['preview']>[0]

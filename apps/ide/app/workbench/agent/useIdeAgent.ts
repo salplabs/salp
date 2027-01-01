@@ -1,11 +1,11 @@
 import { createEffect, createMemo, setContext } from '@solidjs/signals'
-import { createLatePart } from '~/runtime/latePart'
-import type { SidebarHost } from '~/shared/sidebarHost'
-import type { IdeAction } from '~/utils/actions'
+import { createLatePart } from '~/shared/latePart'
+import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
+import type { IdeAction } from '~/shell/actions/actions'
 import { agentActions, draftTestActions } from './agentActions'
 import { AgentControllerKey } from './agentKey'
 import type { AgentTabBridge } from './agentController'
-import type { IdeAgentWorkspaceOptions } from './ideAgentWorkspace'
+import type { IdeAgentWorkspaceOptions } from './changes/ideAgentWorkspace'
 
 /**
  * The project's agent. Its code loads after the first editor shows; until then there are its
@@ -22,7 +22,7 @@ export function useIdeAgent(options: {
   const agent = createLatePart(async () => {
     const [{ createAgentController }, { createIdeAgentWorkspace }] = await Promise.all([
       import('./agentController'),
-      import('./ideAgentWorkspace')
+      import('./changes/ideAgentWorkspace')
     ])
     return () => {
       const { sidebarHost, bridge, workspace } = options

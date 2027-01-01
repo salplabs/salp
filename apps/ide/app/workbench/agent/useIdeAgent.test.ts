@@ -3,11 +3,11 @@ import { createSignal } from '@solidjs/signals'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test'
 import { withDrafts } from '../../../test/agentDrafts'
 import { mountOwner } from '../../../test/owner'
-import type { SidebarHost } from '~/shared/sidebarHost'
+import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { fetchAgentStatus, streamAgentTurn } from './client'
-import { createMemoryThreadStore } from './threadStore'
-import { createAgentThread, type AgentThread } from './threads'
-import type { AgentWorkspace } from './tools'
+import { createMemoryThreadStore } from './threads/threadStore'
+import { createAgentThread, type AgentThread } from './threads/threads'
+import type { AgentWorkspace } from './tools/tools'
 import { useIdeAgent } from './useIdeAgent'
 
 vi.mock('./client', () => ({
@@ -26,11 +26,13 @@ vi.mock('./client', () => ({
 const threads = vi.hoisted(() => ({
   store: null as ReturnType<typeof createMemoryThreadStore> | null
 }))
-vi.mock('./threadStore', async original => ({
-  ...(await original<typeof import('./threadStore')>()),
+vi.mock('./threads/threadStore', async original => ({
+  ...(await original<typeof import('./threads/threadStore')>()),
   createBrowserThreadStore: () => threads.store
 }))
-vi.mock('./ideAgentWorkspace', () => ({ createIdeAgentWorkspace: (project: unknown) => project }))
+vi.mock('./changes/ideAgentWorkspace', () => ({
+  createIdeAgentWorkspace: (project: unknown) => project
+}))
 
 const NOW = 1_000_000
 /** Works on after a break, with the session its provider knows. */

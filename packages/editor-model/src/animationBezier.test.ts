@@ -1,17 +1,17 @@
+import { toViewerAnimationClips } from './viewerAnimation'
 import { describe, expect, it } from 'vite-plus/test'
 import { defaultBezierHandles, graphValueRange, sampleBezierSegment } from './animationBezier'
+import {
+  parseAnimationDocument,
+  serializeAnimationDocument,
+  type AnimationDocument
+} from './animationDocument'
+import { moveKeyframe, removeBoneKeyframeChannelAt, removeKeyframeAt } from './animationKeys'
 import {
   convertBoneKeyframeChannelFormat,
   copyKeyframes,
   pasteKeyframes,
-  parseAnimationDocument,
-  serializeAnimationDocument,
-  toViewerAnimationClips,
-  moveKeyframe,
-  removeBoneKeyframeChannelAt,
-  removeKeyframeAt,
-  setBoneKeyframeChannelValue,
-  type AnimationDocument
+  setBoneKeyframeChannelValue
 } from './animationEditor'
 import {
   editGraphKeyframe,

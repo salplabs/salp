@@ -4,7 +4,7 @@ import { composeFlow, stateAfter } from '../text/flow'
 import { BracketList } from '../text/reading'
 import { Text } from '../text/text'
 
-export interface LexerExample {
+interface LexerExample {
   readonly source: string
   /** Expected non-plain tokens, as "role text". */
   readonly tokens: readonly string[]

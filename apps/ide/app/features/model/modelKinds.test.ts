@@ -1,14 +1,14 @@
 import {
   supportsServerEntityPreviewType,
   supportsServerBlockPreviewType
-} from '../serverPreview/serverPreviewKinds'
+} from '~/features/serverPreview/serverPreviewKinds'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   bedrockFileType,
   clearBedrockFileTypeCache,
   resolveBedrockFileType
-} from '~/utils/bedrockFileTypes'
+} from '~/files/bedrockFileTypes'
 import {
   modelPreviewSeedKindForPath,
   supportsAnimationEditType,

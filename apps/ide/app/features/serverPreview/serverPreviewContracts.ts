@@ -1,4 +1,4 @@
-import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/editor/ideTabs'
+import { createTabId, titleFromPath, type IdeTabBase } from '~/workbench/tabs/ideTabs'
 
 export interface IdeServerEntityPreviewTab extends IdeTabBase {
   kind: 'server-entity-preview'
@@ -32,7 +32,7 @@ export function createServerBlockPreviewTab(
     preview: input.preview ?? true
   }
 }
-declare module '~/workbench/editor/ideTabs' {
+declare module '~/workbench/tabs/ideTabs' {
   interface ContributedEditorTabs {
     'server-entity-preview': IdeServerEntityPreviewTab
     'server-block-preview': IdeServerBlockPreviewTab

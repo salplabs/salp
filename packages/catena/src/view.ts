@@ -1,3 +1,4 @@
+import { DragSelection } from './dragSelection'
 import {
   COLLAPSED,
   FRAME,
@@ -10,28 +11,23 @@ import {
   SELECTED,
   type Texts
 } from './graph'
-import { boundsOf, clamp, nodeAt, nodesIn, rowAt, Visible, wireAt, wireReach } from './geometry'
+import { clamp, nodeAt, nodesIn, rowAt, wireAt, wireReach } from './geometry'
 import { DomSurface } from './dom/domSurface'
 import { createGpuSurface, type GpuSurface } from './gpu/gpuSurface'
-import { Scene, type Surface, type Theme } from './scene'
+import type { Surface, Theme } from './scene'
+import { GraphCamera } from './camera'
 
-export const GRID_STEP = 20
-const SMALLEST_SCALE = 0.05
-const LARGEST_SCALE = 3
 /** CSS pixels that the pointer may move during a click. */
 const CLICK_REACH = 4
 /** CSS pixels around a pin that belong to it. */
 const PIN_REACH = 12
 const WIRE_REACH = 6
-/** The camera counts as still after this long. */
-const REST_MS = 120
 /** The canvas moves along when something is dragged this close to its edge, in CSS pixels. */
 const EDGE = 28
 /** Part of the way beyond the edge that the canvas moves in a millisecond. */
 const EDGE_SPEED = 0.021
-const GLIDE_MS = 160
-/** CSS pixels around the nodes when all of them are shown. */
-const FIT_MARGIN = 48
+const beyond = (at: number, size: number) =>
+  clamp(at < EDGE ? at - EDGE : Math.max(at - size + EDGE, 0), -EDGE * 2, EDGE * 2)
 /**
  * A GPU that fails this soon is broken. One that was fine for longer, for example until the computer
  * slept, is used again.
@@ -74,9 +70,6 @@ interface TrackpadEvent extends MouseEvent {
   readonly scale: number
 }
 
-/** Where the camera is. */
-type Place = Pick<Scene, 'x' | 'y' | 'scale'>
-
 const enum Gesture {
   None,
   Pan,
@@ -94,17 +87,10 @@ const isAdding = (event: MouseEvent): boolean => event.shiftKey || event.metaKey
  * Shows a graph and lets the user edit it. Pointer events only write down where the pointer is; the
  * next frame does the work once, however many events arrived, and without making any garbage.
  */
-export class GraphView {
+export class GraphView extends GraphCamera {
   readonly element = document.createElement('div')
-  readonly scene: Scene
   isReadonly = false
   isSnapping = true
-  /** The size of something in the bottom right corner that should not cover what {@link fit} shows. */
-  corner = { width: 0, height: 0 }
-  /** Shows all nodes as soon as there are some and the view has a size. */
-  shouldFit = false
-  /** The smallest scale to start with. If not everything fits then, the view starts at the top left. */
-  startScale = 0
   /** Made when there is something to show, so that the DOM does nothing if the GPU is ready by then. */
   #surface: Surface | undefined
   #wantsGpu = false
@@ -112,7 +98,6 @@ export class GraphView {
   #theme: Theme | undefined
   #density = devicePixelRatio || 1
   #frame = 0
-  #restTimer: ReturnType<typeof setTimeout> | undefined
   #isDisposed = false
 
   #gesture = Gesture.None
@@ -136,26 +121,17 @@ export class GraphView {
   #spread = 0
   /** When the canvas has moved at the edge the last time. */
   #edgeTime = 0
-  #target!: Place
-  #origin!: Place
-  /** When the camera started to glide to its target, or 0. */
-  #glideStart = 0
-
-  /** The nodes that are dragged, and where they were. */
-  #moving = new Int32Array(64)
-  #origins = new Float32Array(128)
-  #movingCount = 0
-  readonly #found = new Visible()
+  readonly #selection = new DragSelection()
   readonly #resizes: ResizeObserver | undefined
   /** The selection rectangle or the new wire, which look the same with both renderers. */
   readonly #sketch: SVGPathElement
 
   constructor(
-    readonly graph: Graph,
+    graph: Graph,
     private readonly texts: Texts,
-    private readonly host: Host
+    protected readonly host: Host
   ) {
-    this.scene = new Scene(graph)
+    super(graph)
     const { element } = this
     element.style.cssText =
       'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;outline:none'
@@ -167,7 +143,7 @@ export class GraphView {
       pointerdown: this.#onDown,
       pointermove: this.#onMove,
       pointerup: this.#onUp,
-      pointercancel: this.#onCancel,
+      pointercancel: this.#onUp,
       pointerleave: this.#onLeave,
       wheel: this.#onWheel,
       gesturestart: this.#onTrackpad,
@@ -295,7 +271,7 @@ export class GraphView {
       this.shouldFit = false
       this.fit(false, false, this.startScale)
     }
-    this.#glide()
+    this.glide?.()
     this.#forget()
     this.#track()
     const { scene } = this
@@ -353,145 +329,25 @@ export class GraphView {
     if (!graph.indexOfRow(selectedRow) || !graph.hasFlag(graph.nodeOfRow(selectedRow), SELECTED))
       scene.selectedRow = NONE
     if ((wirePin !== NONE && !graph.pinType(wirePin)) || !graph.isWire(movedWire)) this.cancel()
-    if (this.#gesture !== Gesture.Drag) return
-    for (let at = 0; at < this.#movingCount; at++)
-      if (!graph.isLive(this.#moving[at]!)) {
-        this.cancel()
-        break
-      }
-  }
-
-  // Camera
-
-  #move(): void {
-    const { scene } = this
-    scene.isMoving = true
-    clearTimeout(this.#restTimer)
-    this.#restTimer = setTimeout(this.#onRest, REST_MS)
-    this.invalidate()
-  }
-
-  readonly #onRest = (): void => {
-    this.scene.isMoving = false
-    this.invalidate()
-    this.host.rested?.()
-  }
-
-  /** Moves the camera there over a few frames, so that nobody loses track of where they are. */
-  glideTo(x: number, y: number, scale = this.scene.scale): void {
-    const isStill = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true
-    if (isStill || !this.scene.width) {
-      this.lookAt(x, y, scale)
-      return
-    }
-    this.#origin = { x: this.scene.x, y: this.scene.y, scale: this.scene.scale }
-    this.#target = { x, y, scale: clamp(scale, SMALLEST_SCALE, LARGEST_SCALE) }
-    this.#glideStart = performance.now()
-    this.#move()
-  }
-
-  #glide(): void {
-    if (!this.#glideStart) return
-    const { scene } = this
-    const origin = this.#origin
-    const target = this.#target
-    const time = Math.min((performance.now() - this.#glideStart) / GLIDE_MS, 1)
-    const part = 1 - (1 - time) ** 3
-    const scale = origin.scale * (target.scale / origin.scale) ** part
-    // The middle of the view moves evenly, whatever the scale does meanwhile.
-    const between = (from: number, to: number, size: number) => {
-      const start = from + size / origin.scale / 2
-      return start + (to + size / target.scale / 2 - start) * part - size / scale / 2
-    }
-    scene.scale = scale
-    scene.x = between(origin.x, target.x, scene.width)
-    scene.y = between(origin.y, target.y, scene.height)
-    if (time === 1) this.#glideStart = 0
-    this.#move()
-  }
-
-  lookAt(x: number, y: number, scale = this.scene.scale): void {
-    const { scene } = this
-    this.#glideStart = 0
-    scene.scale = clamp(scale, SMALLEST_SCALE, LARGEST_SCALE)
-    scene.x = x
-    scene.y = y
-    this.#move()
-  }
-
-  pan(dx: number, dy: number): void {
-    const { x, y, scale } = this.scene
-    this.lookAt(x + dx / scale, y + dy / scale)
-  }
-
-  /** Keeps the point at `x` and `y`, in CSS pixels of the view, where it is. */
-  zoom(factor: number, x: number, y: number): void {
-    const { scene } = this
-    const scale = clamp(scene.scale * factor, SMALLEST_SCALE, LARGEST_SCALE)
-    this.lookAt(
-      scene.x + (x / scene.scale - x / scale),
-      scene.y + (y / scene.scale - y / scale),
-      scale
-    )
-  }
-
-  /** Shows all nodes, or those that are selected. */
-  fit(onlySelected = false, isGliding = true, smallest = 0): void {
-    const { graph, scene } = this
-    const { left, top, right, bottom } = boundsOf(graph, onlySelected)
-    if (left > right) return
-    const { width: cornerWidth, height: cornerHeight } = this.corner
-    const margin = Math.min(FIT_MARGIN, scene.height / 10)
-    let x = 0
-    let y = 0
-    let scale = 0
-    // The largest of three: ignoring the corner if nothing gets there, or staying left of or above it.
-    for (let way = 0; way < 3; way++) {
-      const width = scene.width - (way === 1 ? cornerWidth : 0)
-      const height = scene.height - (way === 2 ? cornerHeight : 0)
-      const next = Math.max(
-        SMALLEST_SCALE,
-        Math.min((width - margin * 2) / (right - left), (height - margin * 2) / (bottom - top), 1)
-      )
-      if (next <= scale) continue
-      const startX = (left + right - width / next) / 2
-      const startY = (top + bottom - height / next) / 2
-      const endX = startX + width / next
-      const endY = startY + height / next
-      const isCovered =
-        !way &&
-        cornerWidth &&
-        nodesIn(
-          graph,
-          endX - cornerWidth / next,
-          endY - cornerHeight / next,
-          endX,
-          endY,
-          this.#found
-        )
-      if (isCovered) continue
-      x = startX
-      y = startY
-      scale = next
-    }
-    if (scale < smallest) {
-      scale = smallest
-      x = left - margin / scale
-      y = top - margin / scale
-    }
-    if (isGliding) this.glideTo(x, y, scale)
-    else this.lookAt(x, y, scale)
+    if (this.#gesture === Gesture.Drag && !this.#selection.isLive(graph)) this.cancel()
   }
 
   // Pointer
 
   readonly #onDown = (event: PointerEvent): void => {
     if (this.#gesture !== Gesture.None) {
-      if (event.pointerType === 'touch') this.#startPinch(event)
+      if (event.pointerType !== 'touch') return
+      const first = this.#pointer
+      this.cancel()
+      this.#pointer = first
+      this.#gesture = Gesture.Pinch
+      this.#second = event
+      this.#spread = 0
+      this.element.setPointerCapture?.(event.pointerId)
       return
     }
     const { element, scene, graph } = this
-    this.#glideStart = 0
+    this.glide = undefined
     this.#findBounds()
     element.focus({ preventScroll: true })
     this.#follow(event)
@@ -541,7 +397,7 @@ export class GraphView {
       if (hoveredWire === NONE) {
         this.#gesture = event.pointerType === 'touch' ? Gesture.Pan : Gesture.Marquee
         // With Shift, the rectangle adds to what was selected before.
-        this.#collect(false)
+        this.#selection.collect(graph)
       }
     }
     this.host.selected?.()
@@ -553,17 +409,9 @@ export class GraphView {
     this.graph.setFlag(node, SELECTED, true)
   }
 
-  #startPinch(event: PointerEvent): void {
-    if (this.#gesture !== Gesture.Pan) this.cancel()
-    this.#gesture = Gesture.Pinch
-    this.#second = event
-    this.#spread = 0
-    this.element.setPointerCapture?.(event.pointerId)
-  }
-
-  #pinch(): void {
-    const secondX = this.#second!.clientX - this.#bounds.left
-    const secondY = this.#second!.clientY - this.#bounds.top
+  #pinch(second: PointerEvent): void {
+    const secondX = second.clientX - this.#bounds.left
+    const secondY = second.clientY - this.#bounds.top
     const spread = Math.hypot(secondX - this.#pointerX, secondY - this.#pointerY)
     const x = (secondX + this.#pointerX) / 2
     const y = (secondY + this.#pointerY) / 2
@@ -588,15 +436,14 @@ export class GraphView {
   }
 
   readonly #onMove = (event: PointerEvent): void => {
-    if (this.#gesture === Gesture.Pinch && event.pointerId === this.#second?.pointerId) {
+    if (this.#gesture !== Gesture.None && event.pointerId !== this.#pointer) {
+      if (event.pointerId !== this.#second?.pointerId) return
       this.#second = event
-      this.invalidate()
-      return
+    } else {
+      if (this.#gesture === Gesture.None && !this.#isInside) this.#findBounds()
+      this.#isInside = true
+      this.#follow(event)
     }
-    if (this.#gesture !== Gesture.None && event.pointerId !== this.#pointer) return
-    if (this.#gesture === Gesture.None && !this.#isInside) this.#findBounds()
-    this.#isInside = true
-    this.#follow(event)
     this.invalidate()
   }
 
@@ -629,11 +476,9 @@ export class GraphView {
   }
 
   readonly #onUp = (event: PointerEvent): void => {
-    if (this.#gesture === Gesture.Pinch) {
-      this.#endGesture()
-      return
-    }
+    if (this.#second) return void this.#endGesture()
     if (event.pointerId !== this.#pointer) return
+    if (event.type === 'pointercancel') return void this.cancel()
     this.#follow(event)
     this.#track()
     const { scene, host } = this
@@ -656,7 +501,7 @@ export class GraphView {
         host.selected?.()
       }
     } else if (gesture === Gesture.Drag)
-      host.moved?.(this.#moving, this.#movingCount, scene.wireX, scene.wireY)
+      host.moved?.(this.#selection.nodes, this.#selection.count, scene.wireX, scene.wireY)
     else if (gesture === Gesture.Marquee) host.selected?.()
     else if (gesture === Gesture.Pan && event.button === 2 && !this.#hasMoved)
       // The menu waits until it is clear that the right button did not move the canvas.
@@ -669,27 +514,18 @@ export class GraphView {
     const gesture = this.#gesture
     this.#gesture = Gesture.None
     this.#pointer = NONE
+    this.#second = undefined
     scene.wirePin = scene.wireTarget = scene.movedWire = NONE
     scene.left = scene.right = 0
     this.invalidate()
     return gesture
   }
 
-  readonly #onCancel = (event: PointerEvent): void => {
-    if (event.pointerId === this.#pointer) this.cancel()
-  }
-
   /** Ends a gesture as if it had not happened. Returns false if there was none. */
   cancel(): boolean {
     const { graph } = this
-    const moving = this.#moving
-    const origins = this.#origins
     const gesture = this.#endGesture()
-    if (gesture === Gesture.Drag)
-      for (let at = 0; at < this.#movingCount; at++) {
-        const node = moving[at]!
-        if (graph.isLive(node)) graph.moveNode(node, origins[at * 2]!, origins[at * 2 + 1]!)
-      }
+    if (gesture === Gesture.Drag) this.#selection.restore(graph, true)
     if (gesture === Gesture.Marquee) {
       this.#selectAgain()
       this.host.selected?.()
@@ -715,7 +551,7 @@ export class GraphView {
     event.preventDefault()
     const { type, scale } = event as TrackpadEvent
     // On a phone, the same events come along with the fingers, which zoom already.
-    if (this.#gesture === Gesture.Pinch) return
+    if (this.#second) return
     if (type === 'gesturechange') this.#zoomAt(event as TrackpadEvent, scale / this.#spread)
     this.#spread = scale
   }
@@ -762,10 +598,7 @@ export class GraphView {
       if (this.#isInside && !scene.isMoving) this.#hover()
       return
     }
-    if (gesture === Gesture.Pinch) {
-      this.#pinch()
-      return
-    }
+    if (this.#second) return this.#pinch(this.#second)
     const dx = this.#pointerX - this.#startX
     const dy = this.#pointerY - this.#startY
     if (!this.#hasMoved) {
@@ -785,18 +618,26 @@ export class GraphView {
     if (gesture === Gesture.Press) {
       if (this.isReadonly) return
       this.#gesture = Gesture.Drag
-      this.#collect(true)
+      this.#selection.collect(this.graph, this.#pressed)
     }
-    if (this.#gesture === Gesture.Drag) this.#drag(x - this.#originX, y - this.#originY)
-    else if (gesture === Gesture.Wire) this.#aim(x, y)
+    if (this.#gesture === Gesture.Drag) {
+      const { graph } = this
+      const parent = graph.parent[this.#pressed]!
+      const leavesFrame = parent !== NONE && !graph.hasFlag(parent, SELECTED)
+      if (leavesFrame) scene.hoveredNode = this.frameAt(x, y)
+      this.#selection.move(
+        graph,
+        x - this.#originX,
+        y - this.#originY,
+        !leavesFrame && this.isSnapping !== this.#isFree
+      )
+    } else if (gesture === Gesture.Wire) this.#aim(x, y)
     else if (gesture === Gesture.Marquee) this.#select(x, y)
   }
 
   /** Moves the canvas while something is dragged at the edge of the view, faster further out. */
   #followEdge(): void {
     const { scene } = this
-    const beyond = (at: number, size: number) =>
-      clamp(at < EDGE ? at - EDGE : Math.max(at - size + EDGE, 0), -EDGE * 2, EDGE * 2)
     const dx = beyond(this.#pointerX, scene.width)
     const dy = beyond(this.#pointerY, scene.height)
     if (!dx && !dy) return
@@ -819,51 +660,8 @@ export class GraphView {
       pin === NONE && this.#isCanvas(node) ? wireAt(scene, x, y, WIRE_REACH / scene.scale) : NONE
   }
 
-  /** Collects the selected nodes, and what is in the selected frames if it comes along. */
-  #collect(withContents: boolean): void {
-    const { graph } = this
-    const { order, nodeCount, box } = graph
-    if (this.#moving.length < nodeCount) {
-      this.#moving = new Int32Array(order.length)
-      this.#origins = new Float32Array(order.length * 2)
-    }
-    let count = 0
-    for (let at = 0; at < nodeCount; at++) {
-      const node = order[at]!
-      let owner = node
-      while (owner !== NONE && !graph.hasFlag(owner, SELECTED))
-        owner = withContents ? graph.parent[owner]! : NONE
-      if (owner === NONE) continue
-      this.#moving[count] = node
-      this.#origins[count * 2] = box[node * 4]!
-      this.#origins[count * 2 + 1] = box[node * 4 + 1]!
-      count++
-    }
-    this.#movingCount = count
-  }
-
-  #drag(dx: number, dy: number): void {
-    const { graph, scene } = this
-    const moving = this.#moving
-    const origins = this.#origins
-    const pressed = this.#pressed
-    if (graph.parent[pressed] !== NONE && !graph.hasFlag(graph.parent[pressed]!, SELECTED)) {
-      // It leaves its frame, and the one below the pointer is where it would go.
-      scene.hoveredNode = this.frameAt(scene.wireX, scene.wireY)
-    } else if (this.isSnapping !== this.#isFree) {
-      // Only the node under the pointer snaps. The others keep their distance to it. Shift can
-      // have taken it out of the selection, and then the first of them snaps.
-      const at = Math.max(moving.subarray(0, this.#movingCount).indexOf(pressed), 0) * 2
-      dx = Math.round((origins[at]! + dx) / GRID_STEP) * GRID_STEP - origins[at]!
-      dy = Math.round((origins[at + 1]! + dy) / GRID_STEP) * GRID_STEP - origins[at + 1]!
-    }
-    for (let at = 0; at < this.#movingCount; at++)
-      graph.moveNode(moving[at]!, origins[at * 2]! + dx, origins[at * 2 + 1]! + dy)
-  }
-
   frameAt(x: number, y: number): number {
-    const { graph } = this
-    const found = this.#found
+    const { graph, found } = this
     for (let at = nodesIn(graph, x, y, x, y, found) - 1; at >= 0; at--)
       if (graph.hasFlag(found.data[at]!, FRAME)) return found.data[at]!
     return NONE
@@ -915,11 +713,8 @@ export class GraphView {
 
   /** Selects what was selected before the rectangle, and nothing else. */
   #selectAgain(): void {
-    const { graph } = this
-    const moving = this.#moving
     this.selectNone()
-    for (let at = 0; at < this.#movingCount; at++)
-      if (graph.isLive(moving[at]!)) graph.setFlag(moving[at]!, SELECTED, true)
+    this.#selection.restore(this.graph, false)
   }
 
   #select(x: number, y: number): void {
@@ -930,8 +725,8 @@ export class GraphView {
     const right = (scene.right = Math.max(startX, x))
     const top = (scene.top = Math.min(startY, y))
     const bottom = (scene.bottom = Math.max(startY, y))
-    const count = nodesIn(graph, left, top, right, bottom, this.#found)
-    const { data } = this.#found
+    const count = nodesIn(graph, left, top, right, bottom, this.found)
+    const { data } = this.found
     const { box } = graph
     this.#selectAgain()
     for (let at = 0; at < count; at++) {
@@ -965,7 +760,7 @@ export class GraphView {
   dispose(): void {
     this.#isDisposed = true
     cancelAnimationFrame(this.#frame)
-    clearTimeout(this.#restTimer)
+    clearTimeout(this.restTimer)
     this.#resizes?.disconnect()
     this.#watchDensity()
     document.fonts?.removeEventListener('loadingdone', this.#onFonts)

@@ -2,7 +2,7 @@ import { createEffect, onCleanup, untrack } from 'solid-js'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import { JsonForm } from '../jsonForm'
 import { LocalText } from '../localText'
-import type { CodeEditorInput } from '../../../workbench/codeEditor/types'
+import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import { JsonFormSurface } from './JsonFormSurface'
 
 const print = (value: unknown) => JSON.stringify(value ?? null, null, 2)

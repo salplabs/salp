@@ -12,8 +12,8 @@ import { faceTextureFor, texturePathFor, type TextureTurn } from '~/features/sha
 import type { Face, StudioBlock } from './studioTypes'
 import { resolveBlockModel } from './blockModels'
 import { loadVanillaModelCatalog } from '~/features/shared/vanillaModelCatalog'
-import { layeredFiles, previewRelease } from '~/shared/preview/layeredFiles'
-import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
+import { layeredFiles, previewRelease } from '~/workbench/preview/layeredFiles'
+import { missingTexture, type MissingAsset } from '~/workbench/preview/missingAssets'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 
 /** Edge of every block texture tile, matching the renderer's texture array layers. */
@@ -305,8 +305,6 @@ type Batch = { frames: string[]; sheets: string[]; waiters: Waiter[]; sheetWaite
 export function createBlockTextureStore(options: {
   context: () => BlockTextureContext | null
   library: () => WorldBlockLibrary | null
-  /** Resolves once the block library has loaded (or failed). */
-  libraryReady: () => Promise<void> | null
 }) {
   const cache = new Map<string, Promise<LoadedBlockTexture | null>>()
   let disposed = false
@@ -436,7 +434,6 @@ export function createBlockTextureStore(options: {
     firstAnimationFrame = false
   ): Promise<LoadedBlockTexture | null> {
     if (disposed) return null
-    if (!options.library()) await options.libraryReady()
     const path = modelTexturePath(texture)
     if (!path) return null
     const key = `model:${firstAnimationFrame ? 'frame:' : ''}${path}`
@@ -466,7 +463,6 @@ export function createBlockTextureStore(options: {
   /** Texture for one face of a block, or null when no layer has one. */
   async function load(block: StudioBlock, face: Face): Promise<LoadedBlockTexture | null> {
     if (disposed) return null
-    if (!options.library()) await options.libraryReady()
     const texture = faceTexture(block, face)
     if (!texture) return null
     const { path, turn } = texture
@@ -506,7 +502,6 @@ export function createBlockTextureStore(options: {
   }
 
   async function model(block: StudioBlock, inventory = false) {
-    if (!options.library()) await options.libraryReady()
     await loadVanillaModelCatalog().catch(() => undefined)
     return disposed ? null : resolveBlockModel(block, options.library(), inventory)
   }

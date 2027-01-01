@@ -4,7 +4,6 @@ import type { ProjectFileSystem } from './contracts'
 import { normalizeProjectPath, parentProjectPath, entryName } from './paths'
 import { isProjectInternalPath, PROJECT_INTERNAL_DIR, PROJECT_TRASH_DIR } from './projectLayout'
 
-export const PROJECT_TRASH_ROOT = PROJECT_TRASH_DIR
 export type ProjectTrashEntry = {
   version: 1
   id: string
@@ -40,7 +39,7 @@ function sourcePath(path: string): string {
 }
 function recordPath(id: string) {
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new Error('Invalid project Trash item ID.')
-  return `${PROJECT_TRASH_ROOT}/${id}`
+  return `${PROJECT_TRASH_DIR}/${id}`
 }
 async function serial<T>(
   fs: ProjectFileSystem,
@@ -276,8 +275,8 @@ export async function listProjectTrash(
   options: Options = {}
 ): Promise<{ entries: ProjectTrashEntry[]; problems: string[] }> {
   current(options)
-  if (!(await fs.exists(PROJECT_TRASH_ROOT))) return { entries: [], problems: [] }
-  const listed = await fs.list(PROJECT_TRASH_ROOT)
+  if (!(await fs.exists(PROJECT_TRASH_DIR))) return { entries: [], problems: [] }
+  const listed = await fs.list(PROJECT_TRASH_DIR)
   current(options)
   const problems: string[] = []
   const read = await mapConcurrent(listed, TRASH_IO_CONCURRENCY, async ({ name }) => {

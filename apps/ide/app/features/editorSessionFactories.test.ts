@@ -1,9 +1,12 @@
 import { editorServices } from '../../test/editorServices'
 import { savesText, savesWith } from '../../test/savedFiles'
-import { createParticleEditTab, createParticlePreviewTab } from './particle/particleContracts'
+import {
+  createParticleEditTab,
+  createParticlePreviewTab
+} from '~/features/particle/particleContracts'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
-import { createFlowTab } from './flow/flowContracts'
+import { createFlowTab } from '~/features/flow/flowContracts'
 import { describe, expect, it, vi } from 'vitest'
 import { HostFailure } from '@salplabs/ide-runtime/protocol'
 import {
@@ -29,12 +32,7 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import type { FlowResource } from '~/features/flow/flowEditorResource'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import {
-  createDiffTab,
-  createFileTab,
-  createMediaTab,
-  type IdeTab
-} from '~/workbench/editor/ideTabs'
+import { createDiffTab, createFileTab, createMediaTab, type IdeTab } from '~/workbench/tabs/ideTabs'
 
 describe('editor session factories', () => {
   it.each([false, true])(

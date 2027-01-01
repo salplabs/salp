@@ -12,21 +12,20 @@ import {
 } from 'solid-js'
 import { ViewShown } from '@salplabs/ui'
 import type { EditorPanelCommands } from '@salplabs/ui/editor-panel-model'
-import { createEditorPanelLayout } from '../../../workbench/panels/createEditorPanelLayout'
+import { createEditorPanelLayout } from '~/workbench/editorPanels/createEditorPanelLayout'
 import {
   jigsawPanelDescriptors,
   VOXEL_STUDIO_PANEL_DESCRIPTORS
-} from '../../voxel-studio/studioPanels'
-import { createVoxelStudio } from '../../voxel-studio/engine/createVoxelStudio'
-import { createVoxelClipboardBinding } from '../../../shared/voxelClipboardModel'
-import { loadWorldBlockLibrary } from '../../shared/worldBlocks'
-import { viewAssetListener } from '../../../shared/preview/assetListener'
-import { previewReleaseRevision } from '../../../shared/preview/previewReleaseRevision'
+} from '~/features/voxel-studio/studioPanels'
+import { createVoxelStudio } from '~/features/voxel-studio/engine/createVoxelStudio'
+import { loadWorldBlockLibrary } from '~/features/shared/worldBlocks'
+import { viewAssetListener } from '~/workbench/preview/assetListener'
+import { previewReleaseRevision } from '~/workbench/preview/previewReleaseRevision'
 import { jsonEquals } from '@salplabs/json-source/jsonEquals'
 import type { StructureResource } from '../structureResource'
 import type { WorldBlockLibrary, WorldDimension } from '@salplabs/ide-runtime/protocol'
-import type { EditorPaneHandle } from '../../../workbench/editor/editorRegistry'
-import { createJigsawRuntime } from './jigsaw/createJigsawRuntime'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import { createJigsawPaneEditor, createJigsawRuntime } from './jigsaw/createJigsawRuntime'
 import type { SpatialPaneModel } from './contracts'
 
 /** Files a block library or block texture is read from. */
@@ -40,17 +39,13 @@ export function useSpatialRuntime(model: SpatialPaneModel) {
   return untrack(() => createSpatialRuntime(model))
 }
 function createSpatialRuntime(model: SpatialPaneModel) {
-  const props = new Proxy({} as ReturnType<typeof model.props>, {
-    get(_target, key) {
-      return Reflect.get(model.props(), key)
-    }
-  })
-  const kind = untrack(() => props.kind)
-  const isJigsaw = kind === 'structure' && !/\.mcstructure$/i.test(untrack(() => props.path))
+  const props = model.props
+  const kind = untrack(() => props().kind)
+  const isJigsaw = kind === 'structure' && !/\.mcstructure$/i.test(untrack(() => props().path))
   // Source admission depends on canonical owner identity, not status/revision
   // packets emitted by that owner's own asynchronous summary read.
-  const resource = createMemo(() => model.props().resource)
-  const saved = untrack(() => model.props().viewState)
+  const resource = createMemo(() => props().resource)
+  const saved = untrack(() => props().viewState)
   // Hydrate plain values before allocating reactive presentation state.
   const viewState: Record<string, unknown> = { ...saved }
   const [preferences, setPreferences] = createStore({
@@ -67,9 +62,11 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     setPreferences(draft => {
       draft.layer = value
     })
-  const [defined, setDefined] = createSignal(true)
+  const editor = isJigsaw
+    ? createJigsawPaneEditor(props, () => resource() as StructureResource | undefined)
+    : null
   const descriptors = createMemo(() =>
-    isJigsaw ? jigsawPanelDescriptors(defined()) : VOXEL_STUDIO_PANEL_DESCRIPTORS
+    editor ? jigsawPanelDescriptors(!editor.undefinedKind()) : VOXEL_STUDIO_PANEL_DESCRIPTORS
   )
   const layout = createEditorPanelLayout(descriptors, {
     memory: model.commands.panelMemory
@@ -86,7 +83,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     assetTimer = setTimeout(() => setAssetRevision(revision => revision + 1), 150)
   })
   createEffect(
-    () => props.context?.assetStore,
+    () => props().context?.assetStore,
     store => {
       const stop = store?.subscribeAsset([], onAssetChange, {
         match: path => BLOCK_ASSET.test(path)
@@ -97,7 +94,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       }
     }
   )
-  const catalogContext = createMemo(() => props.context)
+  const catalogContext = createMemo(() => props().context)
   type CatalogState = { library: WorldBlockLibrary | null; error: string | null }
   const emptyCatalog: CatalogState = { library: null, error: null }
   const catalog = createMemo<CatalogState>(
@@ -110,8 +107,8 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       // Before the project index is ready, world blocks answer from vanilla
       // alone. Wait for it, so the world draws once with the project's packs
       // instead of vanilla first; an index that cannot answer falls back.
-      const index = context && 'indexReady' in context ? context : null
-      if (index?.indexReady && !index.indexReady() && !index.indexError?.()) return emptyCatalog
+      if (context?.indexReady && !context.indexReady() && !context.indexError?.())
+        return emptyCatalog
       context?.revision?.()
       try {
         return { library: (await loadWorldBlockLibrary(context)).library, error: null }
@@ -129,65 +126,37 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     resource,
     dimension,
     layer,
-    renderDistance: () => props.worldRenderDistance,
-    farDistance: () => props.worldFarDistance ?? 0,
-    readonly: () => !!props.readonly,
-    editable: () => props.mode === 'edit' && !props.readonly && !isJigsaw
+    renderDistance: () => props().worldRenderDistance,
+    farDistance: () => props().worldFarDistance ?? 0,
+    readonly: () => !!props().readonly,
+    editable: () => props().mode === 'edit' && !props().readonly && !isJigsaw
   })
-  const clipboard = createVoxelClipboardBinding(model.commands.clipboard)
-  const jigsaw = isJigsaw
-    ? createJigsawRuntime({
-        props,
-        resource: () => resource() as StructureResource | undefined,
-        viewState,
-        layout,
-        model
-      })
+  const jigsaw = editor
+    ? createJigsawRuntime({ editor, viewState, layout, openPath: model.commands.openPath })
     : null
-  if (jigsaw) {
-    createEffect(
-      () => !jigsaw.editor.undefinedKind(),
-      value => {
-        setDefined(value)
-      }
-    )
-    createEffect(descriptors, () => untrack(layout.refreshDescriptors), { defer: true })
-  }
+  if (jigsaw) createEffect(descriptors, () => untrack(layout.refreshDescriptors), { defer: true })
   const worldViewBlocks = createMemo(
-    () => Math.max(props.worldRenderDistance, props.worldFarDistance ?? 0) * 16
+    () => Math.max(props().worldRenderDistance, props().worldFarDistance ?? 0) * 16
   )
   const studio = untrack(() =>
     createVoxelStudio({
       source,
       viewState,
-      textureContext: () => props.context,
+      textureContext: () => props().context,
       library,
-      libraryReady: () => null,
       librarySettled,
       // Textures cache by reference (`textures/blocks/stone`); another
       // release answers them with other images even when the library matches.
       assetRevision: () => assetRevision() + previewReleaseRevision(),
-      world: kind === 'world',
       ...(kind === 'world' ? { worldViewBlocks } : {}),
-      clipboard,
+      clipboard: model.commands.clipboard,
       inspect: jigsaw?.inspect
     })
   )
-  jigsaw?.attach(studio)
+  jigsaw?.attach(studio.camera, studio.setAnnotations)
   createEffect(useContext(ViewShown), isShown => {
     if (!isShown) studio.rest()
   })
-  const [iconRevision, setIconRevision] = createSignal(0)
-  // Icon promises can resolve to a fallback before the catalog is available.
-  // Publish invalidation after clearing so stable rows retry against fresh data. An edit elsewhere in
-  // the project reads the catalog again without changing it, and then the icons stay.
-  createEffect(
-    () => [library(), librarySettled(), assetRevision(), previewReleaseRevision()],
-    () => {
-      studio.icons.clear()
-      setIconRevision(value => value + 1)
-    }
-  )
   const focus = () => studio.viewport()?.focus({ preventScroll: true })
   /** A jigsaw's own resource only reads its assembly again; `discard` also drops its files' edits. */
   const revert = async (discard = true) => {
@@ -197,7 +166,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     if (!current() || admitted !== resource()) return false
     if (jigsaw && discard) {
       await jigsaw.editor.flush()
-      await props.files?.revert()
+      await props().files?.revert()
       if (!current() || admitted !== resource()) return false
     }
     const result = await admitted.revert()
@@ -210,20 +179,20 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     redo: () => (jigsaw ? jigsaw.editor.redo() : studio.redo()),
     canUndo: () => (jigsaw ? jigsaw.editor.canUndo() : source.canUndo()),
     canRedo: () => (jigsaw ? jigsaw.editor.canRedo() : source.canRedo()),
-    copySelection: () => studio.copySelection(),
-    cutSelection: () => studio.cutSelection(),
-    pasteClipboard: () => studio.pasteClipboard(),
-    canCopySelection: () => !!studio.persisted.selection,
-    canCutSelection: () => studio.editable() && !!studio.persisted.selection,
+    copySelection: studio.copySelection,
+    cutSelection: studio.cutSelection,
+    pasteClipboard: studio.pasteClipboard,
+    canCopySelection: () => !!studio.selectedRegion(),
+    canCutSelection: () => studio.editable() && !!studio.selectedRegion(),
     canPasteClipboard: () => studio.editable() && studio.hasClipboard(),
-    selectAll: () => studio.selectAll(),
+    selectAll: studio.selectAll,
     focusEditor: focus,
     flush: async () => {
       const admitted = resource()
       await studio.flush()
       await admitted?.flush?.()
       await jigsaw?.editor.flush()
-      if (jigsaw) await props.files?.flush()
+      if (jigsaw) await props().files?.flush()
     },
     hasPendingEdits: () => studio.busy() || !!jigsaw?.editor.busy(),
     heldBytes: studio.heldBytes,
@@ -234,23 +203,17 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     capabilities: {
       voxel: {
         tool: () => studio.persisted.tool,
-        setTool: tool => studio.setTool(tool),
-        view: () => studio.view(),
-        setView: view => studio.setView(view),
-        editable: () => studio.editable(),
-        grid: () => studio.persisted.grid,
-        toggleGrid: () => {
-          studio.updatePersisted(draft => {
-            draft.grid = !studio.persisted.grid
-          })
-        },
-        frame: () => studio.frameAll(),
-        frameSelection: () => studio.frameSelection(),
+        setTool: studio.setTool,
+        view: studio.camera.view,
+        setView: studio.camera.setView,
+        editable: studio.editable,
+        grid: studio.camera.grid,
+        toggleGrid: () => studio.camera.setGrid(!studio.camera.grid()),
+        frame: () => studio.camera.frameAll(),
+        frameSelection: studio.frameSelection,
         openBlocks: () => layout.activate(isJigsaw ? 'parts' : 'blocks'),
-        layer: () => layer(),
-        selectLayer: value => {
-          selectLayer(value)
-        },
+        layer,
+        selectLayer,
         focusViewport: focus
       }
     }
@@ -289,7 +252,7 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     () => ({
       dimension: preferences.dimension,
       selectedLayer: preferences.layer,
-      studio: storeSnapshot(studio.persisted),
+      studio: { ...storeSnapshot(studio.persisted), selection: studio.selectedRegion() },
       jigsaw: jigsaw ? storeSnapshot(jigsaw.view) : undefined
     }),
     state => {
@@ -317,8 +280,8 @@ function createSpatialRuntime(model: SpatialPaneModel) {
   /** Whether the panels know what they list. A project that is still being indexed doesn't hold them. */
   const isReady = () => {
     if (source.error()) return true
-    const context = props.context
-    const isIndexing = !!context && 'indexReady' in context && context.indexReady?.() === false
+    const context = props().context
+    const isIndexing = context?.indexReady?.() === false
     if (!librarySettled() && !isIndexing) return false
     // A structure's blocks can stream in for a while; its size and palette come first.
     return kind === 'structure'
@@ -326,7 +289,9 @@ function createSpatialRuntime(model: SpatialPaneModel) {
       : !source.loading()
   }
   return {
-    props,
+    get props() {
+      return props()
+    },
     isReady,
     selectDimension,
     selectLayer,
@@ -339,7 +304,6 @@ function createSpatialRuntime(model: SpatialPaneModel) {
     layer,
     catalog,
     library,
-    iconRevision,
     jigsaw,
     layout,
     panels,

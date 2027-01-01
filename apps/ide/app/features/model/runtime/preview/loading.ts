@@ -11,9 +11,9 @@ import {
   BUILTIN_BLOCK_GEOMETRY_FORMAT,
   isBuiltinBlockGeometryId
 } from '~/features/shared/vanillaModelCatalog'
-import { whenSettled } from '~/runtime/settled'
-import type { ModelPreviewContext } from '~/shared/preview/previewContext'
-import { resolveBedrockFileType } from '~/utils/bedrockFileTypes'
+import { whenSettled } from '~/shared/settled'
+import type { ModelPreviewContext } from '~/workbench/preview/previewContext'
+import { resolveBedrockFileType } from '~/files/bedrockFileTypes'
 import { restingTexturePath } from '../../entityStateSources'
 import { loadGeometryParents } from '../../geometryParents'
 import { modelPreviewSeedKindForPath } from '../../modelKinds'

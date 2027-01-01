@@ -18,8 +18,8 @@ import {
   type DriveTrack,
   type ScenarioVariable
 } from '../entityScenario'
-import { SavedScenarios } from '../../studio/ui/SavedScenarios'
-import { ScenarioRow, ScenarioValueField } from '../../studio/ui/ScenarioRow'
+import { SavedScenarios } from '~/workbench/studio/ui/SavedScenarios'
+import { ScenarioRow, ScenarioValueField } from '~/workbench/studio/ui/ScenarioRow'
 import type { TraceFrame, TransitionInspection } from '@salplabs/model-viewer/core'
 import type { ModelPreviewController } from './useModelRuntime'
 import { ModelPlayTrace } from './ModelPlayTrace'

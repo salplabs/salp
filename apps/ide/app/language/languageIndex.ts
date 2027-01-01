@@ -1,5 +1,6 @@
+import { Cell } from '~/shared/cell'
 import { createSignal } from '@solidjs/signals'
-import type { LspWorkDoneProgress } from '~/workbench/lsp/ideLanguageClient'
+import type { LspWorkDoneProgress } from './client/ideLanguageClient'
 import type { LanguageLog } from './languageLog'
 
 /** Initial project scan, while the server reports it. */
@@ -18,14 +19,12 @@ const EXTENSION_PROGRESS_TOKEN = 'salp/extensions'
 
 /** What the connected server knows about the project: how far its index is, and its revision. */
 export function createLanguageIndex(log: LanguageLog) {
-  const [revision, setRevision] = createSignal(0)
+  const revision = new Cell(0)
   const [builtRevision, setBuiltRevision] = createSignal(0)
-  const [ready, setReady] = createSignal(false)
+  const ready = new Cell(false)
   const [failure, setFailure] = createSignal<string | null>(null)
   const [diagnosticsSettled, setDiagnosticsSettled] = createSignal(false)
   const [indexing, setIndexing] = createSignal<LanguageServiceIndexing | null>(null)
-  let latestRevision = 0
-  let isReady = false
   /** The scan, which shows again once an extension has been compiled. */
   let scan: LanguageServiceIndexing | null = null
 
@@ -63,28 +62,26 @@ export function createLanguageIndex(log: LanguageLog) {
 
   return {
     /** Revision of the Rust project index visible to preview consumers. */
-    revision,
+    revision: () => revision.value,
     /** Changes when the index takes in a finished build, without an edit. */
     builtRevision,
-    ready,
+    ready: () => ready.value,
     failure,
     diagnosticsSettled,
     /** The server's initial project scan, or null when it is not running. */
     indexing,
-    revisionNow: () => latestRevision,
-    isReadyNow: () => isReady,
+    revisionNow: () => revision.now,
+    isReadyNow: () => ready.now,
     /** The files that the index has read changed. */
-    changed: () => void setRevision(++latestRevision),
+    changed: () => void revision.set(revision.now + 1),
     built: () => void setBuiltRevision(previous => previous + 1),
     complete() {
-      isReady = true
-      setReady(true)
+      ready.set(true)
       setFailure(null)
-      setRevision(++latestRevision)
+      revision.set(revision.now + 1)
     },
     fail(message: string) {
-      isReady = false
-      setReady(false)
+      ready.set(false)
       setFailure(message)
     },
     settleDiagnostics: () => void setDiagnosticsSettled(true),
@@ -95,10 +92,9 @@ export function createLanguageIndex(log: LanguageLog) {
     /** Starts over for the next server. Revisions go on. */
     reset() {
       scan = null
-      isReady = false
       setIndexing(null)
       setDiagnosticsSettled(false)
-      setReady(false)
+      ready.set(false)
       setFailure(null)
     }
   }

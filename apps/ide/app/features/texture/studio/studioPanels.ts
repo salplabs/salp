@@ -1,4 +1,4 @@
-import type { EditorPanelDescriptor } from '~/workbench/panels/editorPanels'
+import type { EditorPanelDescriptor } from '~/workbench/editorPanels/editorPanels'
 
 type StudioPanelOptions = {
   /** Square block textures and flipbooks; only they animate in game. */

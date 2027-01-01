@@ -1,3 +1,4 @@
+import { DEFAULT_DIALOGUE_FORMAT_VERSION } from '../model'
 import {
   Alert,
   Badge,
@@ -14,10 +15,14 @@ import {
   ToolbarButton
 } from '@salplabs/ui'
 import { Errored, Loading, Show, createMemo, untrack } from 'solid-js'
-import { createDialogueStudio, type DialogueStudioProps } from '../runtime/createDialogueStudio'
-import type { DocumentStudioModel } from '../../studio/ui/documentStudio'
-import { useDocumentStudio } from '../../studio/ui/useDocumentStudio'
-import { DialogueChoices, type DialogueController } from './DialogueChoices'
+import {
+  createDialogueStudio,
+  type DialogueStudioProps,
+  type DialogueController
+} from '../runtime/createDialogueStudio'
+import type { DocumentStudioModel } from '~/workbench/studio/ui/documentStudio'
+import { useDocumentStudio } from '~/workbench/studio/ui/useDocumentStudio'
+import { DialogueChoices } from './DialogueChoices'
 import { DialoguePreview } from './DialoguePreview'
 import { DialogueMap, DialogueScenes } from './DialogueScenes'
 import { RichTextField } from './RichTextField'
@@ -53,8 +58,9 @@ function DialogueContent(props: { model: DocumentStudioModel<DialogueStudioProps
   const readOnly = () => !!feature.props.readonly
   const sceneLinks = createMemo(
     () =>
-      (api.selectedScene()?.buttons ?? []).filter((_button, index) => !!api.buttonTransition(index))
-        .length
+      (api.selectedScene()?.buttons ?? []).filter(
+        (_button, index) => !!api.preview.buttonTransition(index)
+      ).length
   )
   return (
     <div
@@ -245,7 +251,7 @@ function DialogueInspector(props: {
                   placeholder="Shown above the dialogue"
                   value={scene().npc_name}
                   readOnly={props.readOnly}
-                  langKeys={api.langKeySuggestions()}
+                  langKeys={api.preview.langKeySuggestions()}
                   onChange={(value, change) => api.setSceneField('npc_name', value, change)}
                   onRich={() => api.setSceneField('npc_name', api.asRichText(scene().npc_name))}
                   onPlain={() => api.requestPlainText({ scope: 'scene', field: 'npc_name' })}
@@ -256,7 +262,7 @@ function DialogueInspector(props: {
                   value={scene().text}
                   multiline
                   readOnly={props.readOnly}
-                  langKeys={api.langKeySuggestions()}
+                  langKeys={api.preview.langKeySuggestions()}
                   onChange={(value, change) => api.setSceneField('text', value, change)}
                   onRich={() => api.setSceneField('text', api.asRichText(scene().text))}
                   onPlain={() => api.requestPlainText({ scope: 'scene', field: 'text' })}
@@ -276,13 +282,13 @@ function DialogueInspector(props: {
                 icon="file-json"
                 collapsible
                 defaultOpen={false}
-                meta={api.formatVersion() || api.DEFAULT_DIALOGUE_FORMAT_VERSION}
+                meta={api.formatVersion() || DEFAULT_DIALOGUE_FORMAT_VERSION}
               >
                 <Select
                   label="Format version"
                   description="Required by Bedrock NPC dialogue packs."
                   size="sm"
-                  value={api.formatVersion() || api.DEFAULT_DIALOGUE_FORMAT_VERSION}
+                  value={api.formatVersion() || DEFAULT_DIALOGUE_FORMAT_VERSION}
                   options={api.formatVersionItems()}
                   disabled={props.readOnly}
                   onValueChange={value => value && void api.updateFormatVersion(value)}

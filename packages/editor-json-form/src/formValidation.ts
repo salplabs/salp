@@ -34,7 +34,7 @@ type FormLspPosition = { readonly line: number; readonly character: number }
 type FormLspRange = { readonly start: FormLspPosition; readonly end: FormLspPosition }
 
 /** The subset of an LSP diagnostic the form reads. */
-export type FormLspDiagnostic = {
+type FormLspDiagnostic = {
   message: string | { value: string }
   severity?: number
   source?: string

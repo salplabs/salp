@@ -50,3 +50,15 @@ describe('particle preview variables', () => {
     expect(normalizeParticleVariableName('1bad')).toBeNull()
   })
 })
+
+it('does not request placeholders for compact built-in names', () => {
+  expect(
+    particleVariableReport({
+      particle_effect: {
+        components: {
+          a: 'v.ParticleAge + variable.EmitterRandom4 + v.ParticleLifetime'
+        }
+      }
+    }).external
+  ).toEqual([])
+})

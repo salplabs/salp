@@ -1,5 +1,9 @@
 import { createSignal, onCleanup } from '@solidjs/signals'
-import { createEditableGeometryPreview, type GeometryEntry } from '@salplabs/editor-model'
+import {
+  createEditableGeometryPreview,
+  type EditableGeometry,
+  type GeometryEntry
+} from '@salplabs/editor-model'
 import type { GeometryChange } from '@salplabs/model-viewer/editor'
 import { plainGeometry } from '../geometryDraft'
 import type { ModelEditState } from './state'
@@ -11,8 +15,7 @@ export function createPreviewGeometry({ selection, previewRef }: ModelEditState)
   const pending = new Map<string, GeometryChange>()
   let frame: number | null = null
 
-  function build(changes?: readonly GeometryChange[]) {
-    const edited = selection.activeGeometry()
+  function build(changes?: readonly GeometryChange[], edited = selection.activeGeometry()) {
     return edited ? preview.build(plainGeometry(edited), changes, edited) : null
   }
 
@@ -37,9 +40,9 @@ export function createPreviewGeometry({ selection, previewRef }: ModelEditState)
     geometry,
 
     /** Draws the geometry as it is now. */
-    reset() {
+    reset(edited: EditableGeometry | null) {
       cancelFrame()
-      setGeometry(build())
+      setGeometry(build(undefined, edited))
     },
 
     /** Draws a change with the next frame. Without one, rebuilds all bones. */
@@ -73,4 +76,3 @@ export function createPreviewGeometry({ selection, previewRef }: ModelEditState)
     }
   }
 }
-export type PreviewGeometry = ReturnType<typeof createPreviewGeometry>

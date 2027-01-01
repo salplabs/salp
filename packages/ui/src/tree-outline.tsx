@@ -2,7 +2,7 @@ import { createContext, omit, useContext } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { Tree as UiTree, TreeItem as UiTreeItem, type TreeItemData } from '@ui-sdk/solid/tree'
 
-export type TreeOutlineNode = {
+type TreeOutlineNode = {
   value: string
   /** What typeahead matches. */
   label: string
@@ -10,7 +10,7 @@ export type TreeOutlineNode = {
   children?: TreeOutlineNode[]
   disabled?: boolean
 }
-export type TreeOutlineProps = Omit<
+type TreeOutlineProps = Omit<
   JSX.HTMLAttributes<HTMLDivElement>,
   'role' | 'aria-label' | 'onKeyDown' | 'children'
 > & {
@@ -92,7 +92,7 @@ type ItemHandlers = {
   onKeyDown?: (event: KeyboardEvent) => void
   onClick?: (event: MouseEvent) => void
 }
-export type TreeOutlineItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role'> & {
+type TreeOutlineItemProps = Omit<JSX.HTMLAttributes<HTMLDivElement>, 'role'> & {
   value: string
   /** The row's accessible name, when its content holds controls. */
   label: string

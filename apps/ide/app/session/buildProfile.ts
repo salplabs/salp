@@ -1,24 +1,22 @@
 import { createEffect, createMemo, untrack } from '@solidjs/signals'
 import { hostErrorFromUnknown } from '@salplabs/ide-runtime/protocol'
-import type { useIdePrefs } from '~/shell/useIdePrefs'
+import type { useIdePrefs } from '~/settings/useIdePrefs'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import { createBuildConfiguration, useSessionProfile } from '~/builds/useSessionProfile'
-import { DEFAULT_PROFILE, findProfile, withServerTarget } from '~/shared/buildProfiles'
-import type { NotificationSink } from '~/utils/notifications'
-import { readStored, writeStored, type PersistentStorage } from '~/utils/persistentStorage'
-import { isBdsActive, useBdsServer } from '../minecraft/useBdsServer'
+import { useSessionProfile } from '~/builds/useSessionProfile'
+import { DEFAULT_PROFILE, findProfile, withServerTarget } from '~/builds/buildProfiles'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { readStored, writeStored, type PersistentStorage } from '~/shared/persistentStorage'
+import { isBdsActive, useBdsServer } from '~/minecraft/useBdsServer'
 import type { Build } from './build'
-import type { Project } from './project'
+import type { ProjectServices } from './project'
 
 /** The Dedicated Server of the open project, and what builds send there while it runs. */
 export function createServer(options: {
-  project: Project
-  config: ProjectConfig
+  project: ProjectServices
   toast: NotificationSink
   enabled(): boolean
 }) {
   const { workspace } = options.project
-  const { buildProfiles } = options.config
   const native = createMemo(
     () => workspace.runtimeKind() === 'tauri' && workspace.project()?.origin === 'native'
   )
@@ -42,14 +40,13 @@ export function createServer(options: {
   return {
     native,
     bdsServer,
-    serverInUse,
-    configuration: createBuildConfiguration({ profiles: buildProfiles, serverInUse })
+    serverInUse
   }
 }
 
 /** The build profile of the open project. */
 export function createBuildProfile(options: {
-  project: Project
+  project: ProjectServices
   config: ProjectConfig
   server: ReturnType<typeof createServer>
   build: Build['build']
@@ -60,7 +57,7 @@ export function createBuildProfile(options: {
   const {
     project: { workspace },
     config: { buildProfiles, profilesState },
-    server: { serverInUse, configuration },
+    server: { serverInUse },
     build,
     persistentStorage,
     toast
@@ -71,7 +68,7 @@ export function createBuildProfile(options: {
     current: workspace.projectNow,
     profiles: buildProfiles,
     profilesState,
-    configuration,
+    serverInUse,
     defaultProfile: options.idePrefs.defaultBuildProfile,
     stored: {
       read: id => readStored(persistentStorage, `salp-build-profile:${id}`),

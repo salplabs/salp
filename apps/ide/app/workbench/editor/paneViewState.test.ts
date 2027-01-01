@@ -1,7 +1,7 @@
 import { createEffect } from '@solidjs/signals'
 import { expect, it } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
-import { TabStateStore } from './tabState'
+import { createLifetime } from '~/shared/owner'
+import { TabStateStore } from '~/workbench/tabs/tabState'
 import { paneViewState } from './paneViewState'
 
 function session(initial: Record<string, unknown>) {

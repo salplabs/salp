@@ -43,7 +43,7 @@ export interface Transport {
   subscribe(handler: (message: ServerMessage) => void): () => void
 }
 
-export type FailureReason = 'cancelled' | 'timeout' | 'closed' | 'server'
+type FailureReason = 'cancelled' | 'timeout' | 'closed' | 'server'
 
 export class LspError extends Error {
   constructor(

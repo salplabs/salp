@@ -1,5 +1,5 @@
 import { createRoot, flush } from '@solidjs/signals'
-import { createActionRegistry, type ActionRegistry, type IdeAction } from '~/utils/actions'
+import { createActionRegistry, type ActionRegistry, type IdeAction } from '~/shell/actions/actions'
 
 /** A registry whose sources count from the moment they are registered. */
 export function createTestActionRegistry() {

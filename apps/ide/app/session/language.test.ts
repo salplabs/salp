@@ -1,6 +1,6 @@
 import { createSignal, flush } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { startupGate } from './language'
 
 it('allows background work when diagnostics settle or after two seconds', () => {

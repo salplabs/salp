@@ -1,18 +1,18 @@
 import {
   particlePreviewActions,
   particlePreviewSettingsActions
-} from './particle/particlePreviewActions'
-import { serverPreviewSettingsActions } from './serverPreview/serverPreviewActions'
+} from '~/features/particle/particlePreviewActions'
+import { serverPreviewSettingsActions } from '~/features/serverPreview/serverPreviewActions'
 import { createModelEditTab } from '~/features/model/modelContracts'
 import { createTextureTab } from '~/features/texture/textureContracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createDiffTab, createFileTab } from '~/workbench/editor/ideTabs'
+import { createDiffTab, createFileTab } from '~/workbench/tabs/ideTabs'
 import { createRuntimeLocalActionGroups } from '~/workbench/editor/localActionSources'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
-import { clearBedrockFileTypeCache } from '~/utils/bedrockFileTypes'
+import { clearBedrockFileTypeCache } from '~/files/bedrockFileTypes'
 import { modelActionAdapter } from '~/features/model/modelActionAdapter'
-import { openerSupports } from '~/shared/fileOpeners'
+import { openerSupports } from '~/files/fileOpeners'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 const FILE_TYPES: Record<string, string | null> = {

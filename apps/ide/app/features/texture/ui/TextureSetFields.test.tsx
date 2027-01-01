@@ -1,7 +1,7 @@
 import { render } from '@solidjs/testing-library'
 import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TextureCommands, TextureMaterialSnapshot } from './contracts'
+import type { TextureMaterialSnapshot } from './contracts'
 import { commitFormValue } from '../../../../test/jsonForm'
 import { TextureSetFields } from './TextureSetFields'
 
@@ -39,7 +39,7 @@ function mount(update: (name: string, value: unknown) => Promise<boolean> = asyn
     sourceRevision: 1
   } as unknown as TextureMaterialSnapshot
   const updateLayer = vi.fn(update)
-  const commands = { updateLayer, languageService: () => null } as unknown as TextureCommands
+  const commands = { updateLayer, languageService: () => null }
   const errors: Array<string | null> = [],
     saving: Array<string | null> = []
   const [current, setCurrent] = createSignal(material),

@@ -1,10 +1,11 @@
+import { vanillaPackFor } from '~/vanillaPacks/vanillaPackPaths'
 import { isTextFilePath, requestInstalledVanillaCatalog } from '@salplabs/ide-runtime/browser'
 import { parseVanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import { knownBedrockFileType, resolveBedrockFileType } from '~/utils/bedrockFileTypes'
-import { defaultEditorFor, TEXT_EDITOR } from '~/utils/editorDefaults'
-import { preferenceSnapshot } from '~/utils/idePreferences'
-import type { OpenedFileStore } from '~/utils/openedFiles'
+import type { IdeDocuments } from './useIdeDocuments'
+import { knownBedrockFileType, resolveBedrockFileType } from './bedrockFileTypes'
+import { defaultEditorFor, editorCategoryFor, TEXT_EDITOR } from './editorDefaults'
+import { preferenceSnapshot } from '~/settings/idePreferences'
+import type { OpenedFileStore } from './openedFiles'
 import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { OpenRequests } from './openRequests'
 
@@ -13,8 +14,19 @@ export const TEXTURE_SET = /\.texture_set\.jsonc?$/i
 /** Finds out what a file is, and which editor it gets, while it opens. */
 export function createOpeningFileType(
   documents: IdeDocuments,
-  openedFiles: OpenedFileStore | undefined
+  openedFiles: OpenedFileStore | undefined,
+  projectRoot?: () => string | null | undefined
 ) {
+  function structureRoot(path?: string) {
+    const vanilla = path && parseVanillaResourcePath(path)
+    if (vanilla && path)
+      return `${path.slice(0, -vanilla.path.length)}${vanillaPackFor('behaviorPack').canonical}`
+    return path && openedFiles?.has(path) ? '__opened__' : projectRoot?.()
+  }
+  function target(path: string, fileType: string | null) {
+    return { path, fileType, behaviorPackRoot: structureRoot(path) ?? undefined }
+  }
+
   /** One read of a file in storage, for everything that an open needs its text for. */
   function storedText(opened: NonNullable<ReturnType<OpenRequests['ownerOf']>>, path: string) {
     let reading: Promise<string> | undefined
@@ -29,7 +41,7 @@ export function createOpeningFileType(
       ? editorCatalog().findFileOpener(editorType)
       : fileType === undefined || TEXTURE_SET.test(path)
         ? undefined
-        : preferredFileOpener({ path, fileType })
+        : preferredFileOpener(target(path, fileType))
     return !opener || !!opener.readsText
   }
 
@@ -58,10 +70,15 @@ export function createOpeningFileType(
   function preferredFileOpener(target: { path: string; fileType: string | null }) {
     const preferred = defaultEditorFor(target, preferenceSnapshot().editorWorkflow)
     if (preferred === TEXT_EDITOR) return undefined
-    const opener = preferred ? editorCatalog().findFileOpener(preferred) : undefined
-    return opener?.open && opener.supports(target)
-      ? opener
-      : editorCatalog().defaultFileOpener(target)
+    const catalog = editorCatalog()
+    if (!preferred) return catalog.openers.find(opener => opener.opensByDefault?.(target))
+    const opener = catalog.findFileOpener(preferred, target)
+    if (opener) return opener
+    // A custom choice can be unavailable for this path.
+    const fallback = editorCategoryFor(target)?.balanced
+    return fallback && fallback !== preferred && fallback !== TEXT_EDITOR
+      ? catalog.findFileOpener(fallback, target)
+      : undefined
   }
 
   /**
@@ -76,5 +93,13 @@ export function createOpeningFileType(
     })
   }
 
-  return { storedText, showsStoredText, resolveFileType, preferredFileOpener, loadVanillaCatalog }
+  return {
+    target,
+    structureRoot,
+    storedText,
+    showsStoredText,
+    resolveFileType,
+    preferredFileOpener,
+    loadVanillaCatalog
+  }
 }

@@ -2,12 +2,12 @@ import type { AssetChangeBus } from '@salplabs/asset-source'
 import type { FilePlanWrite } from '@salplabs/ide-core/file-plan'
 import { validateMcstructurePath } from '@salplabs/ide-runtime/browser/shell'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { IdeDocuments } from '~/files/useIdeDocuments'
-import type { ProjectFiles } from '~/files/useProjectFiles'
-import type { ProjectOverlays } from '~/files/useProjectOverlays'
-import type { ProjectSaves } from '~/files/useProjectSaves'
-import { layeredFiles } from '~/shared/preview/layeredFiles'
-import type { ProjectLifetime } from '~/utils/projectOperation'
+import type { IdeDocuments } from './useIdeDocuments'
+import type { ProjectFiles } from './useProjectFiles'
+import type { ProjectOverlays } from './useProjectOverlays'
+import type { ProjectSaves } from './useProjectSaves'
+import { layeredFiles } from '~/workbench/preview/layeredFiles'
+import type { ProjectLifetime } from '~/project/projectOperation'
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import type { FileServices } from '~/workbench/resources/editorServices'
@@ -43,7 +43,7 @@ export function createProjectFileServices(
 
   async function create(write: FilePlanWrite) {
     const operation = lifetime.capture()!
-    const { createFilePlan } = await import('~/utils/filePlan')
+    const { createFilePlan } = await import('./filePlan')
     await createFilePlan(operation, documents, publisher).create(
       [write.path],
       () => [write],
@@ -68,7 +68,8 @@ export function createProjectFileServices(
         listener
       ),
     publishOverlay: (path, source, dirty) => publish({ path, source, dirty }),
-    publishBinaryOverlay: (path, bytes, dirty) => publish({ path, bytes, dirty }),
+    publishBinaryOverlay: (path, bytes, dirty, ownership) =>
+      publish({ path, bytes, dirty, ownership }),
     saveText: saves.saveText,
     async saveBytes(file, bytes) {
       if (/\.mcstructure$/i.test(file.path))

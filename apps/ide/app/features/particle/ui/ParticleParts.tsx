@@ -67,7 +67,7 @@ export function ParticleParts() {
                 {context.item.event}
               </span>
             </Show>
-            <Show when={studio.partProblem(context.item.path)}>
+            <Show when={studio.problems.part(context.item.path)}>
               <Badge shape="dot" tone="warning" class="ms-1.5" aria-label="Has problems" />
             </Show>
           </TreeRow>

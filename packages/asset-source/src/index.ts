@@ -4,7 +4,7 @@ export type AssetRevision = number | string
 
 export type AssetContent = unknown
 
-export type AssetRequest = {
+type AssetRequest = {
   path: string
   kind: AssetKind
   from?: string

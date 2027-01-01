@@ -2,7 +2,7 @@ import { STORAGE_AREAS, type StorageEntry } from '@salplabs/protocol'
 import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { browserDatabaseOf, clearBrowserDatabase, measureBrowserEntries } from './browserStorage'
 
-import { deleteDirectoryHandle, putDirectoryHandle } from './catalogStore'
+import { updateCatalogMeta } from './catalogStore'
 
 const entry = (id: string, backend: StorageEntry['backend']): StorageEntry => ({
   id,
@@ -38,6 +38,8 @@ it('keeps file entries and drops browser databases that were never created', asy
 it('reports a commit abort after successful clear, handle write and delete requests', async () => {
   const failure = new DOMException('Storage full', 'QuotaExceededError')
   const name = STORAGE_AREAS.packIcons.path
+  const put = vi.fn()
+  const remove = vi.fn()
   const database = {
     objectStoreNames: ['icons'],
     close: vi.fn(),
@@ -45,7 +47,19 @@ it('reports a commit abort after successful clear, handle write and delete reque
       const tx = {
         error: failure,
         onabort: null as (() => void) | null,
-        objectStore: () => ({ clear: write, put: write, delete: write })
+        objectStore: (store: string) => ({
+          clear: write,
+          get: () => {
+            const request = {
+              result: { projects: [{ id: 'one' }], libraries: [] },
+              onsuccess: null as (() => void) | null
+            }
+            queueMicrotask(() => request.onsuccess?.())
+            return request
+          },
+          put: store === 'handles' ? put : write,
+          delete: remove
+        })
       }
       function write() {
         const request = { onsuccess: null as (() => void) | null }
@@ -68,14 +82,17 @@ it('reports a commit abort after successful clear, handle write and delete reque
   })
   // All simulated events above run before the next task. An ignored abort leaves the promise pending.
   const nextTask = new Promise<string>(resolve => setTimeout(() => resolve('pending'), 0))
+  const record = { id: 'one', kind: 'project' as const, handle: {} as FileSystemDirectoryHandle }
   const operations = [
     clearBrowserDatabase(name),
-    putDirectoryHandle('one', 'project', {} as FileSystemDirectoryHandle),
-    deleteDirectoryHandle('two')
+    updateCatalogMeta(() => {}, [record]),
+    updateCatalogMeta(() => {}, [], ['two'])
   ]
   const results = await Promise.all(
     operations.map(operation => Promise.race([operation.catch(error => error), nextTask]))
   )
   expect(results).toEqual([failure, failure, failure])
+  expect(put).toHaveBeenCalledWith(record)
+  expect(remove).toHaveBeenCalledWith('two')
   expect(database.close).toHaveBeenCalledOnce()
 })

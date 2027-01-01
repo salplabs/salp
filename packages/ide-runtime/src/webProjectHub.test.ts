@@ -24,20 +24,9 @@ const testState = vi.hoisted(() => ({
 }))
 
 vi.mock('./catalogStore', () => ({
-  deleteDirectoryHandle: vi.fn(async (id: string) => {
-    testState.handles.delete(id)
-  }),
   ensureHandlePermission: vi.fn(async () => 'granted' as const),
   getDirectoryHandle: vi.fn(async (id: string) => testState.handles.get(id) ?? null),
   loadCatalogMeta: vi.fn(async () => structuredClone(testState.metadata)),
-  putDirectoryHandle: vi.fn(async (id: string, _kind: string, handle: FakeDirectory) => {
-    if (testState.uncloneableHandles) {
-      const error = new Error('The object can not be cloned.')
-      Object.defineProperty(error, 'name', { value: 'DataCloneError' })
-      throw error
-    }
-    testState.handles.set(id, handle)
-  }),
   queryHandlePermission: vi.fn(async () => 'granted' as const),
   updateCatalogMeta: vi.fn(
     async (
@@ -106,15 +95,17 @@ vi.mock('./languageOps', () => ({
 }))
 
 import {
+  listWebCatalog,
+  checkWebCatalogProject,
+  takeWebStartup,
+  beginWebStartup
+} from './webCatalog'
+import {
   createLibraryProject,
   createOpfsProject,
   importArchiveProject,
-  listWebCatalog,
   linkProjectsLibrary,
-  beginWebStartup,
-  checkWebCatalogProject,
   openCatalogProject,
-  takeWebStartup,
   chooseProjectFolder,
   openDirectFolder,
   renameCatalogProject,
@@ -123,7 +114,6 @@ import {
   unlinkProjectsLibrary
 } from './webProjectHub'
 import {
-  deleteDirectoryHandle,
   ensureHandlePermission,
   getDirectoryHandle,
   loadCatalogMeta,
@@ -853,17 +843,14 @@ describe('OPFS project discovery', () => {
     }
   )
 
-  it('finishes deletion when a separate handle cleanup would fail', async () => {
+  it('removes metadata and the handle in one catalog transaction', async () => {
     testState.opfsRoot = opfsRoot()
     const { id } = await createOpfsProject('Example')
-    vi.mocked(deleteDirectoryHandle).mockRejectedValueOnce(new Error('transaction aborted'))
-    try {
-      await removeCatalogProject(id, true)
-      expect(testState.metadata.projects).toEqual([])
-      expect(testState.handles.has(id)).toBe(false)
-    } finally {
-      vi.mocked(deleteDirectoryHandle).mockReset()
-    }
+    vi.mocked(updateCatalogMeta).mockClear()
+    await removeCatalogProject(id, true)
+    expect(updateCatalogMeta).toHaveBeenCalledExactlyOnceWith(expect.any(Function), [], [id])
+    expect(testState.metadata.projects).toEqual([])
+    expect(testState.handles.has(id)).toBe(false)
   })
 
   it('does not delete a neighboring linked project named like a display label', async () => {
@@ -1503,4 +1490,50 @@ it.each([
   const session = await vi.mocked(openWebProjectSession).mock.results.at(-1)!.value
   expect(session.dispose).toHaveBeenCalledOnce()
   expect(ensureHandlePermission).not.toHaveBeenCalled()
+})
+
+it('retains user metadata and distinguishes same-named folders across storage roots', async () => {
+  const project = () => fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+  const saved = catalogEntry({ name: 'Renamed', favorite: true })
+  testState.metadata.projects = [saved]
+  const local = project()
+  testState.opfsRoot = opfsRoot(local)
+  const linked = project()
+  const root = fakeDirectory('library', {
+    projects: fakeDirectory('projects', { existing: linked })
+  })
+  const library = await linkProjectsLibrary(root as unknown as FileSystemDirectoryHandle)
+  const { projects } = await listWebCatalog()
+  expect(projects).toMatchObject([
+    { id: saved.id, name: 'Renamed', favorite: true, createdAt: 10, lastOpenedAt: 10, valid: true },
+    {
+      name: 'existing',
+      libraryId: library.id,
+      createdAt: library.createdAt,
+      lastOpenedAt: library.lastUsedAt
+    }
+  ])
+  expect(testState.handles.get(saved.id)).toBe(local)
+  expect(testState.handles.get(projects[1]!.id)).toBe(linked)
+})
+
+it('keeps the saved handle and display name when discovery finds a replacement folder', async () => {
+  const saved = catalogEntry({ name: 'My project', favorite: true })
+  const original = fakeDirectory('existing')
+  testState.metadata.projects = [saved]
+  testState.handles.set(saved.id, original)
+  testState.opfsRoot = opfsRoot(
+    fakeDirectory('existing', { 'config.json': fakeFile('config.json') })
+  )
+
+  const { projects } = await listWebCatalog()
+  expect(projects).toMatchObject([
+    {
+      id: saved.id,
+      name: saved.name,
+      favorite: true,
+      error: 'The project folder has been replaced.'
+    }
+  ])
+  expect(testState.handles.get(saved.id)).toBe(original)
 })

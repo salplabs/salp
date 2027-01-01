@@ -29,7 +29,7 @@ Rust:
 
 App:
 
-- A static import includes the whole module, and an `index.ts` everything it re-exports. Follow the imports from `apps/ide/solid/main.tsx`.
+- A static import includes the whole module, and an `index.ts` everything it re-exports. Follow the imports from `apps/ide/app/boot/main.tsx`.
 - `apps/ide/build/checkWebBuild.mjs` reports studios in the startup bundle.
 
 ## Reduce

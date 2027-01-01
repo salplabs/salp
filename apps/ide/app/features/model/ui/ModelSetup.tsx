@@ -22,7 +22,7 @@ import {
   type NewPartKind
 } from '../modelSetup'
 import { PART_FILE_TYPES } from '../runtime/setupCommands'
-import { imageDataToPngBytes } from '../../../shared/image/imageCodec'
+import { imageDataToPngBytes } from '~/shared/image/imageCodec'
 import { createIdentifierChoices } from './ModelIdentifierField'
 import type { ModelController, ModelPreviewController } from './useModelRuntime'
 

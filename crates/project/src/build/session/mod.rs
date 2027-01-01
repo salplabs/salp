@@ -174,13 +174,13 @@ impl BuildHost {
     /// Only graph-pure builtins may reuse evaluation after a complete fresh read.
     /// Script preparation and plugin hooks can observe inputs outside the packs.
     pub(crate) fn can_reuse_verified_graph(&self, pipeline: &dyn BuildPipeline) -> bool {
-        self.is_published(pipeline) && self.graph_is_pure(pipeline)
+        self.warmed && self.is_published(pipeline) && self.graph_is_pure(pipeline)
     }
 
-    /// Whether a complete build with `pipeline` is what the outputs hold.
+    /// A partial build can publish and stamp all changes while holding
+    /// only the graph of the files it loaded.
     pub(crate) fn is_published(&self, pipeline: &dyn BuildPipeline) -> bool {
-        self.warmed
-            && !self.options.no_cache
+        !self.options.no_cache
             && self.record.permit().is_some()
             && self.pending_output.is_none()
             && self.pipeline_key == pipeline.registry().cache_key()
@@ -268,12 +268,6 @@ impl BuildHost {
         // Every output the project builds, also ones no destination took.
         (current && self.output_registry.all_outputs_in(&self.built.files))
             .then_some(&self.built.files)
-    }
-
-    /// Forget that the graph is complete, after a partial build loaded only part of it.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn mark_cold(&mut self) {
-        self.warmed = false;
     }
 
     /// Prepare a cold build of only `scope`'s sources; see [`crate::build::partial`].

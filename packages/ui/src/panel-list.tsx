@@ -53,7 +53,7 @@ export function PanelList<T>(
   )
 }
 
-export type PanelListRowProps = Omit<
+type PanelListRowProps = Omit<
   TreeRowProps,
   'leading' | 'children' | 'variant' | 'description' | 'icon' | 'title'
 > & {

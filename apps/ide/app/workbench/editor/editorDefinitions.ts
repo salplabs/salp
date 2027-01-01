@@ -1,10 +1,13 @@
-import type { IdeTab } from './ideTabs'
-import type { EditorPanelLayoutModel } from '../panels/createEditorPanelLayout'
+import type { IdeTab } from '~/workbench/tabs/ideTabs'
+import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
 import type { HistoryController } from './history'
 import type { EditorToolbarSelect, PaneCommands } from './editorRegistry'
-import type { ControlGroup } from '../panels/controls'
-import type { EditorResourceHandle, EditorResourceRegistry } from '../resources/editorResourceStore'
-import type { AnyEditorResource } from '../resources/editorResources'
+import type { ControlGroup } from '~/workbench/editorPanels/controls'
+import type {
+  EditorResourceHandle,
+  EditorResourceRegistry
+} from '~/workbench/resources/editorResourceStore'
+import type { AnyEditorResource } from '~/workbench/resources/editorResources'
 import type { EditorActionGroup } from './editorActions'
 import type { RuntimeLocalActionInput } from './localActionSources'
 

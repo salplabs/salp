@@ -2,9 +2,9 @@ import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTextureHostContext, createTextureTab, reuseTextureTab } from './textureContracts'
-import { EditorGroupStore } from '~/workbench/editor/ideGroups'
-import { tabIdentity } from '~/workbench/editor/tabs'
-import type { ImageEditContext } from '~/shared/preview/previewContext'
+import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
+import { tabIdentity } from '~/workbench/tabs/tabs'
+import type { ImageEditContext } from '~/workbench/preview/previewContext'
 import { textureActionAdapter } from './textureActionAdapter'
 import { flattenActionGroups } from '~/workbench/editor/editorActions'
 
@@ -38,7 +38,7 @@ describe('Texture feature tab ownership', () => {
     ['RP/sets', 'RP/materials', 'RP/materials/stone.texture_set.json']
   ])('renames a secondary source independently of the image: %s', (from, to, expected) => {
     const groups = new EditorGroupStore()
-    const tab = groups.openEditorInFocused(
+    const tab = groups.openTab(
       createTextureTab({ ...input, textureSetPath: 'RP/sets/stone.texture_set.json' })
     ).tab
     const originalIdentity = tabIdentity(tab)
@@ -52,17 +52,17 @@ describe('Texture feature tab ownership', () => {
 
   it('changes or explicitly clears the texture set of an open image', () => {
     const groups = new EditorGroupStore()
-    const first = groups.openEditorInFocused(createTextureTab(input)).tab
+    const first = groups.openTab(createTextureTab(input)).tab
     const associated = {
       ...input,
       textureSetPath: 'RP/sets/stone.texture_set.json'
     }
-    const reused = groups.openEditorInFocused(createTextureTab(associated), tab =>
+    const reused = groups.openTab(createTextureTab(associated), tab =>
       reuseTextureTab(tab, associated)
     ).tab
     expect(reused.id).toBe(first.id)
     expect(reused.textureSetPath).toBe(associated.textureSetPath)
-    groups.openEditorInFocused(createTextureTab(input), tab => reuseTextureTab(tab, input))
+    groups.openTab(createTextureTab(input), tab => reuseTextureTab(tab, input))
     expect(reused.textureSetPath).toBe(associated.textureSetPath)
     reuseTextureTab(reused, { ...input, textureSetPath: null })
     expect(reused.textureSetPath).toBeUndefined()

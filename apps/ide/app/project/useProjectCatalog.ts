@@ -15,10 +15,10 @@ import {
   type ProjectCatalogEntry,
   type ProjectFileSystem
 } from '@salplabs/ide-runtime/browser/hub'
-import { Cell } from '~/utils/cell'
-import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
-import { isFolderSelectionCancelled } from '../utils/folderSelection'
-import { canLocateProject } from '../utils/libraryCatalog'
+import { Cell } from '~/shared/cell'
+import { STARTUP_MARKS, markStartup } from '~/shared/startupMarks'
+import { isFolderSelectionCancelled } from './folderSelection'
+import { canLocateProject } from './library/libraryCatalog'
 import {
   checkNativeCatalog,
   loadDesktopRuntime,
@@ -28,8 +28,8 @@ import {
   normalizeNativePath,
   savedNativeCatalog,
   type CatalogListing
-} from '../utils/nativeProjects'
-import type { OpenProject } from '../utils/openProject'
+} from './nativeProjects'
+import type { ActiveProject } from './activeProject'
 
 export const messageOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause)
@@ -66,7 +66,7 @@ export function useProjectCatalog({
   isNative,
   initialProjectId
 }: {
-  openProject: OpenProject
+  openProject: Pick<ActiveProject, 'projectNow' | 'subscribeProjectChange' | 'close' | 'rename'>
   isNative: boolean
   initialProjectId?: string | null
 }) {
@@ -105,26 +105,17 @@ export function useProjectCatalog({
   const markProjectMissing = (id: string) =>
     updateProject(id, { permission: 'missing', valid: false, error: 'Project folder is missing.' })
 
-  /** The number of the last scan. A change of the catalog takes a number, too. */
-  let scanNumber = 0
-  let scan: AbortController | null = null
+  let firstScan = true
+  let scan: AbortController | undefined
   let catalogChanges = 0
-  /**
-   * Projects opened while a scan was running: that scan read the recents before
-   * the open saved its timestamp, so it lists them by this one. Scans started
-   * later read the saved timestamp themselves.
-   */
-  const openedDuringScan = new Map<string, { at: number; scan: number }>()
-  function withSessionOpens(
-    listed: ProjectCatalogEntry[],
-    listedBy: number
-  ): ProjectCatalogEntry[] {
+  // Only the running scan can have read recents before an open saved its timestamp.
+  const openedDuringScan = new Map<string, number>()
+  function withSessionOpens(listed: ProjectCatalogEntry[]): ProjectCatalogEntry[] {
     if (!openedDuringScan.size) return listed
     return listed
       .map(entry => {
-        const opened = openedDuringScan.get(entry.id)
-        if (!opened || opened.scan < listedBy || opened.at <= entry.lastOpenedAt) return entry
-        return { ...entry, lastOpenedAt: opened.at }
+        const at = openedDuringScan.get(entry.id)
+        return at !== undefined && at > entry.lastOpenedAt ? { ...entry, lastOpenedAt: at } : entry
       })
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
   }
@@ -141,8 +132,10 @@ export function useProjectCatalog({
   if (!isInitialPlanOpen) finishInitialPlan(null)
 
   function stopScan() {
-    scanNumber++
+    firstScan = false
     scan?.abort()
+    scan = undefined
+    openedDuringScan.clear()
   }
   onCleanup(() => {
     active = false
@@ -214,13 +207,12 @@ export function useProjectCatalog({
   }
 
   function showListing(listing: CatalogListing) {
-    projects.set(withSessionOpens(listing.projects, scanNumber))
+    projects.set(withSessionOpens(listing.projects))
     libraries.set(listing.libraries)
     if (scanState.now === 'loading') scanState.set('refreshing')
   }
 
-  async function scanNativeCatalog(signal: AbortSignal) {
-    const isFirst = scanNumber === 1
+  async function scanNativeCatalog(signal: AbortSignal, isFirst: boolean) {
     const desktop = await loadDesktopRuntime()
     markStartup(STARTUP_MARKS.desktopRuntimeLoaded)
     // Consume the launch copy even if a foreground action superseded the
@@ -243,10 +235,10 @@ export function useProjectCatalog({
     showListing(checked)
   }
 
-  async function scanWebCatalog(signal: AbortSignal) {
+  async function scanWebCatalog(signal: AbortSignal, isFirst: boolean) {
     // Read at entry, before this code had loaded. Later scans need fresh data.
     const taken = takeWebStartup()
-    const startup = scanNumber === 1 && taken?.projectId === initialProjectId ? taken : undefined
+    const startup = isFirst && taken?.projectId === initialProjectId ? taken : undefined
     const listing = await listWebCatalog({
       signal,
       metadata: startup?.catalog,
@@ -266,12 +258,13 @@ export function useProjectCatalog({
   /** Lists the projects again. A newer scan or a change of the catalog stops it. */
   async function refreshCatalog(): Promise<void> {
     if (!active || catalogChanges) return
+    const isFirst = firstScan
     stopScan()
     scan = new AbortController()
     const { signal } = scan
     if (scanState.now === 'idle') scanState.set('refreshing')
     try {
-      await (isNative ? scanNativeCatalog(signal) : scanWebCatalog(signal))
+      await (isNative ? scanNativeCatalog(signal, isFirst) : scanWebCatalog(signal, isFirst))
       if (signal.aborted) return
       scanError.set(null)
     } catch (cause) {
@@ -279,6 +272,8 @@ export function useProjectCatalog({
       finishInitialPlan(null)
       scanError.set(messageOf(cause))
     }
+    scan = undefined
+    openedDuringScan.clear()
     scanState.set('idle')
     markStartup(STARTUP_MARKS.catalogReady)
   }
@@ -304,8 +299,9 @@ export function useProjectCatalog({
   /** Mark a catalog project as just opened; `false` when the catalog does not list it. */
   function touchProject(id: string): boolean {
     if (!findProject(id)) return false
-    openedDuringScan.set(id, { at: Date.now(), scan: scanNumber })
-    projects.set(withSessionOpens(projects.now, scanNumber))
+    openedDuringScan.set(id, Date.now())
+    projects.set(withSessionOpens(projects.now))
+    if (!scan) openedDuringScan.clear()
     return true
   }
   onCleanup(

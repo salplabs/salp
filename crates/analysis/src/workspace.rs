@@ -8,10 +8,9 @@ use std::sync::Arc;
 
 use camino::Utf8Path;
 use futures_util::{future, stream, StreamExt};
-use salp_bedrock::BedrockProjectFile;
 use salp_fs::{normalize_slashes, ProjectFs};
 use salp_project_config::parse_project_config;
-pub use salp_workspace::{classify_workspace_path, WorkspacePathKind};
+use salp_workspace::{classify_workspace_path, ExtensionFiles, WorkspacePathKind};
 use salp_workspace::{
     discover_source_files, ExtensionManifests, ProjectLoaders, SourceContent, SourceSnapshot,
     WorkspaceSources,
@@ -39,6 +38,47 @@ pub fn accepts_workspace_change(path: &str, known: impl FnOnce() -> bool) -> boo
         && (salp_typescript::affects_input_selection(path)
             || matches!(relative.extension(), Some("json" | "jsonc"))
             || known())
+}
+
+/// What analysis needs from a file after discovery and exclusions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceInput {
+    Skip,
+    Text,
+    Path,
+    Bytes,
+}
+
+impl WorkspaceInput {
+    pub fn in_project(
+        path: &Utf8Path,
+        extensions: &ExtensionFiles,
+        loaders: &ProjectLoaders,
+    ) -> Self {
+        Self::from_kind(path, loaders.classify(path, extensions))
+    }
+
+    /// For hosts that only have a path, before a project is loaded.
+    pub fn builtin(path: &Utf8Path) -> Self {
+        Self::from_kind(path, classify_workspace_path(path))
+    }
+
+    /// The index reads the content of assets with NBT rules.
+    pub fn asset(path: &str) -> Self {
+        if salp_bedrock::indexes_binary_contents(path) {
+            Self::Bytes
+        } else {
+            Self::Path
+        }
+    }
+
+    fn from_kind(path: &Utf8Path, kind: WorkspacePathKind) -> Self {
+        match kind {
+            WorkspacePathKind::Skip => Self::Skip,
+            WorkspacePathKind::Text => Self::Text,
+            WorkspacePathKind::Asset => Self::asset(path.as_str()),
+        }
+    }
 }
 
 /// How many pack files to read concurrently while building a snapshot.
@@ -92,11 +132,23 @@ impl WorkspaceSnapshot {
         config_source: &str,
         snapshot: &SourceSnapshot,
     ) -> Self {
+        let extensions = ExtensionFiles::from_manifests(
+            snapshot
+                .entries()
+                .filter(|(path, _)| {
+                    path.as_str()
+                        .starts_with(salp_project_config::extension::EXTENSION_ROOT)
+                })
+                .filter_map(|(path, content)| Some((path.as_str(), content.text()?))),
+        );
+        let loaders = parse_project_config(config_source)
+            .map(|config| ProjectLoaders::new(&config, &extensions))
+            .unwrap_or_default();
         let mut files = Vec::with_capacity(snapshot.len());
         for (path, content) in snapshot.entries() {
             let path = path.as_str();
-            match classify_workspace_path(path.into()) {
-                WorkspacePathKind::Text => files.push(WorkspaceFileEntry {
+            match WorkspaceInput::in_project(path.into(), &extensions, &loaders) {
+                WorkspaceInput::Text => files.push(WorkspaceFileEntry {
                     bytes: None,
                     path: path.to_string(),
                     source: match content {
@@ -104,13 +156,14 @@ impl WorkspaceSnapshot {
                         SourceContent::Binary(_) => "".into(),
                     },
                 }),
-                WorkspacePathKind::Asset => files.push(WorkspaceFileEntry {
-                    bytes: salp_bedrock::indexes_binary_contents(path)
-                        .then(|| content.shared_bytes()),
-                    path: path.to_string(),
-                    source: "".into(),
-                }),
-                WorkspacePathKind::Skip => {}
+                kind @ (WorkspaceInput::Bytes | WorkspaceInput::Path) => {
+                    files.push(WorkspaceFileEntry {
+                        bytes: (kind == WorkspaceInput::Bytes).then(|| content.shared_bytes()),
+                        path: path.to_string(),
+                        source: "".into(),
+                    })
+                }
+                WorkspaceInput::Skip => {}
             }
         }
         Self {
@@ -121,65 +174,21 @@ impl WorkspaceSnapshot {
         }
         .normalized()
     }
-
-    /// Convert snapshot files into Bedrock project file entries, consuming `self`.
-    pub fn into_bedrock_files(self) -> Vec<BedrockProjectFile> {
-        self.files
-            .into_iter()
-            .map(|file| BedrockProjectFile {
-                path: file.path,
-                source: file.source,
-            })
-            .collect()
-    }
-
-    /// Convert snapshot files into Bedrock project file entries.
-    pub fn bedrock_files(&self) -> Vec<BedrockProjectFile> {
-        self.files
-            .iter()
-            .map(|file| BedrockProjectFile {
-                path: file.path.clone(),
-                source: file.source.clone(),
-            })
-            .collect()
-    }
 }
 
-/// How much of the workspace [`WorkspaceSources::capture`] should load.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CaptureScope {
-    /// Config only — no pack or script file I/O. Embedded hosts open an LSP
-    /// session immediately, then replace it with a full capture once indexing
-    /// finishes.
-    ConfigOnly,
-    /// Discover and read pack sources (and TypeScript inputs).
-    Packs,
-}
-
-/// Policy for [`WorkspaceSources::capture`].
+/// Configuration and error handling for a full [`capture`].
 #[derive(Debug, Clone, Copy)]
 pub struct CapturePolicy<'a> {
-    pub config_path: &'a Utf8Path,
-    pub best_effort: bool,
-    pub scope: CaptureScope,
+    config_path: &'a Utf8Path,
+    best_effort: bool,
     manifests: Option<&'a ExtensionManifests>,
 }
 
 impl<'a> CapturePolicy<'a> {
-    pub fn config_only() -> Self {
-        Self {
-            config_path: Utf8Path::new("config.json"),
-            best_effort: false,
-            scope: CaptureScope::ConfigOnly,
-            manifests: None,
-        }
-    }
-
     pub fn packs(config_path: &'a Utf8Path, best_effort: bool) -> Self {
         Self {
             config_path,
             best_effort,
-            scope: CaptureScope::Packs,
             manifests: None,
         }
     }
@@ -217,11 +226,7 @@ pub async fn capture_config_only(
 
 /// Capture a workspace revision through [`WorkspaceSources`].
 ///
-/// This is the public chooser API that replaces the former named loaders
-/// (`load_workspace_snapshot`, `load_workspace_config_snapshot`, …). Pass
-/// [`CapturePolicy::config_only`] for config-only seeds or
-/// [`CapturePolicy::packs`] for full discovery. Config-only callers can use
-/// [`capture_config_only`] directly when they have no sources owner.
+/// Use [`capture_config_only`] to open a session before pack discovery.
 pub async fn capture(
     sources: &WorkspaceSources,
     fs: &dyn ProjectFs,
@@ -229,10 +234,6 @@ pub async fn capture(
     policy: CapturePolicy<'_>,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<WorkspaceSnapshot, WorkspaceError> {
-    if matches!(policy.scope, CaptureScope::ConfigOnly) {
-        return capture_config_only(fs, root_uri, policy.config_path).await;
-    }
-
     let config_path = policy.config_path;
     let best_effort = policy.best_effort;
     let config_text = match sources.read_shared(fs, config_path).await {
@@ -321,18 +322,15 @@ pub async fn capture(
     let mut text_paths = Vec::new();
     let mut binary_paths = Vec::new();
     for path in paths {
-        match salp_workspace::classify_workspace_path_in(&path, &manifests.files) {
-            WorkspacePathKind::Text => text_paths.push(path),
-            WorkspacePathKind::Asset => {
-                if salp_bedrock::indexes_binary_contents(path.as_str()) {
+        match WorkspaceInput::in_project(&path, &manifests.files, &loaders) {
+            WorkspaceInput::Text => text_paths.push(path),
+            kind @ (WorkspaceInput::Path | WorkspaceInput::Bytes) => {
+                if kind == WorkspaceInput::Bytes {
                     binary_paths.push(path.clone());
                 }
-                files.insert(path.to_string(), salp_revision::Revision::default());
+                files.insert(path.into_string(), salp_revision::Revision::default());
             }
-            // What the project's own loaders read, so that an edit or a
-            // deletion shows that the last build is out of date.
-            WorkspacePathKind::Skip if loaders.reads(&path) => text_paths.push(path),
-            WorkspacePathKind::Skip => {}
+            WorkspaceInput::Skip => {}
         }
     }
     let total = text_paths.len();
@@ -482,7 +480,8 @@ pub fn relative_path_from_workspace_uri(root_uri: &str, file_uri: &str) -> Optio
 /// compares without ASCII case (a case-insensitive filesystem), and the
 /// path keeps the URI's spelling.
 pub(crate) fn relative_path_in(root_uri: &str, file_uri: &str, fold_case: bool) -> Option<String> {
-    let root = root_uri.trim_end_matches('/');
+    let root = crate::documents::file_uri_without_suffix(root_uri).trim_end_matches('/');
+    let file_uri = crate::documents::file_uri_without_suffix(file_uri);
     if file_uri == root || (fold_case && file_uri.eq_ignore_ascii_case(root)) {
         return Some(String::new());
     }
@@ -526,7 +525,9 @@ fn same_segment(index: usize, a: &str, b: &str) -> bool {
 }
 
 pub(crate) fn normalize_root_uri(root_uri: &str) -> String {
-    root_uri.trim_end_matches('/').to_owned()
+    crate::documents::file_uri_without_suffix(root_uri)
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 fn uri_path_segments(uri: &str) -> (bool, impl Iterator<Item = std::borrow::Cow<'_, str>>) {
@@ -900,6 +901,26 @@ mod tests {
     }
 
     #[test]
+    fn file_uri_suffixes_do_not_change_the_file() {
+        for suffix in ["?rev=1", "#line=2", "?rev=1#fragment", "#x?y"] {
+            let uri = format!("file:///project/a%3F%23.ts{suffix}");
+            assert_eq!(
+                relative_path_from_workspace_uri("file:///project", &uri).as_deref(),
+                Some("a?#.ts")
+            );
+            assert_eq!(crate::documents::uri_path_string(&uri), "/project/a?#.ts");
+            assert_eq!(crate::Language::detect(&uri, ""), crate::Language::Script);
+            let root = format!("file://server/share/{suffix}");
+            let file = join_workspace_uri(&root, "a?#.ts");
+            assert_eq!(file, "file://server/share/a%3F%23.ts");
+            assert_eq!(
+                relative_path_from_workspace_uri(&root, &file).as_deref(),
+                Some("a?#.ts")
+            );
+        }
+    }
+
+    #[test]
     fn uri_helpers_encode_query_like_names() {
         let root = "file:///salp/workspace/demo";
         let uri = join_workspace_uri(root, "BP/weird?name.json");
@@ -974,8 +995,6 @@ mod tests {
         let seeded = WorkspaceSnapshot::from_source_snapshot("file:///project", "{}", &captured);
         assert_eq!(seeded.revision, captured.revision);
         assert!(seeded.files[0].source.same(&text));
-        assert!(seeded.bedrock_files()[0].source.same(&text));
-        assert!(seeded.into_bedrock_files()[0].source.same(&text));
     }
 
     #[test]
@@ -1004,10 +1023,6 @@ mod tests {
         assert_eq!(normalized.revision, 41);
         assert_eq!(normalized.files[0].path, "BP/a.json");
         assert!(normalized.files.iter().all(|file| file.source.same(&text)));
-        assert!(normalized
-            .into_bedrock_files()
-            .iter()
-            .all(|file| file.source.same(&text)));
     }
 
     #[tokio::test]

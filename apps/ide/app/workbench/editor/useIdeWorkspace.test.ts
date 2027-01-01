@@ -2,19 +2,19 @@ import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { Tape } from '@salplabs/json-source/tape'
 import { Text } from '@salplabs/pegea/document'
-import { createResourceCollection } from '../resources/resourceCollection'
+import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { describe, expect, it, vi } from 'vitest'
 import { createEffect, createMemo } from '@solidjs/signals'
-import { whenSettled as settledTick } from '~/runtime/settled'
-import { createLifetime } from '~/runtime/owner'
+import { whenSettled as settledTick } from '~/shared/settled'
+import { createLifetime } from '~/shared/owner'
 import { useIdeWorkspace } from './useIdeWorkspace'
-import { createDocumentResource } from '../resources/editorResources'
-import { EditorResourceRegistry } from '../resources/editorResourceStore'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
+import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { TabHost } from './tabHost'
 import { createFlowTab } from '~/features/flow/flowContracts'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
-import { hasRunningWorkNow, trackResourceWork } from '../resources/resourcePendingWork'
-import { createDiffTab, createFileTab, createMediaTab } from './ideTabs'
+import { hasRunningWorkNow, trackResourceWork } from '~/workbench/resources/resourcePendingWork'
+import { createDiffTab, createFileTab, createMediaTab } from '~/workbench/tabs/ideTabs'
 import {
   createFeatureCompositeProbe,
   reuseFeatureCompositeProbe,
@@ -1098,4 +1098,51 @@ describe('resource-owned Save All', () => {
     })
     expect(workspace.dirtyCount()).toBe(1)
   })
+})
+
+it('releases documents and installs fresh services even when clearing groups fails', async () => {
+  const workspace = useIdeWorkspace()
+  workspace.provideServices(() => editorServices({}))
+  const previous = workspace.controller
+  const services = workspace.resources.services
+  workspace.openInBackground({ path: 'old.ts', content: 'old' })
+  const groups = workspace.groupStore
+  const clear = groups.clear.bind(groups)
+  const failure = new Error('group listener failed')
+  vi.spyOn(groups, 'clear').mockImplementationOnce(() => {
+    clear()
+    throw failure
+  })
+  await expect(workspace.disposeActivation()).rejects.toBe(failure)
+  expect(workspace.controller).not.toBe(previous)
+  expect(workspace.resources.services).not.toBe(services)
+  expect(workspace.resources.list()).toEqual([])
+  await workspace.disposeActivation()
+})
+
+it('drains a project once when disposal overlaps a close', async () => {
+  const workspace = useIdeWorkspace()
+  const gate = Promise.withResolvers<void>()
+  const drain = vi.spyOn(workspace.controller, 'flush').mockReturnValue(gate.promise)
+  const clear = vi.spyOn(workspace.tabHost, 'clear')
+  const first = workspace.disposeActivation()
+  const second = workspace.disposeActivation()
+  gate.resolve()
+  await Promise.all([first, second])
+  expect(drain).toHaveBeenCalledOnce()
+  expect(clear).toHaveBeenCalledOnce()
+})
+
+it('pins a preview on the first edit without scanning tabs on every later key', async () => {
+  const workspace = useIdeWorkspace()
+  const { tab, active } = workspace.open({ path: 'notes.ts', content: '', preview: true })
+  const file = active.document
+  const type = () => file.edit({ changes: [{ from: 0, to: 0, insert: file.text.create('a') }] })
+  type()
+  expect(tab.preview).toBe(false)
+  await vi.waitFor(() => expect(workspace.resources.unsaved().has(active)).toBe(true))
+  const list = vi.spyOn(workspace.groupStore, 'listTabs')
+  type()
+  expect(list).not.toHaveBeenCalled()
+  await workspace.disposeActivation()
 })

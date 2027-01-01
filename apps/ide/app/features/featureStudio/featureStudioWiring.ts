@@ -1,9 +1,10 @@
-import type { ThumbnailContext, ThumbnailDrawers } from '~/shared/preview/featureThumbnails'
-import { captureProjectOperation } from '~/utils/projectOperation'
-import { projectMetadataIo } from '~/utils/projectMetadata'
+import type { ThumbnailContext, ThumbnailDrawers } from '~/workbench/preview/featureThumbnails'
+import { captureProjectOperation } from '~/project/projectOperation'
+import { projectMetadataIo } from '~/project/projectMetadata'
 import { createFeaturePinStore, FEATURE_PINS_FILE, type PinChange } from './featurePins'
-import type { NotificationSink } from '~/utils/notifications'
+import type { NotificationSink } from '~/shell/notifications/notifications'
 import { createFeatureDuplicate } from './featureDuplicate'
+import { createFeatureStudioTab } from './featureStudioTab'
 import { useFeatureStudio, type FeatureStudioOptions } from './useFeatureStudio'
 
 /**
@@ -58,7 +59,7 @@ export function useFeatureStudioWiring(
     if (listeners.size) for (const listener of [...listeners]) listener(request)
     else pending = request
     options.showEditor()
-    documents.openFeatureStudio()
+    documents.openEditorTab(createFeatureStudioTab())
   }
 
   /**

@@ -2,7 +2,7 @@ import { nodeAt, type GraphView } from '@salplabs/catena'
 import { FRAME, kindOf, leftPin, NONE } from '@salplabs/catena/graph'
 import { FONT_SIZE, MOST_DETAIL, TEXT_INSET } from '@salplabs/catena/scene'
 import { COMPONENT, EVENT, STEPS, type FlowDocument, type Point } from '@salplabs/editor-flow'
-import { Cell } from '~/utils/cell'
+import { Cell } from '~/shared/cell'
 import { isKind, titleOf } from './flowCards'
 
 /** The size of a button in a header, and how far it is from the pin at the right, on the canvas. */

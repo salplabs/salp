@@ -1,6 +1,6 @@
-import { taskProgress, type ProgressTask } from '~/shared/taskProgress'
+import { taskProgress, type ProgressTask } from '~/shell/taskProgress'
 import { importProjectMcaddon, portableFolderName } from '@salplabs/ide-runtime/browser'
-import { createMemo, getOwner, onCleanup, refresh, runWithOwner, until } from '@solidjs/signals'
+import { createMemo, onCleanup } from '@solidjs/signals'
 import {
   chooseProjectFolder,
   createHostRuntimePorts,
@@ -16,28 +16,28 @@ import {
   type ConfirmFolderSetup,
   type OpenedProject,
   type SalpBuildMode,
-  type SessionConfiguration,
   type ScaffoldCatalog,
   type ScaffoldOptions
 } from '@salplabs/ide-runtime/browser/hub'
-import { Cell } from '~/utils/cell'
+import { DEFAULT_PROFILE } from '~/builds/buildProfiles'
+import { Cell } from '~/shared/cell'
 import { messageOf, useProjectCatalog } from './useProjectCatalog'
-import { isFolderSelectionCancelled } from '../utils/folderSelection'
-import type { CreateProjectResult } from '../utils/libraryTypes'
+import { isFolderSelectionCancelled } from './folderSelection'
+import type { CreateProjectResult } from './library/libraryTypes'
 import {
   joinNativePath,
   loadDesktopRuntime,
   missingFolderMessage,
   nativeFolderExists,
   nativeFolderName
-} from '../utils/nativeProjects'
-import type { OpenProject } from '../utils/openProject'
-import { trackProjectWrites } from '../utils/projectWrites'
-import { STARTUP_MARKS, markStartup } from '~/utils/startupMarks'
+} from './nativeProjects'
+import type { ActiveProject } from './activeProject'
+import { trackProjectWrites } from './projectWrites'
+import { STARTUP_MARKS, markStartup } from '~/shared/startupMarks'
 
-export type ProjectWorkspaceOptions = {
+type ProjectWorkspaceOptions = {
   initialProjectId?: string | null
-  openProject: OpenProject
+  openProject: ActiveProject
   /** Asks before an opened folder of packs gets a `config.json`. Without it, none does. */
   confirmFolderSetup?: ConfirmFolderSetup
 }
@@ -55,16 +55,13 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     initialProjectId: options.initialProjectId
   })
   const { libraries, findProject, load, setError, reportUnlessCancelled, catalogAction } = catalog
-  const buildMode = new Cell<SalpBuildMode>('debug')
-  const buildProfile = new Cell('dev')
+  const modeNow = () => projectNow()?.buildMode ?? 'debug'
   const scaffoldCatalog = new Cell<ScaffoldCatalog | null>(null)
   const hub = hubCapabilities()
-  const owner = getOwner()
 
   onCleanup(
     openProject.subscribeProjectChange((_previous, next) => {
       if (!next) return
-      buildMode.set(next.buildMode)
       markStartup(STARTUP_MARKS.projectActivated)
     })
   )
@@ -77,37 +74,32 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       .catch(cause => console.error('[salp] Could not close project on disposal.', cause))
   })
 
-  let creationCatalog: Promise<ScaffoldCatalog> | undefined
-  let creationFailed = false
-  const creationRead = createMemo<ScaffoldCatalog | null>(() => loadScaffoldCatalog(), {
-    lazy: true,
-    loadingValue: null
-  })
+  let loadingScaffold: Promise<ScaffoldCatalog> | undefined
+  let retryScaffold = false
   function ensureScaffoldCatalog(): Promise<ScaffoldCatalog> {
     if (scaffoldCatalog.now) return Promise.resolve(scaffoldCatalog.now)
-    if (creationCatalog) return creationCatalog
-    const pending = (async () => {
-      if (creationFailed) {
-        // Without this, failing again with the same message shows no new toast.
-        setError(null)
-        void refresh(creationRead).catch(() => {})
-      }
-      const loaded = await runWithOwner(owner, () => until(() => creationRead() ?? undefined))
-      if (!active) throw new DOMException('Project workspace closed', 'AbortError')
-      scaffoldCatalog.set(loaded)
-      creationFailed = false
-      return loaded
-    })()
-      .catch(err => {
-        creationFailed = true
-        if (active) setError(messageOf(err))
-        throw err
+    if (loadingScaffold) return loadingScaffold
+    // Clear the last failure so an identical error on retry gets another toast.
+    if (retryScaffold) setError(null)
+    loadingScaffold = loadScaffoldCatalog()
+      .then(loaded => {
+        checkWindow()
+        scaffoldCatalog.set(loaded)
+        return loaded
+      })
+      .catch(cause => {
+        retryScaffold = true
+        if (active) setError(messageOf(cause))
+        throw cause
       })
       .finally(() => {
-        if (creationCatalog === pending) creationCatalog = undefined
+        loadingScaffold = undefined
       })
-    creationCatalog = pending
-    return pending
+    return loadingScaffold
+  }
+
+  function checkWindow() {
+    if (!active) throw new DOMException('Project workspace closed', 'AbortError')
   }
 
   /**
@@ -115,6 +107,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
    * this one obsolete, so first let the user choose a folder, which they can cancel.
    */
   function beginOpening() {
+    checkWindow()
     const activate = openProject.begin()
     return (opened: OpenedProject) => {
       trackProjectWrites(opened)
@@ -122,13 +115,16 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     }
   }
 
-  const openNativeSession = (path: string) =>
-    projectSession.open({ kind: 'native', path }, { mode: buildMode.now })
+  async function openNativeSession(path: string) {
+    const mode = modeNow()
+    const session = await projectSession.open({ kind: 'native', path }, { mode })
+    return { session, buildMode: mode }
+  }
 
   async function nativeProject(
     path: string,
     entry: { id: string; name: string; libraryId?: string },
-    session: OpenedProject['session']
+    opened: Pick<OpenedProject, 'session' | 'buildMode'>
   ): Promise<OpenedProject> {
     const desktop = await loadDesktopRuntime()
     return {
@@ -139,8 +135,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       libraryId: entry.libraryId,
       fs: desktop.createNativeFileSystem(path),
       git: desktop.createNativeGit(path),
-      session,
-      buildMode: buildMode.now
+      ...opened
     }
   }
 
@@ -151,13 +146,13 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   ): Promise<OpenedProject> {
     const opening = openNativeSession(path)
     try {
-      const [session, { id, name }] = await Promise.all([
+      const [opened, { id, name }] = await Promise.all([
         opening,
         catalog.saveNativeProject(path, added.name)
       ])
-      return await nativeProject(path, { id, name, libraryId: added.libraryId }, session)
+      return await nativeProject(path, { id, name, libraryId: added.libraryId }, opened)
     } catch (error) {
-      await opening.then(session => session.dispose()).catch(() => {})
+      await opening.then(({ session }) => session.dispose()).catch(() => {})
       throw error
     }
   }
@@ -165,6 +160,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   async function chooseNativeFolder(): Promise<string> {
     const desktop = await loadDesktopRuntime()
     const path = await desktop.pickNativeProjectDirectory()
+    checkWindow()
     if (!(await desktop.createNativeFileSystem(path).exists('config.json'))) {
       await setUpFolder({
         name: nativeFolderName(path) ?? path,
@@ -182,7 +178,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       return () => openNativeFolder(path)
     }
     const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup)
-    return () => openDirectFolder(folder, { mode: buildMode.now })
+    return () => openDirectFolder(folder, { mode: modeNow() })
   }
 
   /** `dropped` is a directory handle from a drag-and-drop; desktop builds always use the native picker. */
@@ -233,7 +229,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   const createBrowserProject = (scaffold: ScaffoldOptions) =>
     create(scaffold.name, async start => {
       const task = start('Scaffolding project files')
-      const created = await createOpfsProject(scaffold.name, scaffold, { mode: buildMode.now })
+      const created = await createOpfsProject(scaffold.name, scaffold, { mode: modeNow() })
       task.update(OPENING_CREATED)
       return created
     })
@@ -253,7 +249,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       const task = start('Scaffolding project files in linked folder')
       if (!isNative) {
         const created = await createLibraryProject(libraryId, scaffold.name, scaffold, {
-          mode: buildMode.now
+          mode: modeNow()
         })
         task.update(OPENING_CREATED)
         return created
@@ -307,7 +303,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
           imported = await openNativeFolder(folder.path, folder)
         } else {
           const importing = start()
-          imported = await importArchiveProject(name, bytes, { mode: buildMode.now })
+          imported = await importArchiveProject(name, bytes, { mode: modeNow() })
           importing.update(opening)
         }
         return (await activate?.(imported)) ? imported : null
@@ -331,14 +327,14 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       catalog.markProjectMissing(id)
       throw new Error(missingFolderMessage(entry))
     }
-    const [session, desktop] = await Promise.all([openNativeSession(path), loadDesktopRuntime()])
+    const [opened, desktop] = await Promise.all([openNativeSession(path), loadDesktopRuntime()])
     // Update recents metadata in the background so project activation is not stalled by disk I/O.
     void desktop
       .saveNativeRecentProject({ id, name, path, lastOpenedAt: Date.now(), createdAt })
       .catch(cause => {
         console.warn('[salp] Failed to update recent native project timestamp.', cause)
       })
-    return nativeProject(path, entry, session)
+    return nativeProject(path, entry, opened)
   }
 
   function openFromCatalog(id: string, checked?: CheckedWebProject): Promise<void> {
@@ -348,7 +344,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
         await activate(
           isNative
             ? await openNativeEntry(id)
-            : await openCatalogProject(id, { mode: buildMode.now }, checked)
+            : await openCatalogProject(id, { mode: modeNow() }, checked)
         )
       } catch (cause) {
         setError(messageOf(cause))
@@ -401,52 +397,13 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     onCleanup(() => window.removeEventListener('focus', onFocus))
   }
 
-  /**
-   * Changes the session of the open project in place. It keeps its sources, overlays and caches, so
-   * editors and language services stay as they are. Returns false if another project opened meanwhile,
-   * which has its own settings.
-   */
-  async function changeSession(
-    change: (session: OpenedProject['session']) => Promise<unknown>,
-    next: Partial<Pick<OpenedProject, 'buildMode' | 'buildProfile'>>
-  ): Promise<boolean> {
-    const current = projectNow()
-    if (!current) return true
+  async function setBuildProfile(profile: string, mode: SalpBuildMode, targets?: string[]) {
     try {
-      await change(current.session)
+      await openProject.configureSession(targets ? { profile, targets } : { profile }, mode)
     } catch (cause) {
-      // The session keeps its previous settings; say why the selector did not change.
       setError(messageOf(cause))
       throw cause
     }
-    if (projectNow() !== current) return false
-    Object.assign(current, next)
-    return true
-  }
-
-  async function setBuildMode(mode: SalpBuildMode) {
-    if (await changeSession(session => session.setMode(mode), { buildMode: mode }))
-      buildMode.set(mode)
-  }
-
-  /**
-   * Switch the open session to `profile`, whose compile mode is `mode`, applying
-   * `configuration` (the profile's own targets by default).
-   */
-  async function setBuildProfile(
-    profile: string,
-    mode: SalpBuildMode,
-    configuration: SessionConfiguration = { profile }
-  ) {
-    const next = { buildMode: mode, buildProfile: profile }
-    if (!(await changeSession(session => session.configure(configuration), next))) return
-    buildProfile.set(profile)
-    buildMode.set(mode)
-  }
-
-  /** Change the open session's profile, targets or one-off overwrite rules in place. */
-  async function configureSession(configuration: SessionConfiguration) {
-    await projectNow()?.session.configure(configuration)
   }
 
   return {
@@ -468,11 +425,11 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     ...catalog.library,
     scaffoldCatalog: () => scaffoldCatalog.value,
     ensureScaffoldCatalog,
-    buildMode: () => buildMode.value,
-    buildProfile: () => buildProfile.value,
-    setBuildMode,
+    buildMode: createMemo(() => openProject.buildSettings()?.buildMode ?? 'debug'),
+    buildProfile: createMemo(() => openProject.buildSettings()?.buildProfile ?? DEFAULT_PROFILE),
     setBuildProfile,
-    configureSession,
+    configureSession: openProject.configureSession,
+    configurationNow: openProject.configurationNow,
     openProject: open,
     openFolder: catalogAction(openFolder),
     createBrowserProject: catalogAction(createBrowserProject),

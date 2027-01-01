@@ -1,24 +1,44 @@
 import { createMemo, createSignal, runWithOwner } from '@solidjs/signals'
-import { isReadonlyResourcePath } from '../resources/resourceAccess'
+import { createActiveProject } from '~/project/activeProject'
+import type { OpenedFileStore } from '~/files/openedFiles'
 import { WorkspaceController } from '@salplabs/ide-core/workspace'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
-import type { DocumentResource } from '../resources/editorResources'
-import type { DiscardedEdits } from '../resources/discardedEdits'
-import type { EditorServices } from '../resources/editorServices'
-import { EditorGroupStore, type EditorDocumentInput, type EditorTabOpenOptions } from './ideGroups'
-import type { IdeTab, IdeSourceDocumentTab } from './ideTabs'
-import type { TabStateStore } from './tabState'
+import type { DocumentResource } from '~/workbench/resources/editorResources'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
+import type { EditorServices } from '~/workbench/resources/editorServices'
+import {
+  EditorGroupStore,
+  type EditorDocumentInput,
+  type EditorTabOpenOptions
+} from '~/workbench/tabs/ideGroups'
+import { createAgentReviewTab, createAgentTab } from '~/workbench/agent/agentContracts'
+import {
+  createFileTab,
+  createDiffTab,
+  createMediaTab,
+  type IdeTab,
+  type IdeSourceDocumentTab
+} from '~/workbench/tabs/ideTabs'
+import type { TabStateStore } from '~/workbench/tabs/tabState'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
-import { studioFileMoves } from '~/utils/studioFiles'
+import { studioFileMoves } from './studioFiles'
+import { editorCatalog } from './editorCatalog'
 import { TabHost } from './tabHost'
-import { editsFiles, followsFile } from './tabs'
-import { flushResourceWork, hasRunningWorkNow } from '../resources/resourcePendingWork'
-import { isUnsavedNow, type UnsavedScope } from './unsavedWork'
+import { editsFiles, followsFile } from '~/workbench/tabs/tabs'
+import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
+import { isUnsavedNow, type UnsavedScope } from '~/workbench/recovery/unsavedWork'
 
 /** The open project, or the files without one. */
 export type ProjectController = WorkspaceController<OpenedProject>
 
-export type IdeWorkspaceOptions = {
+export type EditorDocuments = Omit<
+  ReturnType<typeof useIdeWorkspace>,
+  'startProject' | 'disposeActivation'
+>
+
+type IdeWorkspaceOptions = {
+  openedFiles?: Pick<OpenedFileStore, 'clear'>
+  clearClipboards?(): void
   tabState?: TabStateStore
   tabHost?: TabHost
 }
@@ -28,50 +48,29 @@ export type IdeWorkspaceOptions = {
  * the tabs and their order, and `tabHost` the editors of the tabs.
  */
 export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWorkspaceOptions) {
+  const { documents } = createEditorWorkspace(options)
+  if (initial) for (const input of initial) documents.open(input)
+  return documents
+}
+
+export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
   const groups = new EditorGroupStore({
     sourcePaths: tab => tabHost.sourcePaths(tab),
     isDirtyNow: id => tabHost.isDirtyNow(id)
   })
-  const tabHost = options?.tabHost ?? new TabHost({ state: options?.tabState })
-  tabHost.configureTabs(
-    () => groups.listTabs(),
-    id => {
-      groups.pinTab(id)
-    }
-  )
+  const tabHost =
+    options?.tabHost ?? new TabHost({ state: options?.tabState, registry: editorCatalog() })
+  tabHost.configureTabs(() => groups.listTabs(), groups)
   const tabState = tabHost.state
   const { resources, unsavedWork } = tabHost
   let historyVersion = 0
   const [historyRevision, setHistoryRevision] = createSignal(0)
-  const [activationRevision, setActivationRevision] = createSignal(0)
   const changedHistory = () => {
     historyVersion++
     runWithOwner(null, () => setHistoryRevision(historyVersion))
   }
-  const activationListeners = new Set<() => void>()
-  /**
-   * Calls `listener` when the open project ends, before its documents close, and when another one or
-   * none takes its place.
-   */
-  function subscribeActivation(listener: () => void): () => void {
-    activationListeners.add(listener)
-    return () => {
-      activationListeners.delete(listener)
-    }
-  }
-  function notifyActivation(): void {
-    const errors: unknown[] = []
-    for (const listener of [...activationListeners]) {
-      try {
-        listener()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-    if (errors.length) throw new AggregateError(errors, 'Could not change the open project')
-  }
   const controllerPorts = {
-    isReadonly: isReadonlyResourcePath,
+    isReadonly: resources.isReadonly,
     resources: () => resources.list(),
     flushResource: flushResourceWork,
     hasPendingResourceWork: hasRunningWorkNow,
@@ -82,17 +81,34 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     },
     readText: (path: string) => resources.services.readExternalText(path)
   }
-  let controller = new WorkspaceController<OpenedProject>(controllerPorts)
   let createServices: ((controller: ProjectController) => EditorServices) | undefined
+  const activeProject = createActiveProject(
+    {
+      createController: project => new WorkspaceController(controllerPorts, project),
+      readResourceSource,
+      bind(controller) {
+        if (createServices) resources.bindServices(createServices(controller))
+        changedHistory()
+      },
+      clear: [
+        () => groups.clear(),
+        () => tabHost.clear(),
+        () => tabState.clear(),
+        () => resources.retireServices()
+      ],
+      clearClipboards: options?.clearClipboards
+    },
+    options?.openedFiles
+  )
 
   /** Every project gets its own services, and the files without a project get theirs. */
   function provideServices(create: (controller: ProjectController) => EditorServices): void {
     createServices = create
-    resources.bindServices(create(controller))
+    resources.bindServices(create(activeProject.controller))
   }
 
   async function saveAll(prepare?: () => Promise<void>): Promise<void> {
-    const owner = controller
+    const owner = activeProject.controller
     const operation = owner.captureOperation()
     await owner.saveAll({
       prepare,
@@ -152,15 +168,13 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return state.tabs.find(tab => tab.id === active) ?? null
   })
 
-  if (initial) for (const input of initial) open(input)
-
   function releaseTab(tab: IdeTab): void {
     if (editsFiles(tab))
       for (const path of tabHost.ownedPaths(tab)) {
         if (groups.referencesPath(path)) continue
         resources.drop(path)
         // Saved bytes can be read from disk again.
-        controller.sources.invalidate(path)
+        activeProject.controller.sources.invalidate(path)
       }
   }
 
@@ -184,7 +198,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     const handle = openDocument(input)
     try {
       const { tab } = openAndSync(() =>
-        groups.openFileInFocused(path, { preview, activate, readonly })
+        groups.openTab(createFileTab({ path, preview, readonly }), undefined, { activate })
       )
       return { active: handle.resource, tab }
     } finally {
@@ -213,16 +227,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     staged: boolean
     title?: string
   }) {
-    return openAndSync(() =>
-      groups.openDiffInFocused(input.path, input.patch, {
-        originalPath: input.originalPath,
-        original: input.original,
-        modified: input.modified,
-        texture: input.texture,
-        staged: input.staged,
-        title: input.title
-      })
-    )
+    return openAndSync(() => groups.openTab(createDiffTab(input)))
   }
 
   function openEditorTab<T extends IdeTab & { path: string }>(
@@ -230,26 +235,24 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     reuse?: ((tab: T) => void) | ((tab: T) => boolean),
     options?: EditorTabOpenOptions & { preserveViewIdentity?: boolean }
   ) {
-    return openAndSync(() => groups.openEditorInFocused(candidate, reuse, options))
+    return openAndSync(() => groups.openTab(candidate, reuse, options))
   }
 
   function openMedia({
     path,
     ...options
   }: { path: string; preview?: boolean } & EditorTabOpenOptions) {
-    return openAndSync(() => groups.openMediaInFocused(path, options))
+    return openAndSync(() =>
+      groups.openTab(createMediaTab({ path, preview: options.preview }), undefined, options)
+    )
   }
 
   function openAgentThread(input: { threadId: string; title: string }) {
-    return openAndSync(() => groups.openAgentInFocused(input.threadId, input.title))
-  }
-
-  function openFeatureStudio() {
-    return openAndSync(() => groups.openFeatureStudioInFocused())
+    return openAndSync(() => groups.openTab(createAgentTab(input)))
   }
 
   function openAgentReview(input: { threadId: string; file: string }) {
-    return openAndSync(() => groups.openAgentReviewInFocused(input.threadId, input.file))
+    return openAndSync(() => groups.openTab(createAgentReviewTab(input)))
   }
 
   function closeAgentThread(threadId: string) {
@@ -266,8 +269,8 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   ) {
     const handle = openDocument(input)
     try {
-      return groups.openSourceEditorInFocused(createTab(handle.resource), {
-        reuseAcrossGroups: input.reuseAcrossGroups,
+      return groups.openTab(createTab(handle.resource), undefined, {
+        source: input.reuseAcrossGroups === false ? 'focused' : 'workspace',
         activate: input.activate
       })
     } finally {
@@ -283,21 +286,12 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return tab
   }
 
-  /** The old paths of files and folders that were moved or deleted, oldest first. */
-  const goneFrom: string[] = []
-
-  /** Returns whether the file is still at this path, also if no editor has it open yet. */
-  function captureLocation(path: string): () => boolean {
-    const known = goneFrom.length
-    return () => !goneFrom.slice(known).some(from => documentPathSuffix(path, from) !== null)
-  }
-
   /**
    * Closes the tabs and documents of a file or folder that was deleted. Unsaved changes that aren't
    * in `discarded` keep theirs open, also when they are in another file that only such a tab has.
    */
   function closeDeleted(path: string, discarded?: DiscardedEdits): void {
-    goneFrom.push(path)
+    resources.removed(path)
     const isUndecided = (scope: UnsavedScope) =>
       unsavedWork.filesNow(scope).some(file => !discarded?.includes(file))
     for (const tab of groups.listTabs()) {
@@ -337,13 +331,12 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 
   /** The open resources, the tabs and the unsaved bytes that previews and builds read. */
   function move(from: string, to: string, adoptReadonly = false) {
-    goneFrom.push(from)
     const remapTabs = () => {
       if (adoptReadonly) for (const tab of tabsAt(from)) tab.readonly = false
       groups.remapPath(from, to)
     }
     tabHost.remapPaths(from, to, remapTabs, adoptReadonly)
-    controller.sources.remap(from, to)
+    activeProject.controller.sources.remap(from, to)
   }
 
   /**
@@ -357,61 +350,17 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return isShown
   }
 
-  /** `disposeActivation` has closed the previous project. Files opened since then stay open. */
-  function startProject(project: OpenedProject | null): void {
-    controller.close()
-    controller = new WorkspaceController(controllerPorts, project)
-    if (createServices) resources.bindServices(createServices(controller))
-    runWithOwner(null, () => setActivationRevision(previous => previous + 1))
-    changedHistory()
-    notifyActivation()
-  }
-
-  /** Stops all work of the open project, or of the files without one. They are still open. */
-  function endProject(): void {
-    if (controller.signal.aborted) return
-    controller.end()
-    notifyActivation()
-  }
-
-  /**
-   * Ends the open project and closes its documents and tabs, once they have finished. Afterwards no
-   * project is open, even if this fails.
-   */
-  async function disposeActivation(): Promise<void> {
-    const failures: unknown[] = []
-    const attempt = async (step: () => void | Promise<void>) => {
-      try {
-        await step()
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-    await attempt(endProject)
-    await attempt(() => controller.flush())
-    controller.close()
-    groups.clear()
-    await attempt(() => tabHost.clear())
-    tabState.clear()
-    resources.retireServices()
-    await attempt(() => startProject(null))
-    if (failures.length === 1) throw failures[0]
-    if (failures.length)
-      throw new AggregateError(failures, 'Could not dispose workspace activation')
-  }
-
-  return {
+  const documents = {
     get controller() {
-      return controller
+      return activeProject.controller
     },
     historyRevision,
-    activationRevision,
-    subscribeActivation,
+    activationRevision: activeProject.activationRevision,
+    subscribeActivation: activeProject.onEnd,
     provideServices,
     saveAll,
-    startProject,
-    endProject,
-    disposeActivation,
+    startProject: activeProject.startProject,
+    disposeActivation: activeProject.disposeActivation,
     /** General-purpose state API for UI associated with a tab. */
     tabState,
     resources,
@@ -427,12 +376,10 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     openEditorTab,
     openAgentThread,
     openAgentReview,
-    openFeatureStudio,
     closeAgentThread,
     openSourceEditor,
     closeTab,
     closeDeleted,
-    captureLocation,
     showFile,
     setActiveTab: groups.setActive.bind(groups),
     focusGroup: groups.focusGroup.bind(groups),
@@ -456,4 +403,5 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     groupStore: groups,
     tabHost
   }
+  return { documents, activeProject }
 }

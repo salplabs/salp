@@ -1,4 +1,4 @@
-import { whenSettled } from '~/runtime/settled'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
 import { TabHost } from '~/workbench/editor/tabHost'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
@@ -11,11 +11,11 @@ import {
 import {
   serverBlockSessionDefinition,
   serverEntitySessionDefinition
-} from '../serverPreview/serverPreviewSessionDefinitions'
+} from '~/features/serverPreview/serverPreviewSessionDefinitions'
 import {
   createServerEntityPreviewTab,
   createServerBlockPreviewTab
-} from '../serverPreview/serverPreviewContracts'
+} from '~/features/serverPreview/serverPreviewContracts'
 
 const selection = (suffix: string) => ({
   geometries: [`first-${suffix}`, `second-${suffix}`],

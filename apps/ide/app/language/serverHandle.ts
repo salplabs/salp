@@ -4,7 +4,7 @@ import {
   type LanguageServerConnection
 } from '@salplabs/ide-runtime/browser'
 import { untilAborted } from '@salplabs/task-queue'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { IdeLanguageClient } from './client/ideLanguageClient'
 
 /**
  * The one language server of the window, also while it opens or ends. The next one opens only after
@@ -13,15 +13,11 @@ import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
 export function createServerHandle() {
   let connection: LanguageServerConnection | null = null
   let client: IdeLanguageClient | null = null
-  /** Ends the server that is opening. */
-  let opening: AbortController | null = null
   /** What is still ending. Rejects if something could not be released. */
   const releases = new Set<Promise<void>>()
 
   /** Ends the server, also one that is still opening, and fails only if that failed. */
   async function close() {
-    opening?.abort()
-    opening = null
     if (client || connection) releases.add(release(client, connection))
     client = null
     connection = null
@@ -35,18 +31,16 @@ export function createServerHandle() {
   }
 
   /**
-   * Opens a server and keeps it once `clientModule` has loaded. Until then `close()` ends it, and
-   * doesn't wait for a host that never answers.
+   * Opens a server and keeps it once `clientModule` has loaded. Aborting the attempt
+   * also ends the wait for a host that never answers.
    */
   async function open(
-    options: Omit<Parameters<typeof openLanguageServer>[0], 'signal'>,
+    options: Parameters<typeof openLanguageServer>[0] & { signal: AbortSignal },
     clientModule: Promise<unknown>
   ): Promise<LanguageServerConnection> {
-    const current = new AbortController()
-    opening = current
-    const { signal } = current
+    const { signal } = options
     const opened = (async () => {
-      const lsp = await openLanguageServer({ ...options, signal })
+      const lsp = await openLanguageServer(options)
       try {
         await untilAborted(clientModule, signal)
         signal.throwIfAborted()
@@ -78,7 +72,6 @@ export function createServerHandle() {
       return await opened
     } finally {
       releases.delete(released)
-      if (opening === current) opening = null
     }
   }
 

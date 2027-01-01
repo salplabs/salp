@@ -1,11 +1,11 @@
 import { editorServices } from '../../test/editorServices'
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { flush } from '@solidjs/signals'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { createLifetime } from '~/runtime/owner'
+import { createLifetime } from '~/shared/owner'
 import { createConfigEditor } from './project'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({

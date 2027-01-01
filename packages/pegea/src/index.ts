@@ -2,21 +2,8 @@ export { Text, type Line } from './text/text'
 export type { Language } from './language/language'
 export { TOKEN_ROLES, TokenRuns, type TokenRole } from './language/tokens'
 export { plainText } from './language/language'
-export {
-  addInverse,
-  changesTo,
-  invertChanges,
-  mapPosition,
-  type Change,
-  type Changes
-} from './model/changes'
-export {
-  EditorDocument,
-  UndoHistory,
-  type DocumentEdit,
-  type History,
-  type Update
-} from './model/document'
+export { changesTo, mapPosition, type Change, type Changes } from './model/changes'
+export { EditorDocument, type DocumentEdit, type History, type Update } from './model/document'
 export { EditorModel, type Edit } from './model/editorModel'
 export {
   createSelection,
@@ -24,20 +11,13 @@ export {
   mainRange,
   rangeFrom,
   rangeTo,
-  sameSelection,
   singleSelection,
   type Selection,
   type SelectionRange
 } from './model/selection'
 export { insertText, replaceSelections, typeText, wordAt } from './model/commands'
 export { MarkBuffer, MarkSet } from './marks/markSet'
-export {
-  EditorView,
-  type Extension,
-  type EditorViewOptions,
-  type GutterPart,
-  type ScrollPlace
-} from './view/editorView'
+export { EditorView, type Extension, type EditorViewOptions } from './view/editorView'
 export type { BlockContent, BlockHandle } from './view/blocks'
 export { LabelSet, type Label } from './view/labels'
 export {
@@ -49,8 +29,7 @@ export {
   OUTLINE,
   paintOf,
   SOLID,
-  WAVE,
-  type MarkStyle
+  WAVE
 } from './view/palette'
 export { installStyle } from './view/style'
 export type { Surface, SurfaceMetrics } from './view/surface'

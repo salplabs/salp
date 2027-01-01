@@ -1,3 +1,4 @@
+import { FACE_NAMES, type FaceName } from './geometrySchema'
 import {
   blockFaceUvRects,
   boxUvFaceRects,
@@ -10,13 +11,11 @@ import {
 } from '@salplabs/model-viewer/core'
 import { previewFace } from './editableGeometryPreview'
 import {
-  FACE_NAMES,
   isFaceUv,
   promoteCubeField,
   promoteFaceField,
   type EditableBone,
   type EditableCube,
-  type FaceName,
   type FaceUv,
   type FaceUvMap,
   type GeometryDocument,
@@ -32,7 +31,7 @@ import {
 export type UvFaces = { cube: EditableCube; bone: EditableBone; faces: readonly FaceName[] }
 
 /** The geometry format that reads `uv_rotation`. */
-export const UV_ROTATION_FORMAT = '1.21.0'
+const UV_ROTATION_FORMAT = '1.21.0'
 
 /** The mirror a cube's box UV uses: its own, else its bone's. */
 export const cubeMirror = (cube: EditableCube, bone: EditableBone) =>
@@ -64,7 +63,7 @@ function compareVersions(a: string, b: string) {
 }
 
 /** Raise a geometry file's format to `version` when it is older; whether it changed. */
-export function raiseFormatVersion(document: GeometryDocument, version: string): boolean {
+function raiseFormatVersion(document: GeometryDocument, version: string): boolean {
   if (compareVersions(document.formatVersion || '1.12.0', version) >= 0) return false
   document.formatVersion = version
   return true

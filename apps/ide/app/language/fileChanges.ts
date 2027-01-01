@@ -1,7 +1,6 @@
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/browser'
 import type { DraftSource } from '@salplabs/ide-runtime/protocol'
-import type { GenerationGate } from '@salplabs/task-queue'
-import type { IdeLanguageClient } from '~/workbench/lsp/ideLanguageClient'
+import type { IdeLanguageClient } from './client/ideLanguageClient'
 import type { LanguageIndex } from './languageIndex'
 
 export type ReadyConnection = { connection: LanguageServerConnection; client: IdeLanguageClient }
@@ -10,11 +9,11 @@ type FileChange = { path: string; source: DraftSource | null; revision?: number 
 /** Tells the language server about files that the app wrote. */
 export function createFileChanges(options: {
   projectNow(): OpenedProject | null
-  connections: GenerationGate
+  signal(): AbortSignal
   readyNow(): ReadyConnection | null
   index: LanguageIndex
 }) {
-  const { projectNow, connections, readyNow, index } = options
+  const { projectNow, readyNow, index } = options
 
   /** Whether the server has to be told about a change that it does not follow already. */
   function needsText({ connection, client }: ReadyConnection, change: FileChange): boolean {
@@ -24,12 +23,12 @@ export function createFileChanges(options: {
     return true
   }
 
-  /** Capture both project identity and connection generation before caller IO. */
+  /** Capture the project and connection before the caller starts IO. */
   return function captureWorkspaceFileChanges() {
     const project = projectNow()
-    const { generation } = connections
+    const signal = options.signal()
     const ready = readyNow()
-    const isCurrent = () => projectNow() === project && connections.isCurrent(generation)
+    const isCurrent = () => projectNow() === project && !signal.aborted
     /** Sends a change, and then raises the revision of the index, if `target` is still connected. */
     async function send(target: ReadyConnection | null, apply: () => Promise<unknown> | undefined) {
       try {
@@ -41,8 +40,8 @@ export function createFileChanges(options: {
     }
     const notify = async (path: string, source: DraftSource | null, revision?: number) => {
       if (!isCurrent()) return
-      // An operation admitted during handshake may publish into that same
-      // generation once it becomes ready, but never into a reconnect.
+      // An operation admitted during handshake may publish into that connection
+      // once it becomes ready. A reconnect aborts its signal.
       const target = ready ?? readyNow()
       await send(target, () => {
         if (target && needsText(target, { path, source, revision }))

@@ -1,12 +1,13 @@
 import { createEffect, createSignal as createCell, type Accessor } from '@solidjs/signals'
-import { createLifetime } from '~/runtime/owner'
-import { whenSettled } from '~/runtime/settled'
+import { createLifetime } from '~/shared/owner'
+import { whenSettled } from '~/shared/settled'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  storedBooleanRecord,
-  storedRecord,
-  useModelSelectionState
-} from './runtime/useModelSelectionState'
+import { storedBooleanRecord, storedRecord } from './runtime/modelViewSettings'
+import { useModelSelectionState } from './runtime/useModelSelectionState'
+import { createEditedGeometry } from './runtime/session/editedGeometry'
+import { createPreviewGeometry } from './runtime/edit/previewGeometry'
+import type { ModelEditSessionOptions } from './runtime/session/types'
+import type { ModelEditState } from './runtime/edit/state'
 import type { GeometryDocument } from '@salplabs/editor-model'
 
 function selectionState(document: Accessor<GeometryDocument | null>) {
@@ -46,7 +47,7 @@ describe('useModelSelectionState helpers', () => {
       }))
     })
     const state = selectionState(document)
-    state.seedSelectionFromGeometry()
+    state.restoreSelection({ geometry: 0, bone: null, cube: null, locator: null, face: 'north' })
     expect(state.selectionKind()).toBeNull()
     expect(state.captureSelection()).toMatchObject({
       geometry: 0,
@@ -56,8 +57,14 @@ describe('useModelSelectionState helpers', () => {
     })
 
     state.selectCube(document()!.geometries[0]!.bones[0]!, 0)
-    state.setSelectedCubeGroup(['root\u00000'])
-    state.seedSelectionFromGeometry(1)
+    await whenSettled()
+    state.setOutlinerSelection([{ kind: 'cube', bone: 'root', index: 1 }], {
+      kind: 'cube',
+      bone: 'root',
+      index: 0
+    })
+    await whenSettled()
+    state.restoreSelection({ geometry: 1, bone: null, cube: null, locator: null, face: 'north' })
     await whenSettled()
     expect(state.captureSelection()).toMatchObject({
       geometry: 1,
@@ -66,7 +73,7 @@ describe('useModelSelectionState helpers', () => {
       locator: null
     })
     expect(state.selectedBoneGroup()).toEqual([])
-    expect(state.selectedCubeGroup()).toEqual([])
+    expect(state.selectedCubes()).toEqual([])
     expect(state.selectionCount()).toBe(0)
   })
 
@@ -86,7 +93,7 @@ describe('useModelSelectionState helpers', () => {
       createEffect(
         () =>
           [
-            state.restoringSelection(),
+            state.selectedGeometryIndex(),
             state.selectedBoneName(),
             state.selectedCubeIndex()
           ] as const,
@@ -98,13 +105,78 @@ describe('useModelSelectionState helpers', () => {
     try {
       state.restoreSelection({ geometry: 2, bone: 'hull', cube: 5, locator: null, face: 'south' })
       await whenSettled()
-      expect(observations).toContainEqual([true, 'hull', 5])
+      expect(observations).toContainEqual([0, 'hull', 5])
       await whenSettled()
-      expect(state.restoringSelection()).toBe(false)
+      expect(observations.at(-1)).toEqual([0, 'hull', 5])
       expect(state.selectedBoneName()).toBe('hull')
       expect(state.selectedCubeIndex()).toBe(5)
     } finally {
       lifetime.dispose()
     }
   })
+})
+
+const twoBones: GeometryDocument = {
+  formatVersion: '1.21.0',
+  extras: {},
+  legacy: false,
+  geometries: ['first', 'second'].map(identifier => ({
+    description: { identifier },
+    bones: ['body', 'head'].map(name => ({
+      name,
+      cubes: [{ origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0] }]
+    }))
+  }))
+}
+
+it('restores the selected geometry and preview before the previous document has settled', async () => {
+  const [document, setDocument] = createCell<GeometryDocument | null>(null)
+  const selection = selectionState(document)
+  const scope = createLifetime()
+  try {
+    const preview = scope.run(() =>
+      createPreviewGeometry({ selection, previewRef: () => null } as unknown as ModelEditState)
+    )!
+    const edited = createEditedGeometry({
+      setDocument,
+      restoreSelection: selection.restoreSelection,
+      setActiveGeometryPath: vi.fn(),
+      setLockedElements: vi.fn(),
+      setAnimationDocument: vi.fn(),
+      setActiveAnimationPath: vi.fn(),
+      selectedAnimation: () => null,
+      setSelectedAnimation: vi.fn(),
+      syncPreviewGeometry: preview.reset,
+      reloadPreview: vi.fn()
+    } as unknown as ModelEditSessionOptions)
+    const saved = { geometry: 1, bone: 'head', cube: 0, locator: null, face: 'east' as const }
+    edited.restore({
+      geometry: twoBones,
+      geometryPath: 'two.geo.json',
+      selection: saved,
+      locks: {},
+      geometrySourceSnapshot: null,
+      animation: null,
+      animationPath: null,
+      animationSourceSnapshot: null,
+      animationDirty: false
+    })
+    await whenSettled()
+    expect(selection.captureSelection()).toEqual(saved)
+    expect(preview.geometry()?.description?.identifier).toBe('second')
+  } finally {
+    scope.dispose()
+  }
+})
+it('follows the primary cube across bones when toggling viewport selections', async () => {
+  const selection = selectionState(() => twoBones)
+  selection.selectCube(twoBones.geometries[0]!.bones[0]!, 0)
+  await whenSettled()
+  selection.toggleSelection({ kind: 'cube', bone: 'head', index: 0 })
+  await whenSettled()
+  expect(selection.selectedCubes().map(({ bone }) => bone.name)).toEqual(['head', 'body'])
+  expect(selection.selectedBoneGroup()).toEqual(['head'])
+  selection.toggleSelection({ kind: 'cube', bone: 'head', index: 0 })
+  await whenSettled()
+  expect(selection.selectedBoneGroup()).toEqual(['body'])
 })

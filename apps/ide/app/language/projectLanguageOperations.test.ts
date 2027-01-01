@@ -6,14 +6,14 @@ import { expect, it, vi } from 'vitest'
 
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { TextEdit } from 'vscode-languageserver-protocol'
-import type { WorkspaceFiles } from '~/workbench/lsp/workspaceEdits'
+import type { WorkspaceFiles } from './client/workspaceEdits'
 import { closeEditors, connectProject, uriOf } from '../../test/codeEditor'
 import { createEditorDefinitionRegistry } from '../../test/editorRegistry'
 import { createDocumentServices } from '../../test/documentServices'
 import { trackLifetimes } from '../../test/lifetimes'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
-import { createProjectLifetime } from '~/utils/projectOperation'
-import { createIdeDocuments } from '../files/useIdeDocuments'
+import { createProjectLifetime } from '~/project/projectOperation'
+import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { createProjectLanguageOperations } from './projectLanguageOperations'
 
 vi.mock('@salplabs/ide-runtime/browser/shell', () => ({

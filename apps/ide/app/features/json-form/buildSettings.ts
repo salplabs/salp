@@ -5,8 +5,8 @@ import type {
 } from '@salplabs/editor-json-form'
 import type { TransformerStatementInfo } from '@salplabs/ide-runtime/protocol'
 import { NONE, OBJECT, type Tape } from '@salplabs/json-source/tape'
-import { createFileSearch, type FileSearch } from '~/components/fileSearch'
-import { parentPath } from '~/utils/fileTree'
+import { createFileSearch, type FileSearch } from '~/shell/commandBar/fileSearch'
+import { parentPath } from '~/workbench/explorer/fileTree'
 
 type Statements = readonly TransformerStatementInfo[]
 

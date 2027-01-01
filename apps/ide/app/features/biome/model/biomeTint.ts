@@ -1,4 +1,8 @@
-import { builtInVanillaBiomeTints } from './vanillaBiomePalette'
+import {
+  BIOME_TINT_MAP_FALLBACKS,
+  biomeTintColorHex,
+  builtInVanillaBiomeTints
+} from './vanillaBiomePalette'
 import { normalizeDocumentPath } from './pathUtils'
 
 export type BiomeTintCategory = 'grass' | 'foliage' | 'dry_foliage' | 'water'
@@ -59,17 +63,6 @@ export type BiomeTintCatalog = {
   error?: string
 }
 
-export const BIOME_TINT_MAP_FALLBACKS: Record<string, BiomeTintColor> = {
-  grass: { r: 121, g: 192, b: 90 },
-  swamp_grass: { r: 110, g: 134, b: 74 },
-  foliage: { r: 89, g: 173, b: 74 },
-  birch: { r: 128, g: 167, b: 85 },
-  dry_foliage: { r: 191, g: 173, b: 93 },
-  evergreen: { r: 80, g: 125, b: 64 },
-  mangrove_swamp_foliage: { r: 72, g: 139, b: 83 },
-  swamp_foliage: { r: 75, g: 120, b: 69 }
-}
-
 type BiomeTintCatalogCacheEntry = {
   revision: number
   /** Whether this entry was allowed to discover project biome files. */
@@ -124,10 +117,6 @@ export function parseBiomeTintColor(value: unknown): BiomeTintColor | null {
   }
 }
 
-function biomeTintColorHex(color: BiomeTintColor): string {
-  return `#${[color.r, color.g, color.b].map(channel => clampChannel(channel).toString(16).padStart(2, '0')).join('')}`
-}
-
 function colorValue(
   value: unknown
 ): { color: BiomeTintColor; sourceValue: string; approximate: boolean; colorMap?: string } | null {
@@ -145,78 +134,42 @@ function colorValue(
   }
 }
 
-function categoryLabel(category: BiomeTintCategory): string {
+export function tintCategoryLabel(category: BiomeTintCategory): string {
   return category.replace('_', ' ')
-}
-
-function addTint(
-  tints: BiomeTint[],
-  input: {
-    biomeId: string
-    category: BiomeTintCategory
-    value: unknown
-    sourcePath: string
-    sourceKind: BiomeTint['sourceKind']
-  }
-) {
-  const parsed = colorValue(input.value)
-  if (!parsed) return
-  const colorHex = biomeTintColorHex(parsed.color)
-  tints.push({
-    id: `${input.sourcePath}:${input.biomeId}:${input.category}`,
-    biomeId: input.biomeId,
-    category: input.category,
-    color: parsed.color,
-    colorHex,
-    sourcePath: input.sourcePath,
-    sourceKind: input.sourceKind,
-    sourceValue: parsed.sourceValue,
-    approximate: parsed.approximate,
-    colorMap: parsed.colorMap
-  })
 }
 
 export function parseBiomeTintDocument(source: unknown, sourcePath: string): BiomeTint[] {
   const root = record(source)
   if (!root) return []
   const tints: BiomeTint[] = []
+  function add(
+    biomeId: string,
+    category: BiomeTintCategory,
+    value: unknown,
+    sourceKind: BiomeTint['sourceKind']
+  ) {
+    const parsed = colorValue(value)
+    if (!parsed) return
+    tints.push({
+      id: `${sourcePath}:${biomeId}:${category}`,
+      biomeId,
+      category,
+      sourcePath,
+      sourceKind,
+      colorHex: parsed.approximate ? biomeTintColorHex(parsed.color) : parsed.sourceValue,
+      ...parsed
+    })
+  }
   const modern = record(root['minecraft:client_biome'])
   if (modern) {
     const identifier = record(modern.description)?.identifier
     const biomeId = typeof identifier === 'string' ? identifier : sourcePath
     const components = record(modern.components) ?? {}
-    const grass = record(components['minecraft:grass_appearance'])
-    const foliage = record(components['minecraft:foliage_appearance'])
-    const dryFoliage = record(components['minecraft:dry_foliage_color'])
-    const water = record(components['minecraft:water_appearance'])
-    addTint(tints, {
-      biomeId,
-      category: 'grass',
-      value: grass?.color,
-      sourcePath,
-      sourceKind: 'client_biome'
-    })
-    addTint(tints, {
-      biomeId,
-      category: 'foliage',
-      value: foliage?.color,
-      sourcePath,
-      sourceKind: 'client_biome'
-    })
-    addTint(tints, {
-      biomeId,
-      category: 'dry_foliage',
-      value: dryFoliage?.color,
-      sourcePath,
-      sourceKind: 'client_biome'
-    })
-    addTint(tints, {
-      biomeId,
-      category: 'water',
-      value: water?.surface_color,
-      sourcePath,
-      sourceKind: 'client_biome'
-    })
+    const component = (name: string) => record(components['minecraft:' + name])
+    add(biomeId, 'grass', component('grass_appearance')?.color, 'client_biome')
+    add(biomeId, 'foliage', component('foliage_appearance')?.color, 'client_biome')
+    add(biomeId, 'dry_foliage', component('dry_foliage_color')?.color, 'client_biome')
+    add(biomeId, 'water', component('water_appearance')?.surface_color, 'client_biome')
     return tints
   }
 
@@ -225,21 +178,15 @@ export function parseBiomeTintDocument(source: unknown, sourcePath: string): Bio
   for (const [biomeId, rawBiome] of Object.entries(legacyBiomes)) {
     const biome = record(rawBiome)
     if (!biome) continue
-    addTint(tints, {
-      biomeId,
-      category: 'water',
-      value: biome.water_surface_color,
-      sourcePath,
-      sourceKind: 'biomes_client'
-    })
+    add(biomeId, 'water', biome.water_surface_color, 'biomes_client')
   }
   return tints
 }
 
 export async function loadBiomeTintCatalog(context: BiomeTintContext): Promise<BiomeTintCatalog> {
   if (!context.cacheKey || !context.revision) return await loadBiomeTintCatalogUncached(context)
-  const cacheKey = context.cacheKey ?? context
-  const revision = context.revision?.value ?? 0
+  const cacheKey = context.cacheKey
+  const revision = context.revision.value
   const includesProjectFiles = Boolean(context.listFiles)
   const cached = catalogCache.get(cacheKey)
   if (cached?.revision === revision && (!includesProjectFiles || cached.includesProjectFiles)) {
@@ -271,37 +218,31 @@ async function loadBiomeTintCatalogUncached(context: BiomeTintContext): Promise<
     path =>
       /(?:^|\/)biomes_client\.json$/i.test(path) || /(?:^|\/)biomes\/[^/]+\.jsonc?$/i.test(path)
   )
-  const tints: BiomeTint[] = []
-  if (!context.readText) {
-    const merged = new Map<string, BiomeTint>()
-    for (const tint of builtInVanillaBiomeTints()) {
-      merged.set(`${normalizeBiomeId(tint.biomeId)}:${tint.category}`, tint)
-    }
-    return { tints: [...merged.values()], files, ...(error ? { error } : {}) }
-  }
   const readText = context.readText
   // Read and parse files concurrently; apply results and the first error in file order.
-  const outcomes = await Promise.all(
-    files.map(async (path): Promise<{ tints: BiomeTint[] } | { error: string }> => {
-      try {
-        const source = await readText(path)
-        const parsed = context.parseJsonc ? await context.parseJsonc(source) : JSON.parse(source)
-        return { tints: parseBiomeTintDocument(parsed, path) }
-      } catch (cause) {
-        return { error: cause instanceof Error ? cause.message : String(cause) }
-      }
-    })
-  )
-  for (const outcome of outcomes) {
-    if ('tints' in outcome) tints.push(...outcome.tints)
-    else error ??= outcome.error
-  }
+  const outcomes = !readText
+    ? []
+    : await Promise.all(
+        files.map(async (path): Promise<{ tints: BiomeTint[] } | { error: string }> => {
+          try {
+            const source = await readText(path)
+            const parsed = context.parseJsonc
+              ? await context.parseJsonc(source)
+              : JSON.parse(source)
+            return { tints: parseBiomeTintDocument(parsed, path) }
+          } catch (cause) {
+            return { error: cause instanceof Error ? cause.message : String(cause) }
+          }
+        })
+      )
   const merged = new Map<string, BiomeTint>()
-  for (const tint of builtInVanillaBiomeTints()) {
-    merged.set(`${normalizeBiomeId(tint.biomeId)}:${tint.category}`, tint)
+  function merge(tints: BiomeTint[]) {
+    for (const tint of tints) merged.set(`${normalizeBiomeId(tint.biomeId)}:${tint.category}`, tint)
   }
-  for (const tint of tints) {
-    merged.set(`${normalizeBiomeId(tint.biomeId)}:${tint.category}`, tint)
+  merge(builtInVanillaBiomeTints())
+  for (const outcome of outcomes) {
+    if ('tints' in outcome) merge(outcome.tints)
+    else error ??= outcome.error
   }
   return { tints: [...merged.values()], files, ...(error ? { error } : {}) }
 }
@@ -320,8 +261,4 @@ export function isBiomeTintAlbedoPath(path: string): boolean {
   return !/(?:^|_)(?:normal|heightmap|mer|mers|metalness_emissive_roughness|metalness_emissive_roughness_subsurface)$/i.test(
     stem
   )
-}
-
-export function tintCategoryLabel(category: BiomeTintCategory): string {
-  return categoryLabel(category)
 }

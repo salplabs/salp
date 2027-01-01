@@ -1,4 +1,4 @@
-import { createProjectLifetime } from '~/utils/projectOperation'
+import { createProjectLifetime } from '~/project/projectOperation'
 import { createTestProjectWorkspace } from '../../test/projectWorkspace'
 import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
@@ -9,7 +9,7 @@ import { trackLifetimes } from '../../test/lifetimes'
 const createLifetime = trackLifetimes()
 
 const createStructure = vi.hoisted(() => vi.fn(async (..._input: unknown[]) => 'house.mcstructure'))
-vi.mock('~/utils/voxelCreation', () => ({ createStructure }))
+vi.mock('~/workbench/creation/voxelCreation', () => ({ createStructure }))
 
 it('creates a structure in the pack that was open when the user submitted', async () => {
   let behaviorPack = 'submitted'

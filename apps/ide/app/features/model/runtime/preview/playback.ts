@@ -7,7 +7,7 @@ import {
   type TraceFrame,
   type TransitionInspection
 } from '@salplabs/model-viewer/core'
-import { shallowEqual } from '~/utils/shallowEqual'
+import { shallowEqual } from '~/shared/shallowEqual'
 import {
   clipScenarioFor,
   entityScripts,

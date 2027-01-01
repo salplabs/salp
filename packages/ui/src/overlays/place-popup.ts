@@ -52,7 +52,7 @@ function limitPopup({ style }: HTMLElement, box: Box, available: number) {
  * Puts a fixed popup beside its anchor: on the other side when there is more room, and always
  * within the window. Reads the layout once, so call it when the popup is complete.
  */
-export function placePopup(
+function placePopup(
   popup: HTMLElement,
   anchor: PopupAnchor,
   placement: PopupPlacement,

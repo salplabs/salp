@@ -3,7 +3,11 @@ import { action, createOptimistic, createSignal, flush } from 'solid-js'
 import { describe, expect, it, vi } from 'vite-plus/test'
 import { IconToggleButton } from './toggle-button'
 import { TabAction } from './tab-chrome'
-import { Alert, Button, Icon, IconButton, Kbd, Progress } from './primitives'
+import { Alert } from './alert'
+import { Button, IconButton } from './button'
+import { Icon } from './icon'
+import { Kbd } from './kbd'
+import { Progress } from './progress'
 
 describe('button composition', () => {
   it('preserves its action and label while busy and prevents duplicate activation', () => {

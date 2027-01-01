@@ -6,16 +6,16 @@ import { createSignal, flush, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJsonFormTab } from '../jsonFormContracts'
 import type { JsonPane } from '../jsonPane'
-import { whenSettled } from '../../../runtime/settled'
-import { useToast } from '../../../shell/useToast'
-import type { EditorSession } from '../../../workbench/editor/editorDefinitions'
-import { createDocumentResource } from '../../../workbench/resources/editorResources'
+import { whenSettled } from '~/shared/settled'
+import { useToast } from '~/shell/notifications/useToast'
+import type { EditorSession } from '~/workbench/editor/editorDefinitions'
+import { createDocumentResource } from '~/workbench/resources/editorResources'
 import { commitFormValue, formRow } from '../../../../test/jsonForm'
 import { closeEditors, connectProject, uriOf } from '../../../../test/codeEditor'
 import type { LanguageServerConnection } from '@salplabs/ide-runtime/browser'
 import { rangeGeometry } from '../../../../test/rangeGeometry'
 import { JsonVisualEditor } from './JsonVisualEditor'
-import { showSession } from '../../../../solid/runtime/editor/pane.fixture'
+import { showSession } from '~/workbench/editor/pane.fixture'
 import { jsonFormPane } from './jsonFormPane'
 
 const SOURCE = '{"name":"Bee","enabled":false,"settings":{"health":10}}'
@@ -374,7 +374,7 @@ describe('the Visual Editor of a file', () => {
     expect(changed).toHaveBeenCalledOnce()
     expect(f.model()).toBe(pane)
     expect(form.value(0)).toBe('Fox')
-    expect(form.isOpen(form.tape.find('/settings'))).toBe(false)
+    expect(form.values.isOpen(form.tape.find('/settings'))).toBe(false)
   })
 
   it('shows a way out of a syntax error, and the form once it is gone', async () => {
@@ -397,7 +397,7 @@ describe('the Visual Editor of a file', () => {
   it('applies code with Enter, and forgets it with Escape', async () => {
     const f = await open(await resourceOf('{"expression":"query.is_baby"}'))
     const { form } = f.model().json
-    const molang = { language: 'molang', starts_with: [], not_starts_with: [] } as const
+    const molang = { language: 'molang' as const, starts_with: [], not_starts_with: [] }
     const schema = emptyFormSchema({
       types: ['string'],
       embeddedLanguages: [{ ...molang, leading_slash: 'optional' }]
@@ -632,8 +632,7 @@ it('opens the text at the comment that is active', async () => {
   const f = await open(await resourceOf('{\n  "name": "Bee",\n  /* a */\n  "enabled": false\n}'))
   f.show()
   const pane = f.model()
-  const openSource = vi.fn()
-  pane['options'] = { ...pane['options'], openSource }
+  const { openSource } = f
   pane.json.view.go(1)
   pane.openSource()
   expect(openSource).toHaveBeenCalledWith({ line: 2, character: 2 })

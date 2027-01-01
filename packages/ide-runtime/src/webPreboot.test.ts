@@ -5,7 +5,7 @@ vi.mock('./wasmModuleShare', () => ({
   sharedWorkspaceModule: ports.engine,
   shareWorkspaceWasmWithWorker: vi.fn()
 }))
-vi.mock('./webProjectHub', () => ({ beginWebStartup: ports.begin }))
+vi.mock('./webCatalog', () => ({ beginWebStartup: ports.begin }))
 vi.mock('./webLsp', () => ({ startPrebootWebLanguageServer: ports.startServer }))
 
 import { prebootLastWebProject } from './webPreboot'

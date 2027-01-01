@@ -4,7 +4,8 @@ import { mainRange } from '../model/selection'
 import { columnAt } from '../text/columns'
 import { INDENT_SAMPLE, indentStep, LineReader, linePrefix } from '../text/indent'
 import type { Text } from '../text/text'
-import { SOUGHT_AHEAD, type EditorView } from '../view/editorView'
+import { SOUGHT_AHEAD } from '../view/decorations'
+import type { EditorView } from '../view/editorView'
 import { GUIDE, GUIDE_ACTIVE } from '../view/palette'
 
 export function guides(view: EditorView) {
@@ -112,8 +113,8 @@ class Guides {
     const scopeEnd = this.#scopeEnd
     const { layout } = view
     if (line < 0 || layout.isHidden(line + 1)) return
-    const top = Math.max(view.preparedFrom, layout.topOf(line + 1))
-    const bottom = Math.min(view.preparedTo, layout.topOf(scopeEnd))
+    const top = Math.max(view.plan.preparedFrom, layout.topOf(line + 1))
+    const bottom = Math.min(view.plan.preparedTo, layout.topOf(scopeEnd))
     if (bottom <= top) return
     const start = linePrefix(text, line)
     const indent = columnAt(start, Math.max(0, start.search(/\S/)), view.tabSize)

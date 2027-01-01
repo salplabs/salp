@@ -1,8 +1,8 @@
 import { downloadBytes, type ExportedProject } from '@salplabs/ide-runtime/browser'
 import type { ExportFormat } from '@salplabs/ide-runtime/protocol'
-import type { NotificationSink } from '~/utils/notifications'
-import type { ProjectOperation } from '~/utils/projectOperation'
-import { archiveDownloadName, type TemplateExportTarget } from '~/utils/templateExport'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import type { ProjectOperation } from '~/project/projectOperation'
+import { archiveDownloadName, type TemplateExportTarget } from './templateExport'
 
 type Archive = { filename: string; bytes: Uint8Array }
 type NoticeAction = { label: string; onClick: (event?: MouseEvent) => unknown }

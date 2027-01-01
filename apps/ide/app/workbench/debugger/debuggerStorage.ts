@@ -4,7 +4,7 @@ import {
   readStored,
   writeStored,
   type PersistentStorage
-} from '~/utils/persistentStorage'
+} from '~/shared/persistentStorage'
 import type { ScriptDebugger } from './scriptDebugger'
 
 const SETTINGS_KEY = 'salp-script-debugger-connection'

@@ -6,19 +6,19 @@
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
-  "main": "./lib/main.ts",
+  "main": "./src/main.ts",
   "imports": {
     "#geometry-compiler": {
-      "salp-standalone": "./lib/core/compileInline.ts",
-      "default": "./lib/core/compileAsync.ts"
+      "salp-standalone": "./src/core/compileInline.ts",
+      "default": "./src/core/compileAsync.ts"
     }
   },
   "exports": {
-    ".": "./lib/main.ts",
-    "./core": "./lib/core/index.ts",
-    "./scene": "./lib/scene/index.ts",
-    "./orbit": "./lib/viewportOrbit.ts",
-    "./editor": "./lib/editor/index.ts"
+    ".": "./src/main.ts",
+    "./core": "./src/core/index.ts",
+    "./scene": "./src/scene/index.ts",
+    "./orbit": "./src/viewportOrbit.ts",
+    "./editor": "./src/editor/index.ts"
   },
   "scripts": {
     "build": "vp build",

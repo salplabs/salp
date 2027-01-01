@@ -13,9 +13,11 @@ export function profileNow(): number {
 }
 
 export function spawnParticles(host: ParticleEffectInstance, count: number, enforceMaximum = true) {
+  const program = host.program
+  const { config } = program
   const maximumExpression =
-    host.config.rateMode === 'manual'
-      ? host.evaluateCompiledEmitter(host.compiledMaximum)
+    config.rateMode === 'manual'
+      ? host.expressions.evaluateCompiledEmitter(program.maximum)
       : host.loopMaximum
   const maximum = enforceMaximum
     ? Math.max(0, Math.min(host.maxParticleCapacity, Math.floor(maximumExpression)))
@@ -43,15 +45,15 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     matrixElements[13] === 0 &&
     matrixElements[14] === 0
   const birthMatrix =
-    !spawnMatrixIdentity && host.parametricMotionEnabled && !host.config.emitterLocalSpace.position
+    !spawnMatrixIdentity && program.parametricMotionEnabled && !config.emitterLocalSpace.position
       ? spawnMatrix.clone()
       : identityMatrix
   const spawnRotationIdentity =
     spawnRotation.x === 0 && spawnRotation.y === 0 && spawnRotation.z === 0 && spawnRotation.w === 1
   host.tempSpawnInverseRotation.copy(spawnRotation).invert()
   const sharedParticleVariables =
-    host.config.particleCreationEvents.length === 0 && host.needsEmitterSnapshot
-      ? cloneVariables(host.emitterVariables)
+    config.particleCreationEvents.length === 0 && program.needsEmitterSnapshot
+      ? cloneVariables(host.expressions.emitterVariables)
       : undefined
   const locatorBasis = host.attachment?.mode === 'locator'
   const { x: qx, y: qy, z: qz, w: qw } = spawnRotation
@@ -84,9 +86,9 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     randomValues[slot * 4 + 3] = random.next()
     if (sharedParticleVariables) {
       particle.variables = Object.create(sharedParticleVariables) as Record<string, MolangValue>
-    } else if (host.needsEmitterSnapshot || host.config.particleCreationEvents.length > 0) {
-      particle.variables = cloneVariables(host.emitterVariables)
-    } else if (host.needsParticleVariableReset) {
+    } else if (program.needsEmitterSnapshot || config.particleCreationEvents.length > 0) {
+      particle.variables = cloneVariables(host.expressions.emitterVariables)
+    } else if (program.needsParticleVariableReset) {
       particle.variables = Object.create(null) as Record<string, MolangValue>
     }
     particle.variablesShared = sharedParticleVariables !== undefined
@@ -106,33 +108,34 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
     particle.uvFrame = -1
     // Motion variables are written in full on entry to the particle context.
     if (
-      host.needsParticlePosition ||
-      host.config.particleCreationExpressions.length > 0 ||
-      host.config.particleCreationEvents.length > 0
+      program.needsParticlePosition ||
+      config.particleCreationExpressions.length > 0 ||
+      config.particleCreationEvents.length > 0
     ) {
       if (spawnMatrixIdentity) particle.worldPosition.set(0, 0, 0)
       else particle.worldPosition.setFromMatrixPosition(spawnMatrix)
       if (host.eventPosition) particle.worldPosition.add(host.eventPosition)
     }
-    if (host.needsParticleDirection) particle.worldVelocity.set(0, 0, 0)
-    const previousParticle = host.enterParticleContext(particle)
+    if (program.needsParticleDirection) particle.worldVelocity.set(0, 0, 0)
+    const previousParticle = host.expressions.enterParticleContext(particle)
     {
       // Bedrock evaluates particle lifetime before particle creation
       // expressions/events. This matters when creation logic reads
       // variable.particle_lifetime or selects a flipbook by lifetime.
       const lifetime =
-        host.staticLifetime ?? host.evaluateCompiledParticle(particle, host.compiledLifetime)
+        program.lifetime.staticValue ??
+        host.expressions.evaluateCompiledParticle(particle, program.lifetime)
       particle.lifetime = Number.isFinite(lifetime) ? Math.max(0, lifetime) : 1
       if (host.skipBirth(particle)) {
-        host.leaveParticleContext(particle, previousParticle)
+        host.expressions.leaveParticleContext(particle, previousParticle)
         continue
       }
-      host.updateParticleLifetimeSlot(particle)
-      host.runCompiledParticleExpressions(particle, host.compiledParticleCreationExpressions)
+      host.expressions.updateParticleLifetimeSlot(particle)
+      host.expressions.runCompiledParticleExpressions(particle, program.particleCreationExpressions)
       // Creation events are allowed to mutate emitter variables which are
       // subsequently consumed by the shape and initial-speed expressions.
       // They still receive the seeded particle context.
-      const creationEffects = host.triggerEvents(host.config.particleCreationEvents, particle, true)
+      const creationEffects = host.triggerEvents(config.particleCreationEvents, particle, true)
       const localBedrockPosition = spawnPosition(host, random, particle)
       // Scalars end to end: every component below lands directly in the arena
       // columns, so no Vector3 or toArray call sits on the per-particle path.
@@ -201,7 +204,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       let ix = 0
       let iy = 0
       let iz = 0
-      const attachmentVelocity = host.config.emitterLocalSpace.velocity
+      const attachmentVelocity = config.emitterLocalSpace.velocity
         ? host.attachment?.velocity
         : undefined
       if (attachmentVelocity) {
@@ -215,7 +218,7 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
         wvx += ix
         wvy += iy
         wvz += iz
-        if (host.config.emitterLocalSpace.position) {
+        if (config.emitterLocalSpace.position) {
           particle.inheritedLocalVelocity
             .set(ix, iy, iz)
             .applyQuaternion(host.tempSpawnInverseRotation)
@@ -238,57 +241,59 @@ export function spawnParticles(host: ParticleEffectInstance, count: number, enfo
       inheritedVelocity[offset + 1] = iy
       inheritedVelocity[offset + 2] = iz
       particle.rotation =
-        ((host.staticInitialRotation ??
-          host.evaluateCompiledParticle(particle, host.compiledInitialRotation)) *
+        ((program.initialRotation.staticValue ??
+          host.expressions.evaluateCompiledParticle(particle, program.initialRotation)) *
           Math.PI) /
         180
       particle.rotationRate =
-        ((host.staticRotationRate ??
-          host.evaluateCompiledParticle(particle, host.compiledRotationRate)) *
+        ((program.rotationRate.staticValue ??
+          host.expressions.evaluateCompiledParticle(particle, program.rotationRate)) *
           Math.PI) /
         180
       particle.rotationDrag = Math.max(
         0,
-        host.staticRotationDrag ??
-          host.evaluateCompiledParticle(particle, host.compiledRotationDrag)
+        program.rotationDrag.staticValue ??
+          host.expressions.evaluateCompiledParticle(particle, program.rotationDrag)
       )
-      if (host.parametricMotionEnabled) {
+      if (program.parametricMotionEnabled) {
         const columns = host.arena.columns
         const offset = particle.slot * 3
         host
           .applyLocatorParticleBasis(
-            host.evaluateResolvedParticleVector(particle, host.compiledParametricPosition)
+            host.evaluateResolvedParticleVector(particle, program.parametricPosition)
           )
           .toArray(columns.localPosition, offset)
-        if (host.compiledParametricDirection) {
+        if (program.parametricDirection) {
           host
             .applyLocatorParticleBasis(
-              host.evaluateResolvedParticleVector(particle, host.compiledParametricDirection)
+              host.evaluateResolvedParticleVector(particle, program.parametricDirection)
             )
             .toArray(columns.localVelocity, offset)
         }
       }
       if (
-        host.compiledParametricRotation &&
-        (host.parametricMotionEnabled || host.config.motion === 'dynamic')
+        program.parametricRotation &&
+        (program.parametricMotionEnabled || config.motion === 'dynamic')
       )
         particle.rotation =
-          (host.evaluateCompiledParticle(particle, host.compiledParametricRotation) * Math.PI) / 180
-      host.refreshParticleMotionVariables(particle)
-      host.triggerTimelineEntries(host.particleTimelineEntries, -Number.EPSILON, 0, particle)
+          (host.expressions.evaluateCompiledParticle(particle, program.parametricRotation) *
+            Math.PI) /
+          180
+      host.expressions.refreshParticleMotionVariables(particle)
+      host.triggerTimelineEntries(program.particleTimelineEntries, -Number.EPSILON, 0, particle)
       host.updateWorldPosition(particle)
       particle.previousPlaneValue = killPlaneValue(host, particle)
       for (const effect of creationEffects) host.dispatchParticleEffect(effect, particle)
     }
-    host.leaveParticleContext(particle, previousParticle)
+    host.expressions.leaveParticleContext(particle, previousParticle)
   }
   if (host.options.onProfile) host.profileMolangMs += profileNow() - molangPhaseStart
   const renderPreparationStart = host.options.onProfile ? profileNow() : 0
   for (let activeIndex = firstSpawnIndex; activeIndex < host.arena.activeCount; activeIndex++) {
     const particle = host.arena.activeParticles[activeIndex]!
-    const previousParticle = host.enterParticleContext(particle)
+    const previousParticle = host.expressions.enterParticleContext(particle)
     host.updateParticleRenderData(particle)
-    host.leaveParticleContext(particle, previousParticle)
+    host.expressions.leaveParticleContext(particle, previousParticle)
   }
   if (host.options.onProfile) {
     const end = profileNow()
@@ -303,16 +308,18 @@ function spawnPosition(
   random: SeededRandom,
   particle: ParticleState
 ) {
-  const offset = host.evaluateParticleVectorBedrockInto(
+  const program = host.program
+  const { config } = program
+  const offset = host.expressions.evaluateParticleVectorBedrockInto(
     particle,
-    host.compiledShapeOffset,
+    program.shapeOffset,
     host.tempSpawnOffset
   )
   const point = host.tempSpawnPoint
   point[0] = offset[0]
   point[1] = offset[1]
   point[2] = offset[2]
-  const shape = host.config.shape
+  const shape = config.shape
   if (shape === 'box' || shape === 'entity_aabb') {
     const bounds =
       shape === 'entity_aabb' && host.attachment?.bounds
@@ -320,9 +327,9 @@ function spawnPosition(
         : shape === 'entity_aabb'
           ? null
           : null
-    const half = host.evaluateParticleVectorBedrockInto(
+    const half = host.expressions.evaluateParticleVectorBedrockInto(
       particle,
-      host.compiledShapeHalfDimensions,
+      program.shapeHalfDimensions,
       host.tempSpawnHalf
     )
     const minX = bounds ? bounds.min[0] : -half[0]
@@ -342,7 +349,7 @@ function spawnPosition(
       point[0] += minX + random.next() * (maxX - minX)
       point[1] += minY + random.next() * (maxY - minY)
       point[2] += minZ + random.next() * (maxZ - minZ)
-      if (host.config.shapeSurfaceOnly) {
+      if (config.shapeSurfaceOnly) {
         const face = Math.floor(random.next() * 6)
         const axis = Math.floor(face / 2)
         const sign = face % 2 === 0 ? 0 : 1
@@ -354,26 +361,28 @@ function spawnPosition(
   } else if (shape === 'sphere') {
     const radius = Math.max(
       0,
-      host.staticShapeRadius ?? host.evaluateCompiledParticle(particle, host.compiledShapeRadius)
+      program.shapeRadius.staticValue ??
+        host.expressions.evaluateCompiledParticle(particle, program.shapeRadius)
     )
     const theta = random.range(0, Math.PI * 2)
     const z = random.range(-1, 1)
     const radial = Math.sqrt(Math.max(0, 1 - z * z))
-    const distance = host.config.shapeSurfaceOnly ? radius : radius * Math.cbrt(random.next())
+    const distance = config.shapeSurfaceOnly ? radius : radius * Math.cbrt(random.next())
     point[0] += distance * radial * Math.cos(theta)
     point[1] += distance * z
     point[2] += distance * radial * Math.sin(theta)
   } else if (shape === 'disc') {
     const radius = Math.max(
       0,
-      host.staticShapeRadius ?? host.evaluateCompiledParticle(particle, host.compiledShapeRadius)
+      program.shapeRadius.staticValue ??
+        host.expressions.evaluateCompiledParticle(particle, program.shapeRadius)
     )
-    const distance = host.config.shapeSurfaceOnly ? radius : radius * Math.sqrt(random.next())
+    const distance = config.shapeSurfaceOnly ? radius : radius * Math.sqrt(random.next())
     const angle = random.range(0, Math.PI * 2)
     // Scalar port of Vector3.normalize / crossVectors, same operation order.
-    const rawNormal = host.evaluateParticleVectorBedrockInto(
+    const rawNormal = host.expressions.evaluateParticleVectorBedrockInto(
       particle,
-      host.compiledShapePlaneNormal,
+      program.shapePlaneNormal,
       host.tempSpawnDirection
     )
     const normalScale =
@@ -417,26 +426,28 @@ function spawnVelocity(
   _random: SeededRandom,
   particle: ParticleState
 ) {
-  if (host.compiledSpeedVector)
-    return host.evaluateParticleVectorBedrockInto(
+  const program = host.program
+  const { config } = program
+  if (program.speedVector)
+    return host.expressions.evaluateParticleVectorBedrockInto(
       particle,
-      host.compiledSpeedVector,
+      program.speedVector,
       host.tempSpawnVelocityBedrock
     )
   // spawnPosition populated this reusable offset immediately before the
   // velocity calculation; avoid evaluating the same vector twice per spawn.
   const offset = host.tempSpawnOffset
   let direction: Vec3 = host.tempSpawnDirection
-  if (host.config.direction === 'inwards') {
+  if (config.direction === 'inwards') {
     direction[0] = offset[0] - position[0]
     direction[1] = offset[1] - position[1]
     direction[2] = offset[2] - position[2]
-  } else if (host.config.direction === 'outwards') {
+  } else if (config.direction === 'outwards') {
     direction[0] = position[0] - offset[0]
     direction[1] = position[1] - offset[1]
     direction[2] = position[2] - offset[2]
   } else {
-    host.evaluateParticleVectorBedrockInto(particle, host.compiledDirectionVector, direction)
+    host.expressions.evaluateParticleVectorBedrockInto(particle, program.directionVector, direction)
   }
   const dx = direction[0]
   const dy = direction[1]
@@ -444,7 +455,8 @@ function spawnVelocity(
   const lengthSq = dx * dx + dy * dy + dz * dz
   // Same arithmetic as Vector3.normalize().multiplyScalar(speed).
   const inverseLength = lengthSq >= 1e-8 ? 1 / (Math.sqrt(lengthSq) || 1) : 1
-  const speed = host.staticSpeed ?? host.evaluateCompiledParticle(particle, host.compiledSpeed)
+  const speed =
+    program.speed.staticValue ?? host.expressions.evaluateCompiledParticle(particle, program.speed)
   const result = host.tempSpawnVelocityBedrock
   result[0] = dx * inverseLength * speed
   result[1] = dy * inverseLength * speed

@@ -1,4 +1,4 @@
-import { detectRuntimeKind } from './runtimeKind'
+import { statelessRequest } from './runtimeService'
 import type { KnowledgeRequest, KnowledgeResponse } from '@salplabs/protocol'
 export type {
   DocPage,
@@ -16,10 +16,5 @@ export type {
  * desktop, through the language worker's `fetch` in browsers. Nothing is bundled.
  */
 export async function requestKnowledge(request: KnowledgeRequest): Promise<KnowledgeResponse> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { tauriServiceRequest } = await import('./tauriServiceTransport')
-    return tauriServiceRequest({ domain: 'knowledge', request }) as Promise<KnowledgeResponse>
-  }
-  const { languageKnowledge } = await import('./languageOps')
-  return languageKnowledge(request)
+  return statelessRequest({ domain: 'knowledge', request })
 }

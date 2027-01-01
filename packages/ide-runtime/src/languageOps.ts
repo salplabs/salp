@@ -1,18 +1,9 @@
-import type {
-  FileToClassify,
-  KnowledgeRequest,
-  Request,
-  ScaffoldRequest,
-  StructureCreateRequest,
-  StructureEditInput,
-  WorldGenerator
-} from '@salplabs/protocol'
+import type { ScaffoldRequest } from '@salplabs/protocol'
 import { deliverBedrockDataToWorker } from './bedrockDataShare'
 import { shareWorkspaceWasmWithWorker } from './wasmModuleShare'
 import { createWorkerRpc, type WorkerRpc } from './workerRpc'
 import { createWorkerServiceClient } from './workerServiceTransport'
 import { servicePayload, type ServiceClient } from './serviceClient'
-import { normalizeStructurePreview } from './structureService'
 
 let worker: WorkerRpc | null = null
 let sharedLanguageClient: ServiceClient | null = null
@@ -28,7 +19,7 @@ export function registerActiveLanguageWorkerClient(client: ServiceClient): () =>
   }
 }
 
-function statelessLanguageService(): ServiceClient {
+export function statelessLanguageService(): ServiceClient {
   return sharedLanguageClient ?? languageService()
 }
 
@@ -60,98 +51,6 @@ export async function languageCapabilities(): Promise<unknown> {
       request: { type: 'capabilities' }
     })
   )
-}
-export function languageKnowledge(request: KnowledgeRequest) {
-  return statelessLanguageService().request({ domain: 'knowledge', request })
-}
-export function languageVanilla<
-  K extends Extract<Request, { domain: 'vanilla' | 'language' | 'storage' }>
->(request: K, signal?: AbortSignal) {
-  return statelessLanguageService().request(request, signal)
-}
-/** The document buffer for `source`; open it with `openJsonBuffer`. */
-export async function languageParseJsonc(source: string): Promise<Uint8Array> {
-  return (
-    await statelessLanguageService().request({
-      domain: 'language',
-      request: { type: 'parseJsonc', source }
-    })
-  ).buffer
-}
-export async function languageParseIdeProjectConfig(source: string) {
-  return servicePayload(
-    await statelessLanguageService().request({
-      domain: 'project',
-      request: { type: 'parseConfig', source }
-    })
-  )
-}
-export async function languageClassifyBedrockFiles(files: FileToClassify[]) {
-  return (
-    await statelessLanguageService().request({
-      domain: 'language',
-      request: { type: 'classifyFiles', files }
-    })
-  ).kinds
-}
-export async function languageVanillaBlockModels() {
-  return (
-    await statelessLanguageService().request({
-      domain: 'language',
-      request: { type: 'vanillaBlockModels' }
-    })
-  ).models
-}
-export async function languageParseTextureSet(source: string): Promise<unknown> {
-  return (
-    await statelessLanguageService().request({
-      domain: 'language',
-      request: { type: 'parseTextureSet', source }
-    })
-  ).value
-}
-export async function languageParseMcstructure(bytes: Uint8Array) {
-  return normalizeStructurePreview(
-    await languageService().request({
-      domain: 'world',
-      request: { type: 'parseStructure', contents: bytes }
-    })
-  )
-}
-export async function languageCreateMcstructure(options: StructureCreateRequest) {
-  return (
-    await languageService().request({
-      domain: 'world',
-      request: { type: 'createStructure', ...options }
-    })
-  ).contents
-}
-export async function languageCreateWorldLevelDat(levelName: string, generator: WorldGenerator) {
-  return (
-    await languageService().request({
-      domain: 'world',
-      request: { type: 'createLevelDat', levelName, generator }
-    })
-  ).contents
-}
-export async function languageApplyMcstructureEdits(
-  bytes: Uint8Array,
-  edits: StructureEditInput[]
-) {
-  return (
-    await languageService().request({
-      domain: 'world',
-      request: { type: 'applyStructureEdits', contents: bytes, edits }
-    })
-  ).contents
-}
-export async function languageDiscoverProjectFiles(root: FileSystemDirectoryHandle) {
-  return (
-    await languageService(root).request({
-      domain: 'fs',
-      request: { type: 'discoverFiles', rootPath: '' }
-    })
-  ).paths
 }
 export async function languageScaffoldProject(
   root: FileSystemDirectoryHandle,

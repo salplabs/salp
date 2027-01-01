@@ -1,13 +1,13 @@
-import type { NotificationSink } from '~/utils/notifications'
-import { createClosing, type ClosingOptions } from '~/files/closing'
-import { useWorkspaceRecovery } from '../project/useWorkspaceRecovery'
+import type { NotificationSink } from '~/shell/notifications/notifications'
+import { createClosing, type ClosingOptions } from './closing'
+import { useWorkspaceRecovery } from '~/workbench/recovery/useWorkspaceRecovery'
 import { useProjectOverlays, type ProjectOverlaysOptions } from './useProjectOverlays'
 import { useProjectSaves, type ProjectSavesOptions } from './useProjectSaves'
 import {
   useProjectActivation,
   type ProjectActivationDependencies
-} from '../project/useProjectActivation'
-import type { ProjectSelection } from '~/utils/projectOperation'
+} from '~/project/useProjectActivation'
+import type { ProjectSelection } from '~/project/projectOperation'
 
 type Workspace = ProjectSelection & ProjectActivationDependencies['workspace']
 type ProjectDocumentDependencies = Omit<
@@ -26,9 +26,6 @@ export function useProjectDocumentServices(options: ProjectDocumentDependencies)
   const recovery = useWorkspaceRecovery({
     documents,
     workspace,
-    flushEditors: async () => {
-      await Promise.all(documents.tabs().map(tab => options.editor()?.flushTab(tab.id)))
-    },
     publishBinary: (path, bytes, dirty) => overlays.publish({ path, bytes, dirty }),
     report: (message, recovered) =>
       options.toast.add({

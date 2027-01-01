@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { editors } from '../../../solid/editors'
+import { editors } from '~/features/editors'
 import { openingEditor } from '../../../test/editors'
-import type { FileOpenerHost } from '~/shared/fileOpeners'
-import { flattenActionGroups } from '~/utils/actions'
-import { validateEditorPanels } from '../panels/editorPanels'
+import type { FileOpenerHost } from '~/files/fileOpeners'
+import { flattenActionGroups } from '~/shell/actions/actions'
+import { validateEditorPanels } from '~/workbench/editorPanels/editorPanels'
 import { defineEditor, editorParts, type EditorParts } from './defineEditor'
 import { EditorCatalog } from './editorCatalog'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
-import type { IdeFileTab } from './ideTabs'
+import type { IdeFileTab } from '~/workbench/tabs/ideTabs'
 
 const host = {} as FileOpenerHost
 const partsOf = (kind: string) => ({ session: { kind } }) as EditorParts

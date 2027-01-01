@@ -11,10 +11,10 @@ import type { Object3D } from '@salplabs/scene'
 import { ModelSurface } from '@salplabs/model-viewer/scene'
 import type { EntityPassRequest, GeometryPass } from '@salplabs/model-viewer'
 import type { ModelAssetOwner } from '@salplabs/ide-runtime/protocol'
-import { renderAgentFrames } from '~/shared/preview/agentPreviewRenderer'
-import { readTexture } from '~/shared/featureVisuals/renderFeatureVisual'
-import type { ThumbnailContext } from '~/shared/preview/featureThumbnails'
-import { missingTexture, type MissingAsset } from '~/shared/preview/missingAssets'
+import { renderAgentFrames } from '~/workbench/preview/agentPreviewRenderer'
+import { readTexture } from '~/workbench/preview/renderFeatureVisual'
+import type { ThumbnailContext } from '~/workbench/preview/featureThumbnails'
+import { missingTexture, type MissingAsset } from '~/workbench/preview/missingAssets'
 import { agentGeometry } from './agentModelToolkit'
 import { entityQueries, type ScenarioQuery } from './entityScenario'
 import { ownerPreviewAssets } from './previewAssets'
@@ -315,7 +315,7 @@ export async function createStageEntity(input: {
       model.tick(0)
     },
     tick: deltaSeconds => model.tick(deltaSeconds),
-    locator: name => model.getLocator(name) ?? null,
+    locator: name => model.locators.get(name) ?? null,
     dispose() {
       disposed = true
       model.dispose()

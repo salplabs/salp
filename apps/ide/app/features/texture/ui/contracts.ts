@@ -1,11 +1,8 @@
-import type { EditorPanelMemory } from '../../../workbench/panels/editorPanelLayoutCache'
-import type { EditorPaneHandle } from '../../../workbench/editor/editorRegistry'
-import type { EditorPanelLayoutModel } from '../../../workbench/panels/createEditorPanelLayout'
-import type {
-  TextureResource,
-  TextureSetResource,
-  TextureSetAnimationState
-} from '../textureEditorResource'
+import type { ResolvedFlipbook } from '@salplabs/editor-texture'
+import type { EditorPanelMemory } from '~/workbench/editorPanels/editorPanelLayoutCache'
+import type { EditorPaneHandle } from '~/workbench/editor/editorRegistry'
+import type { EditorPanelLayoutModel } from '~/workbench/editorPanels/createEditorPanelLayout'
+import type { TextureResource, TextureSetResource } from '../textureEditorResource'
 import type { ImageEditPanelCallbacks, ImageEditPanelProps } from '../texturePane'
 
 /** The texture set behind a texture, as the material preview and fields read it. */
@@ -16,7 +13,7 @@ export type TextureMaterialSnapshot = {
   activeLayer: string | null
   layers: readonly string[]
   images: Readonly<Record<string, ReturnType<TextureSetResource['materialForLayer']>>>
-  animation: TextureSetAnimationState | null
+  animation: { sourcePath: string; resolved: ResolvedFlipbook | null } | null
   revision: number
   sourceRevision: number
   /** The texture-set JSON document and its authored source, for schema-backed editing. */

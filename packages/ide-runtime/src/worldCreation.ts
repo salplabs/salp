@@ -1,14 +1,9 @@
 import type { ProjectFileSystem } from './contracts'
-import { detectRuntimeKind } from './runtimeKind'
+import { worldService } from './runtimeService'
 import { joinProjectPath, normalizeProjectPath } from './paths'
 
 import { WORLD_GENERATORS, type WorldGenerator } from '@salplabs/protocol'
 export type { WorldGenerator } from '@salplabs/protocol'
-
-export type WorldLevelDatFactory = (
-  levelName: string,
-  generator: WorldGenerator
-) => Promise<Uint8Array>
 
 export type WorldCreateOptions = {
   /** Project-relative configured world root. */
@@ -19,37 +14,10 @@ export type WorldCreateOptions = {
   generator: WorldGenerator
 }
 
-export type VoidWorldCreateOptions = {
-  /** Project-relative configured world root. */
-  directory: string
-  /** Folder name and the value written to levelname.txt. */
-  name: string
-}
-
-async function createRuntimeWorldLevelDat(
-  levelName: string,
-  generator: WorldGenerator
-): Promise<Uint8Array> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { createNativeWorldLevelDat } = await import('./tauriAdapter')
-    return createNativeWorldLevelDat(levelName, generator)
-  }
-  const { createWebWorldLevelDat } = await import('./webAdapter')
-  return createWebWorldLevelDat(levelName, generator)
-}
-
-/**
- * Create the smallest useful Bedrock world for Salp's streamed world editor.
- *
- * An empty LevelDB is intentional: it represents a void world and lets both
- * the native and File System Access implementations open it without a
- * platform-specific world database template. The level.dat metadata marks
- * the world with Bedrock's void generator value.
- */
+// Both hosts can open an empty LevelDB directory with the generated level.dat.
 export async function createWorld(
-  project: ProjectFileSystem,
-  options: WorldCreateOptions,
-  createLevelDat: WorldLevelDatFactory = createRuntimeWorldLevelDat
+  project: Pick<ProjectFileSystem, 'exists' | 'createDirectory' | 'writeText' | 'writeBytes'>,
+  options: WorldCreateOptions
 ): Promise<string> {
   const directory = normalizeProjectPath(options.directory)
   const name = options.name.trim()
@@ -71,20 +39,17 @@ export async function createWorld(
     throw new Error(`A world already exists at ${worldPath}.`)
   }
 
-  const metadata = await createLevelDat(name, options.generator)
+  const { generator } = options
+  const client = await worldService()
+  const metadata = await client.request({
+    domain: 'world',
+    request: { type: 'createLevelDat', levelName: name, generator }
+  })
   if (await project.exists(worldPath)) {
     throw new Error(`A world already exists at ${worldPath}.`)
   }
   await project.createDirectory(joinProjectPath(worldPath, 'db'))
   await project.writeText(joinProjectPath(worldPath, 'levelname.txt'), name)
-  await project.writeBytes(joinProjectPath(worldPath, 'level.dat'), metadata)
+  await project.writeBytes(joinProjectPath(worldPath, 'level.dat'), metadata.contents)
   return worldPath
-}
-
-export async function createVoidWorld(
-  project: ProjectFileSystem,
-  options: VoidWorldCreateOptions,
-  createLevelDat: WorldLevelDatFactory = createRuntimeWorldLevelDat
-): Promise<string> {
-  return createWorld(project, { ...options, generator: 'void' }, createLevelDat)
 }

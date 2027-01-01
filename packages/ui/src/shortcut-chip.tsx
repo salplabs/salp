@@ -1,17 +1,18 @@
 import { Show } from 'solid-js'
-import { Icon, Kbd } from './primitives'
+import { Icon } from './icon'
+import { Kbd } from './kbd'
 import { Tooltip } from './overlays/tooltip'
 import { mergeOverlayTriggerProps } from './toolbar'
 import { shortcutChipStyles as s } from './shortcut-chip.styles'
 
 /** Keys pressed so far while a shortcut is being recorded. */
-export type ShortcutCapture = {
+type ShortcutCapture = {
   /** The strokes so far and any held modifiers, then the full shortcut. */
   keys: readonly string[]
   complete: boolean
 }
 
-export type ShortcutChipProps = {
+type ShortcutChipProps = {
   keys: readonly string[]
   /** Accessible name of the button that re-records this shortcut. */
   label: string
@@ -23,7 +24,7 @@ export type ShortcutChipProps = {
   onRemove?: () => void
 }
 
-export type ShortcutAddButtonProps = {
+type ShortcutAddButtonProps = {
   /** Accessible name, e.g. "Add shortcut for Save". */
   label: string
   /** Visible text when nothing is bound yet; omitted shows only the plus. */

@@ -34,14 +34,12 @@ function read(document: EditorDocument) {
   const reader: TapeReader = new TapeReader(document, isWhole => {
     heard.push(isWhole)
     const { tags, shared } = reader
-    const { damage, isBroken } = shared.tape
+    const { isBroken } = shared.tape
     if (isBroken && !isWhole) return
-    for (const tag of tags.lost.subarray(0, tags.lostCount)) {
+    tags.follow(isWhole, places, tag => {
       lost.push(tag)
       places[tag] = NONE
-    }
-    tags.lostCount = 0
-    if (isWhole || !damage.isSameShape) tags.locate(places, isWhole ? 0 : damage.first)
+    })
   })
   const { tape } = reader.shared
   let next = 0

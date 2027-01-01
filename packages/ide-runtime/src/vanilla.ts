@@ -1,10 +1,9 @@
 import { browserDatabaseOf, clearBrowserDatabase, measureBrowserEntries } from './browserStorage'
-import { detectRuntimeKind } from './runtimeKind'
-import { servicePayload, type ResponseFor } from './serviceClient'
+import { statelessRequest } from './runtimeService'
+import { servicePayload } from './serviceClient'
 import type { LanguageQueryConnection } from './languageQueries'
 import type {
   FeatureCatalogEntry,
-  Request,
   MinecraftEdition,
   StorageArea,
   StorageEntry,
@@ -26,24 +25,10 @@ export type {
   VanillaDownloadProgress
 } from '@salplabs/protocol'
 
-type VanillaServiceRequest = Extract<Request, { domain: 'vanilla' | 'language' | 'storage' }>
-
 export interface VanillaCatalogOptions {
   edition?: MinecraftEdition
   /** A game version such as `1.21.120.4`; `null` selects the newest installed release. */
   version?: string | null
-}
-
-async function vanillaService<K extends VanillaServiceRequest>(
-  request: K,
-  signal?: AbortSignal
-): Promise<ResponseFor<K>> {
-  if (detectRuntimeKind() === 'tauri') {
-    const { tauriServiceRequest } = await import('./tauriServiceTransport')
-    return tauriServiceRequest(request)
-  }
-  const { languageVanilla } = await import('./languageOps')
-  return languageVanilla(request, signal)
 }
 
 /**
@@ -56,7 +41,7 @@ export const vanillaQueries: LanguageQueryConnection = {
   ready: Promise.resolve(),
   query: async (query, signal) =>
     (
-      await vanillaService(
+      await statelessRequest(
         {
           domain: 'language',
           request: { type: 'query', sessionId: null, query }
@@ -76,7 +61,7 @@ export async function requestVanillaCatalog({
   version
 }: VanillaCatalogOptions = {}): Promise<VanillaCatalog> {
   return servicePayload(
-    await vanillaService({
+    await statelessRequest({
       domain: 'vanilla',
       request: { type: 'catalog', edition, version: version?.trim() || null }
     })
@@ -89,7 +74,10 @@ export async function requestVanillaFeatureCatalog(
   kind: string
 ): Promise<FeatureCatalogEntry[]> {
   return servicePayload(
-    await vanillaService({ domain: 'vanilla', request: { type: 'featureCatalog', version, kind } })
+    await statelessRequest({
+      domain: 'vanilla',
+      request: { type: 'featureCatalog', version, kind }
+    })
   ).entries
 }
 
@@ -98,7 +86,7 @@ export async function requestVanillaFile(
   version: VanillaVersion,
   path: string
 ): Promise<Uint8Array> {
-  return (await vanillaService({ domain: 'vanilla', request: { type: 'file', version, path } }))
+  return (await statelessRequest({ domain: 'vanilla', request: { type: 'file', version, path } }))
     .bytes
 }
 
@@ -107,7 +95,7 @@ export async function requestInstalledVanillaCatalog(
   version: VanillaVersion
 ): Promise<VanillaCatalog> {
   return servicePayload(
-    await vanillaService({ domain: 'vanilla', request: { type: 'installedCatalog', ...version } })
+    await statelessRequest({ domain: 'vanilla', request: { type: 'installedCatalog', ...version } })
   )
 }
 
@@ -125,7 +113,7 @@ export async function requestVanillaInstallArchive(
     await installing(
       null,
       () =>
-        vanillaService({
+        statelessRequest({
           domain: 'vanilla',
           request: { type: 'installArchive', fileName, contents }
         }),
@@ -143,7 +131,7 @@ export async function requestStorage(
   rootPath?: string,
   areas?: StorageArea[]
 ): Promise<StorageEntry[]> {
-  const { entries } = await vanillaService({
+  const { entries } = await statelessRequest({
     domain: 'storage',
     request: { type: 'list', rootPath, areas }
   })
@@ -158,7 +146,7 @@ export async function requestVanillaStatus(
   options: VanillaCatalogOptions = {}
 ): Promise<VanillaStatus> {
   return servicePayload(
-    await vanillaService({
+    await statelessRequest({
       domain: 'vanilla',
       request: {
         type: 'status',
@@ -174,12 +162,12 @@ export async function removeStorage(id: string, rootPath?: string): Promise<void
   // The IDE owns its browser databases; the service owns files.
   const database = browserDatabaseOf(id)
   if (database) return clearBrowserDatabase(database)
-  await vanillaService({ domain: 'storage', request: { type: 'remove', id, rootPath } })
+  await statelessRequest({ domain: 'storage', request: { type: 'remove', id, rootPath } })
 }
 
 /** Published full archives; metadata only, never installs a release. */
 export async function requestVanillaReleases() {
-  return (await vanillaService({ domain: 'vanilla', request: { type: 'releases' } })).releases
+  return (await statelessRequest({ domain: 'vanilla', request: { type: 'releases' } })).releases
 }
 
 /** Installs are serialized by the service, so an archive install reports whichever release it resolved. */
@@ -192,7 +180,7 @@ async function installing<T>(
   let timer: ReturnType<typeof setTimeout> | undefined
   const poll = async () => {
     try {
-      const { progress } = await vanillaService({
+      const { progress } = await statelessRequest({
         domain: 'vanilla',
         request: { type: 'progress' }
       })
@@ -231,7 +219,7 @@ export async function downloadVanillaRelease(
 ): Promise<VanillaCatalog> {
   const result = await installing(
     { edition, version },
-    () => vanillaService({ domain: 'vanilla', request: { type: 'download', edition, version } }),
+    () => statelessRequest({ domain: 'vanilla', request: { type: 'download', edition, version } }),
     onProgress
   )
   return servicePayload(result)
