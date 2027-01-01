@@ -133,6 +133,8 @@ pub struct BuildCache {
     inherited: BTreeSet<String>,
     /// The file as this cache last read or wrote it.
     saved: Option<Saved>,
+    /// Saving this publication took over records from another writer.
+    pub(crate) merged: bool,
     /// What else each pack manifest may hold: what a publication that isn't
     /// saved yet writes, also one an earlier process never finished, and what
     /// the other mode or another process published.
@@ -253,6 +255,7 @@ impl BuildCache {
             touched: BTreeSet::new(),
             inherited: BTreeSet::new(),
             saved: None,
+            merged: false,
             publishing: BTreeMap::new(),
             noted: false,
             dirty: false,
@@ -325,6 +328,7 @@ impl BuildCache {
             touched: BTreeSet::new(),
             inherited: BTreeSet::new(),
             saved: file.saved,
+            merged: false,
             noted: publishing.is_some(),
             publishing: publishing.unwrap_or_default(),
             // Converting the old file is a change by itself.
@@ -543,6 +547,7 @@ impl BuildCache {
         records: &[(Utf8PathBuf, CachedOutput)],
         removals: &BTreeSet<PathKey>,
     ) {
+        self.merged = false;
         // A dev rebuild publishes a few outputs; update those in place. A
         // full build publishes most of the cache; merge it in one pass.
         if records.len() * 8 < self.entries.len() {
@@ -718,6 +723,7 @@ impl BuildCache {
 
     /// Take over what other processes saved, except where this one knows better.
     fn adopt_file(&mut self, mut file: SavedFile) {
+        self.merged = true;
         for key in &self.unsaved {
             file.observed.remove(key);
             match self.entries.remove(key) {

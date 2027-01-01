@@ -30,8 +30,8 @@ use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
-// Older stamps may certify stale outputs from an unrelated module graph.
-pub(crate) const STAMP_VERSION: u8 = 7;
+// Older stamps may pair one build's inputs with another build's outputs.
+pub(crate) const STAMP_VERSION: u8 = 8;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
@@ -568,6 +568,10 @@ pub(crate) async fn record(
     stats: &BuildStats,
     key: Option<&str>,
 ) {
+    // Only this build's own records were verified against its inputs.
+    if host.cache.merged {
+        return;
+    }
     let Some(key) = key.filter(|_| stats.warnings.is_empty() && host.is_published(pipeline)) else {
         return;
     };
