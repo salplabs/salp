@@ -27,7 +27,7 @@ The brief for Pegea, applied to Solid:
 
 ## Measure
 
-`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. The default run reports these numbers and fails when a measurement exceeds its limit in `apps/ide/bench/limits.json`. The output marks measurements without a limit. These include suggestions in the editor and all studio actions.
+`pnpm -C apps/ide bench:ui` opens a made-up project with 2,000 files in a real browser. In a fresh checkout, run `pnpm build:wasm --release` first. The default run reports these numbers and fails when a measurement exceeds its limit in `apps/ide/bench/limits.json`. The output marks measurements without a limit. These include suggestions in the editor and all studio actions.
 
 | Number     | What it is                                                                | Goal              |
 | ---------- | ------------------------------------------------------------------------- | ----------------- |
@@ -42,7 +42,7 @@ It also limits what the app downloads to start, what it keeps in memory with a p
 - **Give numbers from before and after** with each change, taken in alternating runs. A computer whose clock has slowed down between actions takes about twice as long.
 - **Count tests** next to the components check how many rows an action creates. They are exact and don't depend on how busy the computer is. `session/state.test.ts` checks that moving the caret updates only its position, and a build tick only the elapsed time.
 
-`--browser=webkit` runs the same actions in a WebKit that Playwright installed. Its numbers are not those of the Mac app:
+`--browser=webkit` runs the same actions in a WebKit that Playwright installed, on a Mac only. Its numbers are not those of the Mac app:
 
 - It is newer than the WebKit of macOS, draws at 1x and 60 Hz, and has the language server in a worker instead of the native host.
 - WebKit's own timeline leaves out 15 to 40 % of what the main thread needs for an action, so read its times as at least.
@@ -73,7 +73,7 @@ The [Solid rules](solid-frontend.md) apply everywhere. These are about speed.
 
 - **The desktop app** is not measured yet: neither its actions with the graphics card under load, nor how quiet it is when idle.
 - **Splitting the editor** and opening the menu of a tab are above the goal in some runs.
-- **Opening a studio** has one frame above the goal, and a longer one the first time, when its code loads as well. Only a JSON form stays below. What is left there is mostly the number of elements. `--only="open a texture studio"` measures it, and there is one such action per studio.
+- **Opening a studio** has one frame above the goal, and a longer one the first time, when its code loads as well. Only a JSON form stays below. What is left there is mostly the number of elements. `--only="open a texture studio"` measures it, and there is one such action per studio, except for the flow editor and worlds.
 - **The agent session** publishes everything at once, and `splitPublication` turns that into one value per field.
 
 ## What we leave alone

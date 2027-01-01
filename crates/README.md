@@ -67,7 +67,7 @@ For direct engine work:
 
 ```bash
 cargo test --workspace --offline
-cargo run -- config path/to/config.json
+cargo run -- check --config path/to/config.json
 cargo run -- build --mode production
 cargo build --locked --profile fast-release              # optimized, ~2 s rebuilds
 cargo bench -p salp_project --bench build_pipeline

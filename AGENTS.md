@@ -20,7 +20,7 @@
 
 | Task | Command |
 | --- | --- |
-| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` (downloads the pinned data once for all worktrees) |
+| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, first `node .github/scripts/fetch-crates.mjs` on Windows (long file names in Oxc), `cargo seed` (reuses another worktree's compiled third-party crates), then `cargo bedrock-data` (downloads the pinned data once for all worktrees) |
 | Rust focused test | `cargo test-crate <crate> <filter>`; select `--lib`, `--bin <binary>` or `--test <target>` where appropriate; run `cargo bedrock-data` first when `data.json`, `data.local.json` or the data compiler changed |
 | Rust check; run the CLI | `cargo check-crate <crate>`; `cargo run -- <args>`. Plain `cargo <command> -p <crate>` recompiles shared dependencies: keep it for release builds, benches and a crate's own features |
 | JS/component test file | `pnpm -C <package-dir> test <test-file>` |

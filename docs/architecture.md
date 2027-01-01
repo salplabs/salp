@@ -23,7 +23,7 @@ Web app (WASM) ──┘
 
 One thread owns the analysis of a project. It applies edits and hands out work. Everything that takes longer runs as a job on its own snapshot, so an edit never waits for a job, and a job never sees half an edit.
 
-1. **The app sends the edit,** never the whole file. `packages/pegea-lsp` turns it into a [small message](lsp.md#binary-messages) for `crates/lsp`. Other editors send ordinary JSON.
+1. **The app sends the edit,** never the whole file. `packages/ide-runtime` turns an edit of one place into a [small message](lsp.md#binary-messages) for `crates/lsp`. Several edits at once, and other editors, use ordinary JSON.
 2. **The text changes.** The edit goes into the source database (`salp_source`), which stamps the file. The text is a `Revision` from `salp_revision`: a list of shared pieces, so a letter in a large file does not copy the file.
 3. **Outdated jobs stop.** A write tells jobs that read the project, such as diagnostics and indexing, to stop at their next check. Indexing stops between files and the next job picks up there. Semantic tokens depend on one document and its configuration. Editing B leaves the token request for A alone. The language server cancels requests for A when A changes or closes. A configuration change stops both kinds of job.
 4. **The next question derives what it needs.**

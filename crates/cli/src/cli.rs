@@ -128,7 +128,7 @@ pub enum Commands {
         /// Required when the project has more than one world.
         #[arg(long)]
         world: Option<String>,
-        /// Output archive path (default `target/<name>.<format>`); for `mcpack`, a folder
+        /// Output archive path (default `target/<name>-v<version>.<format>`); for `mcpack`, a folder
         /// (default `target`) or one `.mcpack` file
         #[arg(long)]
         output: Option<String>,
@@ -157,7 +157,8 @@ pub enum Commands {
         label: Option<String>,
         #[arg(long)]
         strict: bool,
-        /// Build again instead of keeping archives whose sources didn't change
+        /// Build again instead of keeping archives whose sources didn't change. With `--watch`,
+        /// this is about the first export only
         #[arg(long)]
         no_cache: bool,
         /// Export again when project files change

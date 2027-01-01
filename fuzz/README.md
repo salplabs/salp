@@ -18,5 +18,6 @@ cargo +nightly fuzz run revision -- -max_total_time=60
 | `revision` | Edits, clones, drops and reads of the shared text type equal the same on a `String` |
 | `zstd` | Our zstd decoder equals the C library, for whole and for damaged frames |
 
-`cargo test` also runs the steps of `revision` on fixed random inputs. Path
+`cargo test-crate salp_revision --test random` runs the steps of `revision` on
+fixed random inputs, without a fuzzer. Path
 containment and graph cycles have property tests in their own crates.

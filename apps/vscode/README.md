@@ -96,9 +96,10 @@ save, the language server restarts with the new data.
 
 ## Development and packaging
 
-Use Node.js 26.12.1. From the repository root, run `cargo bedrock-data` and
-`cargo build --locked -p salp_cli`. Then run `pnpm install` and `pnpm build` in
-`apps/vscode`. Open that directory in VS Code and press F5. In development
+Use Node.js 26.12.1. On Windows, first run
+`node .github/scripts/fetch-crates.mjs` from the repository root. Then run
+`cargo bedrock-data` and `cargo build --locked -p salp_cli` there, and
+`pnpm install` and `pnpm build` in `apps/vscode`. Open that directory in VS Code and press F5. In development
 mode only, the extension also looks for workspace debug and release builds
 before searching PATH.
 
