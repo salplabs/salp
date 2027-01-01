@@ -803,6 +803,7 @@ impl LspSessionState {
         path: &str,
         text: Option<salp_revision::Revision>,
         revision: Option<u64>,
+        from_disk: bool,
     ) {
         self.invalidate_startup_snapshot();
         let path = salp_fs::normalize_slashes(path.trim_start_matches('/'));
@@ -838,7 +839,10 @@ impl LspSessionState {
         let content = text.map(salp_workspace::SourceContent::Text);
         if let Some((sources, _)) = &self.sources {
             if content.is_some() {
-                sources.set_saved(path.clone().into(), content.clone());
+                // A disk read already stored the source with its timestamp.
+                if !from_disk {
+                    sources.set_saved(path.clone().into(), content.clone());
+                }
             } else if !matches!(salp_fs::canonical_path_str(&path).as_ref(), "" | ".") {
                 // A directory deletion stands for all its descendants.
                 sources.forget(camino::Utf8Path::new(&path));
@@ -914,7 +918,7 @@ impl LspSessionState {
         let mut batch = salp_analysis::WorkspaceChanges::default();
         for change in changes {
             let text = change.source.as_deref().map(Into::into);
-            self.update_saved_file(&mut batch, &change.path, text, change.revision);
+            self.update_saved_file(&mut batch, &change.path, text, change.revision, false);
         }
         self.server.commit_workspace_changes(batch);
         self.server.background_wake().notify();
@@ -1503,7 +1507,7 @@ impl LspSessionState {
                 let text = content
                     .as_ref()
                     .and_then(salp_workspace::SourceContent::revision);
-                self.update_saved_file(&mut batch, path, text.cloned(), None);
+                self.update_saved_file(&mut batch, path, text.cloned(), None, true);
             }
         }
         self.server.commit_workspace_changes(batch);

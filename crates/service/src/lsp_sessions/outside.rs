@@ -139,17 +139,17 @@ impl Plan {
             {
                 return None;
             }
-            if plan.folders.last().is_some_and(|(above, _)| path.starts_with(above)) {
-                continue;
-            }
-            if rescan {
+            let covered = plan.folders.last().is_some_and(|(above, _)| path.starts_with(above));
+            if !rescan {
+                if !covered {
+                    // A moved folder and the file replacing it can share one event.
+                    let below = state.server.analysis().project_files_under(path.as_str());
+                    plan.removed.extend(below);
+                }
+                plan.found.push(path);
+            } else if !covered {
                 let known = state.known_files(path.as_str());
                 plan.folders.push((path, known));
-            } else {
-                // A moved folder and the file replacing it can share one event.
-                let below = state.server.analysis().project_files_under(path.as_str());
-                plan.removed.extend(below);
-                plan.found.push(path);
             }
         }
         Some(plan)
@@ -163,6 +163,7 @@ impl Plan {
         fs: &dyn ProjectFs,
         excluded: &SourceExclusions,
     ) {
+        let named = self.found.len();
         let pruned = excluded.ignore().prune_rules();
         for (path, known) in self.folders.drain(..) {
             // Acquired types are part of the index, but no files on disk.
@@ -182,15 +183,17 @@ impl Plan {
                 // Windows reports the folder of every changed file. Those that
                 // still have their size and time need no reading.
                 let read = text.and_then(|text| sources.saved_text_metadata(&file, &text));
-                if read == Some(now) {
+                if now.modified_ns.is_some() && read == Some(now) {
                     unchanged.insert(file);
                 }
             }
             if !salp_fs::is_pruned_directory(&path, &pruned) {
                 let files = fs.walk_files_filtered(&path, &pruned).await;
-                let files = files.unwrap_or_default().into_iter();
-                self.found
-                    .extend(files.filter(|file| !unchanged.contains(file)));
+                for file in files.unwrap_or_default() {
+                    if !unchanged.contains(&file) && self.found[..named].binary_search(&file).is_err() {
+                        self.found.push(file);
+                    }
+                }
             }
         }
     }

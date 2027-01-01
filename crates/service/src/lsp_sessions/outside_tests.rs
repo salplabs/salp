@@ -449,6 +449,34 @@ async fn a_changed_extension_is_loaded_again() {
 
 /// Windows reports a folder when anything directly in it changes.
 #[tokio::test]
+async fn a_folder_event_reads_only_the_named_file_even_with_matching_stamps() {
+    const FILE: &str = "BP/items/a.json";
+    let project = Project::open(&[(FILE, "{}"), ("BP/items/b.json", "[]")]).await;
+    project.write("BP/items/b.json", "{}");
+    project.next_until("BP/items/b.json").await;
+    let languages = &project.service.state.languages;
+    let handles = languages.sessions.lease(&project.id).unwrap().unwrap();
+    let sources = &handles.sources;
+    let fs = handles.fs.as_ref();
+    let folder = Utf8Path::new("BP/items");
+    sources.watched_change(folder);
+    sources.watched_change(FILE.into());
+    // Another consumer can have read this file before the language session.
+    sources.read_shared(fs, FILE.into()).await.unwrap();
+    let paths = vec![
+        WatchedPath { path: folder.into(), rescan: true },
+        WatchedPath { path: FILE.into(), rescan: false },
+    ];
+    let mut plan = languages.call_session(&project.id, "plan", move |state| {
+        Box::pin(async move { Plan::new(state, paths).unwrap() })
+    }).await.unwrap();
+    let excluded = sources.exclusions(fs).await;
+    plan.scan(sources, fs, &excluded).await;
+    assert_eq!(plan.found, [FILE]);
+    assert!(plan.removed.is_empty());
+}
+
+#[tokio::test]
 async fn a_folder_that_only_looks_changed_is_no_change() {
     const TYPES: &str = "salp/.local/types/@minecraft/server/index.d.ts";
     let project = Project::open(&[("BP/items/a.json", "{}")]).await;

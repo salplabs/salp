@@ -470,6 +470,14 @@ impl SavedSources {
         start..start + 1 + count
     }
 
+    pub(crate) fn invalidate_file(&mut self, path: &PathKey) {
+        if path.as_str().is_empty() {
+            self.invalidate(path);
+        } else if let Some(stamp) = self.stamp_mut(path.as_path_str()) {
+            stamp.renew(Stamp::default());
+        }
+    }
+
     pub fn invalidate(&mut self, root: &PathKey) {
         if root.as_str().is_empty() {
             // The owner stops trusting its marks when everything may differ.
