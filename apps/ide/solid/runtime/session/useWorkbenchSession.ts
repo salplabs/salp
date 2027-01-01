@@ -19,6 +19,7 @@ import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchHostController } from '../host'
 import { attachSessionCommands } from './commands'
 import { loadRest, loadShown } from './loadShown'
+import { loadRestorePlan } from './restorePlan'
 import { createSessionState } from './state'
 
 export function useWorkbenchSession(host: WorkbenchHostController) {
@@ -104,8 +105,9 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     ownerRevision: () => editor.documents.activationRevision(),
     visible: visiblePanes
   })
+  const savedPlan = loadRestorePlan(shell.initialProjectId)
   loadShown({
-    projectId: shell.initialProjectId,
+    plan: savedPlan,
     panes: Object.values(untrack(shell.panels.regionPanes)),
     contributions: ideContributions(),
     agent,
@@ -146,6 +148,7 @@ export function useWorkbenchSession(host: WorkbenchHostController) {
     editorWorkspace,
     outputContent,
     windows,
+    savedPlan,
     safely
   }
   host.show(createSessionState(context))

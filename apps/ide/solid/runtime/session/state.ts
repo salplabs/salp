@@ -5,7 +5,6 @@ import type { EditorWorkspace } from '../editor/group'
 import type { WorkbenchRestoreSnapshot, WorkbenchState } from '../hostContracts'
 import {
   editorHasTabs,
-  loadRestorePlan,
   planHasTabs,
   restoreLayoutOf,
   restoreSelectionOf,
@@ -27,7 +26,8 @@ const RESTORE_PLAN_SAVE_DELAY_MS = 400
  * work or makes a new object, so moving the caret reaches the caret position and nothing else.
  */
 export function createSessionState(context: SessionContext): WorkbenchState {
-  const { page, commandBar, explorer, workflows, panels, editorWorkspace, safely } = context
+  const { page, commandBar, explorer, workflows, panels, editorWorkspace, savedPlan, safely } =
+    context
   const { shell, library, sidebar, editor, status, output } = page
   const project = createMemo(() => library.workspace.project())
   const projectInfo = createMemo(() => {
@@ -37,7 +37,6 @@ export function createSessionState(context: SessionContext): WorkbenchState {
   // The initial workspace restore is the only restore the shell renders in place;
   // later project switches keep their own loading states.
   const restorePhase = createMemo(() => shell.restorePhase ?? 'idle')
-  const savedPlan = loadRestorePlan(shell.initialProjectId ?? null)
   const restoringPlan = createMemo(() => {
     if (restorePhase() === 'idle' || !savedPlan) return null
     const opened = project()

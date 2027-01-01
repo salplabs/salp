@@ -5,7 +5,7 @@ import { preloadPanel } from '../../panels/NativePanels'
 import { afterFirstPaint } from '../../utils/afterFirstPaint'
 import type { AgentView } from '../agent/agentView'
 import type { AgentThreads } from '../panels/agentThreads'
-import { loadRestorePlan } from './restorePlan'
+import type { WorkbenchRestorePlan } from './restorePlan'
 
 // Whoever shows a part asks for it again and says when that fails.
 const fetch = (part: Promise<unknown> | undefined) => void part?.catch(() => {})
@@ -15,14 +15,14 @@ const fetch = (part: Promise<unknown> | undefined) => void part?.catch(() => {})
  * when its place shows. Only what is closed waits.
  */
 export function loadShown(options: {
-  /** The project that opens by itself; null when the library shows. */
-  projectId: string | null
+  /** What was open in the project that opens by itself; null when the library shows. */
+  plan: WorkbenchRestorePlan | null
   panes: readonly (string | null)[]
   contributions: Pick<IdeFeatureCatalog, 'ensure' | 'nativeEditors'>
   agent: Pick<LatePart<AgentView>, 'load'>
   threads: Pick<LatePart<AgentThreads>, 'load'>
 }) {
-  const plan = loadRestorePlan(options.projectId)
+  const { plan } = options
   if (!plan) return
   for (const pane of options.panes) if (pane) fetch(preloadPanel(pane))
   for (const { editor } of plan.groups) {

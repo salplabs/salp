@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { testEditorWorkspace } from '../../../test/editorGroup'
 import { loadShown } from './loadShown'
 import {
+  loadRestorePlan,
   restoreLayoutOf,
   restoreSelectionOf,
   saveRestoreLayout,
@@ -28,7 +29,7 @@ function load(projectId: string | null, editor: string, panes: (string | null)[]
   })
   const ensure = vi.fn(async () => {})
   loadShown({
-    projectId,
+    plan: loadRestorePlan(projectId),
     panes,
     agent,
     threads,

@@ -57,7 +57,7 @@ type WorkbenchRestoreSelection = {
   /** By group. */
   active: Record<string, RestorePlanActive>
 }
-type WorkbenchRestorePlan = Omit<WorkbenchRestoreLayout, 'groups'> & {
+export type WorkbenchRestorePlan = Omit<WorkbenchRestoreLayout, 'groups'> & {
   focusedGroupId: string
   groups: (RestorePlanGroup & RestorePlanActive)[]
 }

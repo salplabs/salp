@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { testEditorWorkspace } from '../../../test/editorGroup'
 import type { EditorWorkspace } from '../editor/group'
 import {
+  loadRestorePlan,
   RESTORE_PLAN_KEY,
   RESTORE_SELECTION_KEY,
   restoreLayoutOf,
@@ -140,7 +141,8 @@ function fixture(
       panels: null,
       editorWorkspace: editorSnapshot,
       outputContent: null,
-      notices: { state: null }
+      notices: { state: null },
+      savedPlan: loadRestorePlan(page.shell.initialProjectId)
     } as unknown as SessionContext
     host.show(createSessionState(context))
     return { host, tick, dirty, cursor, menus, catalog, editorSnapshot, context }
