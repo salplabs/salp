@@ -271,12 +271,16 @@ function splitSteps(steps: Step[], texts: Texts) {
   return { known, later }
 }
 
-/** FNV-1a over UTF-16, as `text_hash` of the server computes it. */
+/**
+ * FNV-1a over UTF-16, as `text_hash` of the server computes it. Every line end counts as `\n`, which
+ * is all an editor keeps of it.
+ */
 export function textHash(text: string): number {
   let hash = 0x811c9dc5
-  for (let index = text.startsWith('\ufeff') ? 1 : 0; index < text.length; index++) {
+  for (let index = 0; index < text.length; index++) {
     const unit = text.charCodeAt(index)
     if (unit !== 13) hash = Math.imul(hash ^ unit, 0x01000193)
+    else if (text.charCodeAt(index + 1) !== 10) hash = Math.imul(hash ^ 10, 0x01000193)
   }
   return hash >>> 0
 }

@@ -63,8 +63,11 @@ describe('text', () => {
 
   it('knows closed files by the same number as the server', () => {
     expect(textHash('')).toBe(0x811c9dc5)
-    expect(textHash('a\né🙂')).toBe(0xeffde8a2)
-    expect(textHash('\ufeffa\r\né🙂')).toBe(0xeffde8a2)
+    for (const lineEnd of ['\n', '\r\n', '\r'])
+      expect(textHash(`a${lineEnd}é🙂`), JSON.stringify(lineEnd)).toBe(0xeffde8a2)
+    // These move what comes after them.
+    expect(textHash('\ufeffa')).not.toBe(textHash('a'))
+    expect(textHash('a\rb')).not.toBe(textHash('ab'))
   })
 
   it.each([
