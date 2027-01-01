@@ -410,6 +410,10 @@ fn set_secondary(
             indices: vec![0; crate::subchunk::SUBCHUNK_VOLUME],
             palette: vec![air_palette_entry()],
         });
+        // The oldest format has room for one layer only.
+        if sub.version == 1 {
+            sub.version = 8;
+        }
     }
     let layer = &mut sub.layers[1];
     let index = if let Some(block) = block {
@@ -889,6 +893,40 @@ mod tests {
             let sub = SubChunk::decode(&bytes, 2).unwrap();
             assert!(sub.layers[1].indices.iter().all(|index| *index == 255));
         }
+    }
+
+    #[test]
+    fn water_can_be_added_to_a_record_of_the_oldest_format() {
+        let bytes = SubChunk {
+            version: 1,
+            signed_y: None,
+            layers: vec![crate::BlockLayer {
+                indices: vec![0; SUBCHUNK_VOLUME],
+                palette: vec![air_palette_entry()],
+            }],
+        }
+        .encode()
+        .unwrap();
+        let water = WorldPaletteEntry::new("minecraft:water", 1, NbtCompound::new()).compound;
+        let water = read_palette_entry(&water, &salp_bedrock_formats::write_nbt(&water).unwrap());
+        let mut edit = WorldBlockEdit::new(0, 0, 0).with_index(0);
+        edit.voxel_data = Some(salp_protocol::VoxelCellData {
+            secondary_block: Some(Box::new(water)),
+            ..Default::default()
+        });
+        let batch = prepare_edits(
+            &mut |key| {
+                let is_subchunk = crate::ChunkKey::parse(key)
+                    .is_ok_and(|key| key.tag == ChunkKeyTag::SubChunkPrefix);
+                Ok(is_subchunk.then(|| bytes.clone()))
+            },
+            0,
+            &[edit],
+        )
+        .unwrap();
+        let sub = SubChunk::decode(&batch.records[0].1, 2).unwrap();
+        assert_eq!((sub.version, sub.layers.len()), (8, 2));
+        assert_eq!(sub.layers[1].indices[..2], [1, 0]);
     }
 
     #[test]
