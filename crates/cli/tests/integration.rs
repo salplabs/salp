@@ -1539,6 +1539,21 @@ fn an_unchanged_export_keeps_its_archive_and_version() {
         "an unchanged export must not rewrite its archive"
     );
 
+    // Files that only look changed are recorded again, so they are read once.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let records = || fs::read(cwd.join("salp/.local/cache/export/archives.json")).unwrap();
+        let before = records();
+        let source = cwd.join("packs/BP/functions/main.mcfunction");
+        fs::set_permissions(source, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(export(), (first.clone(), 0.into(), written));
+        let renewed = records();
+        assert_ne!(renewed, before);
+        assert_eq!(export(), (first.clone(), 0.into(), written));
+        assert_eq!(records(), renewed);
+    }
+
     // An edit builds and publishes the next version.
     fs::write(
         cwd.join("packs/BP/functions/main.mcfunction"),

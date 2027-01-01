@@ -194,12 +194,13 @@ pub(crate) async fn trusted_sources(
 /// Whether the project's pack files are exactly those in `sources` and its
 /// script bundles would find the same outside the packs. Only files
 /// whose metadata can't vouch for them are read, to compare their content: ones
-/// written just before the recorded build, or since without a change.
+/// written just before the recorded build, or since without a change. Their
+/// metadata is then taken over into `sources`.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn inputs_unchanged(
     source_fs: &dyn ProjectFs,
     config: &ProjectConfig,
-    sources: &TrustedSources,
+    sources: &mut TrustedSources,
 ) -> Result<bool, BuildError> {
     let exclusions = salp_workspace::SourceExclusions::new(source_fs, Some(config)).await;
     if sources.rules != exclusions.ignore().rules_key() {
@@ -207,13 +208,8 @@ pub async fn inputs_unchanged(
     }
     let files =
         salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
-    let now = now_ns();
-    Ok(compare_inputs(source_fs, files, sources, now)
-        .await?
-        .is_some_and(|compared| compared.changed.is_empty())
-        && outside::unchanged(source_fs, &sources.outside, now)
-            .await
-            .is_some())
+    let compared = compare(source_fs, files, sources).await?;
+    Ok(compared.is_some_and(|compared| compared.changed.is_empty()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -221,7 +217,35 @@ struct Compared {
     /// When any bytes differ, all inputs whose metadata could not vouch for
     /// them, as partial builds rebuild those.
     changed: Vec<String>,
-    renewed: Renewed,
+    /// Whether files that only looked changed have new metadata in the sources.
+    renewed: bool,
+}
+
+/// Compare `sources` with the disk, where discovery found `files`. None if there
+/// are others, or if script bundles would find something else outside the packs.
+#[cfg(not(target_arch = "wasm32"))]
+async fn compare(
+    source_fs: &dyn ProjectFs,
+    files: Vec<Utf8PathBuf>,
+    sources: &mut TrustedSources,
+) -> Result<Option<Compared>, BuildError> {
+    let now = now_ns();
+    let Some((changed, renewed)) = compare_inputs(source_fs, files, &sources.files, now).await?
+    else {
+        return Ok(None);
+    };
+    let Some(renewed_outside) = outside::unchanged(source_fs, &sources.outside, now).await else {
+        return Ok(None);
+    };
+    let compared = Compared {
+        changed,
+        renewed: !renewed.is_empty() || !renewed_outside.is_empty(),
+    };
+    for (index, version) in renewed {
+        sources.files[index].version = version;
+    }
+    outside::renew(&mut sources.outside, renewed_outside);
+    Ok(Some(compared))
 }
 
 /// Inputs that were read and had equal contents, by index, with the version that
@@ -229,15 +253,14 @@ struct Compared {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Renewed = Vec<(usize, FileVersion)>;
 
-/// None if the inventory changed.
+/// The changed inputs, or None if the inventory changed.
 #[cfg(not(target_arch = "wasm32"))]
 async fn compare_inputs(
     source_fs: &dyn ProjectFs,
     files: Vec<Utf8PathBuf>,
-    sources: &TrustedSources,
+    inputs: &[TrustedInput],
     read_started_ns: u128,
-) -> Result<Option<Compared>, BuildError> {
-    let inputs = &sources.files;
+) -> Result<Option<(Vec<String>, Renewed)>, BuildError> {
     if files.len() != inputs.len()
         || files
             .iter()
@@ -294,7 +317,7 @@ async fn compare_inputs(
     } else {
         Vec::new()
     };
-    Ok(Some(Compared { changed, renewed }))
+    Ok(Some((changed, renewed)))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -353,7 +376,6 @@ pub(crate) async fn reuse_unread(
     if !applies(options, pipeline) {
         return Ok(StampCheck::Full);
     }
-    let read_started_ns = now_ns();
     let Some(StampInputs { mut sources }) = CacheCatalog::project()
         .build()
         .load_versioned::<StampInputs>(source_fs, &inputs_name(options), STAMP_VERSION, "inputs")
@@ -367,14 +389,7 @@ pub(crate) async fn reuse_unread(
     }
     let files =
         salp_workspace::discover_pack_files_with_exclusions(source_fs, config, &exclusions).await?;
-    let Some(Compared { changed, renewed }) =
-        compare_inputs(source_fs, files, &sources, read_started_ns).await?
-    else {
-        return Ok(StampCheck::Full);
-    };
-    let Some(renewed_outside) =
-        outside::unchanged(source_fs, &sources.outside, read_started_ns).await
-    else {
+    let Some(Compared { changed, renewed }) = compare(source_fs, files, &mut sources).await? else {
         return Ok(StampCheck::Full);
     };
     if !changed.is_empty() {
@@ -407,11 +422,7 @@ pub(crate) async fn reuse_unread(
         return Ok(StampCheck::Full);
     };
     // Files that only look changed are read once, not by every build from now on.
-    if !renewed.is_empty() || !renewed_outside.is_empty() {
-        for (index, version) in renewed {
-            sources.files[index].version = version;
-        }
-        outside::renew(&mut sources.outside, renewed_outside);
+    if renewed {
         save_inputs(source_fs, options, sources).await;
     }
     Ok(StampCheck::Reused(Box::new(stats)))
