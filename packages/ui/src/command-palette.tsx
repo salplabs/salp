@@ -413,7 +413,12 @@ export function CommandResults<TItem extends CommandItem>(props: CommandResultsP
   )
 }
 
-/** One reused row. Everything in it follows `row`; without one it hides and keeps what it showed. */
+/**
+ * One reused row. Everything in it follows `row`; without one it hides and keeps what it showed.
+ *
+ * Its parts read `item` and not the value that `Show` hands them: Solid can run them before the
+ * `Show` that removes them, and its value throws then, which stops the whole app.
+ */
 function CommandRow<TItem extends CommandItem>(
   props: Pick<CommandResultsProps<TItem>, 'renderLeading' | 'renderLabel' | 'renderShortcut'> & {
     id: string
@@ -448,11 +453,9 @@ function CommandRow<TItem extends CommandItem>(
         props.renderLeading(item)
       ) : (
         <Show when={item().icon}>
-          {icon => (
-            <span class={p.iconTile} aria-hidden="true">
-              <Icon name={icon()} />
-            </span>
-          )}
+          <span class={p.iconTile} aria-hidden="true">
+            <Icon name={item().icon!} />
+          </span>
         </Show>
       )}
       <span class={p.text}>
@@ -465,18 +468,18 @@ function CommandRow<TItem extends CommandItem>(
           {props.renderLabel ? props.renderLabel(item) : item().label}
         </strong>
         <Show when={item().description}>
-          {description => (
-            // Named by aria-description; the visible line isn't part of the name.
-            <small class={p.description} aria-hidden="true">
-              {description()}
-            </small>
-          )}
+          {/* Named by aria-description; the visible line isn't part of the name. */}
+          <small class={p.description} aria-hidden="true">
+            {item().description}
+          </small>
         </Show>
       </span>
       {props.renderShortcut ? (
         props.renderShortcut(item)
       ) : (
-        <Show when={item().shortcut}>{shortcut => <Kbd>{shortcut()}</Kbd>}</Show>
+        <Show when={item().shortcut}>
+          <Kbd>{item().shortcut}</Kbd>
+        </Show>
       )}
     </div>
   )
