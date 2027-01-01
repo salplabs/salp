@@ -86,7 +86,8 @@ pub(crate) struct Pack {
     catalog: Arc<VanillaCatalog>,
     bytes: Blob,
     archive: Mutex<zip::ZipArchive<Cursor<Blob>>>,
-    entries: BTreeMap<String, usize>,
+    /// ZIP entry for each file in catalog order.
+    archive_indices: Vec<usize>,
 }
 
 impl Pack {
@@ -107,7 +108,6 @@ impl Pack {
             return Err(invalid("The vanilla release ZIP contains too many entries"));
         }
         let mut entries = BTreeMap::new();
-        let mut sizes = BTreeMap::new();
         let mut expanded = 0u64;
         for index in 0..archive.len() {
             let entry = archive.by_index(index).map_err(crate::error::internal)?;
@@ -153,12 +153,11 @@ impl Pack {
                     "{path} exceeds the vanilla file size limit"
                 )));
             }
-            if entries.insert(path.clone(), index).is_some() {
+            if entries.insert(path, (index, entry.size())).is_some() {
                 return Err(invalid(format!(
-                    "Duplicate file in vanilla release ZIP: {path}"
+                    "Duplicate file in vanilla release ZIP: {name}"
                 )));
             }
-            sizes.insert(path, entry.size());
         }
         for required in [
             "behavior_pack/manifest.json",
@@ -172,31 +171,48 @@ impl Pack {
                 )));
             }
         }
+        let (files, archive_indices) = entries
+            .into_iter()
+            .map(|(path, (index, size))| {
+                (
+                    VanillaCatalogFile {
+                        path,
+                        size: Some(size),
+                    },
+                    index,
+                )
+            })
+            .unzip();
         let catalog = Arc::new(VanillaCatalog {
             version: source.version.clone(),
-            files: sizes
-                .into_iter()
-                .map(|(path, size)| VanillaCatalogFile {
-                    path,
-                    size: Some(size),
-                })
-                .collect(),
+            files,
         });
         Ok(Self {
             catalog,
             bytes,
             archive: Mutex::new(archive),
-            entries,
+            archive_indices,
         })
     }
 
+    fn file_index(&self, path: &str) -> Option<usize> {
+        self.catalog
+            .files
+            .binary_search_by(|file| file.path.as_str().cmp(path))
+            .ok()
+    }
+
     fn read(&self, path: &str) -> Result<Vec<u8>, HostError> {
-        let index = self
-            .entries
-            .get(path)
+        let position = self
+            .file_index(path)
             .ok_or_else(|| not_found(format!("The vanilla release has no file {path}")))?;
+        self.read_at(position)
+    }
+
+    fn read_at(&self, position: usize) -> Result<Vec<u8>, HostError> {
+        let index = self.archive_indices[position];
         let mut archive = lock(&self.archive);
-        let mut entry = archive.by_index(*index).map_err(crate::error::internal)?;
+        let mut entry = archive.by_index(index).map_err(crate::error::internal)?;
         let expected = entry.size();
         let mut bytes = Vec::with_capacity(expected as usize);
         (&mut entry)
@@ -204,6 +220,7 @@ impl Pack {
             .read_to_end(&mut bytes)
             .map_err(crate::error::internal)?;
         if bytes.len() as u64 != expected || bytes.len() as u64 > MAX_FILE_BYTES {
+            let path = &self.catalog.files[position].path;
             return Err(invalid(format!("Invalid decompressed size for {path}")));
         }
         Ok(bytes)
@@ -233,10 +250,10 @@ impl PackReader {
     /// capacity kept); false when the release has no such file.
     pub(crate) fn read_into(&mut self, path: &str, bytes: &mut Vec<u8>) -> bool {
         bytes.clear();
-        let Some(&index) = self.pack.entries.get(path) else {
+        let Some(position) = self.pack.file_index(path) else {
             return false;
         };
-        let Ok(entry) = self.archive.by_index(index) else {
+        let Ok(entry) = self.archive.by_index(self.pack.archive_indices[position]) else {
             return false;
         };
         let expected = entry.size();
@@ -663,25 +680,23 @@ async fn install<H: Host + ?Sized>(
         host.spawn_blocking(move || Pack::open(&validating, bytes))
             .await?,
     );
-    let paths = pack.entries.keys().cloned().collect::<Vec<_>>();
-    let total = paths.len() as u64;
-    for (index, paths) in paths.chunks(128).enumerate() {
+    let total = pack.catalog.files.len();
+    for start in (0..total).step_by(128) {
         set_progress(
             state,
             source.version.edition,
             &source.version.version,
             "unpack",
-            (index * 128) as u64,
-            total,
+            start as u64,
+            total as u64,
         );
         salp_host::yield_now()
             .await
             .map_err(crate::error::internal)?;
         let reading = Arc::clone(&pack);
-        let paths = paths.to_vec();
         host.spawn_blocking(move || {
-            for path in paths {
-                reading.read(&path)?;
+            for position in start..(start + 128).min(total) {
+                reading.read_at(position)?;
             }
             Ok(())
         })
@@ -822,14 +837,14 @@ async fn index<H: Host + ?Sized>(
     let index = host
         .spawn_blocking(move || {
             let mut files = Vec::with_capacity(pack.catalog.files.len());
-            for file in &pack.catalog.files {
+            for (position, file) in pack.catalog.files.iter().enumerate() {
                 let extension = file.path.rsplit_once('.').map(|(_, extension)| extension);
                 // JSON is indexed; the base locale names features.
                 let source = if extension
                     .is_some_and(|extension| matches!(extension, "json" | "jsonc"))
                     || file.path == "resource_pack/texts/en_US.lang"
                 {
-                    String::from_utf8(pack.read(&file.path)?)
+                    String::from_utf8(pack.read_at(position)?)
                         .map_err(crate::error::internal)?
                         .into()
                 } else {

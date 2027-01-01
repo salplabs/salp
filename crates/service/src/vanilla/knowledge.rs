@@ -130,7 +130,7 @@ async fn image<H: Host + ?Sized>(
 ) -> Result<KnowledgeResponse, HostError> {
     let path = readable(path)?;
     let version = pack.catalog.version.clone();
-    let file = if pack.entries.contains_key(&path) && is_image(&path) {
+    let file = if is_image(&path) && pack.file_index(&path).is_some() {
         Some(path.clone())
     } else {
         let reference = path
