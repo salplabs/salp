@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use salp_fs::ProjectFs;
 use salp_protocol::{
     Blob, HostError, SessionDimensionRequest, SessionGenerationRequest, SessionIdRequest,
@@ -118,32 +118,27 @@ fn normalize_world_path(world_path: &str) -> Result<Utf8PathBuf, HostError> {
 
 async fn configured_world_roots(fs: &dyn ProjectFs) -> Result<Vec<Utf8PathBuf>, HostError> {
     let mut roots = Vec::new();
-    for candidate in ["config.json", "salp.config.json"] {
-        let candidate = Utf8PathBuf::from(candidate);
-        if !fs.exists(&candidate).await.map_err(error::fs)? {
-            continue;
-        }
-        let bytes = fs.read(&candidate).await.map_err(error::fs)?;
+    let path = Utf8Path::new("config.json");
+    if fs.exists(path).await.map_err(error::fs)? {
+        let bytes = fs.read(path).await.map_err(error::fs)?;
         let source = String::from_utf8_lossy(&bytes);
-        let Ok(config) = salp_project_config::parse_project_config(&source) else {
-            continue;
-        };
-        if let Some(worlds) = config.worlds.filter(|entries| !entries.is_empty()) {
-            for entry in worlds {
-                let stripped = entry
-                    .trim()
-                    .trim_end_matches("/*")
-                    .trim_end_matches('*')
-                    .trim_end_matches('/');
-                let Ok(root) = normalize_world_path(stripped) else {
-                    continue;
-                };
-                if !roots.contains(&root) {
-                    roots.push(root);
-                }
+        let worlds = salp_project_config::parse_project_config(&source)
+            .ok()
+            .and_then(|config| config.worlds)
+            .unwrap_or_default();
+        for entry in worlds {
+            let stripped = entry
+                .trim()
+                .trim_end_matches("/*")
+                .trim_end_matches('*')
+                .trim_end_matches('/');
+            let Ok(root) = normalize_world_path(stripped) else {
+                continue;
+            };
+            if !roots.contains(&root) {
+                roots.push(root);
             }
         }
-        break;
     }
     if roots.is_empty() {
         roots.push(Utf8PathBuf::from("worlds"));
