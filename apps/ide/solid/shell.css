@@ -21,6 +21,19 @@
   }
 }
 
+/*
+ * iOS takes the color behind its clock from here, see app-shell.tokens.css. It looks 4px below
+ * the top, which the search field, a fixed element of its own, must not cover.
+ */
+@supports (-webkit-touch-callout: none) {
+  .salp-shell-titlebar {
+    position: sticky;
+    top: 0;
+    min-height: 44px;
+    background-color: var(--salp-shell-top);
+  }
+}
+
 /* The file intake marks the one region that will accept an OS file drop. */
 [data-drop-active] {
   outline: 2px dashed var(--salp-border-accented);
