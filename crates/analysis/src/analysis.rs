@@ -309,7 +309,7 @@ impl Analysis {
             }
         }
         let project = self.project.as_mut().expect("installed above");
-        project.commit_due(self.db.write(), None);
+        project.commit_due(self.db.write());
         let (input, source_revision) = (project.input, project.source_revision());
         // WASM has no threads to warm on; idle polls do it in steps.
         self.index_warmup =
@@ -478,18 +478,18 @@ impl Analysis {
         } else {
             project.remove_overlay(db, path);
         }
-        self.commit_project(None)
+        self.commit_project()
     }
 
     /// Commit due project changes. Returns whether inputs changed.
-    pub fn commit_project(&mut self, deadline: Option<Instant>) -> bool {
+    pub fn commit_project(&mut self) -> bool {
         let Some(project) = self.project.as_mut() else {
             return false;
         };
         let mut changed = project.has_due();
         let extensions_changed = changed && project.has_transformer_changes();
         if changed {
-            changed = project.commit_due(self.db.write(), deadline);
+            changed = project.commit_due(self.db.write());
         }
         if changed && extensions_changed {
             self.refresh_transformers();
@@ -596,7 +596,7 @@ impl Analysis {
             return false;
         };
         project.expedite_pending();
-        self.commit_project(None)
+        self.commit_project()
     }
 
     /// True until the cooperative index warmup has finished.
@@ -1174,7 +1174,7 @@ impl Analysis {
         let project = self.project.as_mut()?;
         // This can commit an edited manifest as well.
         let extensions = changes.extensions || project.has_transformer_changes();
-        let changed = project.commit_due(self.db.write(), None) || changes.changed;
+        let changed = project.commit_due(self.db.write()) || changes.changed;
         if let Some(config) = &changes.config {
             self.apply_project_config(config);
         }

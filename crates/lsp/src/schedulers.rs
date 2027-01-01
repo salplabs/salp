@@ -1611,7 +1611,7 @@ mod tests {
     /// Change the entity's declaration and request the sweep it needs.
     fn redeclare(analysis: &mut Analysis, scheduler: &mut WorkspaceDiagnosticScheduler, id: &str) {
         analysis.apply_workspace_file_change("BP/entities/a.json", Some(&entity(id)), None);
-        analysis.commit_project(None);
+        analysis.commit_project();
         scheduler.request_sweep();
     }
 
@@ -1824,14 +1824,14 @@ mod tests {
             for (path, text) in [(function, "say a"), (script, one), (importer, one)] {
                 analysis.apply_workspace_file_change(path, Some(text), None);
             }
-            analysis.commit_project(None);
+            analysis.commit_project();
             let mut scheduler = WorkspaceDiagnosticScheduler::default();
             scheduler.enable_with_workers(1);
             drain(&mut scheduler, &analysis);
             scheduler.take_submitted();
             let mut write = |scheduler: &mut WorkspaceDiagnosticScheduler, text: &str| {
                 analysis.apply_workspace_file_change(path, Some(text), None);
-                analysis.commit_project(None);
+                analysis.commit_project();
                 scheduler.request_sweep();
                 let limit = Instant::now() + Duration::from_secs(10);
                 while scheduler.queued_and_in_flight() != (0, 0) && Instant::now() < limit {

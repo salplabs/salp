@@ -253,7 +253,7 @@ impl Analysis {
         }
         self.documents.insert(uri, document);
         if !defer {
-            self.commit_project(None);
+            self.commit_project();
         }
     }
     /// Remove an editor overlay and report whether committed project inputs changed.

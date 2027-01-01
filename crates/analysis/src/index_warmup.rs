@@ -347,7 +347,7 @@ mod tests {
         );
         let deadline = Instant::now() + std::time::Duration::from_secs(60);
         while analysis.background_warmup.is_some() && Instant::now() < deadline {
-            analysis.commit_project(None);
+            analysis.commit_project();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(analysis.background_warmup.is_none(), "the warmup finished");

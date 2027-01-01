@@ -637,7 +637,7 @@ impl Dispatcher {
         self.last_poll = Some(started);
         let deadline = budget.and_then(|budget| started.checked_add(budget));
         let project_update_pending = self.analysis.has_pending_project_changes();
-        let project_changed = self.analysis.commit_project(deadline);
+        let project_changed = self.analysis.commit_project();
         if project_changed {
             self.project_changed();
         }

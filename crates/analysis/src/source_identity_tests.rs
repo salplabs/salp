@@ -1274,7 +1274,7 @@ fn a_due_membership_write_always_supersedes_its_readers() {
             true,
         );
         let stop = analysis.db.stop_on_write();
-        while !analysis.commit_project(None) {
+        while !analysis.commit_project() {
             std::thread::yield_now();
         }
         assert!(stop.is_set());

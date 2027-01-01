@@ -1423,9 +1423,8 @@ impl Project {
 
     /// Publish due paths: their inputs are already written, so this only
     /// republishes membership and reports whether project analysis must be
-    /// refreshed. `deadline` bounds nothing left to write; it is kept for
-    /// hosts that pass a poll budget.
-    pub(crate) fn commit_due(&mut self, db: &mut IndexInputs, _deadline: Option<Instant>) -> bool {
+    /// refreshed.
+    pub(crate) fn commit_due(&mut self, db: &mut IndexInputs) -> bool {
         let changed = self.pending.drain_due(Instant::now());
         if changed && std::mem::take(&mut self.membership) {
             self.publish_files(db);
