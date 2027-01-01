@@ -6,6 +6,7 @@ import { documentParts } from '~/workbench/studio/ui/documentEditor'
 const ExtensionTab = lazy(() => import('./ExtensionTab').then(m => ({ default: m.ExtensionTab })))
 
 export const extensionEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'extension-view',
   tab: {
     icon: tab => tab.contribution.icon,

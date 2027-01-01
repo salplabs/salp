@@ -3,6 +3,7 @@ import { defineEditor } from '~/workbench/editor/defineEditor'
 import { flowFileOpeners } from '../flowFileOpeners'
 
 export const flowEditor = defineEditor({
+  paneLifetime: 'close',
   kind: 'flow',
   tab: {
     icon: 'i-lucide-git-branch',

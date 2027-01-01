@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { EditorGroupStore } from '~/workbench/tabs/ideGroups'
@@ -47,7 +48,8 @@ describe('Particle source ownership', () => {
     const editorTab = createParticleEditTab({ id: 'editor', path: 'RP/particles/a.json' })
     const previewTab = createParticlePreviewTab({ id: 'preview', path: editorTab.path })
     const textTab = createFileTab({ path: editorTab.path })
-    host.configureTabs(() => [editorTab, previewTab, textTab])
+    const workspace = useIdeWorkspace(undefined, { tabHost: host })
+    for (const tab of [editorTab, previewTab, textTab]) workspace.groupStore.openTab(tab)
     const editor = host.acquire(editorTab)
     const preview = host.acquire(previewTab)
     const source = editor.resources[0] as DocumentResource
@@ -61,10 +63,7 @@ describe('Particle source ownership', () => {
     // The preview shows the edit but can't save it.
     expect(host.unsavedWork.lostPathsNow([editorTab.id, textTab.id])).toEqual([editorTab.path])
 
-    host.remapPaths('RP/particles/a.json', 'RP/particles/renamed.json', () => {
-      editorTab.path = 'RP/particles/renamed.json'
-      previewTab.path = 'RP/particles/renamed.json'
-    })
+    workspace.remapPath('RP/particles/a.json', 'RP/particles/renamed.json')
     const renamed = host.acquire(editorTab)
     expect(renamed.resources[0]).toBe(source)
     expect(source.sourcePaths).toEqual(['RP/particles/renamed.json'])
@@ -213,14 +212,14 @@ describe('Particle and coordinate preview lifecycle', () => {
         preview: false
       })
     )
-    workspace.openInBackground({
+    const draft = workspace.openInBackground({
       path: 'RP/particles/spark.json',
       content: '{"particle_effect":{}}',
       dirty: true,
       preview: false
     })
 
-    workspace.closeTab(particle.tab.id)
+    workspace.closeTab(particle.tab.id, new DiscardedEdits([draft]))
     expect(workspace.getResource('RP/particles/spark.json')).toBeUndefined()
   })
 

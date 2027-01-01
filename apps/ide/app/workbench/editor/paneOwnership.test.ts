@@ -3,7 +3,7 @@ import { createLifetime } from '~/shared/owner'
 import { createEffect, createMemo, createSignal, flush, untrack } from '@solidjs/signals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEditorPane } from './pane'
-import { replacePane } from '../../../test/editors'
+import { paneEditors } from '../../../test/editors'
 import {
   createDocumentResource,
   type DocumentResource
@@ -15,11 +15,9 @@ import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStor
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
 
-let restorePane: (() => void) | undefined
 const owners: ReturnType<typeof createLifetime>[] = []
 afterEach(() => {
   for (const owner of owners.splice(0).reverse()) owner.dispose()
-  restorePane?.()
 })
 
 function createDefinition(): SessionDefinition {
@@ -56,7 +54,7 @@ async function mountPane(
   positionHandle?: () => EditorPaneHandle | null
 ) {
   const emits: EditorPaneActionBridge['emit'][] = []
-  restorePane = replacePane('file', {
+  const editors = paneEditors({
     createPane({ session, connect, emit }) {
       emits.push(emit)
       const shown = createMemo<EditorPaneHandle | null>(() => positionHandle?.() ?? null)
@@ -70,6 +68,7 @@ async function mountPane(
   let acceptedTab = tab
   const [readTab, publishTab] = createSignal(tab)
   const props = {
+    editors,
     get tab() {
       return readTab()
     },
@@ -115,7 +114,7 @@ describe('native pane resource ownership', () => {
     const emit = vi.fn<EditorPaneActionBridge['emit']>()
     const [isShown, show] = createSignal(true)
     let send: EditorPaneActionBridge['emit'] | undefined
-    restorePane = replacePane('file', {
+    const editors = paneEditors({
       createPane({ emit }) {
         send = emit
         return { open: () => ({}) }
@@ -125,6 +124,7 @@ describe('native pane resource ownership', () => {
     owners.push(owner)
     owner.run(() =>
       createEditorPane({
+        editors,
         tab,
         session: useTabSession(() => tab, tabHost),
         services,

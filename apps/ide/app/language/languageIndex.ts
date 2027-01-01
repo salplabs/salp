@@ -20,7 +20,7 @@ const EXTENSION_PROGRESS_TOKEN = 'salp/extensions'
 /** What the connected server knows about the project: how far its index is, and its revision. */
 export function createLanguageIndex(log: LanguageLog) {
   const revision = new Cell(0)
-  const [builtRevision, setBuiltRevision] = createSignal(0)
+  const builtRevision = new Cell(0)
   const ready = new Cell(false)
   const [failure, setFailure] = createSignal<string | null>(null)
   const [diagnosticsSettled, setDiagnosticsSettled] = createSignal(false)
@@ -64,7 +64,8 @@ export function createLanguageIndex(log: LanguageLog) {
     /** Revision of the Rust project index visible to preview consumers. */
     revision: () => revision.value,
     /** Changes when the index takes in a finished build, without an edit. */
-    builtRevision,
+    builtRevision: () => builtRevision.value,
+    builtRevisionNow: () => builtRevision.now,
     ready: () => ready.value,
     failure,
     diagnosticsSettled,
@@ -74,7 +75,7 @@ export function createLanguageIndex(log: LanguageLog) {
     isReadyNow: () => ready.now,
     /** The files that the index has read changed. */
     changed: () => void revision.set(revision.now + 1),
-    built: () => void setBuiltRevision(previous => previous + 1),
+    built: () => builtRevision.set(builtRevision.now + 1),
     complete() {
       ready.set(true)
       setFailure(null)

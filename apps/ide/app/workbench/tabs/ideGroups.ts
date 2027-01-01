@@ -62,6 +62,8 @@ export function groupsWith(groups: readonly EditorGroup[], tabs: readonly IdeTab
 export class EditorGroupStore {
   constructor(
     private readonly options: {
+      admit?: (tab: IdeTab) => void
+      release?: (id: string) => void
       sourcePaths?: (tab: IdeTab) => readonly string[]
       isDirtyNow?: (tabId: string) => boolean
     } = {}
@@ -176,8 +178,16 @@ export class EditorGroupStore {
     tabGroups: readonly SerializedTabGroup[]
   ): void {
     try {
+      const previous = [...this.tabs.keys()]
       this.tabs.clear()
-      for (const tab of tabs) this.tabs.set(tab.id, tab)
+      for (const tab of tabs) {
+        this.tabs.set(tab.id, tab)
+        this.options.admit?.(tab)
+      }
+      // Recovery reopens tabs created while the layout loaded in the same turn.
+      queueMicrotask(() => {
+        for (const id of previous) if (!this.tabs.has(id)) this.options.release?.(id)
+      })
       const restored = groupsWith(groups, tabs)
       this.panes.splice(
         0,
@@ -340,6 +350,7 @@ export class EditorGroupStore {
           const existing = tab as T
           if (reuse?.(existing) === false) continue
           definition.refresh?.(existing, candidate)
+          this.options.admit?.(existing)
           if (options?.source || (!candidate.preview && !workspace)) existing.preview = false
           if (activate) {
             group.activeTabId = id
@@ -353,6 +364,8 @@ export class EditorGroupStore {
         candidate.preview && !options?.source ? this.replacePreviewTabs(focused, !activate) : []
       if (!candidate.title && definition.defaultTitle) candidate.title = definition.defaultTitle
       this.tabs.set(candidate.id, candidate)
+      this.options.admit?.(candidate)
+      for (const tab of replaced) this.options.release?.(tab.id)
       focused.tabIds.push(candidate.id)
       if (activate) focused.activeTabId = candidate.id
       return { tab: candidate, replaced, groupId: focused.id }
@@ -380,6 +393,7 @@ export class EditorGroupStore {
       const group = this.paneForTab(tabId)
       if (group) this.removeTabFromGroup(group, tabId)
       this.tabs.delete(tabId)
+      this.options.release?.(tabId)
       this.tabGroups.removeTab(tabId)
       if (group?.tabIds.length === 0 && this.panes.length > 1) this.removeGroup(group.id)
       return tab
@@ -440,11 +454,12 @@ export class EditorGroupStore {
   }
 
   /** Remap tab paths after a file/folder rename (exact match or under `from/`). */
-  remapPath(from: string, to: string): void {
+  remapPath(from: string, to: string, adoptReadonly = false): void {
     try {
-      const changed = this.listTabs()
-        .filter(tab => moveTabPaths(tab, from, to))
-        .map(tab => tab.id)
+      const tabs = this.listTabs()
+      if (adoptReadonly)
+        for (const tab of tabs) if (sameDocumentPath(tab.path, from)) tab.readonly = false
+      const changed = tabs.filter(tab => moveTabPaths(tab, from, to)).map(tab => tab.id)
       this.tabGroups.didRemapPaths(changed)
     } finally {
       this.publish()
@@ -529,6 +544,7 @@ export class EditorGroupStore {
 
   clear(): void {
     try {
+      for (const id of this.tabs.keys()) this.options.release?.(id)
       this.tabs.clear()
       this.tabGroups.normalize([])
       this.panes.splice(0, this.panes.length, createEmptyGroup())

@@ -1,11 +1,11 @@
 import { isReadonlyTab } from '~/workbench/resources/resourceAccess'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { tabDefinition } from '~/workbench/editor/windowEditors'
 import { titleFromPath, type IdeTab } from './ideTabs'
 import type { TabDefinition } from '~/workbench/editor/tabDefinition'
 
 export function definitionOf({ kind }: IdeTab): TabDefinition {
-  const definition = editorCatalog().tab(kind)
+  const definition = tabDefinition(kind)
   if (!definition) throw new Error('There is no editor of the kind ' + kind)
   return definition
 }

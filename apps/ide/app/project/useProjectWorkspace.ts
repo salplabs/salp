@@ -32,7 +32,6 @@ import {
   nativeFolderName
 } from './nativeProjects'
 import type { ActiveProject } from './activeProject'
-import { trackProjectWrites } from './projectWrites'
 import { STARTUP_MARKS, markStartup } from '~/shared/startupMarks'
 
 type ProjectWorkspaceOptions = {
@@ -102,19 +101,6 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     if (!active) throw new DOMException('Project workspace closed', 'AbortError')
   }
 
-  /**
-   * Call this before the project is prepared, and the result with the project. A newer request makes
-   * this one obsolete, so first let the user choose a folder, which they can cancel.
-   */
-  function beginOpening() {
-    checkWindow()
-    const activate = openProject.begin()
-    return (opened: OpenedProject) => {
-      trackProjectWrites(opened)
-      return activate(opened)
-    }
-  }
-
   async function openNativeSession(path: string) {
     const mode = modeNow()
     const session = await projectSession.open({ kind: 'native', path }, { mode })
@@ -175,9 +161,11 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   async function chooseFolder(dropped?: FileSystemDirectoryHandle) {
     if (isNative) {
       const path = await chooseNativeFolder()
+      checkWindow()
       return () => openNativeFolder(path)
     }
     const folder = await chooseProjectFolder(dropped, options.confirmFolderSetup)
+    checkWindow()
     return () => openDirectFolder(folder, { mode: modeNow() })
   }
 
@@ -185,36 +173,65 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   function openFolder(dropped?: FileSystemDirectoryHandle): Promise<void> {
     return load(async () => {
       try {
-        const openChosen = await chooseFolder(dropped)
-        const activate = beginOpening()
-        await activate(await openChosen())
+        await openProject.change({ choose: () => chooseFolder(dropped) })
       } catch (cause) {
         reportUnlessCancelled(cause)
       }
     })
   }
 
-  /**
-   * Opens what `scaffold` creates. It calls `start` once the user has chosen a folder. The New
-   * project window reports a failure itself and keeps its draft.
-   */
+  /** The New project window reports a failure itself and keeps its draft. */
   function create(
-    name: string,
-    scaffold: (start: (detail: string) => ProgressTask) => Promise<OpenedProject>
+    scaffold: ScaffoldOptions,
+    destination: 'browser' | 'native' | { libraryId: string }
   ): Promise<CreateProjectResult> {
     return load(async () => {
       let task: ProgressTask | undefined
-      let activate: ReturnType<typeof beginOpening> | undefined
-      try {
-        const created = await scaffold(detail => {
-          activate = beginOpening()
-          return (task = taskProgress.start({
-            label: `Create ${name}`,
-            icon: 'folder-plus',
-            detail
-          }))
+      const { name } = scaffold
+      const opening = { detail: 'Opening and indexing project' }
+      async function prepare(path?: string): Promise<OpenedProject> {
+        checkWindow()
+        task = taskProgress.start({
+          label: `Create ${name}`,
+          icon: 'folder-plus',
+          detail:
+            typeof destination === 'object'
+              ? 'Scaffolding project files in linked folder'
+              : 'Scaffolding project files'
         })
-        return { kind: (await activate?.(created)) ? 'created' : 'cancelled' }
+        if (typeof destination === 'object' && isNative) {
+          const { libraryId } = destination
+          const library = libraries.now.find(entry => entry.id === libraryId)
+          if (!library) throw new Error('Linked project folder not found. Link the folder again.')
+          const desktop = await loadDesktopRuntime()
+          const created = await desktop.scaffoldNativeLibraryProject(library.locationKey, scaffold)
+          task.update(opening)
+          return openNativeFolder(created.path, { name, libraryId })
+        }
+        if (path !== undefined) {
+          await (await loadDesktopRuntime()).scaffoldNativeProject(path, scaffold)
+          task.update(opening)
+          return openNativeFolder(path, { name })
+        }
+        const created =
+          typeof destination === 'object'
+            ? await createLibraryProject(destination.libraryId, name, scaffold, { mode: modeNow() })
+            : await createOpfsProject(name, scaffold, { mode: modeNow() })
+        task.update(opening)
+        return created
+      }
+      try {
+        const opened = await openProject.change(
+          destination === 'native'
+            ? {
+                async choose() {
+                  const path = await (await loadDesktopRuntime()).pickNativeProjectDirectory()
+                  return () => prepare(path)
+                }
+              }
+            : { prepare }
+        )
+        return { kind: opened ? 'created' : 'cancelled' }
       } catch (cause) {
         if (!task && isFolderSelectionCancelled(cause)) return { kind: 'cancelled' }
         task?.fail(cause)
@@ -224,43 +241,6 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       }
     })
   }
-  const OPENING_CREATED = { detail: 'Opening and indexing project' }
-
-  const createBrowserProject = (scaffold: ScaffoldOptions) =>
-    create(scaffold.name, async start => {
-      const task = start('Scaffolding project files')
-      const created = await createOpfsProject(scaffold.name, scaffold, { mode: modeNow() })
-      task.update(OPENING_CREATED)
-      return created
-    })
-
-  const createNativeProject = (scaffold: ScaffoldOptions) =>
-    create(scaffold.name, async start => {
-      const desktop = await loadDesktopRuntime()
-      const path = await desktop.pickNativeProjectDirectory()
-      const task = start('Scaffolding project files')
-      await desktop.scaffoldNativeProject(path, scaffold)
-      task.update(OPENING_CREATED)
-      return openNativeFolder(path, { name: scaffold.name })
-    })
-
-  const createInLibrary = (libraryId: string, scaffold: ScaffoldOptions) =>
-    create(scaffold.name, async start => {
-      const task = start('Scaffolding project files in linked folder')
-      if (!isNative) {
-        const created = await createLibraryProject(libraryId, scaffold.name, scaffold, {
-          mode: modeNow()
-        })
-        task.update(OPENING_CREATED)
-        return created
-      }
-      const library = libraries.now.find(entry => entry.id === libraryId)
-      if (!library) throw new Error('Linked project folder not found. Link the folder again.')
-      const desktop = await loadDesktopRuntime()
-      const { path } = await desktop.scaffoldNativeLibraryProject(library.locationKey, scaffold)
-      task.update(OPENING_CREATED)
-      return openNativeFolder(path, { name: scaffold.name, libraryId })
-    })
 
   /** Extracts the archive into a new folder in `parent`. */
   async function extractNativeArchive(parent: string, name: string, bytes: Uint8Array) {
@@ -280,33 +260,42 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   }
 
   /** Imports finish in a new storage location before replacing the active project. */
-  function importArchive(name: string, bytes: Uint8Array): Promise<OpenedProject | null> {
+  function importArchive(
+    name: string,
+    read: () => Promise<Uint8Array | null>
+  ): Promise<OpenedProject | null> {
     return load(async () => {
       let task: ProgressTask | undefined
-      let activate: ReturnType<typeof beginOpening> | undefined
-      const start = () => {
-        activate = beginOpening()
-        return (task = taskProgress.start({
-          label: `Import ${name}`,
-          icon: 'file-archive',
-          detail: 'Extracting archive into a new project'
-        }))
-      }
-      const opening = { detail: 'Opening and indexing imported project' }
+      let imported: OpenedProject | null = null
       try {
-        let imported: OpenedProject
-        if (isNative) {
-          const parent = await (await loadDesktopRuntime()).pickNativeImportDirectory()
-          const importing = start()
-          const folder = await extractNativeArchive(parent, name, bytes)
-          importing.update(opening)
-          imported = await openNativeFolder(folder.path, folder)
-        } else {
-          const importing = start()
-          imported = await importArchiveProject(name, bytes, { mode: modeNow() })
-          importing.update(opening)
-        }
-        return (await activate?.(imported)) ? imported : null
+        const opened = await openProject.change({
+          async choose() {
+            const bytes = await read()
+            if (!bytes) return null
+            const parent = isNative
+              ? await (await loadDesktopRuntime()).pickNativeImportDirectory()
+              : undefined
+            return async () => {
+              checkWindow()
+              task = taskProgress.start({
+                label: `Import ${name}`,
+                icon: 'file-archive',
+                detail: 'Extracting archive into a new project'
+              })
+              const opening = { detail: 'Opening and indexing imported project' }
+              if (parent !== undefined) {
+                const folder = await extractNativeArchive(parent, name, bytes)
+                task.update(opening)
+                imported = await openNativeFolder(folder.path, folder)
+              } else {
+                imported = await importArchiveProject(name, bytes, { mode: modeNow() })
+                task.update(opening)
+              }
+              return imported
+            }
+          }
+        })
+        return opened ? imported : null
       } catch (cause) {
         if (isFolderSelectionCancelled(cause)) return null
         task?.fail(cause)
@@ -338,14 +327,13 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   }
 
   function openFromCatalog(id: string, checked?: CheckedWebProject): Promise<void> {
-    const activate = beginOpening()
+    checkWindow()
     return load(async () => {
       try {
-        await activate(
-          isNative
-            ? await openNativeEntry(id)
-            : await openCatalogProject(id, { mode: modeNow() }, checked)
-        )
+        await openProject.change({
+          prepare: () =>
+            isNative ? openNativeEntry(id) : openCatalogProject(id, { mode: modeNow() }, checked)
+        })
       } catch (cause) {
         setError(messageOf(cause))
       }
@@ -369,7 +357,6 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
   let checkingOpenFolder = false
   // A project the user chose to keep open after its folder vanished is not asked about again.
   let keptMissing: OpenedProject | null = null
-  let closeMissing: ((close: () => Promise<void>) => Promise<boolean>) | undefined
   async function closeIfFolderMissing() {
     const current = projectNow()
     if (checkingOpenFolder || !current || current.origin !== 'native') return
@@ -382,8 +369,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
       const entry = findProject(current.id)
       catalog.markProjectMissing(current.id)
       setError(missingFolderMessage(entry ?? current))
-      const { close } = openProject
-      const closed = await (closeMissing?.(close) ?? close().then(() => true))
+      const closed = await openProject.change({ close: 'missing' })
       if (!closed) keptMissing = current
     } catch (cause) {
       console.warn('[salp] Could not close a project whose folder is missing.', cause)
@@ -411,15 +397,8 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     projectNow,
     hasProject: createMemo(() => project() !== null),
     subscribeProjectChange: openProject.subscribeProjectChange,
-    onReplace: openProject.onReplace,
+    setClosing: openProject.setClosing,
     clear: openProject.close,
-    /**
-     * Sets what closes the open project after its folder disappeared. It calls `close`, or resolves
-     * to `false` to keep the project open. Without it, the project just closes.
-     */
-    onFolderMissing(handler: NonNullable<typeof closeMissing>) {
-      closeMissing = handler
-    },
     runtimeKind: () => runtimeKind,
     hub: () => hub,
     ...catalog.library,
@@ -432,9 +411,11 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions) {
     configurationNow: openProject.configurationNow,
     openProject: open,
     openFolder: catalogAction(openFolder),
-    createBrowserProject: catalogAction(createBrowserProject),
-    createNativeProject: catalogAction(createNativeProject),
-    createInLibrary: catalogAction(createInLibrary),
+    createBrowserProject: catalogAction((scaffold: ScaffoldOptions) => create(scaffold, 'browser')),
+    createNativeProject: catalogAction((scaffold: ScaffoldOptions) => create(scaffold, 'native')),
+    createInLibrary: catalogAction((libraryId: string, scaffold: ScaffoldOptions) =>
+      create(scaffold, { libraryId })
+    ),
     importArchive: catalogAction(importArchive)
   }
 }

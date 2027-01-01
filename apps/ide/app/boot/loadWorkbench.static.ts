@@ -1,4 +1,4 @@
-import { installIdeEditors } from '~/features/editors'
+import '~/features/editors'
 import { createWorkbenchHost } from '~/shell/host'
 import { mountWorkbenchSession } from '~/shell/mount'
 import { createShellOutlets, mountShell } from '~/shell/ui/mountShell'
@@ -12,7 +12,6 @@ import type * as Dynamic from './loadWorkbench'
  * ~170 ms; the embedded bundle has no stale deploys to reload around.
  */
 const workbench = {
-  installIdeEditors,
   createWorkbenchHost,
   mountWorkbenchSession,
   createShellOutlets,

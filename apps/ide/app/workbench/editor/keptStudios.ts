@@ -1,3 +1,16 @@
+import { createEffect, untrack } from '@solidjs/signals'
+import type { EditorPaneHandle } from './editorRegistry'
+
+type StudioPane = {
+  isShown(): boolean
+  handleNow(): Pick<
+    EditorPaneHandle,
+    'flush' | 'hasPendingEdits' | 'persistTransientState' | 'heldBytes'
+  > | null
+  keep(): boolean
+  close(): void
+}
+
 /**
  * How much all hidden studios of a window may hold together. Most of a studio is its canvas: 31 MB
  * for 1200 × 800 points on a high-resolution screen. Its elements take 2 to 6 MB, which is all that
@@ -31,26 +44,49 @@ export type KeptStudios = ReturnType<typeof createKeptStudios>
 export function createKeptStudios(limit = LIMIT) {
   /** How to close each hidden studio, and its bytes. The one that showed last is at the end. */
   const hidden = new Map<() => void, number>()
-  return {
-    /**
-     * Keeps a studio that holds `bytes` and was just hidden. Closes those that showed longest ago
-     * while there are too many or all of them hold too much, and any that is too large on its own,
-     * unless it is the only one. Returns what to call when the studio shows again or is gone.
-     */
-    hide(bytes: number, close: () => void) {
-      hidden.set(close, bytes)
-      if (hidden.size > 1) {
-        let sum = 0
-        let count = 0
-        for (const [close, bytes] of [...hidden].reverse()) {
-          if (bytes <= limit) {
-            sum += bytes
-            count++
-          }
-          if (bytes > limit || sum > limit || count > MOST) close()
-        }
-      }
-      return () => void hidden.delete(close)
+  function track({ isShown, handleNow, keep, close }: StudioPane) {
+    let view: HTMLElement | undefined
+    const pending = () => untrack(() => handleNow()?.hasPendingEdits?.())
+    async function release() {
+      if (pending()) await handleNow()?.flush?.()
+      if (!untrack(isShown) && !pending()) close()
     }
+    const drop = () => void release().catch(console.error)
+    createEffect(isShown, shown => {
+      // Save while the tab still exists, before focus leaves its fields.
+      if (shown) return () => void untrack(() => handleNow()?.persistTransientState?.())
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
+      const handle = handleNow()
+      // Keep a loading pane until it has connected.
+      if (handle && !untrack(keep)) return drop()
+      // Another tab can save this document while the studio stays hidden.
+      if (pending()) void Promise.resolve(handle?.flush?.()).catch(console.error)
+      const bytes = (view ? viewBytes(view) : 0) + untrack(() => handle?.heldBytes?.() ?? 0)
+      return hide(bytes, drop)
+    })
+    return (element: HTMLElement) => void (view = element)
   }
+
+  /**
+   * Keeps a studio that holds `bytes` and was just hidden. Closes those that showed longest ago
+   * while there are too many or all of them hold too much, and any that is too large on its own,
+   * unless it is the only one. Returns what to call when the studio shows again or is gone.
+   */
+  function hide(bytes: number, close: () => void) {
+    hidden.set(close, bytes)
+    if (hidden.size > 1) {
+      let sum = 0
+      let count = 0
+      for (const [close, bytes] of [...hidden].reverse()) {
+        if (bytes <= limit) {
+          sum += bytes
+          count++
+        }
+        if (bytes > limit || sum > limit || count > MOST) close()
+      }
+    }
+    return () => void hidden.delete(close)
+  }
+  return { track, hide }
 }

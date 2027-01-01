@@ -25,7 +25,7 @@ export type LanguageServiceStatus = 'idle' | 'connecting' | 'ready' | 'error' | 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /** Automatic reconnects before the service stops and waits for a manual restart. */
-export const LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS = 5
+const LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS = 5
 /** A connection that stays up this long starts a fresh recovery budget. */
 const RECOVERY_HEALTHY_RESET_MS = 30_000
 
@@ -40,7 +40,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
   const [error, setError] = createSignal<string | null>(null)
   /** A connected server that computes and answers nothing meanwhile. */
   const [busy, setBusy] = createSignal(false)
-  const ready = new Cell<ReadyConnection | null>(null)
+  const ready = new Cell<(ReadyConnection & { signal: AbortSignal }) | null>(null)
   const connection = () => ready.value?.connection ?? null
   const client = () => ready.value?.client ?? null
   const log = createLanguageLog()
@@ -237,7 +237,7 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       await created.connect(lsp)
       if (signal.aborted) return
 
-      const connected = { connection: lsp, client: created }
+      const connected = { connection: lsp, client: created, signal }
       ready.set(connected)
       readyGate.resolve(connected)
       pendingReady = null
@@ -367,23 +367,6 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
     index
   })
 
-  function captureIndex() {
-    const captured = ready.now,
-      project = projectNow(),
-      revision = index.revisionNow()
-    return captured && project && index.isReadyNow()
-      ? {
-          connection: captured.connection,
-          revision,
-          isCurrent: () =>
-            ready.now === captured &&
-            projectNow() === project &&
-            index.isReadyNow() &&
-            index.revisionNow() === revision
-        }
-      : null
-  }
-
   return {
     /** Sets what answers requests. Call this before a project opens. */
     answerRequests(answers: LanguageRequests) {
@@ -394,7 +377,11 @@ export function useLanguageService({ projectNow, subscribeProjectChange }: Proje
       outsideListeners.add(listener)
       return () => void outsideListeners.delete(listener)
     },
-    captureIndex,
+    builtRevisionNow: index.builtRevisionNow,
+    connectionNow: () => ready.now,
+    indexedConnectionNow: () => (index.isReadyNow() ? ready.now : null),
+    indexOwner: () => (index.ready() ? (ready.value?.signal ?? null) : null),
+    indexRevisionNow: index.revisionNow,
     status,
     error,
     busy,

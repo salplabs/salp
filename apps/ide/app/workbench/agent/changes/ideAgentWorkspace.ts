@@ -8,7 +8,7 @@ import type { IdeDocuments } from '~/files/useIdeDocuments'
 import type { FeaturePlanner } from '~/project/featurePlanning'
 import { createAgentFeatureHost } from '../tools/featureAgentHost'
 import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
-import type { useLanguageService } from '~/language/useLanguageService'
+import type { ProjectQueries } from '~/files/projectQueries'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import type { LanguageServerConnection, OpenedProject } from '@salplabs/ide-runtime/protocol'
 import type { ProjectOperation } from '~/project/projectOperation'
@@ -39,8 +39,7 @@ export type IdeAgentWorkspaceOptions = {
   sidebarHost: Pick<SidebarHost, 'readText'>
   listProjectFiles: (project: OpenedProject) => Promise<string[]>
   findProjectMatches: ReturnType<typeof useProjectSearch>['findProjectMatches']
-  languageService: Pick<ReturnType<typeof useLanguageService>, 'connection'> &
-    Partial<Pick<ReturnType<typeof useLanguageService>, 'indexReady' | 'indexError'>>
+  queries: Pick<ProjectQueries, 'connected' | 'indexReady' | 'indexError' | 'connection'>
   /** Create Feature's planner, for ListFeatures and CreateFeature. */
   featurePlanner?: FeaturePlanner
   toolkits: AgentToolkits
@@ -57,13 +56,13 @@ const DRAFT_ANALYSIS_IDLE = 60_000
 
 /** The agent adapts captured project operations to its tool contract. */
 export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): AgentProject {
-  const { documents, sidebarHost, languageService, featurePlanner, toolkits } = options
+  const { documents, sidebarHost, queries, featurePlanner, toolkits } = options
   /**
    * Layered geometry lookups, as previews resolve them: identifier finds
    * over the project and the selected release, reads through buffers,
    * project files and vanilla.
    */
-  function geometrySources(): GeometrySources {
+  function geometrySources(owner: ProjectOperation): GeometrySources {
     const reader = layeredFiles({
       readText: async (path: string) => {
         const text = await sidebarHost.readText(path)
@@ -75,10 +74,14 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
     return {
       readText: path => reader.readText!(path),
       requestLightningFind: async params => {
-        const connection = languageService.connection()
-        return connection
-          ? requestLightningFind(connection, { ...params, vanilla: await releaseFor(undefined) })
-          : []
+        const query = queries.connected(owner.controller)
+        if (!query) return []
+        return query.run(async () =>
+          requestLightningFind(query.connection, {
+            ...params,
+            vanilla: await releaseFor(undefined)
+          })
+        )
       }
     }
   }
@@ -90,9 +93,9 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
   const live: Omit<AgentProject, 'drafts'> = {
     async capabilities() {
       const operation = captureAgentOperation()
-      const error = languageService.indexError?.()
-      const connected = !!languageService.connection()
-      const ready = connected && (languageService.indexReady?.() ?? true)
+      const error = queries.indexError()
+      const connected = !!queries.connection()
+      const ready = connected && queries.indexReady()
       return operation.run(() =>
         captureProjectCapabilities({
           toolkitIds: Object.keys(toolkits),
@@ -164,16 +167,16 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
       const toolkit = await operation.run<AgentToolkit>(toolkits[id])
       return {
         toolkit,
-        ...(toolkit.id !== 'structure' ? { geometrySources: geometrySources() } : {}),
+        ...(toolkit.id !== 'structure' ? { geometrySources: geometrySources(operation) } : {}),
         ...(toolkit.id === 'structure'
           ? {
               // The layered index's library; the release's alone before it is ready.
               requestWorldBlocks: async () => {
-                const connection = languageService.connection()
+                const query = queries.connected(operation.controller)
                 const vanilla = await releaseFor(undefined)
-                if (!connection && !vanilla) throw new Error('No block library is available.')
-                return operation.run(() =>
-                  requestWorldBlocks(connection ?? vanillaQueries, vanilla)
+                if (!query && !vanilla) throw new Error('No block library is available.')
+                return (query ?? operation).run(() =>
+                  requestWorldBlocks(query?.connection ?? vanillaQueries, vanilla)
                 )
               }
             }
@@ -241,9 +244,9 @@ export function createIdeAgentWorkspace(options: IdeAgentWorkspaceOptions): Agen
        * format_version. It is opened and closed around the query and never touches disk or Problems.
        */
       async schemaModels(path, source, pointers, recursive) {
-        const lsp = languageService.connection()
-        if (!lsp) throw new Error('Language analysis is not running yet. Retry in a moment.')
-        const operation = captureAgentOperation(() => languageService.connection() === lsp)
+        const operation = queries.connected()
+        if (!operation) throw new Error('Language analysis is not running yet. Retry in a moment.')
+        const lsp = operation.connection
         await operation.run(() => lsp.ready)
         return operation.run(() =>
           requestDraftJsonEditorModels(lsp, path, source, pointers, {

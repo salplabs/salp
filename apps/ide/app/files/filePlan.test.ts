@@ -11,7 +11,7 @@ import {
 } from '~/workbench/resources/binaryResource'
 import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createFilePlan, prepareDraft } from './filePlan'
-import { createEntryWriter } from './projectFiles'
+import { useIdeFileMutations } from './useIdeFileMutations'
 import { captureProjectOperation, createProjectLifetime, turnsOf } from '~/project/projectOperation'
 
 const LANG = 'RP/texts/en_US.lang'
@@ -335,16 +335,23 @@ describe('a rename to where a document is open', () => {
 
   function renaming() {
     const test = harness({ [FROM]: '{}' })
-    const writer = createEntryWriter(
-      createProjectLifetime(test.workspace as never, test.documents),
-      test.documents,
-      test
-    )
-    const rename = vi.spyOn(test.fs, 'rename')
+    const writer = useIdeFileMutations({
+      lifetime: createProjectLifetime(test.workspace as never, test.documents),
+      documents: test.documents,
+      publisher: test,
+      updateFileReferences: async () => async () => true,
+      toast: { add: vi.fn() }
+    })
+    const moveOnDisk = async () => {
+      test.files.set(TO, test.files.get(FROM)!)
+      test.files.delete(FROM)
+    }
+    const rename = vi.spyOn(test.fs, 'rename').mockImplementation(moveOnDisk)
     test.documents.open({ path: FROM, content: '{}', preview: false })
     return {
       ...test,
       rename,
+      moveOnDisk,
       move: (path: string, to: string) => writer.applyExplorerMutation({ kind: 'rename', path, to })
     }
   }
@@ -407,7 +414,7 @@ describe('a rename to where a document is open', () => {
     ['file', FROM, TO],
     ['folder', 'BP/entities', 'BP/animals']
   ])('opens nothing at the new path of a %s while the disk is busy', async (_, from, to) => {
-    const { documents, move, rename } = renaming()
+    const { documents, move, rename, moveOnDisk } = renaming()
     const moving = documents.getResource(FROM)!
     await moving.commit('{"from":1}')
     const open = () => documents.open({ path: TO, content: '{}', preview: false })
@@ -415,6 +422,7 @@ describe('a rename to where a document is open', () => {
       expect(open).toThrow(`${TO} is being moved`)
       expect(() => documents.resources.acquireDocument(TO)).toThrow(`${TO} is being moved`)
       documents.open({ path: 'BP/other.json', content: '{}', preview: false })
+      await moveOnDisk()
     })
 
     await move(from, to)

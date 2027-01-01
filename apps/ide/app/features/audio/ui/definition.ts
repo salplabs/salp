@@ -9,6 +9,7 @@ import { documentStudioPane } from '~/workbench/studio/ui/documentStudioPane'
 const AudioEditor = lazy(() => import('./AudioEditor').then(m => ({ default: m.AudioEditor })))
 
 export const audioEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'audio',
   tab: { icon: 'i-lucide-audio-lines', restore: createMediaTab },
   parts: editorParts({

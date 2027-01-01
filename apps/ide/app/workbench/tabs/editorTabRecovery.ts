@@ -1,4 +1,4 @@
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { tabDefinition } from '~/workbench/editor/windowEditors'
 import { isSourceDocumentTab, type IdeTab } from './ideTabs'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 
@@ -74,12 +74,12 @@ export function isRecoveryPath(path: unknown): path is string {
 export type RestoredTabInput = { id: string; path: string; title?: string; preview?: boolean }
 
 /** Whether the tab opens again after a restart. */
-export const isRestorable = (tab: IdeTab): boolean => !!editorCatalog().tab(tab.kind)?.restore
+export const isRestorable = (tab: IdeTab): boolean => !!tabDefinition(tab.kind)?.restore
 
 /** Creates a stored tab again. Its editor doesn't have to be loaded. */
 export function restoredTab(stored: SerializedEditorTab): IdeTab | null {
   const { kind, id, path, title, preview } = stored
-  const definition = typeof kind === 'string' ? editorCatalog().tab(kind) : undefined
+  const definition = typeof kind === 'string' ? tabDefinition(kind) : undefined
   const isPathless = definition?.keepsFile === false && path === ''
   if (!definition?.restore || typeof id !== 'string' || !id) return null
   if (!isPathless && !isRecoveryPath(path)) return null
@@ -100,7 +100,7 @@ export function restoredTab(stored: SerializedEditorTab): IdeTab | null {
 
 /** What a saved group keeps of a tab, for every window and without unsaved work. */
 export function portableTab(tab: IdeTab): PortableEditorTab {
-  const definition = editorCatalog().tab(tab.kind)
+  const definition = tabDefinition(tab.kind)
   if (!definition?.restore) throw new Error(`The ${tab.kind} view cannot be saved in a tab group.`)
   const { view = [], paths = [], saved } = definition
   const fields = tab as unknown as SerializedEditorTab
@@ -114,15 +114,6 @@ export function portableTab(tab: IdeTab): PortableEditorTab {
   })
   if (!descriptor) throw new Error(`The ${tab.kind} view has data that cannot be saved.`)
   return descriptor
-}
-
-/** Creates the tab for unsaved work that no stored tab shows. */
-export function tabForDraft(draft: EditorRecoveryDraft): IdeTab | null {
-  for (const { tab } of editorCatalog().definitions) {
-    const opened = tab.openDraft?.(draft)
-    if (opened) return opened
-  }
-  return null
 }
 
 /** Whether a tab is of no use without its file. Other editors say what is missing. */

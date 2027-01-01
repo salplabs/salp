@@ -1,10 +1,7 @@
+import { editorCatalog } from '../../test/editors'
 import { describe, expect, it } from 'vitest'
 import { moveTabPaths } from '~/workbench/tabs/tabs'
-import {
-  restoredTab,
-  tabForDraft,
-  type SerializedEditorTab
-} from '~/workbench/tabs/editorTabRecovery'
+import { restoredTab, type SerializedEditorTab } from '~/workbench/tabs/editorTabRecovery'
 
 describe('feature-owned recovery tabs', () => {
   it('recreates the tabs of every editor from JSON metadata and preserves source associations', () => {
@@ -66,15 +63,22 @@ describe('feature-owned recovery tabs', () => {
 
   it('lets features open the drafts of files without a tab', () => {
     const bytes = new Uint8Array([1])
-    expect(tabForDraft({ kind: 'binary', path: 'BP/a.mcstructure', bytes })).toMatchObject({
+    expect(
+      editorCatalog().tabForDraft({ kind: 'binary', path: 'BP/a.mcstructure', bytes })
+    ).toMatchObject({
       kind: 'structure',
       mode: 'edit',
       preview: false
     })
     expect(
-      tabForDraft({ kind: 'session', path: 'worlds/demo', type: 'salp-world-cells-v1', value: {} })
+      editorCatalog().tabForDraft({
+        kind: 'session',
+        path: 'worlds/demo',
+        type: 'salp-world-cells-v1',
+        value: {}
+      })
     ).toMatchObject({ kind: 'world', path: 'worlds/demo' })
-    expect(tabForDraft({ kind: 'binary', path: 'RP/a.png', bytes })).toMatchObject({
+    expect(editorCatalog().tabForDraft({ kind: 'binary', path: 'RP/a.png', bytes })).toMatchObject({
       kind: 'image',
       path: 'RP/a.png',
       preview: false

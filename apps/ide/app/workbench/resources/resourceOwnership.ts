@@ -1,7 +1,7 @@
 /**
  * Feature editors should release through these patterns rather than ad hoc maps.
  */
-export type OwnedHandle = {
+type OwnedHandle = {
   release(): void
 }
 

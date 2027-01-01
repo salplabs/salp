@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { expect, it } from 'vitest'
 import type { IdeTabBase } from '~/workbench/tabs/ideTabs'
 import { documentPathSuffix } from './documentIdentity'
@@ -145,6 +146,8 @@ it('reveals and retains dynamic secondary sources for an independent contributed
   host.acquire(sibling)
   workspace.closeTab(first.id)
   expect(workspace.getResource('indexes/extra.json')?.dirty.value).toBe(true)
+  const drafts = workspace.resources.documents()
+  workspace.resources.discardOnRelease(drafts, new DiscardedEdits(drafts))
   workspace.closeTab(sibling.id)
   expect(workspace.getResource('indexes/index.json')).toBeUndefined()
   expect(workspace.getResource('indexes/extra.json')).toBeUndefined()

@@ -77,7 +77,6 @@ export function createExtensionTabs(
       for (const tab of documents.groupStore.listTabs()) {
         if (tab.kind === 'extension-view' && tab.contributionId === id) {
           documents.closeTab(tab.id)
-          documents.tabHost.release(tab.id)
         }
       }
     }

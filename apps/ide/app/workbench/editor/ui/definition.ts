@@ -9,6 +9,7 @@ import { textFileOpener } from '../textFileOpener'
 import { textPane } from '~/workbench/codeEditor/textPane'
 
 export const textEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'file',
   tab: { icon: 'i-lucide-file', editable: true, restore: createFileTab },
   openers: [textFileOpener],

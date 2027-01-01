@@ -3,6 +3,7 @@ import { defineEditor } from '~/workbench/editor/defineEditor'
 import { worldFileOpeners } from '../worldFileOpeners'
 
 export const worldEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'world',
   tab: {
     icon: 'i-lucide-globe',

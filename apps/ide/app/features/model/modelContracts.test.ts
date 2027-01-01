@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { describe, expect, it } from 'vitest'
 import { createModelEditTab, createModelPreviewTab, reuseModelEditTab } from './modelContracts'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
@@ -45,15 +46,14 @@ describe('Model feature tab ownership', () => {
         preview: false
       })
     )
-    workspace.openInBackground({
+    const document = workspace.openInBackground({
       path: 'RP/models/entity/test.geo.json',
       content: '{"minecraft:geometry":[]}',
       dirty: true,
       preview: false
     })
-    expect(workspace.getResource('RP/models/entity/test.geo.json')).toBeTruthy()
 
-    workspace.closeTab(model.tab.id)
+    workspace.closeTab(model.tab.id, new DiscardedEdits([document]))
     expect(workspace.getResource('RP/models/entity/test.geo.json')).toBeUndefined()
     expect(workspace.resources.documents()).toHaveLength(0)
   })

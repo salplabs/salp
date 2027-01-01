@@ -8,7 +8,6 @@ import { createFeatureStudioModel } from '~/features/featureStudio/featureStudio
 import { createLatePart } from '~/shared/latePart'
 import type { Session } from '../createSession'
 import { useColorMode } from '~/settings/useColorMode'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { useToast } from '~/shell/notifications/useToast'
 import { createCommandBar } from '~/shell/commandBar/commandBar'
 import { createExplorer } from '~/workbench/explorer/explorer'
@@ -99,7 +98,7 @@ export function createShell(session: Session, extensions: UiExtensionHost): Work
   loadShown({
     plan: savedPlan,
     panes: Object.values(untrack(shell.panels.regionPanes)),
-    editors: editorCatalog(),
+    editors: editor.documents.editors,
     agent,
     threads: panels.agent
   })

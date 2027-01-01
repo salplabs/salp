@@ -1,7 +1,8 @@
+import { editorCatalog } from '../../test/editors'
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
 import { createLifetime } from '~/shared/owner'
-import { EditorCatalog, editorCatalog } from '~/workbench/editor/editorCatalog'
+import { EditorCatalog } from '~/workbench/editor/editorCatalog'
 import { resolveKeybinds, setKeybindOverride } from '~/shell/actions/keybinds'
 import { createKeybindingSettings } from './keybindingSettings'
 

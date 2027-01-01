@@ -11,6 +11,8 @@ import type { TabDefinition } from './tabDefinition'
 /** What the app knows about an editor from the start, and how to get the rest. */
 export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
   kind: Tab['kind']
+  /** Shared by the group, closed on hide after flushing, or kept within the window's budget. */
+  paneLifetime: 'shared' | 'close' | 'keep'
   tab: IdeTab extends Tab ? TabDefinition : TabDefinition<Tab>
   /** Settings order is independent of the order of the Open With menu. */
   categories?: readonly EditorFileCategory[]
@@ -25,10 +27,7 @@ export type EditorDefinition<Tab extends IdeTab = IdeTab> = {
   commands?(): readonly IdeActionGroup[]
 } & (
   | {
-      /**
-       * Loads the rest when the editor first opens. Such an editor can stay built while another tab
-       * shows, if the handle of its pane has `heldBytes`.
-       */
+      /** Loads the rest when the editor first opens. */
       load(): Promise<EditorParts<Tab>>
       parts?: undefined
     }

@@ -40,7 +40,7 @@ function compareEntries(left: TranslationLookupEntry, right: TranslationLookupEn
 }
 
 /** Select the most useful deterministic value for a preview locale. */
-export function selectPreviewTranslation(
+function selectPreviewTranslation(
   entries: readonly TranslationLookupEntry[],
   locale: string | undefined,
   fallbackLocale = DEFAULT_PREVIEW_TRANSLATION_LOCALE

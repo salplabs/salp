@@ -24,6 +24,8 @@ it('asks once how the user works and previews what each workflow opens', () => {
           id: 'geometry',
           label: 'Models',
           icon: 'box',
+          balanced: 'model-edit',
+          artist: 'model-edit',
           value: 'model-edit',
           options: [
             { value: 'text', label: 'Text Editor' },

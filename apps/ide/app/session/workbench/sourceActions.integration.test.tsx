@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useIdePrefs } from '~/settings/useIdePrefs'
 import { useEditorPrefs } from '~/settings/useEditorPrefs'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
-import { installIdeEditors } from '~/features/editors'
+import { installIdeEditors } from '../../../test/editors'
 import { useIdeFileOpeners } from '~/files/useIdeFileOpeners'
 import { installFeatureTabProject } from '../../../test/featureTabProject'
 import { rangeGeometry } from '../../../test/rangeGeometry'
@@ -42,7 +42,7 @@ it.each([false, true])(
   'opens Visual and Flow from real canonical source toolbar commands (split=%s)',
   async split => {
     // Exercise cold feature admission, as the production entry does.
-    installIdeEditors()
+    installIdeEditors((await import('~/features/editors')).editors)
     const scope = createLifetime()
     const f = scope.run(() => {
       const documents = createIdeDocuments()

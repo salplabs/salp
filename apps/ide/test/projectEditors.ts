@@ -25,6 +25,7 @@ export function provideProjectEditors({
   documents = createIdeDocuments(),
   openedFiles = createOpenedFileStore(),
   languageService = {},
+  build = { state: () => ({ finishedAt: null }), snapshot: () => ({ finishedAt: null }) },
   captureWorkspaceFileChanges = () =>
     Object.assign(async () => {}, { batch: async () => {} }) as FileChangeNotifications,
   scheduleWatchBuild = () => {},
@@ -36,6 +37,7 @@ export function provideProjectEditors({
   documents?: ReturnType<typeof createIdeDocuments>
   openedFiles?: ReturnType<typeof createOpenedFileStore>
   languageService?: object
+  build?: Parameters<typeof useIdePreviewServices>[0]['build']
   captureWorkspaceFileChanges?(): FileChangeNotifications
   scheduleWatchBuild?(path?: string): void
   refreshGitStatus?(): Promise<unknown>
@@ -49,14 +51,25 @@ export function provideProjectEditors({
   workspace.subscribeProjectChange((_previous, next) => start(next))
   const lifetime = createProjectLifetime(workspace as never, documents)
   const project = { workspace, documents, openedFiles, lifetime } as never as Options['project']
+  const signal = new AbortController().signal
+  const connectionNow = () => {
+    const connection = language.connection()
+    return connection && { connection, signal }
+  }
   const language = {
     connection: () => null,
     indexReady: () => false,
     indexError: () => null,
     indexRevision: createSignal(0)[0],
+    builtRevision: () => 0,
+    builtRevisionNow: () => language.builtRevision(),
+    connectionNow,
+    indexedConnectionNow: () => (language.indexReady() ? language.connectionNow() : null),
+    indexOwner: () => language.indexedConnectionNow()?.signal ?? null,
+    indexRevisionNow: () => language.indexRevision(),
     captureWorkspaceFileChanges,
     ...languageService
-  } as never as Options['languageService']
+  } as never as Parameters<typeof useIdePreviewServices>[0]['languageService']
   const projectFiles = useProjectFiles({
     project,
     languageService: language,
@@ -66,7 +79,7 @@ export function provideProjectEditors({
   const { publisher } = projectFiles
   const overlays = useProjectOverlays({ lifetime, ...publisher })
   const previews = useIdePreviewServices({
-    workspace: project.workspace,
+    build,
     lifetime,
     documents,
     openedFiles,
@@ -87,7 +100,6 @@ export function provideProjectEditors({
       saves: useProjectSaves({ lifetime, ...publisher, refreshProjectContext: async () => {} })
     },
     previewServices: previews,
-    languageService: language,
     deleteFile,
     fileCreated,
     importExternalFile: async () => {},

@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../test/editors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { flowFileOpeners } from '~/features/flow/flowFileOpeners'
@@ -6,7 +7,6 @@ import { jsonFormFileOpeners } from '~/features/json-form/jsonFormFileOpeners'
 import type { FileOpenerHost, FileOpenRequest } from '~/files/fileOpeners'
 import { openSourceDocument } from '~/files/documentOpeners'
 import { isSourceDocumentTab } from '~/workbench/tabs/ideTabs'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 const owners: ReturnType<typeof createIdeDocuments>[] = []
 afterEach(async () => {

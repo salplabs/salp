@@ -28,11 +28,28 @@ function setup() {
   return { documents, openedFiles, selection, current: selection.projectNow }
 }
 
+type Selection = ReturnType<typeof setup>['selection']
+
+const open = (selection: Selection, next: OpenedProject) =>
+  selection.change({ prepare: () => next })
+function askBeforeOpening(
+  selection: Selection,
+  confirm: (next: OpenedProject) => Promise<boolean>
+) {
+  selection.setClosing(() => ({
+    before: () => true,
+    confirm: next => (typeof next === 'string' ? Promise.resolve(true) : confirm(next)),
+    readyNow: () => true,
+    reportCleanup: vi.fn(),
+    release: async () => {}
+  }))
+}
+
 it('classifies a shared path from the new project after switching', async () => {
   const { selection } = setup()
-  await selection.begin()(project('first'))
+  await open(selection, project('first'))
   expect(await resolveBedrockFileType('loose.json', '{"minecraft:geometry":[]}')).toBe('geometry')
-  await selection.begin()(project('next'))
+  await open(selection, project('next'))
   expect(await resolveBedrockFileType('loose.json')).toBeNull()
   expect(await resolveBedrockFileType('loose.json', '{"particle_effect":{}}')).toBe('particle')
   await selection.close()
@@ -42,7 +59,7 @@ it('keeps the next project unavailable until real canonical documents finish dra
   const { documents, selection, current } = setup()
   const first = project('first')
   const next = project('next')
-  await selection.begin()(first)
+  await open(selection, first)
   documents.openInBackground({ path: 'shared.json', content: '{"owner":"first"}' })
   const oldController = documents.controller
   const resource = documents.getResource('shared.json')!
@@ -56,7 +73,7 @@ it('keeps the next project unavailable until real canonical documents finish dra
     await gate
     await originalFlush()
   })
-  const switching = selection.begin()(next)
+  const switching = open(selection, next)
   await vi.waitFor(() => expect(resource.flush).toHaveBeenCalled())
   expect(current()).toBeNull()
   expect(selection.capture()).toBeNull()
@@ -74,14 +91,14 @@ it('opens the next project after a document of the previous one failed to close'
   const { documents, selection, current } = setup()
   const first = project('first')
   const next = project('next')
-  await selection.begin()(first)
+  await open(selection, first)
   documents.openInBackground({ path: 'shared.json', content: '{}' })
   const oldController = documents.controller
   const resource = documents.getResource('shared.json')!
   await resource.flush()
   vi.spyOn(resource, 'flush').mockRejectedValueOnce(new Error('Cannot flush old source'))
   documents.voxelClipboard.set({ blocks: [], size: { x: 1, y: 1, z: 1 } })
-  expect(await selection.begin()(next)).toBe(true)
+  expect(await open(selection, next)).toBe(true)
   expect(report).toHaveBeenCalledOnce()
   expect(current()).toBe(next)
   expect(first.session.dispose).toHaveBeenCalledOnce()
@@ -96,7 +113,7 @@ it('opens the next project after a document of the previous one failed to close'
 it('keeps its documents, operations and session when the project gets another name', async () => {
   const { documents, selection, current } = setup()
   const first = project('same')
-  await selection.begin()(first)
+  await open(selection, first)
   const changed = vi.fn()
   const ended = vi.fn()
   selection.subscribeProjectChange(changed)
@@ -122,14 +139,16 @@ it('keeps its documents, operations and session when the project gets another na
 
 it('never retires a live project document when only an obsolete candidate finishes', async () => {
   const { documents, selection, current } = setup()
-  await selection.begin()(project('first'))
-  const obsolete = selection.begin()
+  await open(selection, project('first'))
+  const obsoleteReady = Promise.withResolvers<OpenedProject>()
+  const obsolete = selection.change({ prepare: () => obsoleteReady.promise })
   const latest = project('latest')
-  await selection.begin()(latest)
+  await open(selection, latest)
   documents.openInBackground({ path: 'shared.json', content: '{"owner":"latest"}' })
   const resource = documents.getResource('shared.json')!
   const oldCandidate = project('obsolete')
-  expect(await obsolete(oldCandidate)).toBe(false)
+  obsoleteReady.resolve(oldCandidate)
+  expect(await obsolete).toBe(false)
   expect(current()).toBe(latest)
   expect(oldCandidate.session.dispose).toHaveBeenCalledOnce()
   expect(documents.getResource('shared.json')).toBe(resource)
@@ -147,7 +166,7 @@ it('closes files that were opened without a project when the first project opens
   await documents.controller.flush()
   const loose = documents.controller
   const imported = project('imported')
-  expect(await selection.begin()(imported)).toBe(true)
+  expect(await open(selection, imported)).toBe(true)
   expect(current()).toBe(imported)
   expect(documents.controller.project).toBe(imported)
   expect(loose.sources.active).toBe(false)
@@ -167,8 +186,8 @@ it('reports the end of a project before anything of it closes, and then the next
     const isOpen = documents.controller.sources.active
     changes.push(`${previous?.id ?? '-'} to ${current?.id ?? '-'}, open: ${isOpen}`)
   })
-  await selection.begin()(first)
-  const switching = selection.begin()(next)
+  await open(selection, first)
+  const switching = open(selection, next)
   expect(changes).toEqual(['- to first, open: true', 'first to -, open: true'])
   await switching
   await selection.close()
@@ -182,13 +201,17 @@ it('opens only the project of the latest request, and none after closing', async
     OpenedProject,
     OpenedProject
   ]
-  const first = selection.begin()
-  expect(await selection.begin()(b)).toBe(true)
-  expect(await first(a)).toBe(false)
+  const firstReady = Promise.withResolvers<OpenedProject>()
+  const first = selection.change({ prepare: () => firstReady.promise })
+  expect(await open(selection, b)).toBe(true)
+  firstReady.resolve(a)
+  expect(await first).toBe(false)
   expect(current()).toBe(b)
-  const late = selection.begin()
+  const lateReady = Promise.withResolvers<OpenedProject>()
+  const late = selection.change({ prepare: () => lateReady.promise })
   await selection.close()
-  expect(await late(c)).toBe(false)
+  lateReady.resolve(c)
+  expect(await late).toBe(false)
   expect(current()).toBeNull()
   for (const { session } of [a, b, c]) expect(session.dispose).toHaveBeenCalledOnce()
 })
@@ -197,11 +220,11 @@ it('waits for the session of the previous project when requests overlap', async 
   const { selection, current } = setup()
   const closed = Promise.withResolvers<void>()
   const old = project('old', () => closed.promise)
-  await selection.begin()(old)
+  await open(selection, old)
   const a = project('a')
   const b = project('b')
-  const openingA = selection.begin()(a)
-  const openingB = selection.begin()(b)
+  const openingA = open(selection, a)
+  const openingB = open(selection, b)
   expect(current()).toBeNull()
   await vi.waitFor(() => expect(old.session.dispose).toHaveBeenCalledOnce())
   expect(current()).toBeNull()
@@ -216,9 +239,12 @@ it('waits for the session of the previous project when requests overlap', async 
 it('opens the next project after the session of the previous one failed to close', async () => {
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   const { selection, current } = setup()
-  await selection.begin()(project('old', () => Promise.reject(new Error('close failed'))))
+  await open(
+    selection,
+    project('old', () => Promise.reject(new Error('close failed')))
+  )
   const next = project('next')
-  expect(await selection.begin()(next)).toBe(true)
+  expect(await open(selection, next)).toBe(true)
   expect(report).toHaveBeenCalledOnce()
   expect(next.session.dispose).not.toHaveBeenCalled()
   expect(current()).toBe(next)
@@ -230,11 +256,11 @@ it.each([true, false])(
     const { selection, current } = setup()
     const old = project('old')
     const next = project('next')
-    await selection.begin()(old)
+    await open(selection, old)
     const asked = Promise.withResolvers<boolean>()
     const confirm = vi.fn(() => asked.promise)
-    selection.onReplace(confirm)
-    const opening = selection.begin()(next)
+    askBeforeOpening(selection, confirm)
+    const opening = open(selection, next)
     expect(confirm).toHaveBeenCalledExactlyOnceWith(next)
     expect(current()).toBe(old)
     asked.resolve(answer)
@@ -252,14 +278,14 @@ it('releases a project that is superseded while it asks, or that cannot ask', as
     OpenedProject,
     OpenedProject
   ]
-  await selection.begin()(old)
+  await open(selection, old)
   const asked = Promise.withResolvers<boolean>()
-  selection.onReplace(async next => {
+  askBeforeOpening(selection, async next => {
     if (next === b) throw new Error('cannot ask')
     return asked.promise
   })
-  const opening = selection.begin()(a)
-  await expect(selection.begin()(b)).rejects.toThrow('cannot ask')
+  const opening = open(selection, a)
+  await expect(open(selection, b)).rejects.toThrow('cannot ask')
   asked.resolve(true)
   expect(await opening).toBe(false)
   expect(current()).toBe(old)
@@ -272,9 +298,9 @@ it('keeps unsaved loose files and undo history when replacement is cancelled', a
   documents.openInBackground({ path: '__opened__/loose.json', content: '{}' })
   const file = documents.getResource('__opened__/loose.json')!
   await file.commit('{"dirty":true}', { allowInvalid: true })
-  selection.onReplace(async () => false)
+  askBeforeOpening(selection, async () => false)
   const next = project('next')
-  expect(await selection.begin()(next)).toBe(false)
+  expect(await open(selection, next)).toBe(false)
   expect(next.session.dispose).toHaveBeenCalledOnce()
   expect(openedFiles.clear).not.toHaveBeenCalled()
   expect(documents.getResource('__opened__/loose.json')).toBe(file)
@@ -288,10 +314,10 @@ it('releases both sessions when closed during a replacement prompt', async () =>
   const { selection, current } = setup()
   const old = project('old')
   const next = project('next')
-  await selection.begin()(old)
+  await open(selection, old)
   const answer = Promise.withResolvers<boolean>()
-  selection.onReplace(() => answer.promise)
-  const opening = selection.begin()(next)
+  askBeforeOpening(selection, () => answer.promise)
+  const opening = open(selection, next)
   await selection.close()
   answer.resolve(true)
   expect(await opening).toBe(false)
@@ -303,7 +329,7 @@ it('shares only successful profile and target changes with drafts and leaves out
   const { selection } = setup()
   const first = project('first')
   first.session.configure = vi.fn(async () => {})
-  await selection.begin()(first)
+  await open(selection, first)
   await selection.configureSession(
     { profile: 'ship', targets: ['server'], overwrite: ['bp@server'] },
     'production'
@@ -312,7 +338,7 @@ it('shares only successful profile and target changes with drafts and leaves out
   vi.mocked(first.session.configure).mockRejectedValueOnce(new Error('busy'))
   await expect(selection.configureSession({ profile: 'dev' }, 'debug')).rejects.toThrow('busy')
   expect(selection.configurationNow()).toEqual({ profile: 'ship', targets: ['server'] })
-  await selection.begin()(project('next'))
+  await open(selection, project('next'))
   expect(selection.configurationNow()).toEqual({ profile: 'dev' })
   await selection.close()
 })
@@ -322,10 +348,10 @@ it('waits for the old session when a close listener opens another project', asyn
   const gate = Promise.withResolvers<void>()
   const old = project('old', () => gate.promise)
   const next = project('next')
-  await selection.begin()(old)
+  await open(selection, old)
   let opening!: Promise<boolean>
   const stop = selection.subscribeProjectChange(previous => {
-    if (previous === old) opening = selection.begin()(next)
+    if (previous === old) opening = open(selection, next)
   })
   const closing = selection.close()
   await vi.waitFor(() => expect(old.session.dispose).toHaveBeenCalledOnce())

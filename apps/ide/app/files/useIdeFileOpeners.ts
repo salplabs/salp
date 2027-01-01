@@ -20,7 +20,6 @@ import { supportedOpeners, type FileOpenerHost, type FileOpenRequest } from './f
 import type { ImageEditContext, ModelPreviewContext } from '~/workbench/preview/previewContext'
 import { bedrockFileType } from './bedrockFileTypes'
 import type { OpenedFileStore } from './openedFiles'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { FeatureTabEditorChoice } from '~/workbench/editor/featureTabMenuTypes'
 import { mediaKindForPath } from '~/workbench/editor/mediaKinds'
 import type { IdeDocuments } from './useIdeDocuments'
@@ -48,7 +47,7 @@ export type IdeFileOpenersOptions = {
   }
 }
 
-type FileOpener = NonNullable<ReturnType<ReturnType<typeof editorCatalog>['findFileOpener']>>
+type FileOpener = IdeDocuments['editors']['openers'][number]
 
 /** Decides which editor opens a file: one of a feature, of an extension, or the text editor. */
 export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
@@ -116,7 +115,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     const requestId = requests.begin()
     const activation = requests.captureOwner(path)
     const isCurrent = () => activation() && requests.isLatest(requestId)
-    const opener = editorCatalog().findFileOpener(openerId)
+    const opener = documents.editors.findFileOpener(openerId)
     if (!opener?.open) throw new Error(`No file opener registered for ${openerId}`)
     const opened = requests.ownerOf(path)
     if (!opened || !isCurrent()) return
@@ -227,7 +226,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
     if (existing) return focusExisting(existing, isCurrent, started)
     const target = fileTypes.target(path, fileType)
     const opener = editorType
-      ? editorCatalog().findFileOpener(editorType, target)
+      ? documents.editors.findFileOpener(editorType, target)
       : textureSet
         ? undefined
         : fileTypes.preferredFileOpener(target)
@@ -352,7 +351,7 @@ export function useIdeFileOpeners(options: IdeFileOpenersOptions) {
   /** The editors to choose from. Goes by the path alone, since a picker lists many files. */
   function fileEditorChoices(path: string): FeatureTabEditorChoice[] {
     const target = fileTypes.target(path, bedrockFileType(path))
-    return supportedOpeners(editorCatalog().openers, target).map(opener => ({
+    return supportedOpeners(documents.editors.openers, target).map(opener => ({
       id: opener.id,
       label: opener.label,
       icon: opener.icon,

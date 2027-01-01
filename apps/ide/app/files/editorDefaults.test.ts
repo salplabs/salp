@@ -1,14 +1,26 @@
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
+import { editorCatalog } from '../../test/editors'
 import { memoryStorage as memory } from '../../test/memoryStorage'
 import { describe, expect, it } from 'vitest'
 import type { FileOpenerDefinition } from './fileOpeners'
 import {
   createEditorDefaultsStore,
-  defaultEditorFor,
-  editorCategoryFor,
+  defaultEditorFor as selectDefault,
+  editorCategoryFor as categoryFor,
   editorChoices,
   TEXT_EDITOR
 } from './editorDefaults'
+
+function editorCategoryFor(target: Parameters<typeof categoryFor>[1]) {
+  return categoryFor(editorCatalog().categories, target)
+}
+function defaultEditorFor(
+  target: Parameters<typeof categoryFor>[1],
+  workflow: Parameters<typeof selectDefault>[1],
+  overrides: Record<string, string>,
+  phone?: boolean
+) {
+  return selectDefault(editorCategoryFor(target), workflow, overrides, phone)
+}
 
 describe('default editors per file type', () => {
   it('keeps the contributed studio defaults under Hybrid', () => {

@@ -102,7 +102,7 @@ export function createFeatures(options: {
     thumbnails: featureThumbnails,
     generators: featureGenerators,
     preview: { context, drawers: featureThumbnailDrawers },
-    indexRevision: () => `${languageService.indexRevision()}:${projectFiles.revision()}`,
+    indexRevision: previewServices.queries.studioRevision,
     created: refreshExplorer
   })
   const vanillaImport = createLatePart(async () => {

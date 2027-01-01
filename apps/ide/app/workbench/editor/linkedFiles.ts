@@ -398,9 +398,6 @@ export function acquireLinkedFiles(
       linkedRevision: heldWhileHidden(() =>
         read().reduce((total, member) => total + member.revision.value, 0)
       ),
-      get heldPaths() {
-        return [...new Set(members().flatMap(member => member.sourcePaths ?? []))]
-      },
       // The tab's own file represents it; opening a linked file must not end up here.
       sourcePaths: [] as readonly string[],
       step,

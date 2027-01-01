@@ -184,6 +184,7 @@ export function createEditorGroup(
     if (!elements()) return null
     return untrack(() =>
       createGroupPanes({
+        editors: props.editors,
         get tab() {
           return activeTab()
         },
@@ -308,6 +309,7 @@ export function createEditorGroup(
           activeTab: tab,
           pane: handle,
           onOpenSource: path => actions.openPath({ path, preview: false }),
+          openers: props.editors.openers,
           onOpenWith: actions.openWith,
           onReloadPreview: () => reload(current.tab, current)
         },

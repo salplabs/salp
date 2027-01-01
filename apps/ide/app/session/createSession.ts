@@ -141,7 +141,7 @@ export function createSession() {
 
   // Previews, and opening files
   const previewServices = useIdePreviewServices({
-    workspace,
+    build,
     lifetime,
     documents,
     openedFiles,
@@ -190,7 +190,7 @@ export function createSession() {
   const terminal = useTerminalSessions(workspace)
   const commandBar = useCommandBarSearch({
     lifetime,
-    languageService,
+    queries: previewServices.queries,
     editor,
     commandBarOpen: dialogs.commandBarOpen,
     activeFilePath,
@@ -235,10 +235,7 @@ export function createSession() {
   const showEditor = () => panels.showPanel('editor')
   const featureTabs = createFeatureTabs({
     project,
-    languageService,
     previewServices,
-    projectFiles,
-    build,
     commandBar,
     config,
     fileOpeners,
@@ -249,7 +246,6 @@ export function createSession() {
     workspace,
     panels,
     openSidebarPane,
-    withDirtyGuard,
     assetChanges: projectFiles.assetChanges
   })
   const { featureStudio, vanillaImport, vanillaResources } = createFeatures({
@@ -271,7 +267,6 @@ export function createSession() {
     publisher,
     toast,
     initialWorkspaceReady: initialRestore.ready,
-    withDirtyGuard,
     refreshGitStatusQuietly,
     refreshExplorer
   })
@@ -305,7 +300,6 @@ export function createSession() {
     projectFiles,
     projectDocuments,
     previewServices,
-    languageService,
     refreshGitStatusQuietly,
     deleteFile: (path, discarded) => applyExplorerMutation({ kind: 'delete', path, discarded }),
     fileCreated: refreshExplorer,
@@ -323,7 +317,6 @@ export function createSession() {
     status,
     layout,
     panelLayout,
-    languageService,
     previewServices,
     projectFiles,
     projectSearch,
@@ -353,7 +346,7 @@ export function createSession() {
     projectSearch,
     ready: () => hasProject() && !initialRestore.pending(),
     sidebarHost: sidebar.host,
-    languageService,
+    queries: previewServices.queries,
     projectFiles
   })
   const { ideActions, actionContext } = createActions({
@@ -371,7 +364,6 @@ export function createSession() {
     fileIntake,
     editor: createMemo(() => ({ ...editorFiles, ...editor() })),
     toast,
-    withDirtyGuard,
     revertActive: closing.revertActive,
     navigation: locations,
     restartLanguageServer: language.restartLanguageServer,
@@ -461,7 +453,6 @@ export function createSession() {
       extensions,
       ideActions,
       actionContext,
-      withDirtyGuard,
       minecraftSync: targets.minecraftSync,
       selectProfile: builds.profile.selectProfile,
       initialProjectId,

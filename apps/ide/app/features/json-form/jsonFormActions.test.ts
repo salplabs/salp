@@ -1,10 +1,10 @@
+import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it, vi } from 'vitest'
 import {
   resolveActionBadge,
   resolveActionValue,
   flattenActionGroups
 } from '~/shell/actions/actions'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { FORM_COMMANDS } from '@salplabs/editor-json-form/view'
 import { createJsonFormActionGroups } from './jsonFormActions'
 

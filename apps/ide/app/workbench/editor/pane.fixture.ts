@@ -5,7 +5,7 @@ import type { PaneModel } from './editorPane'
 import type { EditorPaneActionBridge, EditorPaneServices } from './editorRegistry'
 import type { TabSession } from './useTabSession'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
-import { replacePane, type PaneParts } from '../../../test/editors'
+import { paneEditors, type PaneParts } from '../../../test/editors'
 import { createEditorPane } from './pane'
 
 type Options = {
@@ -24,13 +24,6 @@ export function showSession<Tab extends IdeTab = IdeTab>(
   first: EditorSession | null,
   { services = () => ({}), isShown, emit, waiting, provide }: Options = {}
 ) {
-  const restores = new Map<string, () => void>()
-  const prepare = (session: EditorSession | null) => {
-    if (!session) return
-    const { kind } = session.tab
-    if (!restores.has(kind)) restores.set(kind, replacePane(kind, parts))
-  }
-  prepare(first)
   // Commands ask for this one. What is published follows it.
   let current = first
   const [session, publish] = createSignal(first)
@@ -45,6 +38,7 @@ export function showSession<Tab extends IdeTab = IdeTab>(
       ...services()
     }))
     return createEditorPane({
+      editors: paneEditors(parts),
       get tab() {
         return session()?.tab ?? null
       },
@@ -75,14 +69,10 @@ export function showSession<Tab extends IdeTab = IdeTab>(
       return shown.model as Model
     },
     select(next: EditorSession | null) {
-      prepare(next)
       current = next
       publish(next)
     },
     run: scope.run,
-    dispose() {
-      scope.dispose()
-      for (const restore of [...restores.values()].reverse()) restore()
-    }
+    dispose: scope.dispose
   }
 }

@@ -42,14 +42,8 @@ function createEntry(): Entry {
     iconRegistrations: [],
     stopped: false,
     lifetime: createApplicationLifetime<Owner>(async () => {
-      const {
-        installIdeEditors,
-        createWorkbenchHost,
-        mountWorkbenchSession,
-        createShellOutlets,
-        createUiExtensions
-      } = await loadWorkbench()
-      installIdeEditors()
+      const { createWorkbenchHost, mountWorkbenchSession, createShellOutlets, createUiExtensions } =
+        await loadWorkbench()
       markStartup(STARTUP_MARKS.contributionsInstalled)
       const outlets = createShellOutlets()
       return { outlets, ...createWorkbenchHost(createUiExtensions(), mountWorkbenchSession) }

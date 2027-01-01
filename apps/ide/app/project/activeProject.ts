@@ -4,6 +4,7 @@ import type {
   SessionConfiguration,
   SalpBuildMode
 } from '@salplabs/ide-runtime/protocol'
+import { trackProjectWrites } from './projectWrites'
 import { DEFAULT_PROFILE } from '~/builds/buildProfiles'
 import type { ProjectController } from '~/workbench/editor/useIdeWorkspace'
 import { clearBedrockFileTypeCache } from '~/files/bedrockFileTypes'
@@ -28,6 +29,22 @@ async function runAll(
   if (scope === 'project') throw new AggregateError(errors, 'Could not close project')
   if (errors.length === 1) throw errors[0]
   throw new AggregateError(errors, 'Could not dispose workspace activation')
+}
+
+type Prepare = () => Promise<OpenedProject> | OpenedProject
+type Change =
+  | { prepare: Prepare }
+  | { choose: () => Promise<Prepare | null> }
+  | { close: 'missing' | 'catalog' }
+
+type Target = OpenedProject | 'missing' | 'catalog'
+
+type ProjectDecision = {
+  before(): true | Promise<boolean>
+  confirm(target: Target): Promise<boolean>
+  readyNow(): boolean
+  release(): Promise<void>
+  reportCleanup(error: unknown): void
 }
 
 type Documents = {
@@ -101,7 +118,7 @@ export function createActiveProject(
   }
 
   let draining: Promise<void> | undefined
-  function disposeActivation(): Promise<void> {
+  function disposeActivation(checked?: ProjectDecision): Promise<void> {
     if (draining) return draining
     const { promise, resolve, reject } = Promise.withResolvers<void>()
     draining = promise
@@ -112,7 +129,7 @@ export function createActiveProject(
         retiring.end()
         notify(previous)
       },
-      () => retiring.flush(),
+      () => (checked ? retiring.waitForWrites() : retiring.flush()),
       () => retiring.close(),
       ...documents.clear,
       () => startProject(null)
@@ -129,8 +146,8 @@ export function createActiveProject(
     return promise
   }
 
-  function dispose() {
-    const pending = disposeActivation()
+  function dispose(checked?: ProjectDecision) {
+    const pending = disposeActivation(checked)
     documents.clearClipboards?.()
     return pending
   }
@@ -146,11 +163,11 @@ export function createActiveProject(
     }
   )
 
-  let confirmReplace: ((next: OpenedProject) => Promise<boolean>) | undefined
+  let createDecision: (() => ProjectDecision) | undefined
   let latestRequest = 0
   let closing: Promise<void> | null = null
 
-  function closeCurrent(next?: OpenedProject): Promise<void> {
+  function retire(next?: OpenedProject, checked?: ProjectDecision): Promise<void> {
     const current = projectNow()
     const previous = closing
     // A close listener can request another project before the first step returns.
@@ -160,7 +177,7 @@ export function createActiveProject(
       // The first close retires the controller synchronously. Overlapping
       // replacements wait for its session before closing any newly opened files.
       ...(previous ? [() => previous] : []),
-      dispose,
+      () => dispose(checked),
       clearBedrockFileTypeCache,
       () => (next ? openedFiles?.clear() : undefined),
       () => current?.session.dispose()
@@ -170,6 +187,68 @@ export function createActiveProject(
     }
     void pending.then(done, done)
     return pending
+  }
+
+  /** A cancelled picker leaves an earlier request in charge of the selection. */
+  async function change(plan: Change): Promise<boolean> {
+    const owner = controller
+    let decision = createDecision?.()
+    let candidate: OpenedProject | undefined
+    try {
+      let request: number
+      let target: Target
+      if ('close' in plan) {
+        request = ++latestRequest
+        target = plan.close
+      } else {
+        const allowed = decision?.before() ?? true
+        if (allowed !== true && !(await allowed)) return false
+        const prepare = 'choose' in plan ? await plan.choose() : plan.prepare
+        if (!prepare) return false
+        request = ++latestRequest
+        const prepared = prepare()
+        candidate = prepared instanceof Promise ? await prepared : prepared
+        trackProjectWrites(candidate)
+        target = candidate
+      }
+
+      // An earlier change may already be closing its session. New loose files get their own question.
+      if (closing) await closing.catch(() => {})
+      if (request !== latestRequest) return false
+      if (owner !== controller) decision = createDecision?.()
+      if (decision) {
+        do {
+          if (!(await decision.confirm(target)) || request !== latestRequest) return false
+        } while (!decision.readyNow())
+      }
+      // No await between the last check and retiring the controller.
+      try {
+        await retire(candidate, decision)
+      } catch (error) {
+        // Retirement cannot be undone. Every cleanup step has run.
+        console.error(error)
+        decision?.reportCleanup(error)
+      }
+      if (!candidate) return true
+      if (request !== latestRequest) return false
+      const opened = candidate
+      candidate = undefined
+      startProject(opened)
+      return true
+    } catch (error) {
+      if (candidate) {
+        const rejected = candidate
+        candidate = undefined
+        try {
+          await rejected.session.dispose()
+        } catch (releaseError) {
+          throw new AggregateError([error, releaseError], 'Could not open or release project')
+        }
+      }
+      throw error
+    } finally {
+      await Promise.all([decision?.release(), candidate?.session.dispose()])
+    }
   }
 
   return {
@@ -194,44 +273,14 @@ export function createActiveProject(
     project,
     projectNow,
     subscribeProjectChange,
-    /**
-     * Call this before the project is prepared, and the result with the project. Only the latest
-     * request opens its project. The others release theirs and return false.
-     */
-    begin() {
-      const request = ++latestRequest
-      const isLatest = () => request === latestRequest
-      return async (next: OpenedProject): Promise<boolean> => {
-        let canOpen = isLatest()
-        try {
-          if (canOpen && confirmReplace) canOpen = (await confirmReplace(next)) && isLatest()
-        } catch (error) {
-          try {
-            await next.session.dispose()
-          } catch (releaseError) {
-            throw new AggregateError([error, releaseError], 'Could not open or release project')
-          }
-          throw error
-        }
-        if (canOpen) {
-          try {
-            await closeCurrent(next)
-          } catch (error) {
-            // All close steps ran. The next session can still open.
-            console.error(error)
-          }
-        }
-        if (!canOpen || !isLatest()) {
-          await next.session.dispose()
-          return false
-        }
-        startProject(next)
-        return true
-      }
+    change,
+    setClosing(factory: () => ProjectDecision) {
+      createDecision = factory
     },
+    /** Window disposal and native shutdown after confirmation. */
     close(): Promise<void> {
       latestRequest++
-      return closeCurrent()
+      return retire()
     },
     /** Its documents, session and running work stay. */
     rename(name: string): void {
@@ -239,13 +288,6 @@ export function createActiveProject(
       if (!current) return
       current.name = name
       publish()
-    },
-    /**
-     * Sets what decides whether `next` may replace the open project, which was usable while `next`
-     * loaded. Without it, every project may.
-     */
-    onReplace(handler: NonNullable<typeof confirmReplace>): void {
-      confirmReplace = handler
     }
   }
 }

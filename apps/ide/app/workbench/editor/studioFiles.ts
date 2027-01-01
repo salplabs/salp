@@ -46,7 +46,7 @@ export function studioFileMoves(from: string, to: string, isFolder: boolean): Pa
 const isSameEntry = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
 
 /** Asks the parent, because listing `path` itself fails both for a file and for a locked folder. */
-async function kindOf(fs: ProjectFileSystem, path: string): Promise<'file' | 'directory'> {
+export async function kindOf(fs: ProjectFileSystem, path: string): Promise<'file' | 'directory'> {
   const entries = await fs.list(parentPath(path))
   const name = baseName(path)
   const entry =
@@ -62,11 +62,7 @@ async function kindOf(fs: ProjectFileSystem, path: string): Promise<'file' | 'di
  * are, so an entry of the other kind belongs to somebody else and stays. Throws if one is where a
  * studio file has to go.
  */
-export async function findStudioMoves(
-  fs: ProjectFileSystem,
-  from: string,
-  to: string
-): Promise<PathMove[]> {
+export async function findStudioMoves(fs: ProjectFileSystem, from: string, to: string) {
   const kind = await kindOf(fs, from)
   const moves: PathMove[] = []
   for (const move of studioFileMoves(from, to, kind === 'directory')) {
@@ -77,7 +73,7 @@ export async function findStudioMoves(
       throw new Error(`${target} belongs to another file. Nothing was changed.`)
     moves.push(move)
   }
-  return moves
+  return { kind, moves }
 }
 
 /** File operations that are all done or all taken back. */

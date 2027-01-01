@@ -21,10 +21,10 @@ import {
 } from '~/workbench/tabs/ideTabs'
 import type { TabStateStore } from '~/workbench/tabs/tabState'
 import { documentPathSuffix, sameDocumentPath } from './documentIdentity'
-import { studioFileMoves } from './studioFiles'
-import { editorCatalog } from './editorCatalog'
+import { studioFileMoves, type PathMove } from './studioFiles'
+import { createWindowEditors } from './windowEditors'
 import { TabHost } from './tabHost'
-import { editsFiles, followsFile } from '~/workbench/tabs/tabs'
+import { followsFile } from '~/workbench/tabs/tabs'
 import { flushResourceWork, hasRunningWorkNow } from '~/workbench/resources/resourcePendingWork'
 import { isUnsavedNow, type UnsavedScope } from '~/workbench/recovery/unsavedWork'
 
@@ -54,12 +54,9 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
 }
 
 export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
-  const groups = new EditorGroupStore({
-    sourcePaths: tab => tabHost.sourcePaths(tab),
-    isDirtyNow: id => tabHost.isDirtyNow(id)
-  })
-  const tabHost =
-    options?.tabHost ?? new TabHost({ state: options?.tabState, registry: editorCatalog() })
+  const editors = createWindowEditors()
+  const tabHost = options?.tabHost ?? new TabHost({ state: options?.tabState, registry: editors })
+  const groups = new EditorGroupStore(tabHost)
   tabHost.configureTabs(() => groups.listTabs(), groups)
   const tabState = tabHost.state
   const { resources, unsavedWork } = tabHost
@@ -100,6 +97,8 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     },
     options?.openedFiles
   )
+
+  resources.onFileClosed = path => activeProject.controller.sources.invalidate(path)
 
   /** Every project gets its own services, and the files without a project get theirs. */
   function provideServices(create: (controller: ProjectController) => EditorServices): void {
@@ -168,22 +167,6 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     return state.tabs.find(tab => tab.id === active) ?? null
   })
 
-  function releaseTab(tab: IdeTab): void {
-    if (editsFiles(tab))
-      for (const path of tabHost.ownedPaths(tab)) {
-        if (groups.referencesPath(path)) continue
-        resources.drop(path)
-        // Saved bytes can be read from disk again.
-        activeProject.controller.sources.invalidate(path)
-      }
-  }
-
-  function openAndSync<T extends { replaced: IdeTab[] }>(open: () => T): T {
-    const result = open()
-    for (const tab of result.replaced) releaseTab(tab)
-    return result
-  }
-
   function open(input: EditorDocumentInput) {
     const { path, readonly, activate } = input
     const preview = input.dirty ? false : (input.preview ?? true)
@@ -197,9 +180,9 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     }
     const handle = openDocument(input)
     try {
-      const { tab } = openAndSync(() =>
-        groups.openTab(createFileTab({ path, preview, readonly }), undefined, { activate })
-      )
+      const { tab } = groups.openTab(createFileTab({ path, preview, readonly }), undefined, {
+        activate
+      })
       return { active: handle.resource, tab }
     } finally {
       handle.release()
@@ -211,10 +194,7 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
    * tab closes, or the file itself.
    */
   function openInBackground(input: EditorDocumentInput): DocumentResource {
-    const handle = openDocument(input)
-    resources.keep(handle.resource)
-    handle.release()
-    return handle.resource
+    return resources.openInBackground(openDocument(input))
   }
 
   function openDiff(input: {
@@ -227,7 +207,7 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     staged: boolean
     title?: string
   }) {
-    return openAndSync(() => groups.openTab(createDiffTab(input)))
+    return groups.openTab(createDiffTab(input))
   }
 
   function openEditorTab<T extends IdeTab & { path: string }>(
@@ -235,24 +215,22 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     reuse?: ((tab: T) => void) | ((tab: T) => boolean),
     options?: EditorTabOpenOptions & { preserveViewIdentity?: boolean }
   ) {
-    return openAndSync(() => groups.openTab(candidate, reuse, options))
+    return groups.openTab(candidate, reuse, options)
   }
 
   function openMedia({
     path,
     ...options
   }: { path: string; preview?: boolean } & EditorTabOpenOptions) {
-    return openAndSync(() =>
-      groups.openTab(createMediaTab({ path, preview: options.preview }), undefined, options)
-    )
+    return groups.openTab(createMediaTab({ path, preview: options.preview }), undefined, options)
   }
 
   function openAgentThread(input: { threadId: string; title: string }) {
-    return openAndSync(() => groups.openTab(createAgentTab(input)))
+    return groups.openTab(createAgentTab(input))
   }
 
   function openAgentReview(input: { threadId: string; file: string }) {
-    return openAndSync(() => groups.openTab(createAgentReviewTab(input)))
+    return groups.openTab(createAgentReviewTab(input))
   }
 
   function closeAgentThread(threadId: string) {
@@ -278,12 +256,11 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     }
   }
 
-  function closeTab(tabId: string): IdeTab | null {
+  function closeTab(tabId: string, discarded?: DiscardedEdits): Promise<void> {
+    if (discarded) resources.discardOnRelease(unsavedWork.filesNow({ tabs: [tabId] }), discarded)
     const tab = groups.closeTab(tabId)
-    if (!tab) return null
-    tabState.remove(tab.id)
-    releaseTab(tab)
-    return tab
+    if (tab) tabState.remove(tab.id)
+    return tabHost.whenClosed(tabId)
   }
 
   /**
@@ -297,11 +274,13 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     for (const tab of groups.listTabs()) {
       if (documentPathSuffix(tab.path, path) === null || !followsFile(tab)) continue
       if (isUndecided({ paths: [tab.path] }) || isUndecided({ tabs: [tab.id] })) continue
-      closeTab(tab.id)
-      void tabHost.close(tab.id)
+      closeTab(tab.id, discarded)
     }
     for (const document of resources.documentsWithin(path))
-      if (!isUndecided({ paths: [document.path] })) resources.drop(document.path)
+      if (!isUndecided({ paths: [document.path] })) {
+        if (discarded) resources.discardOnRelease([document], discarded)
+        resources.releaseBackground(document)
+      }
   }
 
   /** Goes to a tab that shows the file, preferably as text. Returns false if there is none. */
@@ -321,22 +300,15 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
     groups.unpinTab(tabId)
   }
 
-  /** `studioMoves` are the studio files that moved with it. */
-  function remapPath(from: string, to: string, studioMoves = studioFileMoves(from, to, false)) {
-    move(from, to)
-    for (const [source, target] of studioMoves) move(source, target)
-  }
-
-  const tabsAt = (path: string) => groups.listTabs().filter(tab => sameDocumentPath(tab.path, path))
-
-  /** The open resources, the tabs and the unsaved bytes that previews and builds read. */
-  function move(from: string, to: string, adoptReadonly = false) {
-    const remapTabs = () => {
-      if (adoptReadonly) for (const tab of tabsAt(from)) tab.readonly = false
-      groups.remapPath(from, to)
-    }
-    tabHost.remapPaths(from, to, remapTabs, adoptReadonly)
-    activeProject.controller.sources.remap(from, to)
+  function remapPath(
+    from: string,
+    to: string,
+    companions: readonly PathMove[] = studioFileMoves(from, to, false),
+    adoptReadonly = false
+  ) {
+    const { sources } = activeProject.controller
+    tabHost.remapPaths(from, to, groups, sources, adoptReadonly)
+    for (const [source, target] of companions) tabHost.remapPaths(source, target, groups, sources)
   }
 
   /**
@@ -344,13 +316,13 @@ export function createEditorWorkspace(options?: IdeWorkspaceOptions) {
    * keeping its editor session and any unsaved edits. Returns whether a tab showed `from`.
    */
   function adoptExternalPath(from: string, to: string): boolean {
-    const isShown = tabsAt(from).length > 0
-    move(from, to, true)
-    for (const [source, target] of studioFileMoves(from, to, false)) move(source, target)
+    const isShown = groups.listTabs().some(tab => sameDocumentPath(tab.path, from))
+    remapPath(from, to, undefined, true)
     return isShown
   }
 
   const documents = {
+    editors,
     get controller() {
       return activeProject.controller
     },

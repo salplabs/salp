@@ -9,6 +9,7 @@ const FeatureStudioEditor = lazy(() =>
 )
 
 export const featureStudioEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'create-feature',
   tab: {
     icon: 'i-lucide-file-plus',

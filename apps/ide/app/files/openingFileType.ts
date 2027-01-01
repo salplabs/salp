@@ -6,7 +6,6 @@ import { knownBedrockFileType, resolveBedrockFileType } from './bedrockFileTypes
 import { defaultEditorFor, editorCategoryFor, TEXT_EDITOR } from './editorDefaults'
 import { preferenceSnapshot } from '~/settings/idePreferences'
 import type { OpenedFileStore } from './openedFiles'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { OpenRequests } from './openRequests'
 
 export const TEXTURE_SET = /\.texture_set\.jsonc?$/i
@@ -38,7 +37,7 @@ export function createOpeningFileType(
     if (!isTextFilePath(path) || documents.getResource(path)) return false
     const fileType = knownBedrockFileType(path)
     const opener = editorType
-      ? editorCatalog().findFileOpener(editorType)
+      ? documents.editors.findFileOpener(editorType)
       : fileType === undefined || TEXTURE_SET.test(path)
         ? undefined
         : preferredFileOpener(target(path, fileType))
@@ -68,14 +67,15 @@ export function createOpeningFileType(
 
   /** The user's default editor for this file type, else the contributed default; "Open With" bypasses both. */
   function preferredFileOpener(target: { path: string; fileType: string | null }) {
-    const preferred = defaultEditorFor(target, preferenceSnapshot().editorWorkflow)
+    const catalog = documents.editors
+    const category = editorCategoryFor(catalog.categories, target)
+    const preferred = defaultEditorFor(category, preferenceSnapshot().editorWorkflow)
     if (preferred === TEXT_EDITOR) return undefined
-    const catalog = editorCatalog()
     if (!preferred) return catalog.openers.find(opener => opener.opensByDefault?.(target))
     const opener = catalog.findFileOpener(preferred, target)
     if (opener) return opener
     // A custom choice can be unavailable for this path.
-    const fallback = editorCategoryFor(target)?.balanced
+    const fallback = category?.balanced
     return fallback && fallback !== preferred && fallback !== TEXT_EDITOR
       ? catalog.findFileOpener(fallback, target)
       : undefined

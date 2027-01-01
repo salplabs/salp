@@ -78,7 +78,6 @@ export function createEditorServices(options: {
   projectFiles: ProjectFiles
   projectDocuments: ReturnType<typeof useProjectDocumentServices>
   previewServices: PreviewServices
-  languageService: ReturnType<typeof useLanguageService>
   deleteFile: FileServices['deleteFile']
   fileCreated(): void
   importExternalFile(path: string): Promise<void>
@@ -89,7 +88,7 @@ export function createEditorServices(options: {
   onGitWorktreeChanged(): Promise<void>
   openSource(path: string): Promise<void>
 }) {
-  const { projectFiles, projectDocuments, languageService } = options
+  const { projectFiles, projectDocuments } = options
   const { documents, openedFiles, lifetime } = options.project
   const { assetChanges, publisher } = projectFiles
   documents.provideServices(controller => {
@@ -152,13 +151,14 @@ export function createEditorServices(options: {
       },
       // The language session reads saved structures from its index. Unsaved ones are sent along.
       assembleJigsawPreview: input =>
-        run(async () => {
-          const connection = await languageService.waitForIndex()
-          if (!connection.assembleJigsaw)
-            throw new Error('This language host cannot assemble jigsaw previews.')
-          const overlays = sources.capture(path => STRUCTURE_PATH.test(path))
-          return connection.assembleJigsaw({ ...input, overlays })
-        })
+        run(() =>
+          options.previewServices.queries.waitForIndex(controller, connection => {
+            if (!connection.assembleJigsaw)
+              throw new Error('This language host cannot assemble jigsaw previews.')
+            const overlays = sources.capture(path => STRUCTURE_PATH.test(path))
+            return connection.assembleJigsaw({ ...input, overlays })
+          })
+        )
     }
   })
 }

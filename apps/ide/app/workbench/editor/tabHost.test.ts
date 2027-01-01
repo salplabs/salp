@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -301,6 +302,7 @@ describe('TabHost', () => {
     expect(await document.commit('{"still":"alive"}')).toBe(true)
     expect(secondInstance.resources[0]?.dirty.value).toBe(true)
 
+    resources.discardOnRelease([document], new DiscardedEdits([document]))
     await close(second)
     expect(resources.list()).toHaveLength(0)
   })
@@ -382,8 +384,7 @@ describe('TabHost', () => {
     })
     const opened = host.resources.acquireDocument('BP/retained.json')
     const document = opened.resource
-    host.resources.keep(document)
-    opened.release()
+    host.resources.openInBackground(opened)
     const tab = createFileTab({
       id: 'retained-tab',
       path: 'BP/retained.json'
@@ -495,6 +496,7 @@ describe('TabHost', () => {
     const second = createFileTab({ id: 'reused', path: 'BP/second.json' })
     expect(host.get(second.id, second)).toBeUndefined()
     expect(resources.list()).toHaveLength(1)
+    resources.discardOnRelease([document], new DiscardedEdits([document]))
     host.closeReplaced(second)
     await vi.waitFor(() => expect(resources.list()).toHaveLength(0))
     host.acquire(second)
@@ -565,13 +567,12 @@ describe('TabHost', () => {
     const resources = new EditorResourceRegistry()
     const opened = resources.acquireDocument('a.txt', { initialSource: 'a' })
     const background = opened.resource
-    resources.keep(background)
-    opened.release()
+    resources.openInBackground(opened)
     const dispose = vi.spyOn(background, 'dispose')
     const pane = resources.acquireDocument('a.txt')
     expect(pane.resource).toBe(background)
 
-    resources.drop('a.txt')
+    resources.releaseBackground(background)
     expect(resources.list()).toContain(background)
     expect(dispose).not.toHaveBeenCalled()
 

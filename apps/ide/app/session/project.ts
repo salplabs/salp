@@ -5,7 +5,6 @@ import { createEditorFiles } from '~/files/editorFiles'
 import type { useLanguageService } from '~/language/useLanguageService'
 import type { useEditorPrefs } from '~/settings/useEditorPrefs'
 import type { useIdePrefs } from '~/settings/useIdePrefs'
-import type { Closing } from '~/files/closing'
 import { createIdeDocuments, type IdeDocuments } from '~/files/useIdeDocuments'
 import type { useIdeGitStatus } from '~/workbench/sourceControl/useIdeGitStatus'
 import type { useIdePanels } from '~/shell/useIdePanels'
@@ -59,10 +58,9 @@ export function createLibrary(options: {
   workspace: Workspace
   panels: Panels
   openSidebarPane(id: 'explorer'): void
-  withDirtyGuard: Closing['withDirtyGuard']
   assetChanges: Parameters<typeof useProjectPackIcons>[0]['assetChanges']
 }) {
-  const { workspace, panels, openSidebarPane, withDirtyGuard } = options
+  const { workspace, panels, openSidebarPane } = options
   const [createRequest, setCreateRequest] = createSignal(0)
   const icons = useProjectPackIcons({
     projects: workspace.catalogProjects,
@@ -81,23 +79,19 @@ export function createLibrary(options: {
    * then.
    */
   async function create(payload: LibraryCreateRequest): Promise<CreateProjectResult> {
-    let result: CreateProjectResult = { kind: 'cancelled' }
-    await withDirtyGuard(async () => {
-      result = await (payload.destination === 'native'
-        ? workspace.createNativeProject(payload)
-        : payload.destination === 'library' && payload.libraryId
-          ? workspace.createInLibrary(payload.libraryId, payload)
-          : workspace.createBrowserProject(payload))
-    })
-    return result
+    return payload.destination === 'native'
+      ? workspace.createNativeProject(payload)
+      : payload.destination === 'library' && payload.libraryId
+        ? workspace.createInLibrary(payload.libraryId, payload)
+        : workspace.createBrowserProject(payload)
   }
   function openRecent(id: string) {
-    if (workspace.project()?.id === id) {
+    if (workspace.projectNow()?.id === id) {
       openSidebarPane('explorer')
       if (!isMobileViewport()) panels.showPanel('editor')
       return
     }
-    void withDirtyGuard(() => workspace.openProject(id))
+    void workspace.openProject(id)
   }
   return {
     workspace,
@@ -109,8 +103,7 @@ export function createLibrary(options: {
     },
     create,
     openRecent,
-    remove: (id: string, deleteFiles: boolean) =>
-      withDirtyGuard(() => workspace.removeFromCatalog(id, deleteFiles))
+    remove: workspace.removeFromCatalog
   }
 }
 

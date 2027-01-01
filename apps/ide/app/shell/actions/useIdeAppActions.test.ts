@@ -46,7 +46,6 @@ function setup(
   const showLibrary = vi.fn()
   const project = createTestProjectWorkspace<{ id: string } | null>({ id: 'project' })
   const [editor, setEditor] = createSignal<ReturnType<TestOptions['editor']>>(null)
-  const withDirtyGuard = vi.fn<TestOptions['withDirtyGuard']>(async () => true)
   const build = { runBuild: vi.fn(async () => {}), rebuild: vi.fn(async () => {}) }
   const owner = createLifetime()
   inputOwners.push(owner)
@@ -69,7 +68,6 @@ function setup(
         workspace,
         openFiles: vi.fn(),
         importFiles: vi.fn(),
-        withDirtyGuard,
         revertActive: async () => {},
         openProjectCreation: vi.fn(),
         openRecentProject,
@@ -115,8 +113,7 @@ function setup(
     setCatalog,
     workspace,
     openRecentProject,
-    showLibrary,
-    withDirtyGuard
+    showLibrary
   }
 }
 
@@ -194,15 +191,8 @@ describe('without a project', () => {
 })
 
 describe('tab menu application action', () => {
-  it('opens a folder only when the dirty guard allows the switch', async () => {
+  it('requests a guarded folder change from the workspace', async () => {
     const f = setup()
-    f.withDirtyGuard.mockResolvedValueOnce(false)
-    await f.ideActions.run('file.openFolder')
-    expect(f.workspace.openFolder).not.toHaveBeenCalled()
-    f.withDirtyGuard.mockImplementationOnce(async open => {
-      await open()
-      return true
-    })
     await f.ideActions.run('file.openFolder')
     expect(f.workspace.openFolder).toHaveBeenCalledOnce()
   })

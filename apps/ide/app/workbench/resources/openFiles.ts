@@ -40,8 +40,14 @@ export class OpenFiles {
   /** Two files can get the same path, if one of them was deleted. Then this has the first one. */
   private readonly byPath = new Map<string, Entry>()
 
+  constructor(private readonly onClose?: (path: string) => void) {}
+
+  at(path: string): OpenFile | undefined {
+    return this.byPath.get(normalizeDocumentPath(path))
+  }
+
   isReadonly(path: string): boolean {
-    return this.byPath.get(normalizeDocumentPath(path))?.readonly ?? isReadonlyResourcePath(path)
+    return this.at(path)?.readonly ?? isReadonlyResourcePath(path)
   }
 
   /** The file at `path`. It follows renames until `release`. */
@@ -67,6 +73,7 @@ export class OpenFiles {
         if (--file.users) return
         this.entries.delete(file)
         this.unindex(file)
+        this.onClose?.(file.path)
       }
     }
   }

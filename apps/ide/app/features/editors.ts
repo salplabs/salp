@@ -1,5 +1,5 @@
 import type { EditorDefinition } from '~/workbench/editor/defineEditor'
-import { EditorCatalog, installEditors } from '~/workbench/editor/editorCatalog'
+import { provideEditors } from '~/workbench/editor/windowEditors'
 import type { ContributedEditorTabs, IdeTab } from '~/workbench/tabs/ideTabs'
 import { agentEditor, agentReviewEditor } from '~/workbench/agent/ui/definition'
 import { textEditor } from '~/workbench/editor/ui/definition'
@@ -49,4 +49,4 @@ const byKind: Editors = {
 /** All editors. "Open with" offers them in this order, and the first that takes a file opens it. */
 export const editors: readonly EditorDefinition[] = Object.values(byKind)
 
-export const installIdeEditors = () => installEditors(new EditorCatalog(editors))
+provideEditors(editors)

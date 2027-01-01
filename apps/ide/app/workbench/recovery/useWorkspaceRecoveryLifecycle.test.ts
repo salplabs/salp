@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { editorServices } from '../../../test/editorServices'
 import { createTestProjectWorkspace } from '../../../test/projectWorkspace'
 // @vitest-environment jsdom
@@ -10,7 +11,6 @@ import { expect, it, vi } from 'vitest'
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { useWorkspaceRecovery } from './useWorkspaceRecovery'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 it('preserves the last durable drafts when child teardown races a queued checkpoint', async () => {
   const documents = createIdeDocuments()

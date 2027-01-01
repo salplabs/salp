@@ -64,20 +64,21 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
   const project = createTestProjectWorkspace(hasProject ? opened : null)
   if (hasProject) documents.startProject(opened)
   const files = createOpenedFileStore()
+  const imported = vi.fn()
   const workspace = {
     ...project,
-    importArchive: vi.fn<(name: string, bytes: Uint8Array) => Promise<typeof opened | null>>(
-      async () => null
-    )
+    importArchive: vi.fn<
+      (name: string, read: () => Promise<Uint8Array | null>) => Promise<typeof opened | null>
+    >(async (name, read) => {
+      const bytes = await read()
+      if (bytes) imported(name, bytes)
+      return null
+    })
   }
   const open = vi.fn(async (_path: string) => {})
   const changed = vi.fn(async () => {})
   const refresh = vi.fn(async () => {})
   const add = vi.fn()
-  const withDirtyGuard = vi.fn(async (action: () => Promise<void>) => {
-    await action()
-    return true
-  })
   const packRoots = vi.fn(() => ({ behaviorPack: 'packs/behavior', resourcePack: 'RP' }))
   let intake!: ReturnType<typeof useIdeFileIntake>
   const wrapper = mountOwner(() => {
@@ -91,7 +92,6 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
       open,
       captureFileChangeNotifications: () => changed,
       refresh,
-      withDirtyGuard,
       toast: { add }
     })
   })
@@ -111,7 +111,7 @@ function setup(hasProject = true, initialWorkspaceReady?: Promise<void>) {
     fs,
     storage,
     add,
-    withDirtyGuard,
+    imported,
     opened,
     wrapper
   }
@@ -278,22 +278,19 @@ it.each(['brproject', 'mcpack', 'mcaddon', 'mctemplate', 'mcworld', 'zip'])(
     const f = setup()
     const input = file(`example.${extension}`, 'archive')
     await f.intake.accept([input], 'RP/textures')
-    expect(f.withDirtyGuard).toHaveBeenCalledOnce()
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.workspace.importArchive).toHaveBeenCalledOnce()
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
     expect(f.fs.writeBytes).not.toHaveBeenCalled()
   }
 )
 
 it('honors a cancelled unsaved-changes decision', async () => {
   const f = setup()
-  f.withDirtyGuard.mockImplementationOnce(async () => false)
+  f.workspace.importArchive.mockResolvedValueOnce(null)
   const input = file('example.mcaddon')
   await f.intake.accept([input])
   expect(input.read).not.toHaveBeenCalled()
-  expect(f.workspace.importArchive).not.toHaveBeenCalled()
+  expect(f.imported).not.toHaveBeenCalled()
 })
 
 it('does not write into a later project or after unmount while a file read is pending', async () => {
@@ -485,10 +482,7 @@ it.each(['brproject', 'mcpack', 'mcaddon', 'mctemplate', 'mcworld', 'zip'])(
     await flushPromises()
     picker.resolve([input])
     await picking
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
     expect(f.open).not.toHaveBeenCalled()
   }
 )
@@ -508,10 +502,7 @@ it.each(['pick', 'pickImport'] as const)(
     ready.resolve(undefined)
     picker.resolve([input])
     await picking
-    expect(f.workspace.importArchive).toHaveBeenCalledWith(
-      input.name,
-      new TextEncoder().encode('archive')
-    )
+    expect(f.imported).toHaveBeenCalledWith(input.name, new TextEncoder().encode('archive'))
   }
 )
 

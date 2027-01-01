@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { IDE_SETTINGS_CATEGORIES, IDE_SETTINGS_SECTIONS } from '../sections'
 import type { Settings } from '../settings'
 import { testModel } from '../../../test/testState'
@@ -29,7 +30,7 @@ export function testSettings(
   }
   return testModel<Settings>(
     () => ({ ...shown, ...(typeof values === 'function' ? values() : values) }),
-    actions,
+    { editors: editorCatalog(), ...actions },
     ['categories', 'vanilla', 'profileEdits']
   )
 }

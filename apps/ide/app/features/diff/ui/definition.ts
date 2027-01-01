@@ -8,6 +8,7 @@ import { documentParts } from '~/workbench/studio/ui/documentEditor'
 const DiffEditor = lazy(() => import('./DiffEditor').then(m => ({ default: m.DiffEditor })))
 
 export const diffEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'diff',
   tab: {
     icon: 'i-lucide-git-compare',

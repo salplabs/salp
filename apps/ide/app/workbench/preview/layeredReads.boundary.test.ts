@@ -48,9 +48,11 @@ describe('layered preview reads', () => {
       expect.arrayContaining(['app/files/projectFileServices.ts'])
     )
     const services = files.find(file => file.path === 'app/files/useIdePreviewServices.ts')!
-    expect(services.text).toContain('indexedConnection(opened) ?? vanillaQueries')
+    expect(services.text).toContain(
+      'queries.layered(controller, connection => request(connection ?? vanillaQueries))'
+    )
     expect(services.text).toMatch(
-      /requestFeatureVisual\(layeredQueries\(opened\), path, await releaseFor\(path\)\)/
+      /requestFeatureVisual\(\s*connection,\s*path,\s*await releaseFor\(path\)\s*\)/
     )
   })
 

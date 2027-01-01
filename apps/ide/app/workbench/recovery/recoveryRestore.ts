@@ -2,8 +2,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import type { IdeDocuments } from '~/files/useIdeDocuments'
 import { onDisk } from '~/files/notFound'
 import type { AnyEditorResource } from '~/workbench/resources/editorResources'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
-import { needsFile, restoredTab, tabForDraft } from '~/workbench/tabs/editorTabRecovery'
+import { needsFile, restoredTab } from '~/workbench/tabs/editorTabRecovery'
 import { groupsWith } from '~/workbench/tabs/ideGroups'
 import { isSourceDocumentTab, type IdeTab } from '~/workbench/tabs/ideTabs'
 import { isBinary, isExternalPath } from './recoveryCapture'
@@ -25,10 +24,6 @@ type RestoreOptions = {
   restoredTabs: WeakSet<IdeTab>
 }
 
-/** Loads the code of these tabs. If that fails, the pane of the tab says so. */
-const loadEditors = (tabs: readonly IdeTab[]) =>
-  Promise.allSettled(tabs.map(tab => editorCatalog().ensure(tab.kind)))
-
 const bytesOf = (bytes: ArrayLike<number>) => new Uint8Array(bytes)
 
 /**
@@ -37,7 +32,10 @@ const bytesOf = (bytes: ArrayLike<number>) => new Uint8Array(bytes)
  */
 export function createRecoveryRestore(options: RestoreOptions) {
   const { documents, project, isCurrent, draftsNow } = options
-  const { tabHost, groupStore, resources } = documents
+  const { tabHost, groupStore, resources, editors } = documents
+  // A failed editor shows its own error without holding up the others.
+  const loadEditors = (tabs: readonly IdeTab[]) =>
+    Promise.allSettled(tabs.map(tab => editors.ensure(tab.kind)))
   const readText = (path: string) => onDisk(() => project.fs.readText(path))
 
   /** Whether there is a file or a draft of it. */
@@ -139,9 +137,9 @@ export function createRecoveryRestore(options: RestoreOptions) {
     const find = () => resources.forPath(draft.path).find(accepts)
     const owner = find()
     if (owner) return owner
-    const candidate = tabForDraft(draft)
+    const candidate = editors.tabForDraft(draft)
     if (!candidate) return undefined
-    await editorCatalog().ensure(candidate.kind)
+    await editors.ensure(candidate.kind)
     if (!isCurrent()) return undefined
     const { tab } = documents.openEditorTab(candidate, undefined, { preserveViewIdentity: true })
     options.restoredTabs.add(tab)
@@ -198,7 +196,7 @@ export function createRecoveryRestore(options: RestoreOptions) {
       await Promise.all(
         owners.map(async tab => {
           try {
-            await editorCatalog().ensure(tab.kind)
+            await editors.ensure(tab.kind)
             if (isCurrent() && groupStore.getTab(tab.id) === tab) tabHost.acquire(tab)
           } catch (cause) {
             failed(cause)

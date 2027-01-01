@@ -1,8 +1,7 @@
 import { expect, it } from 'vitest'
 import {
   collectPreviewTranslationKeys,
-  previewTranslationsForLocale,
-  selectPreviewTranslation
+  previewTranslationsForLocale
 } from './previewTranslationModel'
 
 function entry(locale: string, value: string, uri = `file:///lang/${locale}.lang`) {
@@ -28,11 +27,14 @@ it('collects unique translation keys from nested rawtext values', () => {
 
 it('prefers the requested locale, then en_US, then a deterministic locale', () => {
   const entries = [entry('fr_FR', 'Bonjour'), entry('en_US', 'Hello'), entry('de_DE', 'Hallo')]
-  expect(selectPreviewTranslation(entries, 'de_DE')?.value).toBe('Hallo')
-  expect(selectPreviewTranslation(entries, 'it_IT')?.value).toBe('Hello')
-  expect(
-    selectPreviewTranslation([entry('zz_ZZ', 'Last'), entry('aa_AA', 'First')], 'it_IT')?.value
-  ).toBe('First')
+  const lookups = new Map([
+    ['greeting', entries],
+    ['other', [entry('zz_ZZ', 'Last'), entry('aa_AA', 'First')]]
+  ])
+  expect(previewTranslationsForLocale(lookups, 'it_IT')).toEqual({
+    greeting: 'Hello',
+    other: 'First'
+  })
   expect(previewTranslationsForLocale(new Map([['greeting', entries]]), 'de_DE')).toEqual({
     greeting: 'Hallo'
   })

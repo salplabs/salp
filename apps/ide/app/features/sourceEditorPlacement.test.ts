@@ -53,7 +53,6 @@ function groupWithContext(documents: ReturnType<typeof createIdeDocuments>, tabI
 it.each(['target', 'independent'] as const)(
   'preserves %s pane placement through a default contributed source opener',
   async placement => {
-    const f = routingFixture()
     const openerId = `source-placement-${placement}`
     const path = 'group/source.json'
     const restoreEditors = replaceEditors([
@@ -68,6 +67,7 @@ it.each(['target', 'independent'] as const)(
         async () => {}
       )
     ])
+    const f = routingFixture()
     try {
       await f.openers.openWith(openerId, path)
       const original = f.documents.activeTab()!

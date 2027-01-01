@@ -12,6 +12,7 @@ const AgentReviewEditor = lazy(() =>
 )
 
 export const agentEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'agent',
   tab: {
     icon: 'i-lucide-bot',
@@ -35,6 +36,7 @@ export const agentEditor = defineEditor({
 })
 
 export const agentReviewEditor = defineEditor({
+  paneLifetime: 'shared',
   kind: 'agent-review',
   // A review belongs to one window, so it isn't restored.
   tab: {

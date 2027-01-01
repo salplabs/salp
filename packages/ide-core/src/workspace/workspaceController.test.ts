@@ -521,11 +521,7 @@ it.each(['rename', 'delete', 'rescan'] as const)(
       })
     const mutation =
       kind === 'rename'
-        ? workspace.renamePath('a', 'b', {
-            renameOnDisk: wait,
-            publishMutation: async () => {},
-            remap: () => {}
-          })
+        ? workspace.withMoveReservation('a', 'b', wait)
         : kind === 'delete'
           ? workspace.deletePath('a', {
               removeOnDisk: wait,
@@ -585,54 +581,6 @@ it('drains resources and captures physical write failures before rejecting the b
   expect(await barrier).toMatchObject({ errors: failures })
 })
 
-it('moves open resources after the files and before the workspace updates', async () => {
-  const workspace = controller(() => [])
-  const steps: string[] = []
-  workspace.sources.set('a.png', new Uint8Array([1]))
-  await workspace.renamePath('a.png', 'b.png', {
-    renameOnDisk: async () => void steps.push('disk'),
-    remap(from, to) {
-      steps.push(`${from} to ${to}`)
-      workspace.sources.remap(from, to)
-    },
-    async publishMutation() {
-      steps.push('workspace')
-      expect(workspace.sources.getBytes('b.png')).toEqual(new Uint8Array([1]))
-    }
-  })
-  expect(steps).toEqual(['disk', 'a.png to b.png', 'workspace'])
-})
-
-it('does not remap when rename disk fails', async () => {
-  const workspace = controller(() => [])
-  const remap = vi.fn()
-  await expect(
-    workspace.renamePath('a.json', 'b.json', {
-      renameOnDisk: async () => {
-        throw new Error('busy')
-      },
-      publishMutation: async () => {},
-      remap
-    })
-  ).rejects.toThrow('busy')
-  expect(remap).not.toHaveBeenCalled()
-})
-
-it('leaves resources at the new path when only the workspace update fails', async () => {
-  const workspace = controller(() => [])
-  const remap = vi.fn()
-  await expect(
-    workspace.renamePath('a.json', 'b.json', {
-      renameOnDisk: async () => {},
-      publishMutation: async () => {
-        throw new Error('session closed')
-      },
-      remap
-    })
-  ).rejects.toThrow(/Filesystem rename succeeded.*workspace update failed/)
-  expect(remap).toHaveBeenCalledExactlyOnceWith('a.json', 'b.json')
-})
-
 it('closes open resources only after delete mutation succeeds', async () => {
   const workspace = controller(() => [])
   const closeOpen = vi.fn()
@@ -662,13 +610,9 @@ it('surfaces mutation failure after a successful delete without closing resource
 it('rejects rename after the workspace is closed', async () => {
   const workspace = controller(() => [])
   workspace.close()
-  await expect(
-    workspace.renamePath('a.json', 'b.json', {
-      renameOnDisk: async () => {},
-      publishMutation: async () => {},
-      remap: () => {}
-    })
-  ).rejects.toThrow('stale')
+  await expect(workspace.withMoveReservation('a.json', 'b.json', async () => {})).rejects.toThrow(
+    'stale'
+  )
 })
 
 it('flushes then persists through saveAll under one activation', async () => {
@@ -718,18 +662,9 @@ it('publishes a rescan', async () => {
   expect(publishMutation).toHaveBeenCalledWith('BP')
 })
 
-it('remaps dirty assets and invalidates clean caches across rename, rescan, and delete', async () => {
+it('invalidates clean caches on rescan and removes dirty assets on delete', async () => {
   const workspace = controller(() => [])
-  workspace.sources.set('RP/live.png', new Uint8Array([2]))
-  workspace.sources.setDocument('RP/clean.png', new Uint8Array([1]))
-  await workspace.renamePath('RP', 'Pack', {
-    renameOnDisk: async () => {},
-    publishMutation: async () => {},
-    remap: (from, to) => workspace.sources.remap(from, to)
-  })
-  expect(workspace.sources.getBytes('RP/live.png')).toBeNull()
-  expect(workspace.sources.getBytes('RP/clean.png')).toBeNull()
-  expect(workspace.sources.getBytes('Pack/live.png')).toEqual(new Uint8Array([2]))
+  workspace.sources.set('Pack/live.png', new Uint8Array([2]))
   workspace.sources.setDocument('Pack/cached.png', new Uint8Array([3]))
   await workspace.rescan('', { publishMutation: async () => {} })
   expect(workspace.sources.getBytes('Pack/cached.png')).toBeNull()
@@ -758,7 +693,11 @@ it('checks retained resource rename admission before filesystem or publication e
   const publishMutation = vi.fn(async () => {})
   const remap = vi.fn()
   await expect(
-    workspace.renamePath('a', 'b', { renameOnDisk, publishMutation, remap })
+    workspace.withMoveReservation('a', 'b', async () => {
+      await renameOnDisk()
+      remap()
+      await publishMutation()
+    })
   ).rejects.toThrow('Storage owner is still open')
   expect(prepareRename).toHaveBeenCalledWith('a', 'b')
   expect(renameOnDisk).not.toHaveBeenCalled()
@@ -787,17 +726,9 @@ it.each(['owner', 'disk', 'publication', 'remap', 'stale'] as const)(
       readText: async () => ''
     })
     await expect(
-      workspace.renamePath('a', 'b', {
-        renameOnDisk: async () => {
-          if (stage === 'disk') throw new Error('disk failed')
-          if (stage === 'stale') workspace.close()
-        },
-        publishMutation: async () => {
-          if (stage === 'publication') throw new Error('publication failed')
-        },
-        remap: () => {
-          if (stage === 'remap') throw new Error('remap failed')
-        }
+      workspace.withMoveReservation('a', 'b', async () => {
+        if (stage === 'stale') workspace.close()
+        else throw new Error(`${stage} failed`)
       })
     ).rejects.toThrow()
     expect(release).toHaveBeenCalledOnce()

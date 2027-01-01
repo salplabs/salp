@@ -40,7 +40,6 @@ export function useIdeFileIntake(options: {
   initialWorkspaceReady?: Promise<void>
   packRoots(): Record<string, string>
   open(path: string, placement?: Placement): Promise<void>
-  withDirtyGuard(action: () => Promise<void>): Promise<boolean>
   captureFileChangeNotifications: CaptureFileChangeNotifications
   refresh(): Promise<void>
 }) {
@@ -93,16 +92,14 @@ export function useIdeFileIntake(options: {
       )
     }
     if (PROJECT_ARCHIVE.test(file.name)) {
-      let handoff: IntakeContext | undefined
-      await options.withDirtyGuard(async () => {
-        if (!context.isCurrent()) return
+      const activated = await workspace.importArchive(file.name, async () => {
+        if (!context.isCurrent()) return null
         const bytes = await file.read()
-        if (!context.isCurrent()) return
-        const activated = await workspace.importArchive(file.name, bytes)
-        if (active && activated && workspace.projectNow() === activated)
-          handoff = captureContext(intent, destination)
+        return context.isCurrent() ? bytes : null
       })
-      return handoff
+      if (active && activated && workspace.projectNow() === activated)
+        return captureContext(intent, destination)
+      return
     }
     const operation = lifetime.capture(() => active)
     if (!workspace.projectNow()) {

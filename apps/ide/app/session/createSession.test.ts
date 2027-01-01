@@ -5,7 +5,7 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { resetPreference, updatePreference } from '~/settings/idePreferences'
 import { getContext, onCleanup } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
-import { installIdeEditors } from '~/features/editors'
+import { installIdeEditors } from '../../test/editors'
 import { FeatureStudioKey } from '~/features/featureStudio/featureStudio'
 import { AgentViewKey } from '~/workbench/agent/agentViewKey'
 import { createLifetime } from '~/shared/owner'
@@ -84,7 +84,7 @@ it('runs the command palette and settings through the mounted window', async () 
 
 it('keeps one workspace for editors, with the agent and Create Feature of the window', async () => {
   localStorage.clear()
-  installIdeEditors()
+  installIdeEditors((await import('~/features/editors')).editors)
   const owner = createWorkbenchHost(createUiExtensions(), mountWorkbenchSession)
   const session = owner.host.windows!.session as Session
   const { documents } = session.editor
@@ -350,7 +350,7 @@ it.each(['blur', 'leave'])(
       expect(documents.dirtyCount()).toBe(0)
       if (entry === 'blur') window.dispatchEvent(new Event('blur'))
       else {
-        const leaving = session.shell.withDirtyGuard(vi.fn())
+        const leaving = session.closing.withDirtyGuard(vi.fn())
         await vi.waitFor(() => expect(session.closing.questionNow()).not.toBeNull())
         session.closing.answer('save')
         await leaving

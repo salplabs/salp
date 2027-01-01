@@ -6,6 +6,7 @@ import { particleEditFileOpener, particlePreviewFileOpener } from '../particleFi
 const keybindings = 'Particle Studio'
 
 export const particlePreviewEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'particle-preview',
   tab: {
     icon: 'i-lucide-sparkles',
@@ -18,6 +19,7 @@ export const particlePreviewEditor = defineEditor({
 })
 
 export const particleEditEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'particle-edit',
   categories: [
     fileCategory('particle', 'Particles', 'sparkles', {

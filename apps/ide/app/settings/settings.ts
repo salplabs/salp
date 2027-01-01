@@ -17,7 +17,6 @@ import {
   UPDATES_SETTINGS_SECTION
 } from './sections'
 import { editorChoices, editorDefaultsStore, selectedEditor } from '~/files/editorDefaults'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { MinecraftSyncController } from '~/minecraft/useMinecraftSync'
 import type { Accessor } from '@solidjs/signals'
 import type { PanelHost } from '~/workbench/output/panelHost'
@@ -99,7 +98,7 @@ export type SettingsDependencies = {
   output: {
     readonly host: Pick<PanelHost, 'server'>
   }
-  editor: { readonly documents: Pick<IdeDocuments, 'tabState'> }
+  editor: { readonly documents: Pick<IdeDocuments, 'tabState' | 'editors'> }
 }
 
 /** The open project's `salp.format.indent`, kept in its `config.json` rather than preferences. */
@@ -127,7 +126,7 @@ export function createSettings(
 ) {
   const { shell, library, output, editor } = page
   const preferences = usePreferenceValues()
-  const catalog = editorCatalog()
+  const catalog = editor.documents.editors
   const server = output.host.server
   const desktop = () => library.workspace.runtimeKind() === 'tauri'
   const insertAfter = (
@@ -165,6 +164,9 @@ export function createSettings(
     return catalog.categories
       .map((entry): EditorDefaultRow => ({
         id: entry.id,
+        balanced: entry.balanced,
+        artist: entry.artist,
+        binary: entry.binary,
         label: entry.label,
         icon: entry.icon,
         get value() {
@@ -348,6 +350,7 @@ export function createSettings(
     /** Pages in navigation order; `categories` group them in the sidebar. */
     sections,
     categories: IDE_SETTINGS_CATEGORIES,
+    editors: catalog,
     registeredActions() {
       void editor.documents.tabState.revision()
       return shell.ideActions.registry.list()

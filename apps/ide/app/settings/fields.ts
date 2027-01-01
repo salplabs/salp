@@ -21,7 +21,10 @@ export type SettingsSection = {
   description?: string
   groups?: readonly { id: string; label: string; description?: string }[]
 }
-export type EditorDefaultRow = {
+export type EditorDefaultRow = Pick<
+  import('~/files/editorDefaults').EditorFileCategory,
+  'balanced' | 'artist' | 'binary'
+> & {
   id: string
   label: string
   icon: string

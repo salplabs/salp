@@ -7,8 +7,6 @@ import { projectPath } from '../projectPaths'
 export function createAgentInspectionHost(options: {
   capture(ownsRequest?: () => boolean): ProjectOperation
   connection(): LanguageServerConnection | null
-  synchronize?(): void
-  captureIndex?(): { revision: number; isCurrent(): boolean } | null
   features?(): Promise<{
     groups: FeatureGroup[]
     revision: string
@@ -16,14 +14,10 @@ export function createAgentInspectionHost(options: {
   }>
 }): AgentInspectionHost {
   function capture() {
-    options.synchronize?.()
-    const connection = options.connection(),
-      index = options.captureIndex?.()
-    if (!connection || (options.captureIndex && !index))
+    const connection = options.connection()
+    if (!connection)
       throw new Error('Project language analysis is not ready. Retry after indexing.')
-    const operation = options.capture(
-      () => options.connection() === connection && (!index || index.isCurrent())
-    )
+    const operation = options.capture(() => options.connection() === connection)
     const storage = operation.controller.storageRevision
     return {
       connection,

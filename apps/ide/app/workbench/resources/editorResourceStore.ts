@@ -9,6 +9,7 @@ import {
 import { createProjectDocumentResource } from './documentResource'
 import type { AnyEditorResource, DocumentResource, DocumentStart } from './editorResourceTypes'
 import { noServices, type EditorServices } from './editorServices'
+import { isUnsavedFile } from '~/workbench/recovery/unsavedWork'
 import { OpenFiles, type OpenFile } from './openFiles'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
 
@@ -30,6 +31,7 @@ function hasConflict(resource: AnyEditorResource): boolean {
 
 /** Solid collection observation over the framework-independent resource owner. */
 export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorResource> {
+  protected override hasDraft = isUnsavedFile
   private readonly lifetime: Lifetime
   readonly read: Accessor<readonly AnyEditorResource[]>
   /**
@@ -44,9 +46,10 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   readonly savingPaths: KeySet
   /** Runs when a document accepts an edit, before anything shows it. */
   onEdit: (document: DocumentResource) => void = () => {}
-  /** The files of tabs without a session. The tab host knows them. */
-  openPaths: () => Iterable<string> = () => []
-  private readonly files = new OpenFiles()
+  onFileClosed?: (path: string) => void
+  private readonly files = new OpenFiles(path => this.onFileClosed?.(path))
+  private readonly waiting = new WeakMap<OpenFile, Set<(document: DocumentResource) => void>>()
+  private readonly background = new Map<DocumentResource, EditorResourceHandle<DocumentResource>>()
   private readonly changed: () => void
   private openedDocuments = 0
   private openedAgain = 0
@@ -64,8 +67,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     }
     super({
       normalizePath: normalizeDocumentPath,
-      inventoryChanged: changed,
-      openPaths: () => this.openPaths()
+      inventoryChanged: changed
     })
     inventory = () => super.list()
     this.project = { services }
@@ -158,6 +160,53 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
         ...initial
       })
     })
+  }
+
+  /** A tab can arrive before another editor opens its document. Never start a read for it. */
+  leaseFile(path: string, editable: boolean) {
+    const { file, release } = this.files.use(path)
+    let handle: EditorResourceHandle<DocumentResource> | undefined
+    const attach = (document: DocumentResource) => {
+      handle = super.acquire(document.identity, () => document)
+    }
+    const document = this.documentAt(path)
+    if (document) attach(document)
+    const waiting = this.waiting.get(file) ?? new Set()
+    this.waiting.set(file, waiting)
+    waiting.add(attach)
+    return {
+      release: () => {
+        if (!waiting.delete(attach)) return
+        if (editable && handle) this.releaseBackground(handle.resource)
+        release()
+        handle?.release()
+      }
+    }
+  }
+
+  /** Keep one background handle until an editor takes over or the file is deleted. */
+  openInBackground(handle: EditorResourceHandle<DocumentResource>): DocumentResource {
+    const { resource } = handle
+    if (this.background.has(resource)) handle.release()
+    else this.background.set(resource, handle)
+    return resource
+  }
+
+  releaseBackground(resource: AnyEditorResource): void {
+    if (!this.background.size) return
+    if (!isDocument(resource)) {
+      for (const member of resource.members?.() ?? []) this.releaseBackground(member)
+      return
+    }
+    const handle = this.background.get(resource)
+    if (!handle) return
+    this.background.delete(resource)
+    handle.release()
+  }
+
+  override clear(): void {
+    this.background.clear()
+    super.clear()
   }
 
   readonly captureLocation = this.files.captureLocation
@@ -253,7 +302,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     identity: string,
     factory: EditorResourceFactory<T>
   ): EditorResourceHandle<T> {
-    return super.acquire(identity, () => {
+    const handle = super.acquire(identity, () => {
       const owner = this.lifetime.run(() => createLifetime())
       if (!owner) throw new Error('Editor resource registry has been disposed.')
       try {
@@ -278,5 +327,11 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
         throw error
       }
     })
+    const { resource } = handle
+    if (isDocument(resource) && handle.references() === 1) {
+      const file = this.files.at(resource.path)
+      if (file) for (const attach of this.waiting.get(file) ?? []) attach(resource)
+    }
+    return handle
   }
 }

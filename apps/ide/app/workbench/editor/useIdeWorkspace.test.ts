@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesText } from '../../../test/savedFiles'
 import { Tape } from '@salplabs/json-source/tape'
@@ -536,6 +537,7 @@ describe('useIdeWorkspace', () => {
     await handle.resource.commit('1')
 
     expect(workspace.dirtyCount()).toBe(1)
+    workspace.resources.discardOnRelease([handle.resource], new DiscardedEdits([handle.resource]))
     handle.release()
     expect(workspace.unsavedWork.filesNow('everything')).toEqual([])
     await vi.waitFor(() => expect(workspace.dirtyCount()).toBe(0))
@@ -600,7 +602,7 @@ describe('useIdeWorkspace', () => {
       await workspace.tabHost.close(text)
       await settledTick()
       expect(state()).toEqual({ files: ['BP/a.json'], count: 1, tabs: [visual] })
-      workspace.closeTab(visual)
+      workspace.closeTab(visual, new DiscardedEdits([resource]))
       await settledTick()
       expect(state()).toEqual({ files: [], count: 0, tabs: [] })
     })
@@ -617,6 +619,7 @@ describe('useIdeWorkspace', () => {
       await handle.resource.commit('1')
       await settledTick()
       expect(state()).toEqual({ files: ['RP/textures/cow.png'], count: 1, tabs: [] })
+      workspace.resources.discardOnRelease([handle.resource], new DiscardedEdits([handle.resource]))
       handle.release()
       await settledTick()
       expect(state().count).toBe(0)

@@ -1,10 +1,10 @@
+import { editorCatalog } from '../../../test/editors'
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { whenSettled } from '~/shared/settled'
 import { fileSessionDefinition } from './builtinSessionDefinitions'
 import type { EditorDefinition } from './defineEditor'
-import { editorCatalog } from './editorCatalog'
 import type { EditorPaneHandle } from './editorRegistry'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { SessionPane } from './paneInput'
@@ -49,12 +49,13 @@ beforeEach(() => {
     ...editorCatalog().definitions.filter(({ kind }) => kind !== 'file' && kind !== 'json-form'),
     {
       kind: 'file',
+      paneLifetime: 'shared',
       tab: { icon: 'file', editable: true },
       parts: probe('file')
     } as unknown as EditorDefinition,
-    // Its code loads late, so its pane can stay while another tab shows.
     {
       kind: 'json-form',
+      paneLifetime: 'keep',
       tab: { icon: 'form', editable: true, reloadable: true },
       load: async () => probe('json-form')
     } as unknown as EditorDefinition
@@ -366,11 +367,12 @@ it.each([
 it.each([true, false])(
   'reloads a preview behind another tab once it shows (built: %s)',
   async built => {
+    const form = editorCatalog().definitions.find(editor => editor.kind === 'json-form')!
+    form.paneLifetime = built ? 'keep' : 'close'
     const { documents, first, show, group, openStudio } = await openGroup()
     const tab = await openStudio('form.json')
     const reload = vi.fn()
-    const connect = () =>
-      paneOf('form.json').connect({ reload, heldBytes: built ? () => 0 : undefined })
+    const connect = () => paneOf('form.json').connect({ reload })
     connect()
     await whenSettled()
     await show(first)

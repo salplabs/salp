@@ -1277,3 +1277,19 @@ it('ignores older project journals containing loose external file drafts and tab
     await restored?.close()
   }
 })
+
+it('propagates failure of the last recovery copy to the command closing the project', async () => {
+  const test = fixture({
+    load: async () => null,
+    save: async () => {
+      throw new Error('disk full')
+    }
+  })
+  try {
+    await test.recovery.open(test.project.projectNow()!)
+    test.documents.open({ path: 'a.ts', content: 'saved' })
+    await expect(test.recovery.storeNow()).rejects.toThrow('disk full')
+  } finally {
+    await test.close()
+  }
+})

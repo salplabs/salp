@@ -12,7 +12,6 @@ export interface FileActionOptions extends ActiveEditorOptions {
   openFiles: () => void | Promise<void>
   importFiles: () => void | Promise<void>
   toast: NotificationSink
-  withDirtyGuard: (action: () => void | Promise<void>) => Promise<boolean>
   revertActive: () => Promise<void>
   openProjectCreation: () => void
   openRecentProject: (id: string) => void
@@ -34,7 +33,6 @@ export function fileActions(
     workspace,
     editor,
     toast,
-    withDirtyGuard,
     revertActive,
     openProjectCreation,
     openRecentProject,
@@ -102,9 +100,7 @@ export function fileActions(
       menuSection: 'Open',
       icon: 'i-lucide-folder-open',
       defaultKeybind: { key: 'o', primary: true, shift: true },
-      run: async () => {
-        await withDirtyGuard(() => workspace.openFolder())
-      }
+      run: () => workspace.openFolder()
     },
     ...(newFile
       ? [

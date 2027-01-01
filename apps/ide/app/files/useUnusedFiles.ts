@@ -18,35 +18,42 @@ function isSame(shown: ReadonlyMap<string, string>, answer: readonly UnusedFile[
  */
 export function useUnusedFiles(options: {
   enabled: () => boolean
+  visible: () => boolean
   /** The open project; another project's hints never carry over. */
   project: () => unknown
   /** Changes whenever the project's index does. */
-  revision: () => unknown
+  revision: () => number | null
   request: () => Promise<readonly UnusedFile[] | null>
   delay?: number
 }): Accessor<ReadonlyMap<string, string>> {
   const [files, setFiles] = createSignal<ReadonlyMap<string, string>>(EMPTY)
-  let serial = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const cancel = () => {
-    serial++
-    if (timer !== undefined) clearTimeout(timer)
-    timer = undefined
-  }
   let shown: unknown
+  let requested: { revision: number } | undefined
   createEffect(
-    () => [options.enabled(), options.project(), options.revision()] as const,
-    ([enabled, project]) => {
-      cancel()
-      if (!enabled || project !== shown) setFiles(() => EMPTY)
+    () => {
+      const enabled = options.enabled()
+      const visible = enabled && options.visible()
+      return {
+        enabled,
+        visible,
+        project: options.project(),
+        revision: visible ? options.revision() : null
+      }
+    },
+    ({ enabled, visible, project, revision }) => {
+      if (!enabled || project !== shown) {
+        requested = undefined
+        setFiles(() => EMPTY)
+      }
       shown = project
-      if (!enabled) return
-      const current = serial
-      timer = setTimeout(() => {
-        timer = undefined
+      if (!visible || requested?.revision === revision) return
+      requested = undefined
+      if (revision === null) return
+      const timer = setTimeout(() => {
+        const current = (requested = { revision })
         void untrack(options.request).then(
           answer => {
-            if (current !== serial || !answer) return
+            if (current !== requested || !answer) return
             setFiles(shown =>
               isSame(shown, answer)
                 ? shown
@@ -56,8 +63,11 @@ export function useUnusedFiles(options: {
           () => {}
         )
       }, options.delay ?? 300)
+      return () => clearTimeout(timer)
     }
   )
-  onCleanup(cancel)
+  onCleanup(() => {
+    requested = undefined
+  })
   return files
 }

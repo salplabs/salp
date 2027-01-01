@@ -782,3 +782,32 @@ it('leaves no hidden unsaved changes when a closed JSON file cannot be saved', a
   expect(f.documents.unsavedWork.filesNow('everything')).toEqual([])
   expect(f.documents.resources.list()).toEqual([])
 })
+
+it('moves dirty bytes before publication and invalidates clean copies at both ends', async () => {
+  const f = fixture({ 'RP/live.png': 'disk' })
+  const { sources } = f.documents.controller
+  sources.set('RP/live.png', new Uint8Array([2]))
+  sources.setDocument('RP/clean.png', new Uint8Array([1]))
+  sources.setDocument('Pack/cached.png', new Uint8Array([3]))
+  f.applyChanges.mockImplementationOnce(async () => {
+    expect(f.files.has('Pack/live.png')).toBe(true)
+    expect(sources.getBytes('RP/live.png')).toBeNull()
+    expect(sources.getBytes('RP/clean.png')).toBeNull()
+    expect(sources.getBytes('Pack/cached.png')).toBeNull()
+    expect(sources.getBytes('Pack/live.png')).toEqual(new Uint8Array([2]))
+    return { revision: 1 }
+  })
+  await f.apply({ kind: 'rename', path: 'RP', to: 'Pack' })
+  expect(f.applyChanges).toHaveBeenCalledOnce()
+})
+
+it('publishes the text of a document opened while the disk move is pending', async () => {
+  const f = fixture({ 'BP/a/x.json': '{}' })
+  const rename = f.fs.rename
+  f.fs.rename = async (from, to) => {
+    await f.edit('BP/a/x.json', '{"changed":true}')
+    await rename(from, to)
+  }
+  await f.apply({ kind: 'rename', path: 'BP/a', to: 'BP/b' })
+  expect(f.notify).toHaveBeenCalledWith('BP/b/x.json', '{"changed":true}')
+})

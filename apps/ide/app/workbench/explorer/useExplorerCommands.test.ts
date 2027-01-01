@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import type { ExplorerHost } from './explorerHost'
 import { taskProgress } from '~/shell/taskProgress'
 import { whenSettled } from '~/shared/settled'
@@ -867,6 +868,7 @@ it('offers Duplicate for the kind of feature a file defines', () => {
   const f = fixture()
   const show = vi.fn(async (_path: string) => {})
   Object.assign(f.host, {
+    openers: editorCatalog().openers,
     packRoots: { behaviorPack: 'BP' },
     worldRoots: [],
     duplicateFeature: {
@@ -892,7 +894,11 @@ it('offers Duplicate for the kind of feature a file defines', () => {
 
 it('builds one fixed menu per target kind and only offers creators that apply', () => {
   const f = fixture()
-  Object.assign(f.host, { packRoots: { behaviorPack: 'BP' }, worldRoots: ['worlds/a'] })
+  Object.assign(f.host, {
+    openers: editorCatalog().openers,
+    packRoots: { behaviorPack: 'BP' },
+    worldRoots: ['worlds/a']
+  })
   const folder = (path: string): FileTreeEntry => ({
     path,
     name: path.split('/').pop()!,

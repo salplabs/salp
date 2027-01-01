@@ -7,6 +7,7 @@ import { textureFileOpeners } from '../textureFileOpener'
 const isImage = (path: string) => mediaKindForPath(path) === 'image'
 
 export const textureEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'image',
   tab: {
     icon: 'i-lucide-image',

@@ -4,8 +4,8 @@ import { canOpen, type FileOpenerDefinition } from '~/files/fileOpeners'
 import type { IdeActionGroup } from '~/shell/actions/actions'
 import type { EditorDefinition, EditorParts } from './defineEditor'
 import type { EditorDefinitionRegistry, SessionDefinition } from './editorDefinitions'
+import type { EditorRecoveryDraft } from '~/workbench/tabs/editorTabRecovery'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
-import type { TabDefinition } from './tabDefinition'
 
 /** An opener with the kind of the tabs that it opens. */
 type CatalogOpener = FileOpenerDefinition & { editorKind: IdeTab['kind'] }
@@ -15,6 +15,7 @@ export class EditorCatalog implements EditorDefinitionRegistry {
   readonly categories: readonly EditorFileCategory[]
   readonly openers: readonly CatalogOpener[]
   private readonly byKind: ReadonlyMap<string, EditorDefinition>
+  private readonly loading = new Map<string, Promise<void>>()
   private readonly loaded = new Map<string, EditorParts>()
 
   constructor(readonly definitions: readonly EditorDefinition[]) {
@@ -32,21 +33,25 @@ export class EditorCatalog implements EditorDefinitionRegistry {
     )
   }
 
-  /** What is known about the tabs of a kind. */
-  tab(kind: string): TabDefinition | undefined {
-    return this.byKind.get(kind)?.tab
-  }
-
   /** The parts of an editor that has loaded. */
   parts(kind: string): EditorParts | undefined {
     return this.loaded.get(kind)
   }
 
   /** Loads an editor. A failed load can be tried again. */
-  async ensure(kind: string): Promise<void> {
+  ensure(kind: string): Promise<void> {
     const editor = this.byKind.get(kind)
-    if (!editor?.load || this.loaded.has(kind)) return
-    this.loaded.set(kind, await editor.load())
+    if (!editor?.load || this.loaded.has(kind)) return Promise.resolve()
+    const pending = this.loading.get(kind)
+    if (pending) return pending
+    const load = async () => {
+      this.loaded.set(kind, await editor.load())
+    }
+    const request = load()
+    this.loading.set(kind, request)
+    const clear = () => this.loading.delete(kind)
+    void request.then(clear, clear)
+    return request
   }
 
   get(kind: IdeTab['kind']): SessionDefinition {
@@ -60,9 +65,17 @@ export class EditorCatalog implements EditorDefinitionRegistry {
     return this.definitions.flatMap(({ kind }) => this.loaded.get(kind)?.session ?? [])
   }
 
-  /** Whether the code of an editor loads on first use. Such an editor takes long to build. */
-  isStudio(kind: string): boolean {
-    return !!this.byKind.get(kind)?.load
+  paneLifetime(kind: string) {
+    return this.byKind.get(kind)?.paneLifetime ?? 'shared'
+  }
+
+  /** The editor that takes a draft without a stored tab. */
+  tabForDraft(draft: EditorRecoveryDraft): IdeTab | null {
+    for (const { tab } of this.definitions) {
+      const opened = tab.openDraft?.(draft)
+      if (opened) return opened
+    }
+    return null
   }
 
   findFileOpener(id: string, target?: FileOpenTarget): CatalogOpener | undefined {
@@ -96,16 +109,4 @@ export class EditorCatalog implements EditorDefinitionRegistry {
       })
     )
   }
-}
-
-let installed: EditorCatalog | null = null
-
-/** Gives the app its editors, before the workbench is created. */
-export function installEditors(catalog: EditorCatalog): EditorCatalog {
-  return (installed = catalog)
-}
-
-export function editorCatalog(): EditorCatalog {
-  if (!installed) throw new Error('The editors are not installed.')
-  return installed
 }

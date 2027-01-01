@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush, onCleanup } from '@solidjs/signals'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -66,6 +67,7 @@ function openGroup(
   const { studios, shown } = createRoot(stop => {
     disposals.push(stop)
     return createGroupPanes({
+      editors: editorCatalog(),
       get tab() {
         return tab()
       },
@@ -285,4 +287,17 @@ it('keeps the tab of a waiting studio and saves its state', () => {
   expect(texture.input.tab).toBe(TEXTURE)
   expect(texture.input.isShown!()).toBe(false)
   expect(texture.saved).toBe(1)
+})
+
+it('keeps a closing pane while a draft still has no document after flushing', async () => {
+  const group = openGroup(FLOW)
+  const pane = group.paneOf(FLOW)
+  pane.isPending = true
+  pane.flush = vi.fn()
+  group.show(FILE)
+  await Promise.resolve()
+  flush()
+  expect(pane.flush).toHaveBeenCalledOnce()
+  expect(pane.disposed).toBe(false)
+  expect(group.hidden()).toEqual([FLOW.id])
 })

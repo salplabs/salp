@@ -1,6 +1,5 @@
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { untrack, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { SidebarWindowElement } from '@salplabs/ui/window-model'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { createKeybindingSettings } from '../keybindingSettings'
 import type { Settings } from '../settings'
 import type { SettingsSection } from '../fields'
@@ -19,7 +18,7 @@ const KEYBINDS = 'keybinds'
 const HIGHLIGHT_MS = 1800
 
 export function useSettingsNavigation(settings: () => Settings) {
-  const { featureKeybinds, keybinds } = createKeybindingSettings(editorCatalog(), () =>
+  const { featureKeybinds, keybinds } = createKeybindingSettings(untrack(settings).editors, () =>
     settings().registeredActions()
   )
   const [selected, setSelected] = createSignal('appearance')

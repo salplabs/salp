@@ -36,7 +36,7 @@ export type EditorPaneHandle = {
   /** Persist pane-local transient state without writing files to disk. */
   persistTransientState?: () => void | Promise<void>
   /**
-   * An editor with this can stay built while another tab shows. About how many bytes it holds on the
+   * About how many additional bytes the editor holds on the
    * CPU and GPU, without its elements and canvases, which are counted for it, and its document.
    */
   heldBytes?: () => number

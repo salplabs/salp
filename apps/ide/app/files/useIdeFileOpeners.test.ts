@@ -3,7 +3,7 @@ import { whenSettled } from '~/shared/settled'
 import { createEffect, createMemo, createRoot, createSignal } from '@solidjs/signals'
 
 import { expect, it, vi } from 'vite-plus/test'
-import { openingEditor, replaceEditors } from '../../test/editors'
+import { editorCatalog, openingEditor, replaceEditors } from '../../test/editors'
 import { createIdeDocuments } from './useIdeDocuments'
 import { useIdeFileOpeners, type IdeFileOpenersOptions } from './useIdeFileOpeners'
 import { bindUiFileContributions } from '~/extensions/uiFileContributions'
@@ -41,6 +41,8 @@ function fileOpeners<T>(
   documents: IdeFileOpenersOptions['documents'],
   options: Partial<Pick<IdeFileOpenersOptions, 'editor' | 'savedGroups' | 'structureRoot'>> = {}
 ) {
+  // Some tests replace an opener after constructing their workspace.
+  Object.defineProperty(documents, 'editors', { get: editorCatalog })
   return useIdeFileOpeners({
     workspace: project as never,
     documents,

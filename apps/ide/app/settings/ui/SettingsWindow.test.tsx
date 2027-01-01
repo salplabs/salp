@@ -388,6 +388,8 @@ it('shows the workflow presets above a per-file-type editor table and searches f
           id: 'particle',
           label: 'Particles',
           icon: 'sparkles',
+          balanced: 'particle-edit',
+          artist: 'particle-edit',
           value: 'particle-edit',
           options: [
             { value: 'text', label: 'Text Editor' },

@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../../test/editors'
 import { describe, expect, it } from 'vitest'
 import { installEditor } from '../../../test/editors'
 import {
@@ -5,8 +6,7 @@ import {
   isRestorable,
   needsFile,
   portableTab,
-  restoredTab,
-  tabForDraft
+  restoredTab
 } from './editorTabRecovery'
 import { createDiffTab, createFileTab, createMediaTab, type IdeTabBase } from './ideTabs'
 
@@ -129,12 +129,16 @@ describe('stored tabs', () => {
 
   it('opens unsaved work without a tab in the first editor that takes it', () => {
     const bytes = new Uint8Array([1])
-    expect(tabForDraft({ kind: 'binary', path: 'assets/a.probe', bytes })).toMatchObject({
+    expect(
+      editorCatalog().tabForDraft({ kind: 'binary', path: 'assets/a.probe', bytes })
+    ).toMatchObject({
       kind: 'recovery-probe',
       path: 'assets/a.probe'
     })
-    expect(tabForDraft({ kind: 'binary', path: 'assets/a.bin', bytes })).toBeNull()
-    expect(tabForDraft({ kind: 'session', path: 'a', type: 'unknown', value: {} })).toBeNull()
+    expect(editorCatalog().tabForDraft({ kind: 'binary', path: 'assets/a.bin', bytes })).toBeNull()
+    expect(
+      editorCatalog().tabForDraft({ kind: 'session', path: 'a', type: 'unknown', value: {} })
+    ).toBeNull()
   })
 
   it('needs the file only for sounds and pictures', () => {

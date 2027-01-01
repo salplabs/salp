@@ -2,7 +2,7 @@ import { type Accessor, createEffect, createSignal, onCleanup, untrack } from '@
 import type { OpenedProject } from '@salplabs/ide-runtime/browser/shell'
 import { requestDocumentSymbols, requestWorkspaceSymbols } from '@salplabs/ide-runtime/browser'
 import type { CommandBarSymbol } from './commandBarItems'
-import type { useLanguageService } from '~/language/useLanguageService'
+import type { ProjectQueries } from '~/files/projectQueries'
 import { whenSettled } from '~/shared/settled'
 import type { ProjectLifetime } from '~/project/projectOperation'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
@@ -10,7 +10,7 @@ import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
 /** The files and symbols that the command bar offers while it is open. */
 export function useCommandBarSearch(options: {
   lifetime: ProjectLifetime
-  languageService: Pick<ReturnType<typeof useLanguageService>, 'connection'>
+  queries: Pick<ProjectQueries, 'connection' | 'connected'>
   editor: Accessor<Pick<EditorCommands, 'revealPath'> | null>
   commandBarOpen: Accessor<boolean>
   activeFilePath: Accessor<string | null>
@@ -20,7 +20,7 @@ export function useCommandBarSearch(options: {
 }) {
   const {
     lifetime,
-    languageService,
+    queries,
     editor,
     commandBarOpen,
     activeFilePath,
@@ -71,22 +71,21 @@ export function useCommandBarSearch(options: {
 
   async function collectCommandSymbols() {
     const request = ++symbolRequest
-    const operation = lifetime.capture()
-    const connection = languageService.connection()
+    const operation = queries.connected()
     const path = activeFilePath()
     const isCurrent = () =>
-      request === symbolRequest &&
-      operation?.isCurrent() &&
-      languageService.connection() === connection &&
-      activeFilePath() === path
+      request === symbolRequest && operation?.isCurrent() && activeFilePath() === path
     setCommandSymbols(() => [])
-    if (!operation || !connection || !path) {
+    if (!operation || !path) {
       setCommandSymbolsLoading(false)
       return
     }
     setCommandSymbolsLoading(() => true)
     try {
-      const symbols = await requestDocumentSymbols(connection, connection.toFileUri(path), path)
+      const { connection } = operation
+      const symbols = await operation.run(() =>
+        requestDocumentSymbols(connection, connection.toFileUri(path), path)
+      )
       if (isCurrent()) setCommandSymbols(() => symbols)
     } catch {
       if (isCurrent()) setCommandSymbols(() => [])
@@ -98,14 +97,14 @@ export function useCommandBarSearch(options: {
   const [workspaceSymbols, setWorkspaceSymbols] = createSignal<CommandBarSymbol[]>([])
   const [workspaceSymbolsLoading, setWorkspaceSymbolsLoading] = createSignal(false)
   let workspaceQuery: string | null = null
-  let workspaceSymbolsAbort: AbortController | null = null
+  let workspaceSearch: ReturnType<typeof queries.connected> = null
   let workspaceSymbolsTimer: ReturnType<typeof setTimeout> | null = null
 
   function cancelWorkspaceSymbols() {
     if (workspaceSymbolsTimer !== null) clearTimeout(workspaceSymbolsTimer)
     workspaceSymbolsTimer = null
-    workspaceSymbolsAbort?.abort()
-    workspaceSymbolsAbort = null
+    workspaceSearch?.cancel()
+    workspaceSearch = null
     workspaceQuery = null
     setWorkspaceSymbols([])
     setWorkspaceSymbolsLoading(false)
@@ -115,23 +114,20 @@ export function useCommandBarSearch(options: {
   function searchWorkspaceSymbols(query: string) {
     cancelWorkspaceSymbols()
     workspaceQuery = query
-    const operation = lifetime.capture()
-    const connection = languageService.connection()
-    if (!operation || !connection) return cancelWorkspaceSymbols
+    const operation = queries.connected()
+    if (!operation) return cancelWorkspaceSymbols
+    workspaceSearch = operation
     setWorkspaceSymbolsLoading(() => true)
     workspaceSymbolsTimer = setTimeout(async () => {
       workspaceSymbolsTimer = null
-      const abort = (workspaceSymbolsAbort = new AbortController())
-      const isCurrent = () =>
-        !abort.signal.aborted &&
-        operation.isCurrent() &&
-        languageService.connection() === connection
+      const { connection, isCurrent, signal } = operation
+      if (!isCurrent()) return
       try {
         const symbols = await requestWorkspaceSymbols(
           connection,
           query,
           uri => connection.toProjectPath(uri),
-          abort.signal
+          signal
         )
         if (isCurrent()) setWorkspaceSymbols(() => symbols)
       } catch {
@@ -144,7 +140,7 @@ export function useCommandBarSearch(options: {
   }
 
   createEffect(
-    () => (commandBarOpen() ? ([languageService.connection(), activeFilePath()] as const) : null),
+    () => (commandBarOpen() ? ([queries.connection(), activeFilePath()] as const) : null),
     (current, previous) =>
       untrack(() => {
         if (current) {

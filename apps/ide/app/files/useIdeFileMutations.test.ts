@@ -33,7 +33,19 @@ function fixture() {
       remove,
       readText,
       list: async (folder: string) =>
-        listFiles(['BP/folder/live.json', 'BP/old.json', 'RP/old.png', 'old.ts', 'a'], folder),
+        listFiles(
+          [
+            'BP/folder/live.json',
+            'BP/old.json',
+            'RP/old.png',
+            'old.ts',
+            'a',
+            'restored.json',
+            'BP/copy.json',
+            'BP/moved/'
+          ],
+          folder
+        ),
       exists: async () => false,
       copy: vi.fn(),
       createDirectory: vi.fn(),
@@ -194,6 +206,13 @@ describe('shared file mutations', () => {
       f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
     ).rejects.toThrow(/Filesystem rename succeeded.*index unavailable/)
     expect(f.live.path).toBe('BP/moved/live.json')
+    expect(f.remapPath).toHaveBeenCalledExactlyOnceWith('BP/folder', 'BP/moved', expect.any(Array))
+    expect(f.rename.mock.invocationCallOrder[0]).toBeLessThan(
+      f.remapPath.mock.invocationCallOrder[0]!
+    )
+    expect(f.remapPath.mock.invocationCallOrder[0]).toBeLessThan(
+      f.applyChanges.mock.invocationCallOrder[0]!
+    )
   })
 
   it('publishes every file in a renamed folder at its new path', async () => {
@@ -306,6 +325,7 @@ describe('shared file mutations', () => {
     await expect(
       f.applyUserMutation({ kind: 'rename', path: 'RP/old.png', to: 'RP/new.png' })
     ).rejects.toBe(refused)
+    expect(f.remapPath).not.toHaveBeenCalled()
     expect(f.updateReferences).not.toHaveBeenCalled()
     expect(f.toast.add).not.toHaveBeenCalled()
   })
@@ -474,4 +494,55 @@ it('puts the file back and releases every destination when moving its curves fai
   expect(f.remapPath).not.toHaveBeenCalled()
   expect(f.updateReferences).not.toHaveBeenCalled()
   expect(f.applyChanges).not.toHaveBeenCalled()
+})
+
+it('indexes the saved text if the editor cannot flush during a rescan', async () => {
+  const f = fixture()
+  f.live.flushEdits = async () => {
+    throw new Error('Busy')
+  }
+  await f.applyExplorerMutation({ kind: 'rescan', path: f.live.path })
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(f.live.path, 'saved source')
+})
+
+it('retries a folder that was temporarily unreadable after a move', async () => {
+  const f = fixture()
+  let attempts = 0
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => {
+      if (folder === 'BP/moved/sub' && !attempts++) throw new Error('Busy')
+      return listFiles(['BP/folder/live.json', 'BP/moved/sub/closed.json'], folder)
+    }
+  })
+  await f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith(
+    'BP/moved/sub/closed.json',
+    'saved source'
+  )
+  expect(attempts).toBe(2)
+})
+it('removes the actual old document path when the folder spelling differs', async () => {
+  const f = fixture()
+  f.live.path = './BP/folder/live.json'
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => listFiles(['BP/folder/live.json', 'BP/moved/live.json'], folder)
+  })
+  await f.applyExplorerMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('./BP/folder/live.json', null)
+})
+
+it('indexes readable siblings and reports a permanently locked folder after a move', async () => {
+  const f = fixture()
+  Object.assign(f.project.projectNow()!.fs, {
+    list: async (folder: string) => {
+      if (folder === 'BP/moved/sub') throw new Error('Locked')
+      return listFiles(['BP/folder/live.json', 'BP/moved/sub/x.json', 'BP/moved/y.json'], folder)
+    }
+  })
+  await expect(
+    f.applyUserMutation({ kind: 'rename', path: 'BP/folder', to: 'BP/moved' })
+  ).rejects.toThrow(/Filesystem rename succeeded.*Locked/)
+  expect(f.notifyWorkspaceFileChange).toHaveBeenCalledWith('BP/moved/y.json', 'saved source')
+  expect(f.updateReferences).toHaveBeenCalledOnce()
+  expect(f.live.path).toBe('BP/moved/live.json')
 })

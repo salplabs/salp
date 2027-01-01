@@ -10,7 +10,7 @@ import type { createFeatureTabs } from './documents'
 import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
 import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { SidebarRequests } from '~/shell/sidebar/useSidebarRequests'
-import type { useLanguageService } from '~/language/useLanguageService'
+import type { ProjectQueries } from '~/files/projectQueries'
 import type { SidebarHost } from '~/shell/sidebar/sidebarHost'
 import { agentToolkits } from '~/features/featureComposition'
 import { useIdeAgent } from '~/workbench/agent/useIdeAgent'
@@ -59,7 +59,7 @@ type ActionSources = {
 export function createActions(
   options: ActionSources &
     Pick<IdeAppActionsOptions['view'], 'navigation' | 'restartLanguageServer'> &
-    Pick<IdeAppActionsOptions['file'], 'editor' | 'toast' | 'withDirtyGuard' | 'revertActive'> &
+    Pick<IdeAppActionsOptions['file'], 'editor' | 'toast' | 'revertActive'> &
     Pick<IdeAppActionsOptions['build'], 'lint'> &
     Pick<IdeAppActionsOptions, 'agentActions'> & {
       builds: Builds
@@ -90,7 +90,6 @@ export function createActions(
     fileIntake,
     editor,
     toast,
-    withDirtyGuard,
     restartLanguageServer
   } = options
   const { hasEditor, activeFilePath, dirtyCount } = options.status
@@ -157,7 +156,6 @@ export function createActions(
       showLibrary,
       openFiles: () => fileIntake.pick(),
       importFiles: () => fileIntake.pickImport(),
-      withDirtyGuard,
       revertActive: options.revertActive,
       openProjectCreation: library.openProjectCreation,
       newFile: () => options.sidebarRequests.requestCreate('file'),
@@ -226,7 +224,7 @@ export function connectAgent(
     ready(): boolean
     projectSearch: ReturnType<typeof useProjectSearch>
     sidebarHost: SidebarHost
-    languageService: ReturnType<typeof useLanguageService>
+    queries: ProjectQueries
     projectFiles: ProjectFiles
   }
 ) {
@@ -237,7 +235,7 @@ export function connectAgent(
     targets: { draftTests },
     featureStudio,
     sidebarHost,
-    languageService,
+    queries,
     projectFiles
   } = options
   return useIdeAgent({
@@ -248,7 +246,7 @@ export function connectAgent(
       captureOperation: lifetime.capture,
       documents,
       sidebarHost,
-      languageService,
+      queries,
       listProjectFiles: projectFiles.list,
       findProjectMatches: projectSearch.findProjectMatches,
       featurePlanner: featureStudio.planner,

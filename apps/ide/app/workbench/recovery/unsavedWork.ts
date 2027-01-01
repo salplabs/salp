@@ -35,7 +35,7 @@ export const isUnsavedNow = (resource: AnyEditorResource) =>
   hasPaneWorkNow(resource) || hasUnsavedResourceChangesNow(resource)
 
 /** A collection counts only for changes that none of its files has. */
-const isUnsavedFile = (resource: AnyEditorResource) =>
+export const isUnsavedFile = (resource: AnyEditorResource) =>
   isUnsavedNow(resource) && !(isCollection(resource) && resource.members?.().some(isUnsavedNow))
 
 const collectionsFirst = (left: AnyEditorResource, right: AnyEditorResource) =>
@@ -137,11 +137,7 @@ export class UnsavedWork {
 
   /** A resource and the files that it keeps open, which are not always all of its `sourcePaths`. */
   private withFiles(resource: AnyEditorResource): AnyEditorResource[] {
-    return [
-      resource,
-      ...(resource.members?.().flatMap(member => this.withFiles(member)) ?? []),
-      ...this.filesAt(resource.heldPaths ?? [])
-    ]
+    return [resource, ...(resource.members?.().flatMap(member => this.withFiles(member)) ?? [])]
   }
 
   /** The files at a path, without collections that have it among others. */

@@ -61,10 +61,7 @@ export function createProjectLanguageOperations(options: {
           if (documents.groupStore.sourceTabs(path).length) documents.pinFile(path)
           else documents.open({ path, activate: false, preview: false })
         },
-        release() {
-          if (isUnsaved()) documents.resources.keep(resource)
-          handle.release()
-        }
+        release: handle.release
       }
     },
     async openDocument(path, text, owner) {

@@ -133,7 +133,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   function schedule() {
     if (state.now.name !== 'recording') return
     clearTimeout(timer)
-    timer = setTimeout(() => void storeNow(), CHECKPOINT_DELAY)
+    timer = setTimeout(() => void storeNow().catch(fail), CHECKPOINT_DELAY)
   }
 
   function followProject(project: OpenedProject | null) {
@@ -204,8 +204,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     })
   }
 
-  /** A checkpoint whose failure is only shown. Closing the project cancels the planned one. */
-  const storeNow = () => repeatRetired(checkpoint).catch(fail)
+  /** Background copies report errors locally. A closing command needs to know if this fails. */
+  const storeNow = () => repeatRetired(checkpoint)
 
   function createSession(project: OpenedProject): Session {
     const retained = new Cell<ReadonlyMap<number, RecoveryDraft>>(new Map())
@@ -454,7 +454,8 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   ]
 
   const background = () => {
-    if (typeof document === 'undefined' || document.visibilityState === 'hidden') void storeNow()
+    if (typeof document === 'undefined' || document.visibilityState === 'hidden')
+      void storeNow().catch(fail)
   }
   const leaving = () => {
     if (state.now.name === 'recording')

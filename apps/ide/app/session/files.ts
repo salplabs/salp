@@ -305,7 +305,6 @@ export function createFileIntake(options: {
   publisher: ProjectFiles['publisher']
   toast: NotificationSink
   initialWorkspaceReady: Promise<void>
-  withDirtyGuard: Parameters<typeof useIdeFileIntake>[0]['withDirtyGuard']
   refreshGitStatusQuietly(): Promise<void>
   refreshExplorer(): void
 }) {
@@ -314,7 +313,6 @@ export function createFileIntake(options: {
     fileOpeners,
     toast,
     initialWorkspaceReady,
-    withDirtyGuard,
     refreshGitStatusQuietly,
     refreshExplorer
   } = options
@@ -337,7 +335,6 @@ export function createFileIntake(options: {
             ? { beside: { groupId: placement.groupId, side: placement.mode } }
             : {})
       }),
-    withDirtyGuard,
     captureFileChangeNotifications,
     async refresh() {
       markProjectIndexDirty()

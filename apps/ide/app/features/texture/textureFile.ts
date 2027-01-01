@@ -93,7 +93,6 @@ export function createTextureFile(
           if (document?.hasUnsavedChangesNow?.()) await document.save()
         }
       },
-      heldPaths: () => sidecars.flatMap(owner => owner.snapshot()?.path ?? []),
       beforeRevert: async kept => {
         for (const sync of layerSyncs) sync.cancel()
         let reverted = true
@@ -128,6 +127,7 @@ export function createTextureFile(
   const flush = baseResource.flush
   const close = baseResource.close
   return Object.assign(baseResource, {
+    members: () => sidecars.flatMap(owner => owner.snapshot() ?? []),
     flipbookDocument,
     ensureLoaded,
     flush: async () => {

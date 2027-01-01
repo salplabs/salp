@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FeatureVisual, VanillaVersion } from '@salplabs/ide-runtime/protocol'
 import { vanillaResourcePath } from '@salplabs/ide-runtime/vanilla-resource'
 import {
-  ENTRY_LIMIT,
   createFeatureThumbnails,
   vanillaThumbnailKey,
   type StoredThumbnail,
@@ -317,22 +316,23 @@ describe('featureThumbnails', () => {
   })
 
   it('keeps the most recently asked for thumbnails, at most a bounded number', async () => {
+    const limit = 512
     const { thumbnails, visual } = setup()
     const project = (index: number) => ({
       source: 'project' as const,
       path: `BP/items/${index}.json`
     })
     await thumbnails.thumbnail(project(0))
-    for (let index = 1; index < ENTRY_LIMIT; index++) await thumbnails.thumbnail(project(index))
+    for (let index = 1; index < limit; index++) await thumbnails.thumbnail(project(index))
     // Asked for again: the most recent, so another one goes first.
     await thumbnails.thumbnail(project(0))
-    await thumbnails.thumbnail(project(ENTRY_LIMIT))
-    expect(visual).toHaveBeenCalledTimes(ENTRY_LIMIT + 1)
+    await thumbnails.thumbnail(project(limit))
+    expect(visual).toHaveBeenCalledTimes(limit + 1)
     await thumbnails.thumbnail(project(0))
-    expect(visual).toHaveBeenCalledTimes(ENTRY_LIMIT + 1)
+    expect(visual).toHaveBeenCalledTimes(limit + 1)
     // The least recently asked for was evicted.
     await thumbnails.thumbnail(project(1))
-    expect(visual).toHaveBeenCalledTimes(ENTRY_LIMIT + 2)
+    expect(visual).toHaveBeenCalledTimes(limit + 2)
   })
 
   it('redirects waiters when a stored texture lookup finishes after replacement', async () => {

@@ -495,22 +495,12 @@ export class WorkspaceController<
     })
   }
 
-  /**
-   * Renames on disk, moves the open resources and then updates the project session. If the rename
-   * fails, nothing has changed. If only the update fails, the resources are at the new path like
-   * their files, and the error tells so.
-   */
-  async renamePath(
+  /** Keep storage owners and saves reserved through publication of a move. */
+  withMoveReservation(
     from: string,
     to: string,
-    ops: {
-      /** Where the files that studios keep for the moved ones are and will be. */
-      studioPaths?: readonly string[]
-      renameOnDisk: () => Promise<void>
-      publishMutation: () => Promise<void>
-      /** Moves everything that is open, along with its unsaved bytes in `sources`. */
-      remap: (from: string, to: string) => void
-    }
+    move: () => Promise<void>,
+    relatedPaths: readonly string[] = []
   ): Promise<void> {
     return this.storageEffect(async () => {
       const reservations: Array<() => void> = []
@@ -523,24 +513,10 @@ export class WorkspaceController<
           const release = resource.prepareRename?.(from, to)
           if (release) reservations.push(release)
         }
-        reservations.push(await this.holdSaves(from, to, ...(ops.studioPaths ?? [])))
+        reservations.push(await this.holdSaves(from, to, ...relatedPaths))
         this.assertOpen()
-        await ops.renameOnDisk()
+        await move()
         this.assertOpen()
-        this.sources.invalidate(from)
-        this.sources.invalidate(to)
-        // First, so that edits made while the workspace updates belong to the new path.
-        ops.remap(from, to)
-        try {
-          await ops.publishMutation()
-          this.assertOpen()
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error)
-          throw new Error(
-            `Filesystem rename succeeded (${from} → ${to}) but workspace update failed: ${detail}`,
-            { cause: error }
-          )
-        }
       } catch (cause) {
         failures.push(cause)
       }

@@ -8,6 +8,7 @@ const stringOrNull = (value: unknown) => (typeof value === 'string' ? value : nu
 const keybindings = 'Model Studio'
 
 export const modelPreviewEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'model-preview',
   tab: {
     icon: 'i-lucide-box',
@@ -22,6 +23,7 @@ export const modelPreviewEditor = defineEditor({
 })
 
 export const modelEditEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'model-edit',
   categories: [
     fileCategory('geometry', 'Models', 'box', { balanced: 'model-edit' }),

@@ -1,4 +1,3 @@
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { supportedOpeners, type FileOpenerDefinition } from './fileOpeners'
 import { createSignal } from '@solidjs/signals'
 import { Cell } from '~/shared/cell'
@@ -76,12 +75,18 @@ export function fileCategory(
   }
 }
 
-export function editorCategoryFor(target: FileOpenTarget): EditorFileCategory | undefined {
-  return editorCatalog().categories.find(entry => entry.matches(target))
+export function editorCategoryFor(
+  categories: readonly EditorFileCategory[],
+  target: FileOpenTarget
+): EditorFileCategory | undefined {
+  return categories.find(entry => entry.matches(target))
 }
 
 /** The editor a workflow preset selects; Custom starts from Hybrid. */
-export function presetEditor(entry: EditorFileCategory, workflow: EditorWorkflow): string {
+export function presetEditor(
+  entry: Pick<EditorFileCategory, 'balanced' | 'artist' | 'binary'>,
+  workflow: EditorWorkflow
+): string {
   if (workflow === 'artist') return entry.artist
   if (workflow === 'coder') return entry.binary ? entry.balanced : TEXT_EDITOR
   return entry.balanced
@@ -157,12 +162,11 @@ export function selectedEditor(
  * editor, an opener id selects that opener, and undefined keeps the contributed rule.
  */
 export function defaultEditorFor(
-  target: FileOpenTarget,
+  entry: EditorFileCategory | undefined,
   workflow: EditorWorkflow,
   overrides = editorDefaultsStore().snapshot(),
   isPhone = isPhoneScreen()
 ): string | undefined {
-  const entry = editorCategoryFor(target)
   const editor = entry && selectedEditor(entry, workflow, overrides)
   return isPhone && workflow === 'balanced' && editor === TEXT_EDITOR ? 'json-form' : editor
 }

@@ -16,7 +16,6 @@ vi.mock('./bedrockFileTypes', () => ({
 afterEach(() => resetPreference('editorWorkflow'))
 
 it('routes plain opens through the chosen workflow while Open With still runs the named editor', async () => {
-  const documents = createIdeDocuments()
   const project = createTestProjectWorkspace({
     id: 'workflow',
     fs: { readText: async () => '{}', readBytes: async () => new Uint8Array() }
@@ -34,6 +33,7 @@ it('routes plain opens through the chosen workflow while Open With still runs th
       async () => {}
     )
   ])
+  const documents = createIdeDocuments()
   const text = vi.spyOn(documents, 'open')
   const openers = useIdeFileOpeners({
     workspace: project as never,

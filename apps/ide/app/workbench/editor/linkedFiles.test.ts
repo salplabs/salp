@@ -81,7 +81,7 @@ describe('linked files', () => {
     const changed = vi.fn(() => files.linkedRevision())
     await files.edit([{ path: A, update: set(2) }])
     await whenSettled()
-    expect(files.heldPaths).toEqual([A])
+    expect(files.members().flatMap(member => member.sourcePaths)).toEqual([A])
     expect(files.sourcePaths).toEqual([])
     expect(resources.forPath(A).map(resource => resource.kind)).toEqual(['document'])
     expect(changed()).toBeGreaterThan(0)

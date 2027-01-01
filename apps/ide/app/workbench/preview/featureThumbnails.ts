@@ -344,7 +344,7 @@ export async function drawFlatVisual(
 /** Times a drawing that a change overtook is drawn again before it is kept as it is. */
 const REDRAWS = 2
 /** Settled thumbnails kept in memory; the least recently asked for go first. */
-export const ENTRY_LIMIT = 512
+const ENTRY_LIMIT = 512
 
 export function createFeatureThumbnails(sources: FeatureThumbnailSources): FeatureThumbnails {
   /** In least recently asked for order. */

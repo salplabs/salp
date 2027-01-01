@@ -155,7 +155,7 @@ function shown(workspace: Workspace) {
 
 /** Opens a project that is ready. */
 const activate = (workspace: Workspace, project: OpenedProject) =>
-  openProjects.get(workspace)!.begin()(project)
+  openProjects.get(workspace)!.change({ prepare: () => project })
 
 it('loads project listings on mount without initializing WASM for creation metadata', async () => {
   const workspace = setup()
@@ -683,7 +683,13 @@ it('keeps a project open when the user declines closing it and does not ask agai
   ports.openSession.mockResolvedValueOnce(session)
   const closeMissingProject = vi.fn(async () => false)
   const workspace = setup()
-  workspace.onFolderMissing(closeMissingProject)
+  workspace.setClosing(() => ({
+    before: () => true,
+    confirm: target => (target === 'missing' ? closeMissingProject() : Promise.resolve(true)),
+    readyNow: () => true,
+    reportCleanup: vi.fn(),
+    release: async () => {}
+  }))
   await flushPromises()
   await workspace.openProject('native')
   ports.exists.mockResolvedValue(false)
@@ -869,7 +875,7 @@ it('keeps the current project open while a browser archive imports, then activat
   await flushPromises()
   await activate(workspace, current)
   const bytes = new Uint8Array([1, 2, 3])
-  const importing = workspace.importArchive('Example.brproject', bytes)
+  const importing = workspace.importArchive('Example.brproject', async () => bytes)
   await vi.waitFor(() => expect(ports.importArchive).toHaveBeenCalledOnce())
   expect(ports.importArchive).toHaveBeenCalledWith('Example.brproject', bytes, {
     mode: 'debug'
@@ -936,7 +942,7 @@ it.each(['failure', 'cancel'] as const)(
     const workspace = setup()
     await flushPromises()
     await activate(workspace, current)
-    const importing = workspace.importArchive('Example.mcaddon', new Uint8Array())
+    const importing = workspace.importArchive('Example.mcaddon', async () => new Uint8Array())
     if (outcome === 'failure') await expect(importing).rejects.toBe(cause)
     else await expect(importing).resolves.toBeNull()
     await flushPromises()
@@ -956,7 +962,7 @@ it('disposes a browser archive candidate if the workspace closes before import f
   const workspace = setup()
   await flushPromises()
   await activate(workspace, current)
-  const importing = workspace.importArchive('Example.mcpack', new Uint8Array())
+  const importing = workspace.importArchive('Example.mcpack', async () => new Uint8Array())
   await vi.waitFor(() => expect(ports.importArchive).toHaveBeenCalledOnce())
   await workspace.clear()
   ready.resolve(imported)
@@ -989,7 +995,9 @@ it('preserves the active project when the native archive destination picker is c
   const workspace = setup()
   await flushPromises()
   await activate(workspace, current)
-  await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).resolves.toBeNull()
+  await expect(
+    workspace.importArchive('Example.mcaddon', async () => new Uint8Array())
+  ).resolves.toBeNull()
   expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
   expect(ports.createDirectory).not.toHaveBeenCalled()
@@ -1023,7 +1031,7 @@ it.each([
     await flushPromises()
     await activate(workspace, current)
     const bytes = new Uint8Array([1, 2, 3])
-    const importing = workspace.importArchive('Example.mcaddon', bytes)
+    const importing = workspace.importArchive('Example.mcaddon', async () => bytes)
     await vi.waitFor(() => expect(ports.importMcaddon).toHaveBeenCalledOnce())
     expect(ports.importExists.mock.calls.map(call => call[0])).toEqual([
       'Example',
@@ -1076,9 +1084,9 @@ it('removes only the new native destination and keeps the active project when ar
   const workspace = setup()
   await flushPromises()
   await activate(workspace, current)
-  await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).rejects.toThrow(
-    'Unsafe archive path'
-  )
+  await expect(
+    workspace.importArchive('Example.mcaddon', async () => new Uint8Array())
+  ).rejects.toThrow('Unsafe archive path')
   expect(ports.createDirectory).toHaveBeenCalledExactlyOnceWith('/imports', 'Example (2)')
   expect(ports.remove).toHaveBeenCalledExactlyOnceWith('/imports', 'Example (2)')
   expect(ports.openSession).not.toHaveBeenCalled()
@@ -1098,9 +1106,9 @@ it('releases an imported native session if saving its catalog identity fails bef
   const workspace = setup()
   await flushPromises()
   await activate(workspace, current)
-  await expect(workspace.importArchive('Example.mcaddon', new Uint8Array())).rejects.toThrow(
-    'Cannot save recent projects'
-  )
+  await expect(
+    workspace.importArchive('Example.mcaddon', async () => new Uint8Array())
+  ).rejects.toThrow('Cannot save recent projects')
   expect(session.dispose).toHaveBeenCalledOnce()
   expect(workspace.projectNow()).toBe(current)
   expect(current.session.dispose).not.toHaveBeenCalled()
@@ -1337,7 +1345,13 @@ it('keeps the open project when the user wants to stay after the next one has lo
   ports.openSession.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
   const confirmReplace = vi.fn(async () => true)
   const workspace = setup()
-  workspace.onReplace(confirmReplace)
+  workspace.setClosing(() => ({
+    before: () => true,
+    confirm: confirmReplace,
+    readyNow: () => true,
+    reportCleanup: vi.fn(),
+    release: async () => {}
+  }))
   await flushPromises()
   await workspace.openProject('native')
   const opened = workspace.projectNow()
@@ -1362,7 +1376,8 @@ it.each(['folder', 'new project', 'import'])(
     const opening = workspace.openProject('native')
     await vi.waitFor(() => expect(ports.openSession).toHaveBeenCalledOnce())
     if (kind === 'folder') await workspace.openFolder()
-    else if (kind === 'import') await workspace.importArchive('a.mcaddon', new Uint8Array())
+    else if (kind === 'import')
+      await workspace.importArchive('a.mcaddon', async () => new Uint8Array())
     else await workspace.createNativeProject({ name: 'New' } as never)
     expect(ports.pickImport).toHaveBeenCalledOnce()
     session.resolve({ dispose: vi.fn(async () => {}) })
@@ -1415,4 +1430,42 @@ it('shows only the profile applied to the newly opened project', async () => {
   expect(shown(workspace).buildProfile).toBe('ship')
   await activate(workspace, preparedProject('next'))
   expect(shown(workspace)).toMatchObject({ buildProfile: 'dev', buildMode: 'debug' })
+})
+
+it('asks before reading an archive or showing a folder picker', async () => {
+  nativeCatalog()
+  const workspace = setup()
+  const read = vi.fn(async () => new Uint8Array())
+  const before = vi.fn(async () => false)
+  workspace.setClosing(() => ({
+    before,
+    confirm: vi.fn(),
+    readyNow: () => true,
+    reportCleanup: vi.fn(),
+    release: async () => {}
+  }))
+  await workspace.openFolder()
+  await workspace.importArchive('example.mcaddon', read)
+  expect(before).toHaveBeenCalledTimes(2)
+  expect(read).not.toHaveBeenCalled()
+  expect(ports.pickImport).not.toHaveBeenCalled()
+  expect(ports.importArchive).not.toHaveBeenCalled()
+})
+it('cancels removing an open project before its files leave the catalog', async () => {
+  ports.projects.mockResolvedValue({ projects: [entry('saved')], libraries: [] })
+  const workspace = setup()
+  await flushPromises()
+  const opened = preparedProject('saved')
+  await activate(workspace, opened)
+  workspace.setClosing(() => ({
+    before: () => true,
+    confirm: async () => false,
+    readyNow: () => true,
+    reportCleanup: vi.fn(),
+    release: async () => {}
+  }))
+  await workspace.removeFromCatalog('saved', true)
+  expect(ports.removeCatalog).not.toHaveBeenCalled()
+  expect(workspace.projectNow()).toBe(opened)
+  expect(opened.session.dispose).not.toHaveBeenCalled()
 })

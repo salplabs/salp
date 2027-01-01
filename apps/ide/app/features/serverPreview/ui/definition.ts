@@ -9,6 +9,7 @@ import { serverPreviewSettingsActions } from '../serverPreviewActions'
 const tab = { icon: 'i-lucide-box', reloadable: true }
 
 export const serverEntityEditor = defineEditor({
+  paneLifetime: 'close',
   kind: 'server-entity-preview',
   tab: { ...tab, restore: createServerEntityPreviewTab },
   openers: [serverEntityFileOpener],
@@ -17,6 +18,7 @@ export const serverEntityEditor = defineEditor({
 })
 
 export const serverBlockEditor = defineEditor({
+  paneLifetime: 'close',
   kind: 'server-block-preview',
   tab: { ...tab, restore: createServerBlockPreviewTab },
   openers: [serverBlockFileOpener],

@@ -12,7 +12,6 @@ import { displayKeybindParts } from '~/shell/actions/keybinds'
 import { bedrockFileType } from '~/files/bedrockFileTypes'
 import type { IdeMenuItem, IdeMenuSections } from '~/shell/menus/contextMenu'
 import type { FileTreeEntry } from './fileTree'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import type { ExplorerHost } from './explorerHost'
 import type { useExplorerTree } from './useExplorerTree'
 import type { useExplorerDelete } from './useExplorerDelete'
@@ -59,7 +58,7 @@ export function createExplorerMenu(
         fileType: bedrockFileType(entry.path),
         behaviorPackRoot: host.packRoots.behaviorPack
       },
-      editorCatalog().openers,
+      host.openers,
       (opener, path) => host.openWith(opener.id, path)
     )
     return [

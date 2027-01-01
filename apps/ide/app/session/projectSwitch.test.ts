@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { opfsEntry } from '../../test/projectCatalog'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
+import { useToast } from '~/shell/notifications/useToast'
 import { createSession } from './createSession'
 
 const projects = vi.hoisted(() => new Map<string, unknown>())
@@ -393,4 +394,84 @@ it('formats an open document before an editor mounts and keeps the edit undoable
   expect(active.snapshot().source).toBe(formatted)
   await active.undo()
   expect(active.snapshot().source).toBe(before)
+})
+
+it('keeps the original project usable if the last resource flush fails', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  await notes.flush()
+  const { controller } = f.documents
+  const report = vi.spyOn(useToast(), 'add')
+  vi.spyOn(controller, 'flush').mockRejectedValueOnce(new Error('Cannot finish edits'))
+  await f.workspace.openProject('two')
+  expect(f.workspace.projectNow()?.id).toBe('one')
+  expect(controller.signal.aborted).toBe(false)
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ description: 'Cannot finish edits', color: 'error' })
+  )
+  expect(f.one.dispose).not.toHaveBeenCalled()
+  expect(f.two.dispose).toHaveBeenCalledOnce()
+  await notes.commit('still open')
+  expect(await notes.save()).toBe(true)
+  expect(f.one.files.get(PATH)).toBe('still open')
+})
+
+it('does not use a different command’s discard as permission to switch projects', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  await notes.commit('keep')
+  const hold = Promise.withResolvers<void>()
+  const started = vi.fn(() => hold.promise)
+  const command = f.session.closing.withDirtyGuard(started)
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  await f.session.closing.answer('discard')
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce())
+  try {
+    const switching = f.workspace.openProject('two')
+    await vi.waitFor(() =>
+      expect(f.session.closing.questionNow() || f.one.dispose.mock.calls.length).toBeTruthy()
+    )
+    expect(f.session.closing.questionNow()).not.toBeNull()
+    f.session.closing.answer('cancel')
+    await switching
+    expect(f.workspace.projectNow()?.id).toBe('one')
+    expect(notes.snapshot()).toMatchObject({ source: 'keep', dirty: true })
+  } finally {
+    hold.resolve()
+    await command
+  }
+})
+
+it('reports a cleanup failure and keeps the new project open', async () => {
+  const f = await openFirst()
+  const report = vi.spyOn(useToast(), 'add')
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  f.one.dispose.mockRejectedValueOnce(new Error('Cannot release old session'))
+  await f.workspace.openProject('two')
+  await f.opens('two')
+  expect(logged).toHaveBeenCalledOnce()
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ description: 'Cannot release old session', color: 'error' })
+  )
+  expect(f.two.dispose).not.toHaveBeenCalled()
+})
+
+it('asks about text that arrives in the final flush before retiring', async () => {
+  const f = await openFirst()
+  const notes = await f.openNotes()
+  const { controller } = f.documents
+  const flush = controller.flush.bind(controller)
+  vi.spyOn(controller, 'flush').mockImplementationOnce(async () => {
+    await flush()
+    await notes.commit('last edit')
+  })
+  const switching = f.workspace.openProject('two')
+  await vi.waitFor(() => expect(f.session.closing.questionNow()).not.toBeNull())
+  expect(controller.signal.aborted).toBe(false)
+  f.session.closing.answer('cancel')
+  await switching
+  expect(f.workspace.projectNow()?.id).toBe('one')
+  expect(notes.snapshot()).toMatchObject({ source: 'last edit', dirty: true })
+  expect(f.one.dispose).not.toHaveBeenCalled()
+  expect(f.two.dispose).toHaveBeenCalledOnce()
 })

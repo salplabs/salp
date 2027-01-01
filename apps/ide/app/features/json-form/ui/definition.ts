@@ -4,6 +4,7 @@ import { defineEditor } from '~/workbench/editor/defineEditor'
 import { jsonFormFileOpeners } from '../jsonFormFileOpeners'
 
 export const jsonFormEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'json-form',
   categories: [
     fileCategory('entity', 'Entities', 'bug', { order: 30 }),

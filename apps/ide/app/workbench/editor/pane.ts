@@ -10,7 +10,7 @@ import {
 import { createLifetime } from '~/shared/owner'
 import { shallowEqual } from '~/shared/shallowEqual'
 import { shownComponent } from './defineEditor'
-import { editorCatalog } from './editorCatalog'
+import type { EditorCatalog } from './editorCatalog'
 import type { EditorSession } from './editorDefinitions'
 import type { EditorPane, FeaturePane, PaneStatus } from './editorPane'
 import type {
@@ -26,6 +26,7 @@ import type { TabHost } from './tabHost'
 import type { TabSession } from './useTabSession'
 
 export type EditorPaneInput = {
+  editors: Pick<EditorCatalog, 'parts'>
   readonly tab: IdeTab | null
   /** The session of the tab, which the group has acquired. */
   session: TabSession
@@ -101,7 +102,7 @@ function openSession(
       if (last && (!tab || input.tabHost.get(tab.id, tab) !== session)) return last
       return { ...services, tab: tab ?? session.tab, session, viewState, actions }
     })
-    const parts = editorCatalog().parts(session.tab.kind)!
+    const parts = input.editors.parts(session.tab.kind)!
     const pane: SessionPane = {
       key,
       session,

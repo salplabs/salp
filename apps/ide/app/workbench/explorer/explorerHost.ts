@@ -20,6 +20,7 @@ import type {
 } from '~/shell/sidebar/sidebarHost'
 
 export type ExplorerHost = PanelProject & {
+  readonly openers: readonly import('~/files/fileOpeners').FileOpenerDefinition[]
   featureGroups?: SidebarFeatureGroups
   duplicateFeature?: SidebarFeatureDuplicate
   vanillaImport?: LatePart<SidebarVanillaImport>

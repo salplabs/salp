@@ -7,10 +7,7 @@ import { flush } from '@solidjs/signals'
 import type { OutsideChanges } from '@salplabs/ide-runtime/browser'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS,
-  useLanguageService as createService
-} from './useLanguageService'
+import { useLanguageService as createService } from './useLanguageService'
 import type { LanguageRequests } from './languageRequests'
 import {
   LanguageServerReleaseError,
@@ -195,7 +192,7 @@ describe('useLanguageService recovery', () => {
     await vi.waitFor(() => expect(service.status()).toBe('ready'))
     expect(service.indexReady()).toBe(false)
     expect(service.indexRevision()).toBe(0)
-    expect(service.captureIndex()).toBeNull()
+    expect(service.indexedConnectionNow()).toBeNull()
     let navigable = false
     const waiting = service.waitForIndex().then(() => {
       navigable = true
@@ -206,11 +203,13 @@ describe('useLanguageService recovery', () => {
     await waiting
     expect(service.indexReady()).toBe(true)
     expect(service.indexRevision()).toBe(1)
-    const index = service.captureIndex()!
-    expect(index.isCurrent()).toBe(true)
+    expect(service.indexedConnectionNow()?.connection).toBe(service.connection())
+    const owner = service.indexedConnectionNow()!.signal
+    expect(service.indexOwner()).toBe(owner)
+    expect(owner.aborted).toBe(false)
     const closing = service.disconnect()
-    expect(index.isCurrent()).toBe(false)
-    expect(service.captureIndex()).toBeNull()
+    expect(owner.aborted).toBe(true)
+    expect(service.indexedConnectionNow()).toBeNull()
     await closing
     expect(service.indexReady()).toBe(false)
   })
@@ -549,22 +548,20 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     vi.useFakeTimers()
     const lsp = nativeService('budget')
     await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
-    for (let attempt = 0; attempt < LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       await failAndReconnect(lsp)
     }
     const opened = mocks.connections.length
     mocks.connections.at(-1)?.onConnectionError?.(new Error('worker crashed'))
     await whenSettled()
     expect(lsp.status()).toBe('error')
-    expect(lsp.error()).toContain(
-      `after ${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} reconnect attempts`
-    )
+    expect(lsp.error()).toContain(`after 5 reconnect attempts`)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(mocks.connections).toHaveLength(opened)
     expect(mocks.connections.at(-1)?.dispose).toHaveBeenCalledOnce()
     expect(lsp.log().at(-1)).toMatchObject({ level: 'error' })
     expect(lsp.log().at(-1)!.message).toBe(
-      `Language server stopped after ${LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS} reconnect attempts (worker crashed). Restart it from the status bar.`
+      `Language server stopped after 5 reconnect attempts (worker crashed). Restart it from the status bar.`
     )
 
     await lsp.restart()
@@ -579,7 +576,7 @@ describe('useLanguageService recovery budget and diagnostics', () => {
     vi.useFakeTimers()
     const lsp = nativeService('healthy')
     await vi.waitFor(() => expect(lsp.status()).toBe('ready'))
-    for (let attempt = 0; attempt < LANGUAGE_SERVICE_MAX_RECOVERY_ATTEMPTS * 2; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       await vi.advanceTimersByTimeAsync(31_000)
       await failAndReconnect(lsp)
     }

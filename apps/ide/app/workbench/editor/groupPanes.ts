@@ -1,16 +1,9 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  mapArray,
-  setContext,
-  untrack
-} from '@solidjs/signals'
+import { createEffect, createMemo, createSignal, mapArray, setContext } from '@solidjs/signals'
 import { ViewShown, whileShown } from '@salplabs/ui'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { EditorPane } from './editorPane'
-import { editorCatalog } from './editorCatalog'
-import { viewBytes, type KeptStudios } from './keptStudios'
+import type { EditorCatalog } from './editorCatalog'
+import type { KeptStudios } from './keptStudios'
 import { createEditorPane, type EditorPaneInput } from './pane'
 
 type GroupStudio = {
@@ -20,7 +13,8 @@ type GroupStudio = {
   /** Tells the studio which element it is in. */
   setView(view: HTMLElement): void
 }
-type GroupPanesInput = Omit<EditorPaneInput, 'isShown'> & {
+type GroupPanesInput = Omit<EditorPaneInput, 'isShown' | 'editors'> & {
+  editors: Pick<EditorCatalog, 'parts' | 'paneLifetime'>
   /** The tabs of this group as published. All else asks the plain state, which nothing can follow. */
   tabIds(): readonly string[]
   /** The tab with this ID if it is open in this group, whether or not it shows. */
@@ -29,18 +23,13 @@ type GroupPanesInput = Omit<EditorPaneInput, 'isShown'> & {
   keptStudios: KeptStudios
 }
 
-/**
- * The panes of a group. All tabs share one, except for studios, the editors whose code loads on
- * first use. Each has its own. If the editor has `heldBytes`, its pane stays built while another tab
- * shows, as long as `keptStudios` has room. Meanwhile it takes in nothing from outside and opens
- * nothing: shared values hold still for everything below `ViewShown`, see `heldWhileHidden`. Its
- * components read `ViewShown` to stop what moves, and `onViewHidden` drops open questions.
- */
+// A studio has its own pane. Freeze its inputs while hidden so only commands see new values.
 export function createGroupPanes(input: GroupPanesInput) {
   const studioTab = createMemo(() =>
-    input.tab && editorCatalog().isStudio(input.tab.kind) ? input.tab : null
+    input.tab && input.editors.paneLifetime(input.tab.kind) !== 'shared' ? input.tab : null
   )
   const shared = createEditorPane({
+    editors: input.editors,
     get tab() {
       return studioTab() ? null : input.tab
     },
@@ -77,6 +66,7 @@ export function createGroupPanes(input: GroupPanesInput) {
     const services = whileShown(() => input.services, isShown)
     const actions = whileShown(() => input.actions, isShown)
     const editor = createEditorPane({
+      editors: input.editors,
       get tab() {
         return tab()
       },
@@ -91,35 +81,17 @@ export function createGroupPanes(input: GroupPanesInput) {
       isCurrentTab: tab => input.openTabNow(tab.id) === tab,
       isShown
     })
-    const { handleNow } = editor
-    let view: HTMLElement | undefined
-    const hasPendingEditsNow = () => untrack(() => handleNow()?.hasPendingEdits?.())
-    /** Closes the studio unless it shows again or still has edits that the document doesn't take. */
-    const close = async () => {
-      if (hasPendingEditsNow()) await handleNow()?.flush?.()
-      if (!untrack(isShown) && !hasPendingEditsNow())
-        setKept(kept => kept.filter(other => other !== id))
-    }
-    createEffect(isShown, shown => {
-      // Saving copies the state of the tab, so it has to be there when the studio leaves.
-      if (shown) return () => void untrack(() => handleNow()?.persistTransientState?.())
-      // A field hands over what was typed when it loses the focus. A hidden one may never do that.
-      const focused = document.activeElement
-      if (focused instanceof HTMLElement && view?.contains(focused)) focused.blur()
-      const drop = () => void close().catch(console.error)
-      const handle = handleNow()
-      // While the editor loads, nobody knows yet whether it can stay.
-      if (handle && !untrack(() => handle.heldBytes)) return drop()
-      // As when it closes, so that the document has the edits when another tab saves it.
-      if (hasPendingEditsNow()) void Promise.resolve(handle?.flush?.()).catch(console.error)
-      const bytes = (view ? viewBytes(view) : 0) + untrack(() => handle?.heldBytes?.() ?? 0)
-      return input.keptStudios.hide(bytes, drop)
+    const setView = input.keptStudios.track({
+      isShown,
+      handleNow: editor.handleNow,
+      keep: () => input.editors.paneLifetime(tab()?.kind ?? '') === 'keep',
+      close: () => setKept(kept => kept.filter(other => other !== id))
     })
     return {
       id,
       pane: editor.pane,
       isShown,
-      setView: (element: HTMLElement) => void (view = element),
+      setView,
       editor
     }
   })

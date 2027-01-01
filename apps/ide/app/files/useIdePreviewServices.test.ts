@@ -74,10 +74,11 @@ function previewServices<T>(
     indexed?: boolean
   } = {}
 ) {
+  const connection = indexed ? {} : null
   return owned(() =>
     provideProjectEditors({
       workspace: workspace as never,
-      languageService: { connection: () => (indexed ? {} : null), indexReady: () => indexed },
+      languageService: { connection: () => connection, indexReady: () => indexed },
       ...options
     })
   )
@@ -1102,4 +1103,87 @@ it('publishes background drafts to model and particle views before indexing', as
     await documents.dispose()
     vi.unstubAllGlobals()
   }
+})
+
+it('rejects a layered answer from a replaced connection in the same project', async () => {
+  const { services, languageService, documents } = indexedPreview(project('reconnect'))
+  const pending = services.contexts().model.requestModelAssets('RP/models/test.geo.json')
+  languageService.setConnection(() => ({}))
+  await expect(pending).rejects.toThrow('stale')
+  await documents.dispose()
+})
+
+it('keeps a preview answer if a file changes while it is pending', async () => {
+  const { services, languageService, documents } = indexedPreview(project('typing'))
+  const pending = services.contexts().model.requestModelAssets('RP/models/test.geo.json')
+  languageService.setIndexRevision(value => value + 1)
+  await expect(pending).resolves.toBeDefined()
+  await documents.dispose()
+})
+
+it('rejects an extension group after the index changes', async () => {
+  const { services, languageService, documents } = indexedPreview(project('extension'))
+  const pending = services.extensionFeatureGroups.get(
+    'BP/entities/demo.json',
+    new AbortController().signal
+  )
+  languageService.setIndexRevision(value => value + 1)
+  await expect(pending).rejects.toThrow('stale')
+  await documents.dispose()
+})
+
+it('discards the import status if the project file list changes during a graph read', async () => {
+  const { services, documents } = indexedPreview(project('files'))
+  const pending = services.requestFeatureGroups()
+  services.publisher.markProjectIndexDirty()
+  await expect(pending).rejects.toThrow('stale')
+  expect(services.featureImportsState()).toBe('not-built')
+  await documents.dispose()
+})
+
+it('invalidates a graph at build completion before Solid publishes the new revision', async () => {
+  const [state, publish] = createSignal({ finishedAt: 1 })
+  let current = state()
+  const services = previewServices(createTestProjectWorkspace(project('build')), {
+    indexed: true,
+    build: { state, snapshot: () => current }
+  })
+  const before = services.queries.groups.capture()!
+  expect(before.revision).toBe(services.queries.groups.revision())
+  current = { finishedAt: 2 }
+  publish(current)
+  expect(before.isCurrent()).toBe(false)
+  flush()
+  expect(services.queries.groups.revision()).toBe(services.queries.groups.capture()!.revision)
+  expect(services.queries.groups.revision()).not.toBe(before.revision)
+  await services.documents.dispose()
+})
+
+it('stops waiting for jigsaw assembly when its connection ends', async () => {
+  const owner = new AbortController()
+  const result = Promise.withResolvers<unknown>()
+  const connection = { assembleJigsaw: vi.fn(() => result.promise) }
+  const services = previewServices(createTestProjectWorkspace(project('jigsaw')), {
+    languageService: {
+      connection: () => connection,
+      connectionNow: () => ({ connection, signal: owner.signal }),
+      indexReady: () => true,
+      waitForIndex: async () => connection
+    }
+  })
+  const input = { sourcePath: 'BP/worldgen/test.json', seed: 33, maxDepth: 4 }
+  const pending = services.editors().assembleJigsawPreview(input)
+  await Promise.resolve()
+  expect(connection.assembleJigsaw).toHaveBeenCalledWith({ ...input, overlays: [] })
+  owner.abort()
+  const outcome = await Promise.race([
+    pending.then(
+      () => 'returned',
+      () => 'stopped'
+    ),
+    new Promise(resolve => setTimeout(() => resolve('waiting'), 30))
+  ])
+  result.resolve({})
+  await services.documents.dispose()
+  expect(outcome).toBe('stopped')
 })

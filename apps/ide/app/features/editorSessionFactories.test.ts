@@ -53,8 +53,7 @@ describe('editor session factories', () => {
       host.configureTabs(() => tabs)
       if (retainBackground) {
         const opened = host.resources.acquireDocument(file.path, { initialSource: '{}' })
-        host.resources.keep(opened.resource)
-        opened.release()
+        host.resources.openInBackground(opened)
       }
       try {
         const text = host.acquire(file).resources[0] as DocumentResource

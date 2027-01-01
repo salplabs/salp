@@ -1,3 +1,4 @@
+import { editorCatalog } from '../../test/editors'
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
 import { editorDefaultsStore } from '~/files/editorDefaults'
@@ -62,7 +63,7 @@ function fixture() {
       ideActions: { registry: { list: () => [] } },
       minecraftSync
     },
-    editor: { documents: { tabState: { revision: () => 0 } } },
+    editor: { documents: { editors: editorCatalog(), tabState: { revision: () => 0 } } },
     output: { host: { server: { available: false } } },
     liveReload: { status: () => null, error: () => null }
   } as unknown as SettingsDependencies

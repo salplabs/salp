@@ -4,6 +4,7 @@ import { createStructureTab, structureTitlePrefix } from '../structureContracts'
 import { isJigsaw, structureFileOpeners } from '../structureFileOpeners'
 
 export const structureEditor = defineEditor({
+  paneLifetime: 'keep',
   kind: 'structure',
   categories: [
     fileCategory('jigsaw', 'Jigsaw structures', 'puzzle', {

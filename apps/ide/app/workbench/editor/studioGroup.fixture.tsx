@@ -9,7 +9,7 @@ import { OBSERVE } from 'solid-js'
 import { whenSettled } from '~/shared/settled'
 import { PreviewAssetStore } from '~/workbench/preview/assetStore'
 import { createVoxelClipboardStore, VoxelClipboardKey } from './voxelClipboardModel'
-import { editorCatalog } from './editorCatalog'
+import { editorCatalog } from '../../../test/editors'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import { TabHost } from './tabHost'
 import { useTabSession } from './useTabSession'
@@ -112,6 +112,7 @@ export function openGroup(
     stops.push(dispose)
     setContext(VoxelClipboardKey, createVoxelClipboardStore())
     return createGroupPanes({
+      editors: editorCatalog(),
       get tab() {
         return tab()
       },

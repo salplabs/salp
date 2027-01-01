@@ -17,11 +17,6 @@ import { followChanges } from '../../../test/testState'
 import { createExplorer } from './explorer'
 import { latePart } from '../../../test/latePart'
 
-// The app installs editors and a worker when it starts. This test needs neither.
-vi.mock('~/workbench/editor/editorCatalog', async importOriginal => ({
-  ...(await importOriginal<typeof import('~/workbench/editor/editorCatalog')>()),
-  editorCatalog: () => ({ openers: [] })
-}))
 vi.mock('~/files/bedrockFileTypes', () => ({ bedrockFileType: () => null }))
 
 const scopes: ReturnType<typeof createLifetime>[] = []
@@ -188,6 +183,7 @@ function fixture() {
   const toast = { add: vi.fn() }
   const [unsaved, setUnsaved] = createSignal(['BP/one.json'])
   const host = {
+    openers: [],
     unsavedPaths: createKeySet(unsaved),
     featureGroups,
     vanillaImport: latePart(vanillaImport),

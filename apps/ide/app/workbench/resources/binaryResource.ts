@@ -593,9 +593,6 @@ function createOwnedBinaryResource<T>(
         ? options.sourcePaths()
         : (options.sourcePaths ?? [])
     },
-    get heldPaths() {
-      return options.heldPaths?.() ?? []
-    },
     read: heldWhileHidden(reactiveRead),
     snapshot,
     value: port('value'),
@@ -624,6 +621,7 @@ function createOwnedBinaryResource<T>(
     restoreDraft: file.restoreDraft,
     flush: lifecycle.flush,
     hasPendingWork: lifecycle.hasPendingWork,
+    hasPendingEdits: () => lifecycle.pendingEdits > 0,
     hasUnsavedChangesNow: () => snapshot().dirty,
     load,
     applyExternal: bytes => file.applyExternal(new Uint8Array(bytes)),

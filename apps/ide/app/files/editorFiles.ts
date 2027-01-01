@@ -178,8 +178,7 @@ export function createEditorFiles(props: SaveSettings) {
     // prevents a panel unmount hook from recreating a session just cleared by
     // useIdeWorkspace.closeTab().
     if (tab) tabHost.paneNow(tab.id)?.beforeClose?.()
-    docs.closeTab(tabId)
-    if (tab) await docs.tabHost.close(tab.id)
+    await docs.closeTab(tabId)
   }
 
   async function flushTab(tabId: string): Promise<void> {

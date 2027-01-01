@@ -14,6 +14,7 @@ const partsOf = (kind: string) => ({ session: { kind } }) as EditorParts
 const tab = { icon: 'test' }
 const late = (kind: 'file' | 'audio', load = async () => partsOf(kind)) => ({
   kind,
+  paneLifetime: 'shared' as const,
   tab,
   load
 })
@@ -23,11 +24,11 @@ describe('editor catalog', () => {
     const load = vi.fn(async () => partsOf('file'))
     const catalog = new EditorCatalog([
       late('file', load),
-      { kind: 'audio', tab, parts: partsOf('audio') }
+      { kind: 'audio', paneLifetime: 'keep', tab, parts: partsOf('audio') }
     ])
     expect(catalog.list().map(session => session.kind)).toEqual(['audio'])
-    expect(catalog.isStudio('file')).toBe(true)
-    expect(catalog.isStudio('audio')).toBe(false)
+    expect(catalog.paneLifetime('file')).toBe('shared')
+    expect(catalog.paneLifetime('audio')).toBe('keep')
     expect(() => catalog.get('file')).toThrow('No editor definition')
     expect(load).not.toHaveBeenCalled()
     await catalog.ensure('file')
@@ -37,6 +38,23 @@ describe('editor catalog', () => {
     expect(catalog.list().map(session => session.kind)).toEqual(['file', 'audio'])
     await catalog.ensure('missing')
     expect(catalog.parts('missing')).toBeUndefined()
+  })
+
+  it('shares a pending load across groups and retries after a shared failure', async () => {
+    const gate = Promise.withResolvers<EditorParts>()
+    const load = vi.fn(async () => partsOf('file')).mockReturnValueOnce(gate.promise)
+    const catalog = new EditorCatalog([late('file', load)])
+    const first = catalog.ensure('file')
+    const second = catalog.ensure('file')
+    const attempts = Promise.allSettled([first, second])
+    const reason = new Error('Offline')
+    gate.reject(reason)
+    expect(first).toBe(second)
+    expect(await attempts).toEqual(Array(2).fill({ status: 'rejected', reason }))
+    expect(catalog.parts('file')).toBeUndefined()
+    await Promise.all([catalog.ensure('file'), catalog.ensure('file')])
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(catalog.get('file').kind).toBe('file')
   })
 
   it('opens a file once the editor has loaded, and again after a failed load', async () => {
@@ -155,12 +173,22 @@ describe('the editors of the app', () => {
 
 // Checked by the compiler. Each of these definitions has to be an error.
 export const wrongEditors = () => [
-  // @ts-expect-error No tab has this kind.
-  defineEditor({ kind: 'missing', load: async () => partsOf('missing') }),
+  defineEditor({
+    // @ts-expect-error No tab has this kind.
+    kind: 'missing',
+    paneLifetime: 'shared',
+    tab,
+    load: async () => partsOf('missing')
+  }),
   // @ts-expect-error It neither has parts nor says how to load them.
-  defineEditor({ kind: 'audio' }),
-  // @ts-expect-error These are the parts of another editor.
-  defineEditor({ kind: 'audio', load: async () => ({}) as EditorParts<IdeFileTab> }),
+  defineEditor({ kind: 'audio', paneLifetime: 'shared', tab }),
+  defineEditor({
+    kind: 'audio',
+    paneLifetime: 'shared',
+    tab,
+    // @ts-expect-error These are the parts of another editor.
+    load: async () => ({}) as EditorParts<IdeFileTab>
+  }),
   editorParts({
     session: fileSessionDefinition,
     // @ts-expect-error The component needs another model than the pane creates.

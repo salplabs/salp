@@ -1,10 +1,12 @@
-import { defaultEditorFor, TEXT_EDITOR } from '~/files/editorDefaults'
+import { editorCatalog } from '../../test/editors'
+import { editorCategoryFor, defaultEditorFor, TEXT_EDITOR } from '~/files/editorDefaults'
 import { describe, expect, it, vi } from 'vitest'
 import { createFileOpenActions } from '~/files/fileOpeners'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 describe('contributed file opening policy', () => {
   it('uses feature metadata for both action eligibility and default editor selection', async () => {
+    const category = (target: Parameters<typeof editorCategoryFor>[1]) =>
+      editorCategoryFor(editorCatalog().categories, target)
     const run = vi.fn()
     const target = { path: 'RP/particles/spark.json', fileType: 'particle' }
     const openers = editorCatalog().openers.filter(opener =>
@@ -12,14 +14,23 @@ describe('contributed file opening policy', () => {
     )
     const actions = createFileOpenActions(target, openers, run)
     expect(actions.map(action => action.id)).toEqual(['explorer.particleEditor'])
-    expect(defaultEditorFor(target, 'balanced', {})).toBe('particle-edit')
+    expect(defaultEditorFor(category(target), 'balanced', {})).toBe('particle-edit')
     await actions[0]!.run?.()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ id: 'particle-edit' }), target.path)
     expect(
-      defaultEditorFor({ path: 'RP/models/cow.geo.json', fileType: 'geometry' }, 'balanced', {})
+      defaultEditorFor(
+        category({ path: 'RP/models/cow.geo.json', fileType: 'geometry' }),
+        'balanced',
+        {}
+      )
     ).toBe('model-edit')
     expect(
-      defaultEditorFor({ path: 'BP/entities/cow.json', fileType: 'entity' }, 'balanced', {}, false)
+      defaultEditorFor(
+        category({ path: 'BP/entities/cow.json', fileType: 'entity' }),
+        'balanced',
+        {},
+        false
+      )
     ).toBe(TEXT_EDITOR)
   })
 

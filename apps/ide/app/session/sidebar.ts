@@ -6,7 +6,6 @@ import type { ProjectFiles } from '~/files/useProjectFiles'
 import type { useProjectSearch } from '~/workbench/search/useProjectSearch'
 import type { useProjectExport } from '~/builds/useProjectExport'
 import type { ProjectConfig } from '~/project/useProjectConfig'
-import type { useLanguageService } from '~/language/useLanguageService'
 import { createMemo } from '@solidjs/signals'
 import type {
   SidebarHost,
@@ -50,7 +49,6 @@ export function createSidebar(
     status: ReturnType<typeof trackFiles>
     layout: ReturnType<typeof createLayout>
     panelLayout: ReturnType<typeof createPanelLayout>
-    languageService: ReturnType<typeof useLanguageService>
     previewServices: PreviewServices
     projectFiles: ProjectFiles
     projectSearch: ReturnType<typeof useProjectSearch>
@@ -67,7 +65,6 @@ export function createSidebar(
     project: { workspace, documents, lifetime },
     layout: { panels },
     panelLayout: { showServerPanel },
-    languageService,
     previewServices,
     projectFiles,
     projectSearch,
@@ -80,13 +77,9 @@ export function createSidebar(
   const { files, requests, status, config } = options
   const unusedFiles = useUnusedFiles({
     enabled: () => preferenceSnapshot().explorerUnusedHints,
-    project: () => workspace.projectNow(),
-    revision: () => [
-      languageService.indexReady(),
-      languageService.indexRevision(),
-      languageService.builtRevision(),
-      projectFiles.revision()
-    ],
+    visible: () => panels.isPaneVisible('explorer'),
+    project: workspace.project,
+    revision: previewServices.unusedRevision,
     request: previewServices.requestUnusedFiles
   })
   const openEditors = createMemo<SidebarOpenEditor[]>(
@@ -156,6 +149,7 @@ export function createSidebar(
     }
   }
   class ExplorerFiles extends ProjectBinding implements ExplorerHost {
+    readonly openers = documents.editors.openers
     featureGroups = options.featureGroups
     duplicateFeature = options.duplicateFeature
     vanillaImport = options.vanillaImport

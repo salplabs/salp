@@ -1,4 +1,3 @@
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 import { createMemo, For } from 'solid-js'
 import { ChoiceCards, Icon, Select, SettingRow } from '@salplabs/ui'
 import { EDITOR_WORKFLOWS, presetEditor, type EditorWorkflow } from '~/files/editorDefaults'
@@ -68,13 +67,12 @@ const PREVIEW = ['geometry', 'particle', 'entity', 'item', 'json']
 export function WorkflowPreview(props: { workflow: string; rows: readonly EditorDefaultRow[] }) {
   const items = createMemo(() =>
     PREVIEW.flatMap(id => {
-      const entry = editorCatalog().categories.find(category => category.id === id)
       const row = props.rows.find(candidate => candidate.id === id)
-      if (!entry || !row) return []
+      if (!row) return []
       const value =
         props.workflow === 'custom'
           ? row.value
-          : presetEditor(entry, props.workflow as EditorWorkflow)
+          : presetEditor(row, props.workflow as EditorWorkflow)
       const option = row.options.find(candidate => candidate.value === value)
       return [
         {

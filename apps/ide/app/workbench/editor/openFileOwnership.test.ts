@@ -75,7 +75,8 @@ describe('closing a tab', () => {
     expect(walk.snapshot()).toMatchObject({ source: '{"walk":1}', dirty: true })
 
     expect(host.unsavedWork.lostPathsNow([waiting.id])).toEqual(['walk.json'])
-    await close(waiting.id)
+    workspace.closeTab(waiting.id, new DiscardedEdits([walk]))
+    await host.close(waiting.id)
     expect(workspace.resources.list()).toEqual([])
   })
 
@@ -145,7 +146,7 @@ describe('closing a tab', () => {
     workspace.closeTab(text.id)
     expect(workspace.getResource('a.json')).toBe(document)
     expect(document.snapshot()).toMatchObject({ source: '{"a":1}', dirty: true })
-    workspace.closeTab(form.id)
+    workspace.closeTab(form.id, new DiscardedEdits([document]))
     expect(workspace.getResource('a.json')).toBeUndefined()
   })
 })
@@ -226,4 +227,102 @@ describe('renaming', () => {
     expect(walk.snapshot()).toMatchObject({ source: '{"walk":1}', dirty: true })
     expect(host.isDirty(studio.id)).toBe(true)
   })
+})
+
+it('closes a preview replaced before its first publication', async () => {
+  const { workspace, host } = setup()
+  const { tab } = workspace.open({ path: 'a.json', content: '{}' })
+  host.acquire(tab)
+  workspace.open({ path: 'other.json', content: '{}' })
+  await new Promise(resolve => setTimeout(resolve))
+  expect(host.get(tab.id)).toBeUndefined()
+  expect(workspace.getResource('a.json')).toBeUndefined()
+})
+
+it('keeps a document acquired after admission through rename and reuse of the old path', () => {
+  const { workspace, openStudio } = setup()
+  const waiting = openStudio()
+  const reader = workspace.resources.acquireDocument('walk.json', { initialSource: '{}' })
+  reader.release()
+  workspace.remapPath('walk.json', 'run.json')
+  const other = workspace.open({ path: 'walk.json', content: 'other' })
+  expect(workspace.getResource('run.json')).toBe(reader.resource)
+  workspace.closeTab(waiting.id)
+  expect(workspace.getResource('run.json')).toBeUndefined()
+  expect(workspace.getResource('walk.json')).toBe(other.active)
+})
+
+it('keeps unsaved text after the last temporary reader leaves', async () => {
+  const { workspace } = setup()
+  const reader = workspace.resources.acquireDocument('a.json', { initialSource: '{}' })
+  await reader.resource.commit('{"late":1}')
+  reader.release()
+  expect(workspace.getResource('a.json')).toBe(reader.resource)
+  await workspace.resources.saveAll()
+  expect(workspace.getResource('a.json')).toBeUndefined()
+})
+
+it('checks the discarded revision again when the last reader leaves', async () => {
+  const { workspace } = setup()
+  const { tab, active } = workspace.open({ path: 'a.json', content: '{}' })
+  const reader = workspace.resources.acquireDocument(tab.path)
+  await active.commit('{"first":1}')
+  workspace.closeDeleted(tab.path, new DiscardedEdits([active]))
+  await active.commit('{"second":2}')
+  reader.release()
+  expect(workspace.getResource('a.json')).toBe(active)
+  expect(active.snapshot().source).toBe('{"second":2}')
+})
+
+it('releases a collection after its last approved child closes', async () => {
+  const { workspace, host, registry, openStudio } = setup()
+  registry.register({
+    ...fileEditorStub(),
+    kind: 'feature-composite-probe' as never,
+    createSession: ({ resources }) => ({
+      resources: [
+        resources.acquire('studio', () => {
+          const child = resources.acquireDocument('walk.json')
+          return createResourceCollection('studio', () => [child.resource], child.release)
+        })
+      ]
+    })
+  })
+  const tab = openStudio()
+  host.acquire(tab)
+  const child = workspace.getResource('walk.json')!
+  await child.flush()
+  await child.commit('{"changed":1}')
+  workspace.closeDeleted(tab.path, new DiscardedEdits([child]))
+  await host.whenClosed(tab.id)
+  expect(workspace.resources.list()).toEqual([])
+})
+
+it('invalidates clean bytes only when the last lease on the moved file ends', async () => {
+  const { workspace } = setup()
+  const { tab } = workspace.open({ path: 'a.json', content: '{}' })
+  const reader = workspace.resources.acquireDocument(tab.path)
+  const { sources } = workspace.controller
+  sources.setDocument('a.json', new Uint8Array([1]), false)
+  workspace.remapPath('a.json', 'b.json')
+  await workspace.closeTab(tab.id)
+  expect(sources.getBytes('b.json')).toEqual(new Uint8Array([1]))
+  reader.release()
+  expect(sources.getBytes('b.json')).toBeNull()
+})
+
+it('keeps an edit admitted after approval that is still in the queue at release', async () => {
+  const { workspace } = setup()
+  const { tab, active } = workspace.open({ path: 'a.json', content: '{}' })
+  const reader = workspace.resources.acquireDocument(tab.path)
+  await active.commit('{"first":1}')
+  workspace.closeDeleted(tab.path, new DiscardedEdits([active]))
+  const gate = active.reserveTransaction()
+  await gate.ready
+  const pending = active.commit('{"second":2}')
+  reader.release()
+  gate.release()
+  expect(await pending).toBe(true)
+  expect(workspace.getResource('a.json')).toBe(active)
+  expect(active.snapshot().source).toBe('{"second":2}')
 })

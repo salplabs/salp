@@ -32,7 +32,7 @@ function fixture(pending = false) {
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { projectNow: () => null, onFolderMissing() {}, onReplace() {} },
+      workspace: { setClosing() {} },
       documents,
       editor: {
         async flushTab(id) {

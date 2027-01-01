@@ -86,6 +86,7 @@ export function createWorkbenchWorkspace(session: EditorWorkspaceDependencies): 
     // Keep the departing group available to in-flight focus and navigation callbacks.
     let currentGroup = api.groups().find(group => group?.id === id)!
     const props = {
+      editors: editor.documents.editors,
       store: editor.documents.groupStore,
       preservesFocus: () => editor.preservesFocus?.() ?? false,
       get group() {

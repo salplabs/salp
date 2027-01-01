@@ -1,3 +1,4 @@
+import { editorCatalog } from './editors'
 import type {
   SessionDefinition,
   EditorDefinitionRegistry
@@ -13,7 +14,6 @@ import {
   diffSessionDefinition,
   fileSessionDefinition
 } from '~/workbench/editor/builtinSessionDefinitions'
-import { editorCatalog } from '~/workbench/editor/editorCatalog'
 
 export const workbenchSessionDefinitions: readonly SessionDefinition[] = [
   agentSessionDefinition,

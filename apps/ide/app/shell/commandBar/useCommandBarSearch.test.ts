@@ -6,6 +6,7 @@ import { createIdeDocuments } from '~/files/useIdeDocuments'
 import { createLifetime } from '~/shared/owner'
 import { whenSettled } from '~/shared/settled'
 import { createProjectLifetime } from '~/project/projectOperation'
+import { createProjectQueries } from '~/files/projectQueries'
 import { useCommandBarSearch } from './useCommandBarSearch'
 
 vi.mock('@salplabs/ide-runtime/browser', () => ({
@@ -26,11 +27,19 @@ function setup() {
   const [commandBarOpen, setCommandBarOpen] = createSignal(false)
   const listProjectFiles = vi.fn(async () => [] as string[])
   const scope = createLifetime()
+  const signal = new AbortController().signal
   const lifetime = createProjectLifetime(opened as never, documents)
   const commands = scope.run(() =>
     useCommandBarSearch({
       lifetime,
-      languageService: { connection } as never,
+      queries: createProjectQueries({
+        documents,
+        languageService: {
+          connection,
+          connectionNow: () => connection() && { connection: connection(), signal }
+        },
+        files: {}
+      } as never),
       editor: () => null,
       commandBarOpen,
       activeFilePath,

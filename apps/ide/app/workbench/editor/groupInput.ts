@@ -7,6 +7,7 @@ import type { HistoryController } from './history'
 import type { EditorGroup, EditorGroupStore } from '~/workbench/tabs/ideGroups'
 import type { IdeTab } from '~/workbench/tabs/ideTabs'
 import type { EditorTabCommand } from './tabCommands'
+import type { EditorCatalog } from './editorCatalog'
 import type { TabHost } from './tabHost'
 
 /** What an editor group gets from the workspace. */
@@ -14,6 +15,7 @@ export type EditorGroupInput = {
   /** The group as published. Commands ask the store, which changes first. */
   readonly group: EditorGroup
   readonly tabs: readonly IdeTab[]
+  editors: EditorCatalog
   store: EditorGroupStore
   readonly focused: boolean
   /** Whether the tab that activates now was opened without taking the keyboard focus. */

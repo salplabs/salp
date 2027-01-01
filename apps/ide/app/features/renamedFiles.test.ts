@@ -129,17 +129,14 @@ async function setup() {
   } satisfies Record<string, (path: string) => EditorResourceHandle<AnyEditorResource>>
 
   const rename = (from: string, to: string, fail?: Error) =>
-    workspace.controller.renamePath(from, to, {
-      async renameOnDisk() {
-        if (fail) throw fail
-        for (const [path, content] of [...disk])
-          if (path === from || path.startsWith(`${from}/`)) {
-            disk.delete(path)
-            disk.set(to + path.slice(from.length), content)
-          }
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    workspace.controller.withMoveReservation(from, to, async () => {
+      if (fail) throw fail
+      for (const [path, content] of [...disk])
+        if (path === from || path.startsWith(`${from}/`)) {
+          disk.delete(path)
+          disk.set(to + path.slice(from.length), content)
+        }
+      workspace.remapPath(from, to)
     })
   /** Every path that an open resource would read, save or show. */
   const paths = () =>
@@ -147,7 +144,7 @@ async function setup() {
       .list()
       .flatMap(resource => [
         ...(resource.sourcePaths ?? []),
-        ...(resource.heldPaths ?? []),
+        ...(resource.members?.().flatMap(member => member.sourcePaths ?? []) ?? []),
         ...(resource.navigationPaths?.() ?? [])
       ])
   return { workspace, resources, disk, writes, subscriptions, acquire, rename, paths }

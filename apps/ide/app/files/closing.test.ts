@@ -41,23 +41,40 @@ function fixture() {
     saveAll: vi.fn(),
     captureRevert: (): ReturnType<EditorFiles['captureRevert']> => null
   }
-  const onFolderMissing = vi.fn<Workspace['onFolderMissing']>()
-  const onReplace = vi.fn<Workspace['onReplace']>()
+  const setClosing = vi.fn<Workspace['setClosing']>()
+  const toast = { add: vi.fn() }
   const closing = scope.run(() =>
     createClosing({
       lifetime: { onEnd: documents.subscribeActivation },
-      workspace: { projectNow: () => opened, onFolderMissing, onReplace },
+      workspace: { setClosing },
       documents,
       editor,
       recovery,
       flushOverlays: async () => {},
-      toast: { add: vi.fn() }
+      toast
     })
   )
-  /** Another project has loaded and would replace the open one. */
-  const replaceWith = (next: Partial<OpenedProject>) =>
-    onReplace.mock.calls[0]![0]({ ...opened, ...next })
-  return { documents, recovery, editor, closing, onFolderMissing, replaceWith }
+  const createDecision = setClosing.mock.calls[0]![0]
+  const replaceWith = async (next: Partial<OpenedProject>, decision = createDecision()) => {
+    do {
+      if (!(await decision.confirm({ ...opened, ...next }))) return false
+    } while (!decision.readyNow())
+    return true
+  }
+  async function switchProject(
+    load: (decision: ReturnType<typeof createDecision>) => Promise<void>
+  ) {
+    const decision = createDecision()
+    try {
+      const allowed = decision.before()
+      if (allowed !== true && !(await allowed)) return false
+      await load(decision)
+      return true
+    } finally {
+      await decision.release()
+    }
+  }
+  return { documents, recovery, editor, toast, closing, createDecision, replaceWith, switchProject }
 }
 
 /** A file in a tab. */
@@ -91,12 +108,17 @@ it('opens a clean picker within the user gesture and blocks it if typing fails t
 })
 
 it('offers no save when the project folder is gone', async () => {
-  const { closing, documents, onFolderMissing } = fixture()
+  const { closing, documents, createDecision } = fixture()
   documents.openInBackground({ path: 'example.ts', content: 'saved' })
   await documents.getResource('example.ts')!.commit('unsaved')
   flush()
-  const close = vi.fn(async () => {})
-  const asked = onFolderMissing.mock.calls[0]![0](close)
+  const close = vi.fn()
+  const asked = createDecision()
+    .confirm('missing')
+    .then(ok => {
+      if (ok) close()
+      return ok
+    })
   flush()
   expect(closing.question()).toMatchObject({ title: 'Project folder missing', allowSave: false })
   closing.answer('cancel')
@@ -286,9 +308,9 @@ it.each(['typed while loading', 'nothing'])(
     const f = await unsavedFiles()
     const [a, b] = ['BP/a.ts', 'b.ts'].map(path => f.documents.getResource(path)!)
     let isReplaced: boolean | undefined
-    const leave = f.closing.withDirtyGuard(async () => {
+    const leave = f.switchProject(async decision => {
       if (typed !== 'nothing') await b!.commit(typed)
-      const asked = f.replaceWith({ id: 'two' })
+      const asked = f.replaceWith({ id: 'two' }, decision)
       f.closing.answer('save')
       isReplaced = await asked
       // The app also saves when it loses focus.
@@ -316,17 +338,17 @@ it.each([
 ] as const)(
   'asks about edits made while another project loads (%s before, answer: %s)',
   async (before, answer, leaves) => {
-    const { closing, documents, recovery, editor, replaceWith } = fixture()
+    const { closing, documents, recovery, editor, replaceWith, switchProject } = fixture()
     documents.openInBackground({ path: 'example.ts', content: 'saved' })
     const resource = documents.getResource('example.ts')!
     await resource.flush()
     editor.saveAll.mockImplementation(() => resource.markClean())
     if (before === 'discarded') await resource.commit('discarded')
     let replaced: boolean | undefined
-    const leave = closing.withDirtyGuard(async () => {
-      expect(await replaceWith({ id: 'two' })).toBe(true)
+    const leave = switchProject(async decision => {
+      expect(await replaceWith({ id: 'two' }, decision)).toBe(true)
       await resource.commit('typed while loading')
-      const asked = replaceWith({ id: 'two' })
+      const asked = replaceWith({ id: 'two' }, decision)
       closing.answer(answer)
       replaced = await asked
     })
@@ -350,6 +372,21 @@ it('stores that nothing is unsaved any more before it leaves', async () => {
   closing.answer('save')
   expect(await leave).toBe(true)
   expect.assertions(2)
+})
+
+it('leaves although the recovery copy fails, and says so', async () => {
+  const { closing, documents, recovery, editor, toast, replaceWith } = fixture()
+  documents.openInBackground({ path: 'example.ts', content: 'saved' })
+  const resource = documents.getResource('example.ts')!
+  await resource.commit('edited')
+  editor.saveAll.mockImplementation(() => resource.markClean())
+  recovery.storeNow.mockRejectedValue(new Error('disk full'))
+  const quitting = closing.confirmLeave('Quit', 'Save?')
+  closing.answer('save')
+  expect(await quitting).toBe(true)
+  expect(await replaceWith({ id: 'two' })).toBe(true)
+  expect(toast.add).toHaveBeenCalledTimes(2)
+  expect(toast.add).toHaveBeenCalledWith(expect.objectContaining({ description: 'disk full' }))
 })
 
 it('finishes typing before it decides whether another project can replace this one', async () => {
@@ -414,14 +451,14 @@ it.each(['the app quits', 'another project opens'])(
 )
 
 it('asks again about a draft that changed after it was discarded', async () => {
-  const { closing, editor, replaceWith } = fixture()
+  const { closing, editor, replaceWith, switchProject } = fixture()
   let name = 'first'
   editor.hasUnfinishedEditsNow = () => true
   editor.inputsNow = () => new Map([['create-feature', name]])
   let isReplaced: boolean | undefined
-  const leave = closing.withDirtyGuard(async () => {
+  const leave = switchProject(async decision => {
     name = 'second'
-    isReplaced = await replaceWith({ id: 'two' })
+    isReplaced = await replaceWith({ id: 'two' }, decision)
   })
   await vi.waitFor(() => expect(closing.questionNow()).not.toBeNull())
   closing.answer('discard')
@@ -433,13 +470,13 @@ it('asks again about a draft that changed after it was discarded', async () => {
 })
 
 it('asks once about input that no file has before another project opens', async () => {
-  const { closing, editor, replaceWith } = fixture()
+  const { closing, editor, replaceWith, switchProject } = fixture()
   // A draft in Create Feature stays in its pane, whatever the pane finishes.
   editor.hasUnfinishedEditsNow = () => true
   editor.inputsNow = () => new Map([['create-feature', 'name']])
   let isReplaced: boolean | undefined
-  const leave = closing.withDirtyGuard(async () => {
-    isReplaced = await replaceWith({ id: 'two' })
+  const leave = switchProject(async decision => {
+    isReplaced = await replaceWith({ id: 'two' }, decision)
   })
   await vi.waitFor(() => expect(closing.questionNow()).not.toBeNull())
   closing.answer('discard')

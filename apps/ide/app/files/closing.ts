@@ -1,3 +1,4 @@
+import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { createMemo, onCleanup, onSettled } from '@solidjs/signals'
 import type { IdeDocuments } from './useIdeDocuments'
 import type { useProjectWorkspace } from '~/project/useProjectWorkspace'
@@ -63,17 +64,14 @@ type State =
   | { readonly name: 'applying'; readonly request: Request; readonly question: UnsavedQuestion }
 
 /** What the user gave up, or null if everything was saved. */
-type Decision = { readonly discarded: DiscardedEdits | null }
+type Decision = { discarded: DiscardedEdits | null }
 
 /** Gets the edits that the user chose to discard. */
 type GuardedAction = (discarded?: DiscardedEdits) => void | Promise<void>
 
 export type ClosingOptions = {
   lifetime: Pick<ProjectLifetime, 'onEnd'>
-  workspace: Pick<
-    ReturnType<typeof useProjectWorkspace>,
-    'projectNow' | 'onFolderMissing' | 'onReplace'
-  >
+  workspace: Pick<ReturnType<typeof useProjectWorkspace>, 'setClosing'>
   documents: IdeDocuments
   editor: Pick<
     EditorFiles,
@@ -119,10 +117,8 @@ export function createClosing(options: ClosingOptions) {
   /** Tabs to close later, and those that close now. */
   let waiting: Batch[] = []
   let current: Batch | null = null
-  /** What the user gave up for the commands that run now. Edits made since then aren't in it. */
-  let givenUp: DiscardedEdits | null = null
-  /** How many run. A second project can be chosen while one loads. */
-  let running = 0
+  // Autosave skips edits that a command is about to discard. Consent belongs to that command alone.
+  const exclusions = new Set<Decision>()
 
   function setState(next: State): void {
     state.set(next)
@@ -159,9 +155,10 @@ export function createClosing(options: ClosingOptions) {
   }
 
   /** The same, if there are any. Returns false if one fails, and tells the user. */
-  async function finishEdits(): Promise<boolean> {
+  async function finishEdits(flushFiles = false): Promise<boolean> {
     try {
       if (hasUnfinishedEditsNow()) await flushEdits()
+      else if (flushFiles) await documents.controller.flush()
       return true
     } catch (error) {
       fail('Could not finish pending edits', error)
@@ -194,13 +191,13 @@ export function createClosing(options: ClosingOptions) {
   /** Asks until the user has decided about everything. Returns null if something has to stay. */
   async function decide(
     request: Request,
-    discarded: DiscardedEdits | null = null
+    decision: Decision = { discarded: null }
   ): Promise<Decision | null> {
     const { scope, batch } = request
-    const undecided = () => undecidedNow(scope, discarded)
+    const undecided = () => undecidedNow(scope, decision.discarded)
     /** If an answer fails, it needs another one, even if nothing is unsaved any more. */
     let mustAsk = request.isTyping ?? false
-    if (state.now.name !== 'idle') return mustAsk || !undecided().isEmpty ? null : { discarded }
+    if (state.now.name !== 'idle') return mustAsk || !undecided().isEmpty ? null : decision
     try {
       while (mustAsk || !undecided().isEmpty) {
         const question = questionOf(request, mustAsk)
@@ -213,13 +210,15 @@ export function createClosing(options: ClosingOptions) {
           if (!batch && (mustAsk || undecided().files.length)) return null
         } else {
           const edits = new DiscardedEdits(unsavedWork.filesNow(scope), draftsNow(scope))
+          decision.discarded = edits
           mustAsk = !(await request.discard(edits))
-          discarded = mustAsk ? null : edits
+          if (!batch && mustAsk) return null
+          if (mustAsk) decision.discarded = null
         }
         if (state.now.request !== request) return null
       }
       await request.finish?.()
-      return { discarded }
+      return decision
     } finally {
       if (state.now.request === request) setState({ name: 'idle' })
       void closeWaiting()
@@ -356,7 +355,12 @@ export function createClosing(options: ClosingOptions) {
     if (state.now.request?.batch) cancel()
   }
   // Before the command that ends the project returns.
-  onCleanup(options.lifetime.onEnd(keepTabs))
+  onCleanup(
+    options.lifetime.onEnd(() => {
+      exclusions.clear()
+      keepTabs()
+    })
+  )
 
   // Files and the project
 
@@ -377,74 +381,145 @@ export function createClosing(options: ClosingOptions) {
       ? saveAll()
       : saveFiles(undecided)
 
+  /** Nothing is unsaved by then, so a full disk or blocked storage doesn't keep the user here. */
+  async function storeBeforeLeaving(): Promise<void> {
+    try {
+      await recovery.storeNow()
+    } catch (error) {
+      fail('Could not store workspace recovery', error)
+    }
+  }
+
   /** For autosave. */
   async function saveAllDirty(): Promise<void> {
     if (state.now.name === 'applying' || !isDirtyNow()) return
-    await saveUndecided(() => undecidedNow('everything', givenUp).files)
+    await saveUndecided(() => {
+      const files = unsavedWork.filesNow('everything')
+      if (!exclusions.size) return files
+      const pending = [...exclusions]
+      return files.filter(file => !pending.some(answer => answer.discarded?.includes(file)))
+    })
   }
 
-  /** Asks about everything. The project keeps its recovery copy unless the user agrees. */
-  async function decideAll(
-    request: Pick<Request, 'title' | 'description' | 'allowSave' | 'isTyping'>,
-    discarded?: DiscardedEdits | null
-  ): Promise<Decision | null> {
-    let decision: Decision | null = null
-    let hasDiscarded = false
-    try {
-      decision = await decide(
+  /** One command owns its answers until it leaves the project or gives up. */
+  function createDecision() {
+    const { signal } = documents.controller
+    const answer: Decision = { discarded: null }
+    const readyNow = () => undecidedNow('everything', answer.discarded).isEmpty
+
+    async function ask(request: Pick<Request, 'title' | 'description' | 'allowSave' | 'isTyping'>) {
+      const decision = await decide(
         {
           ...request,
           scope: 'everything',
           async save(undecided) {
-            const isSaved = await saveUndecided(undecided)
-            return (await finishEdits()) && isSaved
+            const saved = await saveUndecided(undecided)
+            return (await finishEdits()) && saved
           },
           async discard(edits) {
-            hasDiscarded = true
-            await recovery.discard(edits)
-            await finishEdits()
-            return true
+            exclusions.add(answer)
+            try {
+              await recovery.discard(edits)
+            } catch (error) {
+              fail('Could not discard changes', error)
+              throw error
+            }
+            return finishEdits()
           }
         },
-        discarded
+        answer
       )
-      return decision
-    } finally {
-      // The user can discard and then cancel, if there were newer edits. Discarding can also fail.
-      if (!decision && hasDiscarded) await recovery.resumeDiscarded()
+      return !!decision && !signal.aborted
+    }
+
+    async function release() {
+      if (!exclusions.delete(answer)) return
+      if (!signal.aborted && !exclusions.size && isDirtyNow()) {
+        try {
+          await recovery.resumeDiscarded()
+        } catch (error) {
+          fail('Could not store workspace recovery', error)
+        }
+      }
+    }
+
+    async function before(typing: boolean, title: string, description: string, allowSave: boolean) {
+      if (typing && !(await finishEdits())) return false
+      if (signal.aborted) return false
+      if (readyNow()) return true
+      if (!(await ask({ title, description, allowSave }))) return false
+      if (!answer.discarded) await storeBeforeLeaving()
+      return true
+    }
+
+    async function confirm(target: OpenedProject | 'missing' | 'catalog') {
+      if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
+      if (signal.aborted) return false
+      const question =
+        target === 'missing'
+          ? {
+              title: 'Project folder missing',
+              description:
+                'The project folder was moved or deleted. Close the project and discard unsaved changes?',
+              allowSave: false
+            }
+          : {
+              title: 'Unsaved changes',
+              description:
+                target === 'catalog'
+                  ? SAVE_FIRST
+                  : 'You changed files while the other project was loading. Save them before continuing?',
+              allowSave: true
+            }
+      if (!(await ask(question))) return false
+      // Nothing can be written to a folder that is gone.
+      if (target === 'missing') return true
+      await storeBeforeLeaving()
+      if (signal.aborted) return false
+      return (await finishEdits(true)) && !signal.aborted
+    }
+
+    return {
+      get discarded() {
+        return answer.discarded
+      },
+      ask,
+      // A clean browser picker must still open in the click handler.
+      before(
+        title = 'Unsaved changes',
+        description = SAVE_FIRST,
+        allowSave = true
+      ): true | Promise<boolean> {
+        const typing = hasUnfinishedEditsNow()
+        return typing || !readyNow() ? before(typing, title, description, allowSave) : true
+      },
+      confirm,
+      readyNow,
+      release,
+      reportCleanup(error: unknown) {
+        while (error instanceof AggregateError && error.errors.length === 1) error = error.errors[0]
+        fail('Could not finish closing the previous workspace', error)
+      }
     }
   }
 
-  /** Runs `action`, and asks first if there are unsaved changes. Returns whether it ran. */
+  workspace.setClosing(createDecision)
+
   async function withDirtyGuard(
     action: GuardedAction,
-    title = 'Unsaved changes',
-    description = SAVE_FIRST,
-    allowSave = true
+    title?: string,
+    description?: string,
+    allowSave?: boolean
   ): Promise<boolean> {
-    // Browser file pickers only open shortly after a click, so wait only if edits are pending.
-    if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
-    let discarded: DiscardedEdits | null = null
-    if (!undecidedNow('everything', null).isEmpty) {
-      const decision = await decideAll({ title, description, allowSave })
-      if (!decision) return false
-      discarded = decision.discarded
-      // Otherwise the copy from before the save comes back when the project opens again.
-      if (!discarded) await recovery.storeNow()
-    }
-    const project = documents.controller.captureOperation(() => workspace.projectNow() !== null)
-    givenUp = discarded
-    running++
+    const decision = createDecision()
     try {
-      await (discarded ? action(discarded) : action())
+      const allowed = decision.before(title, description, allowSave)
+      if (allowed !== true && !(await allowed)) return false
+      await (decision.discarded ? action(decision.discarded) : action())
+      return true
     } finally {
-      if (--running === 0) {
-        const hasGivenUp = discarded !== null || givenUp !== null
-        givenUp = null
-        if (hasGivenUp && project.isCurrent() && isDirtyNow()) await recovery.resumeDiscarded()
-      }
+      await decision.release()
     }
-    return true
   }
 
   /** The same for some files. It saves no others, and their recovery copies stay. */
@@ -494,50 +569,21 @@ export function createClosing(options: ClosingOptions) {
     description: string,
     flushLast = false
   ): Promise<boolean> {
-    givenUp = null
-    do {
-      const isTyping = flushLast && hasUnfinishedEditsNow()
-      const decision = await decideAll({ title, description, allowSave: true, isTyping }, givenUp)
-      if (!decision) return false
-      givenUp = decision.discarded
-      if (!givenUp) await recovery.storeNow()
-      if (flushLast || hasUnfinishedEditsNow()) await flushEdits()
-    } while (!undecidedNow('everything', givenUp).isEmpty)
-    return true
+    const decision = createDecision()
+    let leaving = false
+    try {
+      do {
+        const isTyping = flushLast && hasUnfinishedEditsNow()
+        if (!(await decision.ask({ title, description, allowSave: true, isTyping }))) return false
+        if (!decision.discarded) await storeBeforeLeaving()
+        if (flushLast || hasUnfinishedEditsNow()) await flushEdits()
+      } while (!decision.readyNow())
+      leaving = true
+      return true
+    } finally {
+      if (!leaving) await decision.release()
+    }
   }
-
-  // Saving would recreate the deleted folder, so offer only discard or keep editing.
-  workspace.onFolderMissing(close =>
-    withDirtyGuard(
-      close,
-      'Project folder missing',
-      'The project folder was moved or deleted. Close the project and discard unsaved changes?',
-      false
-    )
-  )
-
-  // The next project is ready. The current one could be edited while it loaded. What the user gave
-  // up before doesn't count.
-  workspace.onReplace(async () => {
-    if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
-    do {
-      const decision = await decideAll(
-        {
-          title: 'Unsaved changes',
-          description:
-            'You changed files while the other project was loading. Save them before continuing?',
-          allowSave: true
-        },
-        givenUp
-      )
-      if (!decision) return false
-      givenUp = decision.discarded
-      // This takes a moment, and the user can edit meanwhile.
-      await recovery.storeNow()
-      if (hasUnfinishedEditsNow() && !(await finishEdits())) return false
-    } while (!undecidedNow('everything', givenUp).isEmpty)
-    return true
-  })
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {
     if (!isDirtyNow()) return

@@ -34,6 +34,7 @@ export function defineDocumentEditor<
   Props extends object
 >(options: {
   kind: Tab['kind']
+  paneLifetime?: 'keep' | 'close'
   title: string
   icon: string
   actionId: string
@@ -50,6 +51,7 @@ export function defineDocumentEditor<
   const { kind, title, icon, actionId, category, createTab } = options
   return {
     kind,
+    paneLifetime: options.paneLifetime ?? 'keep',
     keybindings: title,
     tab: { icon, titlePrefix: title, editable: true, restore: createTab },
     categories: [category],

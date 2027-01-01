@@ -1,3 +1,4 @@
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { editorServices } from '../../../test/editorServices'
 import { savesBytes, savesText } from '../../../test/savedFiles'
 import { createLifetime } from '~/shared/owner'
@@ -333,11 +334,7 @@ describe('Spatial feature ownership', () => {
     await vi.waitFor(() => expect(saveBytes).toHaveBeenCalledOnce())
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath(oldPath, newPath, {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: workspace.remapPath
-      })
+      workspace.controller.withMoveReservation(oldPath, newPath, renameOnDisk)
     ).rejects.toThrow('finish its operation')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finishSave()
@@ -350,12 +347,9 @@ describe('Spatial feature ownership', () => {
     const renameGate = new Promise<void>(resolve => {
       finishRename = resolve
     })
-    const renaming = workspace.controller.renamePath(oldPath, newPath, {
-      renameOnDisk: async () => {
-        await renameGate
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation(oldPath, newPath, async () => {
+      await renameGate
+      workspace.remapPath(oldPath, newPath)
     })
     await vi.advanceTimersByTimeAsync(500)
     expect(publishBinaryOverlay).not.toHaveBeenCalled()
@@ -408,15 +402,12 @@ describe('Spatial feature ownership', () => {
     const renameGate = new Promise<void>(resolve => {
       finishRename = resolve
     })
-    const renaming = workspace.controller.renamePath(oldPath, newPath, {
-      renameOnDisk: async () => {
-        await renameGate
-      },
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation(oldPath, newPath, async () => {
+      await renameGate
+      workspace.remapPath(oldPath, newPath)
     })
     let closed = false
-    workspace.closeTab(tab.id)
+    workspace.closeTab(tab.id, new DiscardedEdits([resource]))
     const closing = host.close(tab.id).then(() => {
       closed = true
     })
@@ -449,17 +440,13 @@ describe('Spatial feature ownership', () => {
     withdrawal.gate = new Promise<void>(resolve => {
       finishWithdrawal = resolve
     })
-    workspace.closeTab(reopened.id)
+    workspace.closeTab(reopened.id, new DiscardedEdits([reopenedResource]))
     const secondClosing = host.close(reopened.id)
     await vi.advanceTimersByTimeAsync(0)
     expect(published.at(-1)).toEqual({ path: newPath, dirty: false })
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath(newPath, oldPath, {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: workspace.remapPath
-      })
+      workspace.controller.withMoveReservation(newPath, oldPath, renameOnDisk)
     ).rejects.toThrow('finish closing')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finishWithdrawal()
@@ -508,11 +495,7 @@ describe('Spatial feature ownership', () => {
     )
     const renameOnDisk = vi.fn(async () => {})
     await expect(
-      workspace.controller.renamePath('Behavior', 'Moved', {
-        renameOnDisk,
-        publishMutation: async () => {},
-        remap: () => {}
-      })
+      workspace.controller.withMoveReservation('Behavior', 'Moved', renameOnDisk)
     ).rejects.toThrow('finish its edit')
     expect(renameOnDisk).not.toHaveBeenCalled()
     finish()
@@ -635,10 +618,9 @@ describe('Spatial feature ownership', () => {
       documents.set('Behavior/worldgen/structures/room.json', documents.get(tab.path)!)
       documents.delete(tab.path)
     })
-    const renaming = workspace.controller.renamePath('BP', 'Behavior', {
-      renameOnDisk,
-      publishMutation: async () => {},
-      remap: workspace.remapPath
+    const renaming = workspace.controller.withMoveReservation('BP', 'Behavior', async () => {
+      await renameOnDisk()
+      workspace.remapPath('BP', 'Behavior')
     })
     await vi.waitFor(() => expect(renameOnDisk).toHaveBeenCalledOnce())
     await editor.updateStructure(['max_depth'], 4)
@@ -680,14 +662,18 @@ describe('Spatial feature ownership', () => {
     const renameOnDisk = vi.fn(async () => {})
     const publishMutation = vi.fn(async () => {})
     const remap = vi.fn()
+    const rename = (from: string, to: string) =>
+      workspace.controller.withMoveReservation(from, to, async () => {
+        await renameOnDisk()
+        remap(from, to)
+        await publishMutation()
+      })
     for (const [from, to] of [
       ['worlds', 'moved'],
       ['worlds/demo/db/000001.ldb', 'worlds/demo/db/000002.ldb'],
       ['other', 'worlds/demo/replaced']
     ]) {
-      await expect(
-        workspace.controller.renamePath(from!, to!, { renameOnDisk, publishMutation, remap })
-      ).rejects.toThrow('Close the World editor')
+      await expect(rename(from!, to!)).rejects.toThrow('Close the World editor')
     }
     expect(renameOnDisk).not.toHaveBeenCalled()
     expect(publishMutation).not.toHaveBeenCalled()
@@ -697,29 +683,13 @@ describe('Spatial feature ownership', () => {
     expect(resource.revision.value).toBe(revision)
     expect(resource.dirty.value).toBe(true)
     // Unrelated assets remain renameable while the database is open.
-    await workspace.controller.renamePath('RP/a.png', 'RP/b.png', {
-      renameOnDisk,
-      publishMutation,
-      remap
-    })
+    await rename('RP/a.png', 'RP/b.png')
     workspace.closeTab(first.id)
     await host.close(first.id)
-    await expect(
-      workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {
-        renameOnDisk,
-        publishMutation,
-        remap
-      })
-    ).rejects.toThrow('Close the World editor')
-    workspace.closeTab(sibling.id)
+    await expect(rename('worlds/demo', 'worlds/renamed')).rejects.toThrow('Close the World editor')
+    workspace.closeTab(sibling.id, new DiscardedEdits([resource]))
     await host.close(sibling.id)
-    await expect(
-      workspace.controller.renamePath('worlds/demo', 'worlds/renamed', {
-        renameOnDisk,
-        publishMutation,
-        remap
-      })
-    ).resolves.toBeUndefined()
+    await expect(rename('worlds/demo', 'worlds/renamed')).resolves.toBeUndefined()
     expect(renameOnDisk).toHaveBeenCalledTimes(2)
   })
 

@@ -34,7 +34,6 @@ import {
 } from '../libraryCatalog'
 import type { CreateProjectResult, LibraryCreateRequest } from '../libraryTypes'
 import type { Accessor } from '@solidjs/signals'
-import type { FileActionOptions } from '~/shell/actions/fileActions'
 import type { useProjectWorkspace } from '../../useProjectWorkspace'
 import type { useIdeFileIntake } from '~/files/useIdeFileIntake'
 import type { ProjectPackIcon } from '../useProjectPackIcons'
@@ -74,7 +73,6 @@ export type LibraryDependencies = {
     create(request: LibraryCreateRequest): Promise<CreateProjectResult>
   }
   files: { readonly intake: Pick<ReturnType<typeof useIdeFileIntake>, 'pick'> }
-  shell: Pick<FileActionOptions, 'withDirtyGuard'>
 }
 
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
@@ -106,7 +104,7 @@ export function ProjectLibrary(props: { session: LibraryDependencies }) {
   })
   const openFolder = (handle?: FileSystemDirectoryHandle) => {
     const { openFolder } = workspace()
-    void props.session.shell.withDirtyGuard(() => openFolder(handle))
+    void openFolder(handle)
   }
   const openFiles = () => void props.session.files.intake.pick()
   const linkLibrary = () => void workspace().linkLibrary()

@@ -49,7 +49,11 @@ function draftOver(
     sidebarHost: {
       readText: async (path: string) => (files.has(path) ? await fs.readText(path) : null)
     },
-    languageService: { connection: createSignal({} as LanguageServerConnection)[0] },
+    queries: {
+      connection: createSignal({} as LanguageServerConnection)[0],
+      indexReady: () => true,
+      indexError: () => null
+    },
     toolkits: agentToolkits
   } as unknown as Parameters<typeof createIdeAgentWorkspace>[0])
   live.listFiles = async () => [...files.keys()]
