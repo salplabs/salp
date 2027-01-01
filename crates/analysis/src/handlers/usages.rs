@@ -369,13 +369,22 @@ impl Analysis {
         let Some(index) = self.project_index_handle(uri) else {
             return places;
         };
-        let lines = &doc.effective_snapshot().line_index;
+        let snapshot = doc.effective_snapshot();
         // Only a file that declares a lens has to be parsed for it.
-        let json = std::cell::LazyCell::new(|| self.indexed_json(&path));
+        let json = std::cell::LazyCell::new(|| {
+            let file = self.project.as_ref()?.file(&path)?;
+            doc.matches_content(file.revision(&self.db))
+                .then(|| IndexedJson::read(&self.db, file))
+        });
         index.lens_places(&path, |row, pointer, value| {
-            let Some(json) = &*json else { return };
-            if let Some(span) = json.place_of(pointer, value) {
-                let range = byte_range_with_index(&doc.text, span, lines);
+            let span = match &*json {
+                Some(json) => json.place_of(pointer, value),
+                None => snapshot.json_document_of(&doc.text).and_then(|document| {
+                    super::navigation::typed_value_range(document, pointer, value)
+                }),
+            };
+            if let Some(span) = span {
+                let range = byte_range_with_index(&doc.text, span, &snapshot.line_index);
                 places.push(lsp_types::CodeLens {
                     range,
                     command: None,
@@ -542,6 +551,25 @@ mod lens_tests {
             [Some(1)]
         );
         assert!(a.document(uri).unwrap().analysis.get().is_none());
+    }
+
+    #[test]
+    fn lens_uses_the_text_of_each_open_uri() {
+        let mut a = fixture(1);
+        let uri = "file:///lens/BP/entities/a.json";
+        let alias = "file:///lens/BP/entities/%61.json";
+        let source = format!("          {}", a.document(uri).unwrap().text.as_ref());
+        a.open_document(alias.into(), "json".into(), 1, source, true);
+        for uri in [uri, alias] {
+            let text = &a.document(uri).unwrap().text;
+            let places = a.lens_places(uri);
+            assert_eq!(places.len(), 1);
+            assert_eq!(
+                places[0].range.start.character as usize,
+                text.find("demo:cat").unwrap(),
+                "{uri}"
+            );
+        }
     }
 
     #[test]
