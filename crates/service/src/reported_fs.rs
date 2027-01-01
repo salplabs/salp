@@ -224,6 +224,12 @@ impl ProjectFs for ReportedFs {
     ) -> FsFuture<'a, Vec<Option<FsMetadata>>> {
         self.inner.metadata_batch(paths)
     }
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        self.inner.read_dir_with_links(path)
+    }
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>> {
         self.inner.read_dir(path)
     }

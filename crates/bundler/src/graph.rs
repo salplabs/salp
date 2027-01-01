@@ -584,8 +584,8 @@ impl EntryGraph {
         &self.payloads[id].effective
     }
 
-    /// Folders below the observed roots whose listings a stamp must check.
-    pub fn listed_subfolders(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+    /// Subfolders per search, or `None` if links prevent reuse by timestamps.
+    pub fn listed_subfolders(&self) -> impl Iterator<Item = Option<&[Utf8PathBuf]>> {
         let topology = &self.topology;
         let globs = topology
             .glob_nodes
@@ -597,7 +597,7 @@ impl EntryGraph {
             .flat_map(move |&id| &topology.edges[id].dynamic_roots);
         globs
             .chain(dynamic)
-            .flat_map(|listing| listing.subfolders.iter())
+            .map(|listing| listing.subfolders.as_deref())
     }
 
     /// Every `(path, subtree)` observation owned by this entry graph.

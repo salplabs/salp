@@ -25,6 +25,13 @@ struct ReadLog {
 impl ProjectFs for ReadLog {
     salp_fs::delegate_project_fs!(inner; write, metadata, remove_file, create_dir_all, remove_dir_all, exists, is_dir, read_dir);
 
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<salp_fs::DirEntry>, bool)> {
+        self.inner.read_dir_with_links(path)
+    }
+
     fn canonicalize<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, camino::Utf8PathBuf> {
         self.inner.canonicalize(path)
     }
@@ -527,4 +534,32 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
             .await
             .unwrap()
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_glob_sees_a_repaired_link_without_a_folder_edit() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/features/new.ts\n");
+    write(
+        root,
+        "BP/scripts/main.ts",
+        r#"console.log(import.meta.globEager("./features/*.ts"));"#,
+    );
+    write(root, "BP/scripts/features/a.ts", "export const a = 1;");
+    std::os::unix::fs::symlink(
+        "../../../shared/plugin.ts",
+        root.join("BP/scripts/features/new.ts"),
+    )
+    .unwrap();
+    std::fs::File::open(root.join("BP/scripts/features"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    build(root).await;
+    assert!(!outputs(root)["BP/scripts/main.js"].contains("new.ts"));
+    write(root, "shared/plugin.ts", "export const added = 2;");
+    build(root).await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("./features/new.ts"));
 }

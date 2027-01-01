@@ -1232,12 +1232,20 @@ impl ProjectFs for NativeFs {
     }
 
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>> {
+        Box::pin(async move { Ok(self.read_dir_with_links(path).await?.0) })
+    }
+
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
         Box::pin(async move {
             let full = self.resolve(path)?;
             let rel = path.to_owned();
             // Keep directory iteration on one blocking task rather than
             // spawning two blocking tasks per entry (`next_entry` + `file_type`).
             tokio::task::spawn_blocking(move || {
+                let mut links = false;
                 let mut entries = Vec::new();
                 for entry in std::fs::read_dir(&full)
                     .map_err(|e| FsError::from_io(rel.clone(), "read directory", e))?
@@ -1250,6 +1258,7 @@ impl ProjectFs for NativeFs {
                         .file_type()
                         .map_err(|e| FsError::from_io(rel.clone(), "read directory", e))?;
                     let is_dir = if file_type.is_symlink() {
+                        links = true;
                         match std::fs::metadata(entry.path()) {
                             Ok(metadata) => metadata.is_dir(),
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -1273,7 +1282,7 @@ impl ProjectFs for NativeFs {
                     });
                 }
                 entries.sort_by(|a, b| a.name.cmp(&b.name));
-                Ok(entries)
+                Ok((entries, links))
             })
             .await
             .map_err(|error| FsError::Other(format!("read directory task failed: {error}")))?

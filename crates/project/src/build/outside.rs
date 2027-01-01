@@ -72,7 +72,9 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
     for (entry, observed) in host.capture.script_observations() {
         let graph = host.capture.script_graph(entry);
         if let Some(graph) = graph {
-            listed.extend(graph.listed_subfolders());
+            for subfolders in graph.listed_subfolders() {
+                listed.extend(subfolders?);
+            }
         }
         for (path, subtree) in observed {
             if *subtree {

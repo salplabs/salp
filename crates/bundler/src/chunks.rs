@@ -45,7 +45,7 @@ pub(super) fn dynamic_root(
 #[derive(Clone, Debug, Default)]
 pub(super) struct Listing {
     pub root: Utf8PathBuf,
-    pub subfolders: std::sync::Arc<[Utf8PathBuf]>,
+    pub subfolders: Option<std::sync::Arc<[Utf8PathBuf]>>,
 }
 
 pub(super) async fn candidates(
@@ -54,7 +54,7 @@ pub(super) async fn candidates(
     observed: &mut Vec<Listing>,
 ) -> Result<BTreeSet<Utf8PathBuf>, BundleError> {
     let mut pending = vec![root.to_owned()];
-    let mut subfolders = Vec::new();
+    let mut subfolders = Some(Vec::new());
     let mut visited = BTreeSet::new();
     let mut files = BTreeSet::new();
     while let Some(directory) = pending.pop() {
@@ -66,18 +66,23 @@ pub(super) async fn candidates(
         if !visited.insert(canonical) {
             continue;
         }
-        let entries = match fs.read_dir(&directory).await {
+        let (entries, links) = match fs.read_dir_with_links(&directory).await {
             Ok(entries) => entries,
             Err(salp_fs::FsError::NotFound { .. }) => continue,
             Err(error) => return Err(error.into()),
         };
+        if links {
+            subfolders = None;
+        }
         for entry in entries {
             if entry.is_dir {
                 if !matches!(
                     entry.name.as_str(),
                     "node_modules" | ".git" | "__salp_chunks"
                 ) {
-                    subfolders.push(entry.path.clone());
+                    if let Some(subfolders) = &mut subfolders {
+                        subfolders.push(entry.path.clone());
+                    }
                     pending.push(entry.path);
                 }
             } else {
@@ -87,7 +92,7 @@ pub(super) async fn candidates(
     }
     observed.push(Listing {
         root: root.to_owned(),
-        subfolders: subfolders.into(),
+        subfolders: subfolders.map(Into::into),
     });
     Ok(files)
 }

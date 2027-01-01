@@ -465,6 +465,15 @@ pub trait ProjectFs: Send + Sync {
     /// List immediate children (names only, not recursive).
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>>;
 
+    /// A listing and whether it may contain links, even broken ones left out
+    /// of the listing. Their targets can change without a folder timestamp.
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        Box::pin(async move { Ok((self.read_dir(path).await?, true)) })
+    }
+
     /// Recursively collect all file paths under `root` (files only).
     fn walk_files<'a>(&'a self, root: &'a Utf8Path) -> FsFuture<'a, Vec<Utf8PathBuf>> {
         Box::pin(async move {

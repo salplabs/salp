@@ -854,6 +854,12 @@ impl ProjectFs for SourceFs {
     ) -> FsFuture<'a, Vec<Option<Utf8PathBuf>>> {
         self.inner.canonicalize_batch(paths)
     }
+    fn read_dir_with_links<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+    ) -> FsFuture<'a, (Vec<DirEntry>, bool)> {
+        self.inner.read_dir_with_links(path)
+    }
     fn read_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<DirEntry>> {
         self.inner.read_dir(path)
     }
