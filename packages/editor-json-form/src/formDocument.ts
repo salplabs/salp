@@ -1395,8 +1395,13 @@ export class FormDocument {
       }
     }
     let row = this.rows.of(entry)
-    // The outermost group has no row, but its problems are at the top.
-    if (row === NONE && entry === this.root && this.rows.kind[0] === PROBLEM) row = 0
+    // The outermost group has no row, but its problems are at the top, below the first comments.
+    if (row === NONE && entry === this.root) {
+      const { kind, count } = this.rows
+      let first = 0
+      while (first < count && kind[first] === COMMENT) first++
+      if (first < count && kind[first] === PROBLEM) row = first
+    }
     // Numbers that share a row have none of their own.
     if (row === NONE && entry > 0) row = this.rows.of(tape.parent(entry))
     if (isActive) this.activate(row)

@@ -458,6 +458,15 @@ describe('edits', () => {
     expect(view.active).toBe(0)
   })
 
+  it('goes on from a problem of the whole file below a comment', () => {
+    const { form: view } = form('// note\n{"a": 1, "b": 2}', { comments: true })
+    view.setIssues(
+      new Map(['', '/b'].map(at => [at, [{ message: 'Wrong', severity: 'error' as const }]]))
+    )
+    const visited = [1, 2, 3].map(() => view.reveal(view.nextProblem()))
+    expect(visited).toEqual([1, row(view, '/b'), 1])
+  })
+
   it('never gives an answer to a value that came after the question', () => {
     const { form: view, document } = form({ a: { x: 1 }, b: { y: 1 } })
     const wanted = view.wanted(0, 10)
