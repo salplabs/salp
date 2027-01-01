@@ -1,5 +1,5 @@
 //! Pure builtin transformations shared by the registry and direct graph evaluation.
-use crate::{ArrayMerge, ContentKind, ModuleContent, TransformCx};
+use crate::{ContentKind, ModuleContent, TransformCx};
 use salp_json::EditedValue;
 use salp_project_config::builtins::BuiltinTransformer;
 use serde_json::Value;
@@ -97,17 +97,6 @@ pub fn omit(
     Ok(content)
 }
 
-fn array_merge_from_options(options: &BTreeMap<String, Value>) -> ArrayMerge {
-    let opt = options
-        .get("array")
-        .or_else(|| options.get("replace_arrays"));
-    match opt {
-        Some(Value::Bool(true)) => ArrayMerge::Replace,
-        Some(Value::String(s)) if s == "replace" || s == "true" => ArrayMerge::Replace,
-        _ => ArrayMerge::Concat,
-    }
-}
-
 fn should_omit(options: &BTreeMap<String, Value>) -> bool {
     match options.get("omit") {
         Some(Value::Bool(true)) => true,
@@ -152,7 +141,7 @@ where
     if content.kind() != crate::ContentKind::Json {
         return Err(TransformError("expected JSON content".into()));
     }
-    let replace_arrays = array_merge_from_options(options) == ArrayMerge::Replace;
+    let replace_arrays = options.get("array").and_then(Value::as_str) == Some("replace");
     let omit_deps = should_omit(options);
 
     // Deno: result = baseFirst ? {} : merge({}, fileContent). The file is

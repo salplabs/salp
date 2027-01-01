@@ -18,8 +18,8 @@
     "published": ["b.json", "bee.json", "c.json"]
   },
   {
-    "name": "lists join although an older name of the option replaced them",
-    "comment": "@import<replace_arrays=true>(./a.json)",
+    "name": "lists join after turning off replacement",
+    "comment": "@import<array=replace>(./a.json)",
     "file": "./a.json",
     "change": { "replacesLists": false },
     "expected": "@import(./a.json)",
