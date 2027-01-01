@@ -320,13 +320,14 @@ fn prepare_edits_with_interning<const INTERN_BATCHES: bool>(
             // while keeping the allocation-free lookup setup for tiny edits.
             let mut interner =
                 (INTERN_BATCHES && sy_edits.len() > 4).then(PaletteInterner::default);
+            let mut secondary = None;
             for edit in sy_edits {
                 let lx = mod_floor(edit.x, 16) as usize;
                 let ly = mod_floor(edit.y, SUBCHUNK_AXIS as i32) as usize;
                 let lz = mod_floor(edit.z, 16) as usize;
                 let palette_index = match (&edit.block, edit.palette_index) {
                     (Some(entry), _) => match &mut interner {
-                        Some(interner) => interner.intern(&mut sub, &entry.compound)?,
+                        Some(interner) => interner.intern(&mut sub.layers[0], &entry.compound)?,
                         None => intern_block(&mut sub.layers[0], &entry.compound)?,
                     },
                     (None, WorldBlockEdit::ANY) => {
@@ -343,10 +344,14 @@ fn prepare_edits_with_interning<const INTERN_BATCHES: bool>(
                     }
                 };
                 if let Some(data) = &edit.voxel_data {
+                    let index = interner
+                        .as_ref()
+                        .map(|_| secondary.get_or_insert_with(PaletteInterner::default));
                     if set_secondary(
                         &mut sub,
                         lx * 256 + lz * 16 + ly,
                         data.secondary_block.as_deref(),
+                        index,
                     )? {
                         changed = true;
                         changed_voxels[lx * 16 + lz] |= 1 << ly;
@@ -394,6 +399,7 @@ fn set_secondary(
     sub: &mut SubChunk,
     position: usize,
     block: Option<&salp_protocol::BlockDefinition>,
+    interner: Option<&mut PaletteInterner<'_>>,
 ) -> Result<bool, WorldEditError> {
     use salp_bedrock_formats::NbtTag;
     if sub.layers.len() == 1 {
@@ -411,7 +417,10 @@ fn set_secondary(
             WorldPaletteEntry::try_from(block).map_err(|error| WorldEditError::SubChunkEncode {
                 message: error.to_string(),
             })?;
-        intern_block(layer, &entry.compound)?
+        match interner {
+            Some(interner) => interner.find_or_append(layer, &entry.compound)?,
+            None => intern_block(layer, &entry.compound)?,
+        }
     } else if let Some(index) = layer.palette.iter().position(
         |entry| matches!(entry.get("name"), Some(NbtTag::String(name)) if name == "minecraft:air"),
     ) {
@@ -577,7 +586,7 @@ pub fn read_blocks(
     })
 }
 
-/// Find-or-append `compound` on the primary layer's palette.
+/// Find or append entries in one layer's palette.
 ///
 /// Equality compares the serialized NBT form so unknown extra tags keep two
 /// visually identical entries distinct, matching Bedrock's own behaviour.
@@ -607,10 +616,23 @@ fn same_bytes(a: &NbtCompound, b: &NbtCompound) -> bool {
         })
 }
 
+#[cfg(test)]
+thread_local! {
+    static CANDIDATE_ENCODINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn encode_candidate(entry: &NbtCompound) -> Result<Vec<u8>, WorldEditError> {
+    #[cfg(test)]
+    CANDIDATE_ENCODINGS.set(CANDIDATE_ENCODINGS.get() + 1);
+    salp_bedrock_formats::nbt::write_nbt(entry).map_err(|error| WorldEditError::SubChunkEncode {
+        message: format!("existing palette entry failed to serialize: {error}"),
+    })
+}
+
 impl<'e> PaletteInterner<'e> {
     fn intern(
         &mut self,
-        sub: &mut SubChunk,
+        layer: &mut crate::BlockLayer,
         compound: &'e NbtCompound,
     ) -> std::result::Result<u16, WorldEditError> {
         for &(candidate, index) in self.recent.iter().flatten() {
@@ -618,7 +640,7 @@ impl<'e> PaletteInterner<'e> {
                 return Ok(index);
             }
         }
-        let index = self.find_or_append(sub, compound)?;
+        let index = self.find_or_append(layer, compound)?;
         self.recent.rotate_right(1);
         self.recent[0] = Some((compound, index));
         Ok(index)
@@ -626,7 +648,7 @@ impl<'e> PaletteInterner<'e> {
 
     fn find_or_append(
         &mut self,
-        sub: &mut SubChunk,
+        layer: &mut crate::BlockLayer,
         compound: &NbtCompound,
     ) -> std::result::Result<u16, WorldEditError> {
         let wanted = salp_bedrock_formats::nbt::write_nbt(compound).map_err(|error| {
@@ -637,15 +659,9 @@ impl<'e> PaletteInterner<'e> {
         if let Some(&index) = self.by_bytes.get(&wanted) {
             return Ok(index);
         }
-        let layer = &mut sub.layers[0];
         while self.indexed < layer.palette.len() {
             let index = self.indexed;
-            let candidate =
-                salp_bedrock_formats::nbt::write_nbt(&layer.palette[index]).map_err(|error| {
-                    WorldEditError::SubChunkEncode {
-                        message: format!("existing palette entry failed to serialize: {error}"),
-                    }
-                })?;
+            let candidate = encode_candidate(&layer.palette[index])?;
             self.indexed += 1;
             let matches = candidate == wanted;
             // Duplicate byte-identical entries retain the original first-match
@@ -657,7 +673,7 @@ impl<'e> PaletteInterner<'e> {
         }
         if layer.palette.len() >= 256 {
             return Err(WorldEditError::SubChunkEncode {
-                message: "primary palette is full".into(),
+                message: "block palette is full".into(),
             });
         }
         let index = layer.palette.len() as u16;
@@ -685,11 +701,7 @@ fn intern_block(
         }
     })?;
     for (index, entry) in layer.palette.iter().enumerate() {
-        let candidate = salp_bedrock_formats::nbt::write_nbt(entry).map_err(|error| {
-            WorldEditError::SubChunkEncode {
-                message: format!("existing palette entry failed to serialize: {error}"),
-            }
-        })?;
+        let candidate = encode_candidate(entry)?;
         if candidate == wanted {
             return Ok(index as u16);
         }
@@ -822,6 +834,64 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
+    fn full_secondary_palettes_are_indexed_once_per_subchunk() {
+        let palette: Vec<_> = (0..256)
+            .map(|value| {
+                let mut entry =
+                    WorldPaletteEntry::new("minecraft:water", 1, NbtCompound::new()).compound;
+                entry.insert("val".into(), NbtTag::Short(value));
+                entry
+            })
+            .collect();
+        let wanted = &palette[255];
+        let block = read_palette_entry(wanted, &salp_bedrock_formats::write_nbt(wanted).unwrap());
+        let bytes = SubChunk {
+            version: 9,
+            signed_y: Some(0),
+            layers: vec![
+                crate::BlockLayer {
+                    indices: vec![0; SUBCHUNK_VOLUME],
+                    palette: vec![air_palette_entry()],
+                },
+                crate::BlockLayer {
+                    indices: vec![0; SUBCHUNK_VOLUME],
+                    palette,
+                },
+            ],
+        }
+        .encode()
+        .unwrap();
+        let edits: Vec<_> = (0..65_536)
+            .map(|i| {
+                let mut edit = WorldBlockEdit::new(i / 256, i % 16, i / 16 % 16).with_index(0);
+                edit.voxel_data = Some(salp_protocol::VoxelCellData {
+                    secondary_block: Some(Box::new(block.clone())),
+                    ..Default::default()
+                });
+                edit
+            })
+            .collect();
+        CANDIDATE_ENCODINGS.set(0);
+        let batch = prepare_edits(
+            &mut |key| {
+                let is_subchunk = crate::ChunkKey::parse(key)
+                    .is_ok_and(|key| key.tag == ChunkKeyTag::SubChunkPrefix);
+                Ok(is_subchunk.then(|| bytes.clone()))
+            },
+            0,
+            &edits,
+        )
+        .unwrap();
+        assert_eq!(batch.summary.voxels_changed, edits.len());
+        assert_eq!(batch.summary.sub_chunks_touched, 16);
+        assert_eq!(CANDIDATE_ENCODINGS.get(), 16 * 256);
+        for (_, bytes) in batch.records {
+            let sub = SubChunk::decode(&bytes, 2).unwrap();
+            assert!(sub.layers[1].indices.iter().all(|index| *index == 255));
+        }
+    }
+
+    #[test]
     fn compiled_palette_policies_preserve_record_bytes_across_batch_boundary() {
         for count in [0, 1, 4, 5, 64] {
             let edits: Vec<_> = (0..count)
@@ -905,14 +975,14 @@ mod tests {
         let mut interner = PaletteInterner::default();
         for wanted in &edits {
             assert_eq!(
-                interner.intern(&mut candidate, wanted).unwrap(),
+                interner.intern(&mut candidate.layers[0], wanted).unwrap(),
                 intern_block(&mut reference.layers[0], wanted).unwrap(),
             );
             assert_eq!(candidate.encode().unwrap(), reference.encode().unwrap());
         }
         for wanted in &many {
             assert_eq!(
-                interner.intern(&mut candidate, wanted),
+                interner.intern(&mut candidate.layers[0], wanted),
                 intern_block(&mut reference.layers[0], wanted),
             );
         }
