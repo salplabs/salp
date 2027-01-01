@@ -533,50 +533,30 @@ function createOwnedDocumentResource<T>(
     // when its timer fires. Drain that source before starting the next query.
     if (deferredParseTail) await flushParse()
     if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
-    isParsedOutdated = !isParsedUsed
-    if (options.readValue) {
-      writeString(sourceValue, absorb, changesOf)
-      if (!isParsedUsed) {
-        finishReplaceDraft(null, resetHistory ? sourceValue : undefined)
-        return true
-      }
-      const result = readSharedValue()
-      if (!result.ok) {
-        if (resetHistory) observedDiskSource = sourceValue
-        draft.sourceError = result.error
-        publish()
-        return false
-      }
-      finishReplaceDraft(result.value, resetHistory ? sourceValue : undefined)
-      return true
-    }
-    const result = isParsedUsed
-      ? await parseSource(sourceValue)
-      : { ok: true as const, value: null }
-    // Someone who typed in the meantime must not lose it.
+    const parsed = isParsedUsed && !options.readValue ? await parseSource(sourceValue) : undefined
     if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
-    if (!result.ok) {
-      if (result.aborted) return false
-      // An external file is still the disk baseline while its JSON is incomplete.
-      if (resetHistory) observedDiskSource = sourceValue
-      writeString(sourceValue, absorb, changesOf)
-      draft.sourceError = result.error
-      publish()
-      return false
-    }
+    if (parsed && !parsed.ok && parsed.aborted) return false
 
-    writeString(sourceValue, absorb, changesOf)
-    finishReplaceDraft(result.value, resetHistory ? sourceValue : undefined)
-    return true
+    isParsedOutdated = !isParsedUsed
+    writeString(sourceValue, resetHistory ? undefined : absorb, changesOf)
+    const result = parsed ?? (isParsedUsed ? readSharedValue() : { ok: true as const, value: null })
+    // An external replacement is the new baseline even if it cannot be parsed.
+    finishReplaceDraft(
+      result.ok ? result.value : draft.parsed,
+      resetHistory ? sourceValue : undefined,
+      result.ok ? null : result.error
+    )
+    return resetHistory || result.ok
   }
 
-  /**
-   * Take in the parsed value of a source that replaced the draft. Passing `baseline` also resets
-   * history and records it as the observed disk text (`null` = never on disk).
-   */
-  function finishReplaceDraft(parsed: T | null, baseline?: string | null): void {
+  /** A baseline resets history and records the disk text (null for a file never on disk). */
+  function finishReplaceDraft(
+    parsed: T | null,
+    baseline?: string | null,
+    error: string | null = null
+  ): void {
     draft.parsed = parsed
-    draft.sourceError = null
+    draft.sourceError = error
     draft.editError = null
     draft.sourceConflict = false
     draft.externalSourceText = null
@@ -1042,7 +1022,7 @@ function createOwnedDocumentResource<T>(
    */
   async function clearAbsentDocument(isCurrent: () => boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !isCurrent()) return false
-    writeString('', absorb)
+    writeString('')
     finishReplaceDraft(null, null)
     await emitOverlay('', false)
     return true

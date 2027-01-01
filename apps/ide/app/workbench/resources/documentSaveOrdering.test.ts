@@ -182,20 +182,31 @@ it('keeps Undo dirty after Keep Mine moves the disk baseline', async () => {
   resource.dispose()
 })
 
-it('keeps an invalid external JSON read clean until the next external read', async () => {
-  const resource = createProjectDocumentResource({
-    identity: 'document:text:example.json',
-    path: () => 'example.json',
-    initialSource: '{}',
-    parse: async source => JSON.parse(source)
-  })
-  await resource.applyExternal('{')
-  expect(resource.source.value).toBe('{')
-  expect(resource.dirty.value).toBe(false)
-  expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
-  expect(resource.sourceConflict.value).toBe(false)
-  resource.dispose()
-})
+it.each([false, true])(
+  'starts a clean history on invalid external JSON (shared parser: %s)',
+  async shared => {
+    const resource = createProjectDocumentResource({
+      identity: 'document:text:example.json',
+      path: () => 'example.json',
+      initialSource: '{}',
+      parse: async source => JSON.parse(source),
+      readValue: shared ? document => JSON.parse(document.text.toString()) : undefined,
+      services: { saveText: async () => true }
+    })
+    await resource.flush()
+    expect(await resource.commit('{"saved":true}')).toBe(true)
+    expect(await resource.save()).toBe(true)
+    expect(await resource.applyExternal('{')).toBe('applied')
+    expect(resource.snapshot().sourceError).toBeTruthy()
+    expect(await resource.undo()).toBe(false)
+    expect(resource.diskBaseline()).toBe('{')
+    expect(resource.source.value).toBe('{')
+    expect(resource.dirty.value).toBe(false)
+    expect(await resource.applyExternal('{"valid":true}')).toBe('applied')
+    expect(resource.sourceConflict.value).toBe(false)
+    resource.dispose()
+  }
+)
 
 it.each([false, true])(
   'keeps an explicit revert queued after a matching read (saving %s)',
