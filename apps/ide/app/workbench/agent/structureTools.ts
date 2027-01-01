@@ -14,11 +14,7 @@ import type { AgentWorkspace, ToolOutput } from './tools'
 
 type StructureHost = AgentVisualHost & { toolkit: StructureToolkit }
 
-const MAX_OUTPUT = 60_000
 const MAX_IMAGE_CHARS = 700_000
-/** Slice characters after `.` for air; palettes longer than this share `?`. */
-const CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*+=@$~^'
-
 const fail = (output: string): ToolOutput => ({ ok: false, output })
 
 async function hostOf(workspace: AgentWorkspace): Promise<StructureHost | ToolOutput> {
@@ -110,7 +106,8 @@ function filledBounds(grid: StructureGrid): StructureBox | null {
   return maxX < 0 ? null : { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
 }
 
-function describe(path: string, grid: StructureGrid, limit = 32, entries = census(grid)): string[] {
+function describe(path: string, grid: StructureGrid, limit = 32): string[] {
+  const entries = census(grid)
   const [sx, sy, sz] = grid.size
   const bounds = filledBounds(grid)
   const solid = entries
@@ -221,6 +218,16 @@ function structurePage(
     total - Math.min(offset, total),
     (input.limit as number) ?? (mode === 'summary' ? 32 : 4096)
   )
+  const overview =
+    mode === 'summary' && !box && !requested && offset === 0
+      ? {
+          bounds: filledBounds(grid),
+          jigsawCount: grid.jigsaws.length,
+          jigsaws: grid.jigsaws.slice(0, 32),
+          entityCount: grid.entities.length,
+          entities: grid.entities.slice(0, 16)
+        }
+      : undefined
   let output = ''
   while (true) {
     const selected = values.slice(offset, offset + returned)
@@ -253,13 +260,14 @@ function structurePage(
       next_offset: offset + returned < total ? offset + returned : null,
       ...(mode === 'summary'
         ? {
+            ...overview,
             counts: summary
               .slice(offset, offset + returned)
               .map(([block, count]) => ({ block, count }))
           }
         : { palette, runs }),
       coverage:
-        'Primary block layer only. void is distinct from air. Secondary blocks, entities and block-entity NBT are not represented in cell runs. Legacy slices are available by omitting mode/offset/limit.'
+        'Primary block layer only. void is distinct from air. Secondary blocks, entities and block-entity NBT are not represented in cell runs.'
     })
     if (output.length <= 11_000) break
     if (returned <= 1)
@@ -301,122 +309,16 @@ export async function inspectStructure(
       output: 'Structure changed between pages. Inspect again from offset 0.',
       data: { version: 1, error: { code: 'CONFLICT', retryable: true } }
     }
-  const { grid } = loaded
-  const [sx, sy, sz] = grid.size
-  const box = boxOf(input, grid.size)
+  const box = boxOf(input, loaded.grid.size)
   if (box && 'output' in box) return box
-  if (input.mode !== undefined || input.offset !== undefined || input.limit !== undefined) {
-    const result = structurePage(path, grid, input, box, fingerprint)
-    return (await currentStructure(workspace, host, path, loaded.bytes, revision))
-      ? result
-      : {
-          ok: false,
-          output: 'Structure changed during inspection. Retry with current sources.',
-          data: { version: 1, error: { code: 'SOURCE_CHANGED', retryable: true } }
-        }
-  }
-  const min = box?.min ?? [0, 0, 0],
-    max = box?.max ?? [sx - 1, sy - 1, sz - 1]
-  const width = max[0] - min[0] + 1,
-    depth = max[2] - min[2] + 1
-  const requested = input.layers as number[] | undefined
-  if (requested?.some(y => y >= sy)) return fail(`layers must be Y levels from 0 to ${sy - 1}.`)
-  const small = width <= 48 && depth <= 48 && width * depth * (max[1] - min[1] + 1) <= 8192
-  const layers =
-    requested ??
-    (small ? Array.from({ length: max[1] - min[1] + 1 }, (_, offset) => min[1] + offset) : [])
-
-  const used = census(grid)
-  const lines = describe(path, grid, 48, used)
-  const entries = used.filter(entry => !isAir(entry.block))
-  const characters = new Map(
-    entries.map((entry, position) => [entry.label, CHARACTERS[position] ?? '?'])
-  )
-  if (grid.jigsaws.length)
-    lines.push(
-      `Jigsaw blocks (${grid.jigsaws.length}): ${grid.jigsaws
-        .slice(0, 32)
-        .map(jigsaw => `[${jigsaw.at.join(', ')}] facing ${jigsaw.facing}`)
-        .join(
-          '; '
-        )}${grid.jigsaws.length > 32 ? '; …' : ''}. Connector names, targets and pools are not read here; set them with EditStructure's jigsaw operation.`
-    )
-  if (grid.entities.length)
-    lines.push(
-      `Entities (${grid.entities.length}): ${grid.entities
-        .slice(0, 16)
-        .map(
-          entity =>
-            `${entity.identifier} at [${entity.position.map(value => Math.round(value * 10) / 10).join(', ')}]`
-        )
-        .join('; ')}${grid.entities.length > 16 ? '; …' : ''}.`
-    )
-  if (layers.length) {
-    lines.push(
-      '',
-      `Slice key: . air or void${entries
-        .slice(0, CHARACTERS.length)
-        .map(entry => `, ${characters.get(entry.label)} ${entry.label}`)
-        .join('')}${entries.length > CHARACTERS.length ? ', ? any other block' : ''}.`
-    )
-    lines.push(
-      `Each slice is one Y level seen from above: rows are z ${min[2]}…${max[2]} (north to south), columns are x ${min[0]}…${max[0]} (west to east).`
-    )
-    const paletteCharacters = grid.palette.map(block =>
-      isAir(block) ? '.' : (characters.get(blockLabel(block)) ?? '?')
-    )
-    // As joined below: every line and the break before it.
-    let outputLength = lines.reduce((sum, line) => sum + line.length + 1, -1)
-    const push = (line: string) => {
-      lines.push(line)
-      outputLength += line.length + 1
-    }
-    for (const y of layers) {
-      push(`y=${y}:`)
-      for (let z = min[2]; z <= max[2]; z++) {
-        let row = ''
-        for (let x = min[0]; x <= max[0]; x++) {
-          const index = grid.cells[(x * sy + y) * sz + z]!
-          row += index < 0 ? '.' : paletteCharacters[index]!
-        }
-        push(`  ${row}`)
+  const result = structurePage(path, loaded.grid, input, box, fingerprint)
+  return (await currentStructure(workspace, host, path, loaded.bytes, revision))
+    ? result
+    : {
+        ok: false,
+        output: 'Structure changed during inspection. Retry with current sources.',
+        data: { version: 1, error: { code: 'SOURCE_CHANGED', retryable: true } }
       }
-      if (outputLength > MAX_OUTPUT)
-        return fail(
-          'The slices exceed the result budget. Request fewer layers or a smaller from/to box.'
-        )
-    }
-  } else {
-    lines.push(
-      '',
-      'Pass layers (Y levels) and optionally from/to to print top-down slices of this structure.'
-    )
-  }
-  if (!(await currentStructure(workspace, host, path, loaded.bytes, revision)))
-    return {
-      ok: false,
-      output: 'Structure changed during inspection. Retry with current sources.',
-      data: { version: 1, error: { code: 'SOURCE_CHANGED', retryable: true } }
-    }
-  return {
-    ok: true,
-    output: lines.join('\n'),
-    data: {
-      version: 1,
-      revisions: [{ path, after: fingerprint }],
-      completeness: {
-        complete:
-          entries.length <= CHARACTERS.length &&
-          grid.jigsaws.length <= 32 &&
-          grid.entities.length <= 16 &&
-          layers.length === sy &&
-          width === sx &&
-          depth === sz,
-        reason:
-          'Legacy slices merge air/void and cap their key. Use mode=detail for lossless primary-cell pages; mode=summary for region counts.'
-      }
-    }
-  }
 }
 
 export async function editStructure(

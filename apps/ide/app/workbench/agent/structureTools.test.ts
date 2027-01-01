@@ -193,16 +193,22 @@ describe('agent structure tools', () => {
       ).data?.error?.code
     ).toBe('SOURCE_CHANGED')
   })
-  it('inspects palette counts, jigsaws and top-down slices', async () => {
+  it('defaults to a summary with bounds and jigsaws, and to detailed cells for layers', async () => {
     const f = fixture()
-    const result = await executeIdeTool(f.workspace, 'InspectStructure', {
-      path: 'BP/structures/floor.mcstructure'
+    const path = 'BP/structures/floor.mcstructure'
+    const result = await executeIdeTool(f.workspace, 'InspectStructure', { path })
+    expect(JSON.parse(result.output)).toMatchObject({
+      mode: 'summary',
+      regionCells: 12,
+      bounds: { min: [0, 0, 0], max: [2, 0, 1] },
+      jigsaws: [{ at: [1, 0, 1], facing: 'north' }]
     })
-    expect(result.ok).toBe(true)
-    expect(result.output).toContain('3×2×2 (x×y×z), 12 cells, 6 non-air blocks.')
-    expect(result.output).toContain('[1, 0, 1] facing north')
-    // y=0: rows are z, columns x. Stone everywhere except the jigsaw at x=1, z=1.
-    expect(result.output).toMatch(/y=0:\n {2}aaa\n {2}aba\ny=1:\n {2}\.\.\.\n {2}\.\.\./)
+    const layer = await executeIdeTool(f.workspace, 'InspectStructure', { path, layers: [1] })
+    expect(JSON.parse(layer.output)).toMatchObject({
+      mode: 'detail',
+      layers: [1],
+      runs: [{ id: 'p0', count: 6 }]
+    })
   })
 
   it('counts repeated palette entries as one block and separates void from air', async () => {
@@ -231,15 +237,6 @@ describe('agent structure tools', () => {
     set(2, 1, 1, 0)
     vi.mocked(f.toolkit.read).mockResolvedValue(wall)
     const path = 'BP/structures/floor.mcstructure'
-    const { output } = await executeIdeTool(f.workspace, 'InspectStructure', { path })
-    expect(output).toContain('24 cells, 4 non-air blocks.')
-    expect(output).toContain('Non-air bounds: [1, 1, 0] to [2, 1, 1].')
-    // By use, then in the order cells first use them; unused entries are left out.
-    expect(output).toMatch(
-      /Palette by use:\n +19 minecraft:structure_void\n +3 minecraft:stone\n +1 minecraft:air\n +1 minecraft:dirt\n/
-    )
-    expect(output).toContain('Slice key: . air or void, a minecraft:stone, b minecraft:dirt.')
-    expect(output).toMatch(/y=1:\n {2}\.aa\.\n {2}\.ab\.\ny=2:/)
     const summary = await executeIdeTool(f.workspace, 'InspectStructure', { path, mode: 'summary' })
     expect(JSON.parse(summary.output).counts).toEqual([
       { block: 'minecraft:air', count: 1 },
@@ -247,29 +244,6 @@ describe('agent structure tools', () => {
       { block: 'minecraft:stone', count: 3 },
       { block: 'void', count: 19 }
     ])
-  })
-
-  it('refuses slices past the result budget', async () => {
-    const f = fixture()
-    const size: StructureGrid['size'] = [64, 64, 64]
-    vi.mocked(f.toolkit.read).mockResolvedValue({
-      size,
-      palette: [block('minecraft:stone')],
-      cells: new Int32Array(64 ** 3),
-      jigsaws: [],
-      entities: []
-    })
-    const inspect = (count: number) =>
-      executeIdeTool(f.workspace, 'InspectStructure', {
-        path: 'BP/structures/floor.mcstructure',
-        layers: Array.from({ length: count }, (_, y) => y)
-      })
-    // A layer is 64 rows of 67 characters and its heading.
-    expect((await inspect(13)).ok).toBe(true)
-    expect(await inspect(14)).toMatchObject({
-      ok: false,
-      output: expect.stringContaining('exceed the result budget')
-    })
   })
 
   it('reads unsaved editor bytes for inspection and views', async () => {
