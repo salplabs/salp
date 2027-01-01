@@ -58,6 +58,7 @@ writeFileSync(
 const ignore = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8')
 const files = [
   binary,
+  'CHANGELOG.md',
   'LICENSE',
   `salp-bedrock-${cliVersion}.bin`,
   'bedrock-LICENSE',
@@ -67,7 +68,8 @@ const files = [
 ]
 writeFileSync(
   join(EXTENSION, 'bin', '.vscodeignore'),
-  [ignore, ...files.map(file => `!bin/${file}`), ''].join('\n')
+  // The full changelog in `bin` replaces the one written by hand.
+  [ignore, 'CHANGELOG.md', ...files.map(file => `!bin/${file}`), ''].join('\n')
 )
 for (const [command, args] of [
   ['pnpm', ['test']],

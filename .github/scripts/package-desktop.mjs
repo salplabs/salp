@@ -62,6 +62,10 @@ main(import.meta.url, async () => {
     throw new Error(`native host is ${actual}; refusing to label it ${values.platform}`)
   if (!process.env.TAURI_SIGNING_PRIVATE_KEY)
     throw new Error('TAURI_SIGNING_PRIVATE_KEY is required to sign updater bundles')
+  // Workflows pass a secret that isn't set as an empty value, which Tauri would
+  // import as a certificate instead of signing ad hoc.
+  for (const [name, value] of Object.entries(process.env))
+    if (name.startsWith('APPLE_') && !value) delete process.env[name]
   const bundles = DESKTOP_BUNDLES[values.platform].map(({ bundle }) => bundle).join(',')
   run('pnpm', ['-C', 'apps/desktop', 'exec', 'tauri', 'build', '--ci', '--bundles', bundles])
   const metadata = JSON.parse(

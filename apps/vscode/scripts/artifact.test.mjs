@@ -87,6 +87,7 @@ test('publication instructions require the entire matching set', async () => {
       'LICENSE.txt',
       'out/licenses.md',
       'readme.md',
+      'changelog.md',
       ...manifest.contributes.grammars.map(g => g.path),
       'bin/LICENSE',
       'bin/bedrock-README.md',

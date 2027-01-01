@@ -201,6 +201,20 @@ jobs:
     needs: [changes, tools, features, rust, vscode, engines, ide, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
-      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: exit 1
+      # Asks for the jobs themselves. `needs` once had neither a failure nor a
+      # cancellation for a matrix with both a failed job and one without a runner.
+      - name: Check that no job failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          failed="$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.status == "completed" and .conclusion != "success"
+              and .conclusion != "skipped") | "\(.name): \(.conclusion)"')"
+          if [ -n "$failed" ]; then
+            echo "$failed"
+            exit 1
+          fi
