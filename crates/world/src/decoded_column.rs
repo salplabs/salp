@@ -237,7 +237,7 @@ impl PaletteTable {
 }
 
 /// Decode a column without the legacy greedy-quads/picks intermediate. Newer
-/// repeated Y records win; version-9 signed heights override the record key.
+/// repeated Y records win. A conflicting version-9 header is damaged.
 pub fn decode_chunk_column(
     x: i32,
     z: i32,
@@ -266,6 +266,9 @@ pub fn decode_chunk_column_with(
                     record.key.x, record.key.z
                 ),
             });
+        }
+        if let Some(y) = record.key.sub_chunk_index {
+            crate::subchunk::check_height(&record.payload, y)?;
         }
         let sub_chunk = SubChunkView::decode(&record.payload, 2)?;
         let y = sub_chunk

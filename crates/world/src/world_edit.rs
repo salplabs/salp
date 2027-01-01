@@ -291,7 +291,10 @@ fn prepare_edits_with_interning<const INTERN_BATCHES: bool>(
             })?;
 
             let mut sub = match existing {
-                Some(bytes) => SubChunk::decode(&bytes, 2)?,
+                Some(bytes) => {
+                    crate::subchunk::check_height(&bytes, sy)?;
+                    SubChunk::decode(&bytes, 2)?
+                }
                 // Missing columns materialize as fresh all-air records so a
                 // build above ground level still works.
                 None => SubChunk {
@@ -506,6 +509,7 @@ pub fn read_blocks(
                 else {
                     continue;
                 };
+                crate::subchunk::check_height(&bytes, sy as i8)?;
                 let sub = SubChunk::decode(&bytes, 2)?;
                 for (depth, layer) in sub.layers.iter().enumerate() {
                 let output = if depth == 0 { &mut indices } else {
@@ -722,7 +726,7 @@ impl WorldDb {
         edits: &[WorldBlockEdit],
     ) -> std::result::Result<WorldEditSummary, WorldEditError> {
         let batch = prepare_edits(
-            &mut |key| self.get(key).map_err(WorldEditRecordError::from),
+            &mut |key| self.get_for_edit(key).map_err(WorldEditRecordError::from),
             dimension_raw,
             edits,
         )?;
@@ -1227,6 +1231,36 @@ mod tests {
                 assert_eq!(read.palette[read.indices[0] as usize].name, if x == from { "minecraft:air" } else { "minecraft:oak_fence" });
             }
         }
+    }
+
+    #[test]
+    fn refuses_a_column_with_key_zero_and_header_minus_one_at_either_height() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_dir = seed_world(temp.path());
+        let key = crate::ChunkKey::build(0, 0, crate::Dimension::Overworld, ChunkKeyTag::SubChunkPrefix, Some(0)).unwrap();
+        let payload = SubChunk {
+            version: 9,
+            signed_y: Some(-1),
+            layers: vec![crate::BlockLayer {
+                indices: vec![0; SUBCHUNK_VOLUME],
+                palette: vec![air_palette_entry()],
+            }],
+        }.encode().unwrap();
+        let mut db = WorldDb::open(&db_dir).unwrap();
+        db.commit_staged_records(&[(key.clone(), payload.clone())]).unwrap();
+        drop(db);
+        let mut db = WorldDb::open(&db_dir).unwrap();
+        for y in [0, -16, 16] {
+            let paint = WorldBlockEdit::new(0, y, 0).with_block("minecraft:stone", 1, NbtCompound::new());
+            assert!(db.apply_edits(0, &[paint]).is_err(), "edited at {y}");
+        }
+        let record = crate::RawChunkRecord { key: crate::ChunkKey::parse(&key).unwrap(), payload: payload.clone() };
+        assert!(crate::decode_chunk_column(0, 0, crate::Dimension::Overworld, &[record]).is_err());
+        let get = &mut |k: &[u8]| Ok((k == key).then(|| payload.clone()));
+        assert!(read_blocks(get, 0, [0; 3], [0; 3]).is_err());
+        assert!(prepare_edits(get, 0, &[WorldBlockEdit::new(0, 0, 0).erase()]).is_err());
+        assert_eq!(db.get(&key).unwrap(), Some(payload));
+        db.apply_edits(0, &[WorldBlockEdit::new(50, -5, -56).erase()]).unwrap();
     }
 
     #[test]

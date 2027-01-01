@@ -867,7 +867,7 @@ pub(crate) async fn read_world_blocks(
                         .unwrap_or_else(|| {
                             session
                                 .db
-                                .get(key)
+                                .get_for_edit(key)
                                 .map_err(salp_world::WorldEditRecordError::from)
                         })
                 },
@@ -928,7 +928,7 @@ fn apply_world_edits_blocking(
                 .unwrap_or_else(|| {
                     session
                         .db
-                        .get(key)
+                        .get_for_edit(key)
                         .map_err(salp_world::WorldEditRecordError::from)
                 })
         },

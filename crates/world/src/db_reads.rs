@@ -9,6 +9,30 @@
 use crate::db_env::Damage;
 use crate::error::{Result, WorldError};
 
+/// The existing index scan sees every header, including the ones outside
+/// the edited height range. A mismatch makes the whole column ambiguous.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Column {
+    pub heights: Vec<i8>,
+    pub mismatch: bool,
+}
+
+pub(crate) type SubChunkIndex = std::collections::HashMap<(crate::Dimension, i32, i32), Column>;
+
+pub(crate) fn check_edit_column(index: &SubChunkIndex, key: &[u8]) -> Result<()> {
+    if let Ok(key) = crate::ChunkKey::parse(key) {
+        if key.tag == crate::ChunkKeyTag::SubChunkPrefix
+            && index.get(&(key.dimension, key.x, key.z)).is_some_and(|column| column.mismatch)
+        {
+            return Err(WorldError::Io {
+                path: "world-edit".into(),
+                message: format!("chunk {},{} contains conflicting sub-chunk heights", key.x, key.z),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Stored `(key, value)` records.
 pub(crate) type Records = Vec<(Vec<u8>, Vec<u8>)>;
 
@@ -86,19 +110,24 @@ pub(crate) fn scan_sub_chunk_keys(
     db: &mut rusty_leveldb::DB,
     damage: &Damage,
     next: &std::sync::atomic::AtomicUsize,
-) -> Result<Vec<Vec<u8>>> {
+) -> Result<Vec<(crate::ChunkKey, bool)>> {
     use crate::keys::{ChunkKey, ChunkKeyTag};
     use rusty_leveldb::LdbIterator;
 
-    let is_sub_chunk =
-        |key: &[u8]| ChunkKey::parse(key).is_ok_and(|key| key.tag == ChunkKeyTag::SubChunkPrefix);
     let mut found = Vec::new();
+    let mut visit = |key: &[u8], bytes: &[u8]| {
+        if let Ok(key) = ChunkKey::parse(key) {
+            if let (ChunkKeyTag::SubChunkPrefix, Some(y)) = (key.tag, key.sub_chunk_index) {
+                found.push((key, crate::subchunk::check_height(bytes, y).is_err()));
+            }
+        }
+    };
     let mut iterator = db.new_iter().map_err(read_error)?;
     if damage.is_accepted() {
         // Steps get past damaged blocks, but seeks don't.
         while iterator.advance() {
-            if let Some((key, _)) = iterator.current().filter(|(key, _)| is_sub_chunk(key)) {
-                found.push(key.to_vec());
+            if let Some((key, bytes)) = iterator.current() {
+                visit(&key, &bytes);
             }
         }
         return Ok(found);
@@ -115,7 +144,7 @@ pub(crate) fn scan_sub_chunk_keys(
         }
         loop {
             // `current` borrows the value; `next` would copy every record.
-            let Some((key, _)) = iterator.current() else {
+            let Some((key, bytes)) = iterator.current() else {
                 damage.check()?;
                 return Ok(found);
             };
@@ -123,9 +152,7 @@ pub(crate) fn scan_sub_chunk_keys(
             if first != Some(claimed) {
                 break;
             }
-            if is_sub_chunk(&key) {
-                found.push(key.to_vec());
-            }
+            visit(&key, &bytes);
             iterator.advance();
         }
     }

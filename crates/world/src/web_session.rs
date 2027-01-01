@@ -33,7 +33,7 @@ use crate::{
     PreviewColumnCache,
 };
 
-type SubChunkIndex = HashMap<(crate::keys::Dimension, i32, i32), Vec<i8>>;
+use crate::db_reads::SubChunkIndex;
 // The browser scene budget is shared with the WASM region-mesh cache.
 const PREVIEW_CACHE_BYTE_BUDGET: usize = 48 * 1024 * 1024;
 
@@ -95,7 +95,7 @@ impl WebWorldSnapshot {
         self.with_db(|db| {
             let mut iterator = db.db.new_iter().map_err(crate::db_reads::read_error)?;
             while iterator.advance() {
-                let Some((key, _)) = iterator.current() else {
+                let Some((key, bytes)) = iterator.current() else {
                     break;
                 };
                 let Ok(parsed) = crate::keys::ChunkKey::parse(&key) else {
@@ -109,8 +109,9 @@ impl WebWorldSnapshot {
                 let entries = index
                     .entry((parsed.dimension, parsed.x, parsed.z))
                     .or_default();
-                if !entries.contains(&sub_chunk_y) {
-                    entries.push(sub_chunk_y);
+                entries.mismatch |= crate::subchunk::check_height(&bytes, sub_chunk_y).is_err();
+                if !entries.heights.contains(&sub_chunk_y) {
+                    entries.heights.push(sub_chunk_y);
                 }
             }
             db.damage.check()
@@ -138,7 +139,7 @@ impl WebWorldSnapshot {
                     index
                         .get(&(dimension, *x, *z))
                         .into_iter()
-                        .flatten()
+                        .flat_map(|column| &column.heights)
                         .filter_map(move |sub_chunk_y| {
                             crate::keys::ChunkKey::build(
                                 *x,
@@ -243,9 +244,9 @@ impl WebWorldSnapshot {
                 .entry((parsed.dimension, parsed.x, parsed.z))
                 .or_default();
             if let Some(sub_chunk_y) = sub_chunk_y {
-                if !keys.contains(&sub_chunk_y) {
-                    keys.push(sub_chunk_y);
-                    keys.sort_unstable();
+                if !keys.heights.contains(&sub_chunk_y) {
+                    keys.heights.push(sub_chunk_y);
+                    keys.heights.sort_unstable();
                 }
             }
         }
@@ -261,12 +262,15 @@ impl WebWorldSnapshot {
             .filter(|((entry_dimension, _, _), _)| {
                 dimension.is_none_or(|wanted| entry_dimension.raw() == wanted)
             })
-            .map(|((_, x, z), keys)| ((*x, *z), keys.len() as u32))
+            .map(|((_, x, z), keys)| ((*x, *z), keys.heights.len() as u32))
             .collect())
     }
 
     /// Fetch one raw record by exact key.
     pub fn get_record(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        if let Some(index) = self.index.borrow().as_ref() {
+            crate::db_reads::check_edit_column(index, key)?;
+        }
         self.with_db(|db| crate::db_reads::read_record(&mut db.db, &db.damage, key))
     }
 
