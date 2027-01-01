@@ -211,6 +211,14 @@ it('moves over whole characters and words', () => {
   expect(wordAt(text, 13)).toEqual({ anchor: 11, head: 18 })
 })
 
+it('deletes a joined character even when the search window cuts an emoji in half', () => {
+  const joined = '👩\u200d'.repeat(21) + '👩'
+  expect(
+    after(`|${joined}b`, model => deleteTo(model, at => moveByCharacter(model.text, at, 1)))
+  ).toBe('|b')
+  expect(after(`a${joined}|`, deleteBackward)).toBe('a|')
+})
+
 it('never splits a visible character', () => {
   const text = (source: string) => new EditorModel(new EditorDocument(source)).text
   const heart = text('ab ❤️cd')

@@ -33,8 +33,8 @@ export function moveByCharacter(
 ): number {
   const nearby = charBeside(text, position, direction, size)
   const [from, to] = characterAt(nearby, direction < 0 ? nearby.length - 1 : 0)
-  // A character that fills all that was read can go on behind it.
-  if (to - from === size) return moveByCharacter(text, position, direction, size * 2)
+  // At the far edge a split surrogate pair and its joiner can look like a break.
+  if (to - from >= size - 2) return moveByCharacter(text, position, direction, size * 2)
   return position + direction * (to - from)
 }
 
