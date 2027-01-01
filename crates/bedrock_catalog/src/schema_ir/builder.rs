@@ -200,13 +200,7 @@ impl Builder {
         entries.push(0);
         entries.extend_from_slice(&items);
         if sorted {
-            let mut order: Vec<u32> = (0..len as u32).collect();
-            order.sort_by(|&a, &b| {
-                self.text(items[a as usize])
-                    .cmp(self.text(items[b as usize]))
-                    .then(a.cmp(&b))
-            });
-            entries.extend(order);
+            self.extend_by_text(&mut entries, items.iter().copied());
             flags |= SORTED;
         }
         entries[0] = header(len, flags);
@@ -241,17 +235,19 @@ impl Builder {
             entries.push(value);
         }
         if sorted {
-            let mut order: Vec<u32> = (0..len as u32).collect();
-            order.sort_by(|&a, &b| {
-                self.text(members[a as usize].0)
-                    .cmp(self.text(members[b as usize].0))
-            });
-            entries.extend(order);
+            self.extend_by_text(&mut entries, members.iter().map(|&(key, _)| key));
             flags |= SORTED;
         }
         entries[0] = header(len, flags);
         let tag = if dynamic { Tag::Dynamic } else { Tag::Object };
         word(tag, 0, self.aggregate(entries))
+    }
+
+    /// Append the positions of `words`, sorted by their texts.
+    fn extend_by_text(&self, entries: &mut Vec<u32>, words: impl Iterator<Item = Word>) {
+        let mut order: Vec<(&str, u32)> = words.map(|word| self.text(word)).zip(0..).collect();
+        order.sort_unstable();
+        entries.extend(order.into_iter().map(|(_, at)| at));
     }
 
     fn aggregate(&mut self, entries: Vec<u32>) -> usize {

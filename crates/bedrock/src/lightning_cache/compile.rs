@@ -471,6 +471,7 @@ fn validate_path(path: &str) -> Result<(), String> {
 /// The declarations of the source file `lightningCache/<file_name>`, as
 /// authored. Hosts read the compiled rules; the bundle compiler and tests
 /// read these.
+#[inline]
 pub(crate) fn load_lightning_instructions(file_name: &str) -> Option<Vec<LightningInstruction>> {
     let name = file_name
         .strip_prefix("bedrock/lightningCache/")
