@@ -22,6 +22,7 @@ import type {
   DocumentResource,
   DocumentStart
 } from '../resources/editorResources'
+import { DiscardedEdits } from '../resources/discardedEdits'
 import { historyControllerFor } from '../resources/editorResources'
 import { releaseAll } from '../resources/resourceOwnership'
 import { flushResourceWork, hasTrackedResourceWork } from '../resources/resourcePendingWork'
@@ -326,6 +327,7 @@ export class TabHost {
     try {
       for (const resource of this.resources.list()) resource.remapPath?.(from, to)
       remapTabs()
+      this.state.movePlaces(from, to)
       for (const session of this.instances.values()) {
         if (adoptReadonly || session.tab.lifecycle?.retainOnRename)
           session.identity = tabIdentity(session.tab)
@@ -343,6 +345,14 @@ export class TabHost {
     return (
       this.pathRemapDepth > 0 && (this.adoptingReadonly || tab.lifecycle?.retainOnRename === true)
     )
+  }
+
+  /** A renamed file keeps its state for the next session. Anything else starts afresh. */
+  private dropState(old: TabInstance, tab: IdeTab): void {
+    const document = isSourceDocumentTab(tab) && this.resources.documentAt(tab.path)
+    if (document && old.definition.type === tab.kind && old.resources.includes(document))
+      this.state.handOver(tab.id)
+    else this.state.remove(tab.id)
   }
 
   identity(tab: IdeTab): string {
@@ -383,7 +393,7 @@ export class TabHost {
     }
     let viewState: EditorSession['viewState']
     try {
-      if (existing) this.state.remove(tab.id)
+      if (existing) this.dropState(existing, tab)
       existing?.dispose()
       viewState = this.state.getOrCreate.bind(this.state)(tab.id, {
         version: 1,
@@ -540,17 +550,8 @@ export class TabHost {
     return this.closingResources([tabId]).length > 0
   }
 
-  /** Treat all retiring views as one owner when determining whether drafts survive. */
-  private closingResources(tabIds: readonly string[]): AnyEditorResource[] {
-    const closing = new Set(tabIds)
-    const resources = new Set<AnyEditorResource>()
-    for (const id of closing) {
-      const instance = this.instances.get(id)
-      const tab = instance?.tab ?? this.tabs().find(tab => tab.id === id)
-      if (tab && isEditableTab(tab))
-        for (const resource of instance?.resources ?? this.dormantResources(tab))
-          resources.add(resource)
-    }
+  /** The files that other tabs still show when `closing` are gone. */
+  private outsideResources(closing: ReadonlySet<string>): Set<AnyEditorResource> {
     const outside = this.tabs().filter(tab => !closing.has(tab.id) && isEditableTab(tab))
     const canonicalLeaves = (paths: readonly string[]) =>
       [...new Set(paths.flatMap(path => this.resources.forPath(path)))].filter(
@@ -585,6 +586,21 @@ export class TabHost {
           }
         }
     }
+    return outsideResources
+  }
+
+  /** Treat all retiring views as one owner when determining whether drafts survive. */
+  private closingResources(tabIds: readonly string[]): AnyEditorResource[] {
+    const closing = new Set(tabIds)
+    const resources = new Set<AnyEditorResource>()
+    for (const id of closing) {
+      const instance = this.instances.get(id)
+      const tab = instance?.tab ?? this.tabs().find(tab => tab.id === id)
+      if (tab && isEditableTab(tab))
+        for (const resource of instance?.resources ?? this.dormantResources(tab))
+          resources.add(resource)
+    }
+    const outsideResources = this.outsideResources(closing)
     const candidates = new Set<AnyEditorResource>()
     for (const resource of resources) {
       const leaves =
@@ -621,7 +637,8 @@ export class TabHost {
   dirtyCloseFiles(tabIds: readonly string[]): string[] {
     const paths = new Set<string>()
     for (const resource of this.closingResources(tabIds)) {
-      const owned = ownedPaths(resource)
+      const owned =
+        resource.kind === 'collection' ? ownedPaths(resource) : (resource.sourcePaths ?? [])
       const represented = owned.length
         ? owned
         : tabIds.flatMap(id => {
@@ -662,11 +679,15 @@ export class TabHost {
 
   async discardTabs(tabIds: readonly string[]): Promise<boolean> {
     let discarded = true
+    const kept = this.outsideResources(new Set(tabIds))
     const resources = this.closingResources(tabIds).sort(
       (left, right) => Number(right.kind === 'collection') - Number(left.kind === 'collection')
     )
+    const approved = new DiscardedEdits(resources)
     for (const resource of resources) {
-      if (hasUnsavedResourceChanges(resource) && !(await this.resources.discard([resource])))
+      if (!hasUnsavedResourceChanges(resource)) continue
+      // Someone can edit a file while the ones before it are read again.
+      if (!approved.includes(resource) || !(await this.resources.discard([resource], kept)))
         discarded = false
     }
     return discarded
@@ -686,7 +707,7 @@ export class TabHost {
     // observe the replacement before the pane host gets a chance to call
     // acquire(), so invalidate the old session here as well. Route through
     // close() so a last-ref dirty resource still flushes before dispose.
-    this.state.remove(tabId)
+    this.dropState(instance, tab)
     void this.close(tabId)
     return undefined
   }

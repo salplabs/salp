@@ -293,7 +293,7 @@ describe('native Solid Explorer', () => {
             await trashProjectPath(fs, change.path, { isCurrent: change.isCurrent })
           else await publish(change)
         },
-        withDirtyGuard: async (work: () => Promise<void>) => {
+        withFileGuard: async (_paths: readonly string[], work: () => unknown) => {
           await work()
           return true
         }

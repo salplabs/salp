@@ -844,6 +844,20 @@ mod tests {
     }
 
     #[test]
+    fn reading_an_edited_number_keeps_the_revision_split() {
+        let text = format!(r#"{{"id":1234567890123,"pad":"{}"}}"#, "x".repeat(8192));
+        let base = JsonDocument::parse(text.as_str());
+        let at = text.find("890").unwrap();
+        let next = base.revision().replace(at..at, "0").unwrap();
+        let (doc, _, _) = base.reparse_revision(next, None).unwrap();
+        let id = doc.root().unwrap().as_object().unwrap().get("id").unwrap();
+        assert_eq!(id.as_u64(), Some(12_345_670_890_123));
+        assert_eq!(id.as_i64(), Some(12_345_670_890_123));
+        assert_eq!(id.as_f64(), Some(12_345_670_890_123.0));
+        assert!(doc.revision().contiguous().is_none());
+    }
+
+    #[test]
     fn retained_key_and_value_edits_keep_the_new_revision_split() {
         let text = format!(r#"{{"alpha":"snow","other":"{}"}}"#, "x".repeat(8192));
         let base = JsonDocument::parse(text.as_str());

@@ -3,12 +3,14 @@ import type {
   ResourceTransaction,
   ResourceTransactions,
   TransactionResource,
-  WorkspaceProjectIdentity
+  WorkspaceProjectIdentity,
+  WorkspaceResource
 } from '@salplabs/ide-core/workspace'
 import type { ReadonlyPort } from '~/runtime/ports'
 import type { PreviewRuntimeHost } from '../panels/previewRuntimeSession'
 import type { Changes, EditorDocument } from '@salplabs/pegea/document'
 import type { DocumentHistory } from '../editor/documentHistory'
+import type { DiscardedEdits } from './discardedEdits'
 import type { DiskRead } from './diskState'
 import type { HistorySelections, ReversibleHistory } from '../editor/history'
 import type { PreviewAssetStore } from '~/shared/preview/assetStore'
@@ -49,8 +51,11 @@ export type ProjectResourceServices = {
   createBytes?: (path: string, bytes: Uint8Array) => Promise<void>
   /** Format text the way the project indents its files; never fails. */
   formatText?: (path: string, source: string) => Promise<string>
-  /** Delete a project file the way the explorer does. */
-  deleteFile?: (path: string) => Promise<void>
+  /**
+   * Delete a project file the way the explorer does. Fails if the file has unsaved edits that
+   * aren't in `discarded`.
+   */
+  deleteFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
   readText?: (path: string) => Promise<string>
   readBytes?: (path: string) => Promise<Uint8Array>
   /** Read directly from project storage, bypassing live resource overlays. */
@@ -72,6 +77,9 @@ export type ProjectResourceServices = {
   assetStore?: PreviewAssetStore
 }
 
+/** The files that other tabs still show when a tab closes. */
+export type KeptFiles = ReadonlySet<WorkspaceResource>
+
 export type EditorResourceBase<T> = {
   readonly kind: EditorResourceKind
   readonly identity: string
@@ -83,6 +91,8 @@ export type EditorResourceBase<T> = {
   readonly heldPaths?: readonly string[]
   /** Admit a rename before disk effects; an optional reservation releases after remap or failure. */
   prepareRename?(from: string, to: string): undefined | (() => void)
+  /** Waits for the accepted saves. Later ones start once the returned function has run. */
+  holdSaves?(): Promise<() => void>
   /** Update source ownership metadata after a successful workspace rename. */
   remapPath?(from: string, to: string): void
   readonly value: ReadonlyPort<T | null>
@@ -106,8 +116,11 @@ export type EditorResourceBase<T> = {
   restoreSessionDraft?(value: unknown): Promise<boolean>
   /** Await in-flight work, then release. Idempotent. */
   close?(): Promise<void>
-  /** Authorize close-discard without necessarily reloading a retained session. */
-  discard?(): Promise<boolean>
+  /**
+   * Drops the edits before closing, except in the files that are in `kept`, which other editors
+   * show. Unlike `revert`, it also works when the file was deleted.
+   */
+  discard?(kept?: KeptFiles): Promise<boolean>
   dispose(): void
 }
 
@@ -156,7 +169,7 @@ export type DocumentSnapshot = {
   readonly editError: string | null
   readonly sourceConflict: boolean
   readonly externalSourceText: string | null
-  /** The file does not exist, and nobody has written anything into it yet. */
+  /** The file does not exist, and there is no unsaved text for it. */
   readonly missing: boolean
   readonly recovered: boolean
 }
@@ -250,8 +263,8 @@ export type DocumentResource = Omit<
     redo(options?: Pick<DocumentCommitOptions, 'isCurrent'>): Promise<boolean>
     /** Nothing to save; `null` when the file is gone, so a later save may create it. */
     markClean(disk?: string | null): void
-    /** A physical write succeeded, even if a newer edit still needs saving. */
-    observeWrite(source: string): void
+    /** The file was written, or deleted if `null`, even if a newer edit still needs saving. */
+    observeWrite(source: string | null): void
     observedDisk(): string | null
     /** `observedDisk`, but undefined while nobody could tell whether the file exists. */
     diskBaseline(): DiskRead
@@ -418,7 +431,13 @@ export type BinaryResourceOptions<T> = {
   save?: (bytes: Uint8Array) => Promise<void>
   /** Persist related state after recording the successful binary write baseline. */
   afterSave?: () => void | Promise<void>
-  revert?: () => Promise<Uint8Array | undefined>
+  /**
+   * Rejects with a "not found" error if the file was deleted. `kept` is set when the resource
+   * closes afterwards.
+   */
+  revert?: (kept?: KeptFiles) => Promise<Uint8Array | undefined>
+  /** Files beside its own that the resource saves and reverts too. */
+  heldPaths?: () => readonly string[]
   /** Retained documents can defer full encoding until the save boundary. */
   encodeOnCommit?: boolean
   /** Coalesce expensive overlays while retaining each edit in history. */
@@ -433,7 +452,8 @@ export type ProjectBinaryResourceOptions<T> = Omit<
   /** Current authored path; a remappable owner also updates its external subscription. */
   path: string | (() => string)
   services?: ProjectResourceServices
-  beforeRevert?: () => void | Promise<void>
+  /** Reverts the other files. `kept` is set when the resource closes afterwards. */
+  beforeRevert?: (kept?: KeptFiles) => void | Promise<void>
   /** Disable binary overlays for retained non-image documents. */
   publishBinaryOverlay?: boolean
 }

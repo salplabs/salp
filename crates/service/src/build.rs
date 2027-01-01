@@ -156,34 +156,29 @@ impl BuildSession {
                 "Cannot apply source changes while output commit is in progress",
             ));
         }
-        let mut files = self
+        let planned = self
             .session
             .plan_changes(changes, Some(&self.sources), false, |path| {
                 self.dash.as_ref().is_some_and(|dash| dash.stages(path))
             })
             .await
             .map_err(error::build)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let folders: Vec<_> = changes
-            .iter()
-            .filter_map(|change| match change {
-                BuildChange::Directory(path) if self.reported.is_some() => {
-                    Some(salp_fs::PathKey::from(path))
-                }
-                _ => None,
-            })
-            .collect();
+        let mut files = planned.files;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(reported) = &mut self.reported {
             if !watching {
-                for folder in &folders {
+                for folder in &planned.folders {
                     reported.directory(folder, fs).await;
                 }
             }
             let mut echoes = Vec::new();
             for (path, file) in &mut files {
                 if let Some(disk) = &mut file.disk {
-                    if !reported.record(path, disk, fs, &self.sources).await && watching {
+                    let is_new = reported.record(path, disk, fs, &self.sources).await;
+                    // The session may have read the file before its event came.
+                    // Of a compiled pack, it holds the compiled files.
+                    let is_staged = self.dash.as_ref().is_some_and(|dash| dash.stages(path));
+                    if watching && (!is_new || !is_staged && holds(&self.session, path, disk)) {
                         echoes.push(path.clone());
                     }
                 }
@@ -207,7 +202,7 @@ impl BuildSession {
         } else {
             // The session got the contents of each save from `reported`. It
             // read folders itself, and their files may have changed in between.
-            for folder in &folders {
+            for folder in &planned.folders {
                 self.forget_outdated_reports(folder);
             }
         }
@@ -454,6 +449,19 @@ fn after_commit(root_path: &str, published: &[salp_project::PublishedDestination
 
 fn closed_session(session_id: &BuildSessionId) -> HostError {
     closed(format!("Build session `{session_id}` is closed"))
+}
+
+/// Whether `session` already has the saved contents that `disk` reports.
+#[cfg(not(target_arch = "wasm32"))]
+fn holds(
+    session: &ProjectBuildHost,
+    path: &camino::Utf8Path,
+    disk: &salp_project::DiskChange,
+) -> bool {
+    let salp_project::DiskChange::Observed(saved, _) = disk else {
+        return false;
+    };
+    session.saved_source(path).as_ref() == Some(saved)
 }
 
 /// Engine options of a session: the chosen profile with the request's overrides.

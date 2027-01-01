@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COLLAPSED, leftPin, NONE, rightPin, SELECTED } from '@salplabs/catena/graph'
 import { EVENT, GROUP } from '@salplabs/editor-flow'
 import { useToast } from '~/composables/useToast'
+import { createDocumentResource } from '~/workbench/resources/documentResource'
+import { commitDocumentTransaction } from '~/workbench/resources/resourceCollection'
 import { flowMenu } from './flowMenu'
 import type { EditorDocument } from '@salplabs/pegea/document'
 import { FlowPane } from './flowPane'
@@ -72,6 +74,60 @@ describe('history', () => {
       changes: [{ from: 0, to: 0, insert: layout.document.text.create('{ "version": 3 }') }]
     })
     expect(pane.handle.canUndo!()).toBe(false)
+  })
+
+  it('takes back a moved card after a later step with another file is gone', async () => {
+    const { pane, entity, card } = await openFlowPane()
+    const { box } = pane.flow.graph
+    const node = card('demo:grown')
+    const before = box[node * 4]!
+    pane.select([node])
+    pane.nudge(1, 0)
+    const other = createDocumentResource({ identity: 'pig', initialSource: 'pig' })
+    await other.flush()
+    const changes = [entity, other].map(resource => ({
+      resource,
+      source: `${resource.snapshot().source}\n`
+    }))
+    await commitDocumentTransaction(changes, entity.createTransaction())
+    for (const resource of [entity, other]) resource.markClean()
+    expect(await other.applyExternal('sow')).toBe('applied')
+    expect(pane.handle.canUndo!()).toBe(true)
+    await pane.handle.undo!()
+    expect(box[node * 4]).toBe(before)
+    expect(pane.handle.canUndo!()).toBe(false)
+    other.dispose()
+  })
+
+  it.each([false, true])(
+    'reverts the places of the cards unless one moves meanwhile: %s',
+    async isMovedMeanwhile => {
+      const { pane, entity, layout, card } = await openFlowPane()
+      const { box } = pane.flow.graph
+      const node = card('demo:grown')
+      pane.select([node])
+      pane.nudge(1, 0)
+      layout.markClean()
+      const saved = box[node * 4]!
+      pane.nudge(1, 0)
+      vi.spyOn(entity, 'revert').mockImplementationOnce(async () => {
+        if (isMovedMeanwhile) pane.nudge(1, 0)
+        return true
+      })
+      const moved = box[node * 4]!
+      expect(await pane.handle.revert!()).toBe(!isMovedMeanwhile)
+      if (isMovedMeanwhile) expect(box[node * 4]).toBeGreaterThan(moved)
+      else expect(box[node * 4]).toBe(saved)
+      expect(layout.snapshot().dirty).toBe(isMovedMeanwhile)
+    }
+  )
+
+  it('can save the places for the first time after a revert', async () => {
+    const { pane, entity, layout } = await openFlowPane()
+    layout.markClean(null)
+    vi.spyOn(entity, 'revert').mockResolvedValueOnce(true)
+    expect(await pane.handle.revert!()).toBe(true)
+    expect(layout.observedDisk()).toBeNull()
   })
 
   it('keeps steps with the arrow keys together until something else happens', async () => {

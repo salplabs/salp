@@ -29,6 +29,7 @@ export function createSidebar(
     | 'requestClose'
     | 'applyMutation'
     | 'withDirtyGuard'
+    | 'withFileGuard'
   > & {
     project: Project
     status: ReturnType<typeof trackFiles>
@@ -139,6 +140,7 @@ export function createSidebar(
     openDiff: openGitDiff,
     worktreeChanged: onGitWorktreeChanged,
     withDirtyGuard: options.withDirtyGuard,
+    withFileGuard: options.withFileGuard,
     find: query => onProjectSearch(query),
     replace: (query, replacement, paths) => onProjectReplace(query, replacement, paths)
   })

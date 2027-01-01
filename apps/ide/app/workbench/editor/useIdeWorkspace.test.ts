@@ -686,6 +686,59 @@ describe('useIdeWorkspace', () => {
     studio.release()
   })
 
+  describe('the place in a text whose file is renamed', () => {
+    const place = {
+      textScroll: { line: 40, offset: 3, left: 0 },
+      textSelection: { ranges: [{ anchor: 5, head: 9 }], main: 0 }
+    }
+    const openText = (path: string) => {
+      const registry = createEditorDefinitionRegistry()
+      const workspace = useIdeWorkspace([], { tabHost: new TabHost({ registry }) })
+      const show = (path: string, content: string) =>
+        workspace.open({ path, content, preview: false }).tab
+      const tab = show(path, 'some long text')
+      workspace.tabHost.acquire(tab).connectViewState!(() => place)
+      return { workspace, tab, show }
+    }
+
+    it.each([
+      ['the file', 'src/a.txt', 'src/b.txt'],
+      ['its folder', 'src', 'lib']
+    ])('stays when %s gets another name', async (_, from, to) => {
+      const { workspace, tab } = openText('src/a.txt')
+      workspace.remapPath(from, to)
+      expect(workspace.tabHost.acquire(tab).snapshotViewState!()).toMatchObject(place)
+      await workspace.clear()
+    })
+
+    it('stays when the tab is looked up before it is shown again', async () => {
+      const { workspace, tab } = openText('src/a.txt')
+      workspace.remapPath('src/a.txt', 'src/b.txt')
+      expect(workspace.tabHost.get(tab.id, tab)).toBeUndefined()
+      expect(workspace.tabHost.acquire(tab).snapshotViewState!()).toMatchObject(place)
+      await workspace.clear()
+    })
+
+    it('is found again when the file was closed', async () => {
+      const { workspace, tab, show } = openText('src/a.txt')
+      workspace.closeTab(tab.id)
+      await workspace.tabHost.close(tab.id)
+      workspace.remapPath('src', 'lib')
+      const again = show('lib/a.txt', 'some long text')
+      expect(workspace.tabHost.acquire(again).snapshotViewState!()).toMatchObject(place)
+      await workspace.clear()
+    })
+
+    it('is not used for a new file with the old name', async () => {
+      const { workspace, tab, show } = openText('src/a.txt')
+      workspace.remapPath('src/a.txt', 'src/b.txt')
+      workspace.tabHost.acquire(tab)
+      const other = show('src/a.txt', 'new')
+      expect(workspace.tabHost.acquire(other).snapshotViewState!()).not.toHaveProperty('textScroll')
+      await workspace.clear()
+    })
+  })
+
   it('does not move an imported file onto one that is open', async () => {
     const workspace = useIdeWorkspace()
     const [from, to] = ['/downloads/a.txt', 'BP/a.txt']
@@ -787,6 +840,66 @@ describe('useIdeWorkspace', () => {
     await studio.resource.undo()
     expect(studio.resource.snapshot()).toMatchObject({ source: '{"from":"disk"}', dirty: false })
     studio.release()
+  })
+
+  it.each([
+    ['another version', '{"from":"outside"}', true],
+    ['the version of the draft', '{"from":"disk"}', false]
+  ])('keeps the version of a draft when a studio reads %s', async (_, onDisk, conflicts) => {
+    for (const isRead of [true, false]) {
+      const workspace = useIdeWorkspace()
+      const read = Promise.withResolvers<string>()
+      workspace.resources.bindServices({ readExternalText: () => read.promise })
+      const studio = workspace.resources.acquireDocument('BP/demo.json')
+      if (isRead) {
+        read.resolve(onDisk)
+        await studio.resource.flush()
+      }
+      workspace.openInBackground({
+        path: 'BP/demo.json',
+        content: '{"from":"draft"}',
+        baseline: '{"from":"disk"}',
+        dirty: true
+      })
+      read.resolve(onDisk)
+      await studio.resource.flush()
+
+      expect(studio.resource.diskBaseline()).toBe('{"from":"disk"}')
+      expect(studio.resource.snapshot()).toMatchObject({
+        source: '{"from":"draft"}',
+        dirty: true,
+        sourceConflict: conflicts,
+        externalSourceText: conflicts ? onDisk : null
+      })
+      studio.release()
+      await workspace.clear()
+    }
+  })
+
+  it('reports a conflict when the file of a draft is gone', async () => {
+    const workspace = useIdeWorkspace()
+    workspace.resources.bindServices({
+      readExternalText: async () => {
+        throw Object.assign(new Error('Missing'), { code: 'not-found' })
+      }
+    })
+    const studio = workspace.resources.acquireDocument('BP/demo.json')
+    await studio.resource.flush()
+    workspace.openInBackground({
+      path: 'BP/demo.json',
+      content: '{"from":"draft"}',
+      baseline: '{"from":"disk"}',
+      dirty: true
+    })
+    await studio.resource.flush()
+    expect(studio.resource.diskBaseline()).toBe('{"from":"disk"}')
+    expect(studio.resource.snapshot()).toMatchObject({
+      source: '{"from":"draft"}',
+      sourceConflict: true,
+      externalSourceText: null
+    })
+    studio.release()
+    await workspace.clear()
   })
 
   it('hydrates document metadata from a preview-created source resource', async () => {

@@ -2,6 +2,28 @@ import { expect, it } from 'vitest'
 import { createDocumentResource } from './documentResource'
 import { createResourceCollection } from './resourceCollection'
 
+it('discards the edits of every member, also of a deleted file', async () => {
+  const deleted = createDocumentResource({ identity: 'deleted', revert: async () => null })
+  const kept = createDocumentResource({ identity: 'kept', revert: async () => 'saved' })
+  const collection = createResourceCollection(
+    'group',
+    () => [deleted, kept],
+    () => {
+      deleted.dispose()
+      kept.dispose()
+    }
+  )
+  await Promise.all([deleted.load('saved', true), kept.load('saved', true)])
+  await Promise.all([deleted.commit('edited'), kept.commit('edited')])
+
+  await collection.revert()
+  expect(collection.hasUnsavedChanges()).toBe(true)
+  expect(await collection.discard()).toBe(true)
+  expect(collection.hasUnsavedChanges()).toBe(false)
+  expect(kept.source.value).toBe('saved')
+  collection.dispose()
+})
+
 it('drains every member before close releases them, even when another member fails', async () => {
   let finish!: () => void
   const a = createDocumentResource({ identity: 'a' })

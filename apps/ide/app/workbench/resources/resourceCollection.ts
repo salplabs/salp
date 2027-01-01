@@ -2,12 +2,13 @@ import type { Changes } from '@salplabs/pegea/document'
 import { createMemo, createSignal, onCleanup, runWithOwner } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import {
+  discardChanges,
   hasUnsavedResourceChanges,
   resourceHistory,
   type ResourceTransaction,
   type TransactionResource
 } from '@salplabs/ide-core/workspace'
-import type { DocumentResource, EditableEditorResource } from './editorResourceTypes'
+import type { DocumentResource, EditableEditorResource, KeptFiles } from './editorResourceTypes'
 
 type Member = EditableEditorResource & Partial<TransactionResource>
 
@@ -138,6 +139,18 @@ function createOwnedCollection<T>(
       let reverted = false
       for (const resource of members()) if (await resource.revert()) reverted = true
       return reverted
+    },
+    async discard(kept?: KeptFiles) {
+      await flush()
+      let discarded = true
+      for (const resource of members())
+        if (
+          hasUnsavedResourceChanges(resource) &&
+          !kept?.has(resource) &&
+          !(await discardChanges(resource, kept))
+        )
+          discarded = false
+      return discarded
     },
     async close() {
       try {

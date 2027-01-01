@@ -2972,13 +2972,12 @@ export function createAgentSession(
     await review(threadId, async () => {
       const generation = projectGeneration
       const over = threads.find(thread => thread.id === threadId)?.draftOver
-      if (
-        !over &&
-        host.openEditors?.some(
-          editor => editor.dirty && editor.path && chosen.has(projectPathAliasKey(editor.path))
-        )
-      ) {
-        const ready = await host.withDirtyGuard(
+      const unsaved = (host.openEditors ?? []).filter(
+        editor => editor.dirty && editor.path && chosen.has(projectPathAliasKey(editor.path))
+      )
+      if (!over && unsaved.length) {
+        const ready = await host.withFileGuard(
+          unsaved.map(editor => editor.path),
           async () => {},
           'Save files before keeping changes',
           'Some of these files have unsaved edits. Save or discard them, then the agent’s changes are merged in.'

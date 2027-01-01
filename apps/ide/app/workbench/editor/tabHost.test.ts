@@ -377,6 +377,40 @@ describe('TabHost', () => {
     await host.clear()
   })
 
+  it('keeps an edit made while the files before it are discarded', async () => {
+    const second = createDocumentResource({
+      identity: 'second',
+      initialSource: '1',
+      revert: async () => '1'
+    })
+    const first = createDocumentResource({
+      identity: 'first',
+      initialSource: '1',
+      async revert() {
+        await second.commit('3')
+        return '1'
+      }
+    })
+    await first.commit('2')
+    await second.commit('2')
+    const registry = createEditorDefinitionRegistry()
+    registry.register({
+      ...fileEditorStub(),
+      createSession: ({ resources }) => ({
+        resources: [first, second].map(resource =>
+          resources.acquire(resource.identity, () => resource)
+        )
+      })
+    })
+    const host = new TabHost({ registry, resources: new EditorResourceRegistry() })
+    const tab = createFileTab({ id: 'both', path: 'both.json', documentId: 'both' })
+    host.acquire(tab)
+    expect(await host.discard(tab.id)).toBe(false)
+    expect(first.dirty.value).toBe(false)
+    expect(second.source.value).toBe('3')
+    await host.clear()
+  })
+
   it.each([false, true])(
     'does not discard a session when one exclusive resource cannot revert (reverse: %s)',
     async reverse => {

@@ -12,7 +12,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::ProjectFileState;
 use salp_fs::{FsMetadata, PathKey, ProjectFs};
 use salp_pipeline::BuildPipeline;
-use salp_workspace::{SourceContent, WorkspaceSources};
+use salp_workspace::{SourceContent, SourceSnapshot, WorkspaceSources};
 
 use crate::build::{BuildHost, OutputCommitPermit};
 use crate::{BuildError, BuildOptions, BuildStats, RebuildResult};
@@ -57,14 +57,35 @@ impl From<DiskChange> for FileChange {
     }
 }
 
+/// A batch of changes with one [`FileChange`] per file.
+#[derive(Default)]
+pub struct PlannedChanges {
+    pub files: BTreeMap<PathKey, FileChange>,
+    /// The paths that turned out to be folders. Their files were scanned.
+    pub folders: Vec<PathKey>,
+}
+
+/// Plan a change of the saved file at `path` and keep its unsaved edit.
+fn change_disk(
+    files: &mut BTreeMap<PathKey, FileChange>,
+    sources: &SourceSnapshot,
+    path: &PathKey,
+    disk: DiskChange,
+) {
+    let file = files.entry(path.clone()).or_insert_with(|| FileChange {
+        overlay: sources.overlay(path).cloned(),
+        disk: None,
+    });
+    file.disk = Some(disk);
+}
+
 pub enum DiskChange {
     Save,
-    /// A save whose contents were already read, to compare them with the
-    /// session's.
+    /// The contents of a saved file that was already read.
     Observed(SourceContent, FsMetadata),
     Remove,
-    /// A folder scan found this file changed.
-    Refresh,
+    /// A folder scan no longer found this file.
+    Gone,
     /// A folder changed. Scripts that read from it have to be resolved again,
     /// even if no pack file changed.
     Directory,
@@ -206,13 +227,14 @@ impl ProjectBuildHost {
     ///
     /// Operations for the same path are resolved in batch order before the
     /// atomic workspace apply (e.g. `Remove` then `Upsert` restores disk;
-    /// `EditorOverlay` then disk `Upsert` clears the overlay).
+    /// `EditorOverlay` then disk `Upsert` clears the overlay). A changed folder
+    /// only updates the saved contents of its files. Their unsaved edits stay.
     pub async fn apply_changes(
         &mut self,
         changes: &[BuildChange],
     ) -> Result<BuildDelta, BuildError> {
-        let files = self.plan_changes(changes, None, false, |_| false).await?;
-        self.apply_files(files).await
+        let planned = self.plan_changes(changes, None, false, |_| false).await?;
+        self.apply_files(planned.files).await
     }
 
     /// Read all saved pack files again, even if their size and modification
@@ -220,8 +242,8 @@ impl ProjectBuildHost {
     /// precise timestamps. Files with equal contents keep their revision.
     pub async fn refresh_saved_sources(&mut self) -> Result<BuildDelta, BuildError> {
         let root = BuildChange::Directory(Utf8PathBuf::new());
-        let files = self.plan_changes(&[root], None, true, |_| false).await?;
-        let delta = self.apply_files(files).await?;
+        let planned = self.plan_changes(&[root], None, true, |_| false).await?;
+        let delta = self.apply_files(planned.files).await?;
         if delta.changed.is_empty() && self.pending_changes.is_empty() {
             self.verified_saved_revision = Some(self.revision());
         }
@@ -247,17 +269,24 @@ impl ProjectBuildHost {
         workspace: Option<&WorkspaceSources>,
         fresh: bool,
         staged: impl Fn(&Utf8Path) -> bool,
-    ) -> Result<BTreeMap<PathKey, FileChange>, BuildError> {
+    ) -> Result<PlannedChanges, BuildError> {
         use DiskChange::*;
         // Reset this first, so that it stays reset if a folder scan fails.
         self.verified_saved_revision = None;
-        let mut files = BTreeMap::<PathKey, FileChange>::new();
+        let PlannedChanges {
+            mut files,
+            mut folders,
+        } = PlannedChanges::default();
+        // A new folder is often reported together with the folders in it.
+        let mut scanned = Vec::<&Utf8Path>::new();
         for change in changes {
             let path = change.path();
             let inputs = self.inner.record.inputs();
+            let compiled = staged(path);
             // If there are known files below a saved or removed path, it was a
-            // folder.
-            let was_folder = matches!(change, BuildChange::Upsert(_) | BuildChange::Remove(_))
+            // folder. For compiled packs, only their compiler knows that.
+            let was_folder = !compiled
+                && matches!(change, BuildChange::Upsert(_) | BuildChange::Remove(_))
                 && inputs.any_source_below(&salp_fs::canonical_path_str(path.as_str()));
             let is_folder = match change {
                 BuildChange::Directory(_) => true,
@@ -268,46 +297,32 @@ impl ProjectBuildHost {
                 if let Some(root) = workspace {
                     root.invalidate(path);
                 }
-                let compiled = staged(path);
-                let packs = self.inner.exclusions.ignore().pack_sources();
-                if compiled {
-                    // The compiler of this pack finds out what changed.
-                } else if packs.contains(path) || packs.has_root_under(path) {
-                    let expanded = if fresh {
-                        self.inner.directory_changes_with_fresh_reads(path).await?
-                    } else {
-                        self.inner.directory_changes(path).await?
-                    };
-                    for file in expanded {
-                        files.insert(PathKey::from(file), Refresh.into());
-                    }
-                } else {
-                    // Watchers report a removed file as a folder too. Outside
-                    // the packs, only files that a build imported matter.
-                    // Unsaved edits of them stay, as in the packs.
-                    for file in self.sources_within(path) {
-                        if !inputs.has_overlay(file)
-                            && (self.inner.graph.imported_by(file).next().is_some()
-                                || inputs.path_affects_script(file))
-                        {
-                            files.entry(file.clone()).or_insert(Refresh.into());
-                        }
+                folders.push(path.into());
+                // A scan only finds changes, so it doesn't tell that a removed
+                // file is back.
+                let within = files.range_mut(PathKey::from(path)..);
+                for (_, file) in within.take_while(|(file, _)| file.starts_with(path)) {
+                    if matches!(file.disk, Some(Remove)) {
+                        file.disk = Some(Save);
                     }
                 }
-                if self.inner.record.inputs().path_affects_script(path) {
+                // For compiled packs, their compiler finds out what changed.
+                if !compiled && !scanned.iter().any(|folder| path.starts_with(folder)) {
+                    for (file, disk) in self.inner.scan_directory(path, fresh).await? {
+                        change_disk(&mut files, &inputs.view, &file, disk);
+                    }
+                    scanned.push(path);
+                }
+                if inputs.path_affects_script(path) {
                     files.entry(path.into()).or_insert(Directory.into());
                 }
                 continue;
             }
 
-            if was_folder && !staged(path) {
-                // The files in it are gone. Unsaved edits of them stay.
-                for child in self.sources_within(path) {
-                    let file = files.entry(child.clone()).or_insert_with(|| FileChange {
-                        overlay: inputs.view.overlay(child).cloned(),
-                        disk: None,
-                    });
-                    file.disk = Some(Remove);
+            if was_folder {
+                // The files in it are gone.
+                for child in self.inner.sources_within(path) {
+                    change_disk(&mut files, &inputs.view, child, Remove);
                 }
             }
 
@@ -334,6 +349,15 @@ impl ProjectBuildHost {
                 BuildChange::Directory(_) => unreachable!(),
             };
         }
+        let opened = files
+            .iter()
+            .filter(|(path, file)| matches!(file.disk, Some(Save | Observed(..))) && !staged(path))
+            .map(|(path, _)| path);
+        for path in self.inner.respelled_sources(opened).await? {
+            // `path` is the old spelling of a file that was only renamed in
+            // case. The editor still uses it.
+            change_disk(&mut files, &self.inner.record.inputs().view, &path, Remove);
+        }
         if let Some(root) = workspace {
             for (path, file) in &files {
                 match file.disk {
@@ -343,15 +367,7 @@ impl ProjectBuildHost {
                 }
             }
         }
-        Ok(files)
-    }
-
-    /// The known files at or below `path`.
-    fn sources_within<'a>(&'a self, path: &'a Utf8Path) -> impl Iterator<Item = &'a PathKey> {
-        self.inventory()
-            .range(PathKey::from(path)..)
-            .map(|(file, _)| file)
-            .take_while(move |file| file.starts_with(path))
+        Ok(PlannedChanges { files, folders })
     }
 
     /// Apply planned changes. All saves are read first, so that a failed read
@@ -368,23 +384,9 @@ impl ProjectBuildHost {
                 revision: self.revision(),
             });
         }
-        let observed = files
-            .iter()
-            .filter(|(_, file)| matches!(file.disk, Some(Save | Refresh | Observed(..))))
-            .map(|(path, _)| path);
-        for path in self.inner.respelled_sources(observed).await? {
-            // `path` is the old spelling of a file that was only renamed in
-            // case. The editor still uses it, so keep the overlay.
-            let file = files.entry(path.clone()).or_insert_with(|| FileChange {
-                overlay: self.inner.record.inputs().view.overlay(&path).cloned(),
-                disk: None,
-            });
-            file.disk = Some(Remove);
-        }
-
         let fs = self.inner.source_fs.as_ref();
         for (path, file) in &mut files {
-            if !matches!(file.disk, Some(Save | Refresh)) {
+            if !matches!(file.disk, Some(Save)) {
                 continue;
             }
             let read = match fs.read_shared_source(path).await {
@@ -412,7 +414,7 @@ impl ProjectBuildHost {
                         inputs.view.set_saved(&path, Some(source));
                         file.overlay.is_none().then_some(metadata)
                     }
-                    Some(Remove) => {
+                    Some(Remove | Gone) => {
                         inputs.view.set_saved(&path, None);
                         None
                     }
@@ -952,10 +954,10 @@ impl ProjectBuildHost {
         sources: &WorkspaceSources,
         owner: &str,
     ) -> Result<BuildDelta, BuildError> {
-        let files = self
+        let planned = self
             .plan_changes(changes, Some(sources), false, |_| false)
             .await?;
-        let delta = self.apply_files(files).await?;
+        let delta = self.apply_files(planned.files).await?;
         self.share_overlays(sources, owner);
         Ok(delta)
     }
@@ -1052,9 +1054,10 @@ impl ProjectBuildHost {
         self.inner.config()
     }
 
-    /// Expand a directory watch event into concrete pack-relative source paths.
+    /// The saved files in the folder `path` that changed since they were read.
     pub async fn directory_changes(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, BuildError> {
-        self.inner.directory_changes(path).await
+        let changes = self.inner.scan_directory(path, false).await?;
+        Ok(changes.into_keys().map(PathKey::into_path_buf).collect())
     }
 
     pub fn inventory(&self) -> &BTreeMap<PathKey, ProjectFileState> {
@@ -1089,7 +1092,7 @@ impl ProjectBuildHost {
     }
 
     /// The sources of this build, with the unsaved edits of this session.
-    pub fn source_snapshot(&self) -> salp_workspace::SourceSnapshot {
+    pub fn source_snapshot(&self) -> SourceSnapshot {
         self.inner.record.inputs().snapshot()
     }
 
@@ -1280,7 +1283,9 @@ mod startup_tests {
             BuildChange::Directory("shared".into()),
         ];
         session.apply_changes(&changes).await.unwrap();
-        assert_eq!(source.take_reads(), ["BP/a.json", "shared/value.js"]);
+        let mut reads = source.take_reads();
+        reads.sort();
+        assert_eq!(reads, ["BP/a.json", "shared/value.js"]);
         session.build(&pipeline).await.unwrap();
         let mut reads = source.take_reads();
         reads.retain(|path| path.starts_with("BP") || path.starts_with("shared"));
@@ -1350,23 +1355,37 @@ mod startup_tests {
         }
     }
 
+    #[cfg(feature = "native")]
     #[tokio::test]
     async fn scanning_a_folder_outside_the_packs_keeps_unsaved_imports() {
+        check_outside_scan("shared").await;
+    }
+
+    #[cfg(feature = "native")]
+    #[tokio::test]
+    async fn scanning_the_project_covers_imports_outside_the_packs() {
+        check_outside_scan("").await;
+    }
+
+    #[cfg(feature = "native")]
+    async fn check_outside_scan(folder: &str) {
+        let project = tempfile::tempdir().unwrap();
+        let source = Arc::new(salp_fs::NativeFs::new(project.path()));
         let helper = Utf8Path::new("shared/value.js");
-        let source = Arc::new(MemFs::with_files([
-            (
-                "BP/b.gen.js",
-                "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;",
-            ),
-            (helper.as_str(), "export const value = 1;"),
-        ]));
+        let generator = "import { value } from '../shared/value.js'; const files = new Collection(); files.add('BP/b.json', { value }); export default files;";
+        for (path, text) in [
+            (Utf8Path::new("BP/b.gen.js"), generator),
+            (helper, "export const value = 1;"),
+        ] {
+            source.write(path, text.as_bytes()).await.unwrap();
+        }
         let config = salp_project_config::parse_project_config(
             r#"{"name":"scanned","packs":{"behaviorPack":"BP"},"salp":{"build":{"loaders":[{"name":"generator","include":["**/*.gen.js"]},"json"]}}}"#,
         )
         .unwrap();
         let pipeline = salp_std::BuiltinPipeline::new();
         let (_, mut session) = ProjectBuildHost::start(
-            source,
+            source.clone(),
             Arc::new(MemFs::new()),
             &config,
             BuildOptions::default(),
@@ -1374,6 +1393,9 @@ mod startup_tests {
         )
         .await
         .unwrap();
+        let scan = [BuildChange::Directory(folder.into())];
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
         let unsaved = "export const value = 2;";
         let edit = BuildChange::EditorOverlay {
             path: helper.into(),
@@ -1381,10 +1403,125 @@ mod startup_tests {
         };
         session.apply_changes(&[edit]).await.unwrap();
         session.build(&pipeline).await.unwrap();
-        let scan = BuildChange::Directory("shared".into());
-        let delta = session.apply_changes(&[scan]).await.unwrap();
-        assert!(!delta.changed.contains(&helper.to_owned()), "{delta:?}");
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
+        let saved = "export const value = 3;";
+        source.write(helper, saved.as_bytes()).await.unwrap();
+        session.apply_changes(&scan).await.unwrap();
         assert_eq!(session.source(helper), Some(unsaved));
+        // Without the unsaved text, the build uses what the scan found.
+        let close = BuildChange::EditorOverlayRemoval(helper.into());
+        session.apply_changes(&[close]).await.unwrap();
+        assert_eq!(session.source(helper), Some(saved));
+        // A folder can take the name of the file.
+        source.remove_file(helper).await.unwrap();
+        source.write(&helper.join("x"), b"{}").await.unwrap();
+        session.apply_changes(&scan).await.unwrap();
+        assert_eq!(session.source(helper), None);
+    }
+
+    #[tokio::test]
+    async fn scanning_covers_saved_files_that_nothing_imports_yet() {
+        let source = Arc::new(MemFs::with_files([("BP/a.json", "{}")]));
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let output = Arc::new(MemFs::new());
+        let mut session =
+            ProjectBuildHost::open(source.clone(), output, &config, BuildOptions::default())
+                .await
+                .unwrap();
+        let helper = Utf8Path::new("shared/value.js");
+        for (text, change) in [
+            (
+                "export const value = 1;",
+                BuildChange::Upsert(helper.into()),
+            ),
+            ("export const value = 2;", BuildChange::Directory("".into())),
+        ] {
+            source.write(helper, text.as_bytes()).await.unwrap();
+            session.apply_changes(&[change]).await.unwrap();
+            assert_eq!(session.source(helper), Some(text));
+        }
+    }
+
+    #[tokio::test]
+    async fn scanning_a_folder_finds_a_removed_file_that_is_back() {
+        let file = Utf8Path::new("BP/sub/a.json");
+        let source = Arc::new(MemFs::with_files([(file, "{}")]));
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &salp_std::BuiltinPipeline::new(),
+        )
+        .await
+        .unwrap();
+        let scan = |folder: &str| BuildChange::Directory(folder.into());
+        let remove = || BuildChange::Remove(file.into());
+        // The file is there again when the folder is read.
+        let changes = [remove(), scan("BP")];
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), Some("{}"));
+        source.write(file, b"[]").await.unwrap();
+        let changes = [scan("BP"), remove(), scan("BP/sub")];
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), Some("[]"));
+        source.remove_file(file).await.unwrap();
+        session.apply_changes(&changes).await.unwrap();
+        assert_eq!(session.source(file), None);
+    }
+
+    #[tokio::test]
+    async fn scanning_a_pack_reads_saves_behind_unsaved_edits() {
+        let [edited, deleted] = ["BP/sub/a.json", "BP/b.json"].map(Utf8Path::new);
+        let source = ReadTrackingFs::with_files(&[
+            (edited.as_str(), r#"{"value":1}"#),
+            (deleted.as_str(), r#"{"value":1}"#),
+        ]);
+        let config = salp_project_config::parse_project_config(
+            r#"{"name":"scanned","packs":{"behaviorPack":"BP"}}"#,
+        )
+        .unwrap();
+        let pipeline = salp_std::BuiltinPipeline::new();
+        let (_, mut session) = ProjectBuildHost::start(
+            source.clone(),
+            Arc::new(MemFs::new()),
+            &config,
+            BuildOptions::default(),
+            &pipeline,
+        )
+        .await
+        .unwrap();
+        let unsaved = r#"{"value":2}"#;
+        let edits = [edited, deleted].map(|path| BuildChange::EditorOverlay {
+            path: path.into(),
+            source: unsaved.into(),
+        });
+        session.apply_changes(&edits).await.unwrap();
+        let scan = ["BP", "BP/sub"].map(|folder| BuildChange::Directory(folder.into()));
+        let delta = session.apply_changes(&scan).await.unwrap();
+        assert!(delta.changed.is_empty(), "{delta:?}");
+
+        let saved = r#"{"value":3}"#;
+        source.write(edited, saved.as_bytes()).await.unwrap();
+        source.remove_file(deleted).await.unwrap();
+        source.take_reads();
+        session.apply_changes(&scan).await.unwrap();
+        assert_eq!(source.take_reads(), [edited]);
+        for path in [edited, deleted] {
+            assert_eq!(session.source(path), Some(unsaved));
+            let close = BuildChange::EditorOverlayRemoval(path.into());
+            session.apply_changes(&[close]).await.unwrap();
+        }
+        assert_eq!(session.source(edited), Some(saved));
+        assert_eq!(session.source(deleted), None);
     }
 
     #[tokio::test]
@@ -2285,7 +2422,7 @@ mod mutation_order_tests {
     }
 
     #[tokio::test]
-    async fn a_folder_refresh_replaces_earlier_edits_and_keeps_later_ones() {
+    async fn a_folder_refresh_keeps_the_edits_of_its_batch() {
         let a = Utf8Path::new("BP/a.json");
         let b = Utf8Path::new("BP/b.json");
         let disk = Arc::new(MemFs::with_files([
@@ -2321,16 +2458,16 @@ mod mutation_order_tests {
             .await
             .unwrap();
         assert_eq!(delta.changed, [a, b]);
-        assert_eq!(session.source(a), Some("[11]"));
-        assert!(!session.has_overlay(a));
-        assert_eq!(session.source(b), Some("[3]"));
-        assert_eq!(root.snapshot(None).source(b), Some("[22]"));
-        assert_eq!(root.snapshot(Some("build")).source(b), Some("[3]"));
-        session
-            .apply_changes(&[BuildChange::EditorOverlayRemoval(b.into())])
-            .await
-            .unwrap();
-        assert_eq!(session.source(b), Some("[22]"));
+        for (path, saved) in [(a, "[11]"), (b, "[22]")] {
+            assert_eq!(session.source(path), Some("[3]"));
+            assert_eq!(root.snapshot(None).source(path), Some(saved));
+            assert_eq!(root.snapshot(Some("build")).source(path), Some("[3]"));
+            session
+                .apply_changes(&[BuildChange::EditorOverlayRemoval(path.into())])
+                .await
+                .unwrap();
+            assert_eq!(session.source(path), Some(saved));
+        }
     }
 
     #[tokio::test]

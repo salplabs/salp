@@ -5,7 +5,7 @@ import {
   hasUnsavedResourceChanges,
   type WorkspaceProjectIdentity
 } from '@salplabs/ide-core/workspace'
-import type { DocumentResource } from '../resources/editorResources'
+import type { AnyEditorResource, DocumentResource } from '../resources/editorResources'
 import {
   EditorGroupStore,
   type CloseTabResult,
@@ -16,6 +16,7 @@ import {
 import { isSourceDocumentTab, type IdeTab, type IdeSourceDocumentTab } from './ideTabs'
 import type { TabStateStore } from './tabState'
 import { sameDocumentPath } from './documentIdentity'
+import { studioFileMoves, type PathMove } from '~/utils/studioFiles'
 import { languageFromPath } from '../codeEditor/editorLanguage'
 import { TabHost } from './tabHost'
 import {
@@ -135,10 +136,18 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     return resource.snapshot().source
   }
 
+  const isUnsaved = (resource: AnyEditorResource) =>
+    hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource)
+
   function hasDirtyResource(path: string): boolean {
-    return resources
-      .forPath(path)
-      .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
+    return resources.forPath(path).some(isUnsaved)
+  }
+
+  /** The unsaved file at `path`, or all unsaved files in that folder. Without a path, all. */
+  function unsavedWithin(path?: string): AnyEditorResource[] {
+    const files = path === undefined ? resources.list() : resources.within(path)
+    // Each member of a collection is in the list itself.
+    return files.filter(resource => resource.kind !== 'collection' && isUnsaved(resource))
   }
 
   function openDocument(input: EditorDocumentInput, activate = true): EditorDocument {
@@ -173,7 +182,15 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       resource.snapshot().source !== content
     ) {
       // A studio can have the file already, and still be reading it.
-      void (dirty ? resource.commit(content, { allowInvalid: true }) : resource.load(content, true))
+      const disk = resource.diskBaseline()
+      if (!dirty) void resource.load(content, true)
+      else if (input.baseline === undefined || input.baseline === disk)
+        void resource.commit(content, { allowInvalid: true })
+      // The save compares the file with the version that the draft was made from.
+      else {
+        const current = disk === undefined ? input.baseline : disk
+        void resource.restoreDraft(content, input.baseline, current)
+      }
     }
     return document
   }
@@ -538,8 +555,14 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     }
   }
 
-  function remapPath(from: string, to: string) {
-    tabHost.remapPaths(from, to, () => groups.remapPath(from, to))
+  /** `studioMoves` are the studio files that moved with it. */
+  function remapPath(from: string, to: string, studioMoves = studioFileMoves(from, to, false)) {
+    remapEach([[from, to], ...studioMoves])
+  }
+
+  function remapEach(moves: readonly PathMove[]) {
+    for (const [source, target] of moves)
+      tabHost.remapPaths(source, target, () => groups.remapPath(source, target))
   }
 
   /**
@@ -561,6 +584,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
       },
       true
     )
+    remapEach(studioFileMoves(from, to, false))
     // Live overlays (unsaved text and binary edits) follow the tab, as a rename moves them.
     controller.sources.remap(from, to)
     return shown
@@ -628,9 +652,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
   }
 
   function hasUnsavedChanges(): boolean {
-    return resources
-      .list()
-      .some(resource => hasTrackedResourceWork(resource) || hasUnsavedResourceChanges(resource))
+    return resources.list().some(isUnsaved)
   }
 
   return {
@@ -678,6 +700,7 @@ export function useIdeWorkspace(initial?: EditorDocumentInput[], options?: IdeWo
     getByPath,
     getResource,
     hasDirtyResource,
+    unsavedWithin,
     hasUnsavedChanges,
     readResourceSource,
     getDocument,

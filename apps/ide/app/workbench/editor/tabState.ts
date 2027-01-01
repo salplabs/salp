@@ -1,12 +1,16 @@
 import { createSignal, runWithOwner, type Accessor } from '@solidjs/signals'
 import { createLifetime, type Lifetime } from '~/runtime/owner'
+import { documentPathSuffix, normalizeDocumentPath } from './documentIdentity'
 import { createRetainedViewState } from './retainedViewState'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 type TabStateDefinition<T> = {
   version: number
   create: () => T
-  /** What the tab shows. The next tab with the same starts where the text of this one was left. */
+  /**
+   * What the tab shows, as `kind:path`. The next tab with the same starts where the text of this
+   * one was left.
+   */
   place?: string
 }
 /** Closed files whose place in the text is remembered. */
@@ -203,6 +207,28 @@ export class TabStateStore {
     this.publish()
     entry?.lifetime.dispose()
   }
+
+  /** Ends the current state and lets the next one of the same tab start with its value. */
+  handOver(tabId: string): void {
+    const state = this.serialize(tabId)
+    if (!state) return
+    // The place belongs to the new path now.
+    this.definitions.delete(tabId)
+    this.remove(tabId)
+    this.seed({ [tabId]: state })
+  }
+
+  /** Closed files keep their place when they or their folder are renamed. */
+  movePlaces(from: string, to: string): void {
+    for (const [place, left] of [...this.places]) {
+      const path = place.indexOf(':') + 1
+      const suffix = documentPathSuffix(place.slice(path), from)
+      if (suffix === null) continue
+      this.places.delete(place)
+      this.places.set(place.slice(0, path) + normalizeDocumentPath(to + suffix), left)
+    }
+  }
+
   clear(): void {
     this.places.clear()
     const entries = [...this.entries.values()]

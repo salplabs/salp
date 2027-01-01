@@ -68,7 +68,8 @@ function setup(
     withDirtyGuard: vi.fn(async (action: () => Promise<void>) => {
       await action()
       return true
-    })
+    }),
+    withFileGuard: vi.fn(async () => true)
   } as unknown as SidebarHost & { projectKey: string }
   const workspace: AgentWorkspace = {
     readText: vi.fn(read),
@@ -743,12 +744,12 @@ describe('agent changesets', () => {
     const files = { 'pig.json': 'saved' }
     const { agent, id, host } = writableSetup(files)
     Object.assign(host, { openEditors: [{ path: 'pig.json', dirty: true }] })
-    vi.mocked(host.withDirtyGuard).mockResolvedValueOnce(false)
+    vi.mocked(host.withFileGuard).mockResolvedValueOnce(false)
     vi.mocked(streamAgentTurn).mockImplementationOnce(writes({ 'Pig.json': 'agent' }))
     await agent.submit(id, 'Change the pig')
     await flushPromises()
     await agent.acceptChanges(agent.changesetFor(id)!.id, ['Pig.json'])
-    expect(host.withDirtyGuard).toHaveBeenCalledOnce()
+    expect(vi.mocked(host.withFileGuard).mock.calls.map(([paths]) => paths)).toEqual([['pig.json']])
     expect(files).toEqual({ 'pig.json': 'saved' })
     expect(agent.changesetFor(id)?.entries[0]?.path).toBe('Pig.json')
   })
@@ -1724,10 +1725,10 @@ describe('agent changesets', () => {
         const changeset = agent.changesetFor(id)!.id
         if (mode === 'pending guard') {
           Object.assign(host, { openEditors: [{ path: 'BP/a.json', dirty: true }] })
-          vi.mocked(host.withDirtyGuard).mockImplementationOnce(() => gate.promise)
+          vi.mocked(host.withFileGuard).mockImplementationOnce(() => gate.promise)
           accept = agent.acceptChanges(changeset)
           await flushPromises()
-          expect(host.withDirtyGuard).toHaveBeenCalledOnce()
+          expect(host.withFileGuard).toHaveBeenCalledOnce()
         }
         const change = async () => {
           await other.submit(id, 'other')

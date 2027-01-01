@@ -25,15 +25,21 @@ import { captureProjectOperation } from '~/utils/projectOperation'
 import { reportSave } from '~/utils/reportSave'
 import { IdeDocumentsKey, IdeActivationKey } from '~/workbench/editor/ideInjectionKeys'
 import type { EditorCommands } from '~/workbench/editor/useSalpEditorWorkspace'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
+import type { AnyEditorResource } from '~/workbench/resources/editorResources'
 import type { trackFiles } from './files'
 import { isMobileViewport } from './layout'
 
 export type Project = ReturnType<typeof createProject>
-type Guard = ReturnType<typeof createProjectGuard>['withDirtyGuard']
+type ProjectGuard = ReturnType<typeof createProjectGuard>
+type Guard = ProjectGuard['withDirtyGuard']
 type Workspace = ReturnType<typeof useProjectWorkspace>
 type Panels = ReturnType<typeof useIdePanels>
 
-export function createProject(persistentStorage: PersistentStorage | null, withDirtyGuard: Guard) {
+export function createProject(
+  persistentStorage: PersistentStorage | null,
+  guard: Pick<ProjectGuard, 'withDirtyGuard' | 'confirmReplace'>
+) {
   const documents = createIdeDocuments()
   const openedFiles = createOpenedFileStore()
   setContext(IdeDocumentsKey, documents)
@@ -48,9 +54,12 @@ export function createProject(persistentStorage: PersistentStorage | null, withD
       await documentLifetime.beforeReleaseCurrent(current, next)
       if (next) openedFiles.clear()
     },
+    // Another session of the same project keeps its documents.
+    confirmReplace: async next =>
+      documents.controller.ownsAuthoredProject(next) || guard.confirmReplace(),
     // Saving would recreate the deleted folder, so offer only discard or keep editing.
     closeMissingProject: close =>
-      withDirtyGuard(
+      guard.withDirtyGuard(
         close,
         'Project folder missing',
         'The project folder was moved or deleted. Close the project and discard unsaved changes?',
@@ -64,7 +73,10 @@ export function createProject(persistentStorage: PersistentStorage | null, withD
 export function createProjectGuard(options: {
   project(): OpenedProject | null
   documents: IdeDocuments
-  editor(): Pick<EditorCommands, 'hasPendingEdits' | 'flushTab' | 'saveAll'> | null
+  editor(): Pick<
+    EditorCommands,
+    'hasPendingEdits' | 'flushTab' | 'formatForSave' | 'saveAll'
+  > | null
   dirtyCount(): number
   recovery(): Pick<
     ReturnType<typeof useProjectDocumentServices>['recovery'],
@@ -79,38 +91,90 @@ export function createProjectGuard(options: {
     writeRequest: setRequest,
     hasPendingEdits: () => editor()?.hasPendingEdits() ?? false,
     hasUnsavedChanges: documents.hasUnsavedChanges,
-    onDiscard: () => options.recovery().discard()
+    onDiscard: discard
   })
+  /** What the user chose to discard. Edits made since then aren't in it. */
+  let discarded: DiscardedEdits | null = null
+  const undecidedFiles = () =>
+    documents.unsavedWithin().filter(resource => !discarded?.includes(resource))
+  const hasUndecided = () => undecidedFiles().length > 0 || Boolean(editor()?.hasPendingEdits())
+  async function discard(): Promise<boolean> {
+    discarded = new DiscardedEdits(documents.unsavedWithin())
+    await options.recovery().discard(discarded)
+    return undecidedFiles().length === 0
+  }
   /** Returns whether everything was saved. Failures are shown to the user. */
   const saveAll = () => reportSave(toast, () => editor()?.saveAll())
+  /** Returns whether these files were saved. Failures are shown to the user. */
+  const saveFiles = (files: () => readonly AnyEditorResource[]) =>
+    reportSave(toast, async () => {
+      for (const path of files().flatMap(resource => resource.sourcePaths ?? []))
+        await editor()?.formatForSave(path)
+      await documents.resources.save(files())
+    })
+  /** Saves everything except what the user chose to discard. */
   async function saveAllDirty(): Promise<void> {
-    if (dirtyGuard.hasDirty()) await saveAll()
+    if (!dirtyGuard.hasDirty()) return
+    if (discarded) await saveFiles(undecidedFiles)
+    else await saveAll()
   }
+  /** Finishes the edits that editors still hold. Returns false if one fails, and says so. */
+  async function settleEdits(): Promise<boolean> {
+    try {
+      await Promise.all(documents.tabs().map(tab => editor()?.flushTab(tab.id)))
+      await documents.controller.flush()
+      return true
+    } catch (cause) {
+      toast.add({
+        title: 'Could not finish pending edits',
+        description: cause instanceof Error ? cause.message : String(cause),
+        color: 'error'
+      })
+      return false
+    }
+  }
+  function resumeDiscarded() {
+    discarded = null
+    return options.recovery().resumeDiscarded()
+  }
+  /** Asks about all unsaved files. */
+  const confirmLeave = async (
+    title?: string,
+    description?: string,
+    onSaveAll?: () => Promise<void>,
+    allowSave?: boolean
+  ): Promise<boolean> => {
+    if (dirtyGuard.isConfirming()) return false
+    discarded = null
+    let canLeave = false
+    try {
+      canLeave = await dirtyGuard.confirmLeave(
+        title,
+        description,
+        onSaveAll,
+        allowSave,
+        hasUndecided
+      )
+      return canLeave
+    } finally {
+      // The user can discard and then cancel, if there were newer edits. Discarding can also fail.
+      if (!canLeave && discarded) await resumeDiscarded()
+    }
+  }
+  /** `action` gets the edits that the user chose to discard. */
   async function withDirtyGuard(
-    action: () => void | Promise<void>,
+    action: (discarded?: DiscardedEdits) => void | Promise<void>,
     title = 'Unsaved changes',
     description = 'You have unsaved changes. Save them before continuing?',
     allowSave = true
   ): Promise<boolean> {
     // Browser file pickers only open shortly after a click, so wait only if edits are pending.
-    if (editor()?.hasPendingEdits()) {
-      try {
-        await Promise.all(documents.tabs().map(tab => editor()?.flushTab(tab.id)))
-        await documents.controller.flush()
-      } catch (cause) {
-        toast.add({
-          title: 'Could not finish pending edits',
-          description: cause instanceof Error ? cause.message : String(cause),
-          color: 'error'
-        })
-        return false
-      }
-    }
+    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
     if (!dirtyGuard.hasDirty()) {
       await action()
       return true
     }
-    const ok = await dirtyGuard.confirmLeave(title, description, saveAllDirty, allowSave)
+    const ok = await confirmLeave(title, description, saveAllDirty, allowSave)
     if (!ok) {
       return false
     }
@@ -118,12 +182,49 @@ export function createProjectGuard(options: {
     const controller = documents.controller
     const activation = controller.captureOperation(() => documents.controller === controller)
     try {
-      await action()
+      await action(discarded ?? undefined)
     } finally {
+      discarded = null
       const reopened = options.project()
       const sameProject = originalProject && reopened && controller.ownsAuthoredProject(reopened)
-      if (sameProject && activation.isCurrent() && dirtyGuard.hasDirty())
-        await options.recovery().resumeDiscarded()
+      if (sameProject && activation.isCurrent() && dirtyGuard.hasDirty()) await resumeDiscarded()
+    }
+    return true
+  }
+  /**
+   * Asks again once the next project is ready, because the current one can be edited while the next
+   * one loads. Changes that the user chose to discard before don't count.
+   */
+  async function confirmReplace(): Promise<boolean> {
+    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
+    if (!hasUndecided()) return true
+    return dirtyGuard.confirmLeave(
+      'Unsaved changes',
+      'You changed files while the other project was loading. Save them before continuing?',
+      saveAllDirty,
+      true,
+      hasUndecided
+    )
+  }
+  /**
+   * Asks about the unsaved files at `paths`, which can be folders, and saves only those. `action`
+   * gets the edits that the user chose to discard.
+   */
+  async function withFileGuard(
+    paths: readonly string[],
+    action: (discarded?: DiscardedEdits) => void | Promise<void>,
+    title: string,
+    description: string
+  ): Promise<boolean> {
+    if (editor()?.hasPendingEdits() && !(await settleEdits())) return false
+    const unsaved = () => [...new Set(paths.flatMap(path => documents.unsavedWithin(path)))]
+    let choice: 'save' | 'discard' | 'cancel' = 'save'
+    if (unsaved().length) choice = await dirtyGuard.prompt(title, description)
+    if (choice === 'cancel') return false
+    if (choice === 'discard') await action(new DiscardedEdits(unsaved()))
+    else {
+      if (!(await saveFiles(unsaved)) || unsaved().length) return false
+      await action()
     }
     return true
   }
@@ -132,11 +233,13 @@ export function createProjectGuard(options: {
   }
   return {
     withDirtyGuard,
+    withFileGuard,
+    confirmReplace,
     saveAll,
     saveAllDirty,
     request,
     currentRequest: dirtyGuard.currentRequest,
-    confirmLeave: dirtyGuard.confirmLeave,
+    confirmLeave,
     resolveDirty
   }
 }

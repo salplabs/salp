@@ -69,6 +69,10 @@ impl Reported {
                 }
             }
             DiskChange::Remove => None,
+            DiskChange::Observed(saved, _) => {
+                self.saved.insert(PathKey::from(path), Some(saved.clone()));
+                return true;
+            }
             _ => return true,
         };
         self.saved.insert(PathKey::from(path), saved.clone()) != Some(saved)
@@ -165,6 +169,10 @@ mod tests {
         }
 
         async fn open_with(config: &str) -> Self {
+            Self::open_session(config, true).await
+        }
+
+        async fn open_session(config: &str, saved_only: bool) -> Self {
             let folder = tempfile::tempdir().unwrap();
             for (path, text) in [
                 ("config.json", config),
@@ -181,7 +189,7 @@ mod tests {
                     path: folder.path().to_str().unwrap().into(),
                     config_path: None,
                     options: BuildOptions {
-                        saved_only: Some(true),
+                        saved_only: Some(saved_only),
                         ..Default::default()
                     },
                 })
@@ -286,9 +294,13 @@ mod tests {
         async fn open_unwatched_with(config: &str) -> Self {
             let project = Self::open_with(config).await;
             project.build(false).await;
-            let handles = project.service.state.builds.lookup(&project.id).unwrap();
-            handles.watch().take();
+            project.stop_events();
             project
+        }
+
+        fn stop_events(&self) {
+            let handles = self.service.state.builds.lookup(&self.id).unwrap();
+            handles.watch().take();
         }
 
         /// Save a file as the editor does, which reports it right away.
@@ -382,14 +394,85 @@ mod tests {
         project.write("BP/new/c.txt", "elsewhere");
         assert_eq!(project.take_in(both).await.changed, ["BP/new/c.txt"]);
         assert!(project.take_in(both).await.changed.is_empty());
-        // Only the folder's event told of this one, so ours is news again.
+        // The folder's event told of this one, so its own is no news. Ours is.
         project.save("BP/new/c.txt", "here").await;
         project.write("BP/new/c.txt", "replaced");
         assert_eq!(project.take_in([both[0]]).await.changed, ["BP/new/c.txt"]);
+        assert!(project.take_in([both[1]]).await.changed.is_empty());
         project.write("BP/new/c.txt", "here");
         assert_eq!(project.take_in([both[1]]).await.changed, ["BP/new/c.txt"]);
         project.build(true).await;
         assert_eq!(project.output("BP/new/c.txt").as_deref(), Some("here"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_reported_as_a_saved_path_updates_the_reports_in_it() {
+        let project = Project::open_unwatched().await;
+        std::fs::create_dir(project.folder.path().join("BP/sub")).unwrap();
+        project.save("BP/sub/c.txt", "ours").await;
+        project.build(true).await;
+        project.write("BP/sub/c.txt", "elsewhere");
+        let folder = vec![SessionChange::Path("BP/sub".into())];
+        let told = project.service.apply_build_changes(&project.id, folder);
+        assert_eq!(told.await.unwrap().changed, ["BP/sub/c.txt"]);
+
+        project.write("BP/sub/c.txt", "ours");
+        let event = [("BP/sub/c.txt", false)];
+        assert_eq!(project.take_in(event).await.changed, ["BP/sub/c.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/sub/c.txt").as_deref(), Some("ours"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_renamed_only_in_case_and_back_is_news_twice() {
+        let project = Project::open_unwatched().await;
+        // The first batch after a build checks all reports.
+        project.take_in([]).await;
+        let pack = project.folder.path().join("BP");
+        let both = [("BP/A.txt", false), ("BP/a.txt", false)];
+        for (old, new) in [("a.txt", "A.txt"), ("A.txt", "a.txt")] {
+            std::fs::rename(pack.join(old), pack.join(new)).unwrap();
+            let seen = project.take_in(both).await.changed;
+            assert_eq!(seen, both.map(|(path, _)| path), "{new}");
+            project.build(true).await;
+            let output = project.folder.path().join("out/BP");
+            let built = std::fs::read_dir(output).unwrap();
+            let built = built.map(|file| file.unwrap().file_name().into_string().unwrap());
+            let mut built = built
+                .filter(|name| name.ends_with(".txt"))
+                .collect::<Vec<_>>();
+            built.sort();
+            assert_eq!(built, [new, "b.txt"]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_late_event_of_a_save_that_a_build_has_read_keeps_the_unsaved_edit() {
+        let project = Project::open_session(CONFIG, false).await;
+        project.build(false).await;
+        project.stop_events();
+        project.write("BP/a.txt", "saved");
+        project.lost_events(&[]).await;
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("saved"));
+
+        let edit = SessionChange::Entry {
+            path: "BP/a.txt".into(),
+            kind: Some(salp_protocol::ChangeKind::Overlay),
+            source: Some("unsaved".into()),
+            bytes: None,
+        };
+        let told = project.service.apply_build_changes(&project.id, vec![edit]);
+        assert_eq!(told.await.unwrap().changed, ["BP/a.txt"]);
+        let event = [("BP/a.txt", false)];
+        assert!(project.take_in(event).await.changed.is_empty());
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("unsaved"));
+        // A newer save still replaces the edit.
+        project.write("BP/a.txt", "newer");
+        assert_eq!(project.take_in(event).await.changed, ["BP/a.txt"]);
+        project.build(true).await;
+        assert_eq!(project.output("BP/a.txt").as_deref(), Some("newer"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

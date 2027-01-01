@@ -8,7 +8,6 @@ import { appendFlipbookEntryChanges, updateFlipbookEntryChanges } from '../flipb
 import {
   decodeLayerFile,
   encodeLayerFile,
-  layerFilePathFor,
   matchesFlatTexture,
   packRgba,
   spriteStripRegions,
@@ -22,6 +21,7 @@ import {
   type Sprite,
   type SpriteChange
 } from '@salplabs/editor-texture/sprite'
+import { layerFilePathFor } from '~/utils/studioFiles'
 import {
   decodeImageBytes,
   extensionOf,

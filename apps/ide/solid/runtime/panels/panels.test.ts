@@ -239,6 +239,7 @@ function fixture() {
     worktreeChanged: vi.fn(async () => {}),
     openDiff: vi.fn(),
     applyMutation: vi.fn(async () => {}),
+    unsavedEdits: vi.fn(),
     withDirtyGuard: vi.fn(async (work: () => unknown) => {
       await work()
 

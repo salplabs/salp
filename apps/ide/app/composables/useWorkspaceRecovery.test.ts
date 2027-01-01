@@ -16,6 +16,7 @@ import { createJsonFormTab } from '~/features/json-form/jsonFormContracts'
 import { jsonFormEditorDefinition } from '~/features/json-form/jsonFormEditorDefinition'
 import { workbenchEditorDefinitions } from '~/workbench/editor/builtinEditorDefinitions'
 import { configureIdeFeatureEditors } from '~/workbench/editor/ideComposition'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { createBinaryResource } from '~/workbench/resources/binaryResource'
 import { storedSnapshot } from '../../test/recoverySnapshot'
 import { useTabSession } from '~/workbench/editor/useTabSession'
@@ -371,7 +372,7 @@ describe('workspace recovery', () => {
       await test.documents.getResource('a.ts')!.commit('old edit', { allowInvalid: true })
       await test.recovery.checkpoint()
       blocked = true
-      const pending = test.recovery.discard()
+      const pending = test.recovery.discard(new DiscardedEdits(test.documents.unsavedWithin()))
       await flushing
       blocked = false
       test.project.select(() => ({
@@ -843,7 +844,7 @@ describe('workspace recovery', () => {
     await test.recovery.open(test.project.currentProject()!)
     expect(test.recovery.retainedPaths()).toEqual(['a.ts'])
     // File > Revert and leaving the project both discard what is open.
-    await test.recovery.discard()
+    await test.recovery.discard(new DiscardedEdits(test.documents.unsavedWithin()))
     expect(test.recovery.retainedPaths()).toEqual(['a.ts'])
     expect((written as WorkspaceRecoverySnapshot | null)?.drafts).toEqual([older])
     await test.recovery.discardRetained()
@@ -1003,6 +1004,26 @@ describe('workspace recovery', () => {
     }
   )
 
+  it('keeps edits made after the discard while it finishes', async () => {
+    let edit: (() => Promise<unknown>) | undefined
+    const test = fixture(undefined, async () => void (await edit?.()))
+    await test.recovery.open(test.project.currentProject()!)
+    for (const path of ['a.ts', 'b.ts']) {
+      test.documents.open({ path, content: String(test.disk.get(path)), preview: false })
+      await test.documents.getResource(path)!.commit('discarded', { allowInvalid: true })
+    }
+    const discarded = new DiscardedEdits(test.documents.unsavedWithin())
+    edit = () => {
+      edit = undefined
+      return test.documents.getResource('b.ts')!.commit('typed', { allowInvalid: true })
+    }
+    await test.recovery.discard(discarded)
+    expect(test.snapshot()!.drafts).toEqual([
+      { kind: 'text', path: 'b.ts', source: 'typed', baseline: 'export const b = 2' }
+    ])
+    await test.close()
+  })
+
   it('captures deferred binary encoding and removes explicitly discarded drafts', async () => {
     const test = fixture()
     await test.recovery.open(test.project.currentProject()!)
@@ -1027,7 +1048,7 @@ describe('workspace recovery', () => {
         baseline: new Uint8Array([1, 2])
       }
     ])
-    await test.recovery.discard()
+    await test.recovery.discard(new DiscardedEdits(test.documents.unsavedWithin()))
     expect(test.snapshot()!.drafts).toEqual([])
     await test.recovery.resumeDiscarded()
     expect(test.snapshot()!.drafts[0]).toMatchObject({ bytes: new Uint8Array([3, 4]) })

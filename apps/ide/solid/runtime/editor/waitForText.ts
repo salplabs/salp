@@ -9,7 +9,7 @@ import { missingFileError } from '~/workbench/resources/resourceAccess'
 export function waitForText(source: DocumentResource, key: string): EditorPane | null {
   const { revision, loading, missing, error: readError, sourceError } = source.read()
   // An empty file is not valid JSON, but it has been read.
-  if (sourceError || revision > 0 || source.document.text.length) return null
+  if (!missing && (sourceError || revision > 0 || source.document.text.length)) return null
   if (loading) return { type: 'loading', key, message: 'Loading editor…' }
   const error = readError ?? missingFileError(source, missing)
   if (!error) return null

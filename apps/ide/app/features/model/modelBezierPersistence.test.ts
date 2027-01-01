@@ -3,7 +3,6 @@ import { whenSettled } from '~/runtime/settled'
 import { createModelEditTab } from '~/features/model/modelContracts'
 import { describe, expect, it } from 'vitest'
 import {
-  animationEditorDataPath,
   graphKeyframes,
   parseAnimationDocument,
   setGraphBezierLinked,
@@ -11,6 +10,7 @@ import {
   serializeAnimationDocument,
   parseGeometryDocument
 } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { readAnimationEditorData } from './animationEditorData'
 import { createModelEditSetup } from './modelSessions'
 import type { ModelResource } from './modelEditorResource'

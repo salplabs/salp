@@ -181,3 +181,52 @@ it('preserves authored-project resources for a mode reopen but drains them for a
   await owner.close()
   expect(drain).toHaveBeenCalledTimes(2)
 })
+
+it.each([true, false])(
+  'asks about the current project once the next one is ready (answer: %s)',
+  async answer => {
+    let current: string | null = 'old'
+    const asked = Promise.withResolvers<boolean>()
+    const confirmReplace = vi.fn((_next: string) => asked.promise)
+    const release = vi.fn(async (_project: string) => {})
+    const owner = createProjectSelection({
+      current: () => current,
+      publish: p => {
+        current = p
+      },
+      release,
+      confirmReplace
+    })
+    const opening = owner.begin()('next')
+    expect(confirmReplace).toHaveBeenCalledExactlyOnceWith('next')
+    expect(current).toBe('old')
+    asked.resolve(answer)
+    expect(await opening).toBe(answer)
+    expect(current).toBe(answer ? 'next' : 'old')
+    expect(release.mock.calls).toEqual([[answer ? 'old' : 'next']])
+  }
+)
+
+it('releases a project that is superseded while it asks, or that cannot ask', async () => {
+  let current: string | null = 'old'
+  const asked = Promise.withResolvers<boolean>()
+  const release = vi.fn(async (_project: string) => {})
+  const confirmReplace = vi.fn(async (next: string) => {
+    if (next === 'b') throw new Error('cannot ask')
+    return next === 'a' ? asked.promise : true
+  })
+  const owner = createProjectSelection({
+    current: () => current,
+    publish: p => {
+      current = p
+    },
+    release,
+    confirmReplace
+  })
+  const a = owner.begin()('a')
+  await expect(owner.begin()('b')).rejects.toThrow('cannot ask')
+  asked.resolve(true)
+  expect(await a).toBe(false)
+  expect(current).toBe('old')
+  expect(release.mock.calls).toEqual([['b'], ['a']])
+})

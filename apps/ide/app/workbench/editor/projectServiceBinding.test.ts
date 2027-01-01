@@ -5,6 +5,7 @@ import { createMemo, createSignal, untrack } from '@solidjs/signals'
 import { expect, it, vi } from 'vitest'
 import { useIdeWorkspace } from './useIdeWorkspace'
 import { useSalpEditorWorkspace, type SalpEditorWorkspaceView } from './useSalpEditorWorkspace'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 it('rebinds project services after an activation reset while retired resources retain revoked ports', async () => {
   const documents = useIdeWorkspace()
@@ -326,11 +327,37 @@ it('reverts the tab it was asked for, not the one chosen while the answer was on
   try {
     const revert = view.commands.captureRevert()!
     documents.setActiveTab(group, second!)
-    await revert()
+    const discarded = new DiscardedEdits(documents.unsavedWithin())
+    expect(await revert(discarded)).toBe(true)
     expect(revertShown).not.toHaveBeenCalled()
     expect(reverted).toHaveBeenCalledExactlyOnceWith(first)
-    await view.commands.captureRevert()!()
+    expect(await view.commands.captureRevert()!(discarded)).toBe(true)
     expect(revertShown).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+    await documents.disposeActivation()
+  }
+})
+
+it('reverts nothing if the pane still had an edit that the user has not seen in the question', async () => {
+  const documents = useIdeWorkspace()
+  documents.open({ path: 'a.txt', content: 'saved', preview: false })
+  const resource = documents.getResource('a.txt')!
+  await resource.commit('edited', { allowInvalid: true })
+  const props = { documents, ...workspaceDefaults(), projectResourceServices: null }
+  let view!: SalpEditorWorkspaceView
+  const wrapper = mountOwner(() => {
+    view = useSalpEditorWorkspace(props, workspaceActions())
+  })
+  const revert = vi.fn(async () => true)
+  const flush = vi.fn(async () => {})
+  flush.mockImplementationOnce(async () => void (await resource.commit('typed')))
+  view.bindGroup(documents.groupStore.getFocusedGroupId(), mountedGroup({ revert, flush }))
+  try {
+    const discarded = new DiscardedEdits(documents.unsavedWithin())
+    expect(await view.commands.captureRevert()!(discarded)).toBe(false)
+    expect(revert).not.toHaveBeenCalled()
+    expect(resource.snapshot()).toMatchObject({ source: 'typed', dirty: true })
   } finally {
     wrapper.unmount()
     await documents.disposeActivation()

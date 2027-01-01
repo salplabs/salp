@@ -10,6 +10,7 @@ import type { Accessor } from '@solidjs/signals'
 import type { AssetChangeListener, AssetRevision } from '@salplabs/asset-source'
 import type { PreviewAssetStore } from './assetStore'
 import type { TexturePaletteStore } from '~/shared/assets/texturePalettes'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 
 /** Shared project services consumed by every preview/editor surface. */
 export type PreviewContextBase = {
@@ -120,8 +121,11 @@ export type ModelPreviewContext = PreviewContextBase & {
    */
   readProjectText?: (path: string) => Promise<string>
   readProjectBytes?: (path: string) => Promise<Uint8Array>
-  /** Delete a project file, such as one the studio created and an undo takes back. */
-  removeFile?: (path: string) => Promise<void>
+  /**
+   * Delete a file the studio created, to undo that. Fails if the file has unsaved edits that aren't
+   * in `discarded`.
+   */
+  removeFile?: (path: string, discarded?: DiscardedEdits) => Promise<void>
   /** Wait until the project index has read every unsaved edit made so far. */
   settleEdits?: () => Promise<void>
   /** The project's namespace (`demo` in `demo:pig`), for new identifiers. */

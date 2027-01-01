@@ -18,6 +18,7 @@ import {
   type AnimationDocument,
   type GeometryDocument
 } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import {
   createDocumentResource,
@@ -1049,12 +1050,8 @@ it('edits one key of a large animation without work for the others', async () =>
 })
 
 it('stages baked keys and authored curves together without touching neighboring bones', async () => {
-  const {
-    setGraphInterpolation,
-    restoreAnimationEditorData,
-    animationEditorDataPath,
-    animationDocumentValue
-  } = await import('@salplabs/editor-model')
+  const { setGraphInterpolation, restoreAnimationEditorData, animationDocumentValue } =
+    await import('@salplabs/editor-model')
   const source =
     '{"animations":{"walk":{"bones":{"arm":{"position":{"0":[0,0,0],"1":[1,1,1]}},"leg":{"position":{"0":[1,2,3],"1":[4,5,6]}},"opaque": 1.00}}}}'
   const h = await setup({ animationSource: source })

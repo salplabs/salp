@@ -5,6 +5,7 @@ import {
   captureProjectOperation,
   type CaptureFileChangeNotifications
 } from '~/utils/projectOperation'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import type { ProjectResourceServices } from '~/workbench/resources/editorResources'
 import { subscribeAssetBytes } from '~/workbench/resources/assetByteSubscription'
 import { layeredFiles, releaseFor } from '~/shared/preview/layeredFiles'
@@ -105,7 +106,7 @@ type IdePreviewServicesOptions = {
   /** Waits until the session and index have read the editors' unsaved edits. */
   settleEdits?: () => Promise<void>
   /** Deletes a project file the way the explorer does. */
-  removeFile?: (path: string) => Promise<void>
+  removeFile?: ProjectResourceServices['deleteFile']
   /** The project's namespace from its config. */
   projectNamespace?: () => string | null
   /** An editor wrote a file that was not there, so the explorer lists it. */
@@ -488,9 +489,9 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       createBytes: (path, bytes) => createFile(opened, readers.sources, { path, bytes }),
       ...(options.removeFile
         ? {
-            deleteFile: async (path: string) => {
+            deleteFile: async (path, discarded) => {
               if (!isCurrent()) throw new Error('Project operation is stale.')
-              await options.removeFile!(path)
+              await options.removeFile!(path, discarded)
             }
           }
         : {}),
@@ -571,7 +572,10 @@ export function useIdePreviewServices(options: IdePreviewServicesOptions) {
       writeBytes: (path: string, bytes: Uint8Array) =>
         currentResult(() => writeAsset(opened, readers.sources, path, bytes)),
       ...(options.removeFile
-        ? { removeFile: (path: string) => currentResult(() => options.removeFile!(path)) }
+        ? {
+            removeFile: (path: string, discarded?: DiscardedEdits) =>
+              currentResult(() => options.removeFile!(path, discarded))
+          }
         : {}),
       ...(options.projectNamespace ? { projectNamespace: options.projectNamespace } : {}),
       ...(options.packRoots ? { packRoots: options.packRoots } : {})

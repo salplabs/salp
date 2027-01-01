@@ -15,6 +15,7 @@ import { History } from '../editor/history'
 import type {
   BinaryResource,
   BinaryResourceOptions,
+  KeptFiles,
   ProjectBinaryResourceOptions
 } from './editorResourceTypes'
 import { createResourceLifecycle } from './resourceLifecycle'
@@ -60,8 +61,8 @@ export function createProjectBinaryResource<T>(
         throw new Error(`Could not save ${resourcePath()}.`)
       }
     },
-    revert: async () => {
-      await beforeRevert?.()
+    revert: async kept => {
+      await beforeRevert?.(kept)
       const readExternalBytes = services?.readExternalBytes ?? services?.readBytes
       return readExternalBytes ? readExternalBytes(resourcePath()) : undefined
     },
@@ -598,11 +599,28 @@ function createOwnedBinaryResource<T>(
     )
   }
 
-  async function revertNow(isCurrent: () => boolean): Promise<boolean> {
+  async function revertNow(isCurrent: () => boolean, kept?: KeptFiles): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen() || !options.revert) return false
-    const next = await options.revert()
+    let next: Uint8Array | undefined
+    try {
+      next = await options.revert(kept)
+    } catch (cause) {
+      if (!kept || !isNotFound(cause)) throw cause
+      if (!isCurrent()) return false
+      await dropEdits()
+      return true
+    }
     if (next === undefined || !isCurrent()) return false
     return loadAndPublishClean(next, isCurrent)
+  }
+
+  /** For a deleted file, which has no contents to return to. */
+  async function dropEdits(): Promise<void> {
+    history.reset()
+    draft.recovered = false
+    draft.conflict = false
+    draft.externalBytes = null
+    await emitOverlay(observedDiskBytes ?? new Uint8Array(), false)
   }
 
   function load(bytesValue: Uint8Array): Promise<boolean> {
@@ -632,9 +650,7 @@ function createOwnedBinaryResource<T>(
       enqueue(async () => {
         if (pendingEdit || !isCurrent()) return false
         if (useExternal && savePending) {
-          const read = options.readExternal ?? options.revert
-          if (!read) return false
-          const current = await read()
+          const current = await (options.readExternal ?? options.revert)?.()
           if (current === undefined || !isCurrent()) return false
           draft.externalBytes = current.slice()
         }
@@ -675,12 +691,13 @@ function createOwnedBinaryResource<T>(
     }, false)
   }
 
-  function revert(): Promise<boolean> {
+  function readAgain(kept?: KeptFiles): Promise<boolean> {
     if (!lifecycle.canAdmit()) return Promise.resolve(false)
     const intent = ++reloadIntent
     const isCurrent = () => reloadIntent === intent
     return enqueueSave(
-      () => enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false),
+      () =>
+        enqueue(() => (isCurrent() ? revertNow(isCurrent, kept) : Promise.resolve(false)), false),
       false
     )
   }
@@ -719,6 +736,9 @@ function createOwnedBinaryResource<T>(
       return typeof options.sourcePaths === 'function'
         ? options.sourcePaths()
         : (options.sourcePaths ?? [])
+    },
+    get heldPaths() {
+      return options.heldPaths?.() ?? []
     },
     read: reactiveRead,
     snapshot,
@@ -795,7 +815,12 @@ function createOwnedBinaryResource<T>(
     redo,
     markClean,
     save,
-    revert,
+    revert: () => readAgain(),
+    async discard(kept = new Set()) {
+      await readAgain(kept)
+      return !snapshot().baseDirty
+    },
+    holdSaves: lifecycle.holdSaves,
     close: lifecycle.close,
     dispose: lifecycle.dispose
   }

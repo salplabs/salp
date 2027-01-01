@@ -50,6 +50,13 @@ export function useIdeFileMutations(options: {
     return files
   }
 
+  /** The text of an open file. Saves wait for the move, so this must not wait for them. */
+  async function openText(operation: ProjectOperation, path: string): Promise<string | undefined> {
+    const resource = documents.getResource(path)
+    await operation.run(() => resource?.flushEdits())
+    return resource?.snapshot().source
+  }
+
   /** Tell the language index about files that appeared on disk. */
   async function publishFiles(
     operation: ProjectOperation,
@@ -64,7 +71,10 @@ export function useIdeFileMutations(options: {
       const changes = await mapConcurrent(files.slice(offset, offset + 64), 8, async path => {
         let source = ''
         try {
-          if (!isBinaryProjectAsset(path)) source = await operation.readText(path)
+          if (!isBinaryProjectAsset(path)) {
+            const saved = await operation.fs.readText(path)
+            source = (await openText(operation, path)) ?? saved
+          }
         } catch {
           operation.assertCurrent() /* Binary assets remain path-only. */
         }
@@ -108,6 +118,7 @@ export function useIdeFileMutations(options: {
       }
       onMoved?.()
       operation.assertCurrent()
+      const [, ...studioChanges] = changes
       const { path: from, to } = payload
       const moved = await listFolder(operation, to)
       const open: WorkspaceMutation[] = []
@@ -118,11 +129,16 @@ export function useIdeFileMutations(options: {
           kind: 'rename',
           path: file.path,
           to: `${to}${suffix}`,
-          content: (await operation.readCanonicalText(file.path)) ?? ''
+          content: (await openText(operation, file.path)) ?? ''
         })
       }
       if (moved) {
-        await publish([{ kind: 'rescan', path: from }, { kind: 'rescan', path: to }, ...open])
+        await publish([
+          { kind: 'rescan', path: from },
+          { kind: 'rescan', path: to },
+          ...open,
+          ...studioChanges
+        ])
         await operation.run(() => notify(from, null))
         const published = new Set(open.map(mutation => mutation.to))
         await publishFiles(
@@ -136,16 +152,14 @@ export function useIdeFileMutations(options: {
       let content: string
       try {
         content =
-          payload.content ??
-          (await operation.readCanonicalText(from)) ??
-          (await operation.fs.readText(to))
+          payload.content ?? (await openText(operation, from)) ?? (await operation.fs.readText(to))
       } catch {
         operation.assertCurrent()
         // Binary files are indexed by path, without text.
         content = ''
       }
 
-      await publish([{ ...payload, content }, ...open])
+      await publish([{ ...payload, content }, ...open, ...studioChanges])
     })
     operation.assertCurrent()
     publisher.markProjectIndexDirty()

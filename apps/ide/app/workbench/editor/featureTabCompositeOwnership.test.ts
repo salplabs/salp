@@ -4,10 +4,10 @@ import { createMemo, setContext } from '@solidjs/signals'
 import { mountOwner } from '../../../test/owner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeatureGroup } from '@salplabs/ide-runtime/protocol'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { createEditorDefinitionRegistry } from '../../../test/editorRegistry'
 import { createModelEditTab, createModelPreviewTab } from '~/features/model/modelContracts'
 import type { ModelResource } from '~/features/model/modelEditorResource'
-import { animationEditorDataPath } from '@salplabs/editor-model'
 import { buildFeatureGroups } from '~/shared/featureGroups'
 import {
   FeatureTabProjectKey,

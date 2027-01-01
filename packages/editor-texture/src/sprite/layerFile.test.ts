@@ -8,7 +8,6 @@ import { PixelEdit, TiledImage } from './tiledImage'
 import {
   decodeLayerFile,
   encodeLayerFile,
-  layerFilePathFor,
   spriteNeedsLayerFile,
   type LayerEncodings
 } from './layerFile'
@@ -134,12 +133,6 @@ describe('layer files', () => {
     expect(await decodeLayerFile(source, strip)).toBeNull()
     expect(await decodeLayerFile('not json', strip)).toBeNull()
     expect(await decodeLayerFile('{"format":"other"}', strip)).toBeNull()
-  })
-
-  it('keeps the file next to the project, outside the packs', () => {
-    expect(layerFilePathFor('RP/textures/blocks/x.png')).toBe(
-      'art/layers/RP/textures/blocks/x.png.layers'
-    )
   })
 
   it('only asks for a file when a PNG cannot hold the sprite', () => {

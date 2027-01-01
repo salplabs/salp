@@ -1,5 +1,6 @@
 import { StudioDelta, StudioSnapshot, textureEdit, type EditedImage } from './model/texturePixels'
 import { createRoot, flush as flushSignals } from '@solidjs/signals'
+import { Tape } from '@salplabs/json-source/tape'
 import { createTextureStudio } from './studio/createTextureStudio'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -10,8 +11,12 @@ import {
   sameTextureContent,
   sameTextureSetValue,
   textureSetMapPadding,
+  type TextureResource,
   type TextureResourceState
 } from './textureEditorResource'
+import { createEditorDefinitionRegistry, fileEditorStub } from '../../../test/editorRegistry'
+import { createFileTab } from '~/workbench/editor/ideTabs'
+import { TabHost } from '~/workbench/editor/tabHost'
 import { useIdeWorkspace } from '~/workbench/editor/useIdeWorkspace'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
@@ -200,6 +205,65 @@ describe('Texture Studio resource', () => {
       studio.dispose()
       stop()
       handle.release()
+    }
+  })
+
+  it('parses a texture set once for each version of its text', async () => {
+    const wholeReads = vi.spyOn(Tape.prototype as never as { readAll(): boolean }, 'readAll')
+    const parseTextureSet = vi.fn(async (source: string) => textureSetFixture(source))
+    const store = new EditorResourceRegistry({
+      readText: async () => '{"minecraft:texture_set":{"color":"#ffffff"}}',
+      parseTextureSet
+    })
+    const handle = acquireTextureSetResource('RP/stone.texture_set.json', store)
+    try {
+      const set = handle.resource
+      await set.ensureLoaded()
+      expect(set.textureSetDocument.value?.layers.color?.value).toBe('#ffffff')
+      expect(parseTextureSet).toHaveBeenCalledTimes(1)
+      const document = set.sourceDocument.value!
+      await document.applyExternal('{"minecraft:texture_set":{"color":"#000000"}}')
+      await vi.waitFor(() =>
+        expect(set.textureSetDocument.value?.layers.color?.value).toBe('#000000')
+      )
+      expect(parseTextureSet).toHaveBeenCalledTimes(2)
+      expect(wholeReads).not.toHaveBeenCalled()
+    } finally {
+      wholeReads.mockRestore()
+      handle.release()
+      store.clear()
+    }
+  })
+
+  it('refuses to resize while the texture set file is missing', async () => {
+    const setPath = 'RP/stone.texture_set.json'
+    const source = '{"minecraft:texture_set":{"color":"stone"}}'
+    let disk: string | null = null
+    const store = new EditorResourceRegistry({
+      readExternalText: async () => disk as string,
+      readBytes: async path => {
+        if (path === 'RP/stone.tga') return bytes(1)
+        throw new Error('Unavailable')
+      }
+    })
+    const handle = acquireTextureSetResource(setPath, store, 'RP/stone.tga')
+    try {
+      const set = handle.resource
+      const document = set.sourceDocument.value!
+      expect(await set.ensureLoaded()).toBe(true)
+      expect(await set.resizeAllLayers(2, 1)).toBe(false)
+      expect(set.sourceError.value).toBe(`${setPath} does not exist.`)
+
+      await document.commit(source)
+      await document.revert()
+      expect(await set.resizeAllLayers(2, 1)).toBe(false)
+      disk = source
+      await document.revert()
+      expect(await set.resizeAllLayers(2, 1)).toBe(true)
+      expect(set.imageDataForLayer('color')?.width).toBe(2)
+    } finally {
+      handle.release()
+      store.clear()
     }
   })
 
@@ -548,6 +612,49 @@ describe('Texture Studio resource', () => {
     texture.release()
   })
 
+  it('keeps the text edits of a shared sidecar when only the texture closes', async () => {
+    const texturePath = 'RP/textures/items/sword.png'
+    const sidecarPath = 'RP/textures/flipbook_textures.json'
+    const original = await encodeImageBytes(texturePath, image(1))
+    const resources = new EditorResourceRegistry({
+      readExternalText: async () => '[]',
+      readBytes: async () => original.slice()
+    })
+    const registry = createEditorDefinitionRegistry()
+    registry.register({
+      ...fileEditorStub(),
+      createSession: ({ tab, resources: store }) => ({
+        resources: [
+          tab.path === texturePath
+            ? acquireTextureResource(tab.path, store)
+            : store.acquireDocument(tab.path)
+        ]
+      })
+    })
+    const host = new TabHost({ registry, resources })
+    const tabs = [texturePath, sidecarPath].map(path =>
+      createFileTab({ id: path, path, documentId: path })
+    )
+    host.configureTabs(() => tabs)
+    const texture = host.acquire(tabs[0]!)!.resources[0] as TextureResource
+    await texture.ensureLoaded()
+    const sidecar = texture.setFlipbookDocument(sidecarPath)!
+    await sidecar.flush()
+    host.acquire(tabs[1]!)
+    await texture.commit(state(2))
+    await sidecar.commit('[{}]')
+
+    expect(host.dirtyCloseFiles([texturePath])).toEqual([texturePath])
+    expect(await host.discardTabs([texturePath])).toBe(true)
+    expect(texture.bytes.value).toEqual(original)
+    expect(sidecar.snapshot()).toMatchObject({ source: '[{}]', dirty: true })
+
+    await texture.commit(state(2))
+    expect(await host.discardTabs([texturePath, sidecarPath])).toBe(true)
+    expect(sidecar.snapshot()).toMatchObject({ source: '[]', dirty: false })
+    await host.clear()
+  })
+
   it('keeps sidecar drafts when the revert read returns nothing', async () => {
     const store = new EditorResourceRegistry()
     const texturePath = 'RP/textures/items/cinderpick_depleted.tga'
@@ -607,6 +714,9 @@ describe('Texture Studio resource', () => {
     await expect(texture.resource.revert()).rejects.toThrow(/flipbook/)
     expect(sidecar?.source.value).toBe(draft)
     expect(texture.resource.dirty.value).toBe(true)
+
+    expect(await texture.resource.discard!()).toBe(true)
+    expect(texture.resource.dirty.value).toBe(false)
 
     texture.release()
   })

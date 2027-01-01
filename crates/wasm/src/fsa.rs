@@ -274,6 +274,29 @@ impl FsaFs {
             .map_err(|_| FsError::Other("not a File".into()))
     }
 
+    /// Removes a file or a folder, which must be empty unless `recursive` is set.
+    async fn remove_entry(&self, path: &Utf8Path, recursive: bool) -> Result<(), FsError> {
+        let parent = path.parent().unwrap_or(Utf8Path::new("."));
+        let Some(name) = path.file_name() else {
+            return Err(FsError::Other(format!("invalid path `{path}`")));
+        };
+        let dir = match self.get_dir(parent, false, DirectoryLookup::Cached).await {
+            Ok(dir) => dir,
+            Err(FsError::NotFound { .. }) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let options = FileSystemRemoveOptions::new();
+        options.set_recursive(recursive);
+        match JsFuture::from(dir.remove_entry_with_options(name, &options)).await {
+            Ok(_) => {
+                self.forget_directories(path);
+                Ok(())
+            }
+            Err(error) if js_error_name(&error).as_deref() == Some("NotFoundError") => Ok(()),
+            Err(error) => Err(js_err("removeEntry", path)(error)),
+        }
+    }
+
     fn forget_directories(&self, path: &Utf8Path) {
         forget_subtree(&mut self.directories.borrow_mut(), path.as_str());
     }
@@ -409,24 +432,14 @@ impl ProjectFs for FsaFs {
                 // The next write below `salp/.local` restores it.
                 self.internal_ignored.set(false);
             }
-            let parent = path.parent().unwrap_or(Utf8Path::new("."));
-            let Some(name) = path.file_name() else {
-                return Ok(());
-            };
-            let dir = match self.get_dir(parent, false, DirectoryLookup::Cached).await {
-                Ok(dir) => dir,
-                Err(FsError::NotFound { .. }) => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            let promise = dir.remove_entry(name);
-            match JsFuture::from(promise).await {
-                Ok(_) => {
-                    self.forget_directories(path);
-                    Ok(())
-                }
-                Err(error) if js_error_name(&error).as_deref() == Some("NotFoundError") => Ok(()),
-                Err(error) => Err(js_err("removeEntry", path)(error)),
-            }
+            self.remove_entry(path, false).await
+        })
+    }
+
+    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            self.get_dir(path, false, DirectoryLookup::Fresh).await?;
+            self.remove_entry(path, false).await
         })
     }
 
@@ -447,26 +460,7 @@ impl ProjectFs for FsaFs {
             if path.as_str().is_empty() || path.as_str() == "." {
                 return Err(FsError::Other("refusing to remove project root".into()));
             }
-            let parent = path.parent().unwrap_or(Utf8Path::new("."));
-            let name = path
-                .file_name()
-                .ok_or_else(|| FsError::Other(format!("invalid dir path `{path}`")))?;
-            let dir = match self.get_dir(parent, false, DirectoryLookup::Cached).await {
-                Ok(dir) => dir,
-                Err(FsError::NotFound { .. }) => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            let options = FileSystemRemoveOptions::new();
-            options.set_recursive(true);
-            let promise = dir.remove_entry_with_options(name, &options);
-            match JsFuture::from(promise).await {
-                Ok(_) => {
-                    self.forget_directories(path);
-                    Ok(())
-                }
-                Err(error) if js_error_name(&error).as_deref() == Some("NotFoundError") => Ok(()),
-                Err(error) => Err(js_err("removeEntry", path)(error)),
-            }
+            self.remove_entry(path, true).await
         })
     }
 

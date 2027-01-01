@@ -179,7 +179,7 @@ function createOwnedDocumentResource(
       version: source,
       sourceConflict: disk.conflict !== null,
       externalSourceText: disk.conflict?.external ?? null,
-      missing: disk.baseline === null && draft.revision === 0,
+      missing: disk.baseline === null && !dirty,
       get parsed() {
         return projection?.value ?? null
       },
@@ -422,7 +422,7 @@ function createOwnedDocumentResource(
     publish()
   }
 
-  function observeWrite(source: string) {
+  function observeWrite(source: string | null) {
     if (lifecycle.isDisposed()) return
     disk.observe(source)
     publish()
@@ -747,13 +747,13 @@ function createOwnedDocumentResource(
   /** The first read has failed, or is still to come. */
   const isUnread = () => disk.observed === null && draft.revision === 0
 
-  async function revertNow(isCurrent: () => boolean): Promise<boolean> {
+  async function revertNow(isCurrent: () => boolean, isDiscarded: boolean): Promise<boolean> {
     if (lifecycle.isDisposed() || !lifecycle.isOpen() || !options.revert) return false
     const source = await options.revert()
     if (source === undefined || !isCurrent()) return false
     if (source === null) {
-      // The draft of a file that has vanished since is all that is left of it.
-      if (disk.observed !== null) return false
+      // The draft of a file that was deleted since is all that is left of it.
+      if (disk.observed !== null && !isDiscarded) return false
       if (!isUnread()) return clearMissing()
       disk.observe(null)
       draft.editError = null
@@ -777,13 +777,16 @@ function createOwnedDocumentResource(
     }, false)
   }
 
-  function revert(): Promise<boolean> {
+  function readAgain(isDiscarded: boolean): Promise<boolean> {
     if (!lifecycle.canAdmit()) return Promise.resolve(false)
     sourceIntent++
     const intent = ++reloadIntent
     const isCurrent = () => reloadIntent === intent
     const read = () =>
-      enqueue(() => (isCurrent() ? revertNow(isCurrent) : Promise.resolve(false)), false)
+      enqueue(
+        () => (isCurrent() ? revertNow(isCurrent, isDiscarded) : Promise.resolve(false)),
+        false
+      )
     // A read-only file can be read again, too. The queue of the saves would refuse it.
     return isUnread() ? read() : lifecycle.enqueueSave(read, false)
   }
@@ -886,7 +889,11 @@ function createOwnedDocumentResource(
     undo,
     redo,
     save,
-    revert,
+    revert: () => readAgain(false),
+    async discard() {
+      await readAgain(true)
+      return !isDirty()
+    },
     markClean,
     observedDisk: () => disk.observed,
     observeWrite,
@@ -912,6 +919,7 @@ function createOwnedDocumentResource(
         false,
         true
       ),
+    holdSaves: lifecycle.holdSaves,
     close: lifecycle.close,
     dispose: lifecycle.dispose
   }
@@ -935,10 +943,16 @@ function createOwnedDocumentResource(
       until(() => ({ source: initialSourceRead() }), { signal: controller.signal })
     )
       .then(async ({ source }) => {
-        if (typeof source === 'string') await applyExternal(source)
+        // A draft can have been restored meanwhile that was made from this version.
+        const isNew = () => source !== disk.baseline || !isDirty()
+        if (typeof source === 'string') await applyExternal(source, isNew)
         else
           await enqueue(async () => {
-            if (source === null && disk.baseline === undefined) disk.observe(null)
+            if (source === null) {
+              if (disk.baseline === undefined) disk.observe(null)
+              // The file was deleted after the draft was made.
+              else if (draft.recovered) disk.recover(disk.baseline, null)
+            }
             await finishRead()
           }, undefined)
       })

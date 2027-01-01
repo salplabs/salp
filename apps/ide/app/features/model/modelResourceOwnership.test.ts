@@ -13,7 +13,8 @@ import {
   parseAnimationDocument,
   serializeAnimationDocument
 } from '@salplabs/editor-model'
-import { animationEditorDataPath, serializeAnimationEditorData } from '@salplabs/editor-model'
+import { serializeAnimationEditorData } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import { modelFileOpeners } from './modelFileOpeners'
 import { resolveAnimationAssets } from './previewAssets'
 import type { FileOpenerHost } from '~/shared/fileOpeners'
@@ -461,31 +462,6 @@ describe('Model live resource ownership', () => {
     expect(await curves.revert()).toBe(true)
     expect(curves.source.value).toBe(savedSource)
     expect(curves.dirty.value).toBe(false)
-  })
-
-  it('moves no animation whose curves would land on an open file', async () => {
-    const f = await fixture()
-    await editModel(f)
-    const moved = 'RP/animations/renamed.animation.json'
-    const path = animationEditorDataPath(moved)
-    f.workspace.open({ path, content: '{}', preview: false })
-    const document = f.workspace.getResource(path)
-    const curves = f.model.snapshotSources().curves!
-    const renameOnDisk = vi.fn(async () => {})
-    const ops = {
-      renameOnDisk,
-      publishMutation: async () => {},
-      remap: f.workspace.remapPath
-    }
-    await expect(f.workspace.controller.renamePath(animationPath, moved, ops)).rejects.toThrow(
-      `${path} is still open`
-    )
-    expect(renameOnDisk).not.toHaveBeenCalled()
-
-    // Opened too late to refuse the move, it keeps its place.
-    f.workspace.remapPath(animationPath, moved)
-    expect(f.workspace.resources.forPath(path)).toEqual([document])
-    expect(curves.path).toBe(animationEditorDataPath(animationPath))
   })
 
   it.each([geometryPath, ownerPath])(

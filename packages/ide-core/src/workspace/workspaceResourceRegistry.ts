@@ -17,8 +17,11 @@ export type WorkspaceResource = {
   hasUnsavedChanges?(): boolean
   readonly sourceConflict?: { readonly value: boolean }
   readonly conflict?: { readonly value: boolean }
-  /** Close-discard policy for retained state that need not reload storage. */
-  discard?(): Promise<boolean>
+  /**
+   * Drops the edits before closing, except in the files that are in `kept`, which other editors
+   * show. Unlike `revert`, it also works when the file was deleted.
+   */
+  discard?(kept?: ReadonlySet<WorkspaceResource>): Promise<boolean>
   transactionEntries?: TransactionResource['transactionEntries']
   setTransactionOwner?(owner: ResourceTransactions): void
   dispose(): void
@@ -168,17 +171,15 @@ export class WorkspaceResourceRegistry<TResource extends WorkspaceResource = Wor
   }
 
   /** Every exclusive resource must authorize close; one revert cannot mask another failure. */
-  discard(resources: readonly TResource[]): Promise<boolean> {
+  discard(
+    resources: readonly TResource[],
+    kept?: ReadonlySet<WorkspaceResource>
+  ): Promise<boolean> {
     return this.persist(async () => {
       let discarded = true
       for (const resource of resources) {
-        if (!isEditableResource(resource)) continue
-        if (resource.discard) {
-          if (!(await resource.discard())) discarded = false
-        } else {
-          await resource.revert()
-          if (hasUnsavedResourceChanges(resource)) discarded = false
-        }
+        if (isEditableResource(resource) && !(await discardChanges(resource, kept)))
+          discarded = false
       }
       return discarded
     })
@@ -335,6 +336,16 @@ function isEditableResource<T extends WorkspaceResource>(
     resource.kind === 'collection' ||
     resource.kind === 'retained'
   )
+}
+
+/** Drops the edits of a resource that is about to close. Returns whether none are left. */
+export async function discardChanges(
+  resource: Pick<EditableWorkspaceResource, 'discard' | 'revert' | 'dirty' | 'hasUnsavedChanges'>,
+  kept?: ReadonlySet<WorkspaceResource>
+): Promise<boolean> {
+  if (resource.discard) return resource.discard(kept)
+  await resource.revert()
+  return !hasUnsavedResourceChanges(resource)
 }
 
 /** Prefer canonical command state over an asynchronously settled presentation. */

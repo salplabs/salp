@@ -25,6 +25,7 @@ import {
   commitDocumentTransaction,
   createResourceCollection
 } from '~/workbench/resources/resourceCollection'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/resourceAccess'
 import { isJsonDocumentPath } from '~/workbench/lsp/documentPathKinds'
 import { documentPathSuffix, normalizeDocumentPath } from '~/workbench/editor/documentIdentity'
@@ -38,6 +39,8 @@ type Member = EditableEditorResource & TransactionResource
 type Creation = TransactionResource & {
   path(): string
   exists(): boolean
+  /** Throws if undo or redo would lose what the path holds now. */
+  check(direction: HistoryDirection): Promise<void>
 }
 
 export type CreatedContent = string | Uint8Array
@@ -46,7 +49,8 @@ export type CreatedFileIo = {
   /** The file as it is now, unsaved edits included. */
   read(path: string, text: boolean): Promise<CreatedContent>
   write(path: string, content: CreatedContent): Promise<void>
-  remove(path: string): Promise<void>
+  /** Fails if the file has unsaved edits that aren't in `discarded`. */
+  remove(path: string, discarded: DiscardedEdits): Promise<void>
 }
 export type CreatedFile = {
   path(): string
@@ -54,7 +58,9 @@ export type CreatedFile = {
   /** Whether undo would lose, or redo overwrite, what the path holds now. */
   changed(direction: HistoryDirection, io: CreatedFileIo): Promise<boolean>
   write(io: CreatedFileIo): Promise<void>
-  remove(io: CreatedFileIo): Promise<void>
+  /** The unsaved edits that `remove` can drop. Take them before `changed`, to keep all later ones. */
+  captureEdits(): DiscardedEdits
+  remove(io: CreatedFileIo, discarded?: DiscardedEdits): Promise<void>
 }
 
 function sameContent(left: CreatedContent, right: CreatedContent): boolean {
@@ -147,9 +153,9 @@ export function acquireLinkedFiles(
           if (saved === false || !(typeof content === 'string' ? saveText : saveBytes))
             throw new Error(`Could not create ${path}.`)
         },
-        remove: async path => {
+        remove: async (path, discarded) => {
           if (!deleteFile) throw new Error(`Deleting ${path} is not available.`)
-          await deleteFile(path)
+          await deleteFile(path, discarded)
         }
       }
     }
@@ -159,6 +165,16 @@ export function acquireLinkedFiles(
      * again. It follows renames of its path.
      */
     function createdFile(path: string, content: CreatedContent): CreatedFile {
+      const hasOtherDraft = () =>
+        context.resources
+          .forPath(path)
+          .some(
+            resource =>
+              hasUnsavedResourceChanges(resource) &&
+              !(
+                resource.kind === 'document' && (resource as Document).snapshot().source === content
+              )
+          )
       const file: CreatedFile = {
         path: () => path,
         remap(from, to) {
@@ -166,20 +182,27 @@ export function acquireLinkedFiles(
           if (suffix !== null) path = `${to}${suffix}`
         },
         async changed(direction, io) {
-          if (!(await io.exists(path))) return false
+          // A file deleted by another program can still have edits in an editor.
+          if (!(await io.exists(path))) return direction === 'undo' && hasOtherDraft()
           return (
             direction === 'redo' ||
             !sameContent(await io.read(path, typeof content === 'string'), content)
           )
         },
         write: io => io.write(path, content),
-        async remove(io) {
+        captureEdits: () => new DiscardedEdits(context.resources.forPath(path)),
+        async remove(io, discarded = file.captureEdits()) {
           // Deleted elsewhere already: only the buffers are left.
-          if (await io.exists(path)) await io.remove(path)
-          // A buffer still open on it must not bring it back on Save.
-          for (const resource of context.resources.forPath(path))
-            if (resource.kind === 'document') (resource as Document).markClean(null)
-            else if (resource.kind === 'binary') (resource as EditableEditorResource).markClean()
+          if (await io.exists(path)) await io.remove(path, discarded)
+          // A buffer still open on it must not bring it back on Save, except with newer edits.
+          for (const resource of context.resources.forPath(path)) {
+            const isDiscarded = discarded.includes(resource)
+            if (resource.kind === 'document') {
+              if (isDiscarded) (resource as Document).markClean(null)
+              else (resource as Document).observeWrite(null)
+            } else if (isDiscarded && resource.kind === 'binary')
+              (resource as EditableEditorResource).markClean()
+          }
         }
       }
       createdFiles.push(file)
@@ -208,17 +231,21 @@ export function acquireLinkedFiles(
         transactionEntries: direction => (exists === (direction === 'undo') ? [transaction] : []),
         canStageTransaction: (_, direction) => exists === (direction === 'undo'),
         stageTransaction: (_, direction) => setExists(direction === 'redo'),
+        async check(direction) {
+          if (await file.changed(direction, createdIo(typeof content === 'string')))
+            throw new Error(
+              direction === 'redo'
+                ? `${file.path()} already exists.`
+                : `${file.path()} changed since; undo would delete it.`
+            )
+        },
         async publishSource() {
           const created = exists
           const io = createdIo(typeof content === 'string')
+          const discarded = file.captureEdits()
           try {
-            if (await file.changed(created ? 'redo' : 'undo', io))
-              throw new Error(
-                created
-                  ? `${file.path()} already exists.`
-                  : `${file.path()} changed since; undo would delete it.`
-              )
-            await (created ? file.write(io) : file.remove(io))
+            await resource.check(created ? 'redo' : 'undo')
+            await (created ? file.write(io) : file.remove(io, discarded))
           } catch (cause) {
             setExists(!created)
             throw cause
@@ -363,9 +390,18 @@ export function acquireLinkedFiles(
       await collection.flush()
       const transaction = history.peek(direction)
       if (!transaction) return null
+      const created = creations.filter(entry => transaction.members.has(entry))
+      for (const entry of created) await entry.check(direction)
       try {
         return (await moveTransaction(transaction, direction)) ? transaction : null
       } catch (cause) {
+        // One file couldn't be moved, so the others go back to where the step was before.
+        const inverse = direction === 'undo' ? 'redo' : 'undo'
+        for (const entry of created)
+          if (entry.canStageTransaction(transaction, inverse)) {
+            entry.stageTransaction(transaction, inverse)
+            await entry.publishSource().catch(() => undefined)
+          }
         throw cause instanceof AggregateError && cause.errors.length === 1 ? cause.errors[0] : cause
       }
     }

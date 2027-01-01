@@ -1,6 +1,6 @@
 <p>
   <a href="#demo">
-    <img src="images/hero.webp" width="100%" alt="Catena: Where the dots get connected. A glowing chain of salps swims over a sea of cards and wires, and its last links become cards of a Minecraft entity.">
+    <img src="images/hero.webp" width="100%" alt="Catena: Some strings attached. A glowing chain of salps hangs on a string that ends in the cards of a Minecraft cow, above a sea of cards and wires.">
   </a>
 </p>
 

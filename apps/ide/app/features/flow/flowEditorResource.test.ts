@@ -36,8 +36,7 @@ describe('flowEditorResource', () => {
     const source = flow.sourceDocuments.value.source!
     const layout = flow.sourceDocuments.value.layout!
 
-    expect(flow.identity).toBe('flow:BP/entities/Cow.json')
-    expect(flow.value.value?.layoutKey).toBe('bp/entities/cow.json')
+    expect(flow.identity).toBe(`flow:${source.identity}`)
 
     await source.commit('{"minecraft:entity":{"edited":true}}', { allowInvalid: true })
     expect(flow.dirty.value).toBe(true)
@@ -83,6 +82,37 @@ describe('flowEditorResource', () => {
       expect(await source.revert()).toBe(true)
       expect(source.source.value).toBe(savedSource)
       expect(source.dirty.value).toBe(false)
+    } finally {
+      store.clear()
+    }
+  })
+
+  it('opens a new file at the path of a renamed one as its own flow', async () => {
+    const path = 'BP/entities/a.json'
+    const renamed = 'BP/entities/b.json'
+    const sources = new Map([[path, '{"from":"a"}']])
+    const store = new EditorResourceRegistry({
+      readExternalText: async path => sources.get(path) ?? '{}'
+    })
+    const open = (id: string, path: string) =>
+      createFlowSession({ tab: createFlowTab({ path, documentId: id }), resources: store })
+        .resources[0]!.resource as FlowResource
+    try {
+      const first = open('first', path)
+      await first.flush()
+      const document = first.sourceDocuments.value.source!
+      for (const resource of store.list()) resource.remapPath?.(path, renamed)
+      expect(first.sourcePaths).toEqual([renamed, FLOW_LAYOUT_FILE])
+      expect(store.forPath(path)).toEqual([])
+      sources.set(path, '{"from":"new"}')
+
+      const second = open('second', path)
+      await second.flush()
+      expect(second).not.toBe(first)
+      expect(second.sourceDocuments.value.source!.snapshot().source).toBe('{"from":"new"}')
+      const again = open('third', renamed)
+      expect(again).toBe(first)
+      expect(again.sourceDocuments.value.source).toBe(document)
     } finally {
       store.clear()
     }

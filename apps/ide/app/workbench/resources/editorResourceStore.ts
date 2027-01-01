@@ -2,6 +2,7 @@ import { createMemo, createSignal, runWithOwner, type Accessor } from '@solidjs/
 import { createKeySet, type KeySet } from '@salplabs/ui/key-set'
 import { createLifetime, type Lifetime } from '~/runtime/owner'
 import {
+  hasUnsavedResourceChanges,
   WorkspaceResourceRegistry,
   type EditorResourceHandle as ResourceHandle
 } from '@salplabs/ide-core/workspace'
@@ -12,6 +13,8 @@ import { documentPathSuffix, normalizeDocumentPath } from '../editor/documentIde
 
 export type EditorResourceFactory<T extends AnyEditorResource> = () => T
 export type EditorResourceHandle<T extends AnyEditorResource> = ResourceHandle<T>
+
+const stillOpen = (path: string) => new Error(`${path} is still open or has unsaved changes.`)
 
 const isDocument = (resource: AnyEditorResource): resource is DocumentResource =>
   resource.kind === 'document'
@@ -39,6 +42,8 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
   /** Call it after resources moved to other paths, which they don't say themselves. */
   readonly pathsChanged: () => void
   private openedDocuments = 0
+  /** Where files are being moved to right now. */
+  private readonly destinations = new Set<{ readonly path: string }>()
   private project: { services: EditorServices }
 
   constructor(services: EditorServices = {}) {
@@ -107,6 +112,13 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     return this.forPath(path).find(isDocument)
   }
 
+  /** Everything open from a file, or from a folder and the folders in it. */
+  within(path: string): AnyEditorResource[] {
+    return this.list().filter(resource =>
+      resource.sourcePaths?.some(source => documentPathSuffix(source, path) !== null)
+    )
+  }
+
   /**
    * The one document of a file: its text, undo history and disk state. Whoever asks first opens
    * it, and `start` is for a caller that has the text already. Everyone else shares it, whatever
@@ -132,9 +144,49 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
     for (const document of this.documents()) {
       const suffix = documentPathSuffix(document.path, from)
       const there = suffix === null ? undefined : this.documentAt(to + suffix)
-      if (there && there !== document)
-        throw new Error(`${there.path} is still open or has unsaved changes.`)
+      if (there && there !== document) throw stillOpen(there.path)
     }
+  }
+
+  /**
+   * Keeps files from being opened at `to` until the returned function runs, which has to be right
+   * before the documents move. Like `assertCanMove`, but also checks the moved files that aren't
+   * open.
+   */
+  async reserveMove(
+    from: string,
+    to: string,
+    exists: (path: string) => Promise<boolean>
+  ): Promise<() => void> {
+    const destination = { path: to }
+    this.destinations.add(destination)
+    const release = () => void this.destinations.delete(destination)
+    try {
+      this.assertCanMove(from, to)
+      for (const resource of this.within(to)) {
+        if (
+          !isDocument(resource) &&
+          !(resource.kind === 'binary' && hasUnsavedResourceChanges(resource))
+        )
+          continue
+        for (const path of resource.sourcePaths ?? []) {
+          const suffix = documentPathSuffix(path, to)
+          const isMoved = documentPathSuffix(path, from) !== null
+          if (suffix !== null && !isMoved && (await exists(from + suffix))) throw stillOpen(path)
+        }
+      }
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
+  private assertNotReserved(resource: AnyEditorResource): void {
+    for (const { path: to } of this.destinations)
+      for (const path of resource.sourcePaths ?? [])
+        if (documentPathSuffix(path, to) !== null)
+          throw new Error(`${path} is being moved. Open it again in a moment.`)
   }
 
   override acquire<T extends AnyEditorResource>(
@@ -147,6 +199,7 @@ export class EditorResourceRegistry extends WorkspaceResourceRegistry<AnyEditorR
       try {
         const resource = owner.run(factory)
         if (!resource) throw new Error('Editor resource factory did not create a resource.')
+        this.assertNotReserved(resource)
         const dispose = resource.dispose
         let disposed = false
         resource.dispose = () => {

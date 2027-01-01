@@ -20,7 +20,6 @@ import { isReadonlyResourcePath, missingFileError } from '~/workbench/resources/
 import { assertPhase, SerialQueue } from '@salplabs/task-queue'
 import {
   type AnimationDocument,
-  animationEditorDataPath,
   serializeGeometryDocument,
   parseGeometryDocument,
   parseAnimationValue,
@@ -28,7 +27,9 @@ import {
   type FaceName,
   type GeometryDocument
 } from '@salplabs/editor-model'
+import { animationEditorDataPath } from '~/utils/studioFiles'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
+import type { KeptFiles } from '~/workbench/resources/editorResourceTypes'
 import {
   createResourceCollection,
   commitDocumentTransaction
@@ -117,7 +118,6 @@ type ModelMembers = {
   curves: DocumentResource | null
 }
 export type ModelResource = ReturnType<typeof createResourceCollection<ModelResourceState>> & {
-  prepareRename(from: string, to: string): undefined
   remapPath(from: string, to: string): void
   acceptsLaunch(seedPath: string, animationPath: string | null): boolean
   bindSources(next: ModelSourceBinding): void
@@ -555,13 +555,6 @@ export function acquireModelResource(
       )
     })
     const resourceDirty = createMemo(() => readPreview().failed || collection.dirty.value)
-    /** The curves are saved under the path of their animation, so they move with it. */
-    const movedCurves = (from: string, to: string): [string, string] | null => {
-      const path = binding?.animationPath
-      const suffix = path ? documentPathSuffix(path, from) : null
-      if (!path || suffix === null || from === to) return null
-      return [animationEditorDataPath(path), animationEditorDataPath(to + suffix)]
-    }
     const resource: ModelResource = {
       ...collection,
       sourceDocuments,
@@ -593,14 +586,9 @@ export function acquireModelResource(
             source => normalizeDocumentPath(source) === normalizeDocumentPath(path ?? '')
           )
         ) ?? null,
-      prepareRename(from, to) {
-        const moved = movedCurves(from, to)
-        if (moved) store.assertCanMove(...moved)
-        return undefined
-      },
       remapPath(from, to) {
         if (
-          ![seed, seedAnimation, ...members().flatMap(resource => resource.sourcePaths ?? [])].some(
+          ![seed, seedAnimation, binding?.geometryPath, binding?.animationPath].some(
             path => path && documentPathSuffix(path, from) !== null
           )
         )
@@ -611,9 +599,6 @@ export function acquireModelResource(
         }
         seed = remap(seed)!
         seedAnimation = remap(seedAnimation)
-        const moved = movedCurves(from, to)
-        // Somebody can have opened the file there while the animation was moving.
-        if (moved && !store.documentAt(moved[1])) memberDraft.curves?.remapPath(...moved)
         if (binding)
           binding = {
             ...binding,
@@ -704,6 +689,12 @@ export function acquireModelResource(
         const reverted = await collection.revert()
         project()
         return reverted
+      },
+      async discard(kept?: KeptFiles) {
+        await flush()
+        const discarded = await collection.discard(kept)
+        project()
+        return discarded
       }
     }
     return resource

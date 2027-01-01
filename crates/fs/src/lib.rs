@@ -434,12 +434,11 @@ pub trait ProjectFs: Send + Sync {
     fn remove_dir_all<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()>;
     /// Remove one directory only if empty. Rollback must never discard
     /// another writer's entries to make room for a restored file.
-    fn remove_empty_dir<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            if !self.read_dir(path).await?.is_empty() {
-                return Err(FsError::Other(format!("the folder `{path}` is not empty")));
-            }
-            self.remove_dir_all(path).await
+    fn remove_empty_dir<'a>(&'a self, _path: &'a Utf8Path) -> FsFuture<'a, ()> {
+        Box::pin(async {
+            Err(FsError::Unsupported {
+                operation: "remove empty directory",
+            })
         })
     }
 

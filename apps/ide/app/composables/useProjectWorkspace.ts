@@ -111,6 +111,8 @@ async function loadDesktopRuntime() {
 export type ProjectWorkspaceOptions = {
   initialProjectId?: string | null
   beforeReleaseCurrent?(current: OpenedProject | null, next: OpenedProject | null): Promise<void>
+  /** Asks whether `next` may replace the open project, which was usable while `next` loaded. */
+  confirmReplace?(next: OpenedProject): Promise<boolean>
   /**
    * Closes the open project after its folder disappeared. The page routes this through its
    * unsaved-changes guard; resolve `false` to keep the project open. Defaults to closing.
@@ -744,7 +746,8 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}) {
       }
     },
     release: opened => opened.session.dispose(),
-    beforeReleaseCurrent: options.beforeReleaseCurrent
+    beforeReleaseCurrent: options.beforeReleaseCurrent,
+    confirmReplace: options.confirmReplace
   })
   const disposeCurrent = () => selection.close()
 

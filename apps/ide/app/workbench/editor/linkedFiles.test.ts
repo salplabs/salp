@@ -132,6 +132,80 @@ describe('linked files', () => {
     expect(disk.has(A)).toBe(false)
   })
 
+  it('keeps the edits of a created file that was deleted outside', async () => {
+    const { disk, files } = linkedFilesFixture({})
+    await files.create(A, '{"value":1}')
+    const document = files.open(A)
+    await document.flush()
+    await document.commit('{"value":2}', { addHistory: false })
+    disk.delete(A)
+    await expect(files.undo()).rejects.toThrow('changed since')
+    expect(document.snapshot()).toMatchObject({ source: '{"value":2}', dirty: true })
+  })
+
+  it('keeps edits made while undo deletes the created file', async () => {
+    const { disk, files } = linkedFilesFixture(
+      {},
+      {
+        async deleteFile(path) {
+          await files.open(path).commit('{"value":2}')
+          disk.delete(path)
+        }
+      }
+    )
+    await files.create(A, '{"value":1}')
+    const document = files.open(A)
+    await document.flush()
+    await files.undo()
+    expect(disk.has(A)).toBe(false)
+    expect(document.snapshot()).toMatchObject({ source: '{"value":2}', dirty: true })
+    await files.save()
+    expect(disk.get(A)).toBe('{"value":2}')
+    expect(document.snapshot().dirty).toBe(false)
+  })
+
+  const PAIR = [
+    { path: A, content: '{"value":1}' },
+    { path: B, content: '{"value":1}' }
+  ]
+
+  it('deletes none of the files of a step when one changed outside', async () => {
+    const deleted: string[] = []
+    const { disk, files } = linkedFilesFixture(
+      {},
+      { deleteFile: async path => void (disk.delete(path), deleted.push(path)) }
+    )
+    await files.createAll(PAIR)
+    disk.set(B, '{"value":9}')
+    await expect(files.undo()).rejects.toThrow(`${B} changed since`)
+    expect([disk.get(A), disk.get(B)]).toEqual(['{"value":1}', '{"value":9}'])
+    expect(deleted).toEqual([])
+    disk.set(B, '{"value":1}')
+    expect(await files.undo()).toBe(true)
+    expect(disk.size).toBe(0)
+  })
+
+  it('writes the deleted files of a step again when one cannot be deleted', async () => {
+    let isLocked = true
+    const { disk, files } = linkedFilesFixture(
+      {},
+      {
+        async deleteFile(path) {
+          if (isLocked && path === B) throw new Error('B is locked')
+          disk.delete(path)
+        }
+      }
+    )
+    await files.createAll(PAIR)
+    await expect(files.undo()).rejects.toThrow('B is locked')
+    expect([...disk.keys()].sort()).toEqual([A, B].sort())
+    isLocked = false
+    expect(await files.undo()).toBe(true)
+    expect(disk.size).toBe(0)
+    expect(await files.redo()).toBe(true)
+    expect(disk.size).toBe(2)
+  })
+
   it('creates a file again after its creation was undone', async () => {
     const { disk, files } = linkedFilesFixture({})
     await files.create(A, '{"value":1}')

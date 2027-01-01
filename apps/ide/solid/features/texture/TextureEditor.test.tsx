@@ -13,12 +13,12 @@ import { acquireTextureResource } from '../../../app/features/texture/textureEdi
 import { EditorResourceRegistry } from '../../../app/workbench/resources/editorResourceStore'
 import { encodeImageBytes } from '../../../app/shared/image/imageCodec'
 import {
-  layerFilePathFor,
   SPRITE_HISTORY_LIMIT,
   SpriteViews,
   applySpriteEdit,
   createSprite
 } from '@salplabs/editor-texture/sprite'
+import { layerFilePathFor } from '~/utils/studioFiles'
 
 const cleanup: Array<() => void> = []
 beforeEach(() => {
@@ -345,6 +345,7 @@ it('keeps rejected layers protected until moving the old file to Trash succeeds'
     flush()
     expect(screen.queryByRole('button', { name: 'Move layer file to Trash' })).toBeNull()
   })
+  // Edits of the layer file in another tab are not discarded.
   expect(deleteFile).toHaveBeenLastCalledWith(layers)
   expect(disk.has(layers)).toBe(false)
   add()

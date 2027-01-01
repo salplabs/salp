@@ -61,4 +61,6 @@ pub use scaffold::{
     ScaffoldOptions, ScaffoldPackInfo, ScaffoldPackLayout, ScaffoldPackType, ScaffoldPresetInfo,
 };
 #[cfg(feature = "build")]
-pub use session::{BuildChange, BuildDelta, DiskChange, FileChange, ProjectBuildHost};
+pub use session::{
+    BuildChange, BuildDelta, DiskChange, FileChange, PlannedChanges, ProjectBuildHost,
+};

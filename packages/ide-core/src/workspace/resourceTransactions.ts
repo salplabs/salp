@@ -155,12 +155,32 @@ export class ResourceTransactions {
 
 /** A chronological view over canonical histories, with no additional undo stack. */
 export function resourceHistory(resources: () => readonly TransactionResource[], scope?: object) {
-  const entries = (direction: HistoryDirection) =>
-    [...new Set(resources().flatMap(resource => resource.transactionEntries(direction)))]
-      .filter(transaction => !scope || transaction.scope === scope)
+  const entries = (direction: HistoryDirection) => {
+    // Files whose next steps can't be moved any more, which also blocks their steps behind those.
+    const blocked = new Set<TransactionResource>()
+    // The steps of the files that had to be asked, because one step can block many others.
+    let steps: Map<TransactionResource, Set<ResourceTransaction>> | undefined
+    const canReach = (transaction: ResourceTransaction) => {
+      const { isForgotten, members } = transaction
+      if (!isForgotten && !(blocked.size && [...members].some(member => blocked.has(member))))
+        return true
+      for (const member of members) {
+        let own = steps?.get(member)
+        if (!own) {
+          own = new Set(member.transactionEntries(direction))
+          steps ??= new Map()
+          steps.set(member, own)
+        }
+        if (own.has(transaction)) blocked.add(member)
+      }
+      return false
+    }
+    return [...new Set(resources().flatMap(resource => resource.transactionEntries(direction)))]
       .sort((left, right) =>
         direction === 'undo' ? right.order - left.order : left.order - right.order
       )
+      .filter(transaction => canReach(transaction) && (!scope || transaction.scope === scope))
+  }
   const peek = (direction: HistoryDirection) => entries(direction)[0]
   const canMove = (direction: HistoryDirection) => {
     const transaction = peek(direction)

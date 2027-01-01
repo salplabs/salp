@@ -65,6 +65,7 @@ function exampleDocuments(resource: ReturnType<typeof documentProbe>) {
     controller: useIdeWorkspace().controller,
     tabs: createSignal([])[0],
     resources: { forPath: vi.fn(() => [resource]) },
+    unsavedWithin: () => [],
     getByPath: vi.fn(() => ({ id: 'file-1', path: 'BP/example.json' })),
     getResource: vi.fn(() => resource),
     setSaving: vi.fn()
@@ -177,7 +178,8 @@ describe('useIdeDocumentPersistence', () => {
       documents: {
         controller: useIdeWorkspace().controller,
         tabs: () => tabs,
-        getResource: () => undefined
+        getResource: () => undefined,
+        unsavedWithin: () => []
       } as never,
       editor: createSignal({
         discardTab: vi.fn(async () => true),
@@ -465,7 +467,8 @@ describe('useIdeDocumentPersistence', () => {
     const documents = {
       controller: useIdeWorkspace().controller,
       tabs: createSignal([{ id: 'tab-1', kind: 'file', path: 'BP/example.json' }])[0],
-      getResource: vi.fn(() => resource)
+      getResource: vi.fn(() => resource),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',
@@ -523,7 +526,8 @@ describe('useIdeDocumentPersistence', () => {
       documents: {
         controller: useIdeWorkspace().controller,
         tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-        getResource: () => resource
+        getResource: () => resource,
+        unsavedWithin: () => []
       } as never,
       editor: createSignal({
         discardTab: async () => {
@@ -575,7 +579,8 @@ describe('useIdeDocumentPersistence', () => {
         documents: {
           controller: useIdeWorkspace().controller,
           tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-          getResource: () => documentProbe({ dirty: true })
+          getResource: () => documentProbe({ dirty: true }),
+          unsavedWithin: () => []
         } as never,
         editor: createSignal({ saveTab: () => pending, discardTab: () => pending, closeFile })[0]
       })
@@ -612,7 +617,8 @@ describe('useIdeDocumentPersistence', () => {
         documents: {
           controller: useIdeWorkspace().controller,
           tabs: createSignal([{ id: 'tab', kind: 'file', path: 'a.json' }])[0],
-          getResource: () => resource
+          getResource: () => resource,
+          unsavedWithin: () => []
         } as never,
         editor: createSignal({
           saveTab,
@@ -674,7 +680,8 @@ describe('useIdeDocumentPersistence', () => {
     const documents = {
       controller: useIdeWorkspace().controller,
       tabs: createSignal([{ id: 'tab-1', kind: 'file', path: 'BP/new.json' }])[0],
-      getResource: vi.fn(() => documentProbe({ dirty: true }))
+      getResource: vi.fn(() => documentProbe({ dirty: true })),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',
@@ -804,7 +811,8 @@ describe('useIdeDocumentPersistence', () => {
           path: 'BP/structures/house.mcstructure'
         }
       ])[0],
-      getResource: vi.fn(() => documentProbe({ dirty: true }))
+      getResource: vi.fn(() => documentProbe({ dirty: true })),
+      unsavedWithin: () => []
     }
     const project = createTestProjectWorkspace({
       id: 'project',

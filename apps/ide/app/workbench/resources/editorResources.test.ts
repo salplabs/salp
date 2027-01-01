@@ -441,6 +441,25 @@ describe('editor resources', () => {
     binary.dispose()
   })
 
+  it('reports that the file of a draft is gone when the first read finds out', async () => {
+    const read = Promise.withResolvers<null>()
+    const file = createDocumentResource({
+      identity: 'document:deleted.json',
+      initialRead: () => read.promise
+    })
+    await file.restoreDraft('{"draft":1}', '{}', '{}')
+    expect(file.snapshot().sourceConflict).toBe(false)
+    read.resolve(null)
+    await file.flush()
+    expect(file.snapshot()).toMatchObject({
+      source: '{"draft":1}',
+      dirty: true,
+      sourceConflict: true,
+      externalSourceText: null
+    })
+    file.dispose()
+  })
+
   it('clears drafts for a missing file that was never on disk', async () => {
     const overlays: Array<{ source: string; dirty: boolean }> = []
     const optional = createDocumentResource({
@@ -463,9 +482,28 @@ describe('editor resources', () => {
     expect(await optional.revert()).toBe(true)
     expect(optional.dirty.value).toBe(false)
     expect(optional.source.value).toBe('')
+    expect(optional.snapshot()).toMatchObject({ missing: true, error: null })
+    expect(optional.missing.value).toBe(true)
     expect(optional.observedDisk()).toBeNull()
     expect(overlays.at(-1)).toEqual({ source: '', dirty: false })
     optional.dispose()
+  })
+
+  it('knows whether the file is there while its draft is undone, redone and saved', async () => {
+    const file = createDocumentResource({
+      identity: 'document:new.json',
+      initialRead: async () => null,
+      save: async () => {}
+    })
+    await file.flush()
+    await file.commit('{}')
+    await file.undo()
+    expect(file.snapshot()).toMatchObject({ missing: true, dirty: false })
+    await file.redo()
+    expect(file.snapshot()).toMatchObject({ missing: false, dirty: true })
+    await file.save()
+    expect(file.snapshot()).toMatchObject({ missing: false, dirty: false })
+    file.dispose()
   })
 
   it('does not clear a previously observed file when revert finds it missing', async () => {
@@ -591,6 +629,40 @@ describe('editor resources', () => {
     expect(resource.value.value).toBe(3)
     expect(beforeRevert).toBe(1)
     expect(overlays).toContain(true)
+    resource.dispose()
+  })
+
+  it('drops the edits of a deleted file only when it is about to close', async () => {
+    const overlays: { bytes: number[]; dirty: boolean }[] = []
+    let cause = new DOMException('No such file', 'NotFoundError')
+    const resource = createProjectBinaryResource<number>({
+      identity: 'asset:deleted.bin',
+      path: 'RP/deleted.bin',
+      decode: bytes => bytes[0] ?? 0,
+      encode: value => new Uint8Array([value]),
+      clone: value => value,
+      services: {
+        publishBinaryOverlay: (_path, bytes, dirty) => {
+          overlays.push({ bytes: [...bytes], dirty })
+        },
+        readExternalBytes: async () => {
+          throw cause
+        }
+      }
+    })
+    await resource.load(new Uint8Array([1]))
+    await resource.commit(2)
+    await expect(resource.revert()).rejects.toThrow('No such file')
+    expect(resource.dirty.value).toBe(true)
+
+    cause = new DOMException('Permission denied', 'NotAllowedError')
+    await expect(resource.discard!()).rejects.toThrow('Permission denied')
+    expect(resource.dirty.value).toBe(true)
+
+    cause = new DOMException('No such file', 'NotFoundError')
+    expect(await resource.discard!()).toBe(true)
+    expect(resource.dirty.value).toBe(false)
+    expect(overlays.at(-1)).toEqual({ bytes: [1], dirty: false })
     resource.dispose()
   })
 

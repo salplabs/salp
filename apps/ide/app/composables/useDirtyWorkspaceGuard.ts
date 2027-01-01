@@ -19,8 +19,11 @@ export function useDirtyWorkspaceGuard(options: {
   hasPendingEdits?: () => boolean
   /** Canonical admission reads authoritative document state before UI settlement. */
   hasUnsavedChanges?: () => boolean
-  /** Persist an explicit discard decision before the activation is replaced. */
-  onDiscard?: () => void | Promise<void>
+  /**
+   * Called when the user chooses to discard. Returns false if there are newer edits by now, and
+   * then the user is asked again.
+   */
+  onDiscard?: () => Promise<boolean>
 }) {
   let confirming = false
   let currentRequest: DirtyGuardRequest | null = null
@@ -61,30 +64,28 @@ export function useDirtyWorkspaceGuard(options: {
 
   /**
    * Returns true when the caller may continue (saved or discarded).
-   * False means the user cancelled.
+   * False means the user cancelled. `hasUnsaved` is asked after saving whether that was all.
    */
   async function confirmLeave(
     title = 'Unsaved changes',
     description = 'You have unsaved changes. Save them before continuing?',
     onSaveAll?: () => Promise<void>,
-    allowSave = true
+    allowSave = true,
+    hasUnsaved = hasDirty
   ): Promise<boolean> {
     if (confirming) return false
     confirming = true
     try {
-      const action = await prompt(title, description, { allowSave })
-      if (action === 'cancel') {
-        return false
-      }
-      if (action === 'save') {
-        await onSaveAll?.()
-        if (hasDirty()) {
+      while (true) {
+        const action = await prompt(title, description, { allowSave })
+        if (action === 'cancel') return false
+        if (action === 'save') {
+          await onSaveAll?.()
           // Save failed or new edits arrived — block the leave.
-          return false
+          return !hasUnsaved()
         }
+        if ((await options.onDiscard?.()) !== false) return true
       }
-      if (action === 'discard') await options.onDiscard?.()
-      return true
     } finally {
       confirming = false
     }
@@ -111,6 +112,7 @@ export function useDirtyWorkspaceGuard(options: {
   return {
     hasDirty,
     currentRequest: () => currentRequest,
+    isConfirming: () => confirming,
     confirmLeave,
     prompt
   }

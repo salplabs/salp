@@ -18,8 +18,6 @@
 //! stamped too. A one-shot build doesn't look there before it builds, so it
 //! neither writes nor matches such a stamp.
 
-use std::collections::BTreeMap;
-
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
 #[cfg(not(target_arch = "wasm32"))]
@@ -494,7 +492,7 @@ pub(crate) async fn resolve_targets(
     config: &ProjectConfig,
     options: &BuildOptions,
 ) -> Result<OutputTargets, BuildError> {
-    let mut manifests = BTreeMap::new();
+    let mut manifests = std::collections::BTreeMap::new();
     for path in manifest_paths(config) {
         if let Ok(bytes) = source_fs.read(&path).await {
             manifests.insert(path, bytes);

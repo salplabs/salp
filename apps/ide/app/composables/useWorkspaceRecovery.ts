@@ -35,6 +35,7 @@ import {
   type WorkspaceRecoveryStore
 } from '~/workbench/editor/workspaceRecovery'
 import { storableSource } from '~/workbench/editor/sourceText'
+import type { DiscardedEdits } from '~/workbench/resources/discardedEdits'
 import { leavePlaces, withLeftPlaces } from '~/workbench/editor/reloadPlaces'
 import { isNotFound } from '~/utils/notFound'
 import { isOperationRetired } from '@salplabs/ide-core/workspace'
@@ -226,11 +227,12 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
   let tail: Promise<void> = Promise.resolve()
   let previous: CapturedSnapshot | null = null
   let retained = new Map<number, RecoveryDraft>()
-  const discardedResources = new Map<string, number>()
+  let discarded: DiscardedEdits | null = null
   // The workbench is usable while it restores, so a replaced layout may hold tabs
   // the user opened meanwhile. Only tabs a restore adopted are released with it.
   const restoredTabs = new WeakSet<IdeTab>()
-  const discardedOverlays = new Map<string, Uint8Array>()
+  /** The unsaved contents of files without a document that were discarded, too. */
+  let discardedOverlays = new Map<string, Uint8Array>()
   const key = (project: Pick<OpenedProject, 'origin' | 'locationKey'>) =>
     `${project.origin}:${project.locationKey}`
   const ownsDocuments = () =>
@@ -496,7 +498,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
         async (resource): Promise<Array<[string, CapturedDraft]> | null> => {
           const paths = resource.sourcePaths ?? []
           if (paths.length && paths.every(path => !validRecoveryPath(path))) return []
-          if (discardedResources.get(resource.identity) === resource.revision.value) return []
+          if (discarded?.includes(resource)) return []
           if (resource.captureSessionDraft) {
             if (paths.some(path => !validRecoveryPath(path))) return []
             const session = await resource.captureSessionDraft()
@@ -553,7 +555,10 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
         !validRecoveryPath(overlay.path)
       )
         return false
-      if (sameRecoveryBytes(discardedOverlays.get(overlay.path) ?? null, overlay.bytes))
+      if (
+        sameRecoveryBytes(discardedOverlays.get(overlay.path) ?? null, overlay.bytes) ||
+        documents.resources.forPath(overlay.path).some(resource => discarded?.includes(resource))
+      )
         return false
       seenOverlays.add(overlay.path)
       return true
@@ -696,7 +701,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
       ready: false
     }
     setReady(() => false)
-    discardedResources.clear()
+    discarded = null
     discardedOverlays.clear()
     previous = null
     retained = new Map()
@@ -911,18 +916,18 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
     return work(() => current(project, token), token)
   }
 
-  async function discard() {
+  async function discard(edits: DiscardedEdits) {
     await withGeneration(async isCurrent => {
-      const controller = options.documents.controller
+      const { controller } = options.documents
       if (!isCurrent()) return
+      discarded = edits
+      discardedOverlays = new Map(
+        controller.sources.capture().map(({ path, bytes }) => [path, bytes])
+      )
       await options.flushEditors?.()
       if (!isCurrent()) return
       await controller.flush()
       if (!isCurrent()) return
-      for (const resource of options.documents.resources.list())
-        discardedResources.set(resource.identity, resource.revision.value)
-      for (const overlay of options.documents.controller.sources.capture())
-        discardedOverlays.set(overlay.path, overlay.bytes)
       // Drafts that couldn't be opened aren't among the changes the user discards here.
       // They stay until `discardRetained`.
       await checkpoint()
@@ -931,7 +936,7 @@ export function useWorkspaceRecovery(options: RecoveryOptions) {
 
   /** A cancelled project picker leaves the original working copies alive. */
   async function resumeDiscarded() {
-    discardedResources.clear()
+    discarded = null
     discardedOverlays.clear()
     await checkpoint()
   }

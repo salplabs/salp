@@ -185,6 +185,7 @@ fn item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ignore_hover::ignore_hover;
     use lsp_types::CompletionTextEdit;
 
     /// The suggestions at `|` in `marked`, in their order, each with the line
@@ -278,7 +279,11 @@ mod tests {
             .unwrap();
         assert!(analysis.apply_document_change(change, true));
         let document = analysis.document(uri).unwrap();
-        assert!(ignore_completion(&analysis, document, Position::new(2048, 11)).is_none());
+        for line in [2048, 4095, 4096, 10_000] {
+            let position = Position::new(line, 11);
+            assert!(ignore_completion(&analysis, document, position).is_none());
+            assert!(ignore_hover(&analysis, document, position).is_none());
+        }
         assert!(document.text.contiguous().is_none());
     }
 

@@ -23,7 +23,8 @@ export function target(gl, width, height, depth = false) {
   return { texture, framebuffer, width, height }
 }
 
-export function expose(gl, scene, draw) {
+/** `grain` hides the bands of smooth gradients. */
+export function expose(gl, scene, draw, grain = 0) {
   gl.disable(gl.DEPTH_TEST)
   gl.disable(gl.BLEND)
   gl.disable(gl.CULL_FACE)
@@ -98,7 +99,8 @@ export function expose(gl, scene, draw) {
   *(texture2D(t0,uv).rgb*(exposure/.6));
  vec3 fit=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.432951)+.238081);
  vec3 c=clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*fit,0.,1.);
- gl_FragColor=vec4(mix(pow(c,vec3(.41666))*1.055-.055,c*12.92,vec3(lessThanEqual(c,vec3(.0031308)))),1.);`,
-    { exposure: 1.05 }
+ gl_FragColor=vec4(mix(pow(c,vec3(.41666))*1.055-.055,c*12.92,vec3(lessThanEqual(c,vec3(.0031308))))
+  +(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)*grain,1.);`,
+    { exposure: 1.05, grain }
   )
 }

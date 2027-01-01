@@ -8,10 +8,10 @@ import {
   decodeLayerFile,
   encodeLayerFile,
   TiledImage,
-  layerFilePathFor,
   packRgba,
   spriteToStrip
 } from '@salplabs/editor-texture/sprite'
+import { layerFilePathFor } from '~/utils/studioFiles'
 import { EditorResourceRegistry } from '~/workbench/resources/editorResourceStore'
 import { decodeImageBytes, encodeImageBytes } from '~/shared/image/imageCodec'
 import { acquireTextureResource } from '../textureEditorResource'

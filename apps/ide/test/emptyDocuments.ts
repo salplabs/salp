@@ -12,7 +12,7 @@ export function createEmptyDocuments() {
   })
   const documents = {
     controller,
-    resources: { forPath: () => [] },
+    resources: { forPath: () => [], within: () => [] },
     getResource: () => undefined,
     readResourceSource: async () => undefined
   } as unknown as IdeDocuments

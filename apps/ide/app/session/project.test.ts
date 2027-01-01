@@ -3,12 +3,15 @@ import type { OpenedProject } from '@salplabs/ide-runtime/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createIdeDocuments } from '~/composables/useIdeDocuments'
 import { createLifetime } from '~/runtime/owner'
-import { createProjectConfig, createProjectGuard } from './project'
+import { DiscardedEdits } from '~/workbench/resources/discardedEdits'
+import { useProjectWorkspace } from '~/composables/useProjectWorkspace'
+import { createProject, createProjectConfig, createProjectGuard } from './project'
 
 vi.mock('@salplabs/ide-runtime/browser', async importOriginal => ({
   ...(await importOriginal<typeof import('@salplabs/ide-runtime/browser')>()),
   parseJsonc: async (source: string) => JSON.parse(source)
 }))
+vi.mock('~/composables/useProjectWorkspace', () => ({ useProjectWorkspace: vi.fn() }))
 
 const disposers: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -24,8 +27,16 @@ function fixture() {
   })
   const opened = { id: 'one', fs: {} } as OpenedProject
   documents.controller.bindAuthoredProject(opened)
-  const recovery = { discard: vi.fn(async () => {}), resumeDiscarded: vi.fn(async () => {}) }
-  const editor = { hasPendingEdits: () => false, flushTab: vi.fn(), saveAll: vi.fn() }
+  const recovery = {
+    discard: vi.fn(async (_edits: DiscardedEdits) => {}),
+    resumeDiscarded: vi.fn(async () => {})
+  }
+  const editor = {
+    hasPendingEdits: () => false,
+    flushTab: vi.fn(),
+    formatForSave: vi.fn(async () => true),
+    saveAll: vi.fn()
+  }
   const guard = scope.run(() =>
     createProjectGuard({
       project: () => opened,
@@ -88,6 +99,35 @@ it.each([false, true])(
   }
 )
 
+it('stores discarded edits again when the discard fails', async () => {
+  const { guard, documents, recovery } = fixture()
+  documents.openInBackground({ path: 'example.ts', content: 'saved' })
+  await documents.getResource('example.ts')!.commit('unsaved')
+  recovery.discard.mockRejectedValueOnce(new Error('still editing'))
+  const open = vi.fn()
+  const leave = guard.withDirtyGuard(open)
+  guard.resolveDirty('discard')
+  await expect(leave).rejects.toThrow('still editing')
+  expect(open).not.toHaveBeenCalled()
+  expect(recovery.resumeDiscarded).toHaveBeenCalledOnce()
+})
+
+it('gives the action the edits that the user chose to discard', async () => {
+  const { guard, documents } = fixture()
+  documents.openInBackground({ path: 'example.ts', content: 'saved' })
+  const resource = documents.getResource('example.ts')!
+  await resource.commit('unsaved')
+  const revert = vi.fn(async (discarded?: DiscardedEdits) => {
+    expect(discarded?.includes(resource)).toBe(true)
+    await resource.commit('newer')
+    expect(discarded?.includes(resource)).toBe(false)
+  })
+  const reverted = guard.withDirtyGuard(revert)
+  guard.resolveDirty('discard')
+  await expect(reverted).resolves.toBe(true)
+  expect(revert).toHaveBeenCalledOnce()
+})
+
 it('keeps unsaved config text when settings try to rewrite the project file', async () => {
   const { documents, opened } = fixture()
   documents.openInBackground({ path: 'config.json', content: '{}' })
@@ -109,4 +149,209 @@ it('needs no saved config when nothing in it has to change', async () => {
   await config.editProjectConfig(source => source)
   expect(save).not.toHaveBeenCalled()
   expect(documents.getResource('config.json')!.snapshot().dirty).toBe(true)
+})
+
+/** Two unsaved files, and the text that has been saved to each path. */
+async function unsavedFiles() {
+  const f = fixture()
+  const saved: Record<string, string> = {}
+  f.documents.resources.bindServices({
+    saveText: async (path, source) => {
+      saved[path] = source
+    }
+  })
+  for (const path of ['BP/a.ts', 'b.ts']) {
+    f.documents.openInBackground({ path, content: 'saved' })
+    await f.documents.getResource(path)!.commit('unsaved')
+  }
+  const act = vi.fn(async (_discarded?: DiscardedEdits) => {})
+  const ask = (paths: string[]) => f.guard.withFileGuard(paths, act, 'Delete', 'Save first?')
+  const isDirty = (path: string) => f.documents.getResource(path)!.snapshot().dirty
+  return { ...f, saved, act, ask, isDirty }
+}
+
+it.each(['BP/a.ts', 'BP'])('saves only the files it asked about: %s', async path => {
+  const f = await unsavedFiles()
+  const asked = f.ask([path])
+  f.guard.resolveDirty('save')
+  await expect(asked).resolves.toBe(true)
+  expect(f.saved).toEqual({ 'BP/a.ts': 'unsaved' })
+  expect(f.editor.formatForSave.mock.calls).toEqual([['BP/a.ts']])
+  expect(f.isDirty('b.ts')).toBe(true)
+  expect(f.act).toHaveBeenCalledExactlyOnceWith()
+})
+
+it('is not stopped by a conflict in another file', async () => {
+  const f = await unsavedFiles()
+  await f.documents.getResource('b.ts')!.applyExternal('theirs')
+  const asked = f.ask(['BP/a.ts'])
+  f.guard.resolveDirty('save')
+  await expect(asked).resolves.toBe(true)
+  await f.documents.getResource('BP/a.ts')!.commit('mine')
+  await f.documents.getResource('BP/a.ts')!.applyExternal('theirs')
+  const refused = f.ask(['BP/a.ts'])
+  f.guard.resolveDirty('save')
+  await expect(refused).resolves.toBe(false)
+  expect(f.act).toHaveBeenCalledOnce()
+})
+
+it('keeps the recovery of other files when it discards one', async () => {
+  const f = await unsavedFiles()
+  const asked = f.ask(['BP/a.ts'])
+  f.guard.resolveDirty('discard')
+  await expect(asked).resolves.toBe(true)
+  expect(f.act).toHaveBeenCalledExactlyOnceWith(expect.any(DiscardedEdits))
+  expect(f.recovery.discard).not.toHaveBeenCalled()
+  expect(f.saved).toEqual({})
+  const cancelled = f.ask(['BP/a.ts'])
+  f.guard.resolveDirty('cancel')
+  await expect(cancelled).resolves.toBe(false)
+  expect(f.act).toHaveBeenCalledOnce()
+})
+
+it('discards no edits made after the answer', async () => {
+  const f = await unsavedFiles()
+  const [a, b] = ['BP/a.ts', 'b.ts'].map(path => f.documents.getResource(path)!)
+  await b!.revert()
+  f.act.mockImplementation(async discarded => {
+    await b!.commit('typed')
+    expect([a!, b!].map(resource => discarded!.includes(resource))).toEqual([true, false])
+    await a!.commit('typed')
+    expect(discarded!.includes(a!)).toBe(false)
+  })
+  const asked = f.ask(['BP/a.ts', 'b.ts'])
+  f.guard.resolveDirty('discard')
+  await expect(asked).resolves.toBe(true)
+  expect(f.act).toHaveBeenCalledOnce()
+})
+
+it.each(['discard', 'cancel'] as const)(
+  'asks again about edits made while the recovery stores a discard (answer: %s)',
+  async answer => {
+    const { guard, recovery, documents } = await unsavedFiles()
+    const resource = documents.getResource('b.ts')!
+    recovery.discard.mockImplementationOnce(async discarded => {
+      await resource.commit('typed')
+      expect(discarded.includes(resource)).toBe(false)
+    })
+    const open = vi.fn()
+    const leave = guard.withDirtyGuard(open)
+    guard.resolveDirty('discard')
+    await vi.waitFor(() => expect(guard.currentRequest()).not.toBeNull())
+    expect(open).not.toHaveBeenCalled()
+    guard.resolveDirty(answer)
+    await expect(leave).resolves.toBe(answer === 'discard')
+    expect(open).toHaveBeenCalledTimes(answer === 'discard' ? 1 : 0)
+    // The project stays open in both cases, so its edits have to be recoverable again.
+    expect(recovery.resumeDiscarded).toHaveBeenCalledOnce()
+  }
+)
+
+it('leaves after saving the edits made while the recovery stored a discard', async () => {
+  const { guard, recovery, documents, saved, isDirty } = await unsavedFiles()
+  recovery.discard.mockImplementationOnce(async () => {
+    await documents.getResource('b.ts')!.commit('typed')
+  })
+  const open = vi.fn()
+  const leave = guard.withDirtyGuard(open)
+  guard.resolveDirty('discard')
+  await vi.waitFor(() => expect(guard.currentRequest()).not.toBeNull())
+  guard.resolveDirty('save')
+  await expect(leave).resolves.toBe(true)
+  expect(open).toHaveBeenCalledOnce()
+  expect(saved).toEqual({ 'b.ts': 'typed' })
+  expect(isDirty('BP/a.ts')).toBe(true)
+})
+
+it.each(['typed while loading', 'nothing'])(
+  'saves no discarded edits while another project loads (%s)',
+  async typed => {
+    const f = await unsavedFiles()
+    const [a, b] = ['BP/a.ts', 'b.ts'].map(path => f.documents.getResource(path)!)
+    let isReplaced: boolean | undefined
+    const leave = f.guard.withDirtyGuard(async () => {
+      if (typed !== 'nothing') await b!.commit(typed)
+      const asked = f.guard.confirmReplace()
+      f.guard.resolveDirty('save')
+      isReplaced = await asked
+      // The app also saves when it loses focus.
+      await f.guard.saveAllDirty()
+    })
+    f.guard.resolveDirty('discard')
+    await leave
+    expect(isReplaced).toBe(true)
+    expect(f.saved).toEqual(typed === 'nothing' ? {} : { 'b.ts': typed })
+    expect(f.editor.saveAll).not.toHaveBeenCalled()
+    expect(a!.snapshot()).toMatchObject({ source: 'unsaved', dirty: true })
+  }
+)
+
+it('does not ask when only other files are unsaved', async () => {
+  const f = await unsavedFiles()
+  await expect(f.ask(['c.ts'])).resolves.toBe(true)
+  expect(f.act).toHaveBeenCalledExactlyOnceWith()
+})
+
+it.each([
+  ['clean', 'save', true],
+  ['clean', 'cancel', false],
+  ['discarded', 'discard', true]
+] as const)(
+  'asks about edits made while another project loads (%s before, answer: %s)',
+  async (before, answer, leaves) => {
+    const { guard, documents, recovery, editor } = fixture()
+    documents.openInBackground({ path: 'example.ts', content: 'saved' })
+    const resource = documents.getResource('example.ts')!
+    await resource.flush()
+    editor.saveAll.mockImplementation(() => resource.markClean())
+    if (before === 'discarded') await resource.commit('discarded')
+    let replaced: boolean | undefined
+    const leave = guard.withDirtyGuard(async () => {
+      expect(await guard.confirmReplace()).toBe(true)
+      await resource.commit('typed while loading')
+      const asked = guard.confirmReplace()
+      guard.resolveDirty(answer)
+      replaced = await asked
+    })
+    if (before === 'discarded') guard.resolveDirty('discard')
+    await leave
+    expect(replaced).toBe(leaves)
+    expect(editor.saveAll).toHaveBeenCalledTimes(answer === 'save' ? 1 : 0)
+    expect(recovery.discard).toHaveBeenCalledTimes(before === 'discarded' ? 2 : 0)
+  }
+)
+
+it('finishes typing before it decides whether another project can replace this one', async () => {
+  const { guard, documents, editor } = fixture()
+  documents.open({ path: 'example.ts', content: 'saved' })
+  const resource = documents.getResource('example.ts')!
+  await resource.flush()
+  let isTyping = true
+  editor.hasPendingEdits = () => isTyping
+  editor.flushTab.mockImplementation(async () => {
+    isTyping = false
+    await resource.commit('typed')
+  })
+  const asked = guard.confirmReplace()
+  await vi.waitFor(() => expect(guard.currentRequest()).not.toBeNull())
+  guard.resolveDirty('cancel')
+  await expect(asked).resolves.toBe(false)
+})
+
+it('asks only if the documents of the project will close', async () => {
+  const scope = createLifetime()
+  const confirmReplace = vi.fn(async () => false)
+  const { documents } = scope.run(() =>
+    createProject(null, { withDirtyGuard: async () => true, confirmReplace })
+  )
+  disposers.push(async () => {
+    scope.dispose()
+    await documents.dispose()
+  })
+  const options = vi.mocked(useProjectWorkspace).mock.calls[0]![0]!
+  const opened = { id: 'one', fs: {} } as OpenedProject
+  documents.controller.bindAuthoredProject(opened)
+  await expect(options.confirmReplace!({ ...opened })).resolves.toBe(true)
+  expect(confirmReplace).not.toHaveBeenCalled()
+  await expect(options.confirmReplace!({ ...opened, id: 'two' })).resolves.toBe(false)
 })

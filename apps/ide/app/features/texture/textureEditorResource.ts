@@ -14,14 +14,17 @@ import {
 } from '@solidjs/signals'
 import { createLifetime } from '~/runtime/owner'
 import type { ReadonlyPort } from '~/runtime/ports'
-import { createSessionTools } from '~/workbench/editor/editorSessionFactories'
 import { createProjectBinaryResource } from '~/workbench/resources/binaryResource'
 import type { BinaryResource, DocumentResource } from '~/workbench/resources/editorResources'
 import type {
   EditorResourceHandle,
   EditorResourceRegistry
 } from '~/workbench/resources/editorResourceStore'
-import type { resourceHistory, TransactionResource } from '@salplabs/ide-core/workspace'
+import {
+  discardChanges,
+  type resourceHistory,
+  type TransactionResource
+} from '@salplabs/ide-core/workspace'
 import { createResourceCollection } from '~/workbench/resources/resourceCollection'
 import { missingFileError } from '~/workbench/resources/resourceAccess'
 import { createPixelPatchHistory } from './pixelHistory'
@@ -33,8 +36,8 @@ import {
   resizeCanvasImageData,
   type ResizeCanvasAnchor
 } from '@salplabs/editor-texture'
+import { layerFilePathFor } from '~/utils/studioFiles'
 
-import { layerFilePathFor } from '@salplabs/editor-texture/sprite'
 import { decodeImageBytes } from '~/shared/image/imageCodec'
 import {
   documentPathSuffix,
@@ -251,8 +254,9 @@ export function acquireTextureSetResource(
   if (!moved && store.list().some(resource => resource.identity === identity))
     identity += ':' + crypto.randomUUID()
   const handle = store.acquire(identity, () => {
-    const { sourceResource, services } = createSessionTools({ resources: store })
-    const sourceHandle = sourceResource(path, { readsJson: true })
+    const { services } = store
+    // `maps` parses the text, so the document doesn't have to.
+    const sourceHandle = store.acquireDocument(path)
 
     const draft = {
       textureSetDocument: null as TextureSetDocument | null,
@@ -404,20 +408,22 @@ export function acquireTextureSetResource(
     }
     const sourceInput = createMemo(
       () => {
-        const document = sourceHandle.resource.read()
-        return { source: document.source, revision: document.revision, error: document.error }
+        const { source, revision, error, missing } = sourceHandle.resource.read()
+        const missingError = missingFileError(sourceHandle.resource, missing)
+        return { source, revision, missing, error: missingError ?? error }
       },
       {
         equals: (before, next) =>
           before?.source === next.source &&
           before.revision === next.revision &&
+          before.missing === next.missing &&
           before.error === next.error
       }
     )
     // Parsing and reference resolution share one owned async dependency graph.
     const maps = createMemo<MapCandidate | null>(() => {
       const input = sourceInput()
-      if (input.revision === 0)
+      if (input.revision === 0 || input.missing)
         return input.error
           ? { ...input, document: null, paths: new Map(), error: input.error }
           : null
@@ -912,12 +918,14 @@ export function acquireTextureResource(
             if (document?.hasUnsavedChanges?.()) await document.save()
           }
         },
-        beforeRevert: async () => {
+        heldPaths: () => sidecars.flatMap(owner => owner.snapshot()?.path ?? []),
+        beforeRevert: async kept => {
           for (const sync of layerSyncs) sync.cancel()
           let reverted = true
           for (const owner of sidecars) {
             const document = owner.snapshot()
-            if (document?.hasUnsavedChanges?.() && !(await document.revert())) reverted = false
+            if (!document?.hasUnsavedChanges?.() || kept?.has(document)) continue
+            if (!(await (kept ? discardChanges(document) : document.revert()))) reverted = false
           }
           // A kept sidecar draft keeps the texture dirty; fail the discard visibly.
           if (!reverted) {

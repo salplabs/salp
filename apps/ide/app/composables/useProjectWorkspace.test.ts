@@ -1300,3 +1300,22 @@ it('switches the open session to a profile in place and keeps the old one when i
   expect(workspace.snapshot().buildMode).toBe('production')
   await workspace.clear()
 })
+
+it('keeps the open project when the user wants to stay after the next one has loaded', async () => {
+  nativeCatalog()
+  const first = { dispose: vi.fn(async () => {}) }
+  const second = { dispose: vi.fn(async () => {}) }
+  ports.openSession.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  const confirmReplace = vi.fn(async () => true)
+  const workspace = setup({ confirmReplace })
+  await flushPromises()
+  await workspace.openProject('native')
+  const opened = workspace.snapshot().project
+  expect(opened).not.toBeNull()
+  confirmReplace.mockResolvedValueOnce(false)
+  await workspace.openProject('native')
+  expect(workspace.snapshot()).toMatchObject({ loading: false, error: null })
+  expect(workspace.snapshot().project).toBe(opened)
+  expect(first.dispose).not.toHaveBeenCalled()
+  expect(second.dispose).toHaveBeenCalledOnce()
+})

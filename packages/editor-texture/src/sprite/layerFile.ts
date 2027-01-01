@@ -46,17 +46,6 @@ type LayerFile = {
   tags: Tag[]
 }
 
-/**
- * Where a texture's layer file lives: under `art/layers/` at the project root,
- * mirroring the texture's path. Packs never include it, and it can be
- * committed with the project. It is JSON, but named `.layers` so tools that
- * classify JSON files under `textures/` as texture sets leave it alone.
- */
-export function layerFilePathFor(texturePath: string): string {
-  const relative = texturePath.replace(/\\/g, '/').replace(/^\.?\//, '')
-  return `art/layers/${relative}.layers`
-}
-
 /** Whether a sprite carries anything a plain PNG cannot hold. */
 export function spriteNeedsLayerFile(sprite: Sprite): boolean {
   if (sprite.layers.length > 1 || sprite.tags.length) return true

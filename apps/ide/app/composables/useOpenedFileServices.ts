@@ -249,10 +249,10 @@ export function useOpenedFileServices(
           throw new Error(`Creating files is not available for ${path}.`)
         await operation.runWrite(() => context.createBytes!(path, bytes))
       },
-      deleteFile: async path => {
+      deleteFile: async (path, discarded) => {
         if (isOpenedPath(path) || !context?.deleteFile)
           throw new Error(`Deleting is not available for ${path}.`)
-        await operation.runWrite(() => context.deleteFile!(path))
+        await operation.runWrite(() => context.deleteFile!(path, discarded))
       },
       saveBytes: (path, bytes) => {
         if (isOpenedPath(path) || !context) return local.saveBytes(path, bytes)

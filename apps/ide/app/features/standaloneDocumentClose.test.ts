@@ -124,6 +124,25 @@ describe('standalone unsaved file close', () => {
     }
   )
 
+  it('closes a file that was deleted outside when its edits are discarded', async () => {
+    const f = setup(2)
+    await f.dirty()
+    f.hosts[0]!.read.mockRejectedValue(new DOMException('No such file', 'NotFoundError'))
+    const { resources } = f.documents
+    const deleted = f.documents.getResource(f.hosts[0]!.path)!
+    // Revert keeps the edits, because they are all that is left of the file.
+    expect(await deleted.revert()).toBe(false)
+    expect(deleted.dirty.value).toBe(true)
+
+    f.request()
+    await vi.waitFor(() => expect(f.persistence.closeConfirmOpen()).toBe(true))
+    await f.persistence.discardAndCloseConfirm()
+    expect(f.documents.tabs()).toHaveLength(0)
+    expect(f.persistence.closeConfirmOpen()).toBe(false)
+    expect(resources.forPath(f.hosts[0]!.path)).toEqual([])
+    expect(f.hosts[0]!.write).not.toHaveBeenCalled()
+  })
+
   it('keeps the original dirty file open after write rejection and retries its save', async () => {
     const f = setup()
     f.hosts[0]!.write.mockRejectedValueOnce(
