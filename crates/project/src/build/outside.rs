@@ -81,10 +81,13 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
                 listed.insert(path);
                 continue;
             }
-            if in_packs(host, path) {
+            let here = graph.and_then(|graph| graph.found(path));
+            // A file that appears in a pack is discovered, except when it is a
+            // link to an ignored one. So look at a missing place here as well.
+            if in_packs(host, path) && here.is_none_or(|here| here.kind != FoundKind::Missing) {
                 continue;
             }
-            let here = graph?.found(path)?;
+            let here = here?;
             let known = found.entry(path).or_insert(here);
             // One bundle may read what another only looks for. Any other
             // difference means it changed between the two.

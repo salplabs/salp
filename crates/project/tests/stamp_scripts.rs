@@ -502,6 +502,61 @@ async fn export_cannot_reuse_a_generator_without_checking_its_imports() {
     }
 }
 
+/// Neither reads anything but its own file, so both are like plain JSON here.
+#[tokio::test]
+async fn debug_messages_and_single_scripts_are_recorded_too() {
+    let config = CONFIG.replace(
+        r#""include":["**/*.ts"]"#,
+        r#""include":["**/*.ts"],"options":{"bundle":false}"#,
+    );
+    let config = parse_project_config(&config).unwrap();
+    let build = async |root: &Path| {
+        let fs = Arc::new(NativeFs::new(root));
+        let pipeline = BuiltinPipeline::new();
+        let mut session =
+            ProjectBuildHost::open(fs.clone(), fs.clone(), &config, support::options())
+                .await
+                .unwrap();
+        let started = salp_project::now_ns();
+        let stats = session.build(&pipeline).await.unwrap();
+        (stats, session.trusted_sources(&pipeline, started).await)
+    };
+    let dir = project();
+    let root = dir.path();
+    let debug = |sound: &str| {
+        write(
+            root,
+            "BP/animations/walk.json",
+            &format!(
+                r#"/* @debug */ {{"animations":{{"walk":{{"timeline":{{"0.0":["{sound}"]}}}}}}}}"#
+            ),
+        );
+    };
+    debug("step");
+    let (_, sources) = build(root).await;
+    assert!(outputs(root)["BP/animations/walk.json"].contains("step"));
+    assert!(outputs(root).contains_key("BP/scripts/helper.js"));
+    let sources = sources.expect("an export can be reused");
+    let unchanged = salp_project::inputs_unchanged(&NativeFs::new(root), &config, &sources).await;
+    assert!(unchanged.unwrap());
+    let (stats, _) = build(root).await;
+    assert_eq!(stats.files_written, 0);
+
+    debug("jump");
+    write(
+        root,
+        "BP/scripts/helper.ts",
+        "export const helper = \"helper-2\";\n",
+    );
+    build(root).await;
+    let copy = tempfile::tempdir().unwrap();
+    copy_project(root, copy.path());
+    build(copy.path()).await;
+    assert_eq!(outputs(root), outputs(copy.path()));
+    assert!(outputs(root)["BP/animations/walk.json"].contains("jump"));
+    assert!(outputs(root)["BP/scripts/helper.js"].contains("helper-2"));
+}
+
 #[tokio::test]
 async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
     let dir = project();
@@ -534,6 +589,28 @@ async fn changed_ignore_rules_can_hide_a_new_script_candidate() {
             .await
             .unwrap()
     );
+}
+
+/// Discovery leaves the link out, as its target is ignored. A bundle takes it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_link_to_an_ignored_script_is_noticed() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/real.ts\n");
+    write(root, "BP/scripts/real.ts", "export const dep = 'linked';");
+    write(root, "BP/scripts/dep.js", "export const dep = 'written';");
+    write(
+        root,
+        "BP/scripts/main.ts",
+        "import { dep } from './dep'; console.log(dep);",
+    );
+    build(root).await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("written"));
+    assert_reused(root, "the first build").await;
+    std::os::unix::fs::symlink("real.ts", root.join("BP/scripts/dep.ts")).unwrap();
+    build_like_fresh(root, "a link to an ignored script").await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("linked"));
 }
 
 #[cfg(unix)]

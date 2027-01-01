@@ -12,7 +12,7 @@ use super::transaction::RebuildTransaction;
 use crate::cache::BuildCache;
 use crate::graph::{ModuleContent, ModuleGraph, ModuleNode};
 use crate::output_registry::OutputRegistry;
-use salp_project_config::builtins::BuiltinLoader;
+use salp_project_config::builtins::{BuiltinLoader, BuiltinTransformer};
 use salp_project_config::{BuildMode, OutputTargets, ProjectConfig, TargetPlan};
 
 use crate::queries::SourceCapture;
@@ -221,30 +221,39 @@ impl BuildHost {
         self.all_nodes_pure(pipeline, false)
     }
 
-    /// [`Self::graph_is_pure`], or it bundles scripts too: those also read
-    /// what [`super::outside`] records.
+    /// [`Self::graph_is_pure`], or it has scripts or debug messages too.
+    /// Bundles also read what [`super::outside`] records. The others read only
+    /// their own file.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn graph_is_recorded(&self, pipeline: &dyn BuildPipeline) -> bool {
         self.all_nodes_pure(pipeline, true)
     }
 
-    fn all_nodes_pure(&self, pipeline: &dyn BuildPipeline, or_bundled: bool) -> bool {
+    fn all_nodes_pure(&self, pipeline: &dyn BuildPipeline, or_recorded: bool) -> bool {
         let registry = pipeline.registry();
-        let pure = |loader: BuiltinLoader| {
-            loader.capabilities().query_owned || or_bundled && loader == BuiltinLoader::Script
+        let loads = |loader: BuiltinLoader| {
+            loader.capabilities().query_owned
+                || or_recorded
+                    && matches!(
+                        loader,
+                        BuiltinLoader::Script | BuiltinLoader::UnbundledScript
+                    )
+        };
+        let transforms = |transformer: BuiltinTransformer| {
+            transformer.query_owned() || or_recorded && transformer == BuiltinTransformer::Debug
         };
         !registry.has_project_global_hooks()
             && self.graph.nodes().all(|node| {
                 // A bundled file from outside the packs is no output itself.
-                if node.finalized_by.is_some() || or_bundled && node.dependency_only {
+                if node.finalized_by.is_some() || or_recorded && node.dependency_only {
                     return true;
                 }
-                registry.builtin_loader(&node.loader).is_some_and(pure)
+                registry.builtin_loader(&node.loader).is_some_and(loads)
                     && registry.uses_builtin_encoder(&node.loader)
                     && node.transformers.iter().all(|transformer| {
                         registry
                             .builtin_transformer(&transformer.name)
-                            .is_some_and(|builtin| builtin.query_owned())
+                            .is_some_and(transforms)
                     })
             })
     }
