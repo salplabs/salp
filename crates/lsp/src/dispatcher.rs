@@ -874,10 +874,13 @@ impl Dispatcher {
             "textDocument/prepareRename" => {
                 reply(id, params, encoding, |p| self.analysis.prepare_rename(p))
             }
-            "textDocument/rename" => reply(id, params, encoding, |p| self.analysis.rename(p)),
-            "workspace/willRenameFiles" => {
-                reply(id, params, encoding, |p| self.analysis.will_rename_files(p))
-            }
+            "textDocument/rename" => reply(id, params, encoding, |p| {
+                self.analysis.with_sources(self.analysis.rename(p))
+            }),
+            "workspace/willRenameFiles" => reply(id, params, encoding, |p| {
+                self.analysis
+                    .with_sources(self.analysis.will_rename_files(p))
+            }),
             "textDocument/semanticTokens/full" => outbound(with_params(id, params, |id, p| {
                 self.semantic_tokens(id, p, None)
             })),

@@ -712,7 +712,6 @@ fn save_over(
 ) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let mut old = Vec::new();
-    file.rewind()?;
     file.read_to_end(&mut old)?;
     if old.is_empty() && bytes.is_empty() {
         return file.set_modified(std::time::SystemTime::now());
@@ -752,9 +751,8 @@ fn save_file(
         Err(error) if error.kind() == NotFound => {
             match existing.clone().create_new(true).open(path) {
                 Ok(mut file) => {
-                    return save_over(&mut file, bytes, write, sync).inspect_err(|_| {
-                        let _ = std::fs::remove_file(path);
-                    });
+                    return save_over(&mut file, bytes, write, sync)
+                        .inspect_err(|_| remove_created(&file, path));
                 }
                 // Another program was faster.
                 Err(error) if error.kind() == AlreadyExists => existing.open(path)?,
@@ -768,6 +766,7 @@ fn save_file(
 
 /// [`ProjectFs::save`] for a file that is already open, for reading and writing.
 pub fn save_open_file(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    std::io::Seek::rewind(file)?;
     save_over(file, bytes, std::io::Write::write_all, on_disk)
 }
 
@@ -1568,15 +1567,17 @@ fn publish_file(
     let mut input = std::fs::File::open(source)?;
     let mut output = std::fs::File::create_new(target)?;
     let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
-    if result.is_err() {
-        // A rename by a different writer may have replaced our partial file.
-        if let (Ok(ours), Ok(visible)) = (output.metadata(), std::fs::symlink_metadata(target)) {
-            if same_file(&ours, &visible) {
-                let _ = std::fs::remove_file(target);
-            }
+    result.inspect_err(|_| remove_created(&output, target))
+}
+
+/// Remove a file we created and couldn't finish, unless another program has
+/// put its own in that place.
+fn remove_created(file: &std::fs::File, path: &Path) {
+    if let (Ok(ours), Ok(visible)) = (file.metadata(), std::fs::symlink_metadata(path)) {
+        if same_file(&ours, &visible) {
+            let _ = std::fs::remove_file(path);
         }
     }
-    result
 }
 
 /// Copy `source` to `target`, whose folder exists. Errors name `to`.
@@ -1858,6 +1859,23 @@ mod tests {
         let saved = save_file(&path, b"new text", half, on_disk);
         assert!(saved.is_err());
         assert!(!path.exists());
+    }
+
+    /// Unless another program has put its own there.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_that_fails_leaves_what_replaced_it() {
+        let path = std::env::temp_dir().join(format!("salp-fs-taken-{}", std::process::id()));
+        let replaced = |_: &std::fs::File| {
+            std::fs::remove_file(&path)?;
+            std::fs::write(&path, b"theirs")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        };
+        let saved = save_file(&path, b"ours", std::io::Write::write_all, replaced);
+        let text = std::fs::read(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(saved.is_err());
+        assert_eq!(text.unwrap(), b"theirs");
     }
 
     /// Without the old text, a save that fails could not bring it back.
