@@ -67,7 +67,7 @@ unsafe impl GlobalAlloc for MeasuredAllocator {
     }
 }
 
-const MB: f64 = 1024.0 * 1024.0;
+const MB: f64 = 1_000_000.0;
 
 #[tokio::main]
 async fn main() {
