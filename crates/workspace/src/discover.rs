@@ -604,7 +604,7 @@ fn ordered_pack_paths(files: &[String]) -> bool {
 /// exFAT volumes, and some network mounts, don't. A folder in the cache gets
 /// an entry and loses it again; one whose time stays put fails the probe, as
 /// does one changed within the same timestamp tick, which a later walk retries.
-async fn folder_times_follow_entries(fs: &(impl ProjectFs + ?Sized)) -> bool {
+pub async fn folder_times_follow_entries(fs: &(impl ProjectFs + ?Sized)) -> bool {
     let folder = walk_record_path("probe").with_extension("");
     let entry = folder.join(format!("entry-{}", std::process::id()));
     if fs.create_dir_all(&folder).await.is_err() {

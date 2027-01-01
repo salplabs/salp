@@ -1,9 +1,9 @@
-//! What script bundles found outside the packs: `tsconfig.json`, installed
+//! What pack discovery misses: folders listed by script globs, `tsconfig.json`, installed
 //! packages, shared sources, and the places where one of them would be used if
 //! it existed. Discovery lists none of these, so a stamped build records them
 //! beside its sources (see [`super::stamp`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_bundler::{Found, FoundKind};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::session::BuildHost;
 use super::stamp::{RACY_MARGIN_NS, UNVERIFIED};
 
-/// A path outside the packs with what a bundle found there.
+/// A path with what a bundle found there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideInput {
     path: String,
@@ -27,6 +27,8 @@ pub struct OutsideInput {
 enum State {
     Missing,
     Dir,
+    /// Modification time of a folder listed by a glob or dynamic import.
+    Listed(String),
     /// A file whose contents the bundle doesn't depend on.
     File,
     /// `modified_ns` is only a shortcut for comparing the contents.
@@ -47,6 +49,7 @@ impl OutsideInput {
         let (kind, contents) = match &self.state {
             State::Missing => ("missing", ""),
             State::Dir => ("dir", ""),
+            State::Listed(time) => ("listed", time.as_str()),
             State::File => ("file", ""),
             State::Read { fingerprint, .. } => ("read", fingerprint.as_str()),
         };
@@ -61,18 +64,23 @@ pub(crate) fn in_packs(host: &BuildHost, path: &Utf8Path) -> bool {
     host.exclusions.ignore().is_pack_source_path(path)
 }
 
-/// Everything the script bundles of `host` found outside the packs, or `None`
-/// when that can't be checked again later: a bundle listed a folder there, or
-/// what it found changed since.
+/// What the script bundles of `host` found beyond the discovered files,
+/// or `None` when it can't be checked again later.
 pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<Vec<OutsideInput>> {
     let mut found = BTreeMap::<&Utf8Path, Found<'_>>::new();
+    let mut listed = BTreeSet::new();
     for (entry, observed) in host.capture.script_observations() {
         for (path, subtree) in observed {
-            if in_packs(host, path) {
+            if *subtree {
+                // A bundle sees ignored files even inside a pack.
+                if !in_packs(host, path) {
+                    return None;
+                }
+                listed.insert(path);
                 continue;
             }
-            if *subtree {
-                return None;
+            if in_packs(host, path) {
+                continue;
             }
             let here = host.capture.script_graph(entry)?.found(path)?;
             let known = found.entry(path).or_insert(here);
@@ -86,9 +94,28 @@ pub(crate) async fn observed(host: &BuildHost, read_started_ns: u128) -> Option<
             known.read = known.read.or(here.read);
         }
     }
-    let mut inputs = Vec::with_capacity(found.len());
+    let fs = host.source_fs.as_ref();
+    let mut inputs = Vec::with_capacity(found.len() + listed.len());
+    for path in listed {
+        let metadata = fs.metadata(path).await.ok()?;
+        let modified = metadata.modified_ns?;
+        if !metadata.is_dir
+            || modified.saturating_add(RACY_MARGIN_NS) >= read_started_ns
+            || fs.canonicalize(path).await.ok()? != *path
+        {
+            return None;
+        }
+        inputs.push(OutsideInput {
+            path: path.to_string(),
+            link: None,
+            state: State::Listed(modified.to_string()),
+        });
+    }
+    if !inputs.is_empty() && !salp_workspace::folder_times_follow_entries(fs).await {
+        return None;
+    }
     for (path, found) in found {
-        inputs.push(record(host.source_fs.as_ref(), path, found, read_started_ns).await?);
+        inputs.push(record(fs, path, found, read_started_ns).await?);
     }
     Some(inputs)
 }
@@ -201,7 +228,12 @@ async fn same_place(
 ) -> bool {
     let kind = match metadata {
         None => return input.state == State::Missing,
-        Some(metadata) if metadata.is_dir => input.state == State::Dir,
+        Some(metadata) if metadata.is_dir => match &input.state {
+            State::Listed(time) => metadata
+                .modified_ns
+                .is_some_and(|ns| time.parse() == Ok(ns)),
+            state => *state == State::Dir,
+        },
         Some(_) => matches!(input.state, State::File | State::Read { .. }),
     };
     if !kind {

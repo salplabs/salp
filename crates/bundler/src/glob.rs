@@ -171,8 +171,7 @@ pub(super) async fn expand_calls(
             } else {
                 chunks::dynamic_root(path, directory)?
             };
-            observed_roots.push(root.clone());
-            candidates.extend(chunks::candidates(fs, &root).await?);
+            candidates.extend(chunks::candidates(fs, &root, &mut observed_roots).await?);
             if let Some(compiler) = ctx.compiler {
                 candidates.extend(compiler.source_paths_under(&root));
             } else if let Some(sources) = ctx.sources {

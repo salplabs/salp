@@ -305,9 +305,6 @@ async fn resolve_dynamic_edges(
         } else {
             chunks::dynamic_root(path, directory)?
         };
-        if dynamic_imports.is_none() {
-            roots.push(root.clone());
-        }
         let mut candidates = match &listed {
             Some(paths) => paths
                 .iter()
@@ -315,7 +312,7 @@ async fn resolve_dynamic_edges(
                 .filter(|path| path.starts_with(&root))
                 .map(Utf8Path::to_owned)
                 .collect(),
-            None => chunks::candidates(fs, &root).await?,
+            None => chunks::candidates(fs, &root, &mut roots).await?,
         };
         if dynamic_imports.is_none() {
             if let Some(compiler) = ctx.compiler {

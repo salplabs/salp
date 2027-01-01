@@ -42,11 +42,14 @@ pub(super) fn dynamic_root(
 pub(super) async fn candidates(
     fs: &dyn salp_fs::ProjectFs,
     root: &Utf8Path,
+    observed: &mut Vec<Utf8PathBuf>,
 ) -> Result<BTreeSet<Utf8PathBuf>, BundleError> {
     let mut pending = vec![root.to_owned()];
     let mut visited = BTreeSet::new();
     let mut files = BTreeSet::new();
     while let Some(directory) = pending.pop() {
+        // A new file changes only its immediate parent's modification time.
+        observed.push(directory.clone());
         let canonical = match fs.canonicalize(&directory).await {
             Ok(path) => path,
             Err(salp_fs::FsError::NotFound { .. }) => continue,

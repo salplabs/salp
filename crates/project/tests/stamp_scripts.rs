@@ -251,6 +251,40 @@ async fn whatever_a_bundle_would_find_outside_the_packs_triggers_a_build() {
 }
 
 #[tokio::test]
+async fn a_glob_sees_a_new_file_ignored_by_pack_discovery() {
+    let dir = project();
+    let root = dir.path();
+    write(root, ".gitignore", "BP/scripts/features/nested/new.ts\n");
+    write(
+        root,
+        "BP/scripts/main.ts",
+        r#"console.log(import.meta.globEager("./features/**/*.ts"));"#,
+    );
+    write(
+        root,
+        "BP/scripts/features/nested/a.ts",
+        "export const a = 1;",
+    );
+    #[cfg(unix)]
+    for folder in ["BP/scripts/features", "BP/scripts/features/nested"] {
+        std::fs::File::open(root.join(folder))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+    }
+    build(root).await;
+    #[cfg(unix)]
+    assert_reused(root, "unchanged glob").await;
+    write(
+        root,
+        "BP/scripts/features/nested/new.ts",
+        "export const added = 2;",
+    );
+    build(root).await;
+    assert!(outputs(root)["BP/scripts/main.js"].contains("./features/nested/new.ts"));
+}
+
+#[tokio::test]
 async fn a_removed_package_is_missed() {
     let dir = project();
     let root = dir.path();
