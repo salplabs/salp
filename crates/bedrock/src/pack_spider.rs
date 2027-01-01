@@ -1480,32 +1480,31 @@ impl<V: Ord + Default> UniqueList<V> {
         Self::default()
     }
 
+    fn insert_index(sorted: &mut Vec<u32>, items: &[V], value: &V) -> bool {
+        let Err(at) = sorted.binary_search_by(|&index| items[index as usize].cmp(value)) else {
+            return false;
+        };
+        sorted.insert(at, sorted.len() as u32);
+        true
+    }
+
     fn extend<T: IntoIterator<Item = V>>(&mut self, values: T) {
         const INDEX_THRESHOLD: usize = 32;
         for value in values {
-            match &mut self.sorted {
-                Some(sorted) => {
-                    let items = &self.items;
-                    let Err(at) =
-                        sorted.binary_search_by(|&index| items[index as usize].cmp(&value))
-                    else {
-                        continue;
-                    };
-                    sorted.insert(at, self.items.len() as u32);
-                    self.items.push(value);
+            let is_new = match &mut self.sorted {
+                Some(sorted) => Self::insert_index(sorted, &self.items, &value),
+                None => !self.items.contains(&value),
+            };
+            if !is_new {
+                continue;
+            }
+            self.items.push(value);
+            if self.items.len() == INDEX_THRESHOLD {
+                let mut sorted = Vec::with_capacity(INDEX_THRESHOLD);
+                for item in &self.items {
+                    Self::insert_index(&mut sorted, &self.items, item);
                 }
-                None => {
-                    if self.items.contains(&value) {
-                        continue;
-                    }
-                    self.items.push(value);
-                    if self.items.len() == INDEX_THRESHOLD {
-                        let items = &self.items;
-                        let mut sorted: Vec<u32> = (0..items.len() as u32).collect();
-                        sorted.sort_unstable_by(|&a, &b| items[a as usize].cmp(&items[b as usize]));
-                        self.sorted = Some(sorted);
-                    }
-                }
+                self.sorted = Some(sorted);
             }
         }
     }
