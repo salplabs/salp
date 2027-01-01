@@ -33,6 +33,7 @@ runs:
       name: Compile for a single run
       shell: bash
       run: |
+        mkdir -p "${CARGO_HOME:-$HOME/.cargo}" # Missing on macOS
         cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
         [profile.dev]
         opt-level = ${{ runner.os == 'macOS' && 1 || 0 }}
