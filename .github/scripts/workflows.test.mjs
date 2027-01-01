@@ -11,7 +11,10 @@ for (const file of readdirSync(workflows).filter(name => name.endsWith('.yml')))
       /verify\.mjs .*--area (tools|architecture|ide|desktop)|packages\/salp-wasm package/.test(job)
     )
       test(name + ' installs the workspace before checking its packages', () => {
-        assert.match(job, /pnpm install --frozen-lockfile\s*$/m)
+        assert.ok(
+          /pnpm install --frozen-lockfile\s*$/m.test(job) ||
+            (job.includes('uses: ./.github/actions/setup') && !job.includes('install:'))
+        )
       })
     if (job.includes('windows-') && job.includes('release.mjs set-version'))
       test(name + ' fetches long paths before Cargo updates the lockfile', () => {

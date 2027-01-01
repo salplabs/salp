@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { onTestFinished, test, vi } from 'vite-plus/test'
-import { AREAS, affectedAreas, bundlePath, commands, commandEnvironment, main } from './verify.mjs'
+import {
+  AREAS,
+  affectedAreas,
+  bundlePath,
+  commands,
+  commandEnvironment,
+  enginesKey,
+  main
+} from './verify.mjs'
 import { run } from './commands.mjs'
 
 const has = (plan, text) => plan.some(command => command.join(' ').includes(text))
@@ -28,12 +37,12 @@ test('production frontend verification prepares release WASM once before buildin
     assert.ok(plan.some(command => command.slice(-3).join(' ') === 'exec vp build'))
     for (const task of ['test', 'typecheck']) {
       assert.ok(!plan.some(command => command.join(' ') === `pnpm ${task}`))
-      assert.ok(
-        plan.some(
-          command =>
-            command.at(-1) === task && command.includes('ide') && command.includes('./packages/**')
+      for (const owner of ['ide', 'site', './packages/**'])
+        assert.equal(
+          plan.filter(command => command.at(-1) === task && command.includes(owner)).length,
+          1,
+          `${task} ${owner}`
         )
-      )
     }
   }
 })
@@ -55,6 +64,63 @@ test('CI checks only what a change can break, and everything if that is unclear'
     'some-new-file'
   ])
     assert.deepEqual(affectedAreas(['README.md', file]), AREAS, file)
+})
+
+test('the parts of an area in CI are the whole area', () => {
+  const ci = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8')
+  const parts = {
+    rust: ['lint', 'test'],
+    architecture: ['policy', 'lint', 'test'],
+    ide: ['engines', 'types', 'packages', 'app', 'build']
+  }
+  // Every part with tests prepares the data for them.
+  const sorted = plan => [...new Set(plan.map(command => command.join(' ')))].sort()
+  for (const [area, names] of Object.entries(parts)) {
+    assert.deepEqual(
+      sorted(names.flatMap(name => commands('full', area, false, name))),
+      sorted(commands('full', area))
+    )
+    for (const name of names) assert.match(ci, new RegExp(`\\b${name}\\b`))
+  }
+  assert.throws(() => commands('full', 'rust', false, 'tests'), /Unknown part of rust/)
+  assert.throws(() => commands('full', 'vscode', false, 'test'), /Unknown part of vscode/)
+})
+
+test('the cached engines change with their sources only', () => {
+  const tree = files => files.map(([path, hash]) => `100644 blob ${hash}\t${path}`).join('\n')
+  const key = enginesKey(
+    tree([
+      ['crates/json/src/lib.rs', 'a'],
+      ['apps/ide/index.html', 'a']
+    ])
+  )
+  assert.equal(
+    enginesKey(
+      tree([
+        ['crates/json/src/lib.rs', 'a'],
+        ['apps/ide/index.html', 'b'],
+        ['packages/pegea/src/index.ts', 'a']
+      ])
+    ),
+    key
+  )
+  for (const file of [
+    'crates/json/src/lib.rs',
+    'Cargo.lock',
+    'data.json',
+    'extensions/blockbench/manifest.json',
+    'packages/salp-wasm/scripts/order.mjs'
+  ])
+    assert.notEqual(
+      enginesKey(
+        tree([
+          ['crates/json/src/lib.rs', 'a'],
+          [file, 'b']
+        ])
+      ),
+      key,
+      file
+    )
 })
 
 test('every tooling owner runs its own tests in the tools area', () => {

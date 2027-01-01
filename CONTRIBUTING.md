@@ -49,7 +49,7 @@ pnpm verify full --area <area>       # tools, architecture, rust, ide, desktop o
 pnpm verify full --dry-run           # print the commands
 ```
 
-CI runs the areas that your change can break, on Linux. macOS and Windows follow after the merge. The title of a pull request becomes a line in the [changelog](docs/cli-release.md#changelog), so it has to be a conventional commit such as `fix(ide): keep the open tab`.
+CI runs the areas that your change can break, on Linux, and splits some of them into parts: `node .github/scripts/verify.mjs full --area rust --part lint`. It builds the engines of the IDE once per state of the Rust code and reuses them. macOS and Windows follow after the merge. The title of a pull request becomes a line in the [changelog](docs/cli-release.md#changelog), so it has to be a conventional commit such as `fix(ide): keep the open tab`.
 
 ## Rust builds
 
