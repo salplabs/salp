@@ -26,14 +26,9 @@ jobs:
       - run: node .github/scripts/verify.mjs full --area tools
       - run: node .github/scripts/verify.mjs full --area architecture
 
-  native-package:
-    uses: ./.github/workflows/cli.yml
-    with:
-      test: true
-
-  vscode:
-    needs: verify
-    uses: ./.github/workflows/vscode.yml
+  packages:
+    uses: ./.github/workflows/packages.yml
+    secrets: inherit
     with:
       test: true
 

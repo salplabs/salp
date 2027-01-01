@@ -18,7 +18,10 @@ test('desktop preparation fails before building or launching when the frontend p
 test('desktop preparation releases its probe before building frontend artifacts', async () => {
   const calls = []
   await prepareDev({ port: 0, runner: (...args) => calls.push(args) })
-  assert.deepEqual(calls, [['pnpm', ['-C', 'packages/salp-wasm', 'build']]])
+  assert.deepEqual(calls, [
+    [process.execPath, ['packages/molang/scripts/build-compiler.mjs']],
+    [process.execPath, ['packages/image-codec/scripts/build.mjs']]
+  ])
   await checkDevPort(0)
 })
 

@@ -99,7 +99,7 @@ const pegeaText = /\/packages\/pegea\/src\/model\/(document|selection)\.ts$/
 const pegeaView = /\/packages\/pegea\/src\/(view\/editorView|model\/editorModel)\.ts$/
 
 const buildReport = process.env.SALP_BUILD_REPORT === '1'
-// Set by apps/desktop/scripts/build-frontend.mjs for the bundle embedded in Tauri.
+// Set by build-frontend.mjs and dev-frontend.mjs in apps/desktop/scripts.
 const desktopBuild = process.env.SALP_DESKTOP_BUILD === '1'
 
 export default defineConfig(({ mode, command }) => ({
@@ -194,6 +194,14 @@ export default defineConfig(({ mode, command }) => ({
       // call, including in ES workers.
       './previewCompilerModule': join(packages, 'molang/src/streamCompiler.ts'),
       './codecModule': join(packages, 'image-codec/src/streamModule.ts'),
+      // The desktop app works before these are built.
+      ...(desktopBuild &&
+        Object.fromEntries(
+          ['workspace', 'world', 'bedrock-data', 'wasm-urls'].map(name => [
+            `@salplabs/salp-wasm/${name}`,
+            join(root, 'build/noEngines.ts')
+          ])
+        )),
       '~': join(root, 'app'),
       '@': join(root, 'app')
     },

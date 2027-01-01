@@ -7,11 +7,10 @@ A tag such as `v0.2.0` or `v0.2.0-alpha.1` publishes the CLI, the desktop app an
 | File                         | Platform             | Oldest tested system         |
 | ---------------------------- | -------------------- | ---------------------------- |
 | `salp-darwin-aarch64.tar.gz` | macOS, Apple Silicon | macOS 15                     |
-| `salp-darwin-x86_64.tar.gz`  | macOS, Intel         | macOS 15                     |
 | `salp-linux-x86_64.tar.gz`   | Linux x64            | Ubuntu 22.04 (glibc 2.35)    |
 | `salp-windows-x86_64.tar.gz` | Windows x64          | Windows 10 22H2, Server 2022 |
 
-There are no builds for Linux on ARM, Windows on ARM or musl.
+There are no builds for Intel Macs, Linux on ARM, Windows on ARM or musl.
 
 Each archive contains the program, its data file `salp-bedrock-<version>.bin`, and a `LICENSE` file with the notices of its dependencies.
 
@@ -44,6 +43,8 @@ node .github/scripts/cli-order.mjs
 ```
 
 This builds the CLI, then runs `salp lsp` and relinks until all loaded code pages are covered. A release without a usable order uses the regular build.
+
+[`packages.yml`](../.github/workflows/packages.yml) builds everything for a release. The data, the frontend of the app and the WASM engines of the websites are built once on Linux, and the extension is packaged there from the finished CLI archives. Only the native programs need a machine of their platform.
 
 To build and test an archive on your computer:
 

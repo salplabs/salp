@@ -3,6 +3,15 @@
 import { createServer } from 'node:net'
 import { isMain, run } from './commands.mjs'
 
+/**
+ * Build the WASM that the frontend calls synchronously. The engines of the web app are not
+ * needed: the desktop app has native ones.
+ */
+export function prepareModules(runner = run, args = []) {
+  for (const script of ['molang/scripts/build-compiler.mjs', 'image-codec/scripts/build.mjs'])
+    runner(process.execPath, [`packages/${script}`, ...args])
+}
+
 export function checkDevPort(port = 3000, host = '127.0.0.1') {
   return new Promise((resolve, reject) => {
     const server = createServer()
@@ -23,7 +32,7 @@ export function checkDevPort(port = 3000, host = '127.0.0.1') {
 
 export async function prepareDev({ port = 3000, runner = run } = {}) {
   await checkDevPort(port)
-  runner('pnpm', ['-C', 'packages/salp-wasm', 'build'])
+  prepareModules(runner)
 }
 
 if (isMain(import.meta.url)) {

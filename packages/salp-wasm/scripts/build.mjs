@@ -3,7 +3,10 @@
 import { spawnSync } from 'cross-spawn'
 import { fetchCrates } from '../../../.github/scripts/fetch-crates.mjs'
 import { build as buildImageCodec } from '../../image-codec/scripts/build.mjs'
-import { build as buildMolangCompiler } from '../../molang/scripts/build-compiler.mjs'
+import {
+  build as buildMolangCompiler,
+  PREBUILT_VARIABLE
+} from '../../molang/scripts/build-compiler.mjs'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
@@ -275,7 +278,8 @@ async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv)
   const staging = mkdtempSync(join(tmpdir(), 'salp-wasm-'))
   try {
-    if (!options.skipBuild) await build(options, staging)
+    const isPrebuilt = options.mode === 'build' && process.env[PREBUILT_VARIABLE] === '1'
+    if (!options.skipBuild && !isPrebuilt) await build(options, staging)
     else if (options.release) {
       for (const artifact of Object.keys(ARTIFACTS))
         checkReleaseSize(join(PACKAGE, 'generated', artifact), artifact)

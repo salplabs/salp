@@ -61,32 +61,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
 
-  cli:
+  packages:
     if: ${{ !github.event.repository.private }}
     needs: verify-tag
-    uses: ./.github/workflows/cli.yml
-    with:
-      data: ${{ needs.verify-tag.outputs.data }}
-
-  desktop:
-    if: ${{ !github.event.repository.private }}
-    needs: verify-tag
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/packages.yml
     secrets: inherit
-    with:
-      data: ${{ needs.verify-tag.outputs.data }}
-
-  vscode:
-    if: ${{ !github.event.repository.private }}
-    needs: verify-tag
-    uses: ./.github/workflows/vscode.yml
     with:
       data: ${{ needs.verify-tag.outputs.data }}
 
   # Only once everything is built and CI has passed, so a failed release leaves no tag.
   tag-data:
     if: ${{ !github.event.repository.private && github.repository == 'salplabs/salp' }}
-    needs: [verify-tag, tested, cli, desktop, vscode]
+    needs: [verify-tag, tested, packages]
     name: Tag salplabs/data
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -138,7 +124,7 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v8
         with:
-          pattern: salp-vscode-*
+          name: salp-vscode
           path: dist
           merge-multiple: true
       - name: Generate the desktop updater manifest
@@ -215,7 +201,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter salp-ide --filter salp-vscode
       - uses: actions/download-artifact@v8
         with:
-          pattern: salp-vscode-*
+          name: salp-vscode
           path: apps/vscode/release
           merge-multiple: true
       - run: pnpm -C apps/vscode verify:release --publish vsce
@@ -236,7 +222,7 @@ jobs:
         include:
           - host: salp.app
             package: apps/site
-            build: build:cloudflare
+            build: build
           - host: edit.salp.app
             package: apps/ide
             build: build
@@ -254,9 +240,14 @@ jobs:
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
       - name: Install the pinned Rust toolchain
         run: rustup show
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C ${{ matrix.package }} ${{ matrix.build }}
-        # Anonymous requests for license texts run into GitHub's limit.
         env:
+          SALP_PREBUILT_WASM: 1
+          # Anonymous requests for license texts run into GitHub's limit.
           GITHUB_TOKEN: ${{ github.token }}
       # Checked last, so rerunning an old release can't bring its version back.
       - id: release
@@ -290,9 +281,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Use the data of this release
         run: node .github/scripts/data.mjs set --commit ${{ needs.verify-tag.outputs.data }}
-      - name: Install the pinned Rust toolchain
-        run: rustup show
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C packages/actions build
+        env:
+          SALP_PREBUILT_WASM: 1
       - uses: actions/checkout@v7
         with:
           repository: salplabs/actions

@@ -65,33 +65,17 @@ jobs:
       - id: version
         run: echo "version=$(node .github/scripts/release.mjs nightly-version)" >> "$GITHUB_OUTPUT"
 
-  cli:
+  packages:
     needs: version
     if: ${{ needs.version.outputs.changed == 'true' }}
-    uses: ./.github/workflows/cli.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-      data: ${{ needs.version.outputs.data }}
-
-  desktop:
-    needs: version
-    if: ${{ needs.version.outputs.changed == 'true' }}
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/packages.yml
     secrets: inherit
     with:
       version: ${{ needs.version.outputs.version }}
       data: ${{ needs.version.outputs.data }}
 
-  vscode:
-    needs: version
-    if: ${{ needs.version.outputs.changed == 'true' }}
-    uses: ./.github/workflows/vscode.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-      data: ${{ needs.version.outputs.data }}
-
   publish:
-    needs: [version, cli, desktop]
+    needs: [version, packages]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -138,7 +122,7 @@ jobs:
 
   # The Marketplace trusts this file and environment by name, so renaming either breaks it.
   marketplace:
-    needs: [version, vscode, publish]
+    needs: [version, packages, publish]
     name: Publish the VS Code extension
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -156,7 +140,7 @@ jobs:
       - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }} --skip-lock
       - uses: actions/download-artifact@v8
         with:
-          pattern: salp-vscode-*
+          name: salp-vscode
           path: apps/vscode/release
           merge-multiple: true
       - run: pnpm -C apps/vscode verify:release --publish vsce
@@ -181,9 +165,14 @@ jobs:
         run: rustup show
       - run: node .github/scripts/release.mjs set-version --tag v${{ needs.version.outputs.version }}
       - run: node .github/scripts/data.mjs set --commit ${{ needs.version.outputs.data }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: engines
+      - run: tar -xzPf engines.tar.gz
       - run: pnpm -C apps/ide build
-        # Anonymous requests for license texts run into GitHub's limit.
         env:
+          SALP_PREBUILT_WASM: 1
+          # Anonymous requests for license texts run into GitHub's limit.
           GITHUB_TOKEN: ${{ github.token }}
       # Apart from the build, so that only this step sees the token.
       - run: pnpm -C apps/ide deploy:cloudflare --skip-build
