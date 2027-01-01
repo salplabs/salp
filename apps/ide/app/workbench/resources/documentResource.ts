@@ -529,14 +529,13 @@ function createOwnedDocumentResource<T>(
     changesOf?: ChangesOf
   ): Promise<boolean> {
     if (lifecycle.isDisposed()) return false
+    const { revision } = draft
     // A previously accepted text debounce must not supersede this strict read
     // when its timer fires. Drain that source before starting the next query.
     if (deferredParseTail) await flushParse()
-    if (lifecycle.isDisposed()) return false
-    const { revision } = draft
+    if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
     isParsedOutdated = !isParsedUsed
     if (options.readValue) {
-      if (lifecycle.isDisposed() || !isCurrent() || draft.revision !== revision) return false
       writeString(sourceValue, absorb, changesOf)
       if (!isParsedUsed) {
         finishReplaceDraft(null, resetHistory ? sourceValue : undefined)

@@ -144,6 +144,19 @@ describe('editing the text of a document directly', () => {
     resource.dispose()
   })
 
+  it('keeps typing while a reload waits for an undone edit to reach the project', async () => {
+    const { resource, model, type } = await open('[1]', {
+      onOverlay: vi.fn().mockImplementationOnce(() => type(2, '3'))
+    })
+    type(2, '2')
+    model.undo()
+    expect(await resource.applyExternal('[7]')).toBe('conflict')
+    expect(resource.snapshot()).toMatchObject({ source: '[13]', externalSourceText: '[7]' })
+    expect(model.undo()).toBe(true)
+    expect(resource.snapshot().source).toBe('[1]')
+    resource.dispose()
+  })
+
   it('keeps the caret between the places that another program changed', async () => {
     const { resource, model, type } = await open('[\n1,\n2,\n3\n]')
     type(3, '0')
