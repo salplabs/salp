@@ -1,6 +1,7 @@
 use super::registry::LanguageSessions;
 use super::session::LspSessionState;
 use super::*;
+use crate::host::{Host, HostConfig, HostFs, ProjectAdmit, WorkerTask};
 use crate::runtime::Actor;
 use crate::test_support::MemHost;
 use salp_lsp::{join_workspace_uri, Dispatcher, WorkspaceFileEntry, WorkspaceSnapshot};
@@ -9,7 +10,7 @@ use salp_protocol::WorkspaceFileChange as WorkspaceFileChangeDto;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -529,43 +530,40 @@ async fn a_type_worker_that_cannot_start_keeps_the_batch_replies() {
     sessions.dispose_session(session_id).await.unwrap();
 }
 
+pub(super) struct PausedTypeHost {
+    pub(super) inner: MemHost,
+    pub(super) tasks: Mutex<Vec<WorkerTask>>,
+}
+
+impl ProjectAdmit for PausedTypeHost {
+    fn admit_project(&self, root: &str) -> Result<crate::host::AdmittedProject, HostError> {
+        self.inner.admit_project(root)
+    }
+}
+
+impl HostFs for PausedTypeHost {}
+
+impl Host for PausedTypeHost {
+    fn now_millis(&self) -> u64 {
+        self.inner.now_millis()
+    }
+
+    fn spawn_worker(&self, name: &str, task: WorkerTask) -> Result<(), HostError> {
+        assert_eq!(name, "salp-type-acquisition");
+        self.tasks.lock().unwrap().push(task);
+        Ok(())
+    }
+
+    fn config(&self) -> &HostConfig {
+        self.inner.config()
+    }
+    fn emit(&self, event: salp_protocol::Event) {
+        self.inner.emit(event);
+    }
+}
+
 #[tokio::test]
 async fn paused_type_acquisition_coalesces_edits_without_blocking_document_sync() {
-    use crate::host::{Host, HostConfig, HostFs, ProjectAdmit, WorkerTask};
-    use std::sync::Mutex;
-
-    struct PausedTypeHost {
-        inner: MemHost,
-        tasks: Mutex<Vec<WorkerTask>>,
-    }
-
-    impl ProjectAdmit for PausedTypeHost {
-        fn admit_project(&self, root: &str) -> Result<crate::host::AdmittedProject, HostError> {
-            self.inner.admit_project(root)
-        }
-    }
-
-    impl HostFs for PausedTypeHost {}
-
-    impl Host for PausedTypeHost {
-        fn now_millis(&self) -> u64 {
-            self.inner.now_millis()
-        }
-
-        fn spawn_worker(&self, name: &str, task: WorkerTask) -> Result<(), HostError> {
-            assert_eq!(name, "salp-type-acquisition");
-            self.tasks.lock().unwrap().push(task);
-            Ok(())
-        }
-
-        fn config(&self) -> &HostConfig {
-            self.inner.config()
-        }
-        fn emit(&self, event: salp_protocol::Event) {
-            self.inner.emit(event);
-        }
-    }
-
     const MAIN: &str = "BP/scripts/main.ts";
     const DECLARATION: &str = "node_modules/installed-probe/index.d.ts";
     const TYPES: &str = "export declare const installed: true;";

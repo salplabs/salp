@@ -139,7 +139,10 @@ impl Plan {
             {
                 return None;
             }
-            let covered = plan.folders.last().is_some_and(|(above, _)| path.starts_with(above));
+            let covered = plan
+                .folders
+                .last()
+                .is_some_and(|(above, _)| path.starts_with(above));
             if !rescan {
                 if !covered {
                     // A moved folder and the file replacing it can share one event.
@@ -190,7 +193,9 @@ impl Plan {
             if !salp_fs::is_pruned_directory(&path, &pruned) {
                 let files = fs.walk_files_filtered(&path, &pruned).await;
                 for file in files.unwrap_or_default() {
-                    if !unchanged.contains(&file) && self.found[..named].binary_search(&file).is_err() {
+                    if !unchanged.contains(&file)
+                        && self.found[..named].binary_search(&file).is_err()
+                    {
                         self.found.push(file);
                     }
                 }
@@ -289,6 +294,8 @@ impl LanguageSessions {
             // The answer means that the index is up to date.
             reloaded.await?.await.map_err(|_| closed_lsp_session())?;
         }
+        self.schedule_types(host, session_id, &mut changes.batch)
+            .await?;
         Ok(Some(changes))
     }
 
@@ -302,18 +309,24 @@ impl LanguageSessions {
         let (fs, outside, sources) = {
             let handles = self.sessions.lease(session_id)?;
             let handles = handles.ok_or_else(closed_lsp_session)?;
-            (Arc::clone(&handles.fs), Arc::clone(&handles.outside), Arc::clone(&handles.sources))
+            (
+                Arc::clone(&handles.fs),
+                Arc::clone(&handles.outside),
+                Arc::clone(&handles.sources),
+            )
         };
         let reload = outside.extensions_changed(fs.as_ref(), &paths).await;
         let config_event = paths.iter().any(|changed| changed.path == CONFIG);
         if config_event {
             sources.invalidate(CONFIG.into());
         }
-        let plan = self.call_session(session_id, "outside changes", move |state| {
-            Box::pin(async move {
-                Plan::new(state, paths).map(|plan| (plan, state.extension_files()))
+        let plan = self
+            .call_session(session_id, "outside changes", move |state| {
+                Box::pin(async move {
+                    Plan::new(state, paths).map(|plan| (plan, state.extension_files()))
+                })
             })
-        }).await?;
+            .await?;
         let mut everything = plan.is_none();
         let source = sources.read_shared(fs.as_ref(), CONFIG.into()).await.ok();
         let source = source.as_ref().and_then(SourceContent::text);
@@ -331,7 +344,16 @@ impl LanguageSessions {
             let loaders = config
                 .map(|config| ProjectLoaders::new(&config, &extensions))
                 .unwrap_or_default();
-            let files = plan.load(&outside, &sources, fs.as_ref(), &excluded, &extensions, &loaders).await;
+            let files = plan
+                .load(
+                    &outside,
+                    &sources,
+                    fs.as_ref(),
+                    &excluded,
+                    &extensions,
+                    &loaders,
+                )
+                .await;
             news = self.apply(session_id, files).await?;
             // The config names the packs, so it decides which files count.
             everything = source.is_some() && news.iter().any(|(path, _)| path == CONFIG);

@@ -87,9 +87,12 @@ impl Project {
             path: path.into(),
             rescan: !self.path(path).is_file(),
         });
-        self.service.state.languages
+        self.service
+            .state
+            .languages
             .take_in(&self.service.host, &self.id, paths.collect())
-            .await.unwrap()
+            .await
+            .unwrap()
     }
 
     /// Every changed path up to and with `last`, and in how many updates.
@@ -365,7 +368,13 @@ async fn a_full_scan_follows_files_that_are_no_longer_outputs() {
     assert_eq!(project.saved(FILE).await, None);
     project.write(CONFIG, PACKS);
     project.write(".gitignore", "ignored/");
-    assert!(project.changed(&[".gitignore", CONFIG]).await.unwrap().everything);
+    assert!(
+        project
+            .changed(&[".gitignore", CONFIG])
+            .await
+            .unwrap()
+            .everything
+    );
     assert_eq!(project.saved(FILE).await.as_deref(), Some("{}"));
 
     project.write(FILE, "[]");
@@ -379,8 +388,13 @@ async fn a_full_scan_follows_files_that_are_no_longer_outputs() {
             }
         }
     };
-    let paths = tokio::time::timeout(Duration::from_secs(3), next).await.unwrap();
-    languages.take_in(&project.service.host, &project.id, paths).await.unwrap();
+    let paths = tokio::time::timeout(Duration::from_secs(3), next)
+        .await
+        .unwrap();
+    languages
+        .take_in(&project.service.host, &project.id, paths)
+        .await
+        .unwrap();
     assert_eq!(project.saved(FILE).await.as_deref(), Some("[]"));
 }
 
@@ -438,6 +452,34 @@ async fn sessions_share_the_watcher_and_each_follows_its_own_project() {
 }
 
 #[tokio::test]
+async fn a_new_import_in_a_closed_script_schedules_type_acquisition() {
+    const SCRIPT: &str = "BP/scripts/main.ts";
+    let project = Project::open(&[(SCRIPT, "export {};")]).await;
+    let languages = &project.service.state.languages;
+    languages
+        .call_session(&project.id, "initial imports", |state| {
+            Box::pin(async move {
+                state.capture_type_sources();
+            })
+        })
+        .await
+        .unwrap();
+    let paused = crate::lsp_sessions::tests::PausedTypeHost {
+        inner: crate::test_support::MemHost::new(&[]),
+        tasks: Mutex::default(),
+    };
+    project.write(SCRIPT, "import { world } from '@minecraft/server';");
+    let next = languages.next_outside_changes(&paused, &project.id);
+    let changes = tokio::time::timeout(Duration::from_secs(30), next)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(changes.paths, [SCRIPT]);
+    assert_eq!(paused.tasks.lock().unwrap().len(), 1);
+    assert!(changes.batch.pending);
+}
+
+#[tokio::test]
 async fn a_changed_extension_is_loaded_again() {
     let project = Project::open(&[("salp/extensions/demo/notes.txt", "one")]).await;
     project.write("salp/extensions/demo/notes.txt", "two");
@@ -464,12 +506,21 @@ async fn a_folder_event_reads_only_the_named_file_even_with_matching_stamps() {
     // Another consumer can have read this file before the language session.
     sources.read_shared(fs, FILE.into()).await.unwrap();
     let paths = vec![
-        WatchedPath { path: folder.into(), rescan: true },
-        WatchedPath { path: FILE.into(), rescan: false },
+        WatchedPath {
+            path: folder.into(),
+            rescan: true,
+        },
+        WatchedPath {
+            path: FILE.into(),
+            rescan: false,
+        },
     ];
-    let mut plan = languages.call_session(&project.id, "plan", move |state| {
-        Box::pin(async move { Plan::new(state, paths).unwrap() })
-    }).await.unwrap();
+    let mut plan = languages
+        .call_session(&project.id, "plan", move |state| {
+            Box::pin(async move { Plan::new(state, paths).unwrap() })
+        })
+        .await
+        .unwrap();
     let excluded = sources.exclusions(fs).await;
     plan.scan(sources, fs, &excluded).await;
     assert_eq!(plan.found, [FILE]);
