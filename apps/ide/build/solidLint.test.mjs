@@ -2,10 +2,10 @@ import { strict as assert } from 'node:assert'
 import { test } from 'vite-plus/test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
+  globSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -329,17 +329,19 @@ test('Solid JSX keeps text and expressions on one line', () => {
     !/^[\w$]+\??:/.test(line)
   // Formatted object literals and index expressions are arguments, not JSX children.
   const expression = (line = '') => /^\{(?!' '\}|\/\*|\.\.\.)./.test(line) && !/[,[]$/.test(line)
-  const joined = readdirSync(solid, { recursive: true })
-    .filter(file => file.endsWith('.tsx'))
-    .flatMap(file => {
-      const lines = readFileSync(join(solid, file), 'utf8')
-        .split('\n')
-        .map(line => line.trim())
-      return lines.flatMap((line, index) =>
-        text(line) && (expression(lines[index - 1]) || expression(lines[index + 1]))
-          ? [`${file}:${index + 1}: ${line}`]
-          : []
-      )
-    })
+  // Other tests keep temporary files in folders with a dot.
+  const joined = globSync('**/*.tsx', {
+    cwd: solid,
+    exclude: name => name.startsWith('.')
+  }).flatMap(file => {
+    const lines = readFileSync(join(solid, file), 'utf8')
+      .split('\n')
+      .map(line => line.trim())
+    return lines.flatMap((line, index) =>
+      text(line) && (expression(lines[index - 1]) || expression(lines[index + 1]))
+        ? [`${file}:${index + 1}: ${line}`]
+        : []
+    )
+  })
   assert.deepEqual(joined, [])
 })
