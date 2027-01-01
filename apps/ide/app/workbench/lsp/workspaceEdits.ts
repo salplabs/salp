@@ -42,7 +42,9 @@ export type Texts = ReadonlyMap<string, RequestedText | undefined>
 type OpenText =
   | { document: EditorDocument; file: OpenDocument; snapshot: Snapshot }
   | { document: EditorDocument; version: number }
-type RequestedText = OpenText | { disk: string | null }
+type RequestedText = OpenText | { hash: number }
+/** Salp's server adds the {@link textHash} of each closed file that an edit is about. */
+type SourcedEdit = lsp.WorkspaceEdit & { sources?: Record<string, number> }
 
 /** The changes of one file, once they are known to fit. */
 interface Prepared {
@@ -89,20 +91,8 @@ export class WorkspaceEdits {
     const call = this.client.connection.request(method, params)
     const texts = this.texts()
     const result = await call.answer
-    // Closed targets are only known once the server answers. Read them before confirmation.
-    if (
-      method === 'textDocument/rename' &&
-      result &&
-      ('changes' in result || 'documentChanges' in result)
-    ) {
-      const { known } = splitSteps(stepsOf(result), texts)
-      await mapConcurrent(known, MOST_LOADS, async ({ textDocument: { uri } }) => {
-        if (texts.has(uri)) return
-        const path = this.files.toProjectPath(uri)
-        const loaded = path && (await this.files.loadFile(path))
-        texts.set(uri, { disk: loaded ? loaded.content : null })
-      })
-    }
+    const { sources = {} } = (result ?? {}) as SourcedEdit
+    for (const [uri, hash] of Object.entries(sources)) if (!texts.has(uri)) texts.set(uri, { hash })
     return { result, texts }
   }
 
@@ -176,9 +166,9 @@ export class WorkspaceEdits {
       if (!fits) return
       const about = texts.get(step.textDocument.uri)
       const found =
-        about && !('disk' in about)
+        about && !('hash' in about)
           ? this.prepareOpen(step, about)
-          : await this.load(step, about?.disk)
+          : await this.load(step, about?.hash)
       if (!found) fits = false
       else if ('source' in found) closed.push(found)
       else prepared.set(step, found)
@@ -220,7 +210,7 @@ export class WorkspaceEdits {
     return prepareIn(document, changesIn(document.text, edits))
   }
 
-  private async load(step: lsp.TextDocumentEdit, disk?: string | null): Promise<Closed | null> {
+  private async load(step: lsp.TextDocumentEdit, hash?: number): Promise<Closed | null> {
     const { uri, version } = step.textDocument
     const path = this.files.toProjectPath(uri)
     if (
@@ -231,8 +221,8 @@ export class WorkspaceEdits {
     )
       return null
     const loaded = await this.files.loadFile(path)
-    if (!loaded || (disk !== undefined && loaded.content !== disk) || this.files.documentOf(path))
-      return null
+    if (!loaded || this.files.documentOf(path)) return null
+    if (hash !== undefined && textHash(loaded.content) !== hash) return null
     const source = loaded.content.replace(/\r\n?/g, '\n')
     return changesIn(Text.of(source), step.edits) && { step, path, source }
   }
@@ -279,6 +269,16 @@ function splitSteps(steps: Step[], texts: Texts) {
       later.set(step.newUri, later.get(step.oldUri) ?? texts.get(step.oldUri))
   }
   return { known, later }
+}
+
+/** FNV-1a over UTF-16, as `text_hash` of the server computes it. */
+export function textHash(text: string): number {
+  let hash = 0x811c9dc5
+  for (let index = text.startsWith('\ufeff') ? 1 : 0; index < text.length; index++) {
+    const unit = text.charCodeAt(index)
+    if (unit !== 13) hash = Math.imul(hash ^ unit, 0x01000193)
+  }
+  return hash >>> 0
 }
 
 /** How much an edit does, to tell the user. */

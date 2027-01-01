@@ -2,7 +2,7 @@ import { EditorDocument, Text } from '@salplabs/pegea/document'
 import { afterEach, describe, expect, it } from 'vitest'
 import type * as lsp from 'vscode-languageserver-protocol'
 import { closeEditors, connectProject, uriOf } from '../../../test/codeEditor'
-import { summaryOf } from './workspaceEdits'
+import { summaryOf, textHash } from './workspaceEdits'
 
 afterEach(closeEditors)
 
@@ -61,21 +61,30 @@ describe('text', () => {
     expect(project.openDocument).not.toHaveBeenCalled()
   })
 
-  it('refuses the whole rename if a closed target changes during confirmation', async () => {
+  it('knows closed files by the same number as the server', () => {
+    expect(textHash('')).toBe(0x811c9dc5)
+    expect(textHash('a\né🙂')).toBe(0xeffde8a2)
+    expect(textHash('\ufeffa\r\né🙂')).toBe(0xeffde8a2)
+  })
+
+  it.each([
+    ['the server answers', 'tile.keep.name=Demo', 'tile.keep.name=Demo'],
+    ['the user confirms', 'tile.demo.name=Demo', 'tile.keep.name=Demo']
+  ])('refuses the whole rename if a closed target changes before %s', async (_, then, now) => {
     const key = 'tile.demo.name'
-    const { client, server, files, textOf, project } = await openProject(
-      { a: key },
-      { b: key + '=Demo' }
-    )
+    const { client, server, files, textOf, project } = await openProject({ a: key }, { b: then })
     const pending = client.edits.request('textDocument/rename', {
       textDocument: { uri: uriOf('a') },
       position: { line: 0, character: 2 },
       newName: 'tile.new.name'
     })
     const edits = [replace(0, key.length, 'tile.new.name')]
-    server.answer('textDocument/rename', { changes: { [uriOf('a')]: edits, [uriOf('b')]: edits } })
+    server.answer('textDocument/rename', {
+      changes: { [uriOf('a')]: edits, [uriOf('b')]: edits },
+      sources: { [uriOf('b')]: textHash(key + '=Demo') }
+    })
     const { result, texts } = await pending
-    files.b = 'tile.keep.name=Demo'
+    files.b = now
     expect(await client.edits.apply(result!, texts)).toBe(false)
     expect(textOf('a')).toBe(key)
     expect(project.openDocument).not.toHaveBeenCalled()
