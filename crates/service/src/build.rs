@@ -137,9 +137,14 @@ impl BuildSession {
         }
         let owner = self.session.output_session_id().to_owned();
         #[cfg(not(target_arch = "wasm32"))]
-        let folders = changes
+        let read_again = changes
             .iter()
-            .filter(|change| matches!(change, BuildChange::Directory(_)))
+            .filter(|change| match change {
+                BuildChange::Directory(_) => true,
+                // The compiler of a bridge. project reads its files later.
+                BuildChange::Upsert(_) => self.dash.is_none(),
+                _ => false,
+            })
             .map(|change| salp_fs::PathKey::from(change.path()))
             .collect::<Vec<_>>();
         let (changes, compiled_later) = match &mut self.dash {
@@ -152,8 +157,8 @@ impl BuildSession {
             .await
             .map_err(error::build)?;
         #[cfg(not(target_arch = "wasm32"))]
-        for folder in &folders {
-            self.keep_held_reports(folder);
+        for path in &read_again {
+            self.keep_held_reports(path);
         }
         if self.dash.is_some() {
             self.sources.set_overlays(&owner, self.overlays());
@@ -165,14 +170,14 @@ impl BuildSession {
         Ok(SourceDelta::from(delta))
     }
 
-    /// Forget the reports of files in `folder` that the session, which just
-    /// read them again, holds other contents of.
+    /// Forget the reports of the file or files at `path` that the session, which
+    /// just read them again, holds other contents of: they changed in between.
     #[cfg(not(target_arch = "wasm32"))]
-    fn keep_held_reports(&mut self, folder: &salp_fs::PathKey) {
+    fn keep_held_reports(&mut self, path: &salp_fs::PathKey) {
         if let Some(reported) = &mut self.reported {
             // The packs of a bridge. project are read by its compiler instead.
             let session = self.dash.is_none().then_some(&self.session);
-            reported.keep_held(folder, |path| session?.saved_source(path));
+            reported.keep_held(path, |path| session?.saved_source(path));
         }
     }
 

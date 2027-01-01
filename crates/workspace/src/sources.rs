@@ -448,7 +448,9 @@ impl WorkspaceSources {
         let result: Result<_, FsError> = async {
             if let Some((source, Some(previous))) = &previous {
                 let metadata = fs.metadata(path).await?;
-                if *previous == metadata && self.lock().reads.get_path(path) == Some(&ticket) {
+                if previous.same_contents(&metadata)
+                    && self.lock().reads.get_path(path) == Some(&ticket)
+                {
                     return Ok((source.clone(), metadata));
                 }
                 return Ok((reuse_source(held, fs.read(path).await?), metadata));
@@ -536,7 +538,7 @@ impl WorkspaceSources {
                     continue;
                 };
                 if let Some(metadata) = metadata.filter(|metadata| {
-                    metadata == held
+                    metadata.same_contents(held)
                         && state.reads.get_path(&paths[index]) == Some(&(first + index as u64))
                 }) {
                     refresh_config |= state.config_path.as_ref() == Some(&paths[index]);
@@ -673,6 +675,32 @@ struct SourceFs {
     sources: Arc<WorkspaceSources>,
 }
 
+impl SourceFs {
+    /// Run `write`, which gives `path` these bytes, and remember them.
+    fn written<'a>(
+        &'a self,
+        path: &'a Utf8Path,
+        bytes: &'a [u8],
+        write: FsFuture<'a, ()>,
+    ) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            self.sources.invalidate(path);
+            write.await?;
+            if !self
+                .sources
+                .exclusions(self.inner.as_ref())
+                .await
+                .contains(self.inner.as_ref(), path)
+                .await
+            {
+                self.sources
+                    .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
+            }
+            Ok(())
+        })
+    }
+}
+
 impl ProjectFs for SourceFs {
     fn read<'a>(&'a self, path: &'a Utf8Path) -> FsFuture<'a, Vec<u8>> {
         Box::pin(async move {
@@ -743,21 +771,10 @@ impl ProjectFs for SourceFs {
         self.inner.native_root()
     }
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            self.sources.invalidate(path);
-            self.inner.write(path, bytes).await?;
-            if !self
-                .sources
-                .exclusions(self.inner.as_ref())
-                .await
-                .contains(self.inner.as_ref(), path)
-                .await
-            {
-                self.sources
-                    .set_saved(path.to_owned(), Some(SourceContent::from(bytes.to_vec())));
-            }
-            Ok(())
-        })
+        self.written(path, bytes, self.inner.write(path, bytes))
+    }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.written(path, bytes, self.inner.save(path, bytes))
     }
     fn append<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         Box::pin(async move {

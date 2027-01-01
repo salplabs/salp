@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use salp_fs::rename_exclusive;
 use salp_project_config::ProjectConfig;
 
 use crate::copy_directory::{copy_world, CopyError};
@@ -349,71 +350,6 @@ fn install_staged(
         })?;
     }
     Ok(())
-}
-
-// The existence check and rename must be one operation, even for an empty
-// destination directory. std::fs::rename_noreplace is still unstable.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
-    use nix::libc;
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both paths are NUL-terminated and live through the call.
-    let result = unsafe {
-        #[cfg(target_os = "macos")]
-        {
-            libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                from.as_ptr(),
-                libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        }
-    };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(windows)]
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
-    }
-
-    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
-        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
-        if units.contains(&0) {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        units.push(0);
-        Ok(units)
-    };
-    let from = wide(from)?;
-    let to = wide(to)?;
-    // SAFETY: both UTF-16 paths are terminated and live through the call.
-    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn rename_exclusive(_from: &Path, _to: &Path) -> std::io::Result<()> {
-    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]

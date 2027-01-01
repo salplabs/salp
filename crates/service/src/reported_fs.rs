@@ -82,6 +82,9 @@ impl ProjectFs for ReportedFs {
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
         self.report([path].into_iter(), self.inner.write(path, bytes))
     }
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.report([path].into_iter(), self.inner.save(path, bytes))
+    }
     fn write_extended<'a>(
         &'a self,
         path: &'a Utf8Path,

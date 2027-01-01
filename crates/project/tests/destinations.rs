@@ -401,6 +401,27 @@ async fn a_linked_pack_folder_in_minecraft_is_left_alone() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_to_minecraft_may_lead_above_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().join("development_behavior_packs/project");
+    for (path, text) in PACK_FILES {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    std::os::unix::fs::symlink(dir.path(), root.join("mojang")).unwrap();
+    let fs = Arc::new(salp_fs::NativeFs::new(root));
+    let outputs =
+        salp_fs::NativeFs::new(root).for_outputs(vec![root.join("mojang"), root.join("out")]);
+    let mut session = ProjectBuildHost::open(fs, Arc::new(outputs), &config(), options())
+        .await
+        .unwrap();
+    session.build(&BuiltinPipeline::new()).await.unwrap();
+    let published = dir.path().join("development_behavior_packs/demo_BP");
+    assert!(published.join("manifest.json").is_file());
+}
+
 #[tokio::test]
 async fn per_pack_reports_are_relative_to_each_output_folder() {
     let source = source();

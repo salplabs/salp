@@ -15,6 +15,8 @@ mod native;
 mod path_key;
 mod path_table;
 mod path_util;
+#[cfg(not(target_arch = "wasm32"))]
+mod rename;
 mod shared_source;
 pub use shared_source::SharedSource;
 mod subtree;
@@ -33,6 +35,8 @@ pub use path_util::{
     has_root_or_prefix, normalize_lexical_path, normalize_pack_path, normalize_path_separators,
     normalize_slashes, project_child, project_path,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use rename::rename_exclusive;
 pub use subtree::{any_within_sorted, is_below, is_within, remove_subtree, PathSubtreeExt};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::CaselessFs;
@@ -253,6 +257,12 @@ pub trait ProjectFs: Send + Sync {
     /// Write bytes, creating parent directories as needed.
     fn write<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()>;
 
+    /// [`Self::write`] for what the user saves: once it returns, the system has
+    /// the new text on the disk, or the file still has the old one.
+    fn save<'a>(&'a self, path: &'a Utf8Path, bytes: &'a [u8]) -> FsFuture<'a, ()> {
+        self.write(path, bytes)
+    }
+
     /// Publish a new file or append to an existing one without truncating
     /// its original contents on failure. When present, `original_len` is
     /// the length of the original prefix of `bytes`. The caller supplies
@@ -376,11 +386,13 @@ pub trait ProjectFs: Send + Sync {
         })
     }
 
-    /// Publish a staged file only if no other writer has created the destination.
+    /// Move a file, or a folder where the backend can, but never onto anything:
+    /// an `AlreadyExists` error says that the new name is taken. Changing only
+    /// upper and lower case works on disks that ignore it, too.
     fn publish_new<'a>(&'a self, _from: &'a Utf8Path, _to: &'a Utf8Path) -> FsFuture<'a, ()> {
         Box::pin(async {
             Err(FsError::Unsupported {
-                operation: "publish without replacing",
+                operation: "rename without replacing",
             })
         })
     }
@@ -434,7 +446,7 @@ pub trait ProjectFs: Send + Sync {
             Ok(FsMetadata {
                 is_dir,
                 len,
-                modified_ns: None,
+                ..FsMetadata::default()
             })
         })
     }
@@ -558,6 +570,17 @@ pub struct FsMetadata {
     pub is_dir: bool,
     pub len: u64,
     pub modified_ns: Option<u128>,
+    /// When anything about the file last changed, where the system tells. No
+    /// program can set it, so a copy that keeps its modification time shows here.
+    pub changed_ns: Option<u128>,
+}
+
+impl FsMetadata {
+    /// Whether both could describe the same contents. Holders that keep only
+    /// this much per file don't know `changed_ns`.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        (self.is_dir, self.len, self.modified_ns) == (other.is_dir, other.len, other.modified_ns)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

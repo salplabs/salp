@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use salp_fs::{ProjectFs, ProjectFsExt};
+use salp_fs::{FsError, ProjectFs, ProjectFsExt};
 use salp_project::import_mcaddon;
 #[cfg(feature = "build")]
 use salp_project::{read_project_tree, WorldArchiveError};
@@ -206,7 +206,7 @@ async fn write_text<H: Host + ?Sized>(
     let relative = project_target(&root_path, &path)?;
     host.admit_project(&root_path)?
         .source_fs
-        .write_string(&relative, &content)
+        .save(&relative, content.as_bytes())
         .await
         .map_err(service_fs)?;
     Ok(FsResponse::Empty)
@@ -255,7 +255,7 @@ async fn write_bytes<H: Host + ?Sized>(
     let relative = project_target(root_path, path)?;
     host.admit_project(root_path)?
         .source_fs
-        .write(&relative, bytes)
+        .save(&relative, bytes)
         .await
         .map_err(service_fs)?;
     Ok(FsResponse::Empty)
@@ -293,7 +293,7 @@ async fn write_files<H: Host + ?Sized>(
     // race a refresh/retry against still-running writes from this batch.
     let results = futures_util::stream::iter(files.into_iter().map(|(path, contents)| {
         let fs = &fs;
-        async move { fs.write(&path, contents.as_ref()).await.map_err(service_fs) }
+        async move { fs.save(&path, contents.as_ref()).await.map_err(service_fs) }
     }))
     .buffer_unordered(COPY_CONCURRENCY);
     use futures_util::StreamExt;
@@ -346,11 +346,36 @@ async fn rename_path<H: Host + ?Sized>(
     let to_rel = project_target(&root_path, &to)?;
     let fs = host.admit_project(&root_path)?.source_fs;
     // The Explorer accepts nested destinations such as `new/a.json`.
-    if let Some(parent) = to_rel.parent().filter(|parent| !parent.as_str().is_empty()) {
-        fs.create_dir_all(parent).await.map_err(service_fs)?;
+    let mut missing = Vec::new();
+    for folder in to_rel.ancestors().skip(1) {
+        if folder.as_str().is_empty() || fs.exists(folder).await.map_err(service_fs)? {
+            break;
+        }
+        missing.push(folder);
     }
-    fs.rename(&from_rel, &to_rel).await.map_err(service_fs)?;
-    Ok(FsResponse::Empty)
+    let renamed = async {
+        if let Some(parent) = missing.first() {
+            fs.create_dir_all(parent).await?;
+        }
+        fs.publish_new(&from_rel, &to_rel).await
+    };
+    let Err(error) = renamed.await else {
+        return Ok(FsResponse::Empty);
+    };
+    for folder in missing {
+        let _ = fs.remove_empty_dir(folder).await;
+    }
+    Err(match error {
+        FsError::Io {
+            kind: std::io::ErrorKind::AlreadyExists,
+            ..
+        } => destination_exists(&to),
+        error => service_fs(error),
+    })
+}
+
+fn destination_exists(to: &str) -> HostError {
+    HostError::new(ErrorCode::InvalidInput, format!("“{to}” already exists."))
 }
 
 async fn copy_path<H: Host + ?Sized>(
@@ -365,10 +390,7 @@ async fn copy_path<H: Host + ?Sized>(
     let to_rel = project_target(&root_path, &to)?;
     let fs = host.admit_project(&root_path)?.source_fs;
     if fs.exists(&to_rel).await.map_err(service_fs)? {
-        return Err(HostError::new(
-            ErrorCode::InvalidInput,
-            format!("existing destination: {to}"),
-        ));
+        return Err(destination_exists(&to));
     }
     if !fs.is_dir(&from_rel).await.map_err(service_fs)? {
         fs.copy_file(&from_rel, &to_rel).await.map_err(service_fs)?;
@@ -1320,6 +1342,72 @@ mod tests {
             std::fs::read(dir.path().join("new/nested/a.json")).unwrap(),
             b"{}"
         );
+    }
+
+    #[tokio::test]
+    async fn rename_never_replaces_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        std::fs::create_dir_all(project.join("archive/empty")).unwrap();
+        std::fs::write(project.join("a.json"), "ours").unwrap();
+        std::fs::write(project.join("archive/a.json"), "theirs").unwrap();
+        let root = project.to_str().unwrap();
+        let draft = salp_workspace::draft_root(root, "moth");
+        let service = crate::Service::new(NativeHost::new());
+        let opened = service.open_draft(salp_protocol::DraftOpenRequest {
+            root_path: root.into(),
+            id: "moth".into(),
+            title: String::new(),
+        });
+        opened.await.unwrap();
+        for root in [root, draft.as_str()] {
+            let rename = |from: &str, to: &str| {
+                service.handle(salp_protocol::Request::Fs(FsRequest::RenamePath(
+                    ProjectPathTransferRequest {
+                        root_path: root.into(),
+                        from: from.into(),
+                        to: to.into(),
+                    },
+                )))
+            };
+            for to in ["archive/a.json", "archive/empty"] {
+                let error = rename("a.json", to).await.unwrap_err();
+                assert_eq!(error.message, format!("“{to}” already exists."));
+            }
+            assert!(rename("missing.json", "new/nested/a.json").await.is_err());
+            let left = service.handle(salp_protocol::Request::Fs(FsRequest::PathExists(
+                ProjectPathRequest {
+                    root_path: root.into(),
+                    path: "new".into(),
+                },
+            )));
+            assert!(matches!(
+                left.await.unwrap(),
+                salp_protocol::Response::Fs(FsResponse::Exists { exists: false })
+            ));
+            assert_eq!(
+                std::fs::read_to_string(project.join("a.json")).unwrap(),
+                "ours"
+            );
+            assert_eq!(
+                std::fs::read_to_string(project.join("archive/a.json")).unwrap(),
+                "theirs"
+            );
+        }
+        // Another case is another name, also where the disk ignores case.
+        for (from, to) in [("a.json", "A.json"), ("archive", "Archive")] {
+            let request = ProjectPathTransferRequest {
+                root_path: root.into(),
+                from: from.into(),
+                to: to.into(),
+            };
+            rename_path(&NativeHost::new(), request).await.unwrap();
+        }
+        let names = std::fs::read_dir(project).unwrap();
+        let names = names.map(|entry| entry.unwrap().file_name());
+        let names = names.collect::<std::collections::BTreeSet<_>>();
+        assert!(names.contains("A.json".as_ref() as &std::ffi::OsStr));
+        assert!(names.contains("Archive".as_ref() as &std::ffi::OsStr));
     }
 
     #[tokio::test]

@@ -39,7 +39,7 @@ mod native {
 
     use camino::{Utf8Path, Utf8PathBuf};
     use salp_cache::CacheCatalog;
-    use salp_fs::{PathKey, PathMapExt, ProjectFs};
+    use salp_fs::{canonical_path_str, is_within, PathKey, PathMapExt, ProjectFs};
     use salp_project_config::ProjectConfig;
     use serde::{Deserialize, Serialize};
 
@@ -331,10 +331,17 @@ mod native {
         if load.len() * 2 > recorded.files.len() {
             return None;
         }
+        // Like a full build, never outside of the folders this build owns.
+        let owned = targets.owned_roots();
+        let owned = |path: &&String| {
+            let mut roots = owned.iter();
+            roots.any(|root| is_within(path, &canonical_path_str(root.as_str())))
+        };
         let prune = emit
             .iter()
             .filter_map(|path| graph.modules.get(*path))
             .flat_map(|module| &module.outputs)
+            .filter(owned)
             .map(|path| PathKey::from(Utf8PathBuf::from(path).as_path()))
             .collect();
         let emit = emit
@@ -479,6 +486,7 @@ mod native {
                 .into_iter()
                 .map(|input| (input.path.clone(), input))
                 .collect::<BTreeMap<_, _>>();
+            let checked_ns = plan.recorded.checked_ns;
             let files = plan
                 .recorded
                 .files
@@ -489,6 +497,7 @@ mod native {
                 files,
                 outside,
                 rules: plan.recorded.rules,
+                checked_ns,
             }
         });
         let Some(sources) = merged else {

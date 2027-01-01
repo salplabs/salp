@@ -20,7 +20,7 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use salp_cache::CacheCatalog;
-use salp_fs::{canonical_path_str, is_within, ProjectFs};
+use salp_fs::{canonical_path_str, is_within, FsMetadata, ProjectFs};
 use salp_project_config::{OutputTargets, ProjectConfig};
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,7 @@ use super::session::{validate_pack_ownership, BuildHost};
 use super::types::{BuildError, BuildOptions, BuildPipeline, BuildStats};
 use crate::cache::{BuildCache, CachedOutput};
 
-pub(crate) const STAMP_VERSION: u8 = 9;
+pub(crate) const STAMP_VERSION: u8 = 10;
 /// How much older than the read an input's modification time must be to trust it.
 /// Covers coarse filesystem timestamps (FAT keeps two seconds).
 #[cfg(not(target_arch = "wasm32"))]
@@ -114,6 +114,9 @@ pub struct TrustedSources {
     pub files: Vec<TrustedInput>,
     /// What script bundles found outside the packs.
     pub outside: Vec<OutsideInput>,
+    /// When they were all known to be as recorded. The contents of a file whose
+    /// metadata changed since are compared, even if it has its old time again.
+    pub checked_ns: u128,
 }
 
 /// A source whose size and modification time identify its content, because it
@@ -125,6 +128,16 @@ pub struct TrustedInput {
     pub length: u64,
     pub modified_ns: u128,
     pub fingerprint: String,
+}
+
+/// Whether metadata proves that a file still has the contents it had, with this
+/// length and time, at `checked_ns`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn proven(found: &FsMetadata, length: u64, modified_ns: u128, checked_ns: u128) -> bool {
+    !found.is_dir
+        && found.len == length
+        && found.modified_ns == Some(modified_ns)
+        && found.changed_ns.is_none_or(|changed| changed < checked_ns)
 }
 
 /// The pack sources `host` read, when every one of them can be trusted by metadata.
@@ -172,6 +185,7 @@ pub(crate) async fn trusted_sources(
         rules: host.exclusions.ignore().rules_key().to_owned(),
         files: trusted_inputs(host, read_started_ns)?,
         outside: outside::observed(host, &discovered, read_started_ns).await?,
+        checked_ns: read_started_ns,
     })
 }
 
@@ -194,7 +208,7 @@ pub async fn inputs_unchanged(
     Ok(changed_inputs(source_fs, files, sources)
         .await?
         .is_some_and(|changed| changed.is_empty())
-        && outside::unchanged(source_fs, &sources.outside).await)
+        && outside::unchanged(source_fs, &sources.outside, sources.checked_ns).await)
 }
 
 /// None if the inventory changed. Otherwise, when any bytes differ, rebuild
@@ -225,7 +239,9 @@ async fn changed_inputs(
             .as_ref()
             .is_some_and(|meta| !meta.is_dir && meta.len == input.length);
         differs |= !same_size;
-        if !same_size || found.and_then(|m| m.modified_ns) != Some(input.modified_ns) {
+        let proven =
+            |found: FsMetadata| proven(&found, input.length, input.modified_ns, sources.checked_ns);
+        if !found.is_some_and(proven) {
             unproven.push((path, input));
         }
     }
@@ -293,14 +309,15 @@ pub(crate) async fn reuse_unread(
     if !applies(options, pipeline) {
         return Ok(StampCheck::Full);
     }
-    let Some(recorded) = CacheCatalog::project()
+    let checked_ns = now_ns();
+    let Some(mut recorded) = CacheCatalog::project()
         .build()
         .load_versioned::<StampInputs>(source_fs, &inputs_name(options), STAMP_VERSION, "inputs")
         .await
     else {
         return Ok(StampCheck::Full);
     };
-    let exclusions = super::load::build_exclusions(source_fs, config, options).await;
+    let exclusions = super::load::build_exclusions(source_fs, config, options).await?;
     if recorded.sources.rules != exclusions.ignore().rules_key() {
         return Ok(StampCheck::Full);
     }
@@ -309,10 +326,18 @@ pub(crate) async fn reuse_unread(
     let Some(changed) = changed_inputs(source_fs, files, &recorded.sources).await? else {
         return Ok(StampCheck::Full);
     };
-    if !outside::unchanged(source_fs, &recorded.sources.outside).await {
+    if !outside::unchanged(
+        source_fs,
+        &recorded.sources.outside,
+        recorded.sources.checked_ns,
+    )
+    .await
+    {
         return Ok(StampCheck::Full);
     }
     if !changed.is_empty() {
+        // A partial build records the others as they were found just now.
+        recorded.sources.checked_ns = checked_ns;
         return Ok(StampCheck::Changed {
             recorded: recorded.sources,
             changed,
@@ -507,7 +532,7 @@ async fn outputs_intact(
         .zip(cache.observed_sorted(outputs))
         .enumerate()
     {
-        if let Some(seen) = seen.filter(|&seen| times.settled(seen)) {
+        if let Some(seen) = seen {
             observed_indices.push((index, seen));
             observed_paths.push(Utf8PathBuf::from(*path));
         } else {
@@ -522,12 +547,7 @@ async fn outputs_intact(
         }
         for ((index, seen), meta) in observed_indices.into_iter().zip(metadata) {
             let (_, expected) = outputs[index];
-            let unchanged = meta.is_some_and(|meta| {
-                !meta.is_dir
-                    && meta.len == expected.length
-                    && meta.modified_ns == Some(u128::from(seen))
-            });
-            if !unchanged {
+            if !meta.is_some_and(|meta| times.unchanged(&meta, expected.length, seen)) {
                 unread_indices.push(index);
                 unread_paths.push(Utf8PathBuf::from(outputs[index].0));
             }
@@ -690,7 +710,7 @@ pub(crate) async fn outputs_match(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use salp_fs::{FsMetadata, MemFs};
+    use salp_fs::MemFs;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     struct StampedFs {
