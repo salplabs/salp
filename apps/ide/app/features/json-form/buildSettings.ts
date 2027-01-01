@@ -154,19 +154,40 @@ export function changeDebugEvents(
   return edits.reverse()
 }
 
-/** The names of the events in an entity, an item or a block, or null for any other file. */
-export function eventNames(tape: Tape): string[] | null {
+/** An animation or controller uses only the id option. Arguments only filter events. */
+export function changeDebugId(
+  statements: Statements,
+  index: number,
+  id: string | null
+): TransformerEdit {
+  const statement = draftOf(statements[index]!)
+  statement.options = withOption(statement.options, 'id', id)
+  return { kind: 'set', index, statement }
+}
+
+export interface DebugTargets {
+  readonly kind: 'events' | 'animations' | 'animation_controllers'
+  readonly names: readonly string[]
+}
+
+export function debugTargets(tape: Tape): DebugTargets | null {
   if (!tape.count || tape.kind(0) !== OBJECT) return null
-  const owner = ['minecraft:entity', 'minecraft:item', 'minecraft:block']
-    .map(name => tape.named(0, name))
-    .find(entry => entry !== NONE)
-  if (owner === undefined) return null
-  const events = tape.named(owner, 'events')
-  if (events === NONE) return []
-  const names: string[] = []
-  const end = tape.after(events)
-  for (let at = events + 1; at < end; at = tape.after(at)) names.push(tape.keyText(at))
-  return names
+  const namesOf = (entry: number) => {
+    const names: string[] = []
+    if (entry === NONE || tape.kind(entry) !== OBJECT) return names
+    const end = tape.after(entry)
+    for (let at = entry + 1; at < end; at = tape.after(at)) names.push(tape.keyText(at))
+    return names
+  }
+  for (const kind of ['animations', 'animation_controllers'] as const) {
+    const entry = tape.named(0, kind)
+    if (entry !== NONE) return { kind, names: namesOf(entry) }
+  }
+  for (const name of ['minecraft:entity', 'minecraft:item', 'minecraft:block']) {
+    const owner = tape.named(0, name)
+    if (owner !== NONE) return { kind: 'events', names: namesOf(tape.named(owner, 'events')) }
+  }
+  return null
 }
 
 /** Problems of a statement, and only those of one file if a file is given. */

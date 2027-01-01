@@ -1,12 +1,13 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { TransformerEdit } from '@salplabs/editor-json-form'
-import { Button, Icon, Switch } from '@salplabs/ui'
+import { Button, Icon, Select, Switch } from '@salplabs/ui'
 import {
   changeDebugEvents,
+  changeDebugId,
   debugEvents,
-  eventNames,
   inWords,
-  statementIssues
+  statementIssues,
+  type DebugTargets
 } from '../../../app/features/json-form/buildSettings'
 import type { JsonPane } from '../../../app/features/json-form/jsonPane'
 import { FormIssues } from './FormIssues'
@@ -74,15 +75,15 @@ export function LeaveOut(props: { pane: JsonPane }) {
 export function DebugMessages(props: { pane: JsonPane }) {
   const { pane } = props
   const isOn = () => pane.transformers.statements.some(({ name }) => name === 'debug')
+  const targets = createMemo(() => (isOn() ? pane.debugTargets() : null))
   const events = createMemo(() => debugEvents(pane.transformers.statements))
   const [isPicking, setPicking] = createSignal(false)
-  const names = () => eventNames(pane.json.form.tape)
   const change = (next: readonly string[]) => {
     pane.transformers.editAll(changeDebugEvents(pane.transformers.statements, next))
   }
   const search = () => {
     const chosen = new Set(events())
-    const known = (names() ?? []).filter(name => !chosen.has(name))
+    const known = (targets()?.names ?? []).filter(name => !chosen.has(name))
     return (query: string) => {
       const needle = query.toLowerCase()
       const found = known.filter(name => name.toLowerCase().includes(needle))
@@ -101,8 +102,10 @@ export function DebugMessages(props: { pane: JsonPane }) {
   return (
     <div class="flex flex-col gap-1.5">
       <StatementSwitch pane={pane} name="debug" label="Show debug messages in the game" />
-      {/* An animation has no events to choose from. */}
-      <Show when={isOn() && (events().length || names())}>
+      <Show when={targets()?.kind !== 'events' && targets()}>
+        {animations => <DebugAnimations pane={pane} targets={animations()} />}
+      </Show>
+      <Show when={targets()?.kind === 'events' || (!targets() && events().length)}>
         <div class="flex flex-wrap items-center gap-1 ps-10">
           <Show
             when={events().length}
@@ -138,6 +141,38 @@ export function DebugMessages(props: { pane: JsonPane }) {
           />
         </div>
       </Show>
+    </div>
+  )
+}
+
+function DebugAnimations(props: { pane: JsonPane; targets: DebugTargets }) {
+  const { pane } = props
+  const isController = () => props.targets.kind === 'animation_controllers'
+  const options = createMemo(() => [
+    { value: '', label: isController() ? 'All animation controllers' : 'All animations' },
+    ...props.targets.names.map(value => ({ value, label: value }))
+  ])
+  return (
+    <div class="flex flex-col gap-1 ps-10">
+      <For each={pane.transformers.statements}>
+        {(statement, index) => (
+          <Show when={statement.name === 'debug'}>
+            <Select
+              size="sm"
+              ariaLabel={isController() ? 'Animation controller' : 'Animation'}
+              options={options()}
+              value={statement.options.id ?? ''}
+              placeholder={statement.options.id}
+              disabled={pane.isReadonly.value}
+              onValueChange={id =>
+                pane.transformers.edit(
+                  changeDebugId(pane.transformers.statements, index(), id || null)
+                )
+              }
+            />
+          </Show>
+        )}
+      </For>
     </div>
   )
 }

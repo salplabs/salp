@@ -22,10 +22,13 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
 })
 
-async function open(comment: string, { error = '', catalog = [] as object[] } = {}) {
+async function open(
+  comment: string,
+  { error = '', catalog = [] as object[], json = JSON_TEXT } = {}
+) {
   const source = createDocumentResource({
     identity: 'bee',
-    initialSource: comment + JSON_TEXT,
+    initialSource: comment + json,
     parse: async text => JSON.parse(text.slice(text.indexOf('{"')))
   })
   request.mockImplementation(async () => {
@@ -66,7 +69,7 @@ async function open(comment: string, { error = '', catalog = [] as object[] } = 
     openFile,
     openSource,
     listFiles,
-    text: () => source.document.text.toString().replace(JSON_TEXT, ''),
+    text: () => source.document.text.toString().replace(json, ''),
     popover: () => screen.getByRole('dialog', { name: 'When this file is built' }),
     async choose(row: string, option: string, nth = 0) {
       fireEvent.click(screen.getAllByRole('button', { name: `Options for ${row}` })[nth]!)
@@ -196,6 +199,43 @@ it('undoes removal of an event from multiple statements in one step', async () =
   expect(text()).toBe('/* @debug(bee:sleep) */\n')
   pane.undo()
   await waitFor(() => expect(text()).toBe(before))
+})
+
+it('chooses a single animation by id, independently of event arguments', async () => {
+  const json = '{"animations":{"animation.walk":{},"animation.run":{}}}'
+  const { press, text } = await open('/* @debug<id=animation.walk>(unused) */\n', { json })
+  expect(screen.queryByRole('button', { name: 'Add event…' })).toBeNull()
+  const animation = screen.getByRole('combobox', { name: 'Animation' })
+  expect(animation.textContent).toBe('animation.walk')
+  press('combobox', 'Animation')
+  press('option', 'animation.run')
+  expect(text()).toBe('/* @debug<id=animation.run>(unused) */\n')
+  press('combobox', 'Animation')
+  press('option', 'All animations')
+  expect(text()).toBe('/* @debug(unused) */\n')
+  expect(screen.getByRole('combobox', { name: 'Animation' }).textContent).toBe('All animations')
+})
+
+it('shows the id of each controller statement, even for an unknown controller', async () => {
+  const json = '{"animation_controllers":{"controller.animation.walk":{}}}'
+  const { press, text } = await open('/* @debug<id=missing> @debug */\n', { json })
+  const controls = screen.getAllByRole('combobox', { name: 'Animation controller' })
+  expect(controls.map(control => control.textContent)).toEqual([
+    'missing',
+    'All animation controllers'
+  ])
+  fireEvent.click(controls[1]!)
+  flush()
+  press('option', 'controller.animation.walk')
+  expect(text()).toBe('/* @debug<id=missing> @debug<id=controller.animation.walk> */\n')
+})
+
+it('updates the debug choices when the JSON changes beneath the same comment', async () => {
+  const { source } = await open('/* @debug */\n')
+  expect(screen.getByRole('button', { name: 'Only some…' })).toBeTruthy()
+  await source.commitSource('/* @debug */\n{"animations":{}}')
+  await screen.findByRole('combobox', { name: 'Animation' })
+  expect(screen.queryByRole('button', { name: 'Only some…' })).toBeNull()
 })
 
 it('keeps what no extension knows until somebody removes it', async () => {

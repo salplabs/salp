@@ -9,6 +9,7 @@ import type { CodeEditorInput } from '~/workbench/codeEditor/types'
 import type { EditorPaneHandle, SourcePosition } from '~/workbench/editor/editorRegistry'
 import type { DocumentResource } from '~/workbench/resources/editorResources'
 import { showMessage } from '~/utils/showMessage'
+import { debugTargets } from './buildSettings'
 import type { FormServer } from './formSchemas'
 import { JsonForm } from './jsonForm'
 import { jsonFormViewState, type JsonFormViewState } from './jsonFormViewState'
@@ -340,6 +341,11 @@ export class JsonPane {
   transformerProblems() {
     void this.problems.value
     return this.json.schemas.transformerIssues
+  }
+
+  debugTargets() {
+    void this.options.source.revision.value
+    return debugTargets(this.json.form.tape)
   }
 
   undo(): void {
