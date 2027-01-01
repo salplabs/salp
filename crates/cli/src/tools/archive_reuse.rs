@@ -56,16 +56,13 @@ impl Archive {
     /// Whether the archive is still there as the export left it. Programs that
     /// sync a folder mark its files, so one that looks changed is read.
     pub(super) fn unchanged(&self) -> bool {
-        let Seen {
-            path,
-            length,
-            version,
-        } = &self.file;
-        salp_fs::path_metadata(path).is_ok_and(|found| {
-            found.len == *length
-                && (found.version() == Some(*version)
-                    || std::fs::read(path).is_ok_and(|bytes| salp_cache::hash(&bytes) == self.hash))
-        })
+        self.file.unchanged() || self.holds_ours()
+    }
+
+    /// Whether the file still has what the export wrote. Not every disk tells
+    /// when a file was last changed, so this reads it.
+    pub(super) fn holds_ours(&self) -> bool {
+        std::fs::read(&self.file.path).is_ok_and(|bytes| salp_cache::hash(&bytes) == self.hash)
     }
 }
 
