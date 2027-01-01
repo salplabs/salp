@@ -500,7 +500,7 @@ async fn stamps<'a>(
         .zip(found.into_iter().chain(std::iter::repeat(None)))
         .map(|(path, found)| {
             let stamp = found
-                .map(|meta| (meta.len, meta.modified_ns))
+                .map(|meta| (meta.len, meta.change_time()))
                 .unwrap_or_default();
             (path.into_string(), stamp)
         })
@@ -585,6 +585,30 @@ mod tests {
         let mut broken = recipe("[]");
         fs.write(Utf8Path::new(path), &broken).await.unwrap();
         lint.refresh(&fs).await.unwrap();
+        broken.push(b'\n');
+        assert_eq!(lint.check([change(path, broken)], None).introduced, []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refresh_reads_a_file_replaced_with_its_size_and_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = salp_fs::NativeFs::new(dir.path());
+        let config = br#"{"name":"moth","packs":{"behaviorPack":"BP"}}"#;
+        fs.write("config.json".into(), config).await.unwrap();
+        let path = "BP/items/lamp.json";
+        fs.write(path.into(), &recipe("16")).await.unwrap();
+        let mut lint = OverlayLint::open(&fs, LintEnvironment::default())
+            .await
+            .unwrap();
+        let file = dir.path().join(path);
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let mut broken = recipe("[]");
+        std::fs::write(&file, &broken).unwrap();
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(time).unwrap();
+        lint.refresh(&fs).await.unwrap();
+        // The problem is the project's own, so no change brings it.
         broken.push(b'\n');
         assert_eq!(lint.check([change(path, broken)], None).introduced, []);
     }
