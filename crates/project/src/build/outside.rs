@@ -13,6 +13,12 @@ use serde::{Deserialize, Serialize};
 use super::session::BuildHost;
 use super::stamp::{RACY_MARGIN_NS, UNVERIFIED};
 
+const MISSING: Found<'static> = Found {
+    kind: FoundKind::Missing,
+    link: None,
+    read: None,
+};
+
 /// A path with what a bundle found there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideInput {
@@ -90,7 +96,13 @@ pub(crate) async fn observed<V: Sync>(
             if in_packs(host, path) {
                 here = match here {
                     // Loaders look for a manifest and its entries on their own.
-                    None if !discovered.contains_path(path) => Some(without_file(fs, path).await),
+                    // To them, a folder is the same as nothing.
+                    None if !discovered.contains_path(path) => {
+                        if fs.metadata(path).await.is_ok_and(|found| found.is_dir) {
+                            continue;
+                        }
+                        Some(MISSING)
+                    }
                     // A file that appears in a pack is discovered, except when it is a
                     // link to an ignored one. So look at a missing place here as well.
                     Some(here) if here.kind == FoundKind::Missing => Some(here),
@@ -136,20 +148,6 @@ pub(crate) async fn observed<V: Sync>(
         inputs.push(record(fs, path, found, read_started_ns).await?);
     }
     Some(inputs)
-}
-
-/// A place where discovery found no file: nothing is there, or a folder.
-async fn without_file(fs: &dyn ProjectFs, path: &Utf8Path) -> Found<'static> {
-    let is_dir = fs.metadata(path).await.is_ok_and(|found| found.is_dir);
-    Found {
-        kind: if is_dir {
-            FoundKind::Dir
-        } else {
-            FoundKind::Missing
-        },
-        link: None,
-        read: None,
-    }
 }
 
 /// `recorded` with what a partial build found now, or `None` when the two
