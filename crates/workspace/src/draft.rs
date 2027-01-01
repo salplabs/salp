@@ -182,6 +182,9 @@ struct Removals {
     unicode: bool,
 }
 
+/// A file to write or delete: its path, its new content and the current one.
+type PlannedWrite = (PathKey, Option<Vec<u8>>, Option<Vec<u8>>);
+
 /// Files that a draft writes under one spelling and removes under others.
 #[derive(Default)]
 struct Respelled {
@@ -222,12 +225,6 @@ struct StoredFile {
     base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     now: Option<String>,
-}
-
-impl StoredFile {
-    fn hashes(&self) -> impl Iterator<Item = &String> {
-        self.base.iter().chain(&self.now)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -676,68 +673,14 @@ impl DraftFs {
         // Decide every file before writing the first, so a conflict found late
         // does not follow writes made on a stale view of the project.
         let mut kept = DraftKept::default();
-        for (new, olds) in competing {
-            if prefer.is_none() {
-                kept.conflicts.push(DraftConflict {
-                    path: new.as_str().to_owned(),
-                    reason: format!(
-                        "`{}` is the same file on this disk, and the draft deleted another version of it.",
-                        olds[0]
-                    ),
-                });
-            }
-            for path in olds.into_iter().chain([new]) {
-                selected.remove(&path);
-                if prefer.is_some() {
-                    state.files.remove(&path);
-                    state.show_project(&path);
-                }
-            }
-        }
-        let mut writes = Vec::new();
-        let mut respelled = HashMap::new();
+        state.settle_competing(competing, prefer, &mut selected, &mut kept);
         let selected_paths: Vec<_> = selected
             .iter()
             .map(|path| path.as_path().to_owned())
             .collect();
         let found = self.base.read_batch_with_metadata(&selected_paths).await?;
-        for (path, found) in selected.into_iter().zip(found) {
-            let file = &state.files[&path];
-            let current = match found {
-                Ok((bytes, _)) => Some(bytes),
-                Err(FsError::NotFound { .. }) => None,
-                Err(error) => return Err(error),
-            };
-            let rename = renames.get(&path).cloned();
-            let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
-                Ok(None) if current.is_some() && apart.contains(&path) => Some(current.clone()),
-                Ok(outcome) => outcome,
-                Err(reason) => {
-                    kept.conflicts.push(DraftConflict {
-                        path: rename.unwrap_or(path).as_str().to_owned(),
-                        reason,
-                    });
-                    continue;
-                }
-            };
-            if let Some(new) = rename {
-                if outcome.is_some() || current.is_none() {
-                    let replacement = state.files[&new].now.as_ref().expect("rename destination");
-                    respelled.insert(new.clone(), path.clone());
-                    writes.push((new, Some(replacement.bytes.to_vec()), current.clone()));
-                } else {
-                    // The user chose the project's version of the original.
-                    state.files.remove(&new);
-                    state.show_project(&new);
-                }
-            }
-            if let Some(outcome) = outcome {
-                writes.push((path, outcome, current));
-            } else {
-                state.files.remove(&path);
-                state.show_project(&path);
-            }
-        }
+        let (writes, respelled) =
+            state.decide(selected, found, &renames, &apart, prefer, &mut kept)?;
         let mut failure = None;
         let mut done = Vec::new();
         let mut contents = Vec::new();
@@ -920,8 +863,7 @@ impl DraftFs {
             }
         }
         for path in finished {
-            state.files.remove(&path);
-            state.show_project(&path);
+            state.drop_change(&path);
         }
         // Empty directories are local to the open draft. Once all files
         // are kept, an empty project directory must be visible again.
@@ -997,14 +939,17 @@ impl DraftFs {
             *self.write_state() = State::default();
             return Ok(false);
         };
-        let previous = self.read_state().clone();
-        // A draft made anew under the same id counts its revisions from the start.
-        if previous.loaded
-            && previous.revision == manifest.revision
-            && previous.info.created_ms == manifest.created_ms
-        {
-            return Ok(true);
-        }
+        let previous = {
+            let state = self.read_state();
+            // A draft made anew under the same id counts its revisions from the start.
+            if state.loaded
+                && state.revision == manifest.revision
+                && state.info.created_ms == manifest.created_ms
+            {
+                return Ok(true);
+            }
+            state.clone()
+        };
         // A refresh reads the persisted files, but empty folders belong
         // to this handle. Retain them only for unchanged checkpoints.
         if previous.info.created_ms == manifest.created_ms {
@@ -1020,15 +965,7 @@ impl DraftFs {
         }
         let known = contents(&previous.files);
         let files = self.load_files(&manifest.files, &known).await?;
-        let mut stored = HashSet::new();
-        for file in manifest.files.iter().chain(
-            manifest
-                .checkpoints
-                .iter()
-                .flat_map(|checkpoint| &checkpoint.files),
-        ) {
-            stored.extend(file.hashes().cloned());
-        }
+        let stored = manifest.hashes();
         *self.write_state() = State {
             loaded: true,
             info: manifest.info(&self.id),
@@ -1443,18 +1380,7 @@ impl DraftFs {
             .save(self.base.as_ref(), MANIFEST, &manifest)
             .await
             .map_err(storage)?;
-        let used = manifest
-            .files
-            .iter()
-            .chain(
-                manifest
-                    .checkpoints
-                    .iter()
-                    .flat_map(|checkpoint| &checkpoint.files),
-            )
-            .flat_map(StoredFile::hashes)
-            .cloned()
-            .collect::<HashSet<_>>();
+        let used = manifest.hashes();
         let leftover = std::mem::take(&mut state.unused);
         for hash in leftover.difference(&used) {
             state.stored.remove(hash);
@@ -1521,6 +1447,93 @@ impl State {
             .retain(|root| !is_within(path.as_str(), root.as_str()));
     }
 
+    /// Remove the draft's change to `path`, so the project's file counts again.
+    fn drop_change(&mut self, path: &PathKey) {
+        self.files.remove(path);
+        self.show_project(path);
+    }
+
+    /// Resolve files that the draft edited under one spelling and deleted under
+    /// another. Without `prefer`, each is a conflict and stays in the draft.
+    fn settle_competing(
+        &mut self,
+        competing: Vec<(PathKey, Vec<PathKey>)>,
+        prefer: Option<DraftSide>,
+        selected: &mut BTreeSet<PathKey>,
+        kept: &mut DraftKept,
+    ) {
+        for (new, olds) in competing {
+            if prefer.is_none() {
+                kept.conflicts.push(DraftConflict {
+                    path: new.as_str().to_owned(),
+                    reason: format!(
+                        "`{}` is the same file on this disk, and the draft deleted another version of it.",
+                        olds[0]
+                    ),
+                });
+            }
+            for path in olds.into_iter().chain([new]) {
+                selected.remove(&path);
+                if prefer.is_some() {
+                    self.drop_change(&path);
+                }
+            }
+        }
+    }
+
+    /// Decide what to write for the `selected` files. `found` is their content
+    /// in the project, in the same order. Files that need no write leave the
+    /// draft, and conflicts stay in it. Also returns the old path of each
+    /// renamed file.
+    fn decide(
+        &mut self,
+        selected: BTreeSet<PathKey>,
+        found: Vec<Result<(Vec<u8>, FsMetadata), FsError>>,
+        renames: &HashMap<PathKey, PathKey>,
+        apart: &HashSet<PathKey>,
+        prefer: Option<DraftSide>,
+        kept: &mut DraftKept,
+    ) -> Result<(Vec<PlannedWrite>, HashMap<PathKey, PathKey>), FsError> {
+        let mut writes = Vec::new();
+        let mut respelled = HashMap::new();
+        for (path, found) in selected.into_iter().zip(found) {
+            let file = &self.files[&path];
+            let current = match found {
+                Ok((bytes, _)) => Some(bytes),
+                Err(FsError::NotFound { .. }) => None,
+                Err(error) => return Err(error),
+            };
+            let rename = renames.get(&path).cloned();
+            let outcome = match resolve(path.as_str(), file, current.as_deref(), prefer) {
+                Ok(None) if current.is_some() && apart.contains(&path) => Some(current.clone()),
+                Ok(outcome) => outcome,
+                Err(reason) => {
+                    kept.conflicts.push(DraftConflict {
+                        path: rename.unwrap_or(path).as_str().to_owned(),
+                        reason,
+                    });
+                    continue;
+                }
+            };
+            if let Some(new) = rename {
+                if outcome.is_some() || current.is_none() {
+                    let replacement = self.files[&new].now.as_ref().expect("rename destination");
+                    respelled.insert(new.clone(), path.clone());
+                    writes.push((new, Some(replacement.bytes.to_vec()), current.clone()));
+                } else {
+                    // The user chose the project's version of the original.
+                    self.drop_change(&new);
+                }
+            }
+            if let Some(outcome) = outcome {
+                writes.push((path, outcome, current));
+            } else {
+                self.drop_change(&path);
+            }
+        }
+        Ok((writes, respelled))
+    }
+
     /// Whether `path` lies in a directory removed from the draft. Salp's own
     /// folder is the project's, even when the draft removed `salp` around it.
     fn removes(&self, path: &PathKey) -> bool {
@@ -1534,6 +1547,18 @@ impl State {
 }
 
 impl Manifest {
+    /// The blobs that the draft and its checkpoints use.
+    fn hashes(&self) -> HashSet<String> {
+        let checkpoints = self.checkpoints.iter().map(|checkpoint| &checkpoint.files);
+        let mut hashes = HashSet::new();
+        for files in std::iter::once(&self.files).chain(checkpoints) {
+            for file in files {
+                hashes.extend(file.base.iter().chain(&file.now).cloned());
+            }
+        }
+        hashes
+    }
+
     fn info(&self, id: &str) -> DraftInfo {
         DraftInfo {
             id: id.to_owned(),
