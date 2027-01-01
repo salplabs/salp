@@ -229,27 +229,11 @@ function emptyThemeSelections(): ThemeSelections {
 }
 
 function readThemeSelections(key: string): ThemeSelections {
-  const raw = readStored(browserStorage(), key)
-  if (!raw) return emptyThemeSelections()
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    // Migrate the original single-selection format. Assigning the old value to
-    // both slots preserves built-in selections without metadata; an extension
-    // theme is only accepted when its declared mode matches the active slot.
-    if (typeof parsed === 'string') {
-      return { light: parsed || null, dark: parsed || null }
-    }
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const values = parsed as Record<string, unknown>
-      return {
-        light: typeof values.light === 'string' && values.light ? values.light : null,
-        dark: typeof values.dark === 'string' && values.dark ? values.dark : null
-      }
-    }
-  } catch {
-    // Invalid preferences are treated as cleared preferences.
+  const values = storedJson<Partial<ThemeSelections> | null>(key, null)
+  return {
+    light: typeof values?.light === 'string' && values.light ? values.light : null,
+    dark: typeof values?.dark === 'string' && values.dark ? values.dark : null
   }
-  return emptyThemeSelections()
 }
 
 function persistJson(key: string, value: unknown) {
