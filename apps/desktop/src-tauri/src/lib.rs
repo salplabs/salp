@@ -37,6 +37,10 @@ use tauri::{Emitter, Manager};
 pub(crate) fn shutdown_services(app: &tauri::AppHandle) {
     // Terminal processes would otherwise outlive the app.
     tauri::async_runtime::block_on(app.state::<AppState>().terminals.close_all());
+    shutdown_agent_and_server(app);
+}
+
+fn shutdown_agent_and_server(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(app.state::<agent::AgentManager>().shutdown());
     // A running dedicated server saves its world and stops with the app.
     salp_service::shutdown_bds();
@@ -99,10 +103,11 @@ pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 fn release_window_services(app: &tauri::AppHandle) {
     bootstrap::end_page_sessions(app);
+    tauri::async_runtime::spawn(app.state::<AppState>().terminals.close_all());
     let app = app.clone();
     std::thread::spawn(move || {
         if !app.state::<BackgroundShutdown>().in_progress() {
-            shutdown_services(&app);
+            shutdown_agent_and_server(&app);
         }
     });
 }
