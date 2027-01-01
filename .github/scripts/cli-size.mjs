@@ -8,22 +8,22 @@ import { isMain, run } from './commands.mjs'
 // Apple Silicon, pinned Rust release profile. Thin LTO attributes inlined code
 // to the caller. The file and section caps cover code moved between crates.
 export const limits = {
-  executable: 44_900_000,
-  text: 35_600_000,
+  executable: 40_900_000,
+  text: 34_300_000,
   salp_cli: 2_200_000,
   salp_service: 1_050_000,
-  salp_bedrock: 1_380_000,
-  salp_bedrock_catalog: 1_285_000,
+  salp_bedrock: 1_330_000,
+  salp_bedrock_catalog: 1_260_000,
   salp_bedrock_bundle: 685_000,
-  salp_analysis: 2_020_000,
+  salp_analysis: 1_890_000,
   salp_project: 940_000,
-  salp_workspace: 870_000,
+  salp_workspace: 458_000,
   salp_lsp: 735_000,
-  salp_json: 335_000,
-  salp_source: 60_000,
-  salp_syntax: 50_000,
-  salp_typescript: 460_000,
-  salp_bundler: 600_000
+  salp_json: 332_000,
+  salp_source: 49_000,
+  salp_syntax: 27_000,
+  salp_typescript: 419_000,
+  salp_bundler: 594_000
 }
 
 export function codeSizes(map, executable) {
