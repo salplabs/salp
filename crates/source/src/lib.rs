@@ -643,6 +643,9 @@ fn apply(
     } else if closing {
         set_parse_base(db, file, None);
     }
+    if closing {
+        file.release_parse(db);
+    }
     if *file.overlay(db) != unsaved {
         file.set_overlay(db, unsaved);
         update.unsaved = true;
@@ -656,6 +659,22 @@ mod tests {
 
     fn text(value: &str) -> Option<Revision> {
         Some(value.into())
+    }
+
+    #[test]
+    fn closing_a_saved_file_releases_its_parse_but_not_the_snapshots() {
+        let mut db = Database::new();
+        let mut inputs = SourceInputs::new();
+        inputs.set_lanes(&mut db, "a.json", text("[]"), text("[]"));
+        let file = inputs.file("a.json").unwrap();
+        let parse = Arc::downgrade(json_parse(&db, file).document());
+        let snapshot = db.clone();
+        let generation = db.generation();
+        assert!(!inputs.close_editor(&mut db, "a.json").changed());
+        assert_eq!(db.generation(), generation);
+        assert!(parse.upgrade().is_some());
+        drop(snapshot);
+        assert!(parse.upgrade().is_none());
     }
 
     #[test]
