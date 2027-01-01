@@ -11,12 +11,12 @@ The goal is work that follows what changed, in code that people still like to re
 
 Reproduce the slow case with a number before you change anything. Use what exists:
 
-| Area                               | Where                                                                                                                  |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Rust                               | `crates/*/benches` with `cargo bench --locked -p <crate> --bench <name>`, and probes in `crates/*/examples`            |
+| Area | Where |
+| --- | --- |
+| Rust | `crates/*/benches` with `cargo bench --locked -p <crate> --bench <name>`, and probes in `crates/*/examples` |
 | A key press in the language server | `cargo run --locked --release -p salp_lsp --example key_cost` counts instructions, so it also works on a busy computer |
-| The app                            | `pnpm -C apps/ide bench:ui --quick --only="<action>"`, with `--browser=webkit` on a Mac                                |
-| Editor, graph, renderer            | the README of `packages/pegea`, `packages/catena` and `packages/pyrosome`                                              |
+| The app | `pnpm -C apps/ide bench:ui --quick --only="<action>"`, with `--browser=webkit` on a Mac |
+| Editor, graph, renderer | the README of `packages/pegea`, `packages/catena` and `packages/pyrosome` |
 
 If nothing covers the case, add it to the closest bench. Measure the first time as well as the repeated one, because a cache can hide a full scan.
 

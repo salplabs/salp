@@ -16,13 +16,13 @@ If `pnpm` fails with `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, run `npm install 
 
 ## Run it
 
-| Command               | What starts                                                   |
-| --------------------- | ------------------------------------------------------------- |
-| `cargo run -- <args>` | CLI                                                           |
-| `pnpm dev`            | App in the browser, <http://127.0.0.1:3000>                   |
-| `pnpm dev:desktop`    | Desktop app. It also uses port 3000, so stop `pnpm dev` first |
-| `pnpm dev:site`       | Website and docs, <http://localhost:3001>                     |
-| `pnpm dev:ui`         | Gallery of UI components, <http://127.0.0.1:3002>             |
+| Command | What starts |
+| --- | --- |
+| `cargo run -- <args>` | CLI |
+| `pnpm dev` | App in the browser, <http://127.0.0.1:3000> |
+| `pnpm dev:desktop` | Desktop app. It also uses port 3000, so stop `pnpm dev` first |
+| `pnpm dev:site` | Website and docs, <http://localhost:3001> |
+| `pnpm dev:ui` | Gallery of UI components, <http://127.0.0.1:3002> |
 
 `pnpm build` builds the browser app and the website, and `pnpm build:desktop` builds the desktop app.
 

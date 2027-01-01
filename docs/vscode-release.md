@@ -6,12 +6,12 @@ toolchain for every native package. All steps below run locally from
 
 ## Build and test
 
-| Native host          | VSIX target    |
-| -------------------- | -------------- |
-| Windows x64          | `win32-x64`    |
-| Linux x64 with glibc | `linux-x64`    |
-| Intel Mac            | `darwin-x64`   |
-| Apple Silicon Mac    | `darwin-arm64` |
+| Native host | VSIX target |
+| --- | --- |
+| Windows x64 | `win32-x64` |
+| Linux x64 with glibc | `linux-x64` |
+| Intel Mac | `darwin-x64` |
+| Apple Silicon Mac | `darwin-arm64` |
 
 1. Update the extension manifest version alongside the CLI version.
    Review the changelog, license, publisher and screenshots. Confirm both

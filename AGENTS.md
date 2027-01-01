@@ -32,19 +32,19 @@ Salp is an editor and compiler for Minecraft Bedrock add-ons: a Rust workspace (
 
 Run them from the repository root.
 
-| Task                                             | Command                                                                                                                                                                                                             |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Set up a new worktree                            | `pnpm install --frozen-lockfile`; for Rust, first `node .github/scripts/fetch-crates.mjs` on Windows, then `cargo seed` (reuses another worktree's compiled crates) and `cargo bedrock-data` (gets the pinned data) |
-| Test Rust                                        | `cargo test-crate <crate> <filter>`, with `--lib`, `--bin <binary>` or `--test <target>`; first `cargo bedrock-data` if `data.json`, `data.local.json` or the data compiler changed                                 |
-| Check Rust; run the CLI                          | `cargo check-crate <crate>`; `cargo run -- <args>`. Plain `cargo <command> -p <crate>` recompiles shared dependencies: keep it for release builds, benches and a crate's own features                               |
-| Format and lint Rust                             | `cargo fmt --all`; `cargo lint`                                                                                                                                                                                     |
-| Check the desktop app                            | `node apps/desktop/scripts/prepare-resources.mjs` once, then `cargo check --locked -p salp_desktop`                                                                                                                 |
-| Test and typecheck a package                     | `pnpm -C <package-dir> test <test-file>`; `pnpm -C <package-dir> typecheck`                                                                                                                                         |
-| Format and lint web files and docs               | `pnpm exec vp check --fix <paths>`                                                                                                                                                                                  |
-| Workspace policy (ownership, features, licenses) | `cargo test -p salp_architecture`                                                                                                                                                                                   |
-| Generate the protocol; verify it                 | `cargo protocol`; `cargo protocol --check`                                                                                                                                                                          |
-| Use other data; move the pin; test the data      | `data.local.json` with `{ "path": "../data" }`; `cargo bedrock-data --pin`; `cargo run -- data test ../data`                                                                                                        |
-| See what a full check would run                  | `pnpm verify <quick/full/release> --area <area> --dry-run`                                                                                                                                                          |
+| Task | Command |
+| --- | --- |
+| Set up a new worktree | `pnpm install --frozen-lockfile`; for Rust, first `node .github/scripts/fetch-crates.mjs` on Windows, then `cargo seed` (reuses another worktree's compiled crates) and `cargo bedrock-data` (gets the pinned data) |
+| Test Rust | `cargo test-crate <crate> <filter>`, with `--lib`, `--bin <binary>` or `--test <target>`; first `cargo bedrock-data` if `data.json`, `data.local.json` or the data compiler changed |
+| Check Rust; run the CLI | `cargo check-crate <crate>`; `cargo run -- <args>`. Plain `cargo <command> -p <crate>` recompiles shared dependencies: keep it for release builds, benches and a crate's own features |
+| Format and lint Rust | `cargo fmt --all`; `cargo lint` |
+| Check the desktop app | `node apps/desktop/scripts/prepare-resources.mjs` once, then `cargo check --locked -p salp_desktop` |
+| Test and typecheck a package | `pnpm -C <package-dir> test <test-file>`; `pnpm -C <package-dir> typecheck` |
+| Format and lint web files | `pnpm exec vp check --fix <paths>` |
+| Workspace policy (ownership, features, licenses) | `cargo test -p salp_architecture` |
+| Generate the protocol; verify it | `cargo protocol`; `cargo protocol --check` |
+| Use other data; move the pin; test the data | `data.local.json` with `{ "path": "../data" }`; `cargo bedrock-data --pin`; `cargo run -- data test ../data` |
+| See what a full check would run | `pnpm verify <quick/full/release> --area <area> --dry-run` |
 
 ## Conventions
 
@@ -61,13 +61,13 @@ Run them from the repository root.
 
 ## Where to read more
 
-| Need                                      | File                                                                                     |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------- |
-| All developer docs; setup                 | `docs/README.md`; `CONTRIBUTING.md`                                                      |
-| Who owns what                             | `docs/architecture.md`, `crates/README.md`                                               |
-| The app and its UI                        | `docs/ide.md`, `docs/solid-frontend.md`                                                  |
-| Goals and how to measure                  | `docs/backend-performance.md`, `docs/ui-performance.md`                                  |
-| Service API                               | `crates/protocol/src/lib.rs`, `crates/protocol/src/service.rs`                           |
-| What data we may ship; security; releases | `docs/catalog-policy.md`; `SECURITY.md`; `docs/cli-release.md`                           |
-| Procedures in `.claude/skills`            | `check-before-push`, `review`, `speed-up`, `measure-size`, `check-in-browser`, `babysit` |
-| Public user docs                          | `apps/site/content/docs/`                                                                |
+| Need | File |
+| --- | --- |
+| All developer docs; setup | `docs/README.md`; `CONTRIBUTING.md` |
+| Who owns what | `docs/architecture.md`, `crates/README.md` |
+| The app and its UI | `docs/ide.md`, `docs/solid-frontend.md` |
+| Goals and how to measure | `docs/backend-performance.md`, `docs/ui-performance.md` |
+| Service API | `crates/protocol/src/lib.rs`, `crates/protocol/src/service.rs` |
+| What data we may ship; security; releases | `docs/catalog-policy.md`; `SECURITY.md`; `docs/cli-release.md` |
+| Procedures in `.claude/skills` | `check-before-push`, `review`, `speed-up`, `measure-size`, `check-in-browser`, `babysit` |
+| Public user docs | `apps/site/content/docs/` |

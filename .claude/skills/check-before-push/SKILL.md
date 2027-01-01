@@ -16,14 +16,14 @@ pnpm verify full --area <area> --dry-run
 
 The areas are `tools`, `architecture`, `rust`, `ide`, `desktop` and `vscode`. The dry run prints the commands. For a small change, pick the ones that cover it, and run the whole area when the change goes across it.
 
-| You changed                                       | Run                                                                                                              |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| A Rust crate                                      | `cargo fmt --all`, `cargo lint`, `cargo test-crate` for it and the crates that use it                            |
+| You changed | Run |
+| --- | --- |
+| A Rust crate | `cargo fmt --all`, `cargo lint`, `cargo test-crate` for it and the crates that use it |
 | `Cargo.toml`, features, a new crate or dependency | `cargo test -p salp_architecture`, and `pnpm verify full --area architecture` for the builds with fewer features |
-| `crates/protocol`                                 | `cargo protocol`, then the typecheck of `apps/ide` and `packages/ide-runtime`                                    |
-| Solid code                                        | test and typecheck of the package, `pnpm -C apps/ide test:solid-lint`                                            |
-| `.github/scripts`, build scripts                  | `pnpm verify full --area tools`                                                                                  |
-| Docs                                              | `pnpm exec vp check <files>`, and open the links you changed                                                     |
+| `crates/protocol` | `cargo protocol`, then the typecheck of `apps/ide` and `packages/ide-runtime` |
+| Solid code | test and typecheck of the package, `pnpm -C apps/ide test:solid-lint` |
+| `.github/scripts`, build scripts | `pnpm verify full --area tools` |
+| Docs | nothing to build; open the links you changed |
 
 ## Easy to miss
 

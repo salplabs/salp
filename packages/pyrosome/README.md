@@ -6,14 +6,14 @@ Three.js is gone. The IDE build fails if it comes back.
 
 ## Who owns what
 
-| Part | Owner |
-| --- | --- |
-| Devices, shaders, uploads and drawing, for both backends | `packages/pyrosome` |
-| Transforms, bounds, ray queries and editor guides on the CPU | `packages/scene` |
-| Compiling models, animation, Model Studio's viewport | `packages/model-viewer` |
-| Simulating and sorting particles | `packages/particle-renderer` |
-| Streaming and drawing voxel worlds | `apps/ide/app/features/voxel-studio/engine` |
-| Bringing text edits to previews, once per frame | `apps/ide/app/shared/preview/documentFrames.ts` |
+| Part                                                         | Owner                                           |
+| ------------------------------------------------------------ | ----------------------------------------------- |
+| Devices, shaders, uploads and drawing, for both backends     | `packages/pyrosome`                             |
+| Transforms, bounds, ray queries and editor guides on the CPU | `packages/scene`                                |
+| Compiling models, animation, Model Studio's viewport         | `packages/model-viewer`                         |
+| Simulating and sorting particles                             | `packages/particle-renderer`                    |
+| Streaming and drawing voxel worlds                           | `apps/ide/app/features/voxel-studio/engine`     |
+| Bringing text edits to previews, once per frame              | `apps/ide/app/shared/preview/documentFrames.ts` |
 
 ## Rules
 
@@ -43,13 +43,13 @@ CASES='studio:50000 model:50000' FRAMES=36 \
 
 This runs three pairs in alternating order, plus three pairs of the old build against itself to show the noise. It fails when pixels differ, when a structural limit is exceeded, or when all three pairs got slower by more than the noise.
 
-| Variable | Use |
-| --- | --- |
-| `CASES` | What to draw, as `<case>:<size>`. `browser.mjs` has the default list |
-| `RATE=6` | Slow the CPU down, as on a phone |
-| `BACKENDS='gpu gl'` | Which backends, and in which order |
-| `RAW=1` | Print every frame |
-| `CHROME_PATH` | Another browser |
+| Variable            | Use                                                                  |
+| ------------------- | -------------------------------------------------------------------- |
+| `CASES`             | What to draw, as `<case>:<size>`. `browser.mjs` has the default list |
+| `RATE=6`            | Slow the CPU down, as on a phone                                     |
+| `BACKENDS='gpu gl'` | Which backends, and in which order                                   |
+| `RAW=1`             | Print every frame                                                    |
+| `CHROME_PATH`       | Another browser                                                      |
 
 Times of two WebGL contexts in one page include waiting for each other. A browser without a window draws at 60 Hz, so it can't prove 120 Hz.
 

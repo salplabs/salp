@@ -41,14 +41,14 @@ Read them with some care:
 
 Run these in `packages/pegea`. The browser ones need Edge, Chrome or Chromium.
 
-| Command                                        | What it does                                                                                         |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `pnpm test`                                    | Tests, with limits for speed and size                                                                |
-| `pnpm bench`                                   | Times the text, lexer and marks without a browser                                                    |
-| `pnpm bench:browser`                           | Times opening, typing, scrolling and memory in a browser, against `bench/limits.json`                |
-| `node bench/geometry.mjs`                      | Checks carets, wrapping and mixed scripts with both renderers on a narrow screen                     |
-| `node bench/extensions.mjs`                    | Times peek and the other extensions, and looks for nodes, listeners and memory left behind           |
-| `node bench/lexer.mjs [--dom] [--molang]`      | Compares the hand-written lexers with compiled ones                                                  |
+| Command                                   | What it does                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pnpm test`                               | Tests, with limits for speed and size                                                      |
+| `pnpm bench`                              | Times the text, lexer and marks without a browser                                          |
+| `pnpm bench:browser`                      | Times opening, typing, scrolling and memory in a browser, against `bench/limits.json`      |
+| `node bench/geometry.mjs`                 | Checks carets, wrapping and mixed scripts with both renderers on a narrow screen           |
+| `node bench/extensions.mjs`               | Times peek and the other extensions, and looks for nodes, listeners and memory left behind |
+| `node bench/lexer.mjs [--dom] [--molang]` | Compares the hand-written lexers with compiled ones                                        |
 
 `bench:browser` takes `--dom` for the DOM renderer, `--rounds=5`, `--samples` for every single result, `--fixture=json|mixed|molang` and `--mode` for one feature: `marks`, `map`, `lens`, `many`, `sticky`, `search`, `git` or `full` for all together.
 

@@ -30,11 +30,11 @@ Catena keeps card data separate from the list of things to draw.
 
 Run these in `packages/catena`. They open Chrome or Edge without a window.
 
-| Command                                       | What it does                                                                                  |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `pnpm test`                                   | Tests, with a limit for the size of the engine                                                |
-| `pnpm bench:browser --rounds=3`               | Average times and memory, against `bench/limits.json`. Also fails when a closed graph leaks   |
-| `node bench/frames.mjs --rounds=3`            | The work of the main thread in every single frame, so an average can't hide a slow one        |
+| Command                            | What it does                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| `pnpm test`                        | Tests, with a limit for the size of the engine                                              |
+| `pnpm bench:browser --rounds=3`    | Average times and memory, against `bench/limits.json`. Also fails when a closed graph leaks |
+| `node bench/frames.mjs --rounds=3` | The work of the main thread in every single frame, so an average can't hide a slow one      |
 
 Add `--dom` to measure the DOM instead of WebGPU. The large graph in both has 4,800 cards and 7,680 wires.
 

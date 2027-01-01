@@ -4,10 +4,10 @@ Use the [Void CLI](https://void.cloud/guide/deployment) from the workspace with 
 
 A stable [release](cli-release.md#what-a-release-updates) deploys all three. Use the steps below for the first deployment, for previews and for changes between releases.
 
-| Worker       | Intended host    | Build locally                          | Output                        |
-| ------------ | ---------------- | -------------------------------------- | ----------------------------- |
-| salp-site    | salp.app         | `pnpm -C apps/site build:cloudflare`   | `apps/site/dist`              |
-| salp-ide     | edit.salp.app    | `pnpm build:ide`                       | `apps/ide/dist`               |
+| Worker | Intended host | Build locally | Output |
+| --- | --- | --- | --- |
+| salp-site | salp.app | `pnpm -C apps/site build:cloudflare` | `apps/site/dist` |
+| salp-ide | edit.salp.app | `pnpm build:ide` | `apps/ide/dist` |
 | salp-preview | preview.salp.dev | `pnpm -C packages/actions build:phone` | `packages/actions/phone/dist` |
 
 The site includes the docs, guides, blog and Overbite demo. The phone host serves only the QR page and its assets. Asset comparisons for individual pull requests stay in GitHub artifacts.

@@ -9,13 +9,13 @@ Limits only go down, so a failed size check means making code smaller. [Backend 
 
 ## Measure
 
-| What                          | Command                                                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| CLI, as a whole and per crate | `node .github/scripts/cli-size.mjs`, on a Mac with Apple Silicon. Elsewhere it only builds            |
-| Workspace and world engine    | `pnpm build:wasm --release` prints the raw and the compressed size                                    |
-| Startup download              | `pnpm -C apps/ide bench:ui`, the `download` limit. Needs the release engines once. `--quick` skips it |
-| An editor package             | its `*budget.test.ts`, with `pnpm -C <package-dir> test <file>`                                       |
-| Renderer                      | `pnpm -C packages/pyrosome size`                                                                      |
+| What | Command |
+| --- | --- |
+| CLI, as a whole and per crate | `node .github/scripts/cli-size.mjs`, on a Mac with Apple Silicon. Elsewhere it only builds |
+| Workspace and world engine | `pnpm build:wasm --release` prints the raw and the compressed size |
+| Startup download | `pnpm -C apps/ide bench:ui`, the `download` limit. Needs the release engines once. `--quick` skips it |
+| An editor package | its `*budget.test.ts`, with `pnpm -C <package-dir> test <file>` |
+| Renderer | `pnpm -C packages/pyrosome size` |
 
 Use the Node version in `.node-version` for everything compressed: other builds compress differently, so the same code can pass or fail. Compare with the commit your branch starts from, built the same way, before you look for a cause. It may have been close to the limit already.
 
